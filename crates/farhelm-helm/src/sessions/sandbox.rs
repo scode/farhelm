@@ -247,6 +247,7 @@ pub(crate) const ENVIRONMENT_DELETE_REPLY_DEADLINE: std::time::Duration =
 pub(super) async fn delete_environment_session(
     state: &Arc<AppState>,
     key: &store::SessionKey,
+    session_title: &str,
     failed_run: Option<farhelm_proto::FailedRun>,
 ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
     if !crate::hosts::registry_row(state, key.host)
@@ -313,7 +314,13 @@ pub(super) async fn delete_environment_session(
     match reply {
         Err(_elapsed) => {
             if let Some(receiver) = receiver {
-                observe_expired_delete(Arc::clone(state), claim, key.clone(), receiver);
+                observe_expired_delete(
+                    Arc::clone(state),
+                    claim,
+                    key.clone(),
+                    session_title.to_owned(),
+                    receiver,
+                );
             }
             Err(anyhow::Error::new(EnvironmentUnasked::unconfirmed(
                 "this environment's own Farhelm did not answer in time; Farhelm cannot tell whether \
@@ -345,16 +352,17 @@ pub(super) async fn delete_environment_session(
             }
             Err(error)
         }
-        Ok(Ok((farhelm_proto::SealOutcome::Deleted { remaining }, notice))) => {
+        Ok(Ok((farhelm_proto::SealOutcome::Deleted { remaining }, notice, notice_paths))) => {
             forget_deleted_session(state, &claim, id).await;
             Ok(farhelm_proto::SessionDeleteOutcome {
                 notice,
+                notice_paths,
                 archived: false,
                 notice_id: None,
                 environment_remaining: Some(remaining),
             })
         }
-        Ok(Ok((farhelm_proto::SealOutcome::Sealed, _notice))) => {
+        Ok(Ok((farhelm_proto::SealOutcome::Sealed, _notice, _paths))) => {
             // A notice from the supervisor here is about cleanup inside an
             // environment that is now destroyed with everything in it.
             finish_seal_locked(state, key.host, provisioning, OnUnconfirmed::Keep).await?;
@@ -376,12 +384,14 @@ fn observe_expired_delete(
     state: Arc<AppState>,
     claim: crate::manager::SessionClaim,
     key: store::SessionKey,
+    session_title: String,
     receiver: tokio::sync::oneshot::Receiver<farhelm_proto::ControlMsg>,
 ) {
     tokio::spawn(async move {
         let Ok(farhelm_proto::ControlMsg::SessionDeletedOrSealed {
             outcome: farhelm_proto::SealOutcome::Deleted { .. },
             notice,
+            notice_paths,
             ..
         }) = receiver.await
         else {
@@ -389,7 +399,10 @@ fn observe_expired_delete(
         };
         forget_deleted_session(&state, &claim, &key.session_id).await;
         if let Some(detail) = notice {
-            crate::notices::persist_cleanup_notice(&state, key, detail).await;
+            // The reply arrived after the app stopped waiting. Only the bell can
+            // still show the paths and the title captured before deletion.
+            let paths = crate::notices::clean_notice_paths(notice_paths);
+            crate::notices::persist_cleanup_notice(&state, key, detail, session_title, paths).await;
         }
     });
 }

@@ -19,7 +19,8 @@
 //!   archived checkout, or no checkout at all) changes nothing. One Dismiss clears them all.
 //! - **Bounded and scrolled.** The band is at most [`MAX_HEIGHT`] and [`MAX_SHARE`] of the column high, so the sessions
 //!   stay in reach however many notices wait, and past that the notices scroll in a region of their own ([`notices`]).
-//!   They hold nothing focusable, so the region is the component layer's scroll stop (R-A06TZ, R-KNSJK). A new notice
+//!   Keep the scroll stop even alongside Copy path. Tab to a button skips text-only notices, and adding the first
+//!   button must leave a focused stop in place (R-A06TZ, R-KNSJK). A new notice
 //!   is scrolled into view and moves no focus (R-74JV4). It can fill the band by itself, and Dismiss forgets the ones
 //!   above it too, so a thumb shows that there is more ([`overflow_cue`]). Dismiss and the "stays" count stay outside
 //!   the region, always in view.
@@ -32,10 +33,9 @@
 //!   environment is then going or gone some other way ([`follow_hosts`]); a pending or failed hosts read proves
 //!   nothing, and the session list is never consulted. A Delete that says nothing about that environment leaves the
 //!   count alone, whatever notice it brings. Retiring a count never touches a notice, the one it came with included.
-//! - **The helm's words, unprefixed.** A notice is host text (it names a path on the session's host) and is drawn as
-//!   such ([`HostSentence`]), each on its own and with nothing in front of it: the band says which operation it is
-//!   about by being the Delete band, where a row's outcome line names its operation. The count is the app's own words,
-//!   a line of its own and never joined into a host value.
+//! - **One entry per reply.** The source's [`Labels`] go above the helm's words. The paths the helm supplied
+//!   separately go below them, each with Copy path. Older replies can name a path only in the text. Never guess
+//!   which part to copy. The count stays on a line of its own.
 //! - **Per UI session.** The band is kept in a [`PerSession`], so a reset starts the window with no band, as the old
 //!   app's reload did, and switching the open session leaves it alone. The list redraws when it changes ([`observe`]).
 //! - **A store of its own, not the notice center's or the operation store's.** The migration's orchestrator prescribed
@@ -58,6 +58,8 @@
 //! rest of the column, and it shows again when Sessions comes back, with the newest notice of any that arrived
 //! meanwhile in view.
 
+use farhelm_proto::SessionDeleteOutcome;
+use farhelm_proto::ui_channel::{HostView, SessionRow};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, BorrowAppContext as _, Context, Global, InteractiveElement, IntoElement,
@@ -68,6 +70,7 @@ use gpui::{
 use super::SessionList;
 use crate::components::{Button, HoverHelp, Ring, overflow_cue, scroll_stop};
 use crate::host_text::{HostSentence, HostText};
+use crate::hosts::identity;
 use crate::session::{self, PerSession};
 use crate::theme::{self, metrics};
 
@@ -118,14 +121,84 @@ pub(super) struct Shown {
     scroll: ScrollHandle,
 }
 
-/// One Delete's notice: the helm's words, held as host text from the moment they arrive (R-7KPFS), and the number that
-/// tells it from the band's others in its element id (R-SAMRN), since two Deletes can leave the same words.
+/// Keep the source labels, the helm's words and any copyable paths together. Even identical replies need
+/// separate ids so dismissing one never gives the next one's buttons its focus or copy confirmation (R-SAMRN).
 #[derive(Clone, Debug)]
 pub(super) struct Notice {
     id: u64,
     /// The helm's ID. The band's own ID above exists even when the helm couldn't save its copy.
     notice_id: Option<i64>,
+    labels: Labels,
     pub(super) text: HostText,
+    paths: Vec<HostText>,
+}
+
+/// The session being removed can leave the store before its reply arrives (R-6XCCZ).
+/// Keep only its display labels for the lifetime of the notice (R-H800G).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Labels {
+    title: Option<HostText>,
+    host: Option<HostText>,
+}
+
+/// A centered confirmation or queued action can outlive the source row. Keep the title
+/// from the question but look up the host by id, so an alias change still takes effect.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Source {
+    pub(super) host: i64,
+    pub(super) title: HostText,
+}
+
+impl Source {
+    /// Use the same escaped title as the question. Neither the title nor the host id authorizes the request.
+    pub(super) fn from_row(row: &SessionRow) -> Self {
+        Self {
+            host: row.host,
+            title: HostText::from_host(row.info.title.as_str()),
+        }
+    }
+}
+
+impl Labels {
+    /// The launcher already resolves the source title, including the distinction between
+    /// a missing row and an untitled session. Both can still have a known host.
+    pub(crate) fn for_launcher(title: Option<HostText>, host: Option<&HostView>) -> Self {
+        Self {
+            title,
+            host: host.map(identity::display_name),
+        }
+    }
+
+    /// Capture the source at dispatch, including a rename while the question was open.
+    /// Use the question's title only if the session has since left the listing.
+    pub(super) fn capture(key: &str, fallback: Option<&Source>, cx: &App) -> Self {
+        let Some(store) = session::current_store(cx) else {
+            return Self::default();
+        };
+        let collections = store.read(cx).collections();
+        let row = collections.get::<SessionRow>(key);
+        let Some(Source { host, title }) = row.map(Source::from_row).or_else(|| fallback.cloned())
+        else {
+            return Self::default();
+        };
+        Self {
+            title: (!title.raw().is_empty()).then_some(title),
+            host: collections
+                .get::<HostView>(&HostView::key(host))
+                .map(identity::display_name)
+                .or_else(|| row.and_then(|row| identity::row_host_name(row, None))),
+        }
+    }
+
+    /// Leave out the join word when only one label is known.
+    fn line(&self, id: u64) -> Option<HostSentence> {
+        let line = HostSentence::new(format!("session-delete-notice-context-{id}"));
+        match (&self.title, &self.host) {
+            (Some(title), Some(host)) => Some(line.host(title).text(" on ").host(host)),
+            (Some(label), None) | (None, Some(label)) => Some(line.host(label)),
+            (None, None) => None,
+        }
+    }
 }
 
 /// An environment Delete's "stays" count: the app's `words` for it ([`crate::environment_ui::ProviderUi::delete_kept`])
@@ -137,24 +210,29 @@ pub(super) struct Kept {
 }
 
 impl Shown {
-    /// A Delete finished with `notice`: it joins the band below the notices already there and is scrolled into view.
-    /// `None` leaves the band as it is, scroll position included.
-    pub(super) fn notice(&mut self, notice: Option<String>, notice_id: Option<i64>) {
-        let Some(notice) = notice else {
+    /// Append and reveal a cleanup notice. A reply without one leaves the scroll position alone.
+    pub(super) fn notice(&mut self, labels: Labels, outcome: SessionDeleteOutcome) {
+        let Some(notice) = outcome.notice else {
             return;
         };
         // The notices are the scrolling element's direct children in this order, so this is the new one's index there.
         self.scroll.scroll_to_item(self.notices.len());
         self.notices.push(Notice {
             id: self.next_id,
-            notice_id,
+            notice_id: outcome.notice_id,
+            labels,
             text: HostText::from_host(notice),
+            paths: outcome
+                .notice_paths
+                .into_iter()
+                .map(HostText::from_host)
+                .collect(),
         });
         self.next_id += 1;
     }
 
     /// A successful environment Delete of a session on `host`, with `kept` its "stays" words when the reply carried a
-    /// count and `notice` the reply's own notice, which joins the band as any Delete's does.
+    /// count. Any cleanup notice joins the band as for an ordinary Delete.
     ///
     /// A count replaces whatever count the band showed. Without one, a count for the same host is retired, since this
     /// Delete may have sealed the environment or not (a missing count proves neither), and one for another host stays.
@@ -162,25 +240,24 @@ impl Shown {
         &mut self,
         host: i64,
         kept: Option<String>,
-        notice: Option<String>,
-        notice_id: Option<i64>,
+        labels: Labels,
+        outcome: SessionDeleteOutcome,
     ) {
         if let Some(words) = kept {
             self.kept = Some(Kept { host, words });
         } else if self.kept.as_ref().is_some_and(|kept| kept.host == host) {
             self.kept = None;
         }
-        self.notice(notice, notice_id);
+        self.notice(labels, outcome);
     }
 }
 
-/// A Delete this window sent finished with `notice`: add it to the band. `None` leaves the band as it is. Nothing here
-/// judges the words; the helm sends a notice only when it has something to say.
-pub(super) fn publish(notice: Option<String>, notice_id: Option<i64>, cx: &mut App) {
-    if notice.is_none() {
+/// Ordinary Delete and both kinds of Replace publish only when the helm has something to say.
+pub(super) fn publish(labels: Labels, outcome: SessionDeleteOutcome, cx: &mut App) {
+    if outcome.notice.is_none() {
         return;
     }
-    cx.update_default_global::<Band, _>(|band, cx| band.0.current(cx).notice(notice, notice_id));
+    cx.update_default_global::<Band, _>(|band, cx| band.0.current(cx).notice(labels, outcome));
 }
 
 /// An environment Delete this window sent of a session on `host` succeeded ([`Shown::environment_delete`] has the
@@ -188,8 +265,8 @@ pub(super) fn publish(notice: Option<String>, notice_id: Option<i64>, cx: &mut A
 pub(super) fn publish_environment(
     host: i64,
     kept: Option<String>,
-    notice: Option<String>,
-    notice_id: Option<i64>,
+    labels: Labels,
+    outcome: SessionDeleteOutcome,
     cx: &mut App,
 ) {
     // A push may have retired the environment before the reply arrived.
@@ -198,7 +275,7 @@ pub(super) fn publish_environment(
     cx.update_default_global::<Band, _>(|band, cx| {
         band.0
             .current(cx)
-            .environment_delete(host, kept, notice, notice_id)
+            .environment_delete(host, kept, labels, outcome)
     });
 }
 
@@ -356,7 +433,6 @@ fn notices(
         .flex_shrink_1()
         .min_h_0()
         .overflow_y_scroll()
-        .track_scroll(scroll)
         .gap(px(GAP))
         .px(metrics::LIST_STATUS_PAD)
         .pt(if counted {
@@ -366,10 +442,28 @@ fn notices(
         })
         .pb(metrics::LIST_STATUS_PAD)
         .children(unread.into_iter().map(|notice| {
-            // `flex_none`, or a full band would squash the notices to fit instead of scrolling them.
-            div().flex_none().child(
-                HostSentence::new(format!("{TEXT_ID_PREFIX}{}", notice.id)).host(&notice.text),
-            )
+            // One direct child per notice so Shown::notice can reveal it by index.
+            // Keep the entry at its full height even when its paths alone fill the band.
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .gap(px(4.))
+                .children(
+                    notice
+                        .labels
+                        .line(notice.id)
+                        .map(|line| div().text_size(metrics::TEXT_SM).child(line)),
+                )
+                .child(
+                    HostSentence::new(format!("{TEXT_ID_PREFIX}{}", notice.id)).host(&notice.text),
+                )
+                .children(crate::rail_notices::cleanup_paths(
+                    format!("session-delete-notice-{}", notice.id),
+                    &notice.paths,
+                    HoverHelp::below,
+                ))
         }));
     let stop = div()
         .id(LIST_ID)
@@ -378,7 +472,7 @@ fn notices(
         .flex_col()
         .min_w_0()
         .min_h_0()
-        .child(scroller)
+        .child(crate::focus::scroll_region(scroller, scroll))
         .child(overflow_cue(scroll, theme::palette(cx).fg_dim));
     scroll_stop(
         stop,

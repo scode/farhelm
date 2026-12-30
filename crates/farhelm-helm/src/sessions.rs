@@ -5132,7 +5132,8 @@ pub(crate) async fn delete_session(
         async move {
             let session_title = listed_title(&state, &key).await;
             let result = if environment {
-                sandbox::delete_environment_session(&state, &key, query.failed_run).await
+                sandbox::delete_environment_session(&state, &key, &session_title, query.failed_run)
+                    .await
             } else {
                 do_delete_session(
                     &state,
@@ -5146,9 +5147,17 @@ pub(crate) async fn delete_session(
             };
             match result {
                 Ok(mut outcome) => {
+                    // Keep the app's copy even if saving to the bell fails.
+                    outcome.notice_paths = crate::notices::clean_notice_paths(outcome.notice_paths);
                     if let Some(notice) = outcome.notice.clone() {
-                        outcome.notice_id =
-                            crate::notices::persist_cleanup_notice(&state, key, notice).await;
+                        outcome.notice_id = crate::notices::persist_cleanup_notice(
+                            &state,
+                            key,
+                            notice,
+                            session_title,
+                            outcome.notice_paths.clone(),
+                        )
+                        .await;
                     }
                     (axum::Json(outcome).into_response(), None, None)
                 }
@@ -6651,7 +6660,7 @@ async fn finish_replacement(
     // shows a checkout notice wherever a Delete's result is
     // shown, so whatever the host reports is passed on rather than assumed
     // away.
-    let delete_notice = match client
+    let (delete_notice, delete_notice_paths) = match client
         .delete_session_fenced(id, guard, false, bulk, false)
         .await
     {
@@ -6661,7 +6670,10 @@ async fn finish_replacement(
                 state.trash_requests.changed(claim.host);
                 state.manager.events().bump();
             }
-            outcome.notice
+            (
+                outcome.notice,
+                crate::notices::clean_notice_paths(outcome.notice_paths),
+            )
         }
         // Something else, such as a Delete that an agent asked for, can remove the
         // source between Replace's create and this removal. The source is gone
@@ -6677,7 +6689,7 @@ async fn finish_replacement(
             if crate::error_kind_is_a_supervisor_reply(&delete_error)
                 && crate::error_kind(&delete_error) == ErrorKind::NotFound =>
         {
-            None
+            (None, Vec::new())
         }
         Err(delete_error) => {
             log_partial("remove original");
@@ -6689,6 +6701,7 @@ async fn finish_replacement(
         entry_uuid: claim.entry_uuid.clone(),
         session: created,
         delete_notice,
+        delete_notice_paths,
     })
 }
 
@@ -6699,6 +6712,8 @@ pub(crate) struct Replaced {
     pub(crate) entry_uuid: String,
     pub(crate) session: farhelm_proto::SessionInfo,
     pub(crate) delete_notice: Option<String>,
+    /// Whole paths left by deleting the source, shared by the bell and the app reply.
+    pub(crate) delete_notice_paths: Vec<String>,
 }
 
 /// `POST /api/sessions/{id}/replace` — recreate `id` under a brand-new id on
@@ -6752,16 +6767,29 @@ pub(crate) async fn replace_session(
                 entry_uuid,
                 session,
                 delete_notice,
+                delete_notice_paths,
             }) => {
                 let delete_notice_id = match delete_notice.clone() {
                     Some(notice) => {
-                        crate::notices::persist_cleanup_notice(&state, key.clone(), notice).await
+                        crate::notices::persist_cleanup_notice(
+                            &state,
+                            key.clone(),
+                            notice,
+                            session_title.clone(),
+                            delete_notice_paths.clone(),
+                        )
+                        .await
                     }
                     None => None,
                 };
                 match qualify_session_info(&entry_uuid, session) {
                     Ok(session) => (
-                        replace_reply(session, delete_notice, delete_notice_id),
+                        replace_reply(
+                            session,
+                            delete_notice,
+                            delete_notice_id,
+                            delete_notice_paths,
+                        ),
                         None,
                         None,
                     ),
@@ -6783,11 +6811,13 @@ fn replace_reply(
     session: farhelm_proto::SessionInfo,
     delete_notice: Option<String>,
     delete_notice_id: Option<i64>,
+    delete_notice_paths: Vec<String>,
 ) -> axum::response::Response {
     axum::Json(farhelm_proto::SessionReplaceReply {
         session,
         delete_notice,
         delete_notice_id,
+        delete_notice_paths,
     })
     .into_response()
 }

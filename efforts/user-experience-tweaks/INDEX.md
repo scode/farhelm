@@ -4,7 +4,7 @@
 
 - [Agent commands](#agent-commands) (1)
 - [Agent setup and restart](#agent-setup-and-restart) (2)
-- [Checkouts and trash](#checkouts-and-trash) (5)
+- [Checkouts and trash](#checkouts-and-trash) (4)
 - [Containers and sandboxes](#containers-and-sandboxes) (6)
 - [Conversations and agent activity](#conversations-and-agent-activity) (11)
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (5)
 - [Requests and approvals](#requests-and-approvals) (2)
-- [Sessions and window controls](#sessions-and-window-controls) (15)
+- [Sessions and window controls](#sessions-and-window-controls) (13)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (8)
 - [Tunnels](#tunnels) (1)
@@ -40,10 +40,6 @@
   reply.
 
 ## Checkouts and trash
-
-- [`left-behind-folder-path-not-copyable.md`](left-behind-folder-path-not-copyable.md) — After a Delete that could not
-  archive its checkout, the bell names the folder left on the host, but the path cannot be selected or copied
-  (`rail_notices.rs:660`), so the user retypes it for SSH.
 
 - [`trash-rows-hide-session-and-path.md`](trash-rows-hide-session-and-path.md) — Trash tells users to copy files out on
   the host, but a row shows only a timestamped folder name, never the session or full path (`trash/dialog.rs:918`), and
@@ -382,10 +378,6 @@
   the only keys that scroll a terminal's history, and on Linux ordinary paste too, without saying the list is
   incomplete, so users conclude they do not exist.
 
-- [`rail-notices-lack-date-and-session.md`](rail-notices-lack-date-and-session.md) — Most entries in the rail's
-  notifications show no date, and a Delete's cleanup notice names only the host, so after some time away the user cannot
-  tell which deleted session it is about.
-
 - [`row-menu-lacks-restart.md`](row-menu-lacks-restart.md) — The row menu of an ended or interrupted session offers
   Clone, Replace with, Replace, Stop and Delete but no Restart, so a user who wants the conversation back is led to
   Replace, which discards it.
@@ -433,10 +425,6 @@
 - [`unnamed-sessions-share-folder-name.md`](unnamed-sessions-share-folder-name.md) — Sessions started without a name in
   the same folder all get the folder's name, so several agents in one project look alike in the list, and a Stop or
   Delete question that names "app" fits all of them.
-
-- [`delete-notice-omits-host-or-session.md`](delete-notice-omits-host-or-session.md) — After a Delete, the notice about
-  a checkout left behind or a container still running names no host and no session, and the row is gone by then. The
-  bell's version names the host but not the session.
 
 ## Settings and configuration transfer
 

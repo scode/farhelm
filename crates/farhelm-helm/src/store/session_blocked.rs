@@ -514,6 +514,8 @@ mod tests {
             .record_late_delete(
                 SessionKey::new(host, "former"),
                 "Checkout left at /work/left".into(),
+                "Former session".into(),
+                vec!["/work/left".into()],
                 Arc::new(crate::manager::FleetEvents::default()),
             )
             .await

@@ -97,6 +97,13 @@ pub enum NoticeContent {
         /// also what every notice saved without this field means.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<LateProblem>,
+        /// Cleanup notices have no `problem` to hold the title. Older ones
+        /// recorded only the detail, so their session may no longer be known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_title: Option<String>,
+        /// Whole host paths for copying. Never reconstruct them from `detail`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        paths: Vec<String>,
     },
     /// Cleanup removed the environment before the helm saved this app-wide notice.
     /// Keep the place as it was named at launch. Even the container host
@@ -113,6 +120,21 @@ pub enum NoticeContent {
     // database and skips any it still finds, so no client meets the kind.
 }
 
+impl NoticeContent {
+    /// A late problem keeps its title inside the problem, as in existing
+    /// saved rows. Only a cleanup notice uses the separate title field.
+    pub fn late_session_title(&self) -> Option<&str> {
+        match self {
+            Self::LateDelete {
+                problem: Some(problem),
+                ..
+            } => Some(&problem.session_title),
+            Self::LateDelete { session_title, .. } => session_title.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 /// Stable identity and first observation belong to the notice, not to each removal attempt. Resolved notices are
 /// always served as read.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -124,4 +146,30 @@ pub struct Notice {
     pub read: bool,
     pub resolved: bool,
     pub content: NoticeContent,
+}
+
+/// The helm reads these snapshots back after an upgrade. A saved problem
+/// must keep its title and an older cleanup must acquire neither a title
+/// nor paths inferred from its prose.
+#[cfg(test)]
+#[farhelm_testtrace::test]
+fn late_delete_preserves_saved_problems_and_optional_cleanup_context() {
+    use serde_json::json;
+    let cleanup = json!({"kind": "late_delete", "detail": "left /work/bar in place"});
+    let problem = json!({
+        "kind": "late_delete", "detail": "busy",
+        "problem": {"action": "delete", "outcome": "failed", "session_title": "Build"}
+    });
+    let mut named = cleanup.clone();
+    named["session_title"] = json!("Check");
+    named["paths"] = json!(["/work/bar"]);
+    for (row, title) in [
+        (cleanup, None),
+        (problem, Some("Build")),
+        (named, Some("Check")),
+    ] {
+        let notice: NoticeContent = serde_json::from_value(row.clone()).unwrap();
+        assert_eq!(notice.late_session_title(), title);
+        assert_eq!(serde_json::to_value(notice).unwrap(), row);
+    }
 }

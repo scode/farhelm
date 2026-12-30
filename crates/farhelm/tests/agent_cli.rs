@@ -1705,6 +1705,7 @@ fn delete_transmits_consent_reports_notices_and_keeps_lost_outcomes_unknown() {
             outcome: AgentOutcome::Ok {
                 reply: AgentReply::Deleted {
                     outcome: farhelm_proto::SessionDeleteOutcome {
+                        notice_paths: Vec::new(),
                         notice: Some("checkout preserved\ninspect it".into()),
                         archived: false,
                         notice_id: None,

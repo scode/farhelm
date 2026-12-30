@@ -85,7 +85,8 @@ and feedback-announcements-help parts; the waiting policy and the sender are in 
 - R-DEVQF: Resolving a notice also marks it read, so reopening retained history never re-alerts it.
 - R-068V0: Save each Delete or Replace cleanup notice once per host and session, best effort, whoever asked and however
   the reply went. Wake the feed on insert, preserve the original notice and read state on repeat, and include the saved
-  ID in a timely app reply. Past the helm's reply deadline, also save why a Delete or Replace, or the app's plain Stop,
+  ID in a timely app reply. A saved cleanup notice also keeps the session's title and the left-behind folder paths it
+  could keep, when known. Past the helm's reply deadline, also save why a Delete or Replace, or the app's plain Stop,
   Restart, Rename, ordinary create, tab open or tab close, failed or could not be confirmed (a whole-environment Delete
   follows R-3575J), and any tabs a late plain Stop could not close or check. Keep these problems separate from cleanup
   notices. A newer problem for the same host, session and action replaces the old one with a fresh unread ID. Each
@@ -197,6 +198,12 @@ Replace that fails because its source was already gone before the replacement wa
 failure (one gone by the time it is removed is no failure: R-WBB7X). A timely failure carries its own text in the reply
 and adds nothing to this history.
 
+Besides the supervisor's words, a cleanup notice keeps the session's title from before the Delete and the folders the
+supervisor listed. Both are optional: a notice saved earlier has neither, and one from a supervisor that sends no list
+has no folders. The title is bounded like a late problem's. A path too long to keep, or beyond the number kept, is left
+out whole, never shortened, because the app offers it for copying; the notice's words still come from the supervisor
+unchanged.
+
 The helm saves late failures and unconfirmed outcomes of the app's plain Stop, Restart, Rename, ordinary create, tab
 open and tab close the same way, including bulk actions (R-W9SPS). A late tab close's answer that the tab, session or
 host no longer exists adds nothing (R-W9PAV). A late plain Stop saves its notice of tabs it could not close or check
@@ -209,6 +216,7 @@ the key so each tab's close has a row of its own. A create has no session ID yet
 intended name (R-RY0KN) to identify the session and each attempt gets a separate key.
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_keeps_its_checkout_notice_in_the_feed,
+test:crates/farhelm-helm/src/notices.rs::clean_notice_paths_keeps_whole_paths_in_order,
 test:crates/farhelm-helm/src/sessions_tests.rs::late_session_problems_distinguish_a_refusal_from_a_lost_answer,
 test:crates/farhelm-helm/src/sessions_tests.rs::timely_session_problems_stay_in_the_reply,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_close_of_an_absent_tab_adds_no_notice,

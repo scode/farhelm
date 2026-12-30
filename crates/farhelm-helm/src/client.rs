@@ -4264,9 +4264,13 @@ impl SupervisorClient {
             .await?
         {
             ControlMsg::SessionDeleted {
-                notice, archived, ..
+                notice,
+                notice_paths,
+                archived,
+                ..
             } => Ok(farhelm_proto::SessionDeleteOutcome {
                 notice,
+                notice_paths,
                 archived,
                 notice_id: None,
                 environment_remaining: None,
@@ -4291,7 +4295,7 @@ impl SupervisorClient {
         id: &str,
         failed_run: Option<farhelm_proto::FailedRun>,
         receiver: &mut Option<oneshot::Receiver<ControlMsg>>,
-    ) -> anyhow::Result<(farhelm_proto::SealOutcome, Option<String>)> {
+    ) -> anyhow::Result<(farhelm_proto::SealOutcome, Option<String>, Vec<String>)> {
         let req_id = self.req_id();
         match self
             .request_with_receiver(
@@ -4306,8 +4310,11 @@ impl SupervisorClient {
             .await?
         {
             ControlMsg::SessionDeletedOrSealed {
-                outcome, notice, ..
-            } => Ok((outcome, notice)),
+                outcome,
+                notice,
+                notice_paths,
+                ..
+            } => Ok((outcome, notice, notice_paths)),
             other => Err(wrong_reply("DeleteSessionOrSeal", &other)),
         }
     }

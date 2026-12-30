@@ -488,6 +488,7 @@ async fn agent_delete_relay_preserves_consent_and_refuses_self() {
     let token = credential_for(&h, &session.id).await;
     let reply = AgentReply::Deleted {
         outcome: farhelm_proto::SessionDeleteOutcome {
+            notice_paths: Vec::new(),
             notice: Some("checkout preserved".into()),
             archived: false,
             notice_id: None,

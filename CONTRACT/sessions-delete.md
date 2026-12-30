@@ -39,8 +39,9 @@ parts, and the notices bell in the notifications-notices part.
   destination: R-74JV4).
 - R-74JV4: A Delete or Replace that leaves a checkout unarchived is never silent: the notice says Farhelm could not
   finish moving the checkout to the trash (in a disposable environment, deleting it). It names the path, any possible
-  journaled destination and, where known, the reason. It appears wherever the result is shown and is also saved in the
-  rail's notices bell (best effort). A later Delete's result never replaces it.
+  journaled destination and, where known, the reason. It appears wherever the result is shown, with host and session
+  context when known in the app's band and Copy path for recorded left-behind folders, and is also saved in the rail's
+  notices bell (best effort). A later Delete's result never replaces it.
 
 **Delete and Replace notices**
 
@@ -51,10 +52,11 @@ parts, and the notices bell in the notifications-notices part.
 - R-3SVK0: An agent-requested Delete (`farhelm agent delete`) that succeeds always puts its Delete notices in the
   notices bell as well as in the agent's answer, even when its reply is timely. R-WJ1HG says where one that fails puts a
   Podman warning.
-- R-BBMQG: A Delete or Replace notice in the bell names the host and shows the cleanup details (checkout left behind
-  with path and reason, unconfirmed container stop), or, for one that ended after its reply deadline, names the session
-  and says that the Delete or Replace failed or could not be confirmed, and why. A late failure to delete a whole
-  sandbox or container names the host, says which of the two it is and why it failed, and names no session (R-3575J).
+- R-BBMQG: A Delete or Replace notice in the bell names the host and session (when known) and shows the cleanup details
+  (checkout left behind with path, Copy path when recorded, and reason, or unconfirmed container stop), or, for one that
+  ended after its reply deadline, names the session and says that the Delete or Replace failed or could not be
+  confirmed, and why. A late failure to delete a whole sandbox or container names the host, says which of the two it is
+  and why it failed, and names no session (R-3575J).
 - R-FN8KY: Reading a Delete or Replace notice in the bell, or dismissing its copy in the app's window, marks it resolved
   so it can be cleared.
 
@@ -183,11 +185,13 @@ test:crates/farhelm-supervisor/src/service/teardown.rs::archive_parent_sync_fail
 
 Delete completes with a visible notice that Farhelm could not finish moving the checkout to the trash (or, in a
 disposable environment, deleting it). The notice names the checkout path and, where known, the reason. Wherever Delete's
-result is shown, the notice is shown with it. In the app's window it stays until the user dismisses it or the window's
-session with its helm is reset; notices from several Deletes are shown together, and a new one scrolls into view without
-moving focus. A refused or failed archive step does not fail Delete: the session and its checkout registry row are
-retired and the reply carries the notice. After a failed move the folder may be at its journaled archive destination,
-and the notice then names that destination rather than claiming the folder stayed put.
+result is shown, the notice is shown with it. The app's window names the session and host with it when known, and offers
+Copy path for each left-behind folder path kept with the notice (R-068V0). When a failed move leaves the folder's
+location uncertain, that includes the archive destination when it is known. In the app's window it stays until the user
+dismisses it or the window's session with its helm is reset; notices from several Deletes are shown together, and a new
+one scrolls into view without moving focus. A refused or failed archive step does not fail Delete: the session and its
+checkout registry row are retired and the reply carries the notice. After a failed move the folder may be at its
+journaled archive destination, and the notice then names that destination rather than claiming the folder stayed put.
 
 The notice is saved in the rail's notices bell once per deleted session, however the reply went (R-CP3RF, R-3SVK0), and
 stays until the user clears it or its host is removed (R-GSDNM). Dismissing it in the app's window marks the saved one
@@ -200,6 +204,7 @@ test:crates/farhelm-supervisor/src/service/teardown.rs::archive_parent_sync_fail
 test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_passes_the_supervisors_notice_to_the_caller,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_reply_carries_the_source_deletes_notice,
 test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::dismiss_marks_only_the_bands_saved_notices_read,
+test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::a_path_notice_keeps_the_scroll_stop_and_tab_reveals_copy,
 test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::a_delete_whose_checkout_was_not_archived_shows_the_helms_words_in_the_band,
 test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::a_later_notice_joins_the_band_and_one_with_nothing_to_report_keeps_it,
 test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::a_notice_added_to_a_full_band_scrolls_into_view_and_focus_stays,
@@ -235,11 +240,12 @@ test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_delete_keeps_the_containe
 
 ### R-BBMQG: What a Delete or Replace notice in the bell shows
 
-Beyond R-CP3RF (which notices are saved), such a notice names the host. A whole-environment failure names the sandbox or
-container alone (R-3575J). If a session Delete or Replace failed, it names the session, says so and gives the reason. If
-its outcome could not be confirmed, it says that instead and never calls it a failure. Otherwise it shows the Delete's
-cleanup details, including the path and reason for any checkout left behind and any container whose stop could not be
-confirmed.
+Beyond R-CP3RF (which notices are saved), such a notice names the host and, when it was recorded, the session. A
+whole-environment failure names the sandbox or container alone (R-3575J). If a session Delete or Replace failed, it says
+so and gives the reason. If its outcome could not be confirmed, it says that instead and never calls it a failure.
+Otherwise it shows the Delete's cleanup details, including the path and reason for any checkout left behind and any
+container whose stop could not be confirmed. Each left-behind folder path kept with the notice has Copy path (R-068V0).
+Older saved notices have neither the button nor, for a cleanup notice, the session.
 
 When a kept sandbox's or container's discarded checkout could not be moved aside, this notice says how the Delete ended,
 and a trash cleanup notice can name the same folder (`CONTRACT/checkouts-trash.md`, R-20W3N). Both stay: only the second
@@ -247,6 +253,7 @@ offers Retry now and resolves when the folder is gone.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::late_delete_and_replace_notices_say_how_they_ended_and_name_the_session,
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::a_cleanup_notice_names_the_session_and_copies_each_recorded_path,
 test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::a_whole_environment_failure_names_the_machine_without_a_session,
 review
 

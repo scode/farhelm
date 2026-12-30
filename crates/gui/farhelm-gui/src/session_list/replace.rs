@@ -55,10 +55,10 @@ use serde_json::json;
 
 use super::bulk::BulkStatement;
 use super::replace_yolo::{self, Surface};
-use super::{SessionList, delete, menu, outcome, selection};
+use super::{SessionList, delete, delete_notice, menu, outcome, selection};
 use crate::components::{HoverHelp, Tier};
 use crate::focus::{self, Mark};
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::HostSentence;
 use crate::operations::{Command, HelmMarker, NotStarted, OpKey, Outcome, Settled, Work};
 use crate::prompt::{Answer, Question};
 use crate::{local_state, session};
@@ -211,6 +211,7 @@ pub(crate) fn launcher_warning(row: &SessionRow) -> (Option<String>, DeleteGuard
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Frozen {
     pub(crate) key: String,
+    source: delete_notice::Source,
     pub(crate) guard: DeleteGuard,
     pub(crate) surface: Surface,
     /// One warning covers both the unsent draft and local recovery copies. Either can
@@ -232,6 +233,8 @@ fn question(
     surface: Surface,
     warned_about_draft: bool,
 ) -> Question<Frozen> {
+    let source = delete_notice::Source::from_row(row);
+    let title = source.title.clone();
     let mut question = Question::new(
         "Replace session",
         Answer::new(
@@ -241,6 +244,7 @@ fn question(
         ),
         Frozen {
             key: key.to_owned(),
+            source,
             guard,
             surface,
             warned_about_draft,
@@ -258,7 +262,6 @@ fn question(
         return question.line(bulk_consequence(row).text());
     }
     let question = question.line(consequence(row));
-    let title = HostText::from_host(row.info.title.as_str());
     question
         .line(
             HostSentence::new(SharedString::from(format!("session-replace-title-{key}")))
@@ -415,7 +418,14 @@ pub(crate) fn begin<'a>(
     let guard = delete::guard(row);
     let loss = crate::drafts::replacement_loss(key, cx);
     if !asks(row, skipped, loss) {
-        send(key, guard, surface, window, cx);
+        send_plain(
+            key,
+            Some(&delete_notice::Source::from_row(row)),
+            guard,
+            surface,
+            window,
+            cx,
+        );
         return None;
     }
     Some(move || question(key, row, guard, surface, loss))
@@ -428,8 +438,9 @@ pub(crate) fn confirm(frozen: Frozen, window: &mut Window, cx: &mut App) {
         replace_yolo::source_changed(&frozen.key, None, cx);
         return;
     }
-    send(
+    send_plain(
         &frozen.key,
+        Some(&frozen.source),
         frozen.guard,
         frozen.surface,
         window.window_handle(),
@@ -466,12 +477,23 @@ impl Sent {
     }
 }
 
-/// Send `key`'s plain Replace with `guard`, asked on `surface` in `window`, for the user's answer now. A YOLO question an
-/// earlier Replace of the session met is closed by now (an open one refuses the Replace before its question opens), and
-/// the next one asked replaces it.
-/// Visible to the crate for the launcher's tests, which put a plain Replace in flight on the session's key.
+/// Put a plain Replace in flight without drawing a question, for tests of competing actions.
+#[cfg(test)]
 pub(crate) fn send(
     key: &str,
+    guard: DeleteGuard,
+    surface: Surface,
+    window: AnyWindowHandle,
+    cx: &mut App,
+) {
+    send_plain(key, None, guard, surface, window, cx);
+}
+
+/// Send the Replace authorized by this press. Keep the source from the question for
+/// the cleanup notice in case a filter has since hidden the session.
+fn send_plain(
+    key: &str,
+    source: Option<&delete_notice::Source>,
     guard: DeleteGuard,
     surface: Surface,
     window: AnyWindowHandle,
@@ -481,7 +503,7 @@ pub(crate) fn send(
         baseline: Rc::new(crate::drafts::replacement_baseline(key, cx)),
         ..Sent::single(guard, surface, Mark::take(cx))
     };
-    send_as(key, sent, None, window, cx);
+    send_as(key, source, sent, None, window, cx);
 }
 
 /// Settle the YOLO question by sending a guarded replacement or confirming
@@ -495,7 +517,15 @@ pub(super) fn send_after_yolo_question(
     window: AnyWindowHandle,
     cx: &mut App,
 ) {
-    send_as(key, Sent { mark, ..original }, Some(answer), window, cx);
+    // A YOLO answer requires a live row (R-WCVME).
+    send_as(
+        key,
+        None,
+        Sent { mark, ..original },
+        Some(answer),
+        window,
+        cx,
+    );
 }
 
 /// Send `key`'s Replace as `sent` says, unless a host change is in flight ([`menu::refuse_for_host_change`]) or the
@@ -504,6 +534,7 @@ pub(super) fn send_after_yolo_question(
 /// for the user to ask again, so the session's line says that too.
 fn send_as(
     key: &str,
+    source: Option<&delete_notice::Source>,
     sent: Sent,
     answer: Option<YoloAnswer>,
     window: AnyWindowHandle,
@@ -514,7 +545,8 @@ fn send_as(
         say_yolo_allowed(key, allowed_on, cx);
         return;
     }
-    if let Err(refused) = start_sent(key, sent, answer, window, |_| {}, cx) {
+    let labels = delete_notice::Labels::capture(key, source, cx);
+    if let Err(refused) = start_sent(key, labels, sent, answer, window, |_| {}, cx) {
         let busy = matches!(refused, NotStarted::Busy(_));
         super::bulk::not_sent(key, Work::Replace, "Replace", refused, cx);
         // The other reasons leave no line, so one that is there is about something else.
@@ -559,6 +591,7 @@ pub(super) fn say_yolo_allowed(key: &str, host: Option<HostSentence>, cx: &mut A
 /// busy refusal this returns.
 pub(super) fn start(
     key: &str,
+    labels: delete_notice::Labels,
     guard: DeleteGuard,
     mark: Mark,
     window: AnyWindowHandle,
@@ -574,7 +607,7 @@ pub(super) fn start(
         surface: Surface::Row,
         mark,
     };
-    start_sent(key, sent, None, window, then, cx)
+    start_sent(key, labels, sent, None, window, then, cx)
 }
 
 /// Send `key`'s Replace as `sent` says through the operation store, its completion settling in `window` before `then`
@@ -582,6 +615,7 @@ pub(super) fn start(
 /// back.
 fn start_sent(
     key: &str,
+    labels: delete_notice::Labels,
     sent: Sent,
     answer: Option<YoloAnswer>,
     window: AnyWindowHandle,
@@ -595,7 +629,7 @@ fn start_sent(
         command(key, sent.guard, sent.bulk, answer),
         cx,
         move |settled, cx| {
-            settle_sent(&source, sent, window, settled, cx);
+            settle_sent(&source, labels, sent, window, settled, cx);
             // R-WCVME keeps the setting note off a Replace the helm is still waiting for.
             // A lost create answer also gives a 504, but ends the Replace.
             if matches!(&settled.outcome, Outcome::Refused(refusal) if !refusal.has(HelmMarker::HostReplyBound))
@@ -623,7 +657,14 @@ fn start_sent(
 ///
 /// The launcher's Replace with does not come here: its YOLO refusal asks the launcher's own question in the launcher
 /// (with its guarded answer), and only its success goes through [`settle`].
-fn settle_sent(source: &str, sent: Sent, window: AnyWindowHandle, settled: &Settled, cx: &mut App) {
+fn settle_sent(
+    source: &str,
+    labels: delete_notice::Labels,
+    sent: Sent,
+    window: AnyWindowHandle,
+    settled: &Settled,
+    cx: &mut App,
+) {
     if let Outcome::Refused(refusal) = &settled.outcome {
         if refusal.has(HelmMarker::YoloConfirmation)
             && replace_yolo::ask(source, sent, window, cx)
@@ -640,16 +681,16 @@ fn settle_sent(source: &str, sent: Sent, window: AnyWindowHandle, settled: &Sett
         outcome: settled.outcome.clone(),
         user_moved_on: settled.user_moved_on || focus::has_moved_on(&sent.mark, cx),
     };
-    settle(source, &settled, cx);
+    settle(source, labels, &settled, cx);
 }
 
 /// `source`'s Replace settled, from the row's question, the header's or the launcher's Replace with alike. A refusal is
 /// not handled here: plain Replace's is [`settle_sent`]'s, and Replace with's the launcher's. A success's reply
 /// ([`SessionReplaceReply`]) is the replacement's own session (its `id` the key the helm files it under) and, when the
-/// source's Delete carried one, its `delete_notice`, which goes to the Delete notice band whether or not the
-/// replacement opens; see the module docs. A reply that does not read so selects nothing and shows no notice.
+/// source's Delete carried one, its `delete_notice`. It goes to the band with the source's pre-dispatch labels
+/// and any paths in the reply whether or not the replacement opens. A malformed reply selects nothing and shows no notice.
 /// `settled.user_moved_on` is the caller's to combine with the mark of the answer it counts from.
-pub(crate) fn settle(source: &str, settled: &Settled, cx: &mut App) {
+pub(crate) fn settle(source: &str, labels: delete_notice::Labels, settled: &Settled, cx: &mut App) {
     let Outcome::Done(body) = &settled.outcome else {
         return;
     };
@@ -665,13 +706,23 @@ pub(crate) fn settle(source: &str, settled: &Settled, cx: &mut App) {
         session: replacement,
         delete_notice,
         delete_notice_id,
+        delete_notice_paths,
     })) = reply
     else {
         tracing::warn!("a Replace succeeded with a reply that does not read as its replacement");
         return;
     };
     let replacement = replacement.id.as_str();
-    super::delete_notice::publish(delete_notice, delete_notice_id, cx);
+    delete_notice::publish(
+        labels,
+        farhelm_proto::SessionDeleteOutcome {
+            notice: delete_notice,
+            notice_id: delete_notice_id,
+            notice_paths: delete_notice_paths,
+            ..Default::default()
+        },
+        cx,
+    );
     if local_state::selected(cx).as_deref() != Some(source) {
         return;
     }

@@ -4167,6 +4167,10 @@ pub struct SessionDeleteOutcome {
     /// The saved cleanup notice, so Dismiss can mark it read. Only the helm sets this, and only on a client reply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice_id: Option<i64>,
+    /// Left-behind checkout paths for copying, even if saving the notice failed.
+    /// Empty on agent replies and when the supervisor supplied only prose (R-CJASV).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notice_paths: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived: bool,
     /// Set when the Delete of a session in a disposable environment kept
@@ -4330,6 +4334,9 @@ pub struct SessionReplaceReply {
     /// The source Delete's saved notice, with the same omissions as [`SessionDeleteOutcome::notice_id`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete_notice_id: Option<i64>,
+    /// These belong to the source Delete, independently of the replacement's own folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delete_notice_paths: Vec<String>,
 }
 
 /// The original managed-checkout request retained under one authenticated key.
@@ -5113,15 +5120,16 @@ pub enum ControlMsg {
     /// handle on a possibly-running agent is the one outcome that must never
     /// happen silently).
     ///
-    /// `notice` is set when the delete completed but left something for the
-    /// user to know about, today a managed checkout it could not archive
-    /// safely and left in place (R-0H21T, R-74JV4: archiving
-    /// never blocks Delete, and the outcome must never be silent). Additive:
-    /// an older receiver ignores it and still sees a successful delete.
+    /// `notice` describes cleanup issues after a successful Delete (R-0H21T, R-74JV4).
+    /// It stands on its own for peers that ignore `notice_paths`.
     SessionDeleted {
         req_id: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         notice: Option<String>,
+        /// Untrusted host paths for display and copying. An uncertain move can
+        /// name both locations without establishing which one holds the checkout.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        notice_paths: Vec<String>,
         /// True only after this Delete archived a managed checkout. Clients
         /// use it for a local cue; session disappearance alone is not proof.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -5172,6 +5180,9 @@ pub enum ControlMsg {
         outcome: SealOutcome,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         notice: Option<String>,
+        /// As on `SessionDeleted`, for a checkout left in a kept environment.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        notice_paths: Vec<String>,
     },
     /// Read metadata without resuming or stopping anything. For a create,
     /// supply `cwd`, `named_start` and the proposed launch in `with`. For Restart,
@@ -8681,6 +8692,7 @@ mod tests {
         let reply = AgentReply::Deleted {
             outcome: SessionDeleteOutcome {
                 notice: Some("checkout preserved".into()),
+                notice_paths: vec![],
                 archived: false,
                 notice_id: None,
                 environment_remaining: None,
@@ -9509,6 +9521,7 @@ mod tests {
             req_id: 12,
             archived: false,
             notice: None,
+            notice_paths: vec![],
         };
         assert_eq!(
             serde_json::to_value(&deleted).unwrap(),
@@ -9523,6 +9536,7 @@ mod tests {
             req_id: 12,
             archived: false,
             notice: Some("left /work/bar-1 in place".to_string()),
+            notice_paths: vec![],
         };
         assert_eq!(
             serde_json::to_value(&noticed).unwrap(),
@@ -9540,6 +9554,32 @@ mod tests {
             .unwrap(),
             deleted
         );
+    }
+
+    /// Older supervisors can report cleanup in prose alone. A newer one
+    /// can also send both possible locations of a checkout. The app needs
+    /// the exact paths even when there's no saved notice ID.
+    #[farhelm_testtrace::test]
+    fn delete_notice_paths_are_optional_and_preserve_both_locations() {
+        use serde_json::json;
+        let paths = json!(["/work/one two", "/work/trash/one two"]);
+        for mut wire in [
+            json!({"type":"session_deleted", "req_id":7, "notice":"move uncertain"}),
+            json!({"type":"session_deleted_or_sealed", "req_id":8, "notice":"move uncertain",
+                "outcome":{"kind":"deleted", "remaining":1}}),
+        ] {
+            let old: ControlMsg = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(serde_json::to_value(old).unwrap(), wire);
+            wire["notice_paths"] = paths.clone();
+            let current: ControlMsg = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(serde_json::to_value(current).unwrap(), wire);
+        }
+        let mut reply = json!({"notice":"move uncertain"});
+        let old: SessionDeleteOutcome = serde_json::from_value(reply.clone()).unwrap();
+        assert_eq!(serde_json::to_value(old).unwrap(), reply);
+        reply["notice_paths"] = paths;
+        let current: SessionDeleteOutcome = serde_json::from_value(reply.clone()).unwrap();
+        assert_eq!(serde_json::to_value(current).unwrap(), reply);
     }
 
     /// The frame codec must preserve Stop and Delete consent and both
@@ -9602,6 +9642,7 @@ mod tests {
                 req_id: 4,
                 archived: false,
                 notice: None,
+                notice_paths: vec![],
             },
         ] {
             let mut wire = Vec::new();
@@ -9717,6 +9758,7 @@ mod tests {
         let message = ControlMsg::SessionDeleted {
             req_id: 9,
             notice: None,
+            notice_paths: vec![],
             archived: true,
         };
         let value = serde_json::to_value(&message).unwrap();
@@ -13477,9 +13519,8 @@ mod tests {
         assert_eq!(serde_json::to_value(request).unwrap(), wire);
     }
 
-    /// The Replace reply was a bare session with `delete_notice` added beside its fields, and readers of it as a bare
-    /// session must keep working. Specified, over the helm's pinned session fixture: with no notice the reply is the
-    /// session's own JSON; with one it is that JSON plus `delete_notice`, and it decodes back to the same reply.
+    /// A Replace reply must still decode as a bare session, even when the
+    /// source Delete supplied copyable paths but the helm couldn't save its notice.
     #[farhelm_testtrace::test]
     fn session_replace_reply_is_the_session_plus_an_optional_delete_notice() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
@@ -13491,18 +13532,26 @@ mod tests {
             session: session.clone(),
             delete_notice_id: None,
             delete_notice: None,
-        };
-        assert_eq!(
-            serde_json::to_value(&bare).unwrap(),
-            serde_json::to_value(&session).unwrap()
-        );
-        let noted = SessionReplaceReply {
-            delete_notice: Some("the checkout moved to the trash".into()),
-            ..bare
+            delete_notice_paths: vec![],
         };
         let mut wire = serde_json::to_value(&session).unwrap();
-        wire["delete_notice"] = serde_json::json!("the checkout moved to the trash");
+        assert_eq!(serde_json::to_value(&bare).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<SessionReplaceReply>(wire.clone()).unwrap(),
+            bare
+        );
+        let noted = SessionReplaceReply {
+            delete_notice: Some("left /work/bar in place".into()),
+            delete_notice_paths: vec!["/work/bar".into()],
+            ..bare
+        };
+        wire["delete_notice"] = serde_json::json!("left /work/bar in place");
+        wire["delete_notice_paths"] = serde_json::json!(["/work/bar"]);
         assert_eq!(serde_json::to_value(&noted).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<SessionInfo>(wire.clone()).unwrap(),
+            session
+        );
         assert_eq!(
             serde_json::from_value::<SessionReplaceReply>(wire).unwrap(),
             noted

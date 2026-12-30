@@ -1059,6 +1059,15 @@ impl Supervisor {
             .and_then(Reaped::podman_notice)
             .into_iter()
             .collect();
+        // Record the exact paths for copying in the order the notice names
+        // them. An uncertain move can leave two possible locations. Podman
+        // warnings and queued removals have no unmanaged folder to report.
+        let mut notice_paths = Vec::new();
+        let mut record_path = |path: String| {
+            if !notice_paths.contains(&path) {
+                notice_paths.push(path);
+            }
+        };
         let mut archived = false;
         let mut released: Vec<String> = Vec::new();
         // Archives a `Discard` Delete moved into the trash: the final
@@ -1147,6 +1156,7 @@ impl Supervisor {
                                  the recorded path has no established ownership and is left untouched"
                             );
                             notices.push(notice);
+                            record_path(path.display().to_string());
                         }
                     }
                     crate::working_copies::AllocationState::Allocated
@@ -1212,6 +1222,10 @@ impl Supervisor {
                                     destination = ?skipped.may_have_moved,
                                     "the deleted session's checkout could not be archived and is no longer managed");
                                 notices.push(skipped.notice(&path, &row.canonical_root, disposition));
+                                record_path(path);
+                                if let Some(Some(destination)) = skipped.may_have_moved {
+                                    record_path(destination);
+                                }
                                 released.push(row.id.clone());
                             }
                         }
@@ -1248,6 +1262,7 @@ impl Supervisor {
                          it is no longer managed"
                     );
                     notices.push(disposition.late_release_notice(&late.path));
+                    record_path(late.path);
                 }
                 if !discard.is_empty() {
                     // The session is gone. The journal keeps the work for
@@ -1466,6 +1481,7 @@ impl Supervisor {
 
         Ok(farhelm_proto::SessionDeleteOutcome {
             notice: (!notices.is_empty()).then(|| notices.join(" ")),
+            notice_paths,
             archived,
             notice_id: None,
             environment_remaining: None,
@@ -4424,7 +4440,9 @@ mod tests {
 
     /// Fail the move only after Delete has journaled it. An earlier
     /// refusal could leave an ordinary archive or even a live session,
-    /// neither of which exercises the handoff to the remover.
+    /// neither of which exercises the handoff to the remover. Even if
+    /// that handoff fails, the folder is still scheduled for removal
+    /// and must not be offered as a checkout left for the user.
     async fn discard_with_fault(
         state: &StateDir,
         root: &std::path::Path,
@@ -4461,6 +4479,10 @@ mod tests {
             )
             .await
             .unwrap_or_else(|_| panic!("finish the delete"));
+        assert!(
+            deleted.notice_paths.is_empty(),
+            "Trash still owns this checkout"
+        );
         (
             sup,
             checkout,
@@ -4938,7 +4960,8 @@ mod tests {
     /// still name the candidate it leaves untouched, without adopting its inode
     /// or treating that diagnostic path as authority to archive unknown content.
     ///
-    /// The name goes into the Delete's own notice as well as the log: R-74JV4
+    /// The name goes into the Delete's own notice and its list of paths
+    /// for copying as well as the log. R-74JV4
     /// makes the user, who deleted the session from
     /// the UI and never sees the supervisor log, the one who must learn a
     /// folder was left behind.
@@ -4990,6 +5013,7 @@ mod tests {
         );
         let Ok(farhelm_proto::SessionDeleteOutcome {
             notice: Some(notice),
+            notice_paths,
             archived: false,
             ..
         }) = sup
@@ -4998,6 +5022,7 @@ mod tests {
         else {
             panic!("explicit Delete retires only the unresolved metadata, with a notice");
         };
+        assert_eq!(notice_paths, [unknown.to_str().unwrap()]);
         assert!(
             notice.contains(unknown.to_str().unwrap()) && notice.contains("left untouched"),
             "the Delete's own result names the preserved path: {notice}"
@@ -5506,12 +5531,14 @@ mod tests {
         std::fs::set_permissions(&archive_root, std::fs::Permissions::from_mode(0o755)).unwrap();
         let Ok(farhelm_proto::SessionDeleteOutcome {
             notice: Some(notice),
+            notice_paths,
             archived: false,
             ..
         }) = result
         else {
             panic!("a refused archive rename still deletes the session, with a notice");
         };
+        assert_eq!(notice_paths, [source.to_str().unwrap()]);
         assert!(
             notice.contains("stays where it is")
                 && notice.contains(&source.display().to_string())
@@ -5704,8 +5731,8 @@ mod tests {
     /// Why it matters: this failure used to keep the session and its journal
     /// for a retry that could repeat the failure forever; R-0H21T makes
     /// archiving never block Delete. Because the
-    /// rename already happened, the notice must name the archive destination the folder may be at,
-    /// not claim it stayed put. Specified, for either failing parent barrier: the
+    /// rename already happened, the notice must name the archive destination the folder may be at
+    /// and offer both paths for copying, source first. Specified, for either failing parent barrier: the
     /// delete succeeds with such a notice, the checkout is released, and the
     /// moved checkout is intact exactly once in the archive. This drives the
     /// actual fsync seam, not a failure next to it.
@@ -5800,6 +5827,7 @@ mod tests {
             // stayed put.
             let Ok(farhelm_proto::SessionDeleteOutcome {
                 notice: Some(notice),
+                notice_paths,
                 archived: false,
                 ..
             }) = result
@@ -5832,6 +5860,10 @@ mod tests {
                 .map(|entry| entry.unwrap().path())
                 .collect();
             assert_eq!(moved.len(), 1, "the checkout was moved exactly once");
+            assert_eq!(
+                notice_paths,
+                [source.to_str().unwrap(), moved[0].to_str().unwrap()]
+            );
             assert!(
                 notice.contains(&moved[0].display().to_string()),
                 "the notice names the archive destination the folder reached: {notice}"

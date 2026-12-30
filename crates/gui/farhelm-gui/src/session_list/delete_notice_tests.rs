@@ -7,20 +7,21 @@
 //! (`session-menu-<key>`, then `session-menu-delete`) on an ended session with no tabs, which deletes without asking,
 //! so each test reaches the reply in one step; the tests of a full band hand it notices directly. The band is
 //! `session-delete-notice`, its notices are read by [`band_notices`], the region they scroll in is
-//! `session-delete-notice-list` and its button `session-delete-notice-dismiss`. Replace's notice, which goes to the
+//! `session-delete-notice-list` and the Dismiss button `session-delete-notice-dismiss`. Replace's notice, which goes to the
 //! same band, is tested beside Replace's other completions (`lifecycle_tests.rs`), a bulk Delete's in `bulk_tests.rs`,
 //! and an environment Delete's "stays" count in `environment_delete_tests.rs`.
 
 use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::FakeHelm;
-use gpui::{DriverNode, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use farhelm_proto::SessionDeleteOutcome;
+use gpui::{App, DriverNode, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use serde_json::{Value, json};
 
 use super::delete;
 use super::delete_notice::{self, BAND_ID, DISMISS_ID, LIST_ID, MAX_HEIGHT, TEXT_ID_PREFIX};
 use super::host_rail::tests::hover_help;
-use super::menu_tests::{any_layer, drawn, ended, snapshot};
-use super::tests::{open_main, selected, session};
+use super::menu_tests::{any_layer, drawn, ended, plain_snapshot, snapshot};
+use super::tests::{change, listing_meta, open_main, selected, session};
 use crate::components::{CUE_INSET, CUE_WIDTH};
 use crate::test_support::{self, focused_id, frame, terminal_focused};
 use crate::{focus, session_list::selection};
@@ -66,6 +67,18 @@ fn delete_answered(
     button: &'static str,
     reply: Option<Value>,
 ) {
+    let id = start_delete(fake, cx, button);
+    fake.reply(id, 200, reply);
+    test_support::settle(cx);
+    let key = button.strip_prefix("session-menu-").unwrap_or(button);
+    assert!(
+        cx.update(|_, cx| delete::confirmed_gone(key, cx)),
+        "the premise: {key}'s Delete completed"
+    );
+}
+
+/// Leave the request pending so the test can push a removal before the reply, as the helm does.
+fn start_delete(fake: &mut FakeHelm, cx: &mut VisualTestContext, button: &'static str) -> u64 {
     for command in fake.commands() {
         fake.reply(command.id, 200, None);
     }
@@ -82,12 +95,19 @@ fn delete_answered(
     let [id] = deletes[..] else {
         panic!("one Delete was sent from {button}: {deletes:?}");
     };
-    fake.reply(id, 200, reply);
-    test_support::settle(cx);
-    let key = button.strip_prefix("session-menu-").unwrap_or(button);
-    assert!(
-        cx.update(|_, cx| delete::confirmed_gone(key, cx)),
-        "the premise: {key}'s Delete completed"
+    id
+}
+
+/// Inject an entry without labels or paths for tests of the band independent of a session.
+pub(super) fn text_only(text: String, notice_id: Option<i64>, cx: &mut App) {
+    delete_notice::publish(
+        Default::default(),
+        SessionDeleteOutcome {
+            notice: Some(text),
+            notice_id,
+            ..Default::default()
+        },
+        cx,
     );
 }
 
@@ -161,7 +181,7 @@ fn left_at(number: usize) -> String {
 fn fill(cx: &mut VisualTestContext) {
     cx.update(|_, cx| {
         for number in 1..=FULL {
-            delete_notice::publish(Some(left_at(number)), None, cx);
+            text_only(left_at(number), None, cx);
         }
     });
     test_support::settle(cx);
@@ -184,8 +204,8 @@ fn fill(cx: &mut VisualTestContext) {
 /// Before the band the GPUI app played only the trash cue and
 /// dropped the notice. The band is the old `.delete-notice`, in its place under the status segments and above the
 /// rows, with the helm's words as they are and a Dismiss named as the old one was. Specified: before b's Delete is
-/// answered no band is drawn; once the helm answers it with a not-archived notice, the band shows exactly the helm's
-/// words, below the status segments and above a's row, and its Dismiss is a button whose name and hover help are both
+/// answered no band is drawn. The notice text preserves the helm's words below the session label. The band sits
+/// below the status segments and above a's row, and its Dismiss is a button whose name and hover help are both
 /// "Dismiss".
 #[gpui::test]
 fn a_delete_whose_checkout_was_not_archived_shows_the_helms_words_in_the_band(
@@ -275,12 +295,12 @@ fn dismiss_marks_only_the_bands_saved_notices_read(cx: &mut TestAppContext) {
 #[gpui::test]
 fn dismiss_leaves_a_notice_that_arrived_after_the_frame_unread(cx: &mut TestAppContext) {
     let (mut fake, cx) = window(cx);
-    cx.update(|_, cx| delete_notice::publish(Some(left_at(1)), Some(41), cx));
+    cx.update(|_, cx| text_only(left_at(1), Some(41), cx));
     test_support::settle(cx);
     assert_eq!(band_notices(cx), [left_at(1)]);
     let at = test_support::center(cx, DISMISS_ID);
     cx.update(|window, cx| {
-        delete_notice::publish(Some(left_at(2)), Some(63), cx);
+        text_only(left_at(2), Some(63), cx);
         test_support::click_before_redraw(at, window, cx);
     });
     test_support::settle(cx);
@@ -340,7 +360,7 @@ fn a_later_notice_joins_the_band_and_one_with_nothing_to_report_keeps_it(cx: &mu
     test_support::click(cx, DISMISS_ID);
     test_support::settle(cx);
     assert!(!drawn(cx, BAND_ID), "one Dismiss clears every notice");
-    cx.update(|_, cx| delete_notice::publish(Some(NOT_ARCHIVED.to_owned()), None, cx));
+    cx.update(|_, cx| text_only(NOT_ARCHIVED.to_owned(), None, cx));
     test_support::settle(cx);
     assert_eq!(
         band_notices(cx),
@@ -392,7 +412,7 @@ fn a_notice_added_to_a_full_band_scrolls_into_view_and_focus_stays(cx: &mut Test
         "the premise: the user is reading the oldest notices: {shown:?}"
     );
 
-    cx.update(|_, cx| delete_notice::publish(Some(left_at(FULL + 1)), None, cx));
+    cx.update(|_, cx| text_only(left_at(FULL + 1), None, cx));
     test_support::settle(cx);
     let shown = notices_in_view(cx);
     assert!(
@@ -409,7 +429,7 @@ fn a_notice_added_to_a_full_band_scrolls_into_view_and_focus_stays(cx: &mut Test
 #[gpui::test]
 fn a_full_band_shows_that_there_are_more_notices(cx: &mut TestAppContext) {
     let (_fake, cx) = window(cx);
-    cx.update(|_, cx| delete_notice::publish(Some(left_at(0)), None, cx));
+    cx.update(|_, cx| text_only(left_at(0), None, cx));
     test_support::settle(cx);
     assert_eq!(thumb(cx), None, "one short notice is all there is");
     test_support::click(cx, DISMISS_ID);
@@ -437,14 +457,8 @@ fn a_full_band_shows_that_there_are_more_notices(cx: &mut TestAppContext) {
     );
 }
 
-/// R-A06TZ and R-KNSJK: the notices hold nothing focusable, so without a stop of their own a keyboard user could read
-/// only what the band happens to show. Specified, with the band full and focus on a's menu button: Shift+Tab reaches
-/// the notices, a region named "Delete notices"; Home there shows the oldest notice and not the newest, and End the
-/// newest and not the oldest.
-#[gpui::test]
-fn every_notice_in_a_full_band_can_be_reached_by_keyboard(cx: &mut TestAppContext) {
-    let (_fake, cx) = window(cx);
-    fill(cx);
+/// Walk backwards from the row below the band so the test exercises the actual Tab order.
+fn focus_notices(cx: &mut VisualTestContext) {
     test_support::click(cx, "session-menu-a");
     test_support::keys(cx, "escape");
     assert_eq!(
@@ -471,6 +485,15 @@ fn every_notice_in_a_full_band_can_be_reached_by_keyboard(cx: &mut TestAppContex
         .expect("the focused region is drawn");
     assert_eq!(region.role, Some(gpui::Role::Region));
     assert_eq!(region.label.as_deref(), Some("Delete notices"));
+}
+
+/// A keyboard user needs a stop even if none of the notices have a Copy path button.
+/// Home and End there reach the oldest and newest notices respectively (R-A06TZ).
+#[gpui::test]
+fn every_notice_in_a_full_band_can_be_reached_by_keyboard(cx: &mut TestAppContext) {
+    let (_fake, cx) = window(cx);
+    fill(cx);
+    focus_notices(cx);
 
     test_support::keys(cx, "home");
     let shown = notices_in_view(cx);
@@ -484,6 +507,207 @@ fn every_notice_in_a_full_band_can_be_reached_by_keyboard(cx: &mut TestAppContex
         shown.contains(&left_at(FULL)) && !shown.contains(&left_at(1)),
         "End shows the newest: {shown:?}"
     );
+}
+
+/// Adding the first button must leave the reader on the band's stop. After Home,
+/// Tab skips the text-only entries and reveals the button. Copy uses the raw path
+/// even though both its label and the button's name must escape it.
+#[gpui::test]
+fn a_path_notice_keeps_the_scroll_stop_and_tab_reveals_copy(cx: &mut TestAppContext) {
+    let (_fake, cx) = window(cx);
+    fill(cx);
+    focus_notices(cx);
+    let path = "/work/a\u{200b}";
+    cx.update(|_, cx| {
+        delete_notice::publish(
+            Default::default(),
+            SessionDeleteOutcome {
+                notice: Some("Check both folders.".into()),
+                notice_paths: vec![path.into(), "/trash/a".into()],
+                ..Default::default()
+            },
+            cx,
+        )
+    });
+    test_support::settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some(LIST_ID));
+    assert_eq!(band_notices(cx).len(), FULL + 1);
+    test_support::keys(cx, "home");
+    assert!(notices_in_view(cx).contains(&left_at(1)));
+    let prefix = format!("session-delete-notice-{FULL}");
+    let id = format!("{prefix}-copy-path-{path}");
+    assert_eq!(
+        test_support::label(cx, &format!("{prefix}-path-{path}")).as_deref(),
+        Some("/work/a<U+200B>")
+    );
+    assert_eq!(
+        test_support::label(cx, &id).as_deref(),
+        Some("Copy path /work/a<U+200B>")
+    );
+    assert_eq!(
+        test_support::label(cx, &format!("{prefix}-copy-path-/trash/a")).as_deref(),
+        Some("Copy path /trash/a")
+    );
+    let button = |cx: &mut VisualTestContext| {
+        frame(cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(id.as_str()))
+            .expect("the original path's Copy button")
+    };
+    assert!(
+        button(cx).bounds.top() >= test_support::bounds(cx, LIST_ID).bottom(),
+        "Copy path starts below the fold"
+    );
+    test_support::keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some(id.as_str()));
+    let revealed = button(cx);
+    assert!(revealed.bounds.size.height > px(0.));
+    assert!(revealed.bounds.size.height - revealed.visible_bounds.size.height < px(1.));
+    assert_eq!(cx.read_from_clipboard(), None);
+    test_support::keys(cx, "enter");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(path)
+    );
+    assert_eq!(band_notices(cx).len(), FULL + 1, "Copy does not dismiss");
+}
+
+/// Unlike an anchored question, a centered question survives a filter that hides
+/// its row. Each dispatch must keep the question's title and look up the current
+/// host alias, even if the row is already missing when the user answers.
+#[gpui::test]
+fn a_centered_question_keeps_the_hidden_sources_title_and_follows_host_renames(
+    cx: &mut TestAppContext,
+) {
+    use super::environment_tests::{Provider, connected, environment_host, push_host, registry};
+    use super::{menu, replace, replace_yolo::Surface};
+    use crate::{layers::Subject, prompt};
+
+    for (replace, environment) in [(false, false), (true, false), (false, true)] {
+        let mut app = cx.new_app();
+        let mut host = if environment {
+            environment_host(Provider::Container, connected())
+        } else {
+            crate::hosts::tests::host(2, "ssh", connected())
+        };
+        let mut state = snapshot(
+            &[(session("a"), 0), (session("b").title("original"), 0)],
+            false,
+        );
+        state.push(registry(&host));
+        let (mut fake, cx) = open_main(&mut app, state);
+        // Ask centered directly. Whether the menu anchors depends on the row's position in the viewport.
+        cx.update(|window, cx| {
+            let target = menu::actionable("b", cx).unwrap();
+            let subject = Subject::session("b", cx);
+            let mark = focus::Mark::take(cx);
+            let layer = if replace {
+                let ask = replace::begin(
+                    "b",
+                    &target.row,
+                    false,
+                    Surface::Row,
+                    window.window_handle(),
+                    cx,
+                )
+                .unwrap();
+                prompt::ask(ask(), subject, &mark, replace::confirm, window, cx)
+            } else {
+                let again: delete::AskAgain = std::rc::Rc::new(|_, _, _| unreachable!());
+                let ask = delete::begin(&target, delete::Asks::Always, &again, cx).unwrap();
+                prompt::ask(ask(), subject, &mark, delete::confirming(again), window, cx)
+            };
+            assert!(layer.is_some());
+        });
+        test_support::settle(cx);
+        fake.push(change(
+            super::host_rail::tests::filtered(&["a"], 2, 1),
+            &[],
+            &["b"],
+        ));
+        host.name = "new alias".into();
+        host.alias = Some(host.name.clone());
+        push_host(&mut fake, &host, cx);
+        assert!(cx.update(|_, cx| crate::session::title("b", cx)).is_none());
+        assert!(drawn(cx, "prompt-confirm"));
+        test_support::click(cx, "prompt-confirm");
+        let mut reply = if replace {
+            session("replacement").entry().value
+        } else {
+            json!({})
+        };
+        reply[if replace { "delete_notice" } else { "notice" }] =
+            json!("The checkout stayed at /work/b.");
+        let mut reply = Some(reply);
+        for command in fake.commands() {
+            if command.method == Method::Delete || command.path.ends_with("/replace") {
+                assert_eq!(command.path.ends_with("/replace"), replace);
+                assert_eq!(
+                    command.path.contains("delete_environment_session=true"),
+                    environment
+                );
+                fake.reply(
+                    command.id,
+                    200,
+                    Some(reply.take().expect("only one request")),
+                );
+            } else {
+                fake.reply(command.id, 200, None);
+            }
+        }
+        assert!(reply.is_none(), "confirmation sent the request");
+        test_support::settle(cx);
+        assert_eq!(
+            test_support::label(cx, "session-delete-notice-context-0").as_deref(),
+            Some("original on new alias")
+        );
+    }
+}
+
+/// A real removal can arrive before the answer (R-6XCCZ). The band must still
+/// name that session and its host, with the usual local spelling. A reset must
+/// discard both labels along with the notice (R-H800G).
+#[gpui::test]
+fn the_band_keeps_the_deleted_sessions_labels_until_reset(cx: &mut TestAppContext) {
+    let deleted = ended("b")
+        .title("build\u{200b}")
+        .host(1)
+        .host_name("this machine");
+    let (mut fake, cx) = open_main(
+        cx,
+        plain_snapshot(&[(session("a"), 0), (deleted, 0)], false),
+    );
+    assert!(drawn(cx, "session-menu-b"));
+    let id = start_delete(&mut fake, cx, "session-menu-b");
+    fake.push(change(listing_meta(&["a"], 1, false), &[], &["b"]));
+    test_support::settle(cx);
+    assert!(!drawn(cx, "session-menu-b"));
+    fake.reply(
+        id,
+        200,
+        Some(json!({"notice": NOT_ARCHIVED, "notice_paths": ["/work/bar-1"]})),
+    );
+    test_support::settle(cx);
+    let context = "session-delete-notice-context-0";
+    assert_eq!(
+        test_support::label(cx, context).as_deref(),
+        Some("build<U+200B> on Local (this machine)")
+    );
+    assert_eq!(band_notices(cx), [NOT_ARCHIVED]);
+    assert_eq!(
+        test_support::label(cx, "session-delete-notice-0-copy-path-/work/bar-1").as_deref(),
+        Some("Copy path")
+    );
+
+    fake.break_channel();
+    cx.run_until_parked();
+    fake.connect(plain_snapshot(&[(session("c"), 0)], false));
+    test_support::settle(cx);
+    assert!(drawn(cx, "session-menu-c"));
+    assert!(!drawn(cx, BAND_ID));
+    assert_eq!(test_support::label(cx, context), None);
 }
 
 /// R-S0XCJ: "whenever nothing holds focus it goes to the selected session's terminal", and "the
@@ -586,7 +810,7 @@ fn an_open_row_menu_stays_open_and_follows_its_button_when_the_band_appears(
     let item = test_support::bounds(cx, "session-menu-rename").top();
     let bottom = test_support::bounds(cx, "session-menu").bottom();
 
-    cx.update(|_, cx| delete_notice::publish(Some(NOT_ARCHIVED.to_owned()), None, cx));
+    cx.update(|_, cx| text_only(NOT_ARCHIVED.to_owned(), None, cx));
     test_support::settle(cx);
     assert!(drawn(cx, BAND_ID), "the premise: the band shows");
     let moved = test_support::bounds(cx, "session-menu-a").top() - button;

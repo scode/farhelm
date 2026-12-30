@@ -288,12 +288,13 @@ pub(super) fn start(
                 .map(|host| host.incarnation)
         });
     }
+    let labels = delete_notice::Labels::capture(&frozen.key, Some(&frozen.source), cx);
     super::start_request(
         &OpKey::session(&frozen.key),
         command(&frozen.key, asked.lane, frozen.guard.failed_run()),
         cx,
         move |settled, cx| {
-            let carries_on = settle(frozen, asked, again, settled, cx);
+            let carries_on = settle(frozen, asked, again, labels, settled, cx);
             then(carries_on, cx);
         },
     )
@@ -310,6 +311,7 @@ fn settle(
     frozen: Frozen,
     asked: Asked,
     again: Option<AskAgain>,
+    labels: delete_notice::Labels,
     settled: &Settled,
     cx: &mut App,
 ) -> bool {
@@ -318,20 +320,14 @@ fn settle(
         Outcome::Done(reply) => {
             delete::record_removal(&frozen.key, cx);
             // Only the session lane's reply says anything: the whole lane's carries no count and no checkout notice.
-            let (kept, notice, notice_id) = match asked.lane {
-                Lane::Session => {
-                    let outcome = delete::decode(reply.as_ref()).unwrap_or_default();
-                    (
-                        outcome
-                            .environment_remaining
-                            .map(|remaining| asked.ui.delete_kept(remaining)),
-                        outcome.notice,
-                        outcome.notice_id,
-                    )
-                }
-                Lane::Whole => (None, None, None),
+            let outcome = match asked.lane {
+                Lane::Session => delete::decode(reply.as_ref()).unwrap_or_default(),
+                Lane::Whole => Default::default(),
             };
-            delete_notice::publish_environment(asked.host, kept, notice, notice_id, cx);
+            let kept = outcome
+                .environment_remaining
+                .map(|remaining| asked.ui.delete_kept(remaining));
+            delete_notice::publish_environment(asked.host, kept, labels, outcome, cx);
             return false;
         }
         // These routes never accept long work (202); nothing is shown if one ever does.
@@ -365,7 +361,7 @@ fn settle(
     }
     if refusal.status == GONE {
         delete::record_removal(&frozen.key, cx);
-        delete_notice::publish_environment(asked.host, None, None, None, cx);
+        delete_notice::publish_environment(asked.host, None, labels, Default::default(), cx);
         if let Some(operations) = session::current_operations(cx) {
             operations.update(cx, |operations, cx| {
                 operations.forget(&OpKey::session(&frozen.key), cx)

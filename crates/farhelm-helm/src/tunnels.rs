@@ -1714,6 +1714,7 @@ mod tests {
             };
             let reply = if successful {
                 ControlMsg::SessionDeleted {
+                    notice_paths: Vec::new(),
                     req_id,
                     notice: None,
                     archived: false,
@@ -1827,6 +1828,7 @@ mod tests {
         });
         writer
             .write_control(&ControlMsg::SessionDeleted {
+                notice_paths: Vec::new(),
                 req_id,
                 notice: None,
                 archived: false,

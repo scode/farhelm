@@ -2220,7 +2220,7 @@ fn a_replace_refused_after_its_source_went_lets_the_selection_move_on(cx: &mut T
 /// the one outcome R-74JV4 says is never silent went unseen. The band belongs to no session's operations, so nothing
 /// running anywhere keeps the notice out of it. Specified: with a's Replace sent and n listed without tabs, n's Stop is
 /// sent; the Replace's reply carries a delete notice, which the band shows at once; once n's Stop succeeds, the band
-/// still shows it and n's row shows no line. Dismiss acknowledges the source's saved notice even though its row is gone.
+/// still shows it and n's row shows no line. Copy path and Dismiss belong to a's notice even after its row is gone.
 #[gpui::test]
 fn a_replaces_delete_notice_shows_in_the_band_while_the_replacement_has_work_running(
     cx: &mut TestAppContext,
@@ -2235,7 +2235,10 @@ fn a_replaces_delete_notice_shows_in_the_band_while_the_replacement_has_work_run
     let [(stopped, _, _)] = pending(&mut fake)[..] else {
         panic!("n's Stop was sent");
     };
-    fake.reply(id, 200, Some(replacement_reply()));
+    let mut reply = replacement_reply();
+    reply["delete_notice"] = json!("The checkout stayed at /work/a.");
+    reply["delete_notice_paths"] = json!(["/work/a"]);
+    fake.reply(id, 200, Some(reply));
     test_support::settle(cx);
     assert_eq!(
         selected(cx).as_deref(),
@@ -2244,12 +2247,20 @@ fn a_replaces_delete_notice_shows_in_the_band_while_the_replacement_has_work_run
     );
     assert_eq!(
         band_notices(cx),
-        ["the checkout moved to the trash"],
+        ["The checkout stayed at /work/a."],
         "shown while n's Stop runs"
+    );
+    assert_eq!(
+        label_of(cx, "session-delete-notice-context-0").as_deref(),
+        Some("a on buildbox")
+    );
+    assert_eq!(
+        label_of(cx, "session-delete-notice-0-copy-path-/work/a").as_deref(),
+        Some("Copy path")
     );
     fake.reply(stopped, 200, Some(json!({})));
     test_support::settle(cx);
-    assert_eq!(band_notices(cx), ["the checkout moved to the trash"]);
+    assert_eq!(band_notices(cx), ["The checkout stayed at /work/a."]);
     assert_eq!(label_of(cx, "session-outcome-n"), None);
     dismiss_saved_notice(&mut fake, cx, 57);
 }

@@ -930,7 +930,8 @@ fn completion_keeps_the_marks_of_a_later_question_about_them(cx: &mut TestAppCon
 /// Why this matters: R-74JV4: a checkout left behind is never silent, and one bulk Delete can leave several, each named
 /// only by its own reply. A band that kept the last reply's notice alone would lose every other folder. Specified: with
 /// Skip on and the ended sessions b and c marked, Delete asks nothing and sends b's Delete, then c's; each is answered
-/// with a notice naming a folder of its own, and the band shows both notices, b's first.
+/// with a notice naming a folder of its own, and the band shows both notices, b's first. Filtering c out
+/// before its turn must not cost its notice the session title or host alias.
 #[gpui::test]
 fn a_bulk_delete_names_every_folder_it_left_behind(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
@@ -952,10 +953,19 @@ fn a_bulk_delete_names_every_folder_it_left_behind(cx: &mut TestAppContext) {
                 "/api/sessions/{key}?only_if_nothing_alive=true"
             ))]
         );
+        if key == "b" {
+            fake.push(change(filtered(&["a", "b"], 3, 2), &[], &["c"]));
+            test_support::settle(cx);
+            assert!(!drawn(cx, "session-row-c"));
+        }
         fake.reply(sent[0].id, 200, Some(json!({ "notice": left(folder) })));
         test_support::settle(cx);
     }
     assert_eq!(band_notices(cx), [left("/work/b-1"), left("/work/c-2")]);
+    assert_eq!(
+        label_of(cx, "session-delete-notice-context-1").as_deref(),
+        Some("c on build-box")
+    );
 }
 
 // ---- Automatic selection ---------------------------------------------------------------------------------------------
