@@ -1033,11 +1033,14 @@ impl Podman {
     /// Removal never forces usage away and never includes user base images.
     async fn retire_images(&self, name: &str, place: HostId) -> anyhow::Result<()> {
         let _source = self.0.builds.lock_podman_use(name, place).await?;
-        self.retire_images_unlocked(name, place, false).await
+        self.retire_images_unlocked(name, place, false).await?;
+        Ok(())
     }
 
     /// Callers hold source exclusion, including the guard-gated deletion path.
     /// Images still used by any container remain in the retirement record.
+    /// Return their users in discovery order so Delete can explain a refusal
+    /// without a second query that might see different containers.
     /// A disconnected capture may publish after an absent lookup. Keep the
     /// tag unless the caller holds explicit consent from recipe Delete.
     /// Later images are still removed before the tag is reported: it may stay
@@ -1047,10 +1050,12 @@ impl Podman {
         name: &str,
         place: HostId,
         forget_missing_captures: bool,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Vec<String>> {
         let images = self.state(name, place).await?.retired_images;
+        let mut blockers = Vec::new();
+        let mut seen = HashSet::new();
         if images.is_empty() {
-            return Ok(());
+            return Ok(blockers);
         }
         let identity = self.recipe_place_identity(place).await?;
         let target = PlaceTarget {
@@ -1084,15 +1089,27 @@ impl Podman {
                         vec![
                             "ps".into(),
                             "--all".into(),
+                            "--no-trunc".into(),
                             "--filter".into(),
                             format!("ancestor={id}"),
                             "--format".into(),
-                            "{{.ID}}".into(),
+                            "{{.ID}} {{.Names}}".into(),
                         ],
                         COMMAND,
                     )
                     .await?;
                 if !using.trim().is_empty() {
+                    // One container can descend from several retired images.
+                    // A repeat still protects this image from removal.
+                    for line in using.trim().lines() {
+                        let (container, names) = line.split_once(' ').unwrap_or((line, ""));
+                        canonical(container)?;
+                        if seen.insert(container.to_owned()) {
+                            let names = names.trim();
+                            blockers
+                                .push(if names.is_empty() { container } else { names }.to_owned());
+                        }
+                    }
                     continue;
                 }
                 // --no-prune: without it Podman also deletes the image's dangling parents, and one can be the user's
@@ -1131,7 +1148,7 @@ impl Podman {
         if unconfirmed {
             return Err(UnconfirmedImageCapture.into());
         }
-        Ok(())
+        Ok(blockers)
     }
 
     /// The first runtime check may adopt a durable claim for images and
@@ -1160,6 +1177,9 @@ impl Podman {
             .await?
             .context("the recipe no longer exists")?;
         let mut failures = Vec::new();
+        // Consult the registry only for diagnostics. Even a corrupt unrelated
+        // row must leave cleanup and the original failure intact.
+        let hosts = tokio::sync::OnceCell::new();
         let mut unconfirmed_capture = false;
         for (place, recorded) in state.podman {
             let result = async {
@@ -1172,9 +1192,18 @@ impl Podman {
                         if let Some(image) = state.image.take() { state.retired_images.push(image.id); }
                         if let Some(image) = state.prepared.take() { state.retired_images.push(image.id); }
                     }).await?;
-                    self.retire_images_unlocked(name, place, deletion.may_forget_missing_captures()).await?;
-                    anyhow::ensure!(!self.state(name, place).await?.needs_cleanup(),
-                        "owned images are still in use; delete their containers before deleting the recipe");
+                    let blockers = self.retire_images_unlocked(name, place, deletion.may_forget_missing_captures()).await?;
+                    if self.state(name, place).await?.needs_cleanup() {
+                        let mut users = blockers[..blockers.len().min(5)].join(", ");
+                        if blockers.len() > 5 {
+                            users.push_str(&format!(" and {} more", blockers.len() - 5));
+                        }
+                        match blockers.as_slice() {
+                            [] => anyhow::bail!("this recipe's images are still in use (delete the containers using them first)"),
+                            [only] => anyhow::bail!("this recipe's images are still in use by container {only} (delete it before deleting the recipe)"),
+                            _ => anyhow::bail!("this recipe's images are still in use by containers {users} (delete them before deleting the recipe)"),
+                        }
+                    }
                 }
                 self.0.store.update_tensorlake_recipe_state(name, move |_, state| { state.podman.remove(&place); }).await?;
                 Ok::<_, anyhow::Error>(())
@@ -1184,10 +1213,18 @@ impl Podman {
                     unconfirmed_capture = true;
                     continue;
                 }
-                failures.push(format!(
-                    "container host {place}: {}",
-                    shown_failure(&error.to_string())
-                ));
+                let label = match hosts
+                    .get_or_init(|| async { self.0.store.list_hosts().await.ok() })
+                    .await
+                {
+                    Some(rows) => rows
+                        .iter()
+                        .find(|row| row.id == place)
+                        .map(|row| format!("container host {}", row.display_name()))
+                        .unwrap_or_else(|| "a removed container host".to_owned()),
+                    None => "a container host".to_owned(),
+                };
+                failures.push(shown_failure(&format!("{label}: {error}")));
             }
         }
         // Bound the combined report too. Enough failed hosts would otherwise

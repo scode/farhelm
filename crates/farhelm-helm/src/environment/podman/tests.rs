@@ -352,7 +352,19 @@ impl Commands {
                 };
                 output(0, listed)
             }
-            ("ps", _) => output(0, if model.using_image { ID } else { "" }),
+            ("ps", _) => {
+                assert!(args.iter().any(|arg| arg.starts_with("ancestor=")));
+                assert!(args.iter().any(|arg| arg == "--all"));
+                assert!(args.iter().any(|arg| arg == "--no-trunc"));
+                assert!(args.ends_with(&["--format".into(), "{{.ID}} {{.Names}}".into()]));
+                if faulty && model.invalid_listing {
+                    output(0, "aaaaaaaaaaaa short")
+                } else if model.using_image {
+                    output(0, &format!("{ID} {}", model.name))
+                } else {
+                    output(0, "")
+                }
+            }
             other => panic!("unexpected provider command {other:?}: {args:?}"),
         })
     }
@@ -1385,6 +1397,41 @@ async fn retired_images_wait_for_users_and_never_force_user_storage() {
         .unwrap();
     assert!(!removal.iter().any(|arg| arg == "--force" || arg == "-f"));
     assert_eq!(removal.last().unwrap(), ID);
+}
+
+/// A short ID can't identify a blocker. Delete must refuse the listing
+/// and retain the image so a retry can ask Podman again.
+#[farhelm_testtrace::test]
+async fn recipe_delete_rejects_a_short_blocking_container_id() {
+    let (_directory, provider, commands, place) = fixture().await;
+    provider
+        .edit("dev", place, |state| state.retired_images.push(ID.into()))
+        .await
+        .unwrap();
+    {
+        let mut model = commands.model.lock().unwrap();
+        model.image_exists = true;
+        model.invalid_listing = true;
+    }
+    let builds = &provider.0.builds;
+    let guard = builds
+        .begin_delete(
+            "dev",
+            builds.import_generation(),
+            &crate::feed::FleetEvents::new(),
+        )
+        .unwrap();
+    let reason = provider
+        .clean_images("dev", &guard)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(reason.contains("noncanonical container ID"), "{reason}");
+    assert_eq!(
+        provider.state("dev", place).await.unwrap().retired_images,
+        [ID]
+    );
+    assert!(commands.model.lock().unwrap().image_exists);
 }
 
 /// Farhelm removes its own images once nothing uses them, so a recipe based

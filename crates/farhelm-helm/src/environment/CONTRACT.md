@@ -283,7 +283,10 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   within the host reply bound while its cleanup carries on.
 - R-ST7V9: A recipe whose Tensorlake state needs no cleanup can be deleted without a Tensorlake API key.
 - R-GR406: A recipe cleanup refusal names every provider with unresolved resources, including at the final deletion
-  check. Late failures follow R-KF51V.
+  check. A container host whose cleanup failed goes by its display name (R-PBV73), "a removed container host" if its
+  entry is gone or "a container host" if the list cannot be read, never by an internal number. Look up the name only to
+  explain a failure and keep the cleanup reason even if the lookup fails. When containers still use the images, the
+  refusal lists a bounded number by name, using the container ID for an empty name. Late failures follow R-KF51V.
 - R-Y8CT1: The recipe-place projection qualifies provider availability with recipe state and active jobs, keeping a
   refusal apart from build failure, interrupted or incomplete work, and freshness. The helm pushes typed details keyed
   by immutable recipe name and place, including places without a host. Catalog replies derive the same facts from that
@@ -1204,7 +1207,16 @@ enforced_by: review
 The current base can exclude a provider that still owns resources from an earlier build. Use the cleanup failures and,
 at the final store check, the ownership records to identify the providers (R-KHSX4, R-CXHEN).
 
+Containers go by Podman's name for them (falling back to the container ID if empty). A host that uses the recipe is
+refused before cleanup starts (R-S8BCN), so these are normally containers with no host entry here. Host display names
+are looked up only to explain a failure; if they cannot be read, cleanup goes on and its own reason is kept under "a
+container host".
+
 enforced_by: test:podman/failure_tests.rs::recipe_delete_names_each_failed_provider,
+test:podman/failure_tests.rs::recipe_delete_names_blocking_containers_once,
+test:podman/failure_tests.rs::recipe_delete_reports_a_removed_container_host,
+test:podman/failure_tests.rs::recipe_cleanup_survives_an_unreadable_host_list,
+test:podman/tests.rs::recipe_delete_rejects_a_short_blocking_container_id,
 test:recipes_tests.rs::final_recipe_delete_names_remaining_providers,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_that_fails_after_its_reply_keeps_the_recipe_and_logs_why
 
