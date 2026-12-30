@@ -137,6 +137,10 @@ See `crates/farhelm-proto/src/ui_channel.rs` and its `path` module for the chann
   environment. A change of binding or a result that fails to establish absence clears it even within one phase. A
   missing or false flag establishes nothing. Omit false and default to false on receipt. The flag grants no deletion
   authority.
+- R-N2MWH: The host view reports a user's Retry of an unreachable host separately from the connection phase. It says
+  whether the attempt is running or the last one failed. Automatic probes and internal retries never set it. The running
+  state ends however the attempt ends. Superseding the attempt or leaving Unreachable clears the report. Omit it when
+  unset and default to absent on receipt. Absence establishes nothing.
 - R-R013M: Two helm-only response headers (R-K9Q1A), `x-farhelm-delete-confirm-unconditional` and
   `x-farhelm-delete-confirm-force`, each its own `HelmMarker`, mark a refused single-session Delete that the user can
   override.
@@ -245,6 +249,18 @@ test:crates/farhelm-proto/src/environment.rs::confirmed_missing_is_optional_and_
 test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::a_sandbox_out_of_sight_stays_uncertain,
 test:crates/farhelm-helm/src/environment/podman/tests.rs::only_a_verified_missing_container_is_reported_gone,
 test:crates/farhelm-helm/src/manager.rs::a_deleted_sandbox_is_unreachable_with_the_remedy, review
+
+### R-N2MWH: A user's Retry of an unreachable host
+
+Each new user retry moves `HostView.retry_probe` from absent or `Failed` to `Running`. Only a completed attempt that
+leaves the host unreachable moves it to `Failed`. The transition through `Running` distinguishes repeated failures even
+when the diagnostics are identical. Reporting the attempt changes neither the phase nor the retry cadence (R-AGKEP).
+Leaving Unreachable ends the report, even if the connection pauses for SSH sign-in and later fails.
+
+enforced_by: test:crates/farhelm-helm/src/http_contract_tests.rs::host_list_serializes_to_the_shared_fixture,
+test:crates/farhelm-helm/src/manager.rs::user_retry_reports_running_then_failed,
+test:crates/farhelm-helm/src/manager.rs::a_hold_clears_a_running_user_retry,
+test:crates/farhelm-helm/src/manager.rs::a_replacement_actor_does_not_inherit_a_user_retry, review
 
 ### R-R013M: Delete confirmations
 

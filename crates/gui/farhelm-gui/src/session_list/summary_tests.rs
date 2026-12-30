@@ -559,7 +559,7 @@ fn status_marks_show_help_beside_the_sidebar_without_a_ring(cx: &mut TestAppCont
         cx,
         "session-row-s",
         "session-row-s-cause",
-        "Waiting for supervisor: this is the session's last-known state",
+        "Host unreachable, retrying: this is the session's last-known state. Farhelm keeps trying to connect. See Hosts for details.",
     );
     cx.update(|_, cx| local_time::pin(-5 * 3_600, cx));
     test_support::redraw(cx);

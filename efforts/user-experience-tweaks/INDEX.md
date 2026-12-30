@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (14)
 - [Requests and approvals](#requests-and-approvals) (4)
-- [Sessions and window controls](#sessions-and-window-controls) (41)
+- [Sessions and window controls](#sessions-and-window-controls) (39)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (16)
 - [Tunnels](#tunnels) (3)
@@ -774,10 +774,6 @@
   disconnected or otherwise-managed host, the session's card tells the user to choose a control that is not on the card
   and gives no way to reach it.
 
-- [`unreachable-card-offers-no-retry.md`](unreachable-card-offers-no-retry.md) — A user who has just fixed the network
-  can only wait at the session's card, for up to 45 seconds plus the connection time; the card has no Retry and doesn't
-  say when the next try is.
-
 - [`menu-items-greyed-without-reason.md`](menu-items-greyed-without-reason.md) — While a session is held (a request in
   flight, an unanswered question, a sandbox changing state or one that failed to delete), Rename, Mark read, Pin, Mute
   and Move to group are greyed with their ordinary help. A muted session's bell still says Unmute and ignores the click.
@@ -785,10 +781,6 @@
 - [`rename-paste-hides-line-break.md`](rename-paste-hides-line-break.md) — Pasting a title copied with its line ending
   leaves the Rename field looking empty, and saving is refused with "title must not contain control characters", which
   does not tell the user that an invisible line break is the cause.
-
-- [`unreachable-host-rows-name-supervisor.md`](unreachable-host-rows-name-supervisor.md) — When a host is off or the
-  network is down, its sessions say "Waiting for supervisor", an internal term that names the wrong culprit, while Hosts
-  says "Unreachable, retrying" for the same host. A normal first connection reads the same.
 
 - [`killed-agent-says-code-unknown.md`](killed-agent-says-code-unknown.md) — An agent killed for memory, crashed or
   ended by Stop's own signal is listed as "Exited (code unknown)", as if Farhelm had lost track, while its terminal says

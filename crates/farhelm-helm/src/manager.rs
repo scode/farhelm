@@ -86,7 +86,7 @@ use crate::store::{
 };
 use anyhow::Context as _;
 use farhelm_proto::io::VersionSkew;
-use farhelm_proto::ui_channel::ConnectionFailure;
+use farhelm_proto::ui_channel::{ConnectionFailure, RetryProbe};
 use farhelm_proto::{ErrorKind, SESSIONS_CHANGED_MIN_GAP, SessionInfo, WhenStatusUnanswered};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -793,6 +793,9 @@ pub struct HostSnapshot {
     /// GUI may see this detail. Session refusals and logs use the state
     /// (R-FNM4N, R-H3RQE).
     pub connection_failure: Option<ConnectionFailure>,
+    /// Captured with the phase so an old attempt can't appear beside
+    /// a new connection.
+    pub retry_probe: Option<RetryProbe>,
     /// The sessions this host is serving from MEMORY rather than from
     /// helm.db — non-empty only for a connected host that reports no
     /// identity, which therefore caches nothing.
@@ -1058,6 +1061,9 @@ struct ActorStatus {
     setting_up_tunnels: std::sync::Weak<SupervisorClient>,
     /// Published under the same withdrawal guard as the attempt's state.
     connection_failure: Option<ConnectionFailure>,
+    /// Belongs to this actor's dial. A replacement starts without it,
+    /// even if it inherits a removal hold and its presentation.
+    retry_probe: Option<RetryProbe>,
     client: Option<Arc<SupervisorClient>>,
     /// The Tailscale peer that the latest opened transport reached, whatever
     /// the supervisor there then answered. A refusal leaves no client to ask,
@@ -1202,6 +1208,7 @@ impl ActorStatus {
     /// The actor's own publication takes only the public client, since
     /// publishing Connected promotes the very connection being set up.
     fn withdraw_connection(&mut self) -> Option<Arc<SupervisorClient>> {
+        self.retry_probe = None;
         self.prompted_sign_in = None;
         self.take_supervisor_client()
     }
@@ -1212,6 +1219,15 @@ impl ActorStatus {
         let pending = std::mem::take(&mut self.setting_up_tunnels);
         self.client.take().or_else(|| pending.upgrade())
     }
+}
+
+/// Internal callers can ask for the same single dial as the Retry button
+/// without reporting it as the user's attempt.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Retry {
+    User,
+    Internal,
+    FreshWindow,
 }
 
 /// An out-of-band request from the manager to one actor: stop whatever you
@@ -1436,19 +1452,46 @@ struct ActorHandle {
 }
 
 impl ActorHandle {
+    /// Return whether the hosts feed needs a bump (after dropping the map
+    /// lock). Send under the same status lock that settles a failed dial,
+    /// so an older dial sees either the old report or a pending nudge.
+    fn retry(&self, retry: Retry, preserved_attempt: Option<Arc<AtomicU64>>) -> bool {
+        self.status.send_if_modified(|status| {
+            let previous = status.retry_probe;
+            if retry == Retry::User
+                && status.hold.is_none()
+                && matches!(status.state, HostState::Unreachable { .. })
+            {
+                // Two commands can arrive before the first push gets back.
+                // Don't interrupt the dial the user is waiting for.
+                if previous == Some(RetryProbe::Running) {
+                    return false;
+                }
+                status.retry_probe = Some(RetryProbe::Running);
+            } else if previous == Some(RetryProbe::Running) {
+                status.retry_probe = None;
+            }
+            self.nudge(retry == Retry::FreshWindow, preserved_attempt);
+            status.retry_probe != previous
+        })
+    }
+
     /// Carry consent and wake this actor under its existing status and
     /// retry controls. A later retry can observe consent left by a dial
-    /// that did not reach the supervisor.
+    /// that did not reach the supervisor. Report whether the takeover
+    /// superseded a Retry so the caller can wake the hosts feed.
     fn arm_takeover(
         &self,
         expected_identity: &str,
         owner_revision: &str,
         approved: impl FnOnce(&ActorStatus) -> bool,
-    ) -> Result<(), ManagerError> {
+    ) -> Result<bool, ManagerError> {
+        let mut superseded = false;
         let armed = self.status.send_if_modified(|status| {
             if status.hold.is_some() || self.nudge.is_closed() || !approved(status) {
                 return false;
             }
+            superseded = status.retry_probe.take().is_some();
             status.takeover = Some(Takeover {
                 host_identity: expected_identity.to_string(),
                 owner_revision: owner_revision.to_string(),
@@ -1460,7 +1503,7 @@ impl ActorHandle {
             return Err(ManagerError::TakeoverSuperseded(self.row.id));
         }
         self.nudge(true, None);
-        Ok(())
+        Ok(superseded)
     }
 
     /// Wake the actor with an explicit retry policy. The newest request's policy wins, except that an
@@ -2249,6 +2292,7 @@ impl ConnectionManager {
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 status.live_sessions = None;
                 status.connection_failure = None;
+                status.retry_probe = None;
                 status.state = HostState::Connecting {
                     attempt: 0,
                     stage: ConnectionStage::WaitingToConnect,
@@ -2575,6 +2619,7 @@ impl ConnectionManager {
             missing_resource: None,
             setting_up_tunnels: Default::default(),
             connection_failure: None,
+            retry_probe: None,
             state: HostState::Connecting {
                 attempt: 0,
                 stage: ConnectionStage::WaitingToConnect,
@@ -2798,6 +2843,11 @@ impl ConnectionManager {
                         None
                     } else {
                         published.connection_failure.clone()
+                    },
+                    retry_probe: if sealed.is_some() {
+                        None
+                    } else {
+                        published.retry_probe
                     },
                     state: sealed.unwrap_or_else(|| published.state.clone()),
                     live_sessions: published.live_sessions.clone(),
@@ -3908,7 +3958,7 @@ impl ConnectionManager {
                 error.downcast_ref::<HostStoreError>(),
                 Some(HostStoreError::IdentityClaimed { .. })
             ) {
-                self.nudge_now(host, false, None).await?;
+                self.nudge_now(host, Retry::Internal, None).await?;
             }
             return Err(error.context(format!("adopting host {host}'s new identity")));
         }
@@ -4025,7 +4075,14 @@ impl ConnectionManager {
     /// registry entry, which the REST edge reports as a 404 rather than
     /// answering 200 to a retry that could not possibly have happened.
     pub async fn retry_now(&self, host: HostId) -> anyhow::Result<bool> {
-        Ok(self.nudge_now(host, false, None).await?.is_some())
+        Ok(self.nudge_now(host, Retry::Internal, None).await?.is_some())
+    }
+
+    /// The Retry route alone reports a user's probe. As with
+    /// [`Self::retry_now`], success means the host exists. The actor
+    /// owns the dial even if the requesting window goes away.
+    pub(crate) async fn user_retry(&self, host: HostId) -> anyhow::Result<bool> {
+        Ok(self.nudge_now(host, Retry::User, None).await?.is_some())
     }
 
     /// Authorize the choice shown on the frozen Hosts row. The actor
@@ -4042,10 +4099,12 @@ impl ConnectionManager {
             .actors
             .get(&host)
             .ok_or(ManagerError::NoSuchHost(host))?;
-        handle.arm_takeover(approved_identity, approved_revision, |status| {
-            matches!(&status.state, HostState::OwnedElsewhere { host_identity, owner, .. }
+        handle
+            .arm_takeover(approved_identity, approved_revision, |status| {
+                matches!(&status.state, HostState::OwnedElsewhere { host_identity, owner, .. }
                 if host_identity == approved_identity && owner.owner_revision == approved_revision)
-        })
+            })
+            .map(|_| ()) // An ownership refusal has no unreachable probe.
     }
 
     /// Confirmation in Add host has already verified and recorded the
@@ -4062,9 +4121,14 @@ impl ConnectionManager {
             .actors
             .get(&host)
             .ok_or(ManagerError::NoSuchHost(host))?;
-        handle.arm_takeover(expected_identity, approved_revision, |_| {
+        let superseded = handle.arm_takeover(expected_identity, approved_revision, |_| {
             handle.row.host_identity.as_deref() == Some(expected_identity)
-        })
+        })?;
+        drop(map);
+        if superseded {
+            self.events.bump();
+        }
+        Ok(())
     }
 
     /// Reconnect `host` now with a fresh active-retry window: drop whatever
@@ -4095,7 +4159,7 @@ impl ConnectionManager {
     /// already performed, where this call nudges nothing; it is never a
     /// false early stop, only the attach step's ordinary timeout.
     pub async fn retry_now_with_fresh_window(&self, host: HostId) -> anyhow::Result<Option<u64>> {
-        self.nudge_now(host, true, None).await
+        self.nudge_now(host, Retry::FreshWindow, None).await
     }
 
     /// Registration and post-install attachment need a new dial only when SSH has no question to finish.
@@ -4106,18 +4170,23 @@ impl ConnectionManager {
         fresh_window: bool,
     ) -> anyhow::Result<Option<ProvisioningRetry>> {
         let preserved = Arc::new(AtomicU64::new(0));
+        let retry = if fresh_window {
+            Retry::FreshWindow
+        } else {
+            Retry::Internal
+        };
         Ok(self
-            .nudge_now(host, fresh_window, Some(Arc::clone(&preserved)))
+            .nudge_now(host, retry, Some(Arc::clone(&preserved)))
             .await?
             .map(|after| ProvisioningRetry { after, preserved }))
     }
 
-    /// The shared body of [`Self::retry_now`],
+    /// The shared body of [`Self::user_retry`], [`Self::retry_now`],
     /// [`Self::retry_now_with_fresh_window`] and
     /// [`Self::retry_for_provisioning`]: interrupt the live actor, or revive
     /// a dead entry, exactly as `retry_now` documents. The callers differ in
-    /// the window the nudge carries and in whether it preserves a sign-in
-    /// freeze; a nudge that does not (every caller but provisioning's) also
+    /// whether to show Retry progress, the window the nudge carries,
+    /// and whether it preserves a sign-in freeze. Every caller except provisioning
     /// lifts the host's persisted freeze before it is sent, as R-K0SBY makes
     /// a retry end the wait. Returns the attempt ticket
     /// [`Self::retry_now_with_fresh_window`] documents, or `None` when there
@@ -4125,7 +4194,7 @@ impl ConnectionManager {
     async fn nudge_now(
         &self,
         host: HostId,
-        fresh_window: bool,
+        retry: Retry,
         preserved_attempt: Option<Arc<AtomicU64>>,
     ) -> anyhow::Result<Option<u64>> {
         // Read FIRST, before deciding between the live and the revive
@@ -4184,7 +4253,11 @@ impl ConnectionManager {
                 return Ok(None);
             };
             if live(handle) {
-                handle.nudge(fresh_window, preserved_attempt);
+                let changed = handle.retry(retry, preserved_attempt);
+                drop(map);
+                if changed {
+                    self.events.bump();
+                }
                 return Ok(Some(ticket));
             }
             true
@@ -4194,7 +4267,7 @@ impl ConnectionManager {
         // lifts a live actor's; provisioning's preserving nudge does not
         // (R-MX1T3). The revived actor would otherwise read the freeze back
         // and wait for the very retry that revived it.
-        let retry = preserved_attempt.is_none().then_some(fresh_window);
+        let retry = preserved_attempt.is_none().then_some(retry);
         Ok(self.revive(host, retry).await?.then_some(ticket))
     }
 
@@ -4217,7 +4290,7 @@ impl ConnectionManager {
     /// concurrent revivals both dial the same host and publish over each
     /// other.
     ///
-    /// `retry` is `Some(fresh_window)` when an explicit retry asked for the
+    /// `retry` is present when a non-preserving retry asked for the
     /// revival. It clears the row's persisted "Sign-in needed" freeze first;
     /// a failed clear is logged and the replacement still starts unfrozen,
     /// since the row it is handed is marked unfrozen, and the actor's own
@@ -4227,7 +4300,7 @@ impl ConnectionManager {
     /// this call), the retry is forwarded to it as a nudge: otherwise the
     /// retry would be dropped, and the winner would sit in a freeze the
     /// store no longer records.
-    async fn revive(&self, host: HostId, retry: Option<bool>) -> anyhow::Result<bool> {
+    async fn revive(&self, host: HostId, retry: Option<Retry>) -> anyhow::Result<bool> {
         let _reconcile = self.reconcile.lock().await;
         let row = self
             .store
@@ -4266,8 +4339,10 @@ impl ConnectionManager {
                 // reconcile). Theirs wins; ours is dropped before it can
                 // dial anything. An explicit retry still reaches the winner,
                 // which may be waiting in a freeze it restored (see above).
-                if let Some(fresh_window) = retry {
-                    existing.nudge(fresh_window, None);
+                let changed = retry.is_some_and(|retry| existing.retry(retry, None));
+                drop(map);
+                if changed {
+                    self.events.bump();
                 }
                 return Ok(true);
             }
@@ -4665,11 +4740,11 @@ async fn wait_after_sign_in_stopped(nudge: &mut NudgeReceiver, attempt: u64) {
 /// The actor checks for a pending retarget and then publishes as separate
 /// steps, and a publish of a connection after a withdrawal undoes it: the old
 /// destination's client becomes routable again, with a fresh connection
-/// token, until the actor's next pass notices. Both guarded variants decide
+/// token, until the actor's next pass notices. The guarded variants decide
 /// inside the publish's own `send_modify`, the lock every withdrawal takes,
 /// so check and write cannot be split.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PublishGuard {
+#[derive(Clone, Copy)]
+enum PublishGuard<'a> {
     /// Publishes that put no connection in place (connecting, unreachable,
     /// frozen states) and so cannot undo a withdrawal.
     Always,
@@ -4686,6 +4761,10 @@ enum PublishGuard {
     /// a failed reload keeps the row the actor already had, a gap older than
     /// this guard.
     WhileIncarnation(u64),
+    /// A newer Retry can arrive between `take_settled_outcome` and the
+    /// publication without moving the incarnation. Only a failure that
+    /// still answers the latest interrupt can settle its probe.
+    AfterInterrupt(u64, &'a watch::Receiver<Nudge>),
 }
 
 /// Bind the refusal to the dial that produced it. Only an interrupt can renew the incarnation
@@ -5783,12 +5862,20 @@ impl HostActor {
                     error,
                     diagnostic,
                 } => {
-                    self.set_state(
+                    self.publish_refresh(
                         HostState::Unreachable {
                             cause,
                             last_error: error,
                         },
-                        incarnation,
+                        None,
+                        LiveSessions::Clear,
+                        None,
+                        if after_interrupt {
+                            PublishGuard::AfterInterrupt(incarnation, &nudge.channel)
+                        } else {
+                            PublishGuard::WhileIncarnation(incarnation)
+                        },
+                        None,
                         diagnostic,
                     );
                     active = self.hold(&mut nudge, self.cadence.reprobe).await;
@@ -7976,7 +8063,8 @@ impl HostActor {
     /// the feed replaces. What counts as a change is exactly what a client
     /// can see through the hosts read and the merged list: the state itself
     /// (including a refresh's health and its session count), the
-    /// last completed failure (even when only its private text changed), and the
+    /// last completed failure (even when only its private text changed),
+    /// the outcome of a user's Retry even with identical evidence, and the
     /// in-memory list an identity-less host serves from. A new skew incarnation also
     /// wakes automatic updates when the refusal itself looks identical. The CACHED
     /// sessions of every other host are published separately, by the write
@@ -8004,7 +8092,7 @@ impl HostActor {
         client: Option<Arc<SupervisorClient>>,
         live: LiveSessions,
         truncated: Option<bool>,
-        guard: PublishGuard,
+        guard: PublishGuard<'_>,
         refusal: Option<RefusalPublication>,
         diagnostic: Option<ConnectionFailure>,
     ) -> Option<u64> {
@@ -8044,6 +8132,9 @@ impl HostActor {
                     !same_connection(status.client.as_ref(), client.as_ref())
                 }
                 PublishGuard::WhileIncarnation(expected) => status.incarnation != expected,
+                PublishGuard::AfterInterrupt(expected, nudges) => {
+                    status.incarnation != expected || nudges.has_changed().unwrap_or(true)
+                }
             };
             if overtaken {
                 return;
@@ -8116,7 +8207,19 @@ impl HostActor {
             // the completed attempt separate from that progress. A settled
             // refusal or a successful connection replaces both together.
             let replace = diagnostic.is_some() || !matches!(state, HostState::Connecting { .. });
+            // Automatic probes can update the diagnosis while the last
+            // user result stays put. Leaving Unreachable ends both the
+            // outstanding attempt and any report of a previous one.
+            let previous_probe = status.retry_probe;
+            if !matches!(state, HostState::Unreachable { .. }) {
+                status.retry_probe = None;
+            } else if matches!(guard, PublishGuard::AfterInterrupt(..))
+                && previous_probe == Some(RetryProbe::Running)
+            {
+                status.retry_probe = Some(RetryProbe::Failed);
+            }
             observable_change = new_skew
+                || status.retry_probe != previous_probe
                 || (replace && status.connection_failure != diagnostic)
                 || status.state != state
                 || published_live.as_deref() != live_sessions.as_deref()
@@ -14068,7 +14171,13 @@ mod tests {
             "premise: the respawned actor restored the freeze without dialing"
         );
 
-        assert!(fixture.manager.revive(host, Some(false)).await.unwrap());
+        assert!(
+            fixture
+                .manager
+                .revive(host, Some(Retry::User))
+                .await
+                .unwrap()
+        );
         tokio::time::timeout(
             Duration::from_secs(600),
             fixture.transport.wait_for_attempts(host, dials + 1),
@@ -16351,6 +16460,10 @@ mod tests {
             .retry_now(host)
             .await
             .expect("the host exists");
+        assert_eq!(
+            status_receiver(&fixture.manager, host).borrow().retry_probe,
+            None
+        );
         let attempts = fixture.transport.wait_for_attempts(host, 8).await;
         assert_eq!(
             seconds(&attempts)[7],
@@ -16371,6 +16484,133 @@ mod tests {
             105,
             "the next probe must be one full re-probe interval later"
         );
+    }
+
+    /// The fixture's lone local host fails every dial. Wait out the
+    /// initial ladder so only this host can account for a feed bump,
+    /// and a second identical failure won't change its phase or text.
+    async fn unreachable_fixture() -> (Fixture, HostId) {
+        let fixture = fixture(Cadence::default(), |_, _| async {}).await;
+        let host = local_id(&fixture.store).await;
+        tokio::time::timeout(
+            Duration::from_secs(120),
+            fixture
+                .manager
+                .wait_for_state(host, |state| matches!(state, HostState::Unreachable { .. })),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("host did not settle: {:?}", fixture.manager.state(host)))
+        .expect("actor is running");
+        let snapshot = fixture.manager.snapshots().pop().unwrap();
+        assert!(snapshot.connection_failure.is_some());
+        assert_eq!(snapshot.retry_probe, None);
+        (fixture, host)
+    }
+
+    /// Identical failures still have to tell a waiting window when it
+    /// can try again. Check both edges twice, including Failed to Running,
+    /// and that the next automatic probe leaves the user's result alone.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn user_retry_reports_running_then_failed() {
+        let (fixture, host) = unreachable_fixture().await;
+        let manager = &fixture.manager;
+        let mut published = status_receiver(manager, host);
+        let initial = manager.snapshots().pop().unwrap();
+        for _ in 0..2 {
+            let before = manager.events().revision();
+            assert!(manager.user_retry(host).await.unwrap());
+            // On this single-threaded runtime the actor can't run between
+            // the synchronous nudge and this snapshot.
+            let running = manager.snapshots().pop().unwrap();
+            assert_eq!(running.retry_probe, Some(RetryProbe::Running));
+            assert_eq!(running.state, initial.state);
+            assert_eq!(running.connection_failure, initial.connection_failure);
+            let started = manager.events().revision();
+            assert!(started > before);
+            let _ = tokio::time::timeout(
+                Duration::from_secs(30),
+                published.wait_for(|status| status.retry_probe == Some(RetryProbe::Failed)),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("retry did not settle: {:?}", manager.snapshots()))
+            .expect("actor is running");
+            let failed = manager.snapshots().pop().unwrap();
+            assert_eq!(failed.state, initial.state);
+            assert_eq!(failed.connection_failure, initial.connection_failure);
+            assert!(manager.events().revision() > started);
+        }
+        // A dial is counted when it starts. The next one proves the actor
+        // published the first automatic result before we check the report.
+        let dials = fixture.transport.attempts(host).len();
+        tokio::time::timeout(
+            Duration::from_secs(120),
+            fixture.transport.wait_for_attempts(host, dials + 2),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("no automatic probe: {:?}", manager.snapshots()));
+        assert_eq!(published.borrow().retry_probe, Some(RetryProbe::Failed));
+    }
+
+    /// A silent peer keeps the dial open. A second press must leave it
+    /// alone, but a removal hold must stop it without reporting failure
+    /// even when the holder keeps showing the same unreachable state.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_hold_clears_a_running_user_retry() {
+        let (fixture, host) = unreachable_fixture().await;
+        let manager = &fixture.manager;
+        let shown = manager.state(host).unwrap();
+        let published = status_receiver(manager, host);
+        let dials = fixture.transport.attempts(host).len();
+        fixture.transport.edit(host, |script| {
+            script.reachable = true;
+            script.silent_hello = true;
+        });
+        assert!(manager.user_retry(host).await.unwrap());
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            fixture.transport.wait_for_attempts(host, dials + 1),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("no user dial: {:?}", manager.snapshots()));
+        assert_eq!(published.borrow().retry_probe, Some(RetryProbe::Running));
+        let nudge = manager.nudge_revision(host);
+        assert!(manager.user_retry(host).await.unwrap());
+        assert_eq!(manager.nudge_revision(host), nudge);
+        assert_eq!(published.borrow().retry_probe, Some(RetryProbe::Running));
+        assert!(manager.hold_connection(host, shown).await);
+        assert!(published.borrow().parked.is_some());
+        assert_eq!(published.borrow().retry_probe, None);
+    }
+
+    /// A dial that panics never answers the user's request. Neither
+    /// retirement nor the new actor's own failed startup can settle it.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_replacement_actor_does_not_inherit_a_user_retry() {
+        let (fixture, host) = unreachable_fixture().await;
+        let manager = &fixture.manager;
+        fixture
+            .transport
+            .edit(host, |script| script.panic_on_dial = true);
+        assert!(manager.user_retry(host).await.unwrap());
+        assert_eq!(
+            manager.snapshots()[0].retry_probe,
+            Some(RetryProbe::Running)
+        );
+        wait_until_retired(manager, host).await;
+        assert_eq!(manager.snapshots()[0].retry_probe, None);
+        fixture
+            .transport
+            .edit(host, |script| script.panic_on_dial = false);
+        manager.sync_registry().await.unwrap();
+        assert_eq!(manager.snapshots()[0].retry_probe, None);
+        tokio::time::timeout(
+            Duration::from_secs(120),
+            manager.wait_for_state(host, |state| matches!(state, HostState::Unreachable { .. })),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("replacement did not settle: {:?}", manager.snapshots()))
+        .expect("replacement actor is running");
+        assert_eq!(manager.snapshots()[0].retry_probe, None);
     }
 
     /// An attach retry against an UNREACHABLE host runs the whole ladder.
@@ -16480,7 +16720,7 @@ mod tests {
         // The retry under test lands in that window.
         let ticket = fixture
             .manager
-            .nudge_now(host, false, None)
+            .nudge_now(host, Retry::Internal, None)
             .await
             .unwrap()
             .expect("the host exists");
@@ -19001,7 +19241,13 @@ mod tests {
         );
 
         stage_dead(revived);
-        assert!(fixture.manager.revive(revived, Some(false)).await.unwrap());
+        assert!(
+            fixture
+                .manager
+                .revive(revived, Some(Retry::User))
+                .await
+                .unwrap()
+        );
         let _ = &retained_revived;
         assert!(
             tokio::time::timeout(

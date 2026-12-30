@@ -34,7 +34,7 @@ use farhelm_proto::LifecycleDirection;
 use farhelm_proto::ProviderKind;
 use farhelm_proto::http::LOCAL_SUPERVISOR_NOT_RUNNING;
 use farhelm_proto::provisioning::{ProvisioningOperation, ProvisioningView, RunStatus};
-use farhelm_proto::ui_channel::{HostStateView, HostView};
+use farhelm_proto::ui_channel::{HostStateView, HostView, RetryProbe};
 
 #[cfg(test)]
 mod tests;
@@ -349,12 +349,28 @@ pub(crate) struct Offers {
     /// Retry, which asks the helm to try the host's connection again now, on every kind of host (the helm's retry does
     /// not depend on the kind, and the old menu offered it on every row) and in every phase but a machine's deletion
     /// under way; on a host whose machine's deletion failed it deletes the machine again instead, as the old Retry did
-    /// (`super::remedies`): `Some(true)` when it can be chosen now, `Some(false)` while the host is busy.
+    /// (`super::remedies`). An outstanding user probe keeps Retry unavailable beyond the command's reply.
+    /// Use `retry_blocked` for the reason, including a pending launch.
     pub(crate) retry: Option<bool>,
     /// Adopt, offered only while the host reports an identity other than the recorded one ([`adoptable`]):
     /// `Some(true)` when it can be chosen now, `Some(false)` while the host is busy. Which identity it adopts is the
     /// menu's to freeze from the state it drew.
     pub(crate) adopt: Option<bool>,
+}
+
+impl Offers {
+    /// Both Try now and Retry wait for the same work. The retry request itself settles as
+    /// soon as the helm starts dialing, so the operation key alone can't protect the attempt.
+    /// Keep an existing reason when a launch starts elsewhere (R-X9EF2).
+    pub(crate) fn retry_blocked(&self, host: &HostView, cx: &gpui::App) -> Option<&'static str> {
+        if host.retry_probe == Some(RetryProbe::Running) {
+            Some("Already trying to connect to this host")
+        } else if self.retry != Some(true) {
+            Some(super::HOST_WORK_PENDING)
+        } else {
+            super::launch_in_flight(cx).then_some(crate::session_list::menu::LAUNCH_PENDING)
+        }
+    }
 }
 
 /// The identity an Adopt would accept: the one a mismatched host reports, raw, exactly as the helm compares it, and
@@ -640,7 +656,7 @@ pub(crate) fn offers(
             .filter(|_| !deleting)
             .map(|provider| (provider, !busy)),
         uninstall: (kind.uninstalls_from_panel() && !owned_elsewhere).then_some(!busy),
-        retry: (!deleting).then_some(!busy),
+        retry: (!deleting).then_some(!busy && host.retry_probe != Some(RetryProbe::Running)),
         // A Suspend is never offered while the change runs ([`lifecycle_of`]), so `changing` only greys a Resume.
         lifecycle: lifecycle_of(host).map(|verb| (verb, !busy && !changing)),
         adopt: adoptable(&host.state).map(|_| !busy),
@@ -673,9 +689,9 @@ pub(crate) fn menu_offers(
     }
 }
 
-/// Both the menu and the removal question use the live host hold. A detached sign-in frees only Remove and an
+/// The menu, Try now and the removal question use the live host hold. A detached sign-in frees only Remove and an
 /// accepted provisioning run still owns the host as shown in its progress.
-pub(super) fn current_menu_offers(
+pub(crate) fn current_menu_offers(
     host: &HostView,
     progress: Option<&ProvisioningView>,
     cx: &gpui::App,

@@ -90,6 +90,7 @@ pub(crate) mod tests {
             color: Default::default(),
             state,
             connection_failure: None,
+            retry_probe: None,
             incarnation: 0,
             trash_epoch: 0,
             wake_outcome: None,
@@ -107,7 +108,8 @@ pub(crate) mod tests {
 
     /// Startup must decode the listing the helm really serves, or the desktop app refuses to start against its own
     /// helm. Decoding the helm's pinned contract fixture (rather than rows this test serialized itself) means a
-    /// helm-side change to the shape fails here as well as in the helm's contract test.
+    /// helm-side change to the shape fails here as well as in the helm's contract test. The unreachable row
+    /// carries Retry progress and the connected local row omits it. Both have to decode at startup.
     #[farhelm_testtrace::test]
     fn the_helms_pinned_listing_decodes_with_its_local_row() {
         let hosts = serde_json::from_str::<HostListing>(HOST_LIST_JSON)
@@ -120,6 +122,11 @@ pub(crate) mod tests {
         );
         let local: Vec<_> = hosts.iter().filter(|host| is_this_machine(host)).collect();
         assert_eq!(local.len(), 1, "exactly one reserved local row");
+        assert_eq!(local[0].retry_probe, None);
+        assert_eq!(
+            hosts.iter().find(|host| host.id == 3).unwrap().retry_probe,
+            Some(farhelm_proto::ui_channel::RetryProbe::Running)
+        );
         assert!(
             matches!(
                 local[0].state,

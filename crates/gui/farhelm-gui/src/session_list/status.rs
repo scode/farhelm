@@ -20,7 +20,7 @@
 //! R-XV0HA asks.
 //!
 //! A session on a host the helm cannot reach (a stale row) keeps its last-known status and also says why it is only
-//! last-known: a neutral cause such as `Waiting for supervisor` or `Host needs update` ([`stale_cause`]), from the
+//! last-known: a neutral cause such as `Host unreachable, retrying` or `Host needs update` ([`stale_cause`]), from the
 //! host's connection state and from whether the host list was read at all. R-MYHGM: such sessions stay listed "with a
 //! neutral cause mark, rather than vanishing". Ported from the old app's `hosts::session_unavailable_cause`. The cause
 //! is the app's own wording, never the host's: retry counts and the transport's error text belong to the session view's
@@ -52,6 +52,7 @@ use gpui::{
 use crate::assets::Icon;
 use crate::components::pulse_opacity;
 use crate::host_text::{HostSentence, HostText, Line};
+use crate::hosts::identity::phase;
 use crate::theme::{Palette, Token, metrics};
 
 /// What a row shows for its status.
@@ -541,29 +542,40 @@ impl<'a> HostLookup<'a> {
 /// table's "unknown state" case has no counterpart: the port's host state is a closed type, so every state it can hold
 /// has its own words here.
 pub(crate) fn cause(lookup: HostLookup<'_>) -> &'static str {
+    cause_and_advice(lookup).0
+}
+
+/// Keep the extra hover sentence with the cause. In particular, neither a missing machine nor
+/// a stopped Farhelm should send the reader back to waiting for a connection.
+fn cause_and_advice(lookup: HostLookup<'_>) -> (&'static str, Option<&'static str>) {
+    const RETRYING: &str = "Farhelm keeps trying to connect. See Hosts for details.";
     let host = match lookup {
-        HostLookup::Pending => return "Checking host",
-        HostLookup::Failed => return "Host state unavailable",
-        HostLookup::Absent => return "Host removed",
+        HostLookup::Pending => return ("Checking host", None),
+        HostLookup::Failed => return ("Host state unavailable", None),
+        HostLookup::Absent => return ("Host removed", None),
         HostLookup::Known(host) => host,
     };
-    if let Some(ui) = crate::hosts::identity::phase::missing_environment(host) {
-        return ui.missing_cause();
+    if let Some(ui) = phase::missing_environment(host) {
+        return (ui.missing_cause(), None);
     }
-    match &host.state {
+    let name = match &host.state {
         HostStateView::Connecting {
             stage: ConnectionStage::WaitingForSignIn,
             ..
         } => "Waiting for sign-in",
         HostStateView::SignInNeeded => "Sign-in needed",
         // The card lowercases the first letter of the row's cause. Keep Farhelm inside the phrase.
-        HostStateView::Unreachable { .. }
-            if crate::hosts::identity::phase::remote_supervisor_stopped(&host.state) =>
-        {
+        HostStateView::Unreachable { .. } if phase::remote_supervisor_stopped(&host.state) => {
             "Host isn't running Farhelm"
         }
-        HostStateView::Connecting { .. } | HostStateView::Unreachable { .. } => {
-            "Waiting for supervisor"
+        HostStateView::Connecting { .. } => return ("Connecting to host", Some(RETRYING)),
+        HostStateView::Unreachable { cause, .. }
+            if cause == farhelm_proto::http::LOCAL_SUPERVISOR_NOT_RUNNING =>
+        {
+            return ("Local supervisor not running", Some(phase::LOCAL_REMEDY));
+        }
+        HostStateView::Unreachable { .. } => {
+            return ("Host unreachable, retrying", Some(RETRYING));
         }
         HostStateView::Connected { .. } => "Refreshing session",
         HostStateView::VersionSkew { .. }
@@ -582,23 +594,34 @@ pub(crate) fn cause(lookup: HostLookup<'_>) -> &'static str {
             LifecycleDirection::Suspending => "Host suspending",
             LifecycleDirection::Resuming => "Host resuming",
         },
-        HostStateView::Retired { .. } => "Host connection stopped",
+        HostStateView::Retired { .. } => "Host disconnected",
         HostStateView::Deleting { .. } => "Host being deleted",
-    }
+    };
+    (name, None)
+}
+
+/// The full row and the compact clock use the same accessible name and hover help.
+pub(super) struct CauseWords {
+    pub(super) name: &'static str,
+    pub(super) help: SharedString,
 }
 
 /// The cause `row` shows, or `None` for a row whose host is connected and current (not stale), which shows none.
-pub(crate) fn stale_cause(row: &SessionRow, collections: &Collections) -> Option<&'static str> {
+pub(super) fn stale_cause(row: &SessionRow, collections: &Collections) -> Option<CauseWords> {
     row.stale.then(|| {
-        if crate::sign_in::pending_on(collections, row.host).is_some() {
-            crate::sign_in::Status::Waiting.words()
+        let (name, advice) = if crate::sign_in::pending_on(collections, row.host).is_some() {
+            (crate::sign_in::Status::Waiting.words(), None)
         } else {
-            cause(HostLookup::of(collections, row.host))
+            cause_and_advice(HostLookup::of(collections, row.host))
+        };
+        let mut help = format!("{name}: this is the session's last-known state");
+        if let Some(advice) = advice {
+            help.push_str(". ");
+            help.push_str(advice);
+        }
+        CauseWords {
+            name,
+            help: help.into(),
         }
     })
-}
-
-/// The cause's hover help: what the mark means for the row beside it (the old capsule's `data-tooltip`).
-pub(crate) fn cause_help(cause: &str) -> String {
-    format!("{cause}: this is the session's last-known state")
 }

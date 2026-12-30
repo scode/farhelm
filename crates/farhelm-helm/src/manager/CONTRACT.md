@@ -97,7 +97,8 @@ module promises on top of that product rule.
 - R-H7FQC: Editing a row's connection fields reconnects at once: the connection is torn down, a non-connected state is
   published with the new row, and the actor gets a fresh active window.
 - R-AGKEP: An explicit retry makes one attempt and returns to the re-probe cadence; on a connected host it is a real
-  reconnect.
+  reconnect. During a user's retry of an unreachable host, the host stays unreachable. The hosts list reports the
+  running attempt and any failure. An interrupted attempt clears the report (R-N2MWH).
 - R-2K0SM: Retry reports whether it found the host, and retrying a retired host respawns its actor from the current row.
   Any registry sync respawns it too. No timer looks for retired actors.
 - R-B3258: Adoption is a separate, explicit compare-and-swap that only a user's adopt choice may invoke.
@@ -365,10 +366,17 @@ test:crates/farhelm-helm/src/manager.rs::a_refresh_racing_a_retarget_cannot_repu
 
 A retry is the same restart as an edit without the fresh active window.
 
+Only the user's own retry reports progress (R-N2MWH). Progress ends however the attempt ends. A connection edit,
+removal, takeover, hold or replacement of the host's actor clears the report, including an earlier failure. Never report
+an interrupted attempt as failed.
+
 Why: a user clicking retry is not evidence that a down host is back.
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::retry_now_on_a_connected_host_reconnects_rather_than_refreshing,
-test:crates/farhelm-helm/src/manager.rs::retry_now_on_an_unreachable_host_is_a_single_probe
+test:crates/farhelm-helm/src/manager.rs::retry_now_on_an_unreachable_host_is_a_single_probe,
+test:crates/farhelm-helm/src/manager.rs::user_retry_reports_running_then_failed,
+test:crates/farhelm-helm/src/manager.rs::a_hold_clears_a_running_user_retry,
+test:crates/farhelm-helm/src/manager.rs::a_replacement_actor_does_not_inherit_a_user_retry
 
 ### R-2K0SM: Retry revives a retired actor
 

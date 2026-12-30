@@ -344,12 +344,13 @@ review
 
 ### R-MYHGM: Unreachable hosts' sessions stay listed
 
-The helm's last-known knowledge survives helm restarts. The cause mark reads, for example, `Waiting for supervisor` or
+The helm's last-known data survives helm restarts. The cause mark reads, for example, `Host unreachable, retrying` or
 `Host needs update`. Compact rows carry the same cause in accessible text and hover help.
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_down_hosts_sessions_stay_listed_and_marked_stale,
 test:crates/farhelm-helm/src/sessions_tests.rs::the_stale_list_survives_a_helm_restart_from_helm_db_alone,
 test:crates/gui/farhelm-gui/src/session_list/row_tests.rs::a_stale_row_names_its_cause_with_hover_help,
+test:crates/gui/farhelm-gui/src/session_list/row_tests.rs::stale_causes_describe_host_recovery,
 test:crates/gui/farhelm-gui/src/session_list/compact_tests.rs::a_compact_stale_row_draws_a_clock_named_and_helped_by_its_cause
 
 ### R-R3HZT: Open and marked are separate

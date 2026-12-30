@@ -1160,6 +1160,15 @@ impl std::fmt::Debug for ConnectionFailure {
     }
 }
 
+/// The user's latest Retry while the host remains unreachable. Read this
+/// separately from background activity (R-N2MWH).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RetryProbe {
+    Running,
+    Failed,
+}
+
 /// One registered host as `GET /api/hosts` reports it.
 ///
 /// Flat rather than nested under a `registry`/`connection` split: every
@@ -1241,6 +1250,10 @@ pub struct HostView {
     /// without it (R-K0SBY), so consumers need a fallback based on the phase alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connection_failure: Option<ConnectionFailure>,
+    /// No report means nothing about reachability. An interrupted Retry
+    /// leaves no result, and a successful one changes the phase instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_probe: Option<RetryProbe>,
     /// Which CONNECTION this host is on — an opaque, monotonic token that
     /// changes whenever the host's client does, including when it goes away.
     /// An older supervisor can establish a new incarnation by refusing our

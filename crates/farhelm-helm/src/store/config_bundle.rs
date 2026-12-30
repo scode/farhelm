@@ -2370,6 +2370,7 @@ fn host_view_frame(alias: Option<&str>, icon: Option<&str>, color: Option<&str>)
             last_error: None,
         },
         connection_failure: None,
+        retry_probe: None,
         incarnation: u64::MAX,
         trash_epoch: u64::MAX,
         wake_outcome: None,

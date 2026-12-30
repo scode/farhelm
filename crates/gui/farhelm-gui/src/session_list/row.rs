@@ -106,7 +106,7 @@ use super::environment::{self, Environment};
 use super::marking::Gesture;
 use super::row_marks::{self, HelpPlace, RowMarks};
 use super::selection::{self, Listed};
-use super::status::{self, Badge};
+use super::status::{self, Badge, CauseWords};
 use super::summary::{self, SummaryCard};
 use super::{SessionList, age, delete, outcome, replace_yolo, stop};
 use crate::assets::{self, Icon};
@@ -309,8 +309,12 @@ pub(super) fn row(
     let environment = Environment::of(row, collections);
     let suspended = environment.is_some_and(|environment| environment.suspended());
     let deleting = environment.and_then(Environment::deleting);
-    let cause = status::stale_cause(row, collections).filter(|_| !suspended);
-    let clock = CauseWords::of(cause, deleting).filter(|_| compact);
+    let mut cause = status::stale_cause(row, collections).filter(|_| !suspended);
+    let clock = if compact {
+        CauseWords::of(cause.take(), deleting)
+    } else {
+        None
+    };
     let slot_mark = match environment {
         Some(environment) => row_marks::environment_mark(
             &id,
@@ -860,32 +864,17 @@ fn ended_mark(
     )
 }
 
-/// What the mark in the cause's place says, its name and its hover help: a stale row's cause, or on a compact row its
-/// environment's deletion.
-struct CauseWords {
-    name: &'static str,
-    help: SharedString,
-}
-
 impl CauseWords {
     /// The words of a compact row's clock, or `None` for a row that draws none. A deletion's words win over the stale
     /// `cause`, as they do on a noncompact row: "Host being deleted" is all the cause says, also after the deletion
     /// failed, when the user has to retry it in Hosts (R-4S0RT).
-    fn of(cause: Option<&'static str>, deleting: Option<environment::Deleting>) -> Option<Self> {
+    fn of(cause: Option<Self>, deleting: Option<environment::Deleting>) -> Option<Self> {
         match deleting {
             Some(deleting) => Some(Self {
                 name: deleting.label,
                 help: deleting.help.into(),
             }),
-            None => cause.map(Self::cause),
-        }
-    }
-
-    /// A stale row's `cause`, helped by what it means for the row.
-    fn cause(cause: &'static str) -> Self {
-        Self {
-            name: cause,
-            help: status::cause_help(cause).into(),
+            None => cause,
         }
     }
 }
@@ -927,7 +916,7 @@ fn stale_cause_mark(row_id: &str, words: CauseWords, selected: bool) -> (StatusM
 /// rows. Its parts, each only when the row has it, joined by ` · `: the status (the complete ended wording, or the live
 /// word), the name of the row's clock (`clock`, a stale row's cause or its environment's deletion), and the full working
 /// directory (unabbreviated, as the old row's hidden copy gave it); then ` — open this session`. For example `Exited
-/// (code 17) · Waiting for supervisor · /home/user/src/a — open this session`.
+/// (code 17) · Host unreachable, retrying · /home/user/src/a — open this session`.
 /// A sentence, since the wording and the directory are host text.
 fn compact_help(
     row_id: &SharedString,
@@ -993,7 +982,7 @@ fn suspended_mark(
 /// caller passes at most one of the three, as the old row's `if … else if` chain drew one. Drawn only for a row that
 /// has an ended status or one of them; a live row on a connected host keeps two lines.
 ///
-/// The cause is a status mark with its hover help (`<cause>: this is the session's last-known state`), the old
+/// The cause is a status mark with help explaining the last-known state and any retry advice, the old
 /// `.stale-badge` capsule with the capsule's padding taken off inside this line, so it starts at the title's edge like
 /// the ended words do; it never wraps inside itself.
 #[allow(
@@ -1003,7 +992,7 @@ fn suspended_mark(
 fn detail_line(
     row_id: &SharedString,
     ended: Option<(status::Ended, host_text::Line)>,
-    cause: Option<&'static str>,
+    cause: Option<CauseWords>,
     suspended: bool,
     deleting: Option<environment::Deleting>,
     palette: &Palette,
@@ -1027,7 +1016,7 @@ fn detail_line(
             }),
         )
         .children(cause.map(|cause| {
-            let (mark, _) = stale_cause_mark(row_id, CauseWords::cause(cause), selected);
+            let (mark, _) = stale_cause_mark(row_id, cause, selected);
             div().flex_none().child(mark.ink(inks.secondary))
         }))
         .children(suspended.then(|| suspended_mark(row_id, true, selected, inks)))

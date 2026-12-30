@@ -85,6 +85,7 @@ pub(crate) fn host(id: i64, kind: &str, state: HostStateView) -> HostView {
             HostColor::Default
         },
         state,
+        retry_probe: None,
         connection_failure: None,
         incarnation: 1,
         trash_epoch: 0,

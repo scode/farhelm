@@ -307,9 +307,8 @@ consequences.
   agent such as 1Password or gpg-agent in a shell startup file, Farhelm opened from the Dock does not see it: hosts that
   work with ssh in Terminal refuse Farhelm, and nothing says why.
 
-- [`retry-on-unreachable-host-shows-nothing.md`](retry-on-unreachable-host-shows-nothing.md) — Choosing Retry on an
-  unreachable host changes nothing on screen while the attempt runs, for 20 seconds or more, or when it fails; pressing
-  it again silently cancels the attempt that was running.
+- [`retry-on-unreachable-host-shows-nothing.md`](retry-on-unreachable-host-shows-nothing.md) — Take over gives no sign
+  of the connection attempts when the host has just become unreachable.
 
 - [`offline-host-blamed-on-sign-in.md`](offline-host-blamed-on-sign-in.md) — When a remote machine is off, its name is
   wrong or the network is down, Farhelm's explanation starts with "SSH sign-in failed", which sends the user to check
