@@ -11697,6 +11697,12 @@ pub(crate) struct Host {
 /// initial checkpoint. Shared with the supervisor's tests of direct-agent
 /// sessions (`service::core::tests::direct_agents`).
 pub(crate) async fn host(script: &str, checkpoint: Vec<u8>) -> Host {
+    host_with_journal(script, checkpoint, DEFAULT_AGENT_JOURNAL_CAP).await
+}
+
+/// A small journal lets a scripted peer force a gap before adoption
+/// without writing the production journal's worth of output.
+async fn host_with_journal(script: &str, checkpoint: Vec<u8>, journal_cap: u64) -> Host {
     let dir = farhelm_teststate::tempdir().expect("state directory");
     let tag = HostTag {
         session_id: "session-1".to_string(),
@@ -11710,7 +11716,7 @@ pub(crate) async fn host(script: &str, checkpoint: Vec<u8>) -> Host {
             argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
             cwd: dir.path().to_path_buf(),
             env: vec![("PATH".into(), "/usr/local/bin:/usr/bin:/bin".into())],
-            journal_cap: DEFAULT_AGENT_JOURNAL_CAP,
+            journal_cap,
             initial_checkpoint: Some(checkpoint),
         },
         &tag,
@@ -13999,6 +14005,80 @@ async fn format_fifteen_claude_active_turn_is_adopted() {
     assert!(approval.child && form.tool_call.is_some());
     assert_ne!(approval.request_id, form.request_id);
     assert_eq!(close_runtime(&active, &handle).await.input_accepted, 0);
+}
+
+/// The missing bytes could have cancelled either request. Even with
+/// the same peer still running, adoption must withdraw both, warn the
+/// viewer and send only the interrupt for the open turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_journal_overflow_retires_saved_requests() {
+    use agent_host::protocol::MIN_JOURNAL_CAP;
+    use farhelm_proto::direct_agent::QuestionOutcome;
+
+    // End the truncated line before waiting for input. The receipt is
+    // the only output past that point, so reading it proves the peer
+    // has finished recording the first command.
+    let script = format!(
+        r#"
+dd if=/dev/zero bs={MIN_JOURNAL_CAP} count=2 2>/dev/null || exit 1
+printf '\n'
+IFS= read -r line || exit 1
+printf '%s\n' "$line" >commands || exit 1
+echo '{{"v":1,"type":"interrupt","queued":[],"failed":false}}'
+{READ_WITH_STDOUT_OPEN}
+"#
+    );
+    let mut active =
+        host_with_journal(&script, golden_blob(15, "claude-active"), MIN_JOURNAL_CAP).await;
+    let socket = &active.config.socket;
+    until_agent_host_has_bytes(socket, 2 * MIN_JOURNAL_CAP + 1).await;
+    let before = agent_host_info(socket).await;
+    assert_eq!(before.child_exit, None);
+    assert!(before.tail_start > before.checkpoint_offset, "{before:?}");
+
+    active.config.kind = AgentKind::ClaudeDirect;
+    active.config.after_supervisor_start = true;
+    let handle = DirectAgentHandle::start(active.config.clone());
+    until_core(&handle, "the peer's interrupt receipt", |core| {
+        core.offset() > before.end
+    })
+    .await;
+    let (snapshot, _, _, _) = handle.attach().expect("attach");
+    let DirectAgentOutput::Snapshot(view) = snapshot else {
+        panic!("expected snapshot")
+    };
+    assert!(view.pending_permissions.is_empty());
+    assert!(view.pending_questions.is_empty());
+    assert!(view.turn.is_none());
+    let events = &view.transcript;
+    assert!(events.contains(&DirectAgentOutput::OutputGap { omitted: None }));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        DirectAgentOutput::PermissionResolved {
+            outcome: PermissionOutcome::Cancelled,
+            ..
+        }
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        DirectAgentOutput::QuestionResolved {
+            outcome: QuestionOutcome::Withdrawn,
+            ..
+        }
+    )));
+    assert!(events.iter().any(|e| matches!(e,
+        DirectAgentOutput::Notice { kind: NoticeKind::Error, text }
+            if text.contains("lost output from Claude") && text.contains("Work may continue")
+    )));
+
+    let after = close_runtime(&active, &handle).await;
+    assert_eq!(after.child_pid, before.child_pid);
+    let command = std::fs::read(active.dir.path().join("commands")).unwrap();
+    assert_eq!(after.input_accepted, command.len() as u64);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&command).unwrap(),
+        serde_json::json!({"v":1,"op":"interrupt"})
+    );
 }
 
 /// Keep the second turn open until the replacement runtime interrupts
