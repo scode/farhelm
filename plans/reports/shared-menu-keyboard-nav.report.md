@@ -58,3 +58,35 @@ Independent review caught a mismatched Greek final sigma and a shortcut menu tha
 review also found ways to activate hidden rows. The shortcut menu now ignores Space on a hidden row. I also corrected
 the summaries of the keyboard rules. Independent delta reviews verified the changes through `4fc393b0`, including the
 reveal after a second matching letter. I skipped the wording review because the stack changes no in-app wording.
+
+### Landing
+
+The Host picker caveat above is fixed. Type `aa` to highlight `aardvark`, scroll it out of sight, then press Space or
+Enter. Neither key chooses it. Enter still accepts a choice you made with the arrow keys, even if you scrolled it away.
+Typing another match and immediately pressing Space works even before the list redraws.
+
+I also fixed a case in Settings → Voice. Connect a microphone called Desk while Settings is open and type `d` on the
+closed microphone dropdown. Desk could appear in the list while System Default stayed highlighted. Enter would then save
+the default. The first key now searches the refreshed list.
+
+This was the only plan in the round. Main had changed microphone labels, template scrolling, host retries and dismissal
+of session notices. Both independent checks of how the changes fit together caught the microphone problem. The full spec
+review caught the hidden host choice. Fresh reviewers checked both fixes and their tests against the affected rules. The
+other changes on main leave menu focus and activation intact. I kept both sets of completed work in the TODO and effort
+lists and adjusted the release note formatting.
+
+The SSH worker was unavailable. I ran the GUI checks on an x86_64 Linux boat through the test recorder.
+
+- On `d96736b8`, 4,802 tests passed with `cargo nextest run --locked -p farhelm-gui --lib` filtered to menus, focus,
+  dropdowns, overlays, launcher, templates, settings, terminal tabs, session controls and voice
+  (`f95cfa4c-69f0-44a5-8b72-1d02f16f895d`). I reused that result outside the two picker fixes, the only subsequent code
+  changes.
+- On `0baf2574`, the same command filtered to microphone settings, dropdowns, typing and host selection passed all 67
+  tests (`9a9e27c9-5342-498f-85f7-3c16e6f7ff78`). All 892 pictures matched with
+  `python3 scripts/check-gui-goldens.py --jobs 16` (`5eb785c9-cd1c-48fa-a996-9745a37bbc20`).
+
+`git diff --check`, `cargo fmt --all -- --check`, `python3 -B scripts/spec-for check` and
+`python -B scripts/check-test-sleeps.py` passed. I reused the passing dprint, instruction, TODO and changelog checks
+from `d96736b8` because the repairs changed only Rust. I skipped another Clippy run given the unrelated warnings above,
+and backend and native Mac runs because the fixes concern local control state and scrolling covered by the GUI tests. No
+in-app wording changed.
