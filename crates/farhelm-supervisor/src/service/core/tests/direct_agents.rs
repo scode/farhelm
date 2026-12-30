@@ -1886,6 +1886,7 @@ async fn a_direct_restart_resumes_no_conversation_its_kind_refuses() {
     let entry = Arc::new(entry);
     let snapshot = SessionSnapshot {
         kind: AgentKind::AntigravityAcp,
+        is_shell: false,
         launch_kind: LaunchKind::Agent,
         resume_template: None,
         captured_conversation: Some("omp:not json".to_string()),
@@ -2024,6 +2025,7 @@ async fn codex_direct_refuses_a_managed_endpoint_before_stopping() {
     let entry = Arc::new(entry);
     let snapshot = SessionSnapshot {
         kind: AgentKind::CodexDirect,
+        is_shell: false,
         launch_kind: LaunchKind::Agent,
         resume_template: None,
         captured_conversation: Some("s1".into()),
@@ -5248,7 +5250,7 @@ async fn check_restart_without_a_root(mode: ChildCheck) {
         "{error}"
     );
     assert_eq!(
-        error.contains("could not check whether the new agent is still running"),
+        error.contains("could not check whether the new program is still running"),
         mode == ChildCheck::Vanish,
         "{error}"
     );

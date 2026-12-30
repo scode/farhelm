@@ -5111,7 +5111,9 @@ async fn a_failed_scope_wrapper_classifies_as_error_rather_than_a_plain_exit() {
         panic!("a launch that never reached the shim must classify as error, got {found:?}");
     };
     assert!(
-        detail.contains("systemd scope wrapper exited"),
+        detail.contains("systemd scope wrapper exited")
+            && detail.contains("the session's program never started")
+            && !detail.contains("starting the agent"),
         "the waypoint must distinguish wrapper failure from shell failure, got {detail:?}"
     );
     assert!(
@@ -5203,7 +5205,8 @@ async fn an_unscoped_login_shell_startup_failure_classifies_as_error() {
         panic!("{row:?}")
     };
     assert!(
-        detail.contains("your login shell exited (code 23)"),
+        detail.contains("your login shell exited (code 23)")
+            && detail.contains("the session's program never started"),
         "{detail}"
     );
     assert!(

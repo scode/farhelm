@@ -115,7 +115,7 @@ the environment a launch hands the agent, and checkout preparation in the sessio
   error name whether the shell or the scope wrapper failed.
 - R-ABQ2M: A pending user Stop excludes every terminal-based launch inference; the shim's direct failure report still
   counts until an annotated exit commits.
-- R-V9P78: A stop annotation reads "stopped before the agent finished starting" only when the spec was provably still
+- R-V9P78: A stop annotation reads "stopped before it finished starting" only when the spec was provably still
   unconsumed after the terminal ended, otherwise "stopped by user"; the first committed annotation wins.
 - R-VJNMX: The stop annotation is free text on the wire; older clients show the new wording with their ordinary exited
   icon.

@@ -218,9 +218,8 @@ pub(crate) async fn wrapper_failure_detail(
     };
     if scoped && waypoint_expected.is_none() {
         return Ok(Some(
-            "the agent was never started: the launch never reached farhelm's exec shim, so \
-             something before it — the transient cgroup scope wrapper, or the login shell \
-             itself — exited first"
+            "the session's program never started: either the systemd scope wrapper or your login \
+             shell exited before Farhelm could run the launch command"
                 .to_string(),
         ));
     }
@@ -229,14 +228,14 @@ pub(crate) async fn wrapper_failure_detail(
     let code = exit_code.map_or_else(String::new, |code| format!(" (code {code})"));
     Ok(Some(if wrapper_reached {
         format!(
-            "the agent was never started: the systemd scope wrapper exited{code} before \
-             starting the agent; the host's systemd user manager may have refused the scope"
+            "the session's program never started: the systemd scope wrapper exited{code} before \
+             starting it. The host's systemd user manager may have refused the scope"
         )
     } else {
         format!(
-            "the agent was never started: your login shell exited{code} before it ran \
-             Farhelm's launch command; a startup file such as .bashrc or .zshrc usually \
-             exits or replaces the shell"
+            "the session's program never started: your login shell exited{code} before it ran \
+             Farhelm's launch command. This usually happens when a startup file such as \
+             .bashrc or .zshrc exits or replaces the shell"
         )
     }))
 }
@@ -1707,7 +1706,8 @@ mod tests {
             wrapper_failure_detail(state.path(), &id, 0, false, true, Some(7))
                 .await
                 .unwrap()
-                .is_some_and(|detail| detail.contains("your login shell exited (code 7)")),
+                .is_some_and(|detail| detail.contains("your login shell exited (code 7)")
+                    && !detail.contains("agent")),
             "an unscoped launch goes directly from the shell to the shim"
         );
         assert_eq!(
@@ -1722,7 +1722,9 @@ mod tests {
             wrapper_failure_detail(state.path(), &id, 0, true, true, Some(1))
                 .await
                 .unwrap()
-                .is_some_and(|detail| detail.contains("never reached farhelm's exec shim")),
+                .is_some_and(|detail| detail
+                    .contains("either the systemd scope wrapper or your login shell")
+                    && !detail.contains("agent")),
             "a scoped launch whose spec was never consumed, under a dead terminal, never started"
         );
 
@@ -1752,7 +1754,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(
-            wrapper.contains("systemd scope wrapper exited (code 4)"),
+            wrapper.contains("systemd scope wrapper exited (code 4)") && !wrapper.contains("agent"),
             "{wrapper}"
         );
         let signal = wrapper_failure_detail(state.path(), &id, 0, true, true, None)

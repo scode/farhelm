@@ -946,7 +946,16 @@ async fn closing_a_placeholder_with_an_unread_tag_requires_both_sweeps() {
     assert_eq!(manager.reprobe().await, Ok(()));
     for why in [NoManager::Unusable, NoManager::TimedOut] {
         manager.fail_questions(Some(why));
-        assert_eq!(f.close().await.unwrap_err().kind, ErrorKind::Conflict);
+        let refused = f.close().await.unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::Conflict);
+        // The cached positive probe still holds. A failed unit query
+        // cannot delay the next attempt or disclose the private tab ID.
+        assert!(
+            refused.message.contains("closing the tab again")
+                && !refused.message.contains("in a minute")
+                && !refused.message.contains(&f.tab_id),
+            "{refused:?}"
+        );
         f.assert_unmarked();
         assert!(!any_kill(&ops));
         assert!(job.0.try_wait().unwrap().is_none());

@@ -202,12 +202,32 @@ fn a_pushed_change_of_the_preference_redraws_the_rows(cx: &mut TestAppContext) {
 
 // ---- The ended marks ------------------------------------------------------------------------------------------------
 
+/// Existing rows can outlive a host upgrade. The legacy text must keep
+/// its original accessible name and still show the stopped icon.
+#[gpui::test]
+fn legacy_startup_stop_keeps_its_stopped_icon(cx: &mut TestAppContext) {
+    let rows = [quiet("legacy")
+        .status(exited(json!(0)))
+        .annotation("stopped before the agent finished starting")];
+    let (_fake, cx) = open_rows(cx, &rows, Some(true));
+    let nodes = frame(cx);
+    let mark = node(&nodes, "session-row-legacy-ended").expect("ended mark");
+    assert_eq!(
+        mark.label.as_deref(),
+        Some("Exited (code 0) — stopped before the agent finished starting")
+    );
+    assert!(
+        cx.debug_bounds("session-row-legacy-ended:icons/ended-stopped.svg")
+            .is_some()
+    );
+}
+
 /// R-FPF2W: compact mode's icons are distinct for stopped, exited, interrupted and error; "the details stay in
 /// accessible text and tooltips without expanding the row." A user's Stop is an exit with an annotation, so the stopped
 /// mark is told apart by the annotation, either of the two the supervisor writes (the old
 /// `compact_rows_draw_both_stop_annotations_with_the_stopped_icon`). Specified, in compact mode: an exit with no code
 /// annotated `stopped by user` draws the stopped picture, named `Exited (code unknown) — stopped by user`; an exit with
-/// code 0 annotated `stopped before the agent finished starting` draws it too, named with that annotation; an exit with
+/// code 0 annotated `stopped before it finished starting` draws it too, named with that annotation; an exit with
 /// code 17 draws the exited picture, named `Exited (code 17)`; an interruption the interrupted one, named
 /// `Interrupted`; a launch error the error one, named `Error — cannot launch`; each is an image with no seen toggle in
 /// its column; a running row draws its seen toggle and no ended mark. The stop's and the error's hover help are their
@@ -222,7 +242,7 @@ fn each_ended_status_draws_its_own_mark_named_and_helped_by_its_full_wording(
             .annotation("stopped by user"),
         quiet("early")
             .status(exited(json!(0)))
-            .annotation("stopped before the agent finished starting"),
+            .annotation("stopped before it finished starting"),
         quiet("exit").status(exited(json!(17))),
         quiet("intr").status(json!({"state": "interrupted"})),
         quiet("err").status(json!({"state": "error", "detail": "cannot launch"})),
@@ -234,7 +254,7 @@ fn each_ended_status_draws_its_own_mark_named_and_helped_by_its_full_wording(
         ("stop", "Exited (code unknown) — stopped by user"),
         (
             "early",
-            "Exited (code 0) — stopped before the agent finished starting",
+            "Exited (code 0) — stopped before it finished starting",
         ),
         ("exit", "Exited (code 17)"),
         ("intr", "Interrupted"),

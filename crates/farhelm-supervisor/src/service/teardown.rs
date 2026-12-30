@@ -113,6 +113,14 @@ pub(crate) enum TeardownError {
     FailClosed(String),
 }
 
+impl TeardownError {
+    /// Only a failed read before teardown can promise that Delete made
+    /// no changes. Later failures can follow a revoked container or a kill.
+    fn unreadable_child(reason: String) -> Self {
+        Self::Sweep(anyhow::anyhow!("Farhelm {reason}, so nothing was deleted"))
+    }
+}
+
 /// What a Delete does with a checkout whose last reference it removes. A
 /// checkout another session still uses stays where it is whatever this says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -674,9 +682,8 @@ impl Supervisor {
                 status
                     .pinned_child_root()
                     .map_err(|why| {
-                        TeardownError::Sweep(anyhow::anyhow!(
-                            "could not read the terminal host's child before deleting ({why}); \
-                             refusing to report its process tree cleaned up"
+                        TeardownError::unreadable_child(format!(
+                            "couldn't check the program running in the terminal ({why})"
                         ))
                     })?
                     .map(|root| (root.pid, root.start))
@@ -698,9 +705,8 @@ impl Supervisor {
         // pinned over their checked connections in `sweep_roots` above.
         if let Some(direct) = &entry.direct {
             let root = direct.pinned_child_root().map_err(|why| {
-                TeardownError::Sweep(anyhow::anyhow!(
-                    "Farhelm couldn't check whether the agent is still running before deletion \
-                     ({why}), so it can't confirm that all the agent's processes stopped"
+                TeardownError::unreadable_child(format!(
+                    "couldn't check whether the agent is still running before deletion ({why})"
                 ))
             })?;
             host_roots.agents.extend(root);
@@ -710,12 +716,10 @@ impl Supervisor {
         // (`RunCells::leftover_child`). Without it, a Delete on a launch with
         // no scope could find nothing by marker, report success and drop the
         // session while the agent runs on.
-        let leftover = entry.run.leftover_child_root().map_err(|why| {
-            TeardownError::Sweep(anyhow::anyhow!(
-                "could not check whether the failed session's agent is still running ({why}), so \
-                 Farhelm kept the session"
-            ))
-        })?;
+        let leftover = entry
+            .run
+            .leftover_child_root()
+            .map_err(TeardownError::unreadable_child)?;
         host_roots.agents.extend(leftover);
 
         if let Some(why) = unverified {
@@ -2743,6 +2747,34 @@ mod tests {
         hints.expect_hint("the removed session").await;
     }
 
+    /// Failed creates may retain a shell. An unreadable child blocks
+    /// Delete before any changes, while container removal can fail after
+    /// revocation. Only the first failure may claim nothing was deleted.
+    #[farhelm_testtrace::test]
+    fn delete_distinguishes_an_unreadable_child_from_failed_container_removal() {
+        use crate::service::{core::failed_program_check, handlers::teardown_failure_message};
+        let before =
+            TeardownError::unreadable_child(failed_program_check("permission denied".into()));
+        let message = teardown_failure_message(before);
+        assert!(
+            message.contains("failed session's program") && message.contains("permission denied"),
+            "{message}"
+        );
+        assert!(
+            message.contains("nothing was deleted")
+                && !message.contains("stopped")
+                && !message.contains("agent"),
+            "{message}"
+        );
+        let after = TeardownError::Sweep(anyhow::anyhow!("container removal failed"));
+        let message = teardown_failure_message(after);
+        assert!(
+            message.contains("container removal failed") && message.contains("session was kept"),
+            "{message}"
+        );
+        assert!(!message.contains("nothing was deleted"), "{message}");
+    }
+
     /// A failed scope kill must block delete without discarding the only row
     /// that can name the scope on a later retry.
     #[farhelm_testtrace::test]
@@ -3103,7 +3135,7 @@ mod tests {
                 }
                 Failure::Scope => {
                     scopes = ScopeManager::fake_failing_kills(Arc::new(|_| {}));
-                    "could not be confirmed gone"
+                    "still reports a group of processes"
                 }
                 Failure::Host => {
                     faults.agent_host_shutdown_fault =
@@ -3190,7 +3222,7 @@ mod tests {
             user_manager::{supervisor_on, tab_monitor},
         };
         use crate::scope::ScopeManager;
-        let prefix = "Podman cleanup was incomplete for 1 container(s): the process-tree sweep found no survivors, but the named cgroup scope(s) could not be confirmed gone";
+        let prefix = "Podman cleanup was incomplete for 1 container(s).";
         enum Action {
             Stop,
             Restart,
@@ -3213,7 +3245,7 @@ mod tests {
                         .await
                         .err()
                         .expect("failed stop");
-                    let message = error.message();
+                    let message = error.message(super::super::sweep::CleanupAction::Stop);
                     assert!(message.starts_with(prefix), "{message}");
                 }
                 Action::Restart => {
@@ -3222,17 +3254,20 @@ mod tests {
                         .await
                         .unwrap_err();
                     assert!(
-                        format!("{error:#}").contains(&format!("not relaunching: {prefix}")),
+                        format!("{error:#}").contains(&format!("{prefix} Nothing was restarted.")),
                         "{error:#}"
                     );
                 }
                 Action::Close => {
                     let tab = sup.open_tab(&id).await.unwrap();
                     let error = sup.close_tab(&id, &tab.id).await.unwrap_err();
-                    assert_eq!(
-                        error.message,
-                        "Farhelm couldn't clean up the shell's processes. Farhelm will keep trying."
+                    assert!(
+                        error
+                            .message
+                            .starts_with("Farhelm couldn't clean up the shell's processes.")
                     );
+                    assert!(error.message.ends_with("Farhelm will keep trying."));
+                    assert!(!error.message.contains(&tab.id));
                 }
             }
             assert!(
@@ -3377,17 +3412,19 @@ mod tests {
                 "{message}"
             ),
             Unusable => assert!(
-                message.contains(&main) && message.contains("not usable now"),
+                message.contains(&main) && message.contains("systemctl --user status"),
                 "{message}"
             ),
             Unanswered => assert!(
-                message.contains(&main) && message.contains("manager unavailable"),
+                message.contains(&main)
+                    && message.contains("couldn't report whether processes remain"),
                 "{message}"
             ),
             Mixed => assert!(
                 message.contains(&main)
                     && message.contains(&other)
-                    && message.contains("manager unavailable"),
+                    && message.contains("couldn't report whether processes remain")
+                    && message.contains("still reports a group of processes"),
                 "{message}"
             ),
             UnreadableProcess => assert!(

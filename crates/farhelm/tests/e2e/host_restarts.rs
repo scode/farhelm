@@ -869,7 +869,7 @@ async fn a_stop_that_ran_out_of_time_leaves_the_previous_snapshot_and_tail() {
 /// the socket its launch record names (premise), whose child exits while no
 /// supervisor runs. The next supervisor publishes that host, whose runtime
 /// reports the exit once replayed; after an observation pass the row is an
-/// `Error` whose detail says the agent was never started (the
+/// `Error` whose detail says the session's program never started (the
 /// never-started classification, not some other error).
 #[farhelm_testtrace::test]
 async fn an_unconfirmed_launch_that_never_started_ends_as_an_error() {
@@ -923,7 +923,7 @@ async fn an_unconfirmed_launch_that_never_started_ends_as_an_error() {
     sup.reconcile_for_test().await;
     let outcome = stored_row(stack.state.path(), &row.id).await.outcome;
     assert!(
-        matches!(&outcome, LastOutcome::Error { detail } if detail.contains("the agent was never started")),
+        matches!(&outcome, LastOutcome::Error { detail } if detail.contains("the session's program never started")),
         "the launch that never started is classified so: {outcome:?}"
     );
     end_runtime(&host, host_pid).await;

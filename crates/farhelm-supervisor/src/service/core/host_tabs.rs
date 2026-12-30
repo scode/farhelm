@@ -130,7 +130,7 @@ use crate::hosts::{
     SpawnError, Unavailability,
 };
 use crate::service::session_hosts::{RecordFor, RecordedHost};
-use crate::service::sweep::Reaped;
+use crate::service::sweep::{CleanupAction, ManagerQuery, Reaped, cleanup_failure};
 use crate::service::terminals::{TAB_LAUNCH_SETTLE, TAB_LAUNCH_SETTLE_STEP};
 use crate::terminal_process::TerminalProbe;
 
@@ -1108,23 +1108,16 @@ fn unreadable_tab_way_out(
     }
 }
 
-/// The sweep error can name a scope containing the internal tab id.
-/// Keep it in the log. The systemd diagnosis is safe to show and tells
-/// the user whether the host needs attention (R-EJ80N).
-fn cleanup_failure(error: &anyhow::Error, stage: &str, retry: bool) -> String {
-    use crate::scope::NoManager;
-    let manager = error.downcast_ref::<NoManager>();
-    let next = match (retry, manager) {
-        (true, _) => "Farhelm will keep trying.",
-        (false, Some(NoManager::TimedOut)) => "Try closing the tab again in a minute.",
-        (false, Some(NoManager::Unusable | NoManager::NoScopes)) => {
-            "Once `systemctl --user status` works on the host, try closing the tab again."
-        }
-        (false, None) => "Try closing the tab again.",
-    };
-    match manager {
-        Some(why) => format!("{stage} {why}. {next}"),
-        None => format!("{stage} {next}"),
+/// A manager refusal can sit below both a scope failure and a Podman
+/// report. Preserve the retryable conflict through those wrappers.
+fn tab_cleanup_kind(error: &anyhow::Error) -> ErrorKind {
+    if error
+        .chain()
+        .any(|cause| cause.is::<crate::scope::NoManager>())
+    {
+        ErrorKind::Conflict
+    } else {
+        ErrorKind::Internal
     }
 }
 
@@ -1554,11 +1547,7 @@ impl Supervisor {
                     mark_end_failed(&entry.session.host_tabs, &tab.host, false);
                 }
                 warn!(session = %session_id, tab = %tab_id, error = %format!("{error:#}"), "tab sweep before shutdown failed");
-                let kind = if error.is::<crate::scope::NoManager>() {
-                    ErrorKind::Conflict
-                } else {
-                    ErrorKind::Internal
-                };
+                let kind = tab_cleanup_kind(&error);
                 // A live tab stays unmarked however many times this
                 // step fails. Only a previous end attempt or evidence
                 // of exit puts it on the ticker's list (R-W9PAV).
@@ -1566,8 +1555,10 @@ impl Supervisor {
                     kind,
                     cleanup_failure(
                         &error,
-                        "Farhelm couldn't clean up the shell's processes.",
-                        tab.end_failed || tab.finished() || only_if_dead,
+                        CleanupAction::Tab {
+                            stage: "Farhelm couldn't clean up the shell's processes.",
+                            retry: tab.end_failed || tab.finished() || only_if_dead,
+                        },
                     ),
                 ));
             }
@@ -1614,8 +1605,10 @@ impl Supervisor {
                     ErrorKind::Internal,
                     cleanup_failure(
                         &survivors,
-                        "The terminal ended, but Farhelm couldn't confirm that all the shell's processes ended.",
-                        true,
+                        CleanupAction::Tab {
+                            stage: "The terminal ended, but Farhelm couldn't confirm that all the shell's processes ended.",
+                            retry: true,
+                        },
                     ),
                 ))
             }
@@ -1636,10 +1629,12 @@ impl Supervisor {
                         warn!(session = %session_id, tab = %tab_id, error = %format!("{survivors:#}"), "tab sweep after failed shutdown failed");
                         cleanup_failure(
                             &survivors,
-                            &format!(
-                                "{cause} It also couldn't confirm that all the shell's processes ended."
-                            ),
-                            true,
+                            CleanupAction::Tab {
+                                stage: &format!(
+                                    "{cause} It also couldn't confirm that all the shell's processes ended."
+                                ),
+                                retry: true,
+                            },
                         )
                     }
                 };
@@ -1672,7 +1667,11 @@ impl Supervisor {
                     // the shell, even when no unit exists (R-V4D35).
                     let unit = crate::scope::tab_unit_name(&entry.info.id, &tab.tab_id)
                         .ok_or(crate::scope::NoManager::Unusable)?;
-                    self.seams.scopes.confirm_answering(&unit).await?;
+                    self.seams
+                        .scopes
+                        .confirm_answering(&unit)
+                        .await
+                        .map_err(|why| anyhow::Error::new(why).context(ManagerQuery))?;
                 }
                 Ok(()) | Err(crate::scope::NoManager::NoScopes) => {}
                 Err(why) => return Err(why.into()),
@@ -2353,6 +2352,36 @@ mod tests {
 
     use super::*;
     use crate::hosts::terminal::test_host::adopt_test_host;
+
+    /// The recorded scope's probe error is a source, not the outer error.
+    /// Preserve the conflict code and retry advice without leaking a tab ID.
+    #[farhelm_testtrace::test]
+    async fn recorded_tab_cleanup_keeps_the_probe_refusal_private_and_retryable() {
+        use crate::scope::{FakeProbe, ScopeManager};
+        let scopes = ScopeManager::fake_probing(vec![FakeProbe::TimedOut], Arc::new(|_| {}));
+        let error = crate::service::sweep::reap_recorded_scope(
+            &scopes,
+            "private-tab.scope".into(),
+            "test",
+            tokio::time::Instant::now() + std::time::Duration::from_secs(1),
+        )
+        .await
+        .unwrap_err()
+        .context("closing private-tab");
+        assert_eq!(tab_cleanup_kind(&error), ErrorKind::Conflict);
+        for retry in [false, true] {
+            let message = cleanup_failure(
+                &error,
+                CleanupAction::Tab {
+                    stage: "Cleanup failed.",
+                    retry,
+                },
+            );
+            assert!(!message.contains("private-tab"), "{message}");
+            assert_eq!(message.contains("keep trying"), retry, "{message}");
+            assert_eq!(message.contains("in a minute"), !retry, "{message}");
+        }
+    }
 
     /// A placeholder tab `tab_id` stamped `created_ns`.
     fn placeholder(tab_id: &str, created_ns: u64) -> HostTab {

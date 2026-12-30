@@ -4196,6 +4196,7 @@ impl Supervisor {
                 .unavailable_reason(
                     kind,
                     launch.launch_kind(),
+                    launch.is_shell(),
                     false,
                     &snapshot.persistent_hook_setup,
                 )
@@ -4470,8 +4471,7 @@ impl Supervisor {
                     // A kept failed session: there may never have been an
                     // agent host to speak of.
                     return Err(anyhow::anyhow!(
-                        "not restarting — could not check whether the failed session's agent is \
-                         still running ({why}). Try again."
+                        "Nothing was restarted. Farhelm {why}. Try again."
                     ));
                 }
                 return Err(anyhow::anyhow!(
@@ -4499,7 +4499,10 @@ impl Supervisor {
             .await
         {
             self.reopen_previous_runtime(entry, None).await;
-            return Err(error.context("stopping the agent's process tree before restarting it"));
+            return Err(anyhow::Error::msg(super::cleanup_failure(
+                &error,
+                super::CleanupAction::Restart,
+            )));
         }
         // Only now are the settled hosts ended, each over its kept
         // connection. One whose end is not confirmed may still run (its
