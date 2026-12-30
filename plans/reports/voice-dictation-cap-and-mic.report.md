@@ -55,3 +55,37 @@ first check that one question before planning the warning.
 Both drafts passed code review after the requested screenshot update. Whole-stack specification review found two
 summaries that needed to spell out the unknown-name fallback and compact warning. I corrected them locally and verified
 them against the reviewed rules and code. The wording review was clean.
+
+### Landing
+
+Main added Copy beside approval requests. The delivered screenshots had the new microphone and timer layout but lacked
+Copy. I refreshed four references after inspecting the combined layout in both sizes and themes. The Settings changes
+preserve search and focus on the microphone controls. The template changes use separate controls.
+
+The two-part independent review caught a stationary pointer over the compact timer. The limit hint now appears when the
+last minute starts even if the pointer hasn't moved. I added a regression test and had the change independently checked.
+
+I reused the desktop coverage of the 306-test selection at `ecdea083` (6a0e594a-b36c-48f9-9dea-1bdd695d899c). The
+microphone selection and capture code hasn't changed since that run. The new timer check runs in the GUI suite. Native
+Mac behavior still has only source review.
+
+I checked templates, Settings and dictation against one another and intervening changes on main. A separate review
+reached the same conclusions. All three stacks had full independent spec reviews followed by reviews of the landing
+fixes. I kept the other plans' changes in the task list, effort index and spec history.
+
+The SSH worker was unreachable. The recorder ran these checks on x86-64 Ubuntu boats with no runtime skips.
+
+- `cargo nextest run --locked -p farhelm-gui --lib` passed 8,022 tests on 4ad530ed
+  (2645a623-9754-46eb-84de-fc97d0da1b72). Nextest skipped 28. I reused that run outside the Settings and voice changes.
+  Adding `-E 'test(settings::) | test(voice::) | test(voice_final_minute_fits_above_the_draft)'` passed 878 tests twice
+  (974688bb-5c79-4308-a485-685b526b653d and 351f430d-4ff8-42b2-a5bd-1c44177aa634) and 879 with the extra Delete case on
+  ececf3c4 (53727183-24d3-44c3-bba0-314bd02b9317).
+- `python3 scripts/check-gui-goldens.py --update` produced the same four altered approval scenes on both runs
+  (4dadbe2e-fa36-4f03-9e18-db5ce046eed7 and 3fb7bb16-287d-4d8f-b84a-8d0930c327f2). I inspected them, published the
+  second set and ran the full comparison without `--update`. All 892 matched on ececf3c4
+  (bab78dc4-137e-4090-a752-a9190d33fb72).
+
+Rust and Markdown formatting, test delay rationales, changelog, task assignments and instruction links passed with two
+unrelated missing heading warnings in earlier plans. `python3 -B scripts/spec-for check` passed on the rebased stack. I
+skipped workspace-wide tests and manual CI because the selected checks cover the interactions and fixes. The earlier
+strict Clippy failures were in unchanged code.
