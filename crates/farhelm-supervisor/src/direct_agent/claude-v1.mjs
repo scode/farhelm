@@ -518,6 +518,33 @@ function taskFields(e) {
   }
 }
 
+/** A hook can deny a tool without a live permission event. Keep an
+ * explicit empty list distinct from missing evidence. Bound the frame
+ * by keeping recent calls, but preserve whether an earlier refusal
+ * lacked a safety check. Never copy tool_input (commands, file contents)
+ * or shorten an ID, which could name another call. */
+function denialFields(denials) {
+  if (!Array.isArray(denials)) return {};
+  const cut = Math.max(0, denials.length - 256);
+  let unchecked_omitted = false;
+  for (let i = 0; i < cut; i++) {
+    if (denials[i]?.auto_mode_unchecked !== undefined) {
+      unchecked_omitted = true;
+      break;
+    }
+  }
+  const permission_denials = denials.slice(cut).map((denial) => {
+    const reason = denial?.auto_mode_unchecked;
+    return {
+      tool_use_id: resultId(denial?.tool_use_id),
+      auto_mode_unchecked: reason === undefined || ["no_check_in_session", "no_verdict", "nobody_to_ask"].includes(reason)
+        ? reason
+        : "unknown",
+    };
+  });
+  return { permission_denials, denials_omitted: cut, unchecked_omitted };
+}
+
 /** Select fields rather than forwarding SDK messages. Even initialization
  * includes account data, and errors may quote provider responses. */
 function project(e) {
@@ -539,6 +566,7 @@ function project(e) {
         origin: e.origin?.kind,
         origin_run_id: e.origin?.kind === "task-notification" ? e.origin.runId : undefined,
         result_index: e.result_index,
+        ...denialFields(e.permission_denials),
       };
     case "system":
       return {
