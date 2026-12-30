@@ -439,8 +439,69 @@ fn cloning_keeps_the_launch_answers_for_hook_setup(cx: &mut TestAppContext) {
     );
 }
 
+/// The desktop may be on another machine. Setup names the selected host, copies only the
+/// requested command and leaves the same draft ready to retry without asking the helm to install anything.
+#[gpui::test]
+fn claude_setup_keeps_the_launch_draft(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "/project".into(), None));
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    assert!(!has_node(cx, "launcher-claude-setup"));
+    test_support::click(cx, "launcher-harness-Claude (Farhelm)");
+    settle(cx);
+    click_in_body(cx, "launcher-name");
+    cx.simulate_input("SDK check");
+    focus_prompt(cx);
+    cx.simulate_input("Explain the project");
+    settle(cx);
+    let before = draft(cx);
+    assert_eq!(before.name.value(), "SDK check");
+    assert_eq!(prompt_text(cx), "Explain the project");
+    assert_eq!(before.agent.harness, Some(LaunchHarness::ClaudeDirect));
+    click_in_body(cx, "launcher-claude-setup");
+    settle(cx);
+    let steps = name_of(cx, "launcher-claude-setup-target").unwrap();
+    assert!(
+        steps.contains("host1") && steps.contains("Linux x86-64"),
+        "{steps}"
+    );
+    for (button, expected) in [
+        ("launcher-node-install-copy", "nvm install --lts"),
+        (
+            "launcher-node-check-copy",
+            "node --version && npm --version",
+        ),
+        (
+            "launcher-claude-install-copy",
+            "curl -fsSL https://claude.ai/install.sh | bash",
+        ),
+        (
+            "launcher-sdk-install-copy",
+            "npm install -g @anthropic-ai/claude-agent-sdk",
+        ),
+    ] {
+        click_in_body(cx, button);
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(expected)
+        );
+    }
+    click_in_body(cx, "launcher-claude-setup");
+    settle(cx);
+    assert!(!has_node(cx, "launcher-claude-setup-target"));
+    assert_eq!(draft(cx), before);
+    assert_eq!(prompt_text(cx), "Explain the project");
+    assert!(helm.commands().is_empty());
+    test_support::click(cx, "launcher-launch");
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert!(helm.commands().is_empty(), "setup cannot grant consent");
+}
+
 /// The preference push can beat the save reply. Neither that push nor a
-/// second click may start a session while the write is outstanding.
+/// second click may start a session while the write is outstanding. If the
+/// host then refuses launch, retrying after setup must reuse that consent.
 #[gpui::test]
 fn claude_consent_continues_the_original_launch_once(cx: &mut TestAppContext) {
     claude_first_use(cx, false);
@@ -500,6 +561,22 @@ fn claude_first_use(cx: &mut TestAppContext, replace_host: bool) {
     let creates = super::launch_tests::creates(&mut helm, cx);
     assert_eq!(creates.len(), usize::from(!replace_host));
     assert_eq!(test_support::any_open(cx), replace_host);
+    if !replace_host {
+        // Setup runs outside Farhelm. A missing SDK can be fixed without
+        // changing anything in the launch request.
+        helm.reply(creates[0].id, 409, Some(json!("Claude Agent SDK missing")));
+        settle(cx);
+        assert!(test_support::any_open(cx));
+        click_in_body(cx, "launcher-claude-setup");
+        settle(cx);
+        assert!(has_node(cx, "launcher-claude-setup-target"));
+        assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+        test_support::click(cx, "launcher-launch");
+        settle(cx);
+        let retry = super::launch_tests::creates(&mut helm, cx);
+        assert_eq!(retry.len(), 1);
+        assert_eq!(retry[0].body, creates[0].body);
+    }
 }
 
 /// Installing hooks from the first-run question uses the same settings route as the switch. A successful save

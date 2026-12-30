@@ -988,6 +988,18 @@ static SCENES: &[Scene] = &[
         setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::WorkChat, cx),
     },
     Scene {
+        name: "direct-agent-claude-question",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::ClaudeQuestion, cx),
+    },
+    Scene {
+        name: "direct-agent-claude-question-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::ClaudeQuestion, cx),
+    },
+    Scene {
         name: "direct-agent-question",
         size: direct_agent::NORMAL,
         draw: direct_agent::draw,
@@ -2526,6 +2538,18 @@ static SCENES: &[Scene] = &[
         size: (720., 900.),
         draw: session_lists_then,
         setup: |state, window, cx| launcher_recent_flags_setup(state, true, window, cx),
+    },
+    Scene {
+        name: "launcher-claude-setup",
+        size: (1080., 1160.),
+        draw: session_lists_then,
+        setup: launcher_claude_setup,
+    },
+    Scene {
+        name: "launcher-claude-setup-narrow",
+        size: (720., 900.),
+        draw: session_lists_then,
+        setup: launcher_claude_setup,
     },
     Scene {
         name: "launcher-experimental-agent",

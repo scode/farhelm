@@ -560,6 +560,8 @@ enum LauncherScene {
     YoloSettingSaved,
     CustomYolo,
     HookSetup,
+    /// Show the host and the commands together so a clipped instruction is visible in review.
+    ClaudeSetup,
     /// Antigravity (Farhelm) chosen in New, with a recent setup of it in the wide pane, or (narrow) its search result.
     Experimental {
         narrow: bool,
@@ -1444,6 +1446,8 @@ fn open_new_with_claude(
         LauncherScene::ShellWrapper | LauncherScene::ShellWrapperNote
     ) {
         draft.choose_harness(LaunchHarness::Bash, None, None);
+    } else if scene == LauncherScene::ClaudeSetup {
+        draft.choose_harness(LaunchHarness::ClaudeDirect, None, None);
     } else if matches!(scene, LauncherScene::Experimental { .. }) {
         draft.choose_harness(LaunchHarness::AntigravityAcp, None, None);
     } else if !remembered && !scene.custom_recents() {
@@ -1543,6 +1547,23 @@ fn open_shell_wrapper(
         state.hover.set(Some("launcher-wrapper"));
     } else if launcher_scene(state) == LauncherScene::CustomAgent {
         state.after.set(Some(reveal_custom_wrapper));
+    }
+}
+
+/// Exercise the same disclosure at both widths, including the pinned footer over the scrolling body.
+pub(super) fn launcher_claude_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
+    setup(state, LauncherScene::ClaudeSetup, window, cx);
+}
+
+/// After the click, wait for the retry instructions to clear the footer. Another click would hide the steps.
+fn reveal_claude_commands(
+    _: &Entity<SessionList>,
+    state: &SceneState,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if !reveal_launcher_row("launcher-claude-retry", window, cx) {
+        state.after.set(Some(reveal_claude_commands));
     }
 }
 
@@ -1825,6 +1846,17 @@ fn answer_new_reads(
     }
     if scene.custom_recents() {
         show_custom_recents(state, scene, window, cx);
+        return;
+    }
+    if scene == LauncherScene::ClaudeSetup {
+        drop(keep);
+        if reveal_launcher_row("launcher-claude-setup", window, cx)
+            && click_control(window, cx, "launcher-claude-setup")
+        {
+            state.after.set(Some(reveal_claude_commands));
+        } else {
+            state.after.set(Some(answer_new_reads));
+        }
         return;
     }
     if let LauncherScene::Experimental { narrow } = scene {

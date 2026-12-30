@@ -897,6 +897,8 @@ pub(crate) struct Launcher {
     /// Explicit expansion is retained across redraws and tabs. A field requiring attention also sets this bit so
     /// correcting that field leaves its editor and focus in place.
     more_options_open: bool,
+    /// Setup help belongs to this window. It never becomes part of a saved launch or a template.
+    claude_setup_open: bool,
     pub(super) wrapper: TextInputState,
     pub(super) prompt: TextInputState,
     /// The Custom permission flags, as typed.
@@ -1293,6 +1295,7 @@ impl Launcher {
             name,
             conversation,
             more_options_open: false,
+            claude_setup_open: false,
             wrapper,
             prompt,
             flags,
@@ -3194,6 +3197,110 @@ impl Launcher {
         format!("{} {}", self.verb(cx), sentence.accessible_name()).into()
     }
 
+    /// Keep setup beside the draft so the same action retries all launch checks. Nothing in the instructions
+    /// depends on the desktop's platform. An SSH session can run on another machine.
+    fn claude_setup(&self, palette: &theme::Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(host) = self.chosen_host(cx) else {
+            return vec![];
+        };
+        if self.draft.target.is_some() || host.is_session_owned || host.environment.is_some() {
+            return vec![];
+        }
+        let name = display_name(host);
+        let toggle = Button::new(
+            "launcher-claude-setup",
+            if self.claude_setup_open {
+                "Hide setup instructions"
+            } else {
+                "Set up Claude on the session host"
+            },
+            HoverHelp::tooltip("Show or hide installation steps for Linux x86-64"),
+            Role::Button,
+        )
+        .tier(Tier::Neutral)
+        .on_click(on_launcher(cx.weak_entity(), |launcher, _, cx| {
+            launcher.claude_setup_open = !launcher.claude_setup_open;
+            cx.notify();
+        }));
+        let mut fields = vec![toggle.into_any_element()];
+        if !self.claude_setup_open {
+            return fields;
+        }
+
+        // Never splice the host label or a project path into commands the user might paste into a shell.
+        let steps = HostSentence::new("launcher-claude-setup-host")
+            .text("Claude (Farhelm) requires Linux x86-64. On ")
+            .host(&name)
+            .text(", open a terminal outside the project as the user who runs Claude. Install only what's missing. Farhelm won't run these commands.");
+        fields.push(
+            choices::status_line("launcher-claude-setup-target", steps, palette).into_any_element(),
+        );
+        for (id, label, url) in [
+            (
+                "launcher-node-link",
+                "Install nvm for Node.js on Linux x86-64",
+                "https://github.com/nvm-sh/nvm#installing-and-updating",
+            ),
+            (
+                "launcher-claude-link",
+                "Claude Code installation guide",
+                "https://code.claude.com/docs/en/setup",
+            ),
+        ] {
+            fields.push(
+                Button::new(id, label, HoverHelp::tooltip(url), Role::Button)
+                    .tier(Tier::Neutral)
+                    .on_click(move |_, _, cx| cx.open_url(url))
+                    .into_any_element(),
+            );
+        }
+        for (id, label, command) in [
+            (
+                "launcher-node-install",
+                "1. Follow the nvm instructions above, then open a new terminal and install Node.js LTS with npm for Linux x86-64.",
+                "nvm install --lts",
+            ),
+            (
+                "launcher-node-check",
+                "Check for Node.js 20 or later and npm. You need write access to npm’s global folder.",
+                "node --version && npm --version",
+            ),
+            (
+                "launcher-claude-install",
+                "2. Install Claude Code 2.1.354 or later. Open a new terminal and run claude to finish sign-in if needed.",
+                "curl -fsSL https://claude.ai/install.sh | bash",
+            ),
+            (
+                "launcher-sdk-install",
+                "3. Install the Claude Agent SDK globally (0.3.354 or later).",
+                "npm install -g @anthropic-ai/claude-agent-sdk",
+            ),
+        ] {
+            fields.push(
+                div()
+                    .text_size(metrics::TEXT_SM)
+                    .child(label)
+                    .into_any_element(),
+            );
+            fields.push(
+                crate::components::CommandWell::new(
+                    id,
+                    HostText::from_host(command),
+                    "Copy",
+                    HoverHelp::tooltip("Copy this command"),
+                )
+                .accessible_name(format!("Copy {command}"))
+                .into_any_element(),
+            );
+        }
+        fields.push(
+            div().id("launcher-claude-retry").text_size(metrics::TEXT_SM)
+                .child(format!("Make sure any launch wrapper can find node, npm and claude. Choose {} to try again.", self.verb(cx)))
+                .into_any_element(),
+        );
+        fields
+    }
+
     /// The Agent tab starts with its harness and model choices. What appears below depends on the harness and the
     /// mode. Restart with holds the agent type and prompt, and Custom permissions adds an editor for its flags.
     fn agent_fields(
@@ -3256,6 +3363,7 @@ impl Launcher {
         if self.uses_claude_sdk() {
             fields.push(choices::status_line("launcher-claude-trust",
                 "Launching here lets project hooks, commands and servers run without asking. Turn on folder trust in Settings → Agents → Claude Code.".to_owned(), palette).into_any_element());
+            fields.extend(self.claude_setup(palette, cx));
         }
         let custom = harness.is_some_and(LaunchHarness::uses_custom_catalog);
         if !custom && let Some(error) = &self.catalog_error {

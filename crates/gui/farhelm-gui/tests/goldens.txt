@@ -58,6 +58,10 @@ linux/direct-agent-approval--dark.png f76984e95b645faf8b4ebb46dfb498d6f85eca4f
 linux/direct-agent-approval--light.png 90e02646bcf8ea56ff6c2a18e8c6ee9b196f243b
 linux/direct-agent-approval-compact--dark.png 90721cbe809c2468700f69ea4777443165a0bfb0
 linux/direct-agent-approval-compact--light.png ff2c1a60b59b35c2f9861100e20cdec99ba1c7ad
+linux/direct-agent-claude-question--dark.png a6acc622da8848f4d7f7e538389deb12b257e3d1
+linux/direct-agent-claude-question--light.png eb2c7a558fca6fefe9aba5f488914489c70cc1f8
+linux/direct-agent-claude-question-compact--dark.png 496d7e0528e298e132d176fa69b4815f6da45711
+linux/direct-agent-claude-question-compact--light.png 21859efe20d52d395e2f46bd7bdd6b57bacee7ef
 linux/direct-agent-commands--dark.png 48b91d1446f8289f6f37399b10f1cf124a9e0c86
 linux/direct-agent-commands--light.png 987e416b10446382dd122d0f2ffc92cb7fcc2bf1
 linux/direct-agent-commands-compact--dark.png 3865843cafa941a1be9fb6e173e4216df8976b76
@@ -436,6 +440,10 @@ linux/launcher-checkout-on-unverified-host--dark.png 85db1dc6cee901f0baea2868f63
 linux/launcher-checkout-on-unverified-host--light.png 593febe9e72006c5d9a0c751f45da1def0f538ea
 linux/launcher-checkout-preview-wake-refusal--dark.png b88b32631a167ab14284f082de9bb1c25166b7ca
 linux/launcher-checkout-preview-wake-refusal--light.png 244b149c15b4145008ddb7d6d7f7fa37c1738317
+linux/launcher-claude-setup--dark.png aee9f3e0a9f4bd021432287081d8e5389ad00dd1
+linux/launcher-claude-setup--light.png 99ed72489fe81d32679147ba3d3281be24348dbc
+linux/launcher-claude-setup-narrow--dark.png 64a5669043143cc626adbaf0f2ca41c668303cf4
+linux/launcher-claude-setup-narrow--light.png 4649658c9b61cf4d778edacb6722f8411cac96b9
 linux/launcher-command-registration-deleted--dark.png b26aeaa10b1ef6395f52b8faed9df671523ce2b1
 linux/launcher-command-registration-deleted--light.png ba6594d369c1ccaf9f45be72a07672f16daa4b22
 linux/launcher-command-registration-loading--dark.png a100aa5c16c9c9f0d64a5a2194c3b14089274b4f

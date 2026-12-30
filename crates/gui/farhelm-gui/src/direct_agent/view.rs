@@ -1448,8 +1448,9 @@ impl VoiceNote {
 }
 
 impl ViewRefusal {
-    /// The sentence drawn in the editor's refusal row.
-    fn sentence(&self) -> HostSentence {
+    /// Keep the reason until the agent supplies the missing setting. Only the
+    /// advice depends on whether the user chose the setting at launch.
+    fn sentence(&self, agent: slash::AgentOrigin) -> HostSentence {
         match self {
             ViewRefusal::Static(words) => refusal_sentence(*words),
             ViewRefusal::TooLong { len, max } => {
@@ -1465,6 +1466,12 @@ impl ViewRefusal {
             ViewRefusal::Permission(reason) | ViewRefusal::Input(reason) => {
                 HostSentence::new(REFUSAL_ID).host(reason)
             }
+            ViewRefusal::Slash(
+                slash::Refusal::NoOption(slash::Builtin::Model | slash::Builtin::Effort)
+                | slash::Refusal::EmptyChoices(slash::Builtin::Model | slash::Builtin::Effort),
+            ) if agent.restart_for_settings() => refusal_sentence(
+                "Use Restart with… to change the model or effort. This session can't switch while running.",
+            ),
             ViewRefusal::Slash(refusal) => refusal.sentence(REFUSAL_ID),
         }
     }
@@ -5355,7 +5362,7 @@ impl DirectAgentView {
                 && slash::incomplete(&run, &draft.text, meta)
                 && (self.slash.is_open(window, cx)
                     || slash::query(&draft.text)
-                        .is_some_and(|query| !slash::entries(query, meta).is_empty()))
+                        .is_some_and(|query| self.agent.has_match(query, meta)))
             {
                 if self.blocking_question() {
                     self.refusal = Some(ViewRefusal::Static(question_dock::QUESTION_FIRST_TEXT));
@@ -7019,6 +7026,7 @@ impl DirectAgentView {
         }
         self.slash.change(
             may_open,
+            self.agent,
             self.transcript.meta(),
             self.transcript.turn().is_none(),
             window,
@@ -13434,7 +13442,7 @@ impl DirectAgentView {
         }
         if let Some(refusal) = &self.refusal {
             rows.push(
-                warning(REFUSAL_ROW_ID, refusal.sentence())
+                warning(REFUSAL_ROW_ID, refusal.sentence(self.agent))
                     .line_clamp(2)
                     .text_ellipsis()
                     .into_any_element(),

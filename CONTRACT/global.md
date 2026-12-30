@@ -46,7 +46,8 @@ are the qualities Farhelm is built around.
 
 - R-AXJCJ: Standard operation never requires SSH or a separate command line except for transport, bringing up the helm's
   machine, recovery from below the upgrade floor and installing Node.js and the global npm Claude Agent SDK for
-  experimental Claude (Farhelm). Farhelm names missing prerequisites, the host and how to install them.
+  experimental Claude (Farhelm). Farhelm installs neither. The launcher names the session host and missing
+  prerequisites, offers platform-specific installer links and copyable commands and keeps the draft for retry.
 - R-KJ5VF: Controls that perform exactly the same operation on the same target behave identically and share its state,
   including a pending confirmation, differing only where the GUI strictly requires it.
 - R-0GZCQ: Every failed operation surfaces a concrete, actionable error in the client, and a dialog never closes as
@@ -219,9 +220,11 @@ Bringing up the helm's own machine means installing the desktop app there (on Li
 never installs a supervisor on its own machine. On provisionable hosts, install and updates are the helm's job, over the
 user's SSH access; what may legitimately need manual host-side work is that same transport, on hosts provisioning does
 not cover. For experimental Claude (Farhelm), the user installs Node.js and the Claude Agent SDK globally with npm on
-the session host. Farhelm installs neither.
+the session host. Farhelm installs neither. The launcher names the session host and offers installer links and copyable
+commands for the supported platform. Closing the instructions leaves the draft ready to retry.
 
-enforced_by: review
+enforced_by: review, test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::claude_setup_keeps_the_launch_draft,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::claude_consent_continues_the_original_launch_once
 
 ### R-KJ5VF: Same operation, same behavior
 
