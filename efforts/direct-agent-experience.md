@@ -4,7 +4,7 @@ Status: open
 
 When I return to a session, I want to see what the agent is doing, who needs me and how long I've been waiting. Start
 with Antigravity (ACP). Once the basic experience works there, add direct Codex support to the same surface. Keep the
-existing terminal modes available. Once [direct Claude](#direct-claude-design) lands, plan
+existing terminal modes available. Once [direct Claude](#direct-claude-design) lands, implement
 [text selection](#select-text-in-the-transcript) next, ahead of conversation history. Build history for Codex, Claude
 and Antigravity together. Child conversation history stays out of scope.
 
@@ -61,8 +61,11 @@ agent replay before displaying either twice.
 ## Select text in the transcript
 
 **2026-12-29.** I tried to copy a few words of an agent's reply and got the whole paragraph. A drag in a Markdown table
-picks up the whole row too. Wait for the Claude Code changes to land before planning this. Then look at the shared
-transcript as it stands and plan prose and tables together for Antigravity, Codex and Claude Code.
+picks up the whole row too.
+
+**2026-12-30.** Plan prose and tables together against the Claude Code drafts. Wait for that stack to land before
+scheduling execution. Recheck the shared transcript against what landed so the same gestures work in Antigravity, Codex
+and Claude Code.
 
 | Gesture                   | Expected result                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -82,8 +85,12 @@ follows the usual link rules. Dragging from, across or onto a link never opens i
 
 Keep a selection on the same text as the pane resizes or the agent appends output. Check wide characters, combining
 marks, changes of style within a word and horizontally scrolled tables. If the selected text is replaced, never copy a
-stale selection. At planning time revisit the existing whole-row copy rules, including folded summaries, against the
-landed interface.
+stale selection.
+
+**2026-12-30 choices.** Double-click either half of `feature-sized` to select the whole word. Triple-click in a table to
+select the cell. In a folded command, select just the visible text you drag across. Leave out anything cut off by the
+edge of the pane. The counts in a work-group heading still copy as one complete summary. Omit separate status and time
+labels everywhere, including on answered forms.
 
 ## Conversation history milestones
 
