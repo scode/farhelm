@@ -75,7 +75,8 @@ than a grid is R-HJEGZ.
   the protocol unless every desktop at that version still draws and counts the same lines (detail).
 - R-Q6JN1: A prompt can list the recordings Farhelm's dictation attached to it (which attachment, audio length, byte
   range of the inserted instruction). Only the app that captured the audio creates this list. The agent never gets it.
-  No list means the origin is unknown. Every field is bounded (detail).
+  No list means the origin is unknown. Every field is bounded (detail). Claude (Farhelm) refuses prompts with a nonempty
+  list.
 - R-QEZRK: Each prompt has a unique ID made by the sending app or, for a launch's first prompt or another agent's, the
   supervisor. The queue, echo, refusal, stop, save notice, record and undelivered list use that ID (older prompts and
   replay in detail). The supervisor refuses an ID still in its record or undelivered list and never gives the ID to the
@@ -96,6 +97,7 @@ than a grid is R-HJEGZ.
   have shared bounds (detail). Pin at most three children.
 - R-MQ6EB: A prompt's attachments are at most 32 absolute host paths of at most 4096 bytes without control characters
   and never file contents. For Codex (Farhelm) the supervisor verifies they are completed uploads of this session.
+  Claude (Farhelm) gets quoted paths as text only.
 
 ## Rules
 
@@ -460,9 +462,10 @@ test:crates/farhelm-proto/src/direct_agent/tests.rs::a_permission_requests_actio
 
 ### R-Q6JN1: A prompt's recordings
 
-The list travels on the send input, the held prompt and the `UserPrompt`. The supervisor stores and returns it unchanged
-and acts on nothing in it. A prompt from another agent, a launch's initial prompt and a `session/load` replay have none.
-A viewer draws from the list alone and never infers a recording from a file name or matching text.
+For agents that accept recordings, the list travels on the send input, the held prompt and the `UserPrompt`. The
+supervisor stores and returns it unchanged and acts on nothing in it. A prompt from another agent, a launch's initial
+prompt and a `session/load` replay have none. A viewer draws from the list alone and never infers a recording from a
+file name or matching text.
 
 Each entry names one of the prompt's attachments, each at most once. The length is in milliseconds, at most 600,000. The
 range is absent when no intact instruction is in the text. Otherwise it is nonempty, falls on character boundaries
@@ -471,6 +474,7 @@ to fit drops its list. Omit an empty list, so a prompt without recordings encode
 toward the prompt bound and the queue's measure (R-7KWMV).
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::prompt_recordings_round_trip,
+test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::recordings_are_refused_before_dispatch_or_queueing,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::malformed_recordings_are_refused,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::recordings_count_toward_the_prompt_bound,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::recordings_reach_the_queue_and_echo_but_never_the_agent,
@@ -674,6 +678,10 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_queue_entry_meas
 
 Decoding checks only the shape the summary states. For Codex (Farhelm) the supervisor also verifies a path against this
 session's completed uploads before handing it to the agent. A well-formed path alone cannot authorize use as a local
-image or audio file. For ACP the supervisor trusts the owning helm to supply upload paths (R-BN9KY).
+image or audio file. For ACP and Claude (Farhelm) the supervisor trusts the owning helm to supply upload paths
+(R-BN9KY). For Claude, append each path separately to the prompt as a quoted string. This gives Claude the name of the
+file on the session host. Whether Claude can read it depends on its access there.
 
-enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::attachments_are_host_paths, review
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::attachments_are_host_paths,
+test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::recordings_are_refused_before_dispatch_or_queueing,
+test:crates/farhelm-supervisor/src/direct_agent/claude/input.rs::merged_inputs_survive_adoption, review
