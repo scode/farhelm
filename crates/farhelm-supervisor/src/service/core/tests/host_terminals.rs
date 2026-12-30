@@ -6193,6 +6193,185 @@ async fn a_shell_tab_refusal_explains_when_to_retry() {
     end_discoverable(shell);
 }
 
+/// A session with no terminal and one whose terminal can't be read need
+/// different advice. Exercise the actual New terminal gate with startup
+/// placeholders, including an unsafe folder during an incomplete listing.
+/// A shell can be running in this terminal, so don't call it an agent.
+#[farhelm_testtrace::test]
+async fn opening_a_tab_explains_an_unreadable_main_terminal() {
+    use crate::hosts::{Unavailability, registry::ScanFailure};
+    use farhelm_terminal_emulator::SnapshotError;
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        dummy_exe(),
+        SupervisorTimeouts::default(),
+        scopeless_seams(),
+    )
+    .await
+    .unwrap();
+    let missing = sup.open_tab("s1").await.unwrap_err();
+    assert_eq!(missing.kind, ErrorKind::NotFound);
+    assert_eq!(missing.message, "This session no longer exists.");
+
+    // Keep a passing failure from being replaced between insertion and
+    // the open. The fixture has no live host to rediscover.
+    let _adoption = sup.host_adoption.lock().await;
+    let socket = socket_in_state(&state);
+    for (reason, recovery, expected) in [
+        (
+            Unavailability::NotScanned(ScanFailure::UnsafeFolder("Repair the folder.".into())),
+            LaunchRecovery::FolderUnreadable,
+            "Farhelm can't open a new terminal tab. Repair the folder.",
+        ),
+        (
+            Unavailability::Busy,
+            LaunchRecovery::FolderUnreadable,
+            "Farhelm is still checking which terminal belongs to this session.",
+        ),
+        (
+            Unavailability::Busy,
+            LaunchRecovery::Ordinary,
+            "Farhelm can't open a new terminal tab because the terminal is busy. Try again shortly.",
+        ),
+        (
+            Unavailability::Snapshot(SnapshotError::UnknownVersion(
+                farhelm_terminal_emulator::FORMAT_VERSION + 1,
+            )),
+            LaunchRecovery::Ordinary,
+            "Farhelm can't open a new terminal tab because the saved screen uses an unsupported format. \
+             Update Farhelm on this host.",
+        ),
+        (
+            Unavailability::Snapshot(SnapshotError::Malformed("private".into())),
+            LaunchRecovery::Ordinary,
+            "Farhelm can't open a new terminal tab because the saved screen appears damaged. \
+             The session's main program may still be running. You can delete the session if Farhelm can verify \
+             the terminal and all open tabs. This ends the program and any open tabs.",
+        ),
+        (
+            Unavailability::Unidentified("private".into()),
+            LaunchRecovery::Ordinary,
+            "Farhelm can't open a new terminal tab because the terminal couldn't be identified. \
+             The session's main program may still be running. Farhelm can't confirm this terminal belongs to the session.",
+        ),
+    ] {
+        let host = HostTerminal::unavailable(&socket, reason, None);
+        let mut entry = entry_with(Some(host), LastOutcome::Running);
+        entry.run.recovery = recovery;
+        sup.sessions
+            .lock()
+            .await
+            .insert("s1".into(), Arc::new(entry));
+        let error = sup.open_tab("s1").await.unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Conflict);
+        assert_eq!(error.message, expected);
+    }
+}
+
+/// The main terminal can still be readable when the socket folder becomes
+/// unsafe. After repair, credential readers must keep their safe reasons
+/// without quoting the file. Once both files are gone the open reaches
+/// adoption, where the private socket diagnostic must stay out of the refusal.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn opening_a_tab_explains_a_refused_folder_and_failed_adoption() {
+    use crate::hosts::{AdoptError, Unavailability};
+    use std::os::unix::fs::PermissionsExt;
+    let state = StateDir::new();
+    let mut seams = scopeless_seams();
+    seams.faults.tab_open_fault = Some(Arc::new(|stage| {
+        assert_eq!(stage, TabOpenStage::BeforeAdoption);
+        Err(AdoptError::Unavailable {
+            reason: Unavailability::Unidentified("private socket path".into()),
+            peer: None,
+        }
+        .into())
+    }));
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        long_lived_launcher(&state),
+        SupervisorTimeouts::default(),
+        seams,
+    )
+    .await
+    .unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = socket_in_state(&state);
+    sup.store
+        .insert_session(host_row(&id, &socket), None)
+        .await
+        .unwrap();
+    let main = HostTerminal::fixed_for_test(Liveness::Running { child: None });
+    let mut entry = entry_with(Some(main), LastOutcome::Running);
+    entry.info.id = id.clone();
+    entry.info.cwd = state.path().to_str().unwrap().to_owned();
+    sup.sessions
+        .lock()
+        .await
+        .insert(id.clone(), Arc::new(entry));
+
+    let folder = crate::hosts::hosts_dir(state.path());
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let repair = crate::hosts::ensure_hosts_dir(state.path())
+        .unwrap_err()
+        .unsafe_folder()
+        .unwrap();
+    let refused = sup.open_tab(&id).await.unwrap_err();
+    assert_eq!(refused.message, repair);
+
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        crate::hosts::ensure_hosts_dir(state.path()).unwrap(),
+        folder
+    );
+    let token = crate::github_token::host_file(state.path());
+    std::fs::write(&token, b"private\0value").unwrap();
+    let refused = sup.open_tab(&id).await.unwrap_err();
+    assert_eq!(refused.message, "GitHub token file contains NUL");
+    std::fs::remove_file(token).unwrap();
+
+    let credentials = crate::recipe_credentials::host_file(state.path());
+    std::fs::write(&credentials, b"private").unwrap();
+    let refused = sup.open_tab(&id).await.unwrap_err();
+    assert_eq!(refused.message, "the recipe credentials file is invalid");
+    std::fs::remove_file(credentials).unwrap();
+
+    let refused = sup.open_tab(&id).await.unwrap_err();
+    assert_eq!(
+        refused.message,
+        "Farhelm couldn't connect to the new terminal because the terminal couldn't be identified."
+    );
+}
+
+/// A failed post-start probe leaves the tree unverified, and a replacement
+/// at the socket prevents confirming shutdown. Neither the placeholder's
+/// diagnostic nor the replacement's tag belongs in the refusal. Delete
+/// can still try again because the record survives.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn discarding_a_failed_tab_names_both_leftovers_without_internal_addresses() {
+    let f = ClosingTab::scopeless().await;
+    let mut foreign = f.tag(false);
+    foreign.session_id = uuid::Uuid::new_v4().to_string();
+    let peer = start_test_host_at(&f.socket, foreign.encode().unwrap(), false);
+    let tab = f.tab();
+    assert!(matches!(tab.host.liveness(), Liveness::Unavailable { .. }));
+    assert!(f.record.exists() && runs(peer.child_pid()));
+    let error = f
+        .sup
+        .discard_failed_host_tab(&f.id, &tab, &f.record, "The shell failed.".into())
+        .await;
+    assert_eq!(error.kind, ErrorKind::Internal);
+    assert_eq!(
+        error.message,
+        "The shell failed. The new terminal and its processes may still be running. \
+        Deleting the session may end them."
+    );
+    assert!(f.record.exists());
+    assert!(!peer.shutdown_seen() && runs(peer.child_pid()));
+    peer.close().await;
+}
+
 /// A private folder becoming accessible to others needs repair even
 /// though both retry schedules keep running. Exercise the real scans
 /// behind both attachments, then retry against the same programs and

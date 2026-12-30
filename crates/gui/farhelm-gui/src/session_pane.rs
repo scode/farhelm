@@ -42,7 +42,7 @@
 //!   what the row says in place of its actions ([`header`]), a scrim over the terminal says it again (stopping the
 //!   agent, stopping its terminal tabs, or deleting), and the terminal's own notices are held back
 //!   ([`AttachedTerminal::hold_notices`](crate::terminal::attached::AttachedTerminal::hold_notices)): the Delete kills
-//!   the agent and detaches the viewer, so the exit line ("Process ended by signal 15") and the reconnect card
+//!   the agent and detaches the viewer, so the exit line ("The process was asked to stop (signal 15)") and the reconnect card
 //!   ("Session unavailable — reconnecting") would otherwise read as failures while the Delete is going as asked.
 //!   R-GDF5Z: "a scrim over its terminal says it again", and "The terminal's own 'Detached' notice, which the Delete
 //!   itself causes, is held back meanwhile. If the Delete fails, the row and header come back with the refusal shown,

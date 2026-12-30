@@ -147,7 +147,7 @@ pub struct StatusLine {
 }
 
 /// What the red band says for a stream in `stream`, if anything. While live, catching up or retrying,
-/// there is no band. `fault` is the surface's stream error once protocol faults ran
+/// there is no red band. `fault` is the surface's stream error once protocol faults ran
 /// past the restarts' bound, which wins over the stream's own state, since no stream is left then. `attached` says
 /// the stream ever announced an attachment, which decides whether a closed tab explains itself.
 ///
@@ -236,6 +236,36 @@ pub(crate) fn status_banner(
             .on_click(move |_, _, cx| reconnect(cx)),
         )
     })
+}
+
+/// Describe only signals whose numbers agree on Linux and macOS. The number came from
+/// the host, which needn't run the same OS as this app. For other numbers the terminal
+/// and the transcript keep their respective numeric exit lines.
+pub(crate) fn signal_exit(subject: &str, signal: i32) -> Option<String> {
+    // Even fault signals can be sent explicitly. The exit status tells us which
+    // signal arrived, but can't tell us whether the program actually faulted.
+    let named = |name: &str| Some(format!("{subject} received signal {signal} ({name})"));
+    let description = match signal {
+        1 => "received a hangup",
+        2 => "was interrupted",
+        3 => "was asked to quit",
+        4 => return named("illegal instruction"),
+        6 => "aborted",
+        8 => return named("arithmetic error"),
+        // The signal says nothing about who sent it. Running out of memory is
+        // one possibility worth checking on the host.
+        9 => {
+            return Some(format!(
+                "{subject} was killed (signal 9). The host may have run out of memory."
+            ));
+        }
+        11 => return named("invalid memory access"),
+        13 => return named("broken pipe"),
+        14 => "received an alarm",
+        15 => "was asked to stop",
+        _ => return None,
+    };
+    Some(format!("{subject} {description} (signal {signal})"))
 }
 
 // ---- The reconnect card --------------------------------------------------------------------------------------------
@@ -780,6 +810,23 @@ pub(crate) mod tests {
                 stream.end_wait();
                 check(cx, true, reason, "Checking again…");
             }
+        }
+    }
+
+    /// An explicit signal looks just like a fault in the exit status. Name the signal
+    /// without claiming the program ran a particular instruction or wrote to a pipe.
+    #[test]
+    fn signal_exits_name_the_signal_without_diagnosing_a_fault() {
+        for (signal, name) in [
+            (4, "illegal instruction"),
+            (8, "arithmetic error"),
+            (11, "invalid memory access"),
+            (13, "broken pipe"),
+        ] {
+            assert_eq!(
+                signal_exit("The process", signal),
+                Some(format!("The process received signal {signal} ({name})"))
+            );
         }
     }
 

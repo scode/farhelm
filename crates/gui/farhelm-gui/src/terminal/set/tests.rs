@@ -1182,8 +1182,8 @@ fn tab_shortcuts_leave_dialog_focus_and_terminal_composition_alone(cx: &mut Test
 }
 
 /// A reaped tab goes quietly and the preceding shell takes over typing. The
-/// helm detaches the reaped tab before updating the roster. That interval
-/// keeps the existing screen without drawing a Detached line.
+/// exit and then the detach can both arrive before the roster changes.
+/// Neither should shift the screen or announce the shell's departure.
 #[gpui::test]
 fn a_reaped_tab_goes_silently_and_its_predecessor_takes_focus(cx: &mut TestAppContext) {
     let mut window = open(cx, snapshot(&["t1", "t2"]));
@@ -1199,10 +1199,31 @@ fn a_reaped_tab_goes_silently_and_its_predecessor_takes_focus(cx: &mut TestAppCo
     keys(window.cx, "x");
     assert!(window.typed_into(t2), "the premise: t2 has focus");
 
+    let set = window.set();
+    let exit = serde_json::from_value(json!({
+        "t": "state", "mouse": "off", "focus": false, "alt_screen": false,
+        "default_fg": null, "default_bg": null, "history_trimmed": false,
+        "exit": {"code": 3}
+    }))
+    .unwrap();
+    window.opened.borrow_mut()[t2].0.output(exit);
+    settle(window.cx);
+    window.cx.update(|_, cx| {
+        let shell = set.read(cx).shown().unwrap().read(cx);
+        assert_eq!(
+            shell.shown_exit(cx),
+            Some(farhelm_proto::grid::ExitState::Code(3))
+        );
+        assert_eq!(shell.shown_lift(cx), Some(0.));
+    });
+    assert!(!drawn(window.cx, "terminal-exit"));
+    assert_eq!(test_support::label(window.cx, "terminal-exit"), None);
+
     window.opened.borrow_mut()[t2]
         .0
         .detach(Some(DetachCode::TabClosed), "the tab was closed");
     settle(window.cx);
+    assert!(!drawn(window.cx, "terminal-exit"));
     let painted = painted(&test_support::frame(window.cx));
     assert!(
         !painted.iter().any(|text| text.contains("Detached")),
@@ -6305,6 +6326,248 @@ fn press_close(window: &mut Window<'_>, tab: &str) -> u64 {
 fn refuse_close(window: &mut Window<'_>, request: u64, status: u16, why: &str) {
     window.helm.reply(request, status, Some(json!(why)));
     settle(window.cx);
+}
+
+// ---- Dismissing a tab's close outcome -------------------------------------------------------------------------------
+
+const T1_DISMISS: &str = "session-terminal-close-dismiss-t1";
+const T1_REFUSAL: &str = "session-terminal-close-refusal-t1";
+
+/// Give the tab a real pending notice as well as an operation store entry. A
+/// synthetic line alone wouldn't detect a second report after leaving the session.
+fn refused_first_tab(window: &mut Window<'_>) {
+    tab_requests(&mut window.helm);
+    let close = press_close(window, "t1");
+    refuse_close(window, close, 500, "still running");
+    assert_eq!(
+        test_support::label(window.cx, T1_REFUSAL).as_deref(),
+        Some("Problem closing Terminal 1: still running")
+    );
+    test_support::show_next_frame(window.cx);
+    assert!(drawn(window.cx, T1_DISMISS));
+}
+
+/// The next line moves under the pointer when Dismiss removes the first.
+/// Only that second refusal should follow the user to another session.
+#[gpui::test]
+fn dismissed_close_leaves_only_the_other_tabs_notice(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&["t1", "t2"]));
+    refused_first_tab(&mut window);
+    let close = press_close(&mut window, "t2");
+    refuse_close(&mut window, close, 500, "still running");
+    let second = "session-terminal-close-dismiss-t2";
+    assert!(drawn(window.cx, second));
+    let at = test_support::center(window.cx, T1_DISMISS);
+    window.point_at(at);
+    click(window.cx, T1_DISMISS);
+    assert!(!drawn(window.cx, T1_REFUSAL));
+    assert!(test_support::bounds(window.cx, second).contains(&at));
+    test_support::click_again(window.cx, at);
+    assert!(
+        drawn(window.cx, second),
+        "the second press must not dismiss Terminal 2"
+    );
+    click(window.cx, "session-row-b");
+    assert_eq!(
+        notice_texts(&mut window),
+        ["Problem closing Terminal 2 in a: still running"]
+    );
+}
+
+/// A late problem belongs in Notifications even after Dismiss. Learning a
+/// baseline changes no words, so a press against the earlier frame still counts.
+#[gpui::test]
+fn dismissing_a_tab_wait_keeps_its_late_report(cx: &mut TestAppContext) {
+    let mut window = open(cx, with_empty_bell(&["t1"]));
+    tab_requests(&mut window.helm);
+    let close = press_close(&mut window, "t1");
+    still_waiting(&mut window, close);
+    assert_eq!(
+        test_support::label(window.cx, T1_REFUSAL).as_deref(),
+        Some("Terminal 1: Waiting for the host.")
+    );
+    test_support::show_next_frame(window.cx);
+    let at = test_support::center(window.cx, T1_DISMISS);
+    window.cx.update(|w, cx| {
+        let key = super::OpKey::tab("a", "t1");
+        let operations = crate::session::current_operations(cx).unwrap();
+        let drawn = operations.read(cx).failure(&key).unwrap().tone;
+        operations.update(cx, |store, cx| {
+            store.forget_settled(
+                |wait, session, tab, _| {
+                    assert_eq!((session, tab), ("a", Some("t1")));
+                    wait.seen = Some(42);
+                    false
+                },
+                cx,
+            );
+        });
+        assert_ne!(drawn, operations.read(cx).failure(&key).unwrap().tone);
+        test_support::click_before_redraw(at, w, cx);
+    });
+    settle(window.cx);
+    assert!(!drawn(window.cx, T1_REFUSAL));
+    let bell = crate::rail_notices::BELL_ID;
+    assert_eq!(
+        test_support::label(window.cx, bell).as_deref(),
+        Some("Notifications: 0 unread")
+    );
+    push_late_close(&mut window);
+    assert_eq!(
+        test_support::label(window.cx, bell).as_deref(),
+        Some("Notifications: 1 unread")
+    );
+    assert!(notice_texts(&mut window).is_empty());
+}
+
+/// The operation can finish while the previous refusal is still painted. A
+/// press against the old words must not clear the new ones from the same slot.
+#[gpui::test]
+fn a_tab_dismiss_press_rejects_a_replacement_refusal(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&["t1"]));
+    refused_first_tab(&mut window);
+    let at = test_support::center(window.cx, T1_DISMISS);
+    window.cx.update(|w, cx| {
+        crate::session::current_operations(cx)
+            .unwrap()
+            .update(cx, |store, cx| {
+                store.note(
+                    &super::OpKey::tab("a", "t1"),
+                    super::Work::TabClose,
+                    crate::host_text::HostText::from_host("cleanup failed"),
+                    cx,
+                );
+            });
+        test_support::click_before_redraw(at, w, cx);
+    });
+    settle(window.cx);
+    assert_eq!(
+        test_support::label(window.cx, T1_REFUSAL).as_deref(),
+        Some("Problem closing Terminal 1: cleanup failed")
+    );
+    click(window.cx, T1_DISMISS);
+    assert!(!drawn(window.cx, T1_REFUSAL));
+}
+
+/// An unavailable session still shows the refusal. The button comes back
+/// with the host, and removing it under keyboard focus returns focus home.
+#[gpui::test]
+fn tab_dismiss_waits_for_a_live_strip_and_yields_focus(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&["t1"]));
+    window.go_live(window.stream_of(None), "agent");
+    refused_first_tab(&mut window);
+    let set = window.set();
+    let at = test_support::center(window.cx, T1_DISMISS);
+    window.cx.update(|w, cx| {
+        set.update(cx, |set, cx| set.set_inert(true, cx));
+        test_support::click_before_redraw(at, w, cx);
+    });
+    settle(window.cx);
+    assert!(drawn(window.cx, T1_REFUSAL));
+    assert!(!drawn(window.cx, T1_DISMISS));
+    window
+        .cx
+        .update(|_, cx| set.update(cx, |set, cx| set.set_inert(false, cx)));
+    settle(window.cx);
+    assert!(drawn(window.cx, T1_DISMISS));
+    let add = window.cx.update(|_, cx| set.read(cx).add_focus.clone());
+    window.focus(&add);
+    for _ in 0..12 {
+        if test_support::focus_in(window.cx, T1_DISMISS) {
+            break;
+        }
+        keys(window.cx, "tab");
+    }
+    assert!(test_support::focus_in(window.cx, T1_DISMISS));
+    keys(window.cx, "enter");
+    assert!(!drawn(window.cx, T1_REFUSAL));
+    assert!(test_support::terminal_focused(window.cx));
+}
+
+/// Leave focus on the sidebar so an unintended press on the surface exposed
+/// by Dismiss can be detected even without an active command there.
+fn dismiss_over_surface(window: &mut Window<'_>) {
+    refused_first_tab(window);
+    focus_sidebar(window);
+    click(window.cx, T1_DISMISS);
+    assert!(!drawn(window.cx, T1_REFUSAL));
+    assert_eq!(
+        test_support::focused_id(window.cx).as_deref(),
+        Some("session-menu-a")
+    );
+}
+
+/// A repeat must not move the keyboard to the grid. An independent click
+/// in the same place should give the user their terminal back immediately.
+#[gpui::test]
+fn double_clicking_tab_dismiss_spares_the_terminal(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&["t1"]));
+    window.go_live(window.stream_of(None), "agent");
+    dismiss_over_surface(&mut window);
+    let grid = window
+        .node("terminal-grid")
+        .expect("the shown terminal")
+        .bounds;
+    let at = grid.center();
+    window.point_at(at);
+    test_support::click_again(window.cx, at);
+    assert_eq!(
+        test_support::focused_id(window.cx).as_deref(),
+        Some("session-menu-a")
+    );
+    window.cx.simulate_click(at, Modifiers::none());
+    settle(window.cx);
+    assert!(test_support::terminal_focused(window.cx));
+}
+
+/// The recovery card draws the line itself, outside the terminal set's render.
+/// A second press in its padding must not focus it until a fresh click.
+#[gpui::test]
+fn double_clicking_tab_dismiss_spares_the_recovery_card(cx: &mut TestAppContext) {
+    let mut window = open(cx, with_missing_terminal(skipping(&["t1"]), &["t1"]));
+    assert!(window.card_focused());
+    dismiss_over_surface(&mut window);
+    let card = test_support::bounds(window.cx, CARD);
+    let at = card.origin + gpui::point(gpui::px(10.), gpui::px(10.));
+    window.point_at(at);
+    test_support::click_again(window.cx, at);
+    assert_eq!(
+        test_support::focused_id(window.cx).as_deref(),
+        Some("session-menu-a")
+    );
+    window.cx.simulate_click(at, Modifiers::none());
+    settle(window.cx);
+    assert!(window.card_focused());
+}
+
+/// The transcript hears presses in capture, before the root's guard. A
+/// download error makes an accidental handoff observable even on blank text.
+#[gpui::test]
+fn double_clicking_tab_dismiss_spares_the_chat(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut state = skipping(&["t1"]);
+    state[0].entries[0] = direct_row("a", &["t1"]);
+    let (mut window, agents) = open_direct_with(cx, state, Some(handle));
+    attach_direct(&mut window, &agents, 0);
+    refused_first_tab(&mut window);
+    finish_shown_save(&mut window, &mut transfers, Err(refused_transfer()));
+    let status = "terminal-file-message-line";
+    let failure = test_support::label(window.cx, status).expect("a failed download");
+    assert!(failure.contains("permission denied"), "{failure}");
+    click(window.cx, T1_DISMISS);
+    assert!(!drawn(window.cx, T1_REFUSAL));
+    let at = test_support::center(window.cx, crate::direct_agent::view::TRANSCRIPT_ID);
+    window.point_at(at);
+    assert_eq!(
+        test_support::label(window.cx, status).as_ref(),
+        Some(&failure)
+    );
+    test_support::click_again(window.cx, at);
+    assert_eq!(test_support::label(window.cx, status), Some(failure));
+    window.cx.simulate_click(at, Modifiers::none());
+    settle(window.cx);
+    test_support::redraw(window.cx);
+    assert_eq!(test_support::label(window.cx, status), None);
 }
 
 /// What the window's notices say now, oldest first.

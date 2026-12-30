@@ -50,7 +50,8 @@
 //!
 //! R-48MNQ governs what the card says and when it shows a spinner. A stream can keep
 //! checking even when waiting alone won't help. The red band covers a stopped stream,
-//! including a shell tab waiting for the user to retry (R-2VD3M).
+//! including a shell tab waiting for the user to retry (R-2VD3M). After that press a neutral
+//! band names the wait while the old screen is still visible but takes no input (R-X2Z4P).
 //!
 //! - **When.** From the stream's `Reconnecting` until the attachment it comes back on has replayed and gone live
 //!   ([`AttachedTerminal::reconnecting`]). The card stays through that catch-up, as the old one stayed until the replay
@@ -318,6 +319,10 @@ pub(crate) const CONNECTING_TEXT: &str = "Connecting — catching up on this ter
 /// A listed shell still drops input until replay finishes, including when opened again with no screen yet.
 const SHELL_CONNECTING_TEXT: &str =
     "Connecting to the terminal… Anything you type before it’s ready is discarded.";
+
+/// The manual retry's progress, distinct from both the stopped stream and automatic recovery.
+const MANUAL_RECONNECT_ID: &str = "terminal-manual-reconnect";
+const MANUAL_RECONNECT_TEXT: &str = "Reconnecting…";
 
 /// The placeholder's text size and padding: `.terminal-connecting`'s `font-size: 14px` and `padding: 2em`.
 const PLACEHOLDER_TEXT: f32 = 14.;
@@ -951,7 +956,7 @@ impl AttachedTerminal {
             .and_then(|view| view.read(cx).terminal_text())
     }
 
-    /// What the status line says now, if anything. `None` while live, while catching up, while the stream
+    /// What the red status line says now, if anything. `None` while live, while catching up, while the stream
     /// retries ([`AttachedTerminal::reconnecting`]), and once retired. The
     /// words are the shared band's ([`chrome::status_line`]), the same for every main surface.
     pub fn status_line(&self) -> Option<StatusLine> {
@@ -961,7 +966,22 @@ impl AttachedTerminal {
         chrome::status_line(&self.stream, self.fault.as_ref(), self.attachment.is_some())
     }
 
-    /// Hold back this terminal's own notices, the status line, the exit line and the reconnect card, as far as `hold`
+    /// The old screen still looks usable after Reconnect takes the red band away.
+    /// The first attach already has a placeholder, and automatic retries keep their
+    /// recovery through replay. Only a manual retry leaves this gap.
+    fn manual_reconnect_pending(&self) -> bool {
+        !self.retired
+            && self.fault.is_none()
+            && self.recovery.is_none()
+            && self.committed.is_some()
+            && !self.live
+            && matches!(
+                self.stream,
+                StreamState::Attaching | StreamState::Attached(_)
+            )
+    }
+
+    /// Hold back this terminal's own notices, both status bands, the exit line and the reconnect card, as far as `hold`
     /// says ([`Hold`]), and show them again, as the stream and program then are, once it stops saying so. Nothing is
     /// dropped: the notices are drawn from the terminal's current state, so a notice that arose while held appears on
     /// release if it still applies.
@@ -1027,6 +1047,12 @@ impl AttachedTerminal {
         } else if let Some(handle) = &self.handle {
             handle.reconnect_now();
         }
+    }
+
+    /// The stream's exit, so a test can distinguish a silent tab exit from one that hasn't arrived yet.
+    #[cfg(test)]
+    pub(super) fn shown_exit(&self, cx: &App) -> Option<ExitState> {
+        self.committed.as_ref()?.read(cx).state?.exit
     }
 
     /// How far the shown screen is lifted now (see [`lift_rows`]), for the session pane's tests, which check that held
@@ -2037,16 +2063,22 @@ impl AttachedTerminal {
         self.agent_status(cx)
     }
 
-    /// The status the session row carries for the agent in this terminal, the blocked mark left aside (R-3N5WK). `None`
-    /// for a shell, a tab's or a whole session's, and for a session no longer listed.
-    fn agent_status<'a>(&self, cx: &'a App) -> Option<&'a SessionStatus> {
+    /// The session row describes the main program. Its exit and stop annotation
+    /// have no bearing on the independent shell in a tab.
+    fn main_row<'a>(&self, cx: &'a App) -> Option<&'a SessionRow> {
         if self.target.tab.is_some() {
             return None;
         }
-        let row = session::current_store(cx)?
+        session::current_store(cx)?
             .read(cx)
             .collections()
-            .get::<SessionRow>(&self.target.session)?;
+            .get::<SessionRow>(&self.target.session)
+    }
+
+    /// The status the session row carries for the agent in this terminal, the blocked mark left aside (R-3N5WK). `None`
+    /// for a shell, a tab's or a whole session's, and for a session no longer listed.
+    fn agent_status<'a>(&self, cx: &'a App) -> Option<&'a SessionStatus> {
+        let row = self.main_row(cx)?;
         (!row.info.launch.is_shell()).then_some(&row.info.status)
     }
 
@@ -2473,16 +2505,20 @@ impl AttachedTerminal {
         };
         // Held notices take no room, so the screen is not lifted for a line nobody sees.
         let held = self.notices_held(cx);
-        let exit = !held && shown.state.and_then(|state| state.exit).is_some();
-        let band = !held && self.status_line().is_some();
+        let exit_line = shown
+            .state
+            .and_then(|state| state.exit)
+            .filter(|_| !held && self.target.tab.is_none());
+        let band = !held && (self.status_line().is_some() || self.manual_reconnect_pending());
         let lifted_rows = lift_rows(
             rows,
             cell_height,
             f32::from(room.height),
-            exit,
+            exit_line.is_some(),
             band || frozen,
         );
         Some(Placement {
+            exit_line,
             pan: shown.pan.min(max_pan),
             max_pan,
             lift: f32::from(lifted_rows) * cell_height,
@@ -2496,6 +2532,9 @@ impl AttachedTerminal {
 /// The grid starts `pan` pixels to the left and `lift` pixels above the pane's clip.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Placement {
+    /// Reserve and draw the same row. A shell tab's exit can arrive before the tab disappears
+    /// (R-X6VMT), so the stream can have an exit even when there's no line to make room for.
+    exit_line: Option<ExitState>,
     /// Pixels clipped off the left, bounded again on each fit or text size change.
     pan: f32,
     max_pan: f32,
@@ -2534,11 +2573,32 @@ fn fit(metrics: CellMetrics, width: f32, height: f32, scale: f32) -> Option<(u16
     ))
 }
 
-/// The exit line's words, the old app's `exitText`.
-pub(crate) fn exit_text(exit: ExitState) -> String {
-    match exit {
-        ExitState::Code(code) => format!("Process exited with status {code}"),
-        ExitState::Signal(signal) => format!("Process ended by signal {signal}"),
+/// The user's Stop explains a signal, but the program may instead have handled
+/// the signal and returned an exit code. Keep that code alongside the explanation.
+fn exit_text(exit: ExitState, row: Option<&SessionRow>) -> String {
+    use farhelm_proto::{
+        LEGACY_STOP_BEFORE_START_ANNOTATION, STOP_ANNOTATION, STOP_BEFORE_START_ANNOTATION,
+    };
+
+    let annotation = row
+        .filter(|row| matches!(row.info.status, SessionStatus::Exited { .. }))
+        .and_then(|row| row.info.annotation.as_deref());
+    let stop = match annotation {
+        Some(STOP_ANNOTATION) => Some(("Stopped by user", STOP_ANNOTATION)),
+        Some(STOP_BEFORE_START_ANNOTATION | LEGACY_STOP_BEFORE_START_ANNOTATION) => Some((
+            "Stopped before it finished starting",
+            STOP_BEFORE_START_ANNOTATION,
+        )),
+        _ => None,
+    };
+    match (exit, stop) {
+        (ExitState::Code(code), Some((_, reason))) => {
+            format!("Process exited with status {code} — {reason}")
+        }
+        (ExitState::Code(code), None) => format!("Process exited with status {code}"),
+        (ExitState::Signal(_), Some((reason, _))) => reason.into(),
+        (ExitState::Signal(signal), None) => chrome::signal_exit("The process", signal)
+            .unwrap_or_else(|| format!("Process ended by signal {signal}")),
     }
 }
 
@@ -2670,7 +2730,12 @@ impl AttachedTerminal {
 
     /// Move the whole element so its text, backgrounds, links and selection agree.
     /// The exit line stays at the left of the pane even at the rightmost column.
-    fn screen(&self, view: &Entity<TerminalView>, cx: &App) -> Vec<AnyElement> {
+    fn screen(
+        &self,
+        view: &Entity<TerminalView>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
         let shown = view.read(cx);
         let Some(placement) = self.placement(shown, cx) else {
             return vec![view.clone().into_any_element()];
@@ -2680,15 +2745,21 @@ impl AttachedTerminal {
             .ml(px(-placement.pan))
             .child(view.clone())
             .into_any_element();
-        let exit = shown.state.and_then(|state| state.exit);
-        let Some(exit) = exit.filter(|_| !self.notices_held(cx)) else {
+        let Some(exit) = placement.exit_line else {
             return vec![screen];
         };
         let cell_height = placement.cell_height;
+        // Reverse the terminal's defaults to distinguish the line from the program's output.
         let (fg, bg) = style::defaults(shown.state);
-        // The terminal's defaults reversed, so the line reads as the app's own rather than part of the program's
-        // output, as in the old app.
+        // The lift reserves exactly one row. The signal number or stop reason can fall past the ellipsis,
+        // so keep the full line in both the accessible name and the hover help.
+        let words: SharedString = exit_text(exit, self.main_row(cx)).into();
+        let help = (!self.inert).then(|| HoverHelp::tooltip(words.clone()));
+        let id: SharedString = "terminal-exit".into();
         let line = div()
+            .id(id.clone())
+            .role(Role::Status)
+            .aria_label(words.clone())
             .debug_selector(|| "terminal-exit".into())
             .absolute()
             .top(px(f32::from(placement.rows) * cell_height - placement.lift))
@@ -2702,9 +2773,9 @@ impl AttachedTerminal {
             .line_height(px(cell_height))
             .text_color(bg.hsla(1.))
             .bg(fg.hsla(1.))
-            .child(exit_text(exit))
-            .into_any_element();
-        vec![screen, line]
+            .child(words);
+        let line = components::with_hover_help(line, &id, help.as_ref(), false, None, window, cx);
+        vec![screen, line.into_any_element()]
     }
 }
 
@@ -2770,7 +2841,9 @@ impl Render for AttachedTerminal {
         // The placeholder goes by the stream's own line and its own recovery, held or not: while a notice is held back,
         // the pane shows neither it nor "Connecting", which would claim a catch-up that is not happening.
         let status = self.status_line();
-        let banner = status.clone().filter(|_| !self.notices_held(cx));
+        let held = self.notices_held(cx);
+        let banner = status.clone().filter(|_| !held);
+        let manual = !held && self.manual_reconnect_pending();
         let placeholder =
             (status.is_none() && !self.reconnecting() && self.committed.is_none() && !self.retired)
                 .then(|| {
@@ -2905,7 +2978,7 @@ impl Render for AttachedTerminal {
         let screen = self
             .committed
             .as_ref()
-            .map(|view| self.screen(view, cx))
+            .map(|view| self.screen(view, window, cx))
             .unwrap_or_default();
         // In the body's padding box, as the old bar sat in its element's: over the right padding and the column the
         // fit leaves free (`SCROLLBAR_WIDTH`), the full height of the grid's area.
@@ -3173,6 +3246,16 @@ impl Render for AttachedTerminal {
                     .debug_selector(|| STATUS_BANNER_ID.into())
                     .child(self.banner(line, cx))
             }))
+            .when(manual, |pane| {
+                pane.child(
+                    div()
+                        .id(MANUAL_RECONNECT_ID)
+                        .debug_selector(|| MANUAL_RECONNECT_ID.into())
+                        .role(Role::Status)
+                        .aria_label(MANUAL_RECONNECT_TEXT)
+                        .child(Banner::new(MANUAL_RECONNECT_TEXT).neutral()),
+                )
+            })
             .child(
                 div()
                     .relative()

@@ -6626,6 +6626,38 @@ fn a_live_exit_without_loss_releases_the_first_message(cx: &mut TestAppContext) 
     assert!(h.sent().is_empty());
 }
 
+/// A transcript records the exit event, which can predate the current run.
+/// Keep a known code and explain only signals whose numbers mean the same
+/// thing on both supported host operating systems.
+#[test]
+fn transcript_exits_explain_portable_signals_only() {
+    use super::transcript::{RowText, Transcript};
+
+    for (code, signal, expected) in [
+        (
+            None,
+            9,
+            "The agent was killed (signal 9). The host may have run out of memory.",
+        ),
+        (None, 15, "The agent was asked to stop (signal 15)"),
+        (None, 30, "The agent ended (signal 30)"),
+        (Some(3), 15, "The agent ended (exit code 3)"),
+    ] {
+        let mut transcript = Transcript::default();
+        transcript.apply(DirectAgentOutput::Exited {
+            code,
+            signal: Some(signal),
+        });
+        assert!(
+            transcript
+                .rows()
+                .iter()
+                .any(|row| row.text == RowText::App(expected.into())),
+            "{expected}"
+        );
+    }
+}
+
 /// An uncertain loss must survive even a clean exit. Neither the exit code nor the end of the
 /// stream can settle what the agent read before it stopped.
 #[gpui::test]

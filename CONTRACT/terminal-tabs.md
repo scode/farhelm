@@ -49,8 +49,8 @@ terminal-core part; process cleanup in general is the process-cleanup part.
   the refusal if the tab or session has left view (exceptions in detail). An unconfirmed end or cleanup keeps the tab
   (hidden once its host is confirmed ended, R-YDVED) and retries automatically, backing off to about a minute apart.
   Only the user retries a failed first cleanup while the shell still runs. At the 20-second reply bound show a neutral
-  line under the strip and no window notice. Report late problems in Notifications even after a reset, except when the
-  tab, session or host was already gone.
+  line under the strip and no window notice. The user can dismiss a refusal or waiting line under the strip. Report late
+  problems in Notifications even after a reset, except when the tab, session or host was already gone.
 - R-BV9CM: A tab close's retry lives only while the supervisor runs. After a supervisor restart, what remains is left to
   a new Close or Stop while the tab is still listed, and otherwise to the session's Delete (accepted).
 - R-SQN98: Beyond R-MP3CE and R-YQ043, tab close follows the cleanup policy: systemd scopes on Linux; for tabs without a
@@ -276,9 +276,10 @@ connection-lost notice alone (R-2N7QS). A close refused because the tab was alre
 knows its session or host, gets no window notice. The strip shows that refusal only while it still lists the tab.
 
 A close still waiting at the bound shows a neutral line under the strip and no window notice. The line goes when the tab
-does, when the close's late notice arrives, on the tab's next close, or on a window reset. A failure or unconfirmed
-outcome past the bound appears in the Notifications bell even if the window reset first (R-W9SPS). A close refused past
-the bound because the tab, session or host was already gone adds nothing there.
+does, when the close's late notice arrives, on the tab's next close, when dismissed or on a window reset. Dismissing a
+refusal drops its pending window notice. Dismissing a waiting line leaves the close and its late report in the bell
+unchanged. A failure or unconfirmed outcome past the bound appears in the Notifications bell even if the window reset
+first (R-W9SPS). A close refused past the bound because the tab, session or host was already gone adds nothing there.
 
 For unconfirmed cleanup Farhelm keeps the tab and tries again on its own after a second or two, then less and less
 often, at most about a minute apart. While the tab still shows, closing it by hand tries again too; a tab whose host the
@@ -293,7 +294,11 @@ later exits, the ordinary cleanup of an exited tab (R-X6VMT) closes it.
 Why: an automatic retry would end a shell that is still running without a click, perhaps after the user went back to
 typing in it.
 
-enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::a_failed_tab_end_is_retried_by_the_reap_after_its_backoff,
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::dismissing_a_tab_wait_keeps_its_late_report,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::dismissed_close_leaves_only_the_other_tabs_notice,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_tab_dismiss_press_rejects_a_replacement_refusal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_dismiss_waits_for_a_live_strip_and_yields_focus,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_failed_tab_end_is_retried_by_the_reap_after_its_backoff,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_live_tabs_failed_first_close_is_not_taken_over_by_the_reap,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_end_and_last_sweep_fail_reports_both,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_last_sweep_fails_keeps_the_tab_for_the_reap,

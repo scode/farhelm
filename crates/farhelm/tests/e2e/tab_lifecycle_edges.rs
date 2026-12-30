@@ -41,8 +41,9 @@ async fn wait_for_tab_race_cleanup(session_id: &str, state: &std::path::Path, co
 // ---------------------------------------------------------------------------
 
 /// Opening a tab on a RESTART-GAP session — one whose row survived a
-/// supervisor restart but whose terminal did not — is the restart-first
-/// conflict, and it must not start a tab host as a side effect.
+/// supervisor restart but whose terminal did not — must refuse without
+/// starting a tab host. This plain command can't resume, so the refusal
+/// must include a way to start fresh.
 ///
 /// The entry has no terminal at all, which is the branch that answers
 /// before any host is asked; an entry whose host is still held but has
@@ -101,8 +102,9 @@ async fn opening_a_tab_on_a_restart_gap_session_is_a_restart_first_conflict() {
         .expect_err("a terminal-less session cannot gain a tab");
     assert_eq!(starts.load(Ordering::Relaxed), 0, "no spec handoff");
     assert!(
-        format!("{err:#}").contains("restart"),
-        "the refusal must point at restarting the session, got: {err:#}"
+        format!("{err:#}")
+            .contains("Use Restart if available, or choose Replace with… to start fresh."),
+        "the refusal must account for sessions that can't resume, got: {err:#}"
     );
     assert_eq!(
         err.downcast_ref::<SupervisorError>()
