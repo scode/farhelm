@@ -257,6 +257,19 @@ class Smoke(unittest.TestCase):
         self.assertEqual(result.returncode, 0, f"`{' '.join(args)}` failed:\n{result.stdout}{result.stderr}")
         return result.stdout
 
+    def type_in_terminal(self, text: str) -> None:
+        """Commit text through the terminal's input handler once the row click has handed it focus.
+
+        Giving `type` a target would click the grid first. The bridge refuses that click because the guard
+        against repeated dismiss clicks sits over the grid. Even a successful click could hide a focus bug.
+        Check the textbox role too, since the bridge falls back to keystrokes without an input handler.
+        """
+        eventually(
+            lambda: re.search(r"textbox .*ctx=Terminal \[focused\]", self.ok("snapshot", "-i")),
+            "the terminal taking focus with its text input handler",
+        )
+        self.ok("type", text)
+
     def focused(self) -> str:
         """What holds focus now, as the bridge's `get focus` names it: role, name and the source line that built it.
         It carries no `@e` ref, which can differ between two readings, so two readings of the same control compare
@@ -452,11 +465,7 @@ class Smoke(unittest.TestCase):
         self.ok("wait", f"text:{title}")
         self.ok("click", f"text:{title}")
         self.ok("terminal-text", "--wait", "FAKE-AGENT READY")
-        # The premise: the focused terminal is a text input the bridge can commit to. Without an input handler the
-        # bridge falls back to one keystroke per character, which the terminal's key listener would type as well, so
-        # the echo alone would not show the input method path.
-        self.assertRegex(self.ok("snapshot", "-i"), r"textbox .*ctx=Terminal \[focused\]")
-        self.ok("type", "id:terminal-grid", "日本語 é")
+        self.type_in_terminal("日本語 é")
         self.ok("press", "enter")
         self.ok("terminal-text", "--wait", "echo:日本語 é")
 
@@ -1686,7 +1695,7 @@ class Smoke(unittest.TestCase):
         self.assertFalse(granted["commands_without_asking"], "and leaves the wider commands setting off")
 
         second = spawn_folder("granted-second")
-        self.ok("type", "id:terminal-grid", f"spawn-parented {second}")
+        self.type_in_terminal(f"spawn-parented {second}")
         self.ok("press", "enter")
 
         def started_without_a_card() -> bool:
@@ -1755,12 +1764,12 @@ class Smoke(unittest.TestCase):
         self.ok("wait", f"text:{title}")
         self.ok("click", f"text:{title}")
         # The shell's answer, not the typed line, carries the marker: the typed line holds `$((40+2))` instead.
-        self.ok("type", "id:terminal-grid", "echo shell-ready-$((40+2))")
+        self.type_in_terminal("echo shell-ready-$((40+2))")
         self.ok("press", "enter")
         self.ok("terminal-text", "--wait", "shell-ready-42")
         self.assertEqual(waiting_approvals(), [], "premise: no request waits yet")
 
-        self.ok("type", "id:terminal-grid", f"farhelm agent host add {destination} --alias {alias}")
+        self.type_in_terminal(f"farhelm agent host add {destination} --alias {alias}")
         self.ok("press", "enter")
         request = self.one_waiting_request("the host add request waiting for approval")
         self.assertEqual(request["action"]["kind"], "host_add")
@@ -1846,7 +1855,7 @@ class Smoke(unittest.TestCase):
         """Type `spawn <folder>` into the open spawner titled `title` and return the one request the helm then lists
         as waiting. A failure says what the agent printed instead, which tells a refusal from a spawn that went through
         without asking."""
-        self.ok("type", "id:terminal-grid", f"spawn {folder}")
+        self.type_in_terminal(f"spawn {folder}")
         self.ok("press", "enter")
         return self.one_waiting_request("the spawn request waiting for approval")
 
