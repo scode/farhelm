@@ -80,3 +80,53 @@ Experimental badge. All were corrected. The whole-stack specification review fou
 appear in the summary and linked the Templates module to the host alias rule. I verified those corrections locally
 against the reviewed rules and checked the routing and formatting. The wording review led to six edits, including
 describing effort options when the template has no Model field and naming unassigned keys in sequences.
+
+### Landing
+
+The number menu now keeps the keyboard search, Home and End behavior that reached main during this work. I kept the
+check that the user hasn't moved focus before the menu scrolls to its opening choice. In a long Host list with just one
+usable host, arrow keys could skip every explanation below it. Page Down and Page Up now let you read those explanations
+without selecting a disabled host. Paging immediately as the list opens does the same thing as waiting for it to appear.
+
+The model hint now says “Choose an agent type to see model suggestions.” That also works when Agent type is already
+visible. The wording review passed on that change. The review also found an older issue with a template that has a
+registered custom agent but no agent type. The same agent can appear twice, once as unregistered, and choosing it again
+can leave the type unset. I left that for separate work because it needs a decision about how the editor should repair
+an inconsistent saved choice.
+
+The host diagnostics and sandbox setup work in this round leaves the editor’s host eligibility checks alone. I also
+linked the selector to the existing rule for refusing stale or unavailable choices after scrolling.
+
+The final sandbox startup check is running separately for the provider plan. Those changes are outside this template
+stack.
+
+I ran independent reviews against the full specs for each plan and checked how the three plans fit together and interact
+with changes on main. Fresh reviewers checked the corrections in smaller passes. I also joined the lines in six release
+notes to match the new formatting rule.
+
+I used x86_64 Linux boats because the SSH worker was unavailable. An unsupported build flag stopped one attempt before
+recording. The first recorded build stopped before tests (7bed3cfe-26f8-44db-8990-47719cdfcba7, exit 143, cause
+unknown). With one build job, `cargo nextest run --locked -p farhelm-gui -p farhelm-helm -p farhelm-proto --lib`
+filtered to the affected areas ran 5,751 tests at c25fc7a1 (46d7c94d-94ac-4f80-bba2-89ca98eb3d77). Four failed, the host
+menu, two adoption refusals and the sandbox timeout. The menu test still expected the local error on the summary line
+after it moved into Details. Two tests still expected internal values in adoption refusals. The timeout test ran out of
+simulated failures when a poll fell exactly on the deadline. I corrected those expectations and the fixture.
+
+The host menu test passed alone (08707756-758d-4970-8e0a-4e5885f59a6a). At acf92db3, 1,521 selected GUI tests passed,
+including fast paging and reconnects (14eda399-677c-4337-b076-3b7c8c149862). I reused those results because the later
+changes only affect sandbox startup in the helm. All 892 pictures matched with `python3 scripts/check-gui-goldens.py` at
+fe10959b (c616a711-ca87-4110-987b-68fa3cb0d2e6). The later changes affect live retries, provider status and tests,
+leaving those scenes unchanged.
+
+The two adoption tests and the timeout test passed together at acf92db3
+(`cargo nextest run --locked -p farhelm-helm -p farhelm-proto --lib` filtered to those tests,
+ef3801f6-4586-418b-9d16-fc0e85cea88f).
+
+I ran `git diff --check`, `cargo fmt --all -- --check`, `dprint check` on changed Markdown,
+`python3 -B scripts/spec-for check`, `python -B scripts/check-test-sleeps.py`, `python3 scripts/check-agents-md.py`,
+`python3 -B scripts/todo-picker.py check` and `python3 releasing/check-changelog.py format`. All passed. Two unrelated
+plans still cite an old heading. I skipped manual CI and the full workspace and installer runs because the risks here
+were in menu behavior, error display and provider state transitions.
+
+An unrelated planning note on transcript selection landed while the template changes were merging. It affects future
+work only.
