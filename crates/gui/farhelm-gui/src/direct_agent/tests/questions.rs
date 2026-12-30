@@ -6,13 +6,13 @@
 
 use farhelm_proto::direct_agent::{
     AnsweredField, DirectAgentOutput as Event, QuestionAction, QuestionAnswer, QuestionField,
-    QuestionFieldKind, QuestionOutcome, QuestionRequest, QuestionValue, StopReason, ToolBody,
-    ToolKind, ToolOutcome,
+    QuestionFieldKind, QuestionOutcome, QuestionRequest, QuestionTextFormat, QuestionValue,
+    StopReason, ToolBody, ToolKind, ToolOutcome,
 };
 use gpui::Role;
 
 use super::super::question::tests::{
-    answer, batch, choice, chose, coffee, many, optional, request, text, whole, wrote,
+    answer, batch, choice, chose, coffee, many, optional, request, text, text_field, whole, wrote,
 };
 use super::super::transcript::Transcript;
 use super::super::view::question_dock::{
@@ -808,6 +808,45 @@ fn a_batch_is_answered_by_keyboard_and_reviewed_before_it_goes(cx: &mut TestAppC
                 answer("rename", QuestionValue::Boolean { value: true }),
                 answer("notes", wrote("2 of them")),
             ]
+        )]
+    );
+}
+
+/// A paste can include the spaces on either side of an address. The user must be able to review
+/// the exact address the agent will get, with neither space, before explicitly sending it.
+#[gpui::test]
+fn review_and_submit_use_the_trimmed_email(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    let email = text_field("email", "Email", Some(QuestionTextFormat::Email));
+    h.ask_open(request("q1", vec![email, optional(text("notes", "Notes"))]));
+    h.tab_to_text_box();
+    let padded = " ada@example.com ";
+    h.paste_text(padded);
+    h.read(|view, cx| {
+        assert_eq!(
+            view.question_input_state().unwrap().text(cx).as_ref(),
+            padded
+        )
+    });
+    keys(h.cx, "enter");
+    h.click_control(&format!("{DOCK_GO_ID}-skip"));
+    // The send guard starts when the review has been presented. Inspecting labels alone
+    // doesn't tell the dock that the user has seen the answers.
+    h.present();
+    assert!(h.status().starts_with("◆ Review answers"));
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == "ada@example.com"),
+        "{labels:?}"
+    );
+    assert!(h.sent().is_empty());
+    advance(h.cx, ASK_GUARD);
+    h.click_control(&Harness::act("submit"));
+    assert_eq!(
+        h.responses().0,
+        [submitted(
+            "q1",
+            vec![answer("email", wrote("ada@example.com"))]
         )]
     );
 }
@@ -2540,6 +2579,95 @@ fn suggested(request_id: &str, answer: &str) -> QuestionRequest {
     request(request_id, vec![field])
 }
 
+/// Type without moving the caret to verify the editor opened at the end. Undo must take back
+/// that edit and stop there. A second Undo must leave the initial answer intact.
+fn check_continuation(h: &mut Harness<'_>, seed: &str) {
+    let input = h.read(|view, _| view.question_input_state()).unwrap();
+    let focus = h.cx.update(|window, cx| {
+        let focus = input.focus_handle(cx);
+        assert!(focus.is_focused(window));
+        assert_eq!(input.text(cx).as_ref(), seed);
+        focus
+    });
+    h.type_in("x");
+    assert_eq!(
+        h.read(|_, cx| input.text(cx).to_string()),
+        format!("{seed}x")
+    );
+    for _ in 0..2 {
+        h.cx.update(|window, cx| {
+            assert!(focus.is_focused(window));
+            focus.dispatch_action(&*crate::components::EditCommand::Undo.action(), window, cx);
+        });
+        settle(h.cx);
+        h.read(|_, cx| assert_eq!(input.text(cx).as_ref(), seed));
+    }
+}
+
+/// A single-line field can open with a value even before the user types. Treat the agent's
+/// suggestion as the starting text so the first edit appends and Undo keeps the suggestion.
+#[gpui::test]
+fn typing_continues_a_suggested_answer(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    let mut email = text_field("email", "Email", Some(QuestionTextFormat::Email));
+    let QuestionFieldKind::Text { default, .. } = &mut email.kind else {
+        panic!("not a text field");
+    };
+    *default = Some("ada@example.com".into());
+    h.ask_open(request("q1", vec![email]));
+    h.tab_to_text_box();
+    check_continuation(&mut h, "ada@example.com");
+}
+
+/// Returning after the old view was dropped builds a fresh editor. The next edit belongs
+/// after the saved answer, even if the caret was elsewhere when the user left.
+#[gpui::test]
+fn typing_continues_the_answer_after_a_session_switch(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    let asked = request("q1", vec![text("notes", "Notes")]);
+    h.ask_open(asked.clone());
+    h.tab_to_text_box();
+    let answer = "first line\ncafé";
+    h.type_in(answer);
+    keys(h.cx, "left");
+    h.show_other_session("s2");
+    h.remount();
+    h.attach(asking(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        vec![asked],
+    ));
+    h.choose();
+    h.present();
+    assert!(h.dock_drawn());
+    h.tab_to_text_box();
+    check_continuation(&mut h, answer);
+}
+
+/// Typing scrolls the box itself. Check the end caret before the first edit so a missing
+/// scroll on reopening can't pass just because the text was appended in the right place.
+#[test]
+fn reopening_reveals_the_end_of_a_tall_answer() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = Harness::waiting(cx);
+        h.ask_open(request("q1", vec![text("notes", "Notes")]));
+        h.tab_to_text_box();
+        let answer = "line\n".repeat(50) + "last line";
+        h.paste_text(&answer);
+        h.click_control(MINIMIZE_ID);
+        assert!(!h.dock_drawn());
+        h.click_control(ANSWER_ID);
+        h.present();
+        h.read(|view, cx| {
+            let input = view.question_input_state().unwrap();
+            let (row, rows) = input.caret_visual_row(cx);
+            assert!(rows > crate::components::TextInputState::COMPOSER_MAX_ROWS);
+            assert_eq!(row + 1, rows);
+            input.check_prompt_caret_for_test(cx);
+        });
+        check_continuation(&mut h, &answer);
+    });
+}
+
 /// A blank line in a suggestion is visible in the box. It must survive
 /// Submit unchanged without triggering the warning for hidden characters.
 #[gpui::test]
@@ -2762,13 +2890,7 @@ fn a_wrapping_escaped_answer_keeps_the_typing_line_in_view() {
     for date in [false, true] {
         crate::launcher::view_tests::with_real_text_system(|cx| {
             let mut h = Harness::waiting(cx);
-            let mut field = text("when", "When?");
-            if date {
-                let QuestionFieldKind::Text { format, .. } = &mut field.kind else {
-                    panic!("not a text field");
-                };
-                *format = Some(farhelm_proto::direct_agent::QuestionTextFormat::Date);
-            }
+            let field = text_field("when", "When?", date.then_some(QuestionTextFormat::Date));
             let state = answer_at_edge(&mut h, vec![field]);
             let mut answer = if date {
                 String::new()

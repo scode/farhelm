@@ -24,8 +24,8 @@
 //! ## Who judges an answer
 //!
 //! The shared checks in `farhelm_proto` judge every typed value and the form as a whole, here and again at the
-//! supervisor. This module adds only what comes before a typed value exists, whether what was typed is a number at all,
-//! and the size of the message, which the protocol bounds apart from the form.
+//! supervisor. This module trims numbers and formatted text, parses numbers and checks the size of the message,
+//! which the protocol bounds apart from the form.
 
 use farhelm_proto::direct_agent::{
     QuestionAnswer, QuestionContentProblem, QuestionField, QuestionFieldKind, QuestionOption,
@@ -393,8 +393,11 @@ impl Form {
 
     // ---- Judging them ---------------------------------------------------------------------------------------------
 
-    /// The answer entered for field `index`, `None` when it has none. Constraints are not checked here; the error is
-    /// typed text that is not the kind of number asked for.
+    /// Validation, review and submission all use this value. Keep the draft as typed, but drop surrounding
+    /// whitespace from numbers and formatted text here so a pasted address can pass the same check on both ends.
+    /// A blank there means no answer. Plain text and write-ins keep their whitespace.
+    ///
+    /// Only a number that won't parse fails here. The shared check judges the field's constraints.
     fn value(&self, index: usize) -> Result<Option<QuestionValue>, Problem> {
         let entry = &self.entries[index];
         let field = self.field(index);
@@ -430,8 +433,19 @@ impl Form {
                 })
                 .ok_or_else(|| Problem("Enter a number".to_owned()))
             }
-            (_, Entered::Typed(text)) => Ok((!text.is_empty() || entry.empty_answers)
-                .then(|| QuestionValue::Text { text: text.clone() })),
+            (kind, Entered::Typed(text)) => {
+                let text = match kind {
+                    QuestionFieldKind::Text {
+                        format: Some(_), ..
+                    } => text.trim(),
+                    _ => text.as_str(),
+                };
+                Ok(
+                    (!text.is_empty() || entry.empty_answers).then(|| QuestionValue::Text {
+                        text: text.to_owned(),
+                    }),
+                )
+            }
         }
     }
 
@@ -726,6 +740,7 @@ pub(crate) fn partial_answer() -> Form {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use farhelm_proto::direct_agent::QuestionTextFormat;
 
     /// A suggested answer would be there again after reopening the app. A partial
     /// number would be lost even though submitting it isn't possible yet.
@@ -793,11 +808,21 @@ pub(crate) mod tests {
         field(id, title, kind)
     }
 
+    /// Plain text gets the multiline editor and keeps spaces at both ends.
     pub(crate) fn text(id: &str, title: &str) -> QuestionField {
+        text_field(id, title, None)
+    }
+
+    /// A format makes this a single-line field with the protocol's syntax check.
+    pub(crate) fn text_field(
+        id: &str,
+        title: &str,
+        format: Option<QuestionTextFormat>,
+    ) -> QuestionField {
         let kind = QuestionFieldKind::Text {
             min_length: None,
             max_length: None,
-            format: None,
+            format,
             default: None,
         };
         field(id, title, kind)
@@ -903,13 +928,6 @@ pub(crate) mod tests {
     /// choices, and three fields get a step each.
     #[test]
     fn only_a_choice_with_an_optional_text_shares_a_screen() {
-        let dated = |mut field: QuestionField| {
-            let QuestionFieldKind::Text { format, .. } = &mut field.kind else {
-                panic!("not a text field");
-            };
-            *format = Some(farhelm_proto::direct_agent::QuestionTextFormat::Date);
-            field
-        };
         let pick = || choice("a", "A?", &["x", "y"]);
         let say = || optional(text("b", "B?"));
         for (fields, together) in [
@@ -919,7 +937,13 @@ pub(crate) mod tests {
             (vec![say(), pick()], true),
             (vec![many("a", "A?", &["x"]), say()], true),
             (vec![pick(), text("a_other", "Other")], false),
-            (vec![pick(), dated(say())], false),
+            (
+                vec![
+                    pick(),
+                    optional(text_field("b", "B?", Some(QuestionTextFormat::Date))),
+                ],
+                false,
+            ),
             (vec![yes_no("a", "A?"), say()], false),
             (vec![pick(), optional(choice("b", "B?", &["x"]))], false),
             (vec![pick(), say(), optional(text("c", "C?"))], false),
@@ -1035,6 +1059,56 @@ pub(crate) mod tests {
         f.pick(0);
         f.pick(1);
         assert!(!f.answered(0));
+    }
+
+    /// A paste can pick up whitespace beside an address or date. Keep it in the editor, but trim both
+    /// ends before the format check so the user reviews and sends exactly the value that passed.
+    #[test]
+    fn formatted_answers_trim_only_for_validation_review_and_submission() {
+        for (format, value) in [
+            (QuestionTextFormat::Email, "ada@example.com"),
+            (QuestionTextFormat::Uri, "https://example.com/path"),
+            (QuestionTextFormat::Date, "2026-01-02"),
+            (QuestionTextFormat::DateTime, "2026-01-02T03:04:05Z"),
+        ] {
+            let mut f = form(vec![text_field("a", "A?", Some(format))]);
+            let pasted = format!("  {value} \u{a0}");
+            f.set_typed(0, pasted.clone());
+            assert_eq!(f.typed(0), pasted);
+            assert!(f.valid(0), "{value}");
+            assert_eq!(f.answer_text(0).as_deref(), Some(value));
+            assert_eq!(content(&f), Ok(vec![answer("a", wrote(value))]));
+        }
+    }
+
+    /// Without an address there is no syntax to correct. Skip the optional field and ask for the required
+    /// one. In a plain field even spaces alone can be the intended answer, distinct from an empty default.
+    #[test]
+    fn whitespace_alone_skips_only_a_formatted_text_field() {
+        let address = |id| text_field(id, "Email", Some(QuestionTextFormat::Email));
+        let mut notes = text("c", "Notes");
+        let QuestionFieldKind::Text { default, .. } = &mut notes.kind else {
+            panic!("not a text field");
+        };
+        *default = Some(String::new());
+        let mut f = form(vec![address("a"), optional(address("b")), notes]);
+        assert_eq!(f.check(2), Ok(Some(wrote(""))));
+        for index in 0..f.len() {
+            f.set_typed(index, "  ".into());
+        }
+        assert!(!f.next());
+        assert_eq!(problem(&f, 0).as_deref(), Some("This answer is required"));
+        assert_eq!(f.check(1), Ok(None));
+        assert_eq!(f.check(2), Ok(Some(wrote("  "))));
+        f.set_typed(0, "ada@example.com".into());
+        f.set_typed(2, "  notes  ".into());
+        assert_eq!(
+            content(&f),
+            Ok(vec![
+                answer("a", wrote("ada@example.com")),
+                answer("c", wrote("  notes  "))
+            ])
+        );
     }
 
     /// Why: a long form is only bearable if the user can go through it once, skip what they have nothing to say to, and
