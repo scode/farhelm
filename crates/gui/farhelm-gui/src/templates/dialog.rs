@@ -68,6 +68,7 @@ use gpui::{
 use super::available_names;
 use super::editor::{self, DeleteKind, Editor, Ended};
 use super::fields::taken_refusal;
+use super::sequence::{self, Binding, Reference};
 use super::shortcuts::{self, Bindings, KEYS};
 use super::summary;
 use crate::assets::Icon;
@@ -130,28 +131,64 @@ const CLOSE_HELP: &str = "Close Templates";
 /// How long a deletion's Undo is offered: R-F116A's "about ten seconds", the old notice's 10,000 ms.
 pub(super) const UNDO_FOR: Duration = Duration::from_secs(10);
 
-/// Why a shortcut opened the dialog instead of launching, said in a line above the list (the old app's
-/// `quick_launch_hint` and `number_shortcut_hint`). The Templates button opens the dialog with neither.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Hint {
-    /// The ⚡ chord, or a sequence's ⚡, found no usable marked template.
-    QuickLaunch,
-    /// A number key, alone or in a sequence, has no template bound to it.
-    NumberKey,
+/// A shortcut can open Templates from an older binding snapshot (R-H3AH3, R-TD05W). If the shortcut
+/// already works at open, keep the instructions for this opening without claiming it's unassigned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hint {
+    binding: Binding,
+    instructions_only: bool,
+}
+
+impl From<Binding> for Hint {
+    fn from(binding: Binding) -> Self {
+        Self {
+            binding,
+            instructions_only: false,
+        }
+    }
 }
 
 impl Hint {
-    /// The line the dialog shows for this hint.
-    pub fn text(self) -> String {
-        match self {
-            Hint::QuickLaunch => format!(
+    /// As in dispatch, a shortcut pointing at a missing name needs fixing too (R-1PGRT).
+    fn usable(&self, cx: &App) -> bool {
+        let bindings = Bindings::current(cx);
+        let name = match &self.binding.reference {
+            Reference::Mark => bindings.marked.as_ref(),
+            Reference::Key(key) => bindings.keys.get(key),
+        };
+        name.is_some_and(|name| {
+            session::current_store(cx).is_some_and(|store| {
+                store
+                    .read(cx)
+                    .collections()
+                    .get::<LaunchTemplate>(name)
+                    .is_some()
+            })
+        })
+    }
+
+    /// Only a successful empty read justifies directing the user to create their first template.
+    pub(super) fn text(&self, catalog_empty: bool) -> String {
+        let instruction = match &self.binding.reference {
+            _ if catalog_empty && !self.instructions_only => {
+                "Create a template with + New template first.".to_owned()
+            }
+            Reference::Mark => format!(
                 "Mark a template with ⚡ to launch it directly with {}.",
                 super::QUICK_LAUNCH_SHORTCUT_NAME
             ),
-            Hint::NumberKey => format!(
-                "Assign a number shortcut with the key button next to ⚡. Press {} to launch it directly.",
+            Reference::Key(_) => format!(
+                "Use the key button next to ⚡ to assign a number shortcut. Press {} to launch it directly.",
                 super::number_key_name("number")
             ),
+        };
+        if self.instructions_only {
+            instruction
+        } else {
+            format!(
+                "{}. {instruction}",
+                sequence::unbound_sentence(&self.binding)
+            )
         }
     }
 }
@@ -348,7 +385,10 @@ fn open_dialog(
             dialog.observe_store(cx)
         }),
         layer: None,
-        hint,
+        hint: hint.map(|mut hint| {
+            hint.instructions_only = hint.usable(cx);
+            hint
+        }),
         key_anchors: HashMap::new(),
         key_menu: None,
         last_write: None,
@@ -504,9 +544,19 @@ impl TemplatesDialog {
         self.leave(Departure::Open(name.to_owned()), window, cx);
     }
 
-    /// Watch through questions too. Discarding edits to duplicate a replacement would lose the user's draft.
+    /// Watch through questions too. Both a draft's association with its source and a shortcut hint can
+    /// expire between draws, even if the next frame would look just like the last one.
     fn observe_store(&mut self, cx: &mut Context<Self>) {
         self.sync_editor_source(cx);
+        // Retire the explanation on the push, even if a second change frees the shortcut before the next draw.
+        if self
+            .hint
+            .as_ref()
+            .is_some_and(|hint| !hint.instructions_only && hint.usable(cx))
+        {
+            self.hint = None;
+            cx.notify();
+        }
         // The observer also runs once at open, so a read failure already present gets its place
         // before any later refusal. Unrelated pushes must leave the user's scroll position alone.
         use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
@@ -1619,7 +1669,7 @@ impl Render for TemplatesDialog {
             discards: !busy && discards,
         };
         let store = session::current_store(cx);
-        let (templates, unavailable) = match &store {
+        let (templates, unavailable, catalog_empty) = match &store {
             Some(store) => {
                 let collections = store.read(cx).collections();
                 // Resolve each summary while the templates and hosts are borrowed from the same frame.
@@ -1629,16 +1679,17 @@ impl Render for TemplatesDialog {
                     .into_iter()
                     .map(|template| (template.clone(), summary::parts(&template.fields, &hosts)))
                     .collect();
-                let unavailable = match collections
+                let (unavailable, catalog_empty) = match collections
                     .meta(Collection::Templates)
                     .map(|meta| &meta.availability)
                 {
-                    Some(Availability::Unavailable { error }) => Some(error.clone()),
-                    Some(Availability::Available) | None => None,
+                    Some(Availability::Unavailable { error }) => (Some(error.clone()), false),
+                    Some(Availability::Available) => (None, templates.is_empty()),
+                    None => (None, false),
                 };
-                (templates, unavailable)
+                (templates, unavailable, catalog_empty)
             }
-            None => (Vec::new(), None),
+            None => (Vec::new(), None, false),
         };
 
         let small = |text: String| {
@@ -1749,8 +1800,8 @@ impl Render for TemplatesDialog {
             .flex_col()
             .gap(px(CONTENT_GAP))
             .child(small(help_text()));
-        if let Some(hint) = self.hint {
-            let text = hint.text();
+        if let Some(hint) = &self.hint {
+            let text = hint.text(catalog_empty);
             body = body.child(
                 div()
                     .id("templates-hint")

@@ -183,8 +183,8 @@ fn a_number_key_applies_to_clones_draft(cx: &mut TestAppContext) {
 /// Replace with" is refused with nothing from it applied, and a refusal "does not discard a later press"; a completed
 /// sequence is one refusal unit. Applying part of a refused sequence would leave a draft the user never asked for, and
 /// losing the next press would make the shortcuts seem dead. Specified: in Replace with of `a`, key 1 (`elsewhere`,
-/// another host) shows a refusal saying its host cannot change and leaves the name alone; the unbound key 9 says "No
-/// template is bound to key 9" and opens no Templates; the sequence 2 1 and Enter (`renamer`, then `elsewhere`) is
+/// another host) shows a refusal saying its host cannot change and leaves the name alone. The unbound key 9 names
+/// the shortcut and opens no Templates. The sequence 2 1 and Enter (`renamer`, then `elsewhere`) is
 /// refused whole, the name still unchanged; key 2 alone then applies `renamer`; nothing is sent.
 #[gpui::test]
 fn replace_with_refuses_a_host_change_whole_and_takes_a_later_press(cx: &mut TestAppContext) {
@@ -214,9 +214,15 @@ fn replace_with_refuses_a_host_change_whole_and_takes_a_later_press(cx: &mut Tes
     );
 
     number_key(cx, 9);
-    assert_eq!(note(cx).as_deref(), Some("No template is bound to key 9"));
+    assert_eq!(
+        note(cx),
+        Some(format!(
+            "No template is assigned to {}",
+            super::number_key_name("9")
+        ))
+    );
     assert!(
-        !text(cx).contains("Assign a number shortcut"),
+        !text(cx).contains("Use the key button next to ⚡"),
         "Templates did not open"
     );
 

@@ -13,7 +13,7 @@
 - [Host setup and connections](#host-setup-and-connections) (26)
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (3)
-- [Launch templates](#launch-templates) (3)
+- [Launch templates](#launch-templates) (1)
 - [Launcher](#launcher) (32)
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (11)
@@ -350,14 +350,6 @@
   neither, and the host's details do not say it.
 
 ## Launch templates
-
-- [`template-row-shows-bare-digit-key.md`](template-row-shows-bare-digit-key.md) — In New's side list, a template with
-  the shortcut Cmd+1 (Ctrl+Shift+1 on Linux) shows a key cap reading only `1`; pressing 1 there types into the search
-  box.
-
-- [`unassigned-template-key-not-named.md`](unassigned-template-key-not-named.md) — Pressing a number key with no
-  template opens Templates with a line that reads like a tip, and a sequence with an unassigned key is refused, neither
-  saying which key had no template.
 
 - [`sequence-mistakes-unmarked-and-uncorrectable.md`](sequence-mistakes-unmarked-and-uncorrectable.md) — In a template
   sequence a mistyped name looks like a valid template, Backspace never removes a queued entry, and Enter then throws

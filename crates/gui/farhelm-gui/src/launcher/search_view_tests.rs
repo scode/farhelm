@@ -1784,6 +1784,105 @@ fn enter_on_a_withdrawn_empty_pane_template_cannot_launch(cx: &mut TestAppContex
     assert!(creates(&mut helm, cx).is_empty());
 }
 
+/// Give the same row both shortcuts while New is open, so the next frame has to fit the bolt and the key chip.
+fn bind_both_shortcuts(
+    helm: &mut farhelm_helm_client::fake::FakeHelm,
+    cx: &mut VisualTestContext,
+    name: &str,
+) {
+    use farhelm_proto::ui_channel::{CollectionChanges, Preferences};
+
+    let state = crate::session_list::tests::preferences_state(Preferences {
+        quick_launch_template: Some(name.into()),
+        template_shortcuts: [("1".into(), name.into())].into(),
+        ..Preferences::default()
+    });
+    helm.push(CollectionChanges {
+        collection: state.collection,
+        meta: state.meta,
+        upsert: state.entries,
+        remove: Vec::new(),
+    });
+    settle(cx);
+}
+
+/// A bare digit types into the command field. The chip must give the full chord and the row must name
+/// both shortcuts before a long summary can crowd them out of hover help.
+#[gpui::test]
+fn a_template_row_paints_and_names_its_shortcuts_before_the_summary(cx: &mut TestAppContext) {
+    let (mut helm, cx) = new_launcher_with_templates(cx, None);
+    cx.simulate_resize(gpui::size(gpui::px(1080.), gpui::px(900.)));
+    answer_catalog(&mut helm, cx, Some(serde_json::json!([])));
+    let row = "launcher-template-partial";
+    assert_eq!(name_of(cx, row).as_deref(), Some("Template: partial"));
+    bind_both_shortcuts(&mut helm, cx, "partial");
+    let chord = crate::templates::number_key_name("1");
+    let label = format!("Template: partial · {chord} · Quick launch");
+    assert_eq!(name_of(cx, row), Some(label.clone()));
+    assert_eq!(
+        name_of(cx, "launcher-template-go").as_deref(),
+        Some("Template: go")
+    );
+    let painted = super::view_tests::painted_under(cx, row);
+    assert!(painted.contains(&chord), "{painted:?}");
+    assert_eq!(
+        recent_help(cx, row),
+        Some(format!("{label} · /srv/partial"))
+    );
+}
+
+/// Down adds a Return chip to the highlighted row. With a bolt and the longer Linux chord already there,
+/// the Experimental badge used to crowd out even a short name and run into the shortcut. Check the painted
+/// text with real glyph widths, since the accessible name survives both clipping and overlap.
+#[test]
+fn a_highlighted_experimental_template_fits_its_name_badge_and_shortcuts() {
+    use super::view_tests::{paints_words_whole, texts_under, with_real_text_system};
+
+    with_real_text_system(|cx| {
+        let (mut helm, cx) = launcher_with_these_templates(
+            cx,
+            templates_choosing(&[("Review", LaunchHarness::AntigravityAcp)]),
+            LaunchDraft::new(Some(1), "~".into(), None),
+        );
+        cx.simulate_resize(gpui::size(gpui::px(1080.), gpui::px(900.)));
+        answer_catalog(&mut helm, cx, Some(serde_json::json!([])));
+        bind_both_shortcuts(&mut helm, cx, "Review");
+        let row = "launcher-template-Review";
+        let chord = crate::templates::number_key_name("1");
+        assert_eq!(
+            test_support::bounds(cx, "launcher-command-pane").size.width,
+            gpui::px(250.)
+        );
+        assert_eq!(
+            name_of(cx, row),
+            Some(format!(
+                "Template: Review · {chord} · Quick launch · Experimental"
+            ))
+        );
+        assert!(search_focused(cx));
+        keys(cx, "down");
+        assert_eq!(selected_state(cx, row), Some(true));
+
+        let texts = texts_under(cx, row);
+        let labels = ["Review", super::words::EXPERIMENTAL_BADGE, &chord, "⏎"];
+        let lines = labels.map(|label| {
+            assert!(
+                paints_words_whole(cx, row, label),
+                "{label} clipped or missing: {texts:?}"
+            );
+            texts.iter().find(|line| line.text.contains(label)).unwrap()
+        });
+        for (index, line) in lines.iter().enumerate() {
+            for previous in &lines[..index] {
+                assert!(
+                    !line.bounds.intersects(&previous.bounds),
+                    "overlapping text: {line:?} and {previous:?}"
+                );
+            }
+        }
+    });
+}
+
 /// Taking a template from the empty command field applies its edits once and keeps the editor ready for a query.
 /// The source mark remains while editing, but only the row that Enter would choose reports being selected.
 #[gpui::test]

@@ -495,7 +495,7 @@ fn in_launcher(
 /// number keys), or why not, as the refusal a sequence would give.
 ///
 /// A missing name wins over any unusable binding, as in the old dispatcher, which looked for one before falling back to
-/// the binding hint; among unusable bindings the first in order is reported, named alone when it was the whole batch. A
+/// the binding hint. Among unusable bindings the first in order decides which shortcut the hint names. A
 /// ⚡ or key bound to a name no template has is as unusable as an unbound one: R-K4BPH's "With no usable ⚡ mark and no
 /// dialog open, the chord opens Templates with an explanation". Names match exactly; a binding names one template,
 /// never a case variant of it.

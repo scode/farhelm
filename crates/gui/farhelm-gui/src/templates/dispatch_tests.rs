@@ -1252,7 +1252,9 @@ fn a_missing_or_unusable_mark_opens_templates_with_its_hint(cx: &mut TestAppCont
             "{mark:?}: nothing launched"
         );
         assert!(
-            text(cx).contains("Mark a template with ⚡"),
+            label(cx, "templates-hint")
+                .unwrap()
+                .starts_with("No template is marked ⚡ for quick launch. Mark a template with ⚡"),
             "{mark:?}: Templates with its hint"
         );
         keys(cx, "escape");
@@ -1328,7 +1330,11 @@ fn the_chord_and_number_keys_do_nothing_under_another_dialog(cx: &mut TestAppCon
     push(&mut helm, cx, bound(Some("go"), &[("1", "go")]));
     cx.update(|window, cx| {
         let mark = focus::Mark::take(cx);
-        super::open_with_hint(super::Hint::NumberKey, &mark, window, cx)
+        let hint = super::Hint::from(Binding {
+            reference: sequence::Reference::Key("9".into()),
+            alone: true,
+        });
+        super::open_with_hint(hint, &mark, window, cx)
     })
     .expect("Templates opened");
     settle(cx);
@@ -2087,7 +2093,7 @@ fn a_shortcut_refusal_shows_over_a_press_reason(cx: &mut TestAppContext) {
 /// one refusal unit and the pill says "apply" instead of "launch"; an unbound key shows a refusal there, and "the draft
 /// does not change". With New open and focus moved to the host button, the prefix arms the "Apply sequence:" pill;
 /// `partial` and Enter put its folder in the draft and send nothing; `zzz` and Enter show "No template matches"; the
-/// unbound key 9 and Enter show "No template is bound to key 9" and open no Templates.
+/// unbound key 9 and Enter name the platform shortcut and open no Templates.
 #[gpui::test]
 fn a_sequence_in_the_launcher_applies_or_refuses_there(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, None);
@@ -2116,15 +2122,54 @@ fn a_sequence_in_the_launcher_applies_or_refuses_there(cx: &mut TestAppContext) 
     assert!(shown.starts_with("No template matches"), "{shown:?}");
 
     keys(cx, &format!("{SEQUENCE_PREFIX_CHORD} 9 enter"));
-    assert_eq!(note(cx).as_deref(), Some("No template is bound to key 9"));
+    assert_eq!(
+        note(cx),
+        Some(format!(
+            "No template is assigned to {}",
+            super::number_key_name("9")
+        ))
+    );
     assert!(
-        !text(cx).contains("Assign a number shortcut"),
+        !text(cx).contains("Use the key button next to ⚡"),
         "Templates did not open"
     );
     assert!(partial_applied(cx), "the refusals changed nothing");
 }
 
-/// The mirror of the case above: a refusal is about the press it answered, and a later press of Launch must say its own
+/// The pill disappears at Enter. Both destinations must still identify which shortcut broke the sequence,
+/// and New must leave the draft untouched even though the first key would have changed the folder.
+#[gpui::test]
+fn a_three_item_sequence_names_the_unbound_middle_shortcut_on_the_page_and_in_new(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx) = window(cx, None);
+    push(&mut helm, cx, bound(None, &[("1", "partial"), ("2", "go")]));
+    let cases = [
+        ("9", "No template is assigned to key 9 in this sequence"),
+        (
+            QUICK_LAUNCH_CHORD,
+            "This sequence uses ⚡, but no template is marked for quick launch",
+        ),
+    ];
+    for (key, reason) in cases {
+        assert!(!any_open(cx));
+        keys(cx, &format!("{SEQUENCE_PREFIX_CHORD} 1 {key} 2 enter"));
+        let hint = label(cx, "templates-hint").unwrap();
+        assert!(hint.starts_with(&format!("{reason}. ")), "{hint}");
+        keys(cx, "escape");
+    }
+    open_new(&mut helm, cx);
+    assert!(!partial_applied(cx));
+    for (key, reason) in cases {
+        keys(cx, &format!("{SEQUENCE_PREFIX_CHORD} 1 {key} 2 enter"));
+        assert_eq!(note(cx).as_deref(), Some(reason));
+        assert_eq!(label(cx, "templates-hint"), None);
+        assert!(!partial_applied(cx));
+    }
+    assert!(creates(&mut helm, cx).is_empty());
+}
+
+/// A refusal is about the press it answered, and a later press of Launch must say its own
 /// reason rather than leave an older refusal standing (the refusal note is cleared on submit). Specified: with New open
 /// and nothing marked, the chord shows "No template is marked ⚡ for quick launch" as the note; Launch pressed on the
 /// incomplete draft then shows its own "Not launched." reason in the alert, and the note is gone.
@@ -4415,7 +4460,10 @@ fn an_unbound_number_key_opens_templates_with_its_hint(cx: &mut TestAppContext) 
             "{digit}: nothing launched"
         );
         assert!(
-            text(cx).contains("Assign a number shortcut"),
+            label(cx, "templates-hint").unwrap().starts_with(&format!(
+                "No template is assigned to {}. Use the key button next to ⚡",
+                super::number_key_name(&digit.to_string())
+            )),
             "{digit}: Templates with its hint"
         );
         keys(cx, "escape");
@@ -4510,9 +4558,15 @@ fn number_keys_apply_to_the_open_launcher(cx: &mut TestAppContext) {
     assert_nothing_of_nowhere_applied(cx);
 
     number_key(cx, 3);
-    assert_eq!(note(cx).as_deref(), Some("No template is bound to key 3"));
+    assert_eq!(
+        note(cx),
+        Some(format!(
+            "No template is assigned to {}",
+            super::number_key_name("3")
+        ))
+    );
     assert!(
-        !text(cx).contains("Assign a number shortcut"),
+        !text(cx).contains("Use the key button next to ⚡"),
         "Templates did not open"
     );
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");

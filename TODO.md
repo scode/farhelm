@@ -244,13 +244,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     to Start, Restart, or Replace. Effort: `efforts/user-experience-tweaks.md`. Plan:
     `plans/queue/launcher-form-and-confirm-copy.md`.
 
-- **Polish template editor keyboard, host list, field focus, and shortcut-key labels** — Explain missing model
-  suggestions and add Retry on failed catalog reads, never open an empty + Add field menu, show unavailable hosts with
-  accurate phase-based reasons in the editor's Host list, support fresh Enter-to-save in editable one-line editor
-  fields, keep typing focus on empty-space clicks in Templates and Rename, scroll the number-key menu in short windows,
-  show platform shortcut chords on launcher template rows, and name the unassigned key in shortcut hints and refusals.
-  Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/template-editor-and-shortcut-polish.md`.
-
 - - **Host refusals, version-mismatch advice, local-supervisor state, and SSH diagnostics.** Replace internal host
     numbers, raw debug text, and planning or probe jargon in host refusals; name the existing host when adding a
     duplicate machine; point version-mismatch advice to Update in Hosts or updating this computer; align the local
