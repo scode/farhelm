@@ -1,4 +1,4 @@
-//! Removal, Suspend/Resume and the status check against a scripted Tensorlake.
+//! Startup, removal, Suspend/Resume and the status check against a scripted Tensorlake.
 //!
 //! [`FakeApi`] keeps sandboxes and snapshots in memory and records every
 //! call, so a test can say both what Tensorlake ended up holding and in what
@@ -94,18 +94,29 @@ fn tensorlake_status_translation_preserves_every_state() {
 /// [`FakeState::calls`]) answers `error` instead of doing its work.
 type Failure = (&'static str, TensorlakeError);
 
+/// Startup can take several polls. Script what each one sees before
+/// falling back to the stored status, just as after a temporary outage.
+#[derive(Clone)]
+enum StatusRead {
+    Stored,
+    Pending(Option<&'static str>),
+    Terminated {
+        code: &'static str,
+        details: &'static str,
+    },
+}
+
 #[derive(Default)]
 struct FakeState {
     /// id → (name, status)
     sandboxes: Vec<(String, String, SandboxStatus)>,
     snapshots: Vec<SnapshotInfo>,
-    /// Every call, as `"<call> <argument>"`, in order.
+    /// Every call, as `"<call> <argument>"`, in order. When the fake also
+    /// receives progress, `step` records the message between API calls.
     calls: Vec<String>,
     failures: Vec<Failure>,
-    /// What the next status reads answer, in order: an error, or `None` for
-    /// the sandbox's real status. Used up before [`Self::failures`], which
-    /// cannot say "the second read".
-    reads: std::collections::VecDeque<Option<TensorlakeError>>,
+    /// Ordered answers let the initial lookup succeed and a later poll fail.
+    reads: std::collections::VecDeque<Result<StatusRead, TensorlakeError>>,
     /// When set, terminate leaves the sandbox in this state instead of
     /// `Terminated`, standing in for a termination Tensorlake has not
     /// finished.
@@ -281,8 +292,8 @@ impl FakeApi {
     fn failing_reads_after_the_first(self, error: &TensorlakeError, times: usize) -> Self {
         {
             let reads = &mut self.0.lock().unwrap().reads;
-            reads.push_back(None);
-            reads.extend(std::iter::repeat_n(Some(error.clone()), times));
+            reads.push_back(Ok(StatusRead::Stored));
+            reads.extend(std::iter::repeat_n(Err(error.clone()), times));
         }
         self
     }
@@ -343,10 +354,7 @@ impl TensorlakeApi for FakeApi {
         sandbox: &str,
     ) -> Result<SandboxInfo, TensorlakeError> {
         self.enter("get", sandbox, key)?;
-        let scripted = self.0.lock().unwrap().reads.pop_front().flatten();
-        if let Some(error) = scripted {
-            return Err(error);
-        }
+        let scripted = self.0.lock().unwrap().reads.pop_front().transpose()?;
         let delay = self.0.lock().unwrap().get_delay;
         if let Some(delay) = delay {
             // sleep-ok: provider latency drives the termination test's last lookup past the phase deadline
@@ -359,7 +367,7 @@ impl TensorlakeApi for FakeApi {
             .find(|(id, name, _)| id == sandbox || name == sandbox)
             .cloned()
             .ok_or_else(not_found)?;
-        Ok(SandboxInfo {
+        let mut info = SandboxInfo {
             id,
             name: Some(name),
             status,
@@ -372,7 +380,20 @@ impl TensorlakeApi for FakeApi {
             termination_reason: None,
             pending_reason: None,
             auto_resume: None,
-        })
+        };
+        match scripted {
+            Some(StatusRead::Pending(reason)) => {
+                info.status = SandboxStatus::Pending;
+                info.pending_reason = reason.map(str::to_owned);
+            }
+            Some(StatusRead::Terminated { code, details }) => {
+                info.status = SandboxStatus::Terminated;
+                info.termination_reason = Some(code.into());
+                info.error_details = Some(details.into());
+            }
+            Some(StatusRead::Stored) | None => {}
+        }
+        Ok(info)
     }
 
     async fn create_sandbox(
@@ -380,10 +401,21 @@ impl TensorlakeApi for FakeApi {
         key: &ApiKey,
         request: &CreateSandbox,
     ) -> Result<CreatedSandbox, TensorlakeError> {
-        // A refused create leaves a host for Delete. Tests that need a
-        // running sandbox seed it directly.
         self.enter("create", &request.name, key)?;
-        unimplemented!("only a scripted create failure is supported")
+        // A successful create reaches Running once any scripted pending
+        // replies run out. The returned ID must work for the first poll.
+        let mut state = self.0.lock().unwrap();
+        assert!(state.sandboxes.is_empty(), "unexpected second create");
+        let sandbox_id = "sbx-1".to_string();
+        state.sandboxes.push((
+            sandbox_id.clone(),
+            request.name.clone(),
+            SandboxStatus::Running,
+        ));
+        Ok(CreatedSandbox {
+            sandbox_id,
+            status: SandboxStatus::Pending,
+        })
     }
 
     async fn suspend_sandbox(&self, key: &ApiKey, sandbox: &str) -> Result<(), TensorlakeError> {
@@ -502,8 +534,8 @@ async fn row(store: &HelmStore, host: crate::store::HostId) -> HostRow {
         .expect("the host row exists")
 }
 
-/// Progress for a sandbox that needs no preparation and never says why it is
-/// waiting, so any report is a mistake.
+/// Some tests care only about the outcome of starting a prepared sandbox.
+/// An unexpected request to prepare a new snapshot still fails those tests.
 struct NoProgress;
 
 #[async_trait::async_trait]
@@ -511,8 +543,18 @@ impl crate::environment::PreparationProgress for NoProgress {
     async fn needed(&self) {
         unreachable!()
     }
-    async fn step(&self, _: String) {
-        unreachable!()
+    async fn step(&self, _: String) {}
+}
+
+/// Put progress in the same log as requests to catch a message published
+/// only after the slow call it was meant to explain.
+#[async_trait::async_trait]
+impl crate::environment::PreparationProgress for FakeApi {
+    async fn needed(&self) {
+        unreachable!("the snapshot is already prepared")
+    }
+    async fn step(&self, text: String) {
+        self.0.lock().unwrap().calls.push(format!("step {text}"));
     }
 }
 
@@ -547,14 +589,291 @@ async fn start_failure(api: &FakeApi, starter: Starter, recorded: bool) -> Strin
     assert_eq!(stored.is_session_owned(), starter != Starter::Setup);
     let binding = stored.environment_binding().unwrap();
     let error = if starter == Starter::Launch {
-        tensorlake.create(&binding, None, &NoProgress).await.err()
+        tensorlake.create(&binding, None, api).await.err()
     } else {
         tensorlake
-            .create_recorded(&binding, None, None, None, &NoProgress, None)
+            .create_recorded(&binding, None, None, None, api, None)
             .await
             .err()
     };
     error.map_or_else(String::new, |error| error.to_string())
+}
+
+/// The create request, startup and SSH can each take time. A pending
+/// reason should survive a missed poll and disappear when Tensorlake
+/// withdraws it or the gateway becomes the only thing left to wait for.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn creation_progress_follows_the_wait_through_ssh() {
+    let api = FakeApi::default();
+    api.0.lock().unwrap().reads.extend([
+        Ok(StatusRead::Stored), // Initial lookup finds no sandbox.
+        Ok(StatusRead::Pending(None)),
+        Ok(StatusRead::Pending(Some("no_capacity"))),
+        Err(TensorlakeError::Transport("connection reset".into())),
+        Ok(StatusRead::Pending(Some(" "))),
+        Ok(StatusRead::Pending(Some("no_resources_available"))),
+        Ok(StatusRead::Stored), // Running.
+    ]);
+    let (dir, store, tensorlake) = service(&api).await;
+    let host = plant(&store, "dev", START_SANDBOX, "rust", None).await;
+    let binding = row(&store, host).await.environment_binding().unwrap();
+    let facts = crate::environment::recipes::PreparedInstallFacts {
+        home: "/home/sandbox".into(),
+        farhelm_path: "/home/sandbox/.local/lib/farhelm/farhelm".into(),
+        state_dir: "/home/sandbox/.local/share/farhelm".into(),
+        farhelm_version: farhelm_proto::BUILD_VERSION.into(),
+    };
+    // Unit-test provisioning selects the offline backend. Its explicit
+    // refusal proves the step changed before the SSH wait returned.
+    let backend = crate::provisioning::ProductionProvisioning::new(
+        store.clone(),
+        dir.path(),
+        crate::provisioning::PayloadSelection::Default,
+        crate::RELEASE_BUILD,
+        None,
+    )
+    .unwrap()
+    .delivery
+    .backend()
+    .unwrap();
+    let error = tensorlake
+        .create_recorded(
+            &binding,
+            Some(crate::tensorlake::api::SandboxSource::Snapshot(
+                "prepared".into(),
+            )),
+            Some(&facts),
+            None,
+            &api,
+            Some(backend),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "this backend cannot wait for Tensorlake SSH"
+    );
+    assert_eq!(
+        api.calls(),
+        [
+            format!("get {START_SANDBOX}"),
+            "step Asking Tensorlake for a sandbox. This can take several minutes when Tensorlake is busy.".into(),
+            format!("create {START_SANDBOX}"),
+            "step Waiting for the sandbox to start.".into(),
+            "get sbx-1".into(),
+            "get sbx-1".into(),
+            "step waiting for Tensorlake capacity".into(),
+            "get sbx-1".into(),
+            "get sbx-1".into(),
+            "step Waiting for the sandbox to start.".into(),
+            "get sbx-1".into(),
+            "step waiting for Tensorlake capacity".into(),
+            "get sbx-1".into(),
+            "step Connecting to the sandbox.".into(),
+        ]
+    );
+}
+
+/// A lost create reply sends us back to Tensorlake to look up the name.
+/// That can be a long wait in its own right. Retire the create note
+/// before asking. A reason from the lookup must be visible even before
+/// the first poll by ID returns.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_lost_create_reply_replaces_the_busy_note_before_recovery() {
+    // The name is absent on the first lookup, but the sandbox exists by
+    // the time we look again after losing the reply.
+    let api = FakeApi::default()
+        .with_sandbox("sbx-1", START_SANDBOX, SandboxStatus::Running)
+        .failing(
+            "create",
+            TensorlakeError::Transport("connection reset".into()),
+        );
+    api.0.lock().unwrap().reads.extend([
+        Err(not_found()),
+        Ok(StatusRead::Pending(Some("no_resources_available"))),
+    ]);
+    let (_dir, store, tensorlake) = service(&api).await;
+    let host = plant(&store, "dev", START_SANDBOX, "rust", None).await;
+    let binding = row(&store, host).await.environment_binding().unwrap();
+    let created = tensorlake
+        .create_recorded(
+            &binding,
+            Some(crate::tensorlake::api::SandboxSource::Snapshot(
+                "prepared".into(),
+            )),
+            None,
+            None,
+            &api,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(!created, "the lookup recovered an existing sandbox");
+    assert_eq!(
+        api.calls(),
+        [
+            format!("get {START_SANDBOX}"),
+            "step Asking Tensorlake for a sandbox. This can take several minutes when Tensorlake is busy.".into(),
+            format!("create {START_SANDBOX}"),
+            "step Waiting for the sandbox to start.".into(),
+            format!("get {START_SANDBOX}"),
+            "step waiting for Tensorlake capacity".into(),
+            "get sbx-1".into(),
+        ]
+    );
+}
+
+/// After a lost create reply, Running by name calls for confirmation
+/// by ID. Only a new answer can put us back in the ordinary start wait,
+/// including Pending without a reason.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_recovered_running_sandbox_needs_confirmation_until_the_next_answer() {
+    let api = FakeApi::default()
+        .with_sandbox("sbx-1", START_SANDBOX, SandboxStatus::Running)
+        .failing("create", TensorlakeError::Decode);
+    api.0.lock().unwrap().reads.extend([
+        Err(not_found()),
+        Ok(StatusRead::Stored),
+        Err(TensorlakeError::from_status(503, "busy".into())),
+        Ok(StatusRead::Pending(None)),
+        Ok(StatusRead::Stored),
+    ]);
+    let (_dir, store, tensorlake) = service(&api).await;
+    let host = plant(&store, "dev", START_SANDBOX, "rust", None).await;
+    let binding = row(&store, host).await.environment_binding().unwrap();
+    let source = crate::tensorlake::api::SandboxSource::Snapshot("prepared".into());
+    assert!(
+        !tensorlake
+            .create_recorded(&binding, Some(source), None, None, &api, None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        &api.calls()[5..],
+        [
+            "step Checking that the sandbox is running.",
+            "get sbx-1",
+            "get sbx-1",
+            "step Waiting for the sandbox to start.",
+            "get sbx-1",
+        ]
+    );
+}
+
+/// A lost create reply can leave only one chance to learn why the sandbox
+/// ended. Save its ID for cleanup even when the name lookup already shows
+/// termination. A later 404 would hide the provider's diagnosis.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_terminated_recovery_records_the_sandbox_and_reports_its_reason() {
+    let api = FakeApi::default()
+        .with_sandbox("sbx-1", START_SANDBOX, SandboxStatus::Terminated)
+        .failing("create", TensorlakeError::Decode);
+    api.0.lock().unwrap().reads.extend([
+        Err(not_found()),
+        Ok(StatusRead::Terminated {
+            code: "no_capacity",
+            details: "No free CPUs",
+        }),
+        Err(not_found()),
+    ]);
+    let (_dir, store, tensorlake) = service(&api).await;
+    let host = plant(&store, "dev", START_SANDBOX, "rust", None).await;
+    let binding = row(&store, host).await.environment_binding().unwrap();
+    let error = tensorlake
+        .create_recorded(
+            &binding,
+            Some(crate::tensorlake::api::SandboxSource::Snapshot(
+                "prepared".into(),
+            )),
+            None,
+            None,
+            &api,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Tensorlake terminated this sandbox: no capacity available — No free CPUs. Delete this host and add a new one"
+    );
+    assert_eq!(api.reads(), 2, "the initial lookup and recovery only");
+    let saved = row(&store, host).await.tensorlake.unwrap();
+    assert_eq!(saved.sandbox_id.as_deref(), Some("sbx-1"));
+    assert_eq!(saved.pending_create_at, None);
+}
+
+/// A failed check says nothing about capacity. At timeout the latest
+/// answer still counts, even if it came from adoption or withdrew a
+/// previous reason.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_start_timeout_uses_the_last_answer_even_if_later_checks_fail() {
+    for (first_poll, pending) in [
+        (None, " (waiting for Tensorlake capacity)"),
+        (
+            Some(StatusRead::Pending(Some("loading image"))),
+            " (loading image)",
+        ),
+        (Some(StatusRead::Pending(None)), ""),
+    ] {
+        let api = FakeApi::default().with_sandbox("sbx-1", START_SANDBOX, SandboxStatus::Pending);
+        {
+            let reads = &mut api.0.lock().unwrap().reads;
+            reads.push_back(Ok(StatusRead::Pending(Some("no_capacity")))); // Adoption.
+            if let Some(answer) = first_poll {
+                reads.push_back(Ok(answer));
+            }
+            reads.extend(std::iter::repeat_n(
+                Err(TensorlakeError::from_status(503, "busy".into())),
+                // The poll at the deadline can run before timeout wins.
+                // Don't let the fake revert to a successful Pending reply.
+                10_000,
+            ));
+        }
+        assert_eq!(
+            start_failure(&api, Starter::Setup, true).await,
+            format!(
+                "Tensorlake did not start the sandbox within 15 minutes{pending}; the last status check failed: \
+                 Tensorlake answered HTTP 503: busy. Run setup again"
+            )
+        );
+        assert!(!api.0.lock().unwrap().reads.is_empty());
+        assert_eq!(
+            &api.calls()[..3],
+            [
+                "get sbx-1",
+                "step waiting for Tensorlake capacity",
+                "get sbx-1"
+            ]
+        );
+    }
+}
+
+/// The provider's short code can obscure the actual cause. Keep both
+/// parts of its answer alongside the advice for the retained host.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_terminated_start_keeps_the_reason_and_details() {
+    let api = FakeApi::default().with_sandbox("sbx-1", START_SANDBOX, SandboxStatus::Pending);
+    api.0.lock().unwrap().reads.extend([
+        Ok(StatusRead::Stored),
+        Ok(StatusRead::Terminated {
+            code: "no_capacity",
+            details: "No free CPUs",
+        }),
+    ]);
+    assert_eq!(
+        start_failure(&api, Starter::Setup, true).await,
+        "Tensorlake terminated this sandbox: no capacity available — No free CPUs. \
+         Delete this host and add a new one"
+    );
+    // Adoption goes straight to waiting for startup. No create was sent.
+    assert_eq!(
+        api.calls(),
+        [
+            "get sbx-1",
+            "step Waiting for the sandbox to start.",
+            "get sbx-1"
+        ]
+    );
 }
 
 /// Spec: every way a start can fail for good gives a next step that fits who is
@@ -626,7 +945,8 @@ async fn a_failed_start_advises_by_who_is_running() {
 
 /// Spec: a start goes on after a status read that fails in passing, and
 /// succeeds once the sandbox runs. When the reads keep failing, the wait ends
-/// at its 15 minutes and names the last error. A rejected key ends it after
+/// at its 15 minutes and names the last error. An earlier Running means
+/// it was confirmation that failed. A rejected key ends it after
 /// that one read.
 ///
 /// Why: the wait is meant to last 15 minutes. Ending it for one lost reply
@@ -654,8 +974,16 @@ async fn a_start_outlives_a_failed_status_read() {
     let began = tokio::time::Instant::now();
     assert_eq!(
         start_failure(&api, Starter::Setup, true).await,
-        "Tensorlake did not start the sandbox within 15 minutes; the last status check failed: \
+        "Farhelm could not confirm within 15 minutes that the sandbox was running; the last status check failed: \
          Tensorlake answered HTTP 503: busy. Run setup again"
+    );
+    assert_eq!(
+        &api.calls()[..3],
+        [
+            "get sbx-1",
+            "step Checking that the sandbox is running.",
+            "get sbx-1"
+        ]
     );
     assert!(began.elapsed() >= Duration::from_secs(900));
 
@@ -760,6 +1088,8 @@ async fn a_recipes_storage_failure_reaches_the_log() {
 /// that a failed session launch left behind, because it keeps the sandbox. A
 /// session launch doesn't: it may already have deleted the sandbox by the time
 /// the user sees the error. Setup adds the instruction to run it again itself.
+/// Even one suspension answer must reach setup. A later outage would
+/// otherwise leave the host held and prevent Hosts from offering Resume.
 #[farhelm_testtrace::test(start_paused = true)]
 async fn a_suspension_during_creation_suggests_resume_only_where_the_sandbox_is_kept() {
     let name = "farhelm-sess-k7q2-owned-abcd";
@@ -774,9 +1104,18 @@ async fn a_suspension_during_creation_suggests_resume_only_where_the_sandbox_is_
             "The sandbox is suspended. Resume it first",
             "The sandbox was suspended during launch. Launch again",
         ),
+        (
+            SandboxStatus::ResumeFailed,
+            "The sandbox is suspended. Resume it first",
+            "The sandbox was suspended during launch. Launch again",
+        ),
     ] {
         for session_owned in [false, true] {
-            let api = FakeApi::default().with_sandbox("sbx-1", name, status);
+            let mut api = FakeApi::default().with_sandbox("sbx-1", name, status);
+            if !session_owned {
+                let busy = TensorlakeError::from_status(503, "busy".into());
+                api = api.failing_reads_after_the_first(&busy, 10_000);
+            }
             let (_dir, store, tensorlake) = service(&api).await;
             let host = if session_owned {
                 register_owned_sandbox(&store).await
@@ -791,6 +1130,7 @@ async fn a_suspension_during_creation_suggests_resume_only_where_the_sandbox_is_
                 .await
                 .unwrap_err();
             assert_eq!(error.to_string(), setup, "session_owned: {session_owned}");
+            assert_eq!(api.reads(), 1, "recovery already settled setup");
             if session_owned {
                 let error = tensorlake
                     .create(&binding, None, &NoProgress)

@@ -215,7 +215,7 @@ pub(super) enum Words {
 }
 
 /// One line of a row's snapshot status, or its [`summary_line`]: its tone and its words, in order, and whether it is a
-/// running build's line, which carries the running pulse's dot before its words.
+/// running build or preparation's line, which carries the running pulse's dot before its words.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Line {
     /// A warning can appear or disappear independently of its neighbors.
@@ -227,6 +227,19 @@ pub(super) struct Line {
 }
 
 impl Line {
+    /// Build and preparation share the pulse and the wait note. Keep the
+    /// note in the same line so its accessible name includes it too.
+    fn progress(key: &'static str, mut text: String, wait_note: Option<&'static str>) -> Line {
+        if let Some(note) = wait_note {
+            text.push_str(" · ");
+            text.push_str(note);
+        }
+        Line {
+            running: true,
+            ..Self::app(key, Tone::Plain, text)
+        }
+    }
+
     /// A line of the app's own words only.
     fn app(key: &'static str, tone: Tone, text: impl Into<String>) -> Line {
         Line {
@@ -385,14 +398,11 @@ pub(super) fn snapshot_status(
     }
     let mut action = match &details.build {
         BuildView::Building { step, .. } => {
-            lines.push(Line {
-                running: true,
-                ..Line::app(
-                    "build",
-                    Tone::Plain,
-                    format!("Building snapshot: {} ({})", step.label(), step_of(*step)),
-                )
-            });
+            lines.push(Line::progress(
+                "build",
+                format!("Building snapshot: {} ({})", step.label(), step_of(*step)),
+                step.wait_note(),
+            ));
             None
         }
         BuildView::Failed { step, message, .. } => {

@@ -496,12 +496,22 @@ impl Fixture {
     /// Observe the deliberately held preparation boundary, rather than merely
     /// the presence of a planned step before execution reaches it.
     async fn wait_for_backend(&self, event: &str) {
+        self.wait_for_event("backend", "event", event).await;
+    }
+
+    /// Both fakes log before waiting at a gate. Only parse complete
+    /// records since the next write can still be in progress.
+    async fn wait_for_event(&self, fake: &str, field: &str, event: &str) {
+        let path = self.root.path().join(fake).join("events.jsonl");
         tokio::time::timeout(Duration::from_secs(15), async {
             loop {
-                if self
-                    .backend_events()
-                    .iter()
-                    .any(|entry| entry["event"] == event)
+                let events = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+                if events
+                    .split_inclusive('\n')
+                    .filter(|line| line.ends_with('\n'))
+                    .any(|line| {
+                        serde_json::from_str::<serde_json::Value>(line).unwrap()[field] == event
+                    })
                 {
                     return;
                 }
@@ -509,7 +519,12 @@ impl Fixture {
             }
         })
         .await
-        .unwrap_or_else(|_| panic!("backend never reached {event}: {:?}", self.backend_events()));
+        .unwrap_or_else(|_| {
+            panic!(
+                "{fake} never reached {event}: {:?}",
+                std::fs::read_to_string(path)
+            )
+        });
     }
 
     /// Reassemble from the same durable database and fake files with no retained
@@ -1774,6 +1789,8 @@ fn a_failed_launch_names_its_own_machine_and_its_delete_button_once() {
 /// that removes the host still leaves the "Not launched." reason on the run
 /// the 202 named, the only place it is published; a failed cleanup instead
 /// keeps the named resource and an explicit remedy on the host's own run.
+/// While cleanup runs, the step stays active but must stop claiming that
+/// Farhelm is connecting to the machine it is deleting.
 #[farhelm_testtrace::test]
 async fn recipe_session_failure_cleanup_runs_after_the_202_and_retains_failed_cleanup() {
     for cleanup_fails in [false, true] {
@@ -1781,16 +1798,8 @@ async fn recipe_session_failure_cleanup_runs_after_the_202_and_retains_failed_cl
         f.seed_prepared().await;
         f.bind_session_launch().await;
         f.backend_config(serde_json::json!({"default": {"hold_actions": true, "fail_action": "wait-tensorlake-ssh"}}));
-        if cleanup_fails {
-            std::fs::write(
-                f.root.path().join("api/config.json"),
-                serde_json::json!({
-                    "fail": {"terminate_sandbox": {"status": 503, "message": "keep this resource"}}
-                })
-                .to_string(),
-            )
-            .unwrap();
-        }
+        let config = f.root.path().join("api/config.json");
+        std::fs::write(&config, r#"{"hold_operations":["terminate_sandbox"]}"#).unwrap();
         let (host, run) = f.admitted(true).await;
         assert!(uuid::Uuid::parse_str(&run).is_ok());
         assert!(
@@ -1834,7 +1843,44 @@ async fn recipe_session_failure_cleanup_runs_after_the_202_and_retains_failed_cl
                 .is_empty(),
             "no placeholder session"
         );
+        let check_creation = |view: ProvisioningView, message: Option<&str>| {
+            assert_eq!(view.status, RunStatus::Running);
+            let step = view
+                .steps
+                .iter()
+                .find(|step| step.status == StepStatus::Running)
+                .unwrap();
+            assert_eq!(step.step, "create-sandbox");
+            assert_eq!(step.message.as_deref(), message);
+        };
+        check_creation(
+            f.service.view(host).await.unwrap(),
+            Some("Connecting to the sandbox."),
+        );
         f.backend_config(serde_json::json!({"default": {"fail_action": "wait-tensorlake-ssh"}}));
+        f.wait_for_event("api", "op", "terminate_sandbox").await;
+        let listed = f
+            .service
+            .runs()
+            .await
+            .runs
+            .into_iter()
+            .find(|view| view.run_id.as_deref() == Some(run.as_str()))
+            .unwrap();
+        check_creation(listed, None);
+
+        // Release the fake atomically so a partial config can't turn the
+        // successful cleanup case into a provider error.
+        let next = config.with_extension("next");
+        let release = if cleanup_fails {
+            serde_json::json!({
+                "fail": {"terminate_sandbox": {"status": 503, "message": "keep this resource"}}
+            })
+        } else {
+            serde_json::json!({})
+        };
+        std::fs::write(&next, release.to_string()).unwrap();
+        std::fs::rename(next, config).unwrap();
         let outcome = f.launch_outcome(host, &run).await;
         assert_eq!(outcome.status, RunStatus::Failed, "{outcome:?}");
         let error = outcome.message.as_deref().unwrap_or_default();
@@ -4000,6 +4046,85 @@ async fn setup_says_to_run_again_only_where_that_can_help() {
         } else {
             assert!(last_error.contains("Run setup again"), "{last_error}");
         }
+    }
+}
+
+/// The exact name may resolve just once on a rerun, before either setup
+/// path reaches its create step. Save the ID for cleanup and report the
+/// terminal answer there even though the provider now returns only 404.
+#[farhelm_testtrace::test]
+async fn rerun_keeps_the_first_termination_and_settles_the_pending_create() {
+    use crate::tensorlake::reach::fingerprint_of;
+    for prepared in [false, true] {
+        let mut f = fixture(false).await;
+        let store = &f.harness.store;
+        let name = "farhelm-host-test-recovery";
+        let host = store
+            .register_tensorlake_host(NewTensorlakeHost {
+                destination: crate::tensorlake::ssh::destination(name),
+                entry: NewHostEntry::new(Some("Test host")).unwrap(),
+                sandbox: name.into(),
+                recipe: "test-recipe".into(),
+                resources: f.recipe_size().await,
+            })
+            .await
+            .unwrap();
+        let sent = crate::environment::recipes::now_secs();
+        let old = fingerprint_of("earlier-key");
+        if prepared {
+            let facts = f.seed_prepared().await;
+            assert!(
+                store
+                    .set_tensorlake_prepared_create(host, sent, &old, &facts)
+                    .await
+                    .unwrap()
+            );
+        } else {
+            assert!(
+                store
+                    .set_tensorlake_pending_create(host, Some((sent, old)))
+                    .await
+                    .unwrap()
+            );
+        }
+        f.harness.manager.sync_registry().await.unwrap();
+        let before = f.service.host_row(host).await.unwrap().tensorlake.unwrap();
+        assert_eq!(before.sandbox_id, None);
+        assert_eq!(before.pending_create_at, Some(sent));
+        assert_eq!(
+            store
+                .tensorlake_prepared_install(host)
+                .await
+                .unwrap()
+                .is_some(),
+            prepared
+        );
+        assert!(f.model().sandboxes.is_empty());
+        let api = Arc::new(E2eTensorlake::new(f.root.path().join("api"), f.root.path()).unwrap());
+        *api.next_by_name.lock().unwrap() = Some(
+            serde_json::from_value(serde_json::json!({
+                "name": name, "id": "recovered", "status": "terminated",
+                "termination_reason": "no_capacity", "error_details": "No free CPUs",
+            }))
+            .unwrap(),
+        );
+        f.tensorlake = f.tensorlake.with_api(api);
+
+        f.rerun(host).await;
+        let view = f.finish(host).await;
+        assert_eq!(view.status, RunStatus::Failed);
+        assert_eq!(view.steps[1].step, "create-sandbox");
+        assert_eq!(view.steps[1].status, StepStatus::Failed);
+        assert_eq!(
+            view.message.unwrap(),
+            "Tensorlake terminated this sandbox: no capacity available — No free CPUs. Delete this host and add a new one"
+        );
+        let after = f.service.host_row(host).await.unwrap().tensorlake.unwrap();
+        assert_eq!(after.sandbox_id.as_deref(), Some("recovered"));
+        assert_eq!(after.pending_create_at, None);
+        assert_eq!(after.key, Some(fingerprint_of("fixture-key")));
+        assert!(f.model().sandboxes.is_empty());
+        assert!(f.backend_events().is_empty());
     }
 }
 

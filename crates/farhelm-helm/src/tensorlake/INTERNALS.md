@@ -182,7 +182,10 @@ their own records.
   Recheck uncertain deletions and retain unresolved ownership. Drop ownership only on confirmed deletion, a 404 under a
   key known to reach the entry, or the user's consent to forget it with the recipe.
 - R-B0VDK: A snapshot build runs fixed steps with fixed bounds: cleaning, creating, starting, connecting, packages,
-  agents, snapshotting, finishing (list in detail).
+  agents, snapshotting, finishing (list in detail). Build and preparation progress flag a possible delay while
+  Tensorlake creates or starts the sandbox. For those sandboxes and host and session sandboxes, name known capacity
+  codes in plain words, keep distinct termination details and include the latest successful poll's pending reason and
+  any last poll error on timeout.
 - R-D6B9J: Sweeping a builder terminates it, waits for the termination and deletes the snapshots sourced from it, except
   any a recipe on this helm records as current or uses as its base, claiming each against recipe saves first. A failure
   keeps the builder recorded.
@@ -912,8 +915,12 @@ Beyond R-ZK4YA (the builder is `farhelm-build-<helm tag>-<recipe>` from the reci
   for the builder name to be free;
 - **creating**: the recipe's image or snapshot base, with Tensorlake Ubuntu resolved through the one
   `tensorlake/ubuntu-systemd` constant; the recipe's CPUs, memory and disk; a 900-second idle timeout; `auto_resume`
-  off;
-- **starting**: poll every 2 s for up to 15 minutes; terminated fails with Tensorlake's reason;
+  off; progress says meanwhile that Tensorlake may take several minutes when busy;
+- **starting**: poll every 2 s for up to 15 minutes, noting that the wait can take several minutes when busy and keeping
+  any pending reason for the timeout message alongside any last poll error (R-1T7K3); terminated fails with Tensorlake's
+  reason and any separate error details. Known capacity codes appear in plain words. Snapshot preparation uses the same
+  wait wording; the creation of a host's or session's sandbox words the pending reason, termination reason and timeout
+  the same way (R-XVXMX says what a launch shows meanwhile);
 - **connecting and checking the base** (`Connecting`, step 4 of 9);
 - **packages**: `dpkg --configure -a` non-interactively through `sudo -n` first, retrying frontend or database lock
   contention for up to 600 one-second waits and reporting other repair failures immediately; then `apt-get update` and
@@ -927,7 +934,15 @@ Beyond R-ZK4YA (the builder is `farhelm-build-<helm tag>-<recipe>` from the reci
 
 Why: the 900-second idle timeout makes a builder a crashed helm left suspend and stop billing for compute.
 
-enforced_by:
+enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::creation_progress_follows_the_wait_through_ssh,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_start_timeout_uses_the_last_answer_even_if_later_checks_fail,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_terminated_start_keeps_the_reason_and_details,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_build_waiter_sees_the_busy_note_but_no_superseded_reason,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_terminated_builder_keeps_the_reason_and_details,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_failed_last_read_keeps_the_reason_the_builder_is_pending,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_failed_last_read_keeps_the_reason_the_preparer_is_pending,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_terminated_preparer_keeps_the_reason_and_details,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_preparation_name_clash_names_the_blocking_sandbox,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_build_records_its_snapshot_and_leaves_nothing_else_billing,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_failed_snapshot_fails_the_build,
 test:crates/farhelm-helm/src/tensorlake/build_script.rs::packages_are_quoted_after_the_base_packages,

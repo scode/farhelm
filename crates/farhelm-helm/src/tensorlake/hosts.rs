@@ -1,6 +1,7 @@
-//! Tensorlake hosts against Tensorlake's API: the status check a host's
-//! connection actor makes before every dial, and removal, which deletes the
-//! sandbox.
+//! Tensorlake hosts against Tensorlake's API. Setup and session launches
+//! share the wait for a new sandbox in [`Tensorlake::create_recorded`].
+//! Once set up, the host checks its sandbox before every dial. Removing
+//! the host deletes the sandbox.
 //!
 //! A Tensorlake host is an ssh host whose machine Farhelm created (see
 //! [`crate::store::HostKind::Tensorlake`]). Two things about that machine are
@@ -36,6 +37,20 @@ use std::time::Duration;
 pub(crate) struct PreparedSandbox {
     snapshot: super::prepared::PreparedSnapshot,
     guard: tokio::sync::OwnedMutexGuard<()>,
+}
+
+/// Setup can find the sandbox while deciding whether it needs a snapshot.
+/// Keep that answer with the key that reached it. A negative answer, on
+/// the other hand, can go stale while the snapshot is being prepared.
+pub(crate) enum SandboxInput {
+    Found(ApiKey, Box<super::api::SandboxInfo>),
+    Lookup(Option<super::api::SandboxSource>),
+}
+
+impl From<Option<super::api::SandboxSource>> for SandboxInput {
+    fn from(source: Option<super::api::SandboxSource>) -> Self {
+        Self::Lookup(source)
+    }
 }
 
 /// How long the status check before a dial may take. Shorter than the
@@ -659,16 +674,23 @@ impl Tensorlake {
     /// ordinary Add. Only durable pending-send or saved ID permits adoption.
     /// A missing source never sends a replacement request. The guard ends at
     /// Running, before the existing gateway readiness helper is called.
+    /// Progress follows the outstanding operation (R-XVXMX). A capacity
+    /// delay can explain startup, but cannot explain a later SSH delay.
     pub(crate) async fn create_recorded(
         &self,
         binding: &EnvironmentBinding,
-        source: Option<super::api::SandboxSource>,
+        input: impl Into<SandboxInput>,
         facts: Option<&super::prepared::PreparedInstallFacts>,
         guard: Option<tokio::sync::OwnedMutexGuard<()>>,
         progress: &dyn crate::environment::PreparationProgress,
         backend: Option<std::sync::Arc<dyn crate::provisioning::ProvisioningBackend>>,
     ) -> anyhow::Result<bool> {
-        use super::api::{CreateSandbox, Resources, SandboxStatus};
+        use super::api::{
+            CREATE_BUSY_WAIT_NOTE, CreateSandbox, Resources, StartObservation,
+            format_start_timeout, format_termination_reason,
+        };
+        const WAITING: &str = "Waiting for the sandbox to start.";
+        const START_TIMEOUT: Duration = Duration::from_secs(900);
         let ProviderHandle::Tensorlake(expected) = &binding.handle else {
             anyhow::bail!("the registry binding belongs to another provider")
         };
@@ -688,11 +710,17 @@ impl Tensorlake {
             current.sandbox == expected.sandbox,
             "the sandbox binding changed before creation"
         );
-        let key = self.api_key().await.map_err(anyhow::Error::msg)?;
-        let found = find_recorded(self.api(), &key, current)
-            .await
-            .map_err(|unsettled| unsettled_setup(&current.sandbox, unsettled))?;
-        let (id, created) = match found {
+        let (key, found, source) = match input.into() {
+            SandboxInput::Found(key, info) => (key, Some(*info), None),
+            SandboxInput::Lookup(source) => {
+                let key = self.api_key().await.map_err(anyhow::Error::msg)?;
+                let found = find_recorded(self.api(), &key, current)
+                    .await
+                    .map_err(|unsettled| unsettled_setup(&current.sandbox, unsettled))?;
+                (key, found, source)
+            }
+        };
+        let (id, created, mut start) = match found {
             Some(info) => {
                 if current.sandbox_id.is_none() && current.pending_create_at.is_none() {
                     return Err(FailedWithNextStep {
@@ -704,7 +732,13 @@ impl Tensorlake {
                     }
                     .into());
                 }
-                (info.id, false)
+                let (id, start) = info.into_recovered_host_start();
+                if start.waiting() {
+                    progress
+                        .step(start.explanation().unwrap_or(WAITING).into())
+                        .await;
+                }
+                (id, false, start)
             }
             None if current.sandbox_id.is_none() => {
                 if current.pending_create_at.is_some_and(may_still_appear) {
@@ -753,8 +787,12 @@ impl Tensorlake {
                 };
                 anyhow::ensure!(saved, "the host disappeared before create");
                 progress.binding_changed();
+                progress.step(CREATE_BUSY_WAIT_NOTE.into()).await;
                 match self.api().create_sandbox(&key, &request).await {
-                    Ok(created) => (created.sandbox_id, true),
+                    Ok(created) => {
+                        progress.step(WAITING.into()).await;
+                        (created.sandbox_id, true, StartObservation::default())
+                    }
                     Err(error) if super::build::create_was_refused(&error) => {
                         self.0
                             .store
@@ -763,10 +801,21 @@ impl Tensorlake {
                         progress.binding_changed();
                         return Err(error.into());
                     }
-                    Err(error) => match self.api().get_sandbox(&key, &current.sandbox).await {
-                        Ok(info) => (info.id, false),
-                        _ => return Err(error.into()),
-                    },
+                    Err(error) => {
+                        // The create call ended, but the sandbox may have
+                        // started. Even this lookup can take 30 seconds.
+                        progress.step(WAITING.into()).await;
+                        match self.api().get_sandbox(&key, &current.sandbox).await {
+                            Ok(info) => {
+                                let (id, start) = info.into_recovered_host_start();
+                                if let Some(reason) = start.explanation() {
+                                    progress.step(reason.into()).await;
+                                }
+                                (id, false, start)
+                            }
+                            _ => return Err(error.into()),
+                        }
+                    }
                 }
             }
             // Not found under its recorded ID, by a key that reached it.
@@ -779,13 +828,12 @@ impl Tensorlake {
                 .await?,
             "the host disappeared before its sandbox ID was recorded"
         );
-        // A read that fails in passing does not end the wait: the sandbox is
-        // recorded and may be about to run, and giving up on a launch deletes
-        // it. Kept outside the loop for the time-out message.
+        // Only an answer can replace or withdraw the previous reason. A
+        // failed check can explain the timeout alongside it (R-1T7K3).
         let mut polls = StatusPolls::default();
-        let started = tokio::time::timeout(Duration::from_secs(900), async {
+        let started = tokio::time::timeout(START_TIMEOUT, async {
             loop {
-                let read = polls.settle(self.api().get_sandbox(&key, &id).await);
+                let read = polls.settle(start.read(self.api(), &key, &id).await);
                 if let Err(TensorlakeError::NotFound { .. }) = read {
                     return Err(recorded_sandbox_gone(&current.sandbox).into());
                 }
@@ -793,10 +841,10 @@ impl Tensorlake {
                     match info.status {
                         SandboxStatus::Running => return Ok::<_, anyhow::Error>(()),
                         SandboxStatus::Terminated => {
-                            let reason = info
-                                .termination_reason
-                                .or(info.error_details)
-                                .unwrap_or_else(|| "no reason given".into());
+                            let reason = format_termination_reason(
+                                info.termination_reason.as_deref(),
+                                info.error_details.as_deref(),
+                            );
                             return Err(FailedWithNextStep {
                                 what: format!("Tensorlake terminated this sandbox: {reason}"),
                                 next: "Delete this host and add a new one",
@@ -813,8 +861,12 @@ impl Tensorlake {
                         | SandboxStatus::Snapshotting
                         | SandboxStatus::Unknown => {}
                     }
-                    if let Some(reason) = info.pending_reason {
-                        progress.step(super::shell::shown(&reason)).await;
+                    // Each progress update wakes the fleet feed. A long wait
+                    // with the same answer needs only one publication.
+                    if start.update_wait(&info) {
+                        progress
+                            .step(start.explanation().unwrap_or(WAITING).into())
+                            .await;
                     }
                 }
                 tokio::time::sleep(Duration::from_secs(1)).await;
@@ -825,9 +877,11 @@ impl Tensorlake {
             Ok(started) => started?,
             Err(_) => {
                 return Err(FailedWithNextStep {
-                    what: format!(
-                        "Tensorlake did not start the sandbox within 15 minutes{}",
-                        polls.failure_note()
+                    what: format_start_timeout(
+                        "the sandbox",
+                        START_TIMEOUT,
+                        &start,
+                        &polls.failure_note(),
                     ),
                     next: "Run setup again",
                 }
@@ -843,6 +897,7 @@ impl Tensorlake {
             .is_some()
         {
             let backend = backend.context("this helm has no provisioning transport")?;
+            progress.step("Connecting to the sandbox.".into()).await;
             backend
                 .wait_tensorlake_ssh(&crate::provisioning::ProvisioningTarget::remote(
                     super::ssh::route(super::ssh::destination(&current.sandbox)),

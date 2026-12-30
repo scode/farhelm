@@ -127,8 +127,9 @@ Tensorlake hosts in the tensorlake-hosts part.
 - R-045QW: One build per recipe runs at a time; a second click joins it, and different recipes build concurrently.
 - R-ZK4YA: A build uses a billing builder sandbox `farhelm-build-<helm tag>-<recipe>` from the recipe's base and size,
   and stops at the first missing base requirement (steps in detail).
-- R-1927H: While a build runs the recipe row names its step ("step 5 of 9"); afterwards it shows build time and agent
-  versions, or the failed step and reason with Retry.
+- R-1927H: While a build runs the recipe row names its step ("step 5 of 9") and, while the builder sandbox is being
+  created or started, notes that this can take several minutes when Tensorlake is busy; afterwards it shows build time
+  and agent versions, or the failed step and reason with Retry.
 - R-1Q83D: The recipe row warns when the base or packages changed since the build. For a Tensorlake-capable base it also
   warns when the disk is now smaller than the snapshot's. Before saving a smaller disk than the built snapshot needs,
   show both sizes and explain that new sandboxes require a compatible snapshot or a larger disk. After save, offer the
@@ -200,8 +201,9 @@ Tensorlake hosts in the tensorlake-hosts part.
   build and preparation.
 - R-VY8PB: A failed preparation retains the previous prepared snapshot's record but never reuses a stale one.
 - R-P2A7C: The recipe row shows preparation status below built-snapshot status: Ready (with age, version, 24-hour
-  policy), preparing, stale reason, or failure/interruption with retry explanation. If the built snapshot exceeds the
-  selected disk, show the disk blocker instead of promising readiness or automatic retry on the next creation.
+  policy), preparing (with a note while creating or starting the preparer sandbox that this can take several minutes
+  when Tensorlake is busy), stale reason, or failure/interruption with retry explanation. If the built snapshot exceeds
+  the selected disk, show the disk blocker instead of promising readiness or automatic retry on the next creation.
 - R-VSMGA: For a base Tensorlake cannot run, the row promises nothing: idle it shows only "not prepared", and failed or
   interrupted attempts carry no retry explanation.
 - R-B47CD: An idle row qualifies readiness as "last checked"; the helm always checks freshness before reusing a prepared
@@ -686,7 +688,9 @@ review
 
 ### R-1927H: Build progress and outcome on the row
 
-enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::snapshot_status_follows_the_build_state,
+enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::only_the_running_builds_line_carries_the_pulse,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::the_build_wait_note_lasts_until_the_sandbox_starts,
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::snapshot_status_follows_the_build_state,
 test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::build_status_is_tagged_and_steps_are_numbered_in_order
 
 ### R-1Q83D: Out-of-date and disk size warnings
@@ -967,7 +971,8 @@ The recipe row shows preparation below its built-snapshot status:
 
 - when the snapshot fits, **Ready for new hosts and sessions** with age, Farhelm version and the 24-hour policy, in the
   positive tone;
-- a pulsing current phase and step count while preparing;
+- a pulsing current phase and step count while preparing, noting while creating or starting the preparer sandbox that
+  the wait can take several minutes when Tensorlake is busy;
 - the reason when stale;
 - the failed phase, or an interrupted attempt, with the explanation that the next new host or session retries when the
   snapshot fits;

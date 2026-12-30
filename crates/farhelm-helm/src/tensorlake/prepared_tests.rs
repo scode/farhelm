@@ -534,6 +534,28 @@ async fn an_older_waiter_joins_renewal_already_started_by_another_waiter() {
     assert_eq!(preparer.calls.load(Ordering::SeqCst), 2);
 }
 
+/// With no outstanding create, a name collision is the user's to resolve.
+/// Give them the exact name to look up and leave its occupant alone.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_preparation_name_clash_names_the_blocking_sandbox() {
+    let (f, _, frozen) = preparation_fixture().await;
+    let tag = helm_tag(&f.store.registry_namespace().await.unwrap());
+    let name = preparer_name(&tag, RECIPE);
+    seed_sandbox(&mut f.api.model(), "unrelated", &name, "running");
+    assert_eq!(f.api.model().get(&name).unwrap().id, "unrelated");
+    let creates = f.api.count("create_sandbox");
+    let error = ensure(&f, &frozen).await.unwrap().unwrap_err();
+    assert!(
+        error.to_string().ends_with(&format!(
+            "a sandbox named {name} still occupies the recipe's preparation name. \
+             Wait for it to finish or remove it in Tensorlake, then retry"
+        )),
+        "{error}"
+    );
+    assert_eq!(f.api.count("create_sandbox"), creates);
+    assert!(f.api.model().is_running("unrelated"));
+}
+
 /// A start marker never grants ownership of an unrelated same-name sandbox.
 /// Only a persisted outstanding request permits recovery and termination.
 #[farhelm_testtrace::test(start_paused = true)]
@@ -1079,7 +1101,7 @@ async fn status_reads_that_keep_failing_end_a_preparation_at_its_deadline() {
             "get_sandbox",
             PrepareStep::Starting,
             "starting the preparer sandbox (step 2 of 5)",
-            "the preparation sandbox did not start in time; the last status check failed: \
+            "Tensorlake did not start the preparation sandbox within 15 minutes; the last status check failed: \
              Tensorlake answered HTTP 503: busy",
         ),
         (
@@ -1103,6 +1125,145 @@ async fn status_reads_that_keep_failing_end_a_preparation_at_its_deadline() {
             .last_prepare_failure
             .expect("it is recorded");
         assert_eq!((failure.step, failure.message.as_str()), (step, message));
+    }
+}
+
+/// Losing contact during a capacity wait must not erase what Tensorlake
+/// last told us. The caller sees the busy note while waiting and both
+/// pieces of evidence when the wait ends. Two full-length fields must
+/// still leave the timeout and the beginning of the first field intact.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_failed_last_read_keeps_the_reason_the_preparer_is_pending() {
+    let long_reason = "r".repeat(1024);
+    for (reason, expected, server_error) in [
+        (
+            "no_capacity",
+            "waiting for Tensorlake capacity",
+            "busy".to_owned(),
+        ),
+        (long_reason.as_str(), long_reason.as_str(), "e".repeat(1024)),
+    ] {
+        let (f, _, frozen) = preparation_fixture().await;
+        let earlier = f.api.count("get_sandbox");
+        *f.api.start_reply.lock().unwrap() = Some(StartReply::Pending(Some(reason.into())));
+        let mut progress = String::new();
+        let waiter =
+            f.builds
+                .ensure_prepared_snapshot(RECIPE, &frozen, Arc::clone(&f.events), |line| {
+                    progress = line;
+                    std::future::ready(())
+                });
+        let outage = async {
+            // The name check and two polls by ID establish that the preparer
+            // got a reason before the first failed status check.
+            f.api.called("get_sandbox", earlier + 3).await;
+            let busy = TensorlakeError::from_status(503, server_error.clone());
+            f.api.fail_polls("get_sandbox", &busy, MORE_THAN_ANY_WAIT);
+        };
+        let (result, ()) = tokio::join!(waiter, outage);
+        assert_eq!(
+            progress,
+            "Preparing snapshot: starting the preparer sandbox (step 2 of 5) — \
+             This can take several minutes when Tensorlake is busy."
+        );
+        let message = format!(
+            "Tensorlake did not start the preparation sandbox within 15 minutes ({expected}); \
+             the last status check failed: Tensorlake answered HTTP 503: {server_error}"
+        );
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            format!(
+                "Snapshot preparation failed while starting the preparer sandbox (step 2 of 5): {message}"
+            )
+        );
+        assert_eq!(
+            f.state().await.last_prepare_failure.unwrap().message,
+            message
+        );
+    }
+}
+
+/// The preparer can lose contact right after recovering a create by
+/// name. Keep that lookup's reason alongside the last failed poll.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_preparer_timeout_keeps_the_reason_from_recovery() {
+    let (f, _, frozen) = preparation_fixture().await;
+    *f.api.create_reply.lock().unwrap() = Some(TensorlakeError::Decode);
+    *f.api.start_reply.lock().unwrap() = Some(StartReply::Pending(Some("no_capacity".into())));
+    let busy = TensorlakeError::from_status(503, "busy".into());
+    f.api.fail_polls("get_sandbox", &busy, MORE_THAN_ANY_WAIT);
+    let error = ensure(&f, &frozen).await.unwrap().unwrap_err();
+    let failure = f.state().await.last_prepare_failure.unwrap();
+    assert_eq!(failure.step, PrepareStep::Starting);
+    assert!(error.to_string().ends_with(&failure.message), "{error}");
+    assert_eq!(
+        failure.message,
+        "Tensorlake did not start the preparation sandbox within 15 minutes (waiting for Tensorlake capacity); the last \
+         status check failed: Tensorlake answered HTTP 503: busy"
+    );
+}
+
+/// A running preparer still needs confirmation by ID. If the API stops
+/// answering then, the saved message and the caller should say so.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_running_preparer_times_out_on_confirmation() {
+    let (f, _, frozen) = preparation_fixture().await;
+    *f.api.create_reply.lock().unwrap() = Some(TensorlakeError::Decode);
+    let busy = TensorlakeError::from_status(503, "busy".into());
+    f.api.fail_polls("get_sandbox", &busy, MORE_THAN_ANY_WAIT);
+    let error = ensure(&f, &frozen).await.unwrap().unwrap_err();
+    let failure = f.state().await.last_prepare_failure.unwrap();
+    assert_eq!(failure.step, PrepareStep::Starting);
+    assert!(error.to_string().ends_with(&failure.message), "{error}");
+    assert_eq!(
+        failure.message,
+        "Farhelm could not confirm within 15 minutes that the preparation sandbox was running; \
+         the last status check failed: Tensorlake answered HTTP 503: busy"
+    );
+}
+
+/// Failure during recovery still belongs to Starting. A later 404 must
+/// not replace the preparer's termination details with a lookup error.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_terminated_preparer_at_recovery_keeps_its_diagnosis() {
+    let (f, _, frozen) = preparation_fixture().await;
+    *f.api.create_reply.lock().unwrap() = Some(TensorlakeError::Decode);
+    *f.api.start_reply.lock().unwrap() = Some(StartReply::Terminated {
+        reason: "no_capacity".into(),
+        details: "No free CPUs".into(),
+    });
+    let gone = TensorlakeError::from_status(404, "gone".into());
+    f.api.fail_polls("get_sandbox", &gone, 1);
+    let error = ensure(&f, &frozen).await.unwrap().unwrap_err();
+    let failure = f.state().await.last_prepare_failure.unwrap();
+    assert_eq!(failure.step, PrepareStep::Starting);
+    assert!(error.to_string().ends_with(&failure.message), "{error}");
+    assert_eq!(
+        failure.message,
+        "Tensorlake ended the preparation sandbox (no capacity available — No free CPUs)"
+    );
+}
+
+/// Even an unfamiliar code can come with an explanation. Recipes needs
+/// both so a user can tell which resource to check, even when both
+/// fields reach the HTTP client's display limit.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_terminated_preparer_keeps_the_reason_and_details() {
+    for (reason, details) in [
+        (
+            "ImageNotFound".to_owned(),
+            "snapshot no longer available".to_owned(),
+        ),
+        ("r".repeat(1024), "d".repeat(1024)),
+    ] {
+        let (f, _, frozen) = preparation_fixture().await;
+        let expected = format!("Tensorlake ended the preparation sandbox ({reason} — {details})");
+        *f.api.start_reply.lock().unwrap() = Some(StartReply::Terminated { reason, details });
+        let error = ensure(&f, &frozen).await.unwrap().unwrap_err();
+        assert!(error.to_string().ends_with(&expected), "{error}");
+        let failure = f.state().await.last_prepare_failure.unwrap();
+        assert_eq!(failure.step, PrepareStep::Starting);
+        assert_eq!(failure.message, expected);
     }
 }
 

@@ -823,8 +823,11 @@ fn wire_shapes_are_tagged_and_saves_are_strict() {
     );
 }
 
+const WAIT_NOTE: &str = "This can take several minutes when Tensorlake is busy.";
+
 /// Lazy preparation is separate from Build and preserves strict request shapes.
 /// Stable phase numbers let setup and recipe status use the same five-step text.
+/// Only the first two steps can still be waiting for a preparer sandbox.
 #[test]
 fn preparation_status_is_tagged_and_steps_are_numbered() {
     let phases = [
@@ -838,6 +841,11 @@ fn preparation_status_is_tagged_and_steps_are_numbered() {
     for (index, step) in phases.into_iter().enumerate() {
         assert_eq!(usize::from(step.number()), index + 1);
         assert!(!step.label().is_empty());
+        assert_eq!(
+            step.wait_note(),
+            matches!(step, PrepareStep::Creating | PrepareStep::Starting).then_some(WAIT_NOTE),
+            "{step:?}"
+        );
         let view = PrepareView::Preparing {
             step,
             started_at: 42,
@@ -928,7 +936,8 @@ fn removed_login_selections_are_refused_on_save() {
 ///
 /// Why: the list shows "step n of 9" from these numbers and builds its
 /// sentences from the labels; a renumbered or unlabeled step would show a
-/// wrong or empty progress line.
+/// wrong or empty progress line. Cleaning precedes the two steps that
+/// wait for a build sandbox, so the note starts at step two.
 #[test]
 fn build_status_is_tagged_and_steps_are_numbered_in_order() {
     assert_eq!(
@@ -954,5 +963,10 @@ fn build_status_is_tagged_and_steps_are_numbered_in_order() {
     for (index, step) in steps.iter().enumerate() {
         assert_eq!(usize::from(step.number()), index + 1, "{step:?}");
         assert!(!step.label().is_empty(), "{step:?}");
+        assert_eq!(
+            step.wait_note(),
+            matches!(step, BuildStep::Creating | BuildStep::Starting).then_some(WAIT_NOTE),
+            "{step:?}"
+        );
     }
 }

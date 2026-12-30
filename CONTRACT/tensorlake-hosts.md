@@ -126,7 +126,8 @@ the environments-sandbox-sessions part.
   Add and rerun.
 - R-7QNC4: Cancelling the sandbox confirmation retires the displayed creation offer immediately.
 - R-198J4: A new Tensorlake host appears as soon as its setup run is accepted, before any snapshot or sandbox exists,
-  and shows progress in the usual setup view.
+  and shows progress in the usual setup view. Its sandbox creation step carries the same wait message as a session
+  launch (R-XVXMX).
 
 **Setup**
 
@@ -577,7 +578,8 @@ test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::cancel_and_escape
 
 ### R-198J4: The host appears at once
 
-Its details show the sandbox name, recipe, CPU and memory.
+Its details show the sandbox name, recipe, CPU and memory. Its sandbox creation step carries the same wait message as a
+session launch (R-XVXMX).
 
 enforced_by: review
 

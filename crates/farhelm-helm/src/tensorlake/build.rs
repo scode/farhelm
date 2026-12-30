@@ -82,7 +82,8 @@ use tokio::sync::watch;
 
 use super::api::{
     ApiKey, CreateSandbox, Resources, SandboxSource, SandboxStatus, SnapshotStatus, SnapshotType,
-    StatusPolls, TensorlakeApi, TensorlakeError,
+    StartObservation, StatusPolls, TensorlakeApi, TensorlakeError, format_start_timeout,
+    format_termination_reason,
 };
 use super::build_script::{self, ReadinessSubject};
 use super::config::helm_tag;
@@ -179,15 +180,25 @@ pub(crate) fn builder_name(tag: &str, recipe: &str) -> String {
     name
 }
 
+/// Only the live progress line gets the wait note. The same step label
+/// also appears in saved failures, when the wait is already over.
+fn with_wait_note(mut line: String, note: Option<&str>) -> String {
+    if let Some(note) = note {
+        line.push_str(" — ");
+        line.push_str(note);
+    }
+    line
+}
+
 /// How long each wait of a build may take. Fields rather than constants so
 /// tests can use the same engine with its real values under paused time.
 #[derive(Clone, Debug)]
 pub(crate) struct BuildTimings {
     /// Between two status reads of a sandbox or snapshot.
     pub(crate) poll: Duration,
-    /// For the builder to run after create. Tensorlake may wait for capacity.
+    /// For the builder or preparer to run after create. Tensorlake may wait for capacity.
     pub(crate) start: Duration,
-    /// For the builder name to become free, including an unrelated occupant
+    /// For the builder or preparer name to become free, including an unrelated occupant
     /// this helm must leave alone.
     pub(crate) name_free: Duration,
     /// For ssh to reach the builder: its sshd can lag its "running" state.
@@ -674,13 +685,13 @@ impl RecipeBuilds {
         if let Some(mut receiver) = receiver {
             loop {
                 let step = receiver.borrow_and_update().step;
-                progress(format!(
+                let line = format!(
                     "Building snapshot: {} (step {} of {})",
                     step.label(),
                     step.number(),
                     BuildStep::COUNT
-                ))
-                .await;
+                );
+                progress(with_wait_note(line, step.wait_note())).await;
                 if receiver.changed().await.is_err() {
                     break;
                 }
@@ -833,10 +844,10 @@ impl RecipeBuilds {
         self.clean_leftovers(ctx).await?;
 
         ctx.enter(BuildStep::Creating);
-        let id = self.create_builder(ctx, builder).await?;
+        let (id, start) = self.create_builder(ctx, builder).await?;
 
         ctx.enter(BuildStep::Starting);
-        self.wait_running(ctx, &id).await?;
+        self.wait_running(ctx, &id, start).await?;
 
         ctx.enter(BuildStep::Connecting);
         self.connect(ctx).await?;
@@ -984,7 +995,8 @@ impl RecipeBuilds {
         }
     }
 
-    /// Step 2: create the builder and record its ID at once.
+    /// Step 2: record the builder's ID and pass any reason from recovery
+    /// to the start wait.
     ///
     /// Neither the create nor recording its outcome is cancellable: a
     /// create whose request is dropped can still make a sandbox, and only a
@@ -1004,7 +1016,7 @@ impl RecipeBuilds {
         &self,
         ctx: &BuildContext,
         builder: &mut Option<String>,
-    ) -> Result<String, Stop> {
+    ) -> Result<(String, StartObservation), Stop> {
         let step = BuildStep::Creating;
         let source = match &ctx.base {
             RecipeBase::ManagedUbuntu => SandboxSource::Image(TENSORLAKE_BASE_IMAGE.to_string()),
@@ -1040,8 +1052,8 @@ impl RecipeBuilds {
             auto_resume: false,
             max_pending_secs: 900,
         };
-        let id = match self.snapshots.api.create_sandbox(&ctx.key, &request).await {
-            Ok(created) => created.sandbox_id,
+        let (id, start) = match self.snapshots.api.create_sandbox(&ctx.key, &request).await {
+            Ok(created) => (created.sandbox_id, StartObservation::default()),
             Err(error) if create_was_refused(&error) => {
                 // Tensorlake answered and made nothing. If this write is
                 // lost the marker only costs a later lookup.
@@ -1054,7 +1066,7 @@ impl RecipeBuilds {
                 return Err(failed(step, error));
             }
             Err(error) => match self.snapshots.api.get_sandbox(&ctx.key, &ctx.builder).await {
-                Ok(found) => found.id,
+                Ok(found) => found.into_recovered_start(),
                 _ => return Err(failed(step, error)),
             },
         };
@@ -1062,7 +1074,7 @@ impl RecipeBuilds {
             .await
             .map_err(|error| storage(step, error))?;
         *builder = Some(id.clone());
-        Ok(id)
+        Ok((id, start))
     }
 
     /// Record `id` as the recipe's machine of this role, which settles a
@@ -1332,26 +1344,29 @@ impl RecipeBuilds {
 
     /// Step 3: wait for the builder to run. A read that fails in passing
     /// ([`StatusPolls`]) does not end the wait: the builder already bills, and
-    /// failing the build would delete it.
-    async fn wait_running(&self, ctx: &BuildContext, id: &str) -> Result<(), Stop> {
+    /// failing the build would delete it. Only another answer can replace
+    /// or withdraw the pending reason, including one seen during recovery.
+    async fn wait_running(
+        &self,
+        ctx: &BuildContext,
+        id: &str,
+        mut start: StartObservation,
+    ) -> Result<(), Stop> {
         let step = BuildStep::Starting;
         let deadline = tokio::time::Instant::now() + self.snapshots.timings.start;
         let mut polls = StatusPolls::default();
-        // Why Tensorlake last said the builder is not running yet. A failed
-        // read keeps it, since it is still the best explanation of the wait.
-        let mut waiting = String::new();
         loop {
             let read = self
-                .remote(ctx, self.snapshots.api.get_sandbox(&ctx.key, id))
+                .remote(ctx, start.read(self.snapshots.api.as_ref(), &ctx.key, id))
                 .await?;
             if let Some(info) = polls.settle(read).map_err(|error| failed(step, error))? {
                 match info.status {
                     SandboxStatus::Running => return Ok(()),
                     SandboxStatus::Terminated => {
-                        let reason = info
-                            .termination_reason
-                            .or(info.error_details)
-                            .unwrap_or_else(|| "no reason given".into());
+                        let reason = format_termination_reason(
+                            info.termination_reason.as_deref(),
+                            info.error_details.as_deref(),
+                        );
                         return Err(failed(
                             step,
                             format!("Tensorlake ended the build sandbox ({reason})"),
@@ -1359,18 +1374,16 @@ impl RecipeBuilds {
                     }
                     _ => {}
                 }
-                waiting = info
-                    .pending_reason
-                    .map(|reason| format!(" ({reason})"))
-                    .unwrap_or_default();
+                start.update_wait(&info);
             }
             if tokio::time::Instant::now() >= deadline {
                 return Err(failed(
                     step,
-                    format!(
-                        "the build sandbox did not start within {} minutes{waiting}{}",
-                        self.snapshots.timings.start.as_secs() / 60,
-                        polls.failure_note()
+                    format_start_timeout(
+                        "the build sandbox",
+                        self.snapshots.timings.start,
+                        &start,
+                        &polls.failure_note(),
                     ),
                 ));
             }
@@ -2079,8 +2092,9 @@ enum PrepareStop {
     Failed(PrepareStep, String),
 }
 
-/// All incoming preparer/API messages pass through the existing bounded peer
-/// text filter. In particular, an anyhow chain is never logged or displayed.
+/// Bound a single error, including unbounded installer output. A start
+/// diagnosis assembled from two already bounded fields must keep both
+/// fields and the sentence that explains them (see `prepare_steps`).
 fn prepare_failed(step: PrepareStep, error: impl std::fmt::Display) -> PrepareStop {
     PrepareStop::Failed(step, super::shell::shown(&error.to_string()))
 }
@@ -2165,13 +2179,13 @@ impl RecipeBuilds {
                 .await?;
             loop {
                 let step = receiver.borrow_and_update().step;
-                progress(format!(
+                let line = format!(
                     "Preparing snapshot: {} (step {} of {})",
                     step.label(),
                     step.number(),
                     PrepareStep::COUNT
-                ))
-                .await;
+                );
+                progress(with_wait_note(line, step.wait_note())).await;
                 if receiver.changed().await.is_err() {
                     break;
                 }
@@ -2385,7 +2399,10 @@ impl RecipeBuilds {
                 Ok(_) => {
                     return Err(prepare_failed(
                         creating,
-                        "a sandbox still occupies the recipe's preparation name; remove it in Tensorlake or retry later",
+                        format!(
+                            "a sandbox named {} still occupies the recipe's preparation name. Wait for it to finish or remove it in Tensorlake, then retry",
+                            ctx.sandbox
+                        ),
                     ));
                 }
                 Err(error) => return Err(prepare_failed(creating, error)),
@@ -2420,35 +2437,51 @@ impl RecipeBuilds {
                 .await;
             return Ok(());
         }
-        let id = self.create_preparer(ctx, &source, sandbox).await?;
+        // A successful read supersedes the previous reason even if it
+        // supplies none. A failed read says nothing about capacity.
+        let (id, mut start) = self.create_preparer(ctx, &source, sandbox).await?;
         ctx.enter(PrepareStep::Starting);
         // Both waits below outlive a read that fails in passing, like the
         // build's own: the preparer already bills by then.
         let deadline = tokio::time::Instant::now() + self.snapshots.timings.start;
         let mut polls = StatusPolls::default();
+        // HttpTensorlake cleans, redacts and bounds each status and error
+        // field to 1024 characters (R-CMWQX). Both the termination and
+        // timeout messages below can include two of them. Applying the
+        // shell's 2000-character tail filter via prepare_failed would
+        // cut off the diagnosis at the front.
         loop {
             let read = self
-                .prepare_remote(ctx, self.snapshots.api.get_sandbox(&ctx.key, &id))
+                .prepare_remote(ctx, start.read(self.snapshots.api.as_ref(), &ctx.key, &id))
                 .await?;
             let info = polls
                 .settle(read)
                 .map_err(|error| prepare_failed(PrepareStep::Starting, error))?;
-            match info.map(|info| info.status) {
-                Some(SandboxStatus::Running) => break,
-                Some(SandboxStatus::Terminated) => {
-                    return Err(prepare_failed(
-                        PrepareStep::Starting,
-                        "Tensorlake ended the preparation sandbox",
-                    ));
+            if let Some(info) = info {
+                match info.status {
+                    SandboxStatus::Running => break,
+                    SandboxStatus::Terminated => {
+                        let reason = format_termination_reason(
+                            info.termination_reason.as_deref(),
+                            info.error_details.as_deref(),
+                        );
+                        return Err(PrepareStop::Failed(
+                            PrepareStep::Starting,
+                            format!("Tensorlake ended the preparation sandbox ({reason})"),
+                        ));
+                    }
+                    _ => {}
                 }
-                _ => {}
+                start.update_wait(&info);
             }
             if tokio::time::Instant::now() >= deadline {
-                return Err(prepare_failed(
+                return Err(PrepareStop::Failed(
                     PrepareStep::Starting,
-                    format!(
-                        "the preparation sandbox did not start in time{}",
-                        polls.failure_note()
+                    format_start_timeout(
+                        "the preparation sandbox",
+                        self.snapshots.timings.start,
+                        &start,
+                        &polls.failure_note(),
                     ),
                 ));
             }
@@ -2562,12 +2595,13 @@ impl RecipeBuilds {
 
     /// The pending marker and observed ID writes bracket an uncancellable create.
     /// Only that outstanding marker authorizes later recovery by deterministic name.
+    /// A reason from that lookup belongs to the subsequent start wait.
     async fn create_preparer(
         &self,
         ctx: &PrepareContext,
         source: &BuiltSnapshot,
         sandbox: &mut Option<String>,
-    ) -> Result<String, PrepareStop> {
+    ) -> Result<(String, StartObservation), PrepareStop> {
         let step = PrepareStep::Creating;
         // A rebuild can publish a larger source after admission, even while
         // a waiter is joining another preparation. This is the source we
@@ -2604,8 +2638,8 @@ impl RecipeBuilds {
             auto_resume: false,
             max_pending_secs: 900,
         };
-        let id = match self.snapshots.api.create_sandbox(&ctx.key, &request).await {
-            Ok(created) => created.sandbox_id,
+        let (id, start) = match self.snapshots.api.create_sandbox(&ctx.key, &request).await {
+            Ok(created) => (created.sandbox_id, StartObservation::default()),
             Err(error) if create_was_refused(&error) => {
                 let _ = self
                     .store
@@ -2616,7 +2650,7 @@ impl RecipeBuilds {
                 return Err(prepare_failed(step, error));
             }
             Err(error) => match self.snapshots.api.get_sandbox(&ctx.key, &ctx.sandbox).await {
-                Ok(found) => found.id,
+                Ok(found) => found.into_recovered_start(),
                 _ => return Err(prepare_failed(step, error)),
             },
         };
@@ -2626,7 +2660,7 @@ impl RecipeBuilds {
                 prepare_failed(step, "Farhelm could not record the preparation sandbox")
             })?;
         *sandbox = Some(id.clone());
-        Ok(id)
+        Ok((id, start))
     }
 }
 

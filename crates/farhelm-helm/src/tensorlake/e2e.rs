@@ -382,6 +382,10 @@ pub(crate) fn default_stdout(label: &str) -> &'static str {
 /// One explicit fake per helm, rooted in the control directory.
 pub(crate) struct E2eTensorlake {
     root: PathBuf,
+    /// A sandbox can disappear after answering one lookup by name.
+    /// Leave the model empty to make every later lookup return 404.
+    #[cfg(test)]
+    pub(crate) next_by_name: std::sync::Mutex<Option<SandboxInfo>>,
     event_write: tokio::sync::Mutex<()>,
     /// Serializes read-modify-write of `state.json`.
     state_write: tokio::sync::Mutex<()>,
@@ -436,6 +440,7 @@ impl E2eTensorlake {
         }
         Ok(Self {
             root,
+            next_by_name: Default::default(),
             event_write: tokio::sync::Mutex::new(()),
             state_write: tokio::sync::Mutex::new(()),
         })
@@ -566,6 +571,15 @@ impl TensorlakeApi for E2eTensorlake {
         sandbox: &str,
     ) -> Result<SandboxInfo, TensorlakeError> {
         self.admit("get_sandbox", key).await?;
+        #[cfg(test)]
+        if let Some(info) = self
+            .next_by_name
+            .lock()
+            .unwrap()
+            .take_if(|info| info.name.as_deref() == Some(sandbox))
+        {
+            return Ok(info);
+        }
         self.read_model().await?.get(sandbox)
     }
 

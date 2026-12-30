@@ -5,7 +5,7 @@
 - [Agent commands](#agent-commands) (1)
 - [Agent setup and restart](#agent-setup-and-restart) (5)
 - [Checkouts and trash](#checkouts-and-trash) (6)
-- [Containers and sandboxes](#containers-and-sandboxes) (14)
+- [Containers and sandboxes](#containers-and-sandboxes) (12)
 - [Conversations and agent activity](#conversations-and-agent-activity) (11)
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
@@ -122,14 +122,6 @@
 - [`leftover-sandbox-delete-shows-no-progress.md`](leftover-sandbox-delete-shows-no-progress.md) — After the user
   confirms Delete on a leftover sandbox, the row still reads as before and buttons only turn unavailable, for up to 20
   seconds (`settings/tensorlake_sandboxes.rs:413`).
-
-- [`sandbox-capacity-wait-hides-reason.md`](sandbox-capacity-wait-hides-reason.md) — When Tensorlake has no room for a
-  sandbox, a launch, setup or build sits at 'creating' for many minutes without a reason, and the failure afterwards
-  drops or codes the reason Tensorlake gave (`tensorlake/hosts.rs:520`).
-
-- [`preparation-name-clash-names-no-sandbox.md`](preparation-name-clash-names-no-sandbox.md) — When a leftover sandbox
-  blocks snapshot preparation, the message says to remove 'a sandbox' in Tensorlake without naming it, and Settings'
-  list of leftovers leaves it out (`tensorlake/build.rs:1792`).
 
 - [`snapshot-build-end-not-announced.md`](snapshot-build-end-not-announced.md) — When a snapshot build that takes many
   minutes finishes or fails, nothing outside the recipe screens says so, so an early failure can go unnoticed until the
