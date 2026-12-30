@@ -2504,7 +2504,7 @@ fn both_mode_inputs_latch_on_unrestricted_switches() {
                         warnings(&agent)
                             .iter()
                             .any(|warning| warning.contains(
-                                "The agent accepted the request for mode unattended but didn't confirm which mode is active."
+                                "The agent accepted the request for mode Bypass permissions but didn't confirm which mode is active."
                             ))
                     );
                 }
@@ -2679,14 +2679,18 @@ fn bare_user_mode_replies_do_not_guess_other_switches() {
     assert_eq!(answer(&mut agent, first), (shown.clone(), false, vec![]));
     assert_eq!(
         answer(&mut agent, last),
-        (shown.clone(), false, warning("auto"))
+        (shown.clone(), false, warning("Auto"))
     );
     let id = switch(&mut agent, "mode", "default");
-    assert_eq!(answer(&mut agent, id), (shown, false, warning("default")));
+    assert_eq!(answer(&mut agent, id), (shown, false, warning("Default")));
     let id = switch(&mut agent, "mode", "yolo");
     assert_eq!(
         answer(&mut agent, id),
-        (Some("yolo".to_string()), true, warning("yolo"))
+        (
+            Some("yolo".to_string()),
+            true,
+            warning("Bypass permissions")
+        )
     );
 }
 
@@ -5782,6 +5786,27 @@ fn live_permissions_never_infer_a_bypass_from_silence() {
     }
 }
 
+/// A reply can remove the very mode whose confirmation we need. Keep
+/// the name from the menu that offered it, without inferring a switch
+/// or putting a retired choice back in the live menu.
+#[test]
+fn a_live_switch_names_the_requested_mode_after_the_reply_withdraws_it() {
+    use farhelm_proto::direct_agent::permissions::PermissionTarget;
+    let mut agent = idle(plan());
+    live_change(&mut agent, PermissionTarget::Choose("accept-edits".into())).unwrap();
+    agent.expect_request("session/set_config_option");
+    agent.events.clear();
+    agent.answer("session/set_config_option", json!({"configOptions": []}));
+    assert!(agent.driver.view().meta.modes.is_empty());
+    assert_eq!(agent.driver.view().meta.current_mode, None);
+    assert_eq!(
+        warnings(&agent),
+        [
+            "The agent accepted the request for mode Accept edits but didn't confirm which mode is active."
+        ]
+    );
+}
+
 /// A refusal leaves the old setting intact. A different current value
 /// is evidence of that value alone, even when the RPC succeeded.
 #[test]
@@ -6271,7 +6296,7 @@ fn a_clear_goes_ahead_after_lost_output_takes_a_setting_answer() {
         warnings(&agent),
         [
             "Some of the agent's output was lost, so Farhelm cannot tell whether the agent made these changes: \
-             setting model to pro, switching to mode auto"
+             setting model to Pro, setting permissions to Auto"
         ],
         "one warning naming both changes"
     );
@@ -6342,8 +6367,8 @@ fn a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made() {
         warnings(&agent),
         [
             "Some of the agent's output was lost, so Farhelm cannot tell whether the agent made this change: \
-             switching to mode yolo",
-            "Farhelm treats mode yolo as current in case the agent switched. \
+             setting permissions to Bypass permissions",
+            "Farhelm treats mode Bypass permissions as current in case the agent switched. \
              It may bypass permission checks.",
         ]
     );
@@ -6391,8 +6416,8 @@ fn a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made() {
         warnings(&back),
         [
             "Some of the agent's output was lost, so Farhelm cannot tell whether the agent made these changes: \
-             switching to mode default, switching to mode yolo",
-            "Farhelm treats mode yolo as current in case the agent switched. \
+             setting permissions to Default, setting permissions to Bypass permissions",
+            "Farhelm treats mode Bypass permissions as current in case the agent switched. \
              It may bypass permission checks.",
         ]
     );
@@ -6412,7 +6437,7 @@ fn a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made() {
         warnings(&same),
         [
             "Some of the agent's output was lost, so Farhelm cannot tell whether the agent made this change: \
-          switching to mode yolo"
+          setting permissions to Bypass permissions"
         ],
         "a switch to the mode shown changes nothing to warn about"
     );
@@ -6463,7 +6488,7 @@ fn a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made() {
         warnings(&asking),
         [
             "Some of the agent's output was lost, so Farhelm cannot tell whether the agent made this change: \
-          switching to mode auto"
+          setting permissions to Auto"
         ]
     );
     let view = asking.driver.view();
@@ -6503,7 +6528,7 @@ fn a_dropped_reply_retires_a_setting_change_and_a_dropped_notification_does_not(
         warnings(&agent),
         [
             "Some of the agent's output was lost, so Farhelm cannot tell whether the agent made this change: \
-          setting model to pro"
+          setting model to Pro"
         ]
     );
     agent
@@ -7806,6 +7831,73 @@ fn a_carried_setting_matches_choice_ids_only() {
     }
 }
 
+/// The effort menu and its choices have different names on the wire.
+/// A refusal and a lost answer should both name what the user picked.
+#[test]
+fn refused_and_retired_settings_use_the_menu_labels() {
+    let mut agent = idle(plan());
+    switch(&mut agent, "thinking", "high");
+    agent.events.clear();
+    agent.fail("session/set_config_option", "not available");
+    assert_eq!(
+        warnings(&agent),
+        ["The agent didn't set effort to High: not available"]
+    );
+    switch(&mut agent, "thinking", "high");
+    agent.events.clear();
+    agent.gap();
+    assert_eq!(
+        warnings(&agent),
+        [
+            "Some of the agent's output was lost, so Farhelm cannot tell whether the agent made this change: \
+          setting effort to High"
+        ]
+    );
+}
+
+/// A label may be ambiguous in one menu or change meaning between
+/// request and reply. In either case a name alone would hide which
+/// model was refused or make a different model look like a match.
+#[test]
+fn setting_warnings_distinguish_equal_names_within_and_across_menus() {
+    let mut agent = idle(plan());
+    let mut menu = config();
+    menu[0]["options"][0]["name"] = json!("Pro");
+    agent.update(json!({"sessionUpdate":"config_option_update","configOptions":menu}));
+    switch(&mut agent, "model", "pro");
+    agent.events.clear();
+    agent.fail("session/set_config_option", "no");
+    assert_eq!(
+        warnings(&agent),
+        ["The agent didn't set model to Pro (pro): no"]
+    );
+
+    let mut agent = idle(plan());
+    switch(&mut agent, "model", "pro");
+    agent.events.clear();
+    let mut reply = config();
+    reply[0]["options"] = json!([{"value":"flash", "name":"Pro"}]);
+    agent.answer("session/set_config_option", json!({"configOptions":reply}));
+    assert_eq!(
+        warnings(&agent),
+        ["The agent didn't set model to Pro (pro). It reports Pro (flash)."]
+    );
+}
+
+/// A friendly name can conceal the ID that disqualifies a mode from
+/// Guarded. Show both so the warning still explains the decision.
+#[test]
+fn a_bypass_warning_keeps_the_id_alongside_the_mode_name() {
+    let mut mode = mode_option("bypassPermissions");
+    mode["options"][2] = json!({"value":"bypassPermissions","name":"Full access"});
+    let agent = idle_in(plan(), mode);
+    assert!(agent.driver.current_mode_is_unrestricted());
+    assert_eq!(
+        agent.driver.unconfirmed_mode_warning("bypassPermissions"),
+        "The name or ID of mode Full access (bypassPermissions) suggests it bypasses permissions, so Farhelm will not use it for Guarded."
+    );
+}
+
 /// Why: the triage of `trailing-clear-setting-fallback`. An agent can answer
 /// a setting change without an error and still report the option at
 /// another value. The driver took the reported value silently, so a
@@ -7868,7 +7960,7 @@ fn a_setting_answer_that_reports_another_value_warns() {
     assert_eq!(model_shown(&agent).as_deref(), Some("flash"));
     assert_eq!(
         warnings(&agent),
-        ["the agent did not set model to pro; it reports flash"]
+        ["The agent didn't set model to Pro. It reports Flash."]
     );
 
     let unstated = {
@@ -7898,7 +7990,7 @@ fn a_setting_answer_that_reports_another_value_warns() {
         (
             "the old model",
             config_at("flash", "low"),
-            Some("the agent did not set model to pro; it reports flash"),
+            Some("The agent didn't set model to Pro. It reports Flash."),
             Some("flash"),
         ),
         (
@@ -7911,19 +8003,19 @@ fn a_setting_answer_that_reports_another_value_warns() {
         (
             "no current value, and the model no longer listed",
             unstated_without_pro,
-            Some("the agent did not set model to pro; it no longer offers that choice"),
+            Some("The agent didn't set model to Pro. It no longer offers that choice."),
             Some("flash"),
         ),
         (
             "a current value that is not a string",
             numeric,
-            Some("the agent did not set model to pro; it reports 3"),
+            Some("The agent didn't set model to Pro. It reports 3."),
             Some("3"),
         ),
         (
             "no model option",
             json!([]),
-            Some("the agent did not set model to pro; it no longer offers that setting"),
+            Some("The agent didn't set model to Pro. It no longer offers that setting."),
             None,
         ),
     ] {
@@ -7958,7 +8050,7 @@ fn a_setting_answer_that_reports_another_value_warns() {
     answer_id(&mut agent, &second, config_at("pro", "low"));
     assert_eq!(
         warnings(&agent),
-        ["the agent did not set model to flash; it reports pro"],
+        ["The agent didn't set model to Flash. It reports Pro."],
         "the latest change is judged on its own"
     );
     assert_eq!(
@@ -7987,7 +8079,7 @@ fn a_setting_answer_that_reports_another_value_warns() {
     answer_id(&mut launch, &step, config_at("flash", "low"));
     assert_eq!(
         warnings(&launch),
-        ["the agent did not set model to pro; it reports flash"],
+        ["The agent didn't set model to Pro. It reports Flash."],
         "a launch's own step names the agent"
     );
     assert_eq!(model_shown(&launch), Some("flash".to_string()));
@@ -8029,7 +8121,7 @@ fn a_setting_answer_that_reports_another_value_warns() {
     answer_id(&mut agent, &effort, config_at("flash", "low"));
     assert_eq!(
         warnings(&agent),
-        ["the new conversation did not take effort high; it reports low"]
+        ["The new conversation didn't use effort High. It reports Low."]
     );
     assert_eq!(
         agent

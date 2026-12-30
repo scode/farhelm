@@ -302,8 +302,13 @@ impl Actions {
     /// An unnamed refusal could answer a stop, a setting or a permission choice.
     /// With one possible recipient it replaces the uncertainty. With several,
     /// keep checking each outstanding action. Never label the refusal as any
-    /// one action's, and leave a permission answer alone to the transcript.
-    pub(super) fn refused(&mut self, text: &str, taking_back: bool, answering: bool) {
+    /// one action's. Tell the editor to repeat the host's words if a setting
+    /// was among the candidates and no permission answer could explain them.
+    pub(super) fn refused(&mut self, text: &str, taking_back: bool, answering: bool) -> bool {
+        // A single candidate is about to disappear, even if it was the setting.
+        let had_live_setting = self.items.iter().any(|(stage, action)| {
+            *stage == Stage::Live && matches!(action, Action::Setting { .. })
+        });
         let mut candidates =
             self.items
                 .iter()
@@ -326,9 +331,10 @@ impl Actions {
                 self.items.remove(index);
             }
         } else if !taking_back {
-            return;
+            return false;
         }
         self.track(Action::Refused(HostText::from_host(text)));
+        !answering && had_live_setting
     }
 
     /// Capture facts the transcript won't retain, before it consumes the event.
@@ -462,7 +468,10 @@ impl Actions {
 
     /// An already shown note remains until contradicted. Live changes that the
     /// host showed as pending have a stronger answer when that wait ends.
-    pub(super) fn settle(&mut self, chat: Chat<'_>, between_turns: bool) {
+    /// Return true if a setting's own wait ended without its value appearing.
+    /// The end of a turn alone says nothing about the fate of a change.
+    pub(super) fn settle(&mut self, chat: Chat<'_>, between_turns: bool) -> bool {
+        let mut unconfirmed = false;
         self.highest_wait = self.highest_wait.max(chat.pending.map(|p| p.id));
         let previous = std::mem::replace(&mut self.pending, chat.pending.cloned());
         let pending = chat.pending.map(|p| p.kind);
@@ -520,6 +529,7 @@ impl Actions {
                             p.kind == PendingKind::Settings && Some(p.id) > *pending_at_send
                         });
                         if wait_ended || *during_turn {
+                            unconfirmed |= wait_ended && !*already_displayed;
                             return false;
                         }
                     }
@@ -560,6 +570,7 @@ impl Actions {
                 Action::Sent(_) | Action::ClearRefused(_) | Action::Refused(_) => true,
             }
         });
+        unconfirmed
     }
 }
 

@@ -89,15 +89,17 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   queued prompts. It names Enter and Tab only with a highlight, otherwise just Esc. The permission menu has only its own
   key line while a mode can be chosen. Dictation hides the ordinary and menu hints, not the steering hint, until the
   user sends or cancels or something interrupts it. A blocking form (R-YC4WY) prevents prompt sends and hides the send
-  hint. A minimized optional form leaves both alone, including voice auto-send. With the form open Enter is the form's
-  unless focus is in the permission answers (R-N40W8). Require review and explicit Submit for consequential answers.
-  During a steerable turn, show and announce that Enter steers and Ctrl+Enter queues, alongside a Queue button, even
-  when settings fill the strip. With `Steer`, keep the draft if the shown destination changed and require confirmed
-  audio support before recording and again before auto-send. Keep the recording for manual submission if the voice
-  checks below fail. A child permission request alone blocks voice auto-send but leaves manual starts, steering and
-  Queue available. Reserve the single-line `/permission` built-in and require the disclosed choice (R-51AQN). While
-  Replace holds the editor read-only (R-DEXZZ, R-0HQSX), Enter, Ctrl+Enter and Queue neither send nor run commands. Hide
-  Queue and all send, steering and menu hints. On hover explain that the draft can still be copied.
+  hint. Refuse `/clear`, `/model` and `/effort` locally during that wait, even with a value. Keep the draft and explain
+  that the question comes first. A minimized optional form leaves sending and its hint alone, including voice auto-send.
+  With the form open Enter is the form's unless focus is in the permission answers (R-N40W8). Require review and
+  explicit Submit for consequential answers. During a steerable turn, show and announce that Enter steers and Ctrl+Enter
+  queues, alongside a Queue button, even when settings fill the strip. With `Steer`, keep the draft if the shown
+  destination changed and require confirmed audio support before recording and again before auto-send. Keep the
+  recording for manual submission if the voice checks below fail. A child permission request alone blocks voice
+  auto-send but leaves manual starts, steering and Queue available. Reserve the single-line `/permission` built-in and
+  require the disclosed choice (R-51AQN). While Replace holds the editor read-only (R-DEXZZ, R-0HQSX), Enter, Ctrl+Enter
+  and Queue neither send nor run commands. Hide Queue and all send, steering and menu hints. On hover explain that the
+  draft can still be copied.
 - R-F20D9: Fold each uninterrupted stretch of thoughts and tool calls in a turn into one initially closed work-group row
   showing live counts (or `Thinking` / `Tool details`) and an inline amber failure count, settling on a matching normal
   turn end with a known duration to `Worked for <compact>` for a single uncut group or `Turn <compact>` on the last
@@ -598,16 +600,18 @@ automatic voice submission, but by itself leaves manual starts, steering and Que
 main agent is waiting on when estimating which prompts will queue.
 
 While a blocking form waits (R-YC4WY), Enter with a draft, an attachment or a chosen agent command keeps everything and
-says to answer the question first. `/clear` is refused the same way (R-QHC43). Bare `/model` and `/effort` requests keep
-the draft and get the same explanation locally. Submitted setting values still go to the host, which refuses them. Over
-a form that opened by itself, Enter in the empty editor does nothing until the guard is over (R-K1HWE). Then it takes
-the form up and goes on with a choice as it stands, or only moves into a form that has none, since nothing on that
-screen shows what Enter would agree to. In the form it goes to the next step, or submits where the screen has a Submit,
-except on a consequential review (R-K1HWE). With focus in the permission answers, Enter acts only there (R-N40W8).
-Shift+Enter breaks a line in a plain text field or write-in. An optional question starts minimized. While it stays
-there, Enter, Queue, the slash menu and its shortcuts keep their ordinary meanings.
+says to answer the question first. `/clear` is refused the same way (R-QHC43). `/model` and `/effort`, with or without a
+value, keep the draft and get the same explanation locally. The host still refuses a setting change that reaches it
+while the form waits (R-QHC43). Over a form that opened by itself, Enter in the empty editor does nothing until the
+guard is over (R-K1HWE). Then it takes the form up and goes on with a choice as it stands, or only moves into a form
+that has none, since nothing on that screen shows what Enter would agree to. In the form it goes to the next step, or
+submits where the screen has a Submit, except on a consequential review (R-K1HWE). With focus in the permission answers,
+Enter acts only there (R-N40W8). Shift+Enter breaks a line in a plain text field or write-in. An optional question
+starts minimized. While it stays there, Enter, Queue, the slash menu and its shortcuts keep their ordinary meanings.
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_reopens_before_consent,
+test:tests/questions.rs::a_blocking_form_keeps_typed_setting_values,
+test:tests/slash_menu.rs::a_blocking_form_preserves_the_model_pick,
 test:tests/slash_menu.rs::a_full_strip_leaves_the_menus_keys_visible,
 test:tests/slash_menu.rs::permission_never_repeats_the_menus_keys,
 test:tests.rs::replace_keeps_the_draft_copyable_without_sending_or_stopping,

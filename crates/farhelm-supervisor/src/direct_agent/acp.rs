@@ -2638,10 +2638,9 @@ impl AcpDriver {
 
     /// A successful request can leave the active mode unknown. Never
     /// claim the agent refused it, even when Guarded has to stop.
-    fn missing_mode_warning(requested: &str) -> String {
+    fn missing_mode_warning(requested_label: &str) -> String {
         format!(
-            "The agent accepted the request for mode {} but didn't confirm which mode is active.",
-            clamp_label(requested)
+            "The agent accepted the request for mode {requested_label} but didn't confirm which mode is active."
         )
     }
 
@@ -2649,14 +2648,29 @@ impl AcpDriver {
     /// [`Self::setting_not_taken`] covers other incomplete replies.
     fn unconfirmed_mode_warning(&self, requested: &str) -> String {
         if self.state.meta.current_mode.is_none() {
-            return Self::missing_mode_warning(requested);
+            return Self::missing_mode_warning(&self.setting_choice_label(None, requested));
         }
-        let mode = clamp_label(requested);
         if self.current_mode_is_unrestricted() {
+            // Either the ID or the name can be the evidence against
+            // Guarded. Keep both even when the menu has no duplicate.
+            let id = clamp_label(requested);
+            let mode = match self
+                .state
+                .meta
+                .modes
+                .iter()
+                .find(|mode| mode.id == requested)
+            {
+                Some(mode) if !mode.name.trim().is_empty() && mode.name != id => {
+                    format!("{} ({id})", mode.name)
+                }
+                _ => id,
+            };
             format!(
-                "The name of mode {mode} suggests it bypasses permissions, so Farhelm will not use it for Guarded."
+                "The name or ID of mode {mode} suggests it bypasses permissions, so Farhelm will not use it for Guarded."
             )
         } else {
+            let mode = self.setting_choice_label(None, requested);
             format!(
                 "The agent reported mode {mode}, but did not list it among its available modes."
             )
@@ -2986,9 +3000,8 @@ impl AcpDriver {
     /// would quietly show the agent's value as if the change had gone
     /// through (R-0GZCQ, R-QHC43), and a setting a clear carries could fall
     /// back silently, where R-BWGME warns only about one the new
-    /// conversation does not offer. `label` names the setting as the
-    /// configuration before the answer did ([`Self::setting_label`]), so an
-    /// option the answer drops is still named in words.
+    /// conversation does not offer. Both labels come from the menu before
+    /// the answer, which may withdraw the setting or the requested choice.
     ///
     /// Judged on the raw reply rather than the driver's kept configuration,
     /// which fills in a missing current value with the first choice and
@@ -3007,6 +3020,7 @@ impl AcpDriver {
         &self,
         call: (&str, &str, bool),
         label: &str,
+        mut requested_label: String,
         reported: &[Value],
     ) -> Option<String> {
         let (option_id, value, startup) = call;
@@ -3014,7 +3028,7 @@ impl AcpDriver {
             .iter()
             .find(|option| option.get("id").and_then(Value::as_str) == Some(option_id));
         let stated = match listed {
-            None => "it no longer offers that setting".to_string(),
+            None => "It no longer offers that setting.".to_string(),
             Some(option) => {
                 let current = if self.is_mode_config_option(option_id) {
                     reported_mode_id(option)
@@ -3028,15 +3042,26 @@ impl AcpDriver {
                 match current {
                     Some(current) if current == value => return None,
                     None if self.is_mode_config_option(option_id) => {
-                        return Some(Self::missing_mode_warning(value));
+                        return Some(Self::missing_mode_warning(&requested_label));
                     }
-                    Some(current) => format!("it reports {}", clamp_label(&current)),
+                    Some(current) => {
+                        let mut reported_label =
+                            self.setting_choice_label(Some(option_id), &current);
+                        // The same name can designate different IDs across
+                        // two menus even if it was unique in each one.
+                        if requested_label == reported_label {
+                            requested_label = format!("{requested_label} ({})", clamp_label(value));
+                            reported_label =
+                                format!("{reported_label} ({})", clamp_label(&current));
+                        }
+                        format!("It reports {reported_label}.")
+                    }
                     // `fill_unstated_current` fills in the value asked for
                     // wherever the option still lists it among the choices
                     // the driver keeps (the first `MAX_KEPT_LIST`), so an
                     // option left without one here does not offer it as far
                     // as the driver can tell.
-                    None => "it no longer offers that choice".to_string(),
+                    None => "It no longer offers that choice.".to_string(),
                 }
             }
         };
@@ -3045,15 +3070,9 @@ impl AcpDriver {
         // clear's other carry warning does; a launch's setup and the user's
         // own change name the agent.
         Some(if startup && self.state.phase == Phase::Clearing {
-            format!(
-                "the new conversation did not take {label} {}; {stated}",
-                clamp_label(value)
-            )
+            format!("The new conversation didn't use {label} {requested_label}. {stated}")
         } else {
-            format!(
-                "the agent did not set {label} to {}; {stated}",
-                clamp_label(value)
-            )
+            format!("The agent didn't set {label} to {requested_label}. {stated}")
         })
     }
 
@@ -3070,11 +3089,15 @@ impl AcpDriver {
         })
     }
 
-    /// How a warning names the setting `option_id`: "model" or "effort" for
+    /// How a warning names the setting `option_id`: "permissions" for the
+    /// adapter's mode option (kept outside the list), "model" or "effort" for
     /// those categories, as the clear's carry warnings say them, another
     /// option by the name the agent gave it (already clamped), and the
     /// option ID when the configuration does not list it.
     fn setting_label(&self, option_id: &str) -> String {
+        if self.is_mode_config_option(option_id) {
+            return "permissions".to_string();
+        }
         match self
             .state
             .meta
@@ -3088,6 +3111,51 @@ impl AcpDriver {
                 ConfigCategory::Other => option.name.clone(),
             },
             None => clamp_label(option_id),
+        }
+    }
+
+    /// Name the choice as the user saw it. A reply may have outlived the
+    /// menu, in which case the ID is all we have. Both the old SetMode
+    /// request and the mode option use the separate permissions menu.
+    fn setting_choice_label(&self, option_id: Option<&str>, value: &str) -> String {
+        /// Only a different ID with this name makes the choice ambiguous
+        /// (R-QHC43). Ordinary menus can repeat a choice verbatim.
+        fn label<'a>(
+            mut choices: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+            value: &str,
+        ) -> String {
+            let Some((_, name)) = choices
+                .clone()
+                .find(|&(id, name)| id == value && !name.trim().is_empty())
+            else {
+                return clamp_label(value);
+            };
+            if choices.any(|(id, other)| id != value && other == name) {
+                format!("{name} ({})", clamp_label(value))
+            } else {
+                name.to_string()
+            }
+        }
+
+        let meta = &self.state.meta;
+        if let Some(id) = option_id.filter(|id| !self.is_mode_config_option(id)) {
+            let Some(option) = meta.config_options.iter().find(|option| option.id == id) else {
+                return clamp_label(value);
+            };
+            label(
+                option
+                    .choices
+                    .iter()
+                    .map(|choice| (choice.id.as_str(), choice.name.as_str())),
+                value,
+            )
+        } else {
+            label(
+                meta.modes
+                    .iter()
+                    .map(|mode| (mode.id.as_str(), mode.name.as_str())),
+                value,
+            )
         }
     }
 
@@ -3276,12 +3344,18 @@ impl AcpDriver {
         let mut switches = Vec::new();
         let mut settings = Vec::new();
         let mode_option = self.adapter.mode_config_option_id();
-        self.state.requests.retain(|request| {
+        // Keep request order in the warning. Borrow the menu while
+        // filtering the calls, before inferring any change of mode.
+        let mut requests = std::mem::take(&mut self.state.requests);
+        requests.retain(|request| {
             if request.id > through {
                 return true;
             }
             if let Some(switch) = request.call.user_mode_switch(mode_option) {
-                retired.push(format!("switching to mode {}", clamp_label(&switch.id)));
+                retired.push(format!(
+                    "setting permissions to {}",
+                    self.setting_choice_label(None, &switch.id)
+                ));
                 switches.push(switch);
                 false
             } else if let Call::SetConfig {
@@ -3295,14 +3369,15 @@ impl AcpDriver {
                 settings.push((option_id.clone(), *explicit_override, *effort_override));
                 retired.push(format!(
                     "setting {} to {}",
-                    clamp_label(option_id),
-                    clamp_label(value)
+                    self.setting_label(option_id),
+                    self.setting_choice_label(Some(option_id), value)
                 ));
                 false
             } else {
                 true
             }
         });
+        self.state.requests = requests;
         if retired.is_empty() {
             return;
         }
@@ -3368,7 +3443,7 @@ impl AcpDriver {
             format!(
                 "Farhelm treats mode {} as current in case the agent switched. \
                  It may bypass permission checks.",
-                clamp_label(&mode_id)
+                self.setting_choice_label(None, &mode_id)
             ),
         );
         self.state.meta.current_mode = Some(mode_id);
@@ -4140,7 +4215,8 @@ impl AcpDriver {
                 Err(message) => out.notice(
                     NoticeKind::Warning,
                     format!(
-                        "The agent refused the mode change: {}",
+                        "The agent refused to set permissions to {}: {}",
+                        self.setting_choice_label(None, &switch.id),
                         clamp_label(&message)
                     ),
                 ),
@@ -4153,6 +4229,7 @@ impl AcpDriver {
                         .and_then(Value::as_array)
                         .filter(|_| correct_session);
                     let unrestricted = switch.unrestricted || self.mode_is_unrestricted(&switch.id);
+                    let requested_label = self.setting_choice_label(None, &switch.id);
                     if let Some(options) = options {
                         self.reported_config_options(options, None, false, plan, out);
                     }
@@ -4162,7 +4239,10 @@ impl AcpDriver {
                     if options.is_none() || !self.state.live_modes.valid {
                         self.state.meta.current_mode = None;
                         self.state.live_modes.possible |= unrestricted;
-                        out.notice(NoticeKind::Warning, Self::missing_mode_warning(&switch.id));
+                        out.notice(
+                            NoticeKind::Warning,
+                            Self::missing_mode_warning(&requested_label),
+                        );
                     } else if self.state.meta.current_mode.as_ref() != Some(&switch.id) {
                         out.notice(
                             NoticeKind::Warning,
@@ -4336,8 +4416,8 @@ impl AcpDriver {
                         out.notice(
                             NoticeKind::Warning,
                             format!(
-                                "the agent did not switch to mode {}: {}",
-                                clamp_label(&mode_id),
+                                "The agent didn't set permissions to {}: {}",
+                                self.setting_choice_label(None, &mode_id),
                                 clamp_label(&message)
                             ),
                         );
@@ -4378,6 +4458,8 @@ impl AcpDriver {
                         match session_result(result).config_options {
                             Some(mut options) => {
                                 let label = self.setting_label(&option_id);
+                                let requested_label =
+                                    self.setting_choice_label(Some(&option_id), &value);
                                 if accepted && !is_mode {
                                     fill_unstated_current(&mut options, &option_id, &value);
                                 }
@@ -4392,6 +4474,7 @@ impl AcpDriver {
                                     && let Some(warning) = self.setting_not_taken(
                                         (&option_id, &value, startup),
                                         &label,
+                                        requested_label,
                                         &options,
                                     )
                                 {
@@ -4412,7 +4495,9 @@ impl AcpDriver {
                                     self.assume_unrestricted_switch(switch);
                                     out.notice(
                                         NoticeKind::Warning,
-                                        Self::missing_mode_warning(&value),
+                                        Self::missing_mode_warning(
+                                            &self.setting_choice_label(None, &value),
+                                        ),
                                     );
                                 }
                             }
@@ -4447,9 +4532,9 @@ impl AcpDriver {
                     Err(message) => out.notice(
                         NoticeKind::Warning,
                         format!(
-                            "the agent did not set {} to {}: {}",
-                            clamp_label(&option_id),
-                            clamp_label(&value),
+                            "The agent didn't set {} to {}: {}",
+                            self.setting_label(&option_id),
+                            self.setting_choice_label(Some(&option_id), &value),
                             clamp_label(&message)
                         ),
                     ),

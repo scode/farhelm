@@ -1014,6 +1014,10 @@ pub(crate) const TOO_LONG_TEXT: &str = "This prompt is too long to send. Shorten
 pub(crate) const NOT_CONNECTED_TEXT: &str =
     "Not connected, so nothing was sent. Choose Reconnect if shown and retry.";
 
+/// Escape can end the wait even when the agent applied the change. A reader
+/// above the newest output needs to know where to look without losing their place.
+pub(crate) const SETTING_UNCONFIRMED_TEXT: &str = "The setting change may not have gone through. Check the bottom of the conversation for details.";
+
 /// A prompt refused because the supervisor already holds [`DIRECT_AGENT_MAX_QUEUED_PROMPTS`] for the agent, so it
 /// would refuse this one too ([`DirectAgentView::queue_would_refuse`]). A new draft stays in the editor.
 /// A prompt held for a clear comes back with this explanation beside its note.
@@ -1352,7 +1356,8 @@ fn refusal_sentence(words: impl Into<SharedString>) -> HostSentence {
 }
 
 /// An obstacle explains one attempt at `/clear` (R-QHC43). Readiness, reconnection and the list
-/// of offered commands each retire their own static note. Host refusals live in the transcript.
+/// of offered commands each retire their own static note. A host refusal of
+/// `/clear` stays in the transcript and can reach the reconnect note (R-A70GF).
 #[derive(PartialEq, Eq)]
 enum ClearRefusal {
     Static(&'static str),
@@ -1378,8 +1383,9 @@ enum HandOver {
 /// Why the editor refused the last submission or command, kept as its cause rather than as drawn text so that a later
 /// change can tell which refusal it answers: the agent becoming ready (or its run ending) and the app reconnecting
 /// retire the fixed notes that asked for exactly that, and a setting the agent advertises later retires the command
-/// refusal that said it was missing ([`slash::Refusal::settled`]). The room warning and the dictation note belong
-/// to one draft. Every other refusal stays until a prompt sent, a command run or another refusal replaces it.
+/// refusal that said it was missing ([`slash::Refusal::settled`]). The room warning belongs
+/// to one draft. Reconnecting hands setting doubts over to the action note (R-A70GF).
+/// Every other refusal stays until a prompt sent, a command run or another refusal replaces it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ViewRefusal {
     /// One of the app's fixed sentences: not ready, not connected, the pane closed, too long, or a queue limit.
@@ -1387,18 +1393,28 @@ enum ViewRefusal {
     /// A value command's refusal (`/model`, `/effort`), which can quote what the user typed.
     Slash(slash::Refusal),
     Permission(HostText),
-    /// The draft received the recording. The next safe action depends on what is on screen now.
-    VoiceHeld,
+    /// The stream never identifies the action it refused. Repeat its words
+    /// while a setting could be involved, without naming a command (R-51AQN).
+    Input(HostText),
 }
 
-impl ViewRefusal {
-    /// The sentence drawn in the editor's refusal row.
-    fn sentence(&self, view: &DirectAgentView) -> HostSentence {
-        match self {
-            ViewRefusal::VoiceHeld => {
+/// An upload and a setting change can finish in either order. Advice
+/// belongs to the draft (R-27FD6), independent of the host's answer.
+#[derive(Clone, Copy)]
+enum VoiceNote {
+    Held,
+    MissingPreamble,
+}
+
+impl VoiceNote {
+    /// The next safe action depends on who owns Enter now.
+    fn sentence(self, view: &DirectAgentView) -> HostSentence {
+        let text = match self {
+            Self::MissingPreamble => "Audio attached without a preamble. Finish typing.",
+            Self::Held => {
                 // An open form owns Enter and Down. A permission request
                 // can hide Answer while the same draft stays put (R-YC4WY).
-                let text = if view.dock_open() {
+                if view.dock_open() {
                     if view.blocking_question() {
                         "Dictated prompt not sent. Answer the question first."
                     } else if view.transcript.ask().is_some() {
@@ -1416,11 +1432,23 @@ impl ViewRefusal {
                     "Not sent (permission request). Press Enter in the prompt box."
                 } else {
                     "Dictated prompt added, not sent. Press Enter to send it."
-                };
-                refusal_sentence(text).announced(gpui::accesskit::Live::Polite)
+                }
             }
+        };
+        HostSentence::new(VOICE_NOTE_ID)
+            .text(text)
+            .announced(gpui::accesskit::Live::Polite)
+    }
+}
+
+impl ViewRefusal {
+    /// The sentence drawn in the editor's refusal row.
+    fn sentence(&self) -> HostSentence {
+        match self {
             ViewRefusal::Static(words) => refusal_sentence(*words),
-            ViewRefusal::Permission(reason) => HostSentence::new(REFUSAL_ID).host(reason),
+            ViewRefusal::Permission(reason) | ViewRefusal::Input(reason) => {
+                HostSentence::new(REFUSAL_ID).host(reason)
+            }
             ViewRefusal::Slash(refusal) => refusal.sentence(REFUSAL_ID),
         }
     }
@@ -1477,6 +1505,8 @@ pub(crate) const MISSING_FILES_ROW_ID: &str = "direct-agent-missing-files-row";
 pub(crate) const MISSING_FILES_ID: &str = "direct-agent-missing-files";
 pub(crate) const REFUSAL_ID: &str = "direct-agent-refusal";
 pub(crate) const REFUSAL_ROW_ID: &str = "direct-agent-refusal-row";
+pub(crate) const VOICE_NOTE_ID: &str = "direct-agent-voice-note";
+pub(crate) const VOICE_NOTE_ROW_ID: &str = "direct-agent-voice-note-row";
 pub(crate) const ATTACHMENT_NOTE_ID: &str = "direct-agent-attachment-note";
 pub(crate) const ATTACHMENT_NOTE_ROW_ID: &str = "direct-agent-attachment-note-row";
 pub(crate) const LATE_PASTE_ID: &str = "direct-agent-late-paste";
@@ -3007,6 +3037,7 @@ pub struct DirectAgentView {
     /// [`Self::recovery_note`]: a refusal never takes the place of the note about a prompt that may not have gone, and both
     /// show beside the editor (R-A70GF).
     refusal: Option<ViewRefusal>,
+    voice_note: Option<VoiceNote>,
     /// A count refusal stays beside the unsent prompt until a later offer or successful submission supersedes it.
     /// An earlier upload can still be finishing.
     attachment_refusal: Option<AttachmentRefusal>,
@@ -3243,6 +3274,7 @@ impl DirectAgentView {
             table_room: px(0.),
             pointer: None,
             refusal: None,
+            voice_note: None,
             attachment_refusal: None,
             slash: Slash::default(),
             settings_menu: settings_menu::Controls::new(cx),
@@ -4110,9 +4142,13 @@ impl DirectAgentView {
                 .entries
                 .iter()
                 .any(|entry| entry.take_back_kind().is_some());
-            self.actions
-                .borrow_mut()
-                .refused(text, taking_back, self.answering.is_some());
+            let show_input =
+                self.actions
+                    .borrow_mut()
+                    .refused(text, taking_back, self.answering.is_some());
+            if show_input && self.closed().is_none() {
+                self.refusal = Some(ViewRefusal::Input(HostText::from_host(text.as_str())));
+            }
         }
         self.actions
             .borrow_mut()
@@ -4349,8 +4385,15 @@ impl DirectAgentView {
                 crate::layers::close_later(menu.window, menu.layer, cx);
             }
         }
-        if !snapshot {
-            self.actions.borrow_mut().settle(self.chat(), between_turns);
+        // Settle every live event, even when the reason is already visible.
+        // A warning at the bottom may be unrelated, so never quote it here.
+        if !snapshot
+            && self.actions.borrow_mut().settle(self.chat(), between_turns)
+            && !self.following
+            && self.closed().is_none()
+            && self.refusal.is_none()
+        {
+            self.refusal = Some(ViewRefusal::Static(SETTING_UNCONFIRMED_TEXT));
         }
         // A fresh snapshot replaces the conversation the menu was drawn over.
         // Retire it before an input event can reach handlers on the old frame.
@@ -4399,10 +4442,8 @@ impl DirectAgentView {
         // Whatever kept `/clear` from running went with the agent, and so did the editor to follow the line's advice in
         // and to dismiss it with. The advice to make room for a setting's choices has no editor to try again in either.
         if self.closed().is_some() {
-            if matches!(
-                self.refusal,
-                Some(ViewRefusal::Static(CHOICES_ROOM_TEXT) | ViewRefusal::VoiceHeld)
-            ) {
+            self.clear_voice_note();
+            if self.refusal == Some(ViewRefusal::Static(CHOICES_ROOM_TEXT)) {
                 self.refusal = None;
             }
             self.offline_stop = OfflineStop::default();
@@ -4591,6 +4632,14 @@ impl DirectAgentView {
                 }
             }
             actions.snapshot(self.chat(), same_run, &parts.record);
+        }
+        // Only the reconnect note knows which actions survived. Even identical
+        // words from a permission reply belong to that separate command.
+        if matches!(
+            self.refusal,
+            Some(ViewRefusal::Input(_) | ViewRefusal::Static(SETTING_UNCONFIRMED_TEXT))
+        ) {
+            self.refusal = None;
         }
         // A closed surface put even unknown messages into history. A record
         // can now prove that some of them belong back in the empty editor.
@@ -5452,6 +5501,7 @@ impl DirectAgentView {
         self.recordings.clear();
         self.end_history_walk(HistoryExit::Sent, cx);
         self.follow_slash(false, window, cx);
+        self.clear_voice_note();
         self.refusal = None;
         self.attachment_refusal = None;
         self.late_paste = false;
@@ -6709,10 +6759,8 @@ impl DirectAgentView {
         let (shown, selections, history) = walk.show(&entries);
         self.history = history;
         self.show_draft(shown);
-        if matches!(
-            self.refusal,
-            Some(ViewRefusal::Static(CHOICES_ROOM_TEXT) | ViewRefusal::VoiceHeld)
-        ) {
+        self.clear_voice_note();
+        if self.refusal == Some(ViewRefusal::Static(CHOICES_ROOM_TEXT)) {
             self.refusal = None;
         }
         // Clear Undo across prompts. A completion would let Undo bring back another entry's text
@@ -7098,10 +7146,20 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The parser checks availability even for a bare command. A waiting form
-        // takes precedence over a missing setting, but submitted values still go
-        // to the host for its own check (R-P8XKC).
-        if self.blocking_question() && run.requests_choices(&self.slash.draft.text) {
+        // A blocking form takes precedence even over a missing setting or an
+        // unknown choice. Keep submitted values here too, so a host refusal
+        // can't cost the user the draft or the pick (R-P8XKC).
+        if self.blocking_question()
+            && (matches!(
+                run,
+                Run::SetConfig { .. }
+                    | Run::Refuse(
+                        slash::Refusal::NoOption(_)
+                            | slash::Refusal::EmptyChoices(_)
+                            | slash::Refusal::NoChoice(..)
+                    )
+            ) || run.requests_choices(&self.slash.draft.text))
+        {
             self.refusal = Some(ViewRefusal::Static(question_dock::QUESTION_FIRST_TEXT));
             cx.notify();
             return;
@@ -7126,6 +7184,7 @@ impl DirectAgentView {
                     cx.notify();
                     return;
                 }
+                self.clear_voice_note();
                 self.refusal = None;
                 follow_instructions(&mut self.recordings, &self.slash.draft.text, &text);
                 state.set_text_at_end(text.clone(), window, cx);
@@ -7178,6 +7237,7 @@ impl DirectAgentView {
         if !self.dispatch_command(input, cx) {
             return;
         }
+        self.clear_voice_note();
         if !clear {
             // Only a slash choice consumes the editor. A strip pick leaves even an
             // upload in progress and a partially recalled command alone.
@@ -7309,6 +7369,7 @@ impl DirectAgentView {
             self.jump = true;
         }
         if slash {
+            self.clear_voice_note();
             self.voice_generation = self.voice_generation.wrapping_add(1);
         }
         self.refusal = None;
@@ -7929,7 +7990,7 @@ impl DirectAgentView {
                 };
                 append_instruction(&mut draft.draft, preamble, &mut record);
                 draft.recordings.push(record);
-                self.refusal = Some(ViewRefusal::VoiceHeld);
+                self.voice_note = Some(VoiceNote::Held);
             }
             // A recalled entry is a copy. Add its file chip without disturbing the caret.
             if shown {
@@ -8018,9 +8079,7 @@ impl DirectAgentView {
         };
         if state.holds_marked_text(cx) {
             // Replacing Kit's text now would discard the input method's uncommitted edit.
-            self.refusal = Some(ViewRefusal::Static(
-                "Audio attached without a preamble. Finish typing.",
-            ));
+            self.voice_note = Some(VoiceNote::MissingPreamble);
             return;
         }
         let empty = self.slash.draft.text.is_empty();
@@ -8058,15 +8117,13 @@ impl DirectAgentView {
                 cx,
             );
         } else {
-            self.refusal = Some(ViewRefusal::VoiceHeld);
+            self.voice_note = Some(VoiceNote::Held);
         }
     }
 
-    /// Editing retires the dictation advice but says nothing about other refusals.
+    /// Editing retires dictation advice without answering a setting change.
     fn clear_voice_note(&mut self) {
-        if self.refusal == Some(ViewRefusal::VoiceHeld) {
-            self.refusal = None;
-        }
+        self.voice_note = None;
     }
 
     /// Admit a whole drop, paste or recording at once (R-1S9PD). Uploading only what fits could leave the user thinking
@@ -13242,11 +13299,19 @@ impl DirectAgentView {
         }
         // Replace locks the editor. Keep the draft's advice for when the
         // keys it offers work again, without hiding other refusals.
-        if let Some(refusal) = &self.refusal
-            && !(*refusal == ViewRefusal::VoiceHeld && self.replace_locked(cx))
+        if let Some(note) = self.voice_note
+            && !self.replace_locked(cx)
         {
             rows.push(
-                warning(REFUSAL_ROW_ID, refusal.sentence(self))
+                warning(VOICE_NOTE_ROW_ID, note.sentence(self))
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .into_any_element(),
+            );
+        }
+        if let Some(refusal) = &self.refusal {
+            rows.push(
+                warning(REFUSAL_ROW_ID, refusal.sentence())
                     .line_clamp(2)
                     .text_ellipsis()
                     .into_any_element(),
