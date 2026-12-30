@@ -1014,6 +1014,7 @@ requirement is reported through the existing build failure line.
 Why: right after boot `systemctl is-system-running` answers nothing, even with `--wait`.
 
 enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_script.rs::readiness_names_the_container_or_sandbox_that_failed,
 test:crates/farhelm-helm/src/tensorlake/build_script.rs::readiness_requires_systemd_and_preparation_empties_the_machine_id,
 test:crates/farhelm-helm/src/tensorlake/build_script.rs::readiness_refuses_the_first_missing_requirement
 

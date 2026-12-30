@@ -49,6 +49,9 @@ struct Model {
     invalid_listing: bool,
     lost_run: bool,
     helper_oracle: bool,
+    /// A completed helper start can fail whether or not Podman created
+    /// the container. The follow-up lookup still answers from `exists`.
+    helper_failure: Option<CommandResult>,
     /// The session's selected image facts must already be durable at run.
     pending_session: Option<(HostId, PreparedImage)>,
     /// The Podman subcommand (`ps`, `rm`) whose reply waits for
@@ -77,6 +80,21 @@ struct Commands {
 }
 
 impl Commands {
+    /// Start with an ordinary, already pulled base. Fail the helper run
+    /// after checking its reservation and let the caller choose whether
+    /// Podman left a container behind.
+    fn refuse_helper(&self, code: i32, stderr: &str, exists: bool) {
+        let mut model = self.model.lock().unwrap();
+        model.helper_oracle = true;
+        model.image_exists = true;
+        model.image_artifact = Some("");
+        model.exists = exists;
+        model.helper_failure = Some(CommandResult {
+            stderr: format!("{stderr}\n"),
+            ..output(code, "private stdout")
+        });
+    }
+
     /// Read the registry at the requested boundary, including the pending
     /// binding before Podman has supplied a canonical container ID.
     async fn session_row(&self, host: HostId) -> crate::store::HostRow {
@@ -122,7 +140,7 @@ impl PlaceCommands for Commands {
         route: &BaseRoute,
         argv: &[String],
         bound: Duration,
-        _: Option<&str>,
+        proof: Option<&str>,
     ) -> anyhow::Result<CommandResult> {
         let faulty = self.model.lock().unwrap().fault_on.is_none_or(
             |at| matches!(route, BaseRoute::Ssh { destination, .. } if destination == at),
@@ -135,7 +153,7 @@ impl PlaceCommands for Commands {
             }
         }
         simulate_verified_place(argv, self.endpoint_identity(), |argv| {
-            self.engine(argv, bound, faulty)
+            self.engine(argv, bound, faulty, proof)
         })
         .await
     }
@@ -174,6 +192,7 @@ impl Commands {
         argv: &[String],
         bound: Duration,
         faulty: bool,
+        proof: Option<&str>,
     ) -> anyhow::Result<CommandResult> {
         assert!(!bound.is_zero(), "every real provider command is bounded");
         let (helper_oracle, lost_run, pending_session) = {
@@ -205,6 +224,14 @@ impl Commands {
                     state.build_started_at.is_some(),
                     "an interrupted send needs its settle marker"
                 );
+                if let Some(mut failure) = self.model.lock().unwrap().helper_failure.take() {
+                    // A noisy shell can echo the proof. Only the command's
+                    // own diagnosis should make it through intact.
+                    failure
+                        .stderr
+                        .push_str(proof.expect("a helper runs at a verified place"));
+                    return Ok(failure);
+                }
             }
             if lost_run {
                 // A lost reply can require recovery after a crash. Read the
@@ -504,6 +531,101 @@ async fn cached_probe_errors_keep_command_output_in_the_gui() {
         assert_eq!(
             provider.0.places.ready(&row).err().unwrap().to_string(),
             admission
+        );
+    }
+}
+
+/// The entrypoint error can come after Podman has created the container.
+/// Keep its reserved name for cleanup in that case. A confirmed absence
+/// instead allows an immediate retry. Both paths must preserve the engine
+/// diagnosis while masking the place proof.
+#[farhelm_testtrace::test]
+async fn missing_init_reports_systemd_and_settles_only_an_absent_helper() {
+    for exists in [false, true] {
+        let (_directory, provider, commands, place) = fixture().await;
+        let (expected, _, ready) = provider.place(place).await.unwrap();
+        commands.refuse_helper(127, "stat /sbin/init: no such file or directory", exists);
+        let error = provider
+            .helper(
+                "dev",
+                &expected,
+                ready.identity.as_ref().unwrap(),
+                "build",
+                HelperBase::Pull("user/base"),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.is::<CreateRefused>(), "{error:#}");
+        assert_eq!(
+            error.to_string(),
+            "This image does not contain systemd (/sbin/init was not found). \
+            Choose an image that boots systemd. Podman could not start the container (exit status 127): stat /sbin/init: no such file or directory\n<redacted>"
+        );
+
+        let saved = provider.state("dev", place).await.unwrap();
+        let model = commands.model.lock().unwrap();
+        let run = model
+            .commands
+            .iter()
+            .find(|args| args[0] == "systemd-run")
+            .unwrap();
+        assert!(
+            run.windows(2)
+                .any(|pair| pair == ["--entrypoint", "/sbin/init"])
+        );
+        let name = &run[run.iter().position(|arg| arg == "--name").unwrap() + 1];
+        assert!(
+            model
+                .commands
+                .iter()
+                .any(|args| args[1..] == ["container", "exists", "--", name.as_str()])
+        );
+        assert_eq!(saved.builder_container_id.as_ref(), exists.then_some(name));
+        assert_eq!(saved.build_started_at.is_some(), exists);
+    }
+}
+
+/// The wrapper, the transport and Podman can all fail before init runs.
+/// Only an exit naming the missing entrypoint we requested warrants advice
+/// to change the image. Bootstrap asks for a shell even if a diagnostic
+/// happens to mention /sbin/init.
+#[farhelm_testtrace::test]
+async fn other_start_failures_do_not_blame_systemd() {
+    for (base, code, stderr) in [
+        (HelperBase::Pull("user/base"), 127, "systemd-run not found"),
+        (
+            HelperBase::Pull("user/base"),
+            125,
+            "error starting /sbin/init",
+        ),
+        (
+            HelperBase::Pull("user/base"),
+            126,
+            "cannot invoke /sbin/init",
+        ),
+        (
+            HelperBase::Pull("user/base"),
+            255,
+            "lost connection starting /sbin/init",
+        ),
+        (HelperBase::Bootstrap, 127, "cannot find /sbin/init"),
+    ] {
+        let (_directory, provider, commands, place) = fixture().await;
+        let (expected, _, ready) = provider.place(place).await.unwrap();
+        commands.refuse_helper(code, stderr, false);
+        let error = provider
+            .helper(
+                "dev",
+                &expected,
+                ready.identity.as_ref().unwrap(),
+                "build",
+                base,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("the container could not start (exit status {code}): {stderr}\n<redacted>")
         );
     }
 }

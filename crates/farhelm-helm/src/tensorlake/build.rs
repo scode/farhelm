@@ -84,7 +84,7 @@ use super::api::{
     ApiKey, CreateSandbox, Resources, SandboxSource, SandboxStatus, SnapshotStatus, SnapshotType,
     StatusPolls, TensorlakeApi, TensorlakeError,
 };
-use super::build_script;
+use super::build_script::{self, ReadinessSubject};
 use super::config::helm_tag;
 use super::prepared::{PreparedSnapshot, SnapshotPreparer};
 use super::reach::{Settled, Unconfirmed, Unsettled, may_still_appear, settle};
@@ -1390,7 +1390,7 @@ impl RecipeBuilds {
                 .run_script(
                     ctx,
                     "ready",
-                    &build_script::ready(),
+                    &build_script::ready(ReadinessSubject::Sandbox),
                     self.snapshots.timings.ready,
                 )
                 .await?
