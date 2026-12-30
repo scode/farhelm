@@ -83,10 +83,11 @@ with a hyphen) and cannot be renamed later; to change a recipe's name, create a 
 optional **Label** and change or clear it whenever you like — the label shows beside the recipe's name in **Settings →
 Recipes**, **Add host**, and the session launcher (and travels in configuration exports), while hosts, launch templates,
 and approvals continue to use the recipe name. Each recipe's page in Settings lists the hosts currently using it; you
-cannot delete a recipe while any host still uses it (a refused Delete names every host in the way), and if deleting a
-recipe leaves cleanup unfinished, the recipe stays listed naming the providers that still need cleanup. If no saved API
-key can confirm cleanup of a recipe's snapshots or build sandboxes, deleting the recipe asks (**Delete anyway**) and
-warns they may still exist and bill in Tensorlake.
+cannot delete a recipe while any host or container still uses it (a refused Delete names the blocking hosts — or the
+container host and blocking containers — to remove first), and if deleting a recipe leaves cleanup unfinished, the
+recipe stays listed naming the providers that still need cleanup. If no saved API key can confirm cleanup of a recipe's
+snapshots or build sandboxes, deleting the recipe asks (**Delete anyway**) and warns they may still exist and bill in
+Tensorlake.
 
 Each recipe holds:
 
@@ -102,7 +103,9 @@ Each recipe holds:
     requirement. You cannot select a snapshot that Farhelm itself built for a recipe as a base, because Farhelm deletes
     old recipe snapshots when rebuilding, and saving a recipe against a snapshot that is currently being deleted is
     refused.
-  - **Container image** is for Podman container hosts only and cannot run on Tensorlake.
+  - **Container image** is for Podman container hosts only and cannot run on Tensorlake; a custom image shares the
+    custom-base requirements above and must already contain the configured **Container login user** (see
+    [Container sessions](/docs/agents/containerized-sessions/#recipes-and-images)).
 - **Tunnels:** ports inside the sandbox that forward to hosts and ports reachable from your helm's machine.
 - **GitHub:** **None** or a saved GitHub token from **Settings → Credentials**. When set, Farhelm injects `GH_TOKEN`
   into new agents, terminal tabs, restarts, and managed checkout clones, and configures Git to use that token directly
@@ -157,12 +160,14 @@ Saving a recipe never starts a snapshot build automatically, because builds spin
 (`farhelm-build-...`) and bill while they run.
 
 In **Settings → Recipes**, each recipe lists your **Tensorlake** account and each eligible container host separately so
-you can see where the recipe is ready, what is blocking it elsewhere, and where cleanup is pending. Create Farhelm's SSH
-key first if you have not already, then click **Build snapshot** on a Tensorlake-compatible recipe (or **Rebuild
-snapshot** once it has one, or **Retry** after a failed or interrupted build). You can also build a missing snapshot
-directly from the session launcher under **New sandbox**. Farhelm boots a builder sandbox from your base, verifies the
-base requirements, installs your Ubuntu packages, Claude Code, Codex, and `gh`, takes a filesystem snapshot, and
-terminates the builder.
+you can see where the recipe is ready (including each container host's image build time and recorded Claude Code and
+Codex versions — updated by **Rebuild**, not by re-preparing), what is blocking it elsewhere, and where cleanup is
+pending. Create Farhelm's SSH key first if you have not already, then click **Build snapshot** on a
+Tensorlake-compatible recipe (or **Rebuild snapshot** once it has one, or **Retry** after a failed or interrupted
+build). Starting a temporary builder or preparation sandbox can take several minutes when Tensorlake is busy. You can
+also build a missing snapshot directly from the session launcher under **New sandbox**. Farhelm boots a builder sandbox
+from your base, verifies the base requirements, installs your Ubuntu packages, Claude Code, Codex, and `gh`, takes a
+filesystem snapshot, and terminates the builder.
 
 Editing a recipe's base or packages does not rebuild on its own — the recipe's **Tensorlake** row warns when the
 snapshot is out of date, or when the recipe's disk size is now smaller than its built snapshot (the editor shows both
@@ -276,8 +281,9 @@ To suspend a sandbox:
   from the session row menu.
 
 If any session on the sandbox is working, or Farhelm cannot verify that every session there is idle, it asks for
-confirmation before suspending. While suspension is in progress, **Hosts** shows **Suspending…** until Tensorlake
-confirms the sandbox is suspended, and Farhelm will not launch a new session into it until suspension finishes.
+confirmation (listing up to five known sessions on the sandbox) before suspending. While suspension is in progress,
+**Hosts** shows **Suspending…** until Tensorlake confirms the sandbox is suspended, and Farhelm will not launch a new
+session into it until suspension finishes.
 
 :::note[Stop and suspend on sandbox sessions]
 
@@ -337,14 +343,14 @@ Because Farhelm owns the cloud machine, removing a Tensorlake sandbox host from 
 instead of **Remove**. It terminates the sandbox in Tensorlake and deletes its snapshots — except any snapshot that a
 recipe on this helm uses as its base (which keeps billing in Tensorlake until you delete it there).
 
-**Delete sandbox** always asks for confirmation naming the sandbox and warning that its files and sessions will be gone;
-**Remove hosts without asking** never skips it. Agents cannot delete a Tensorlake sandbox host. Farhelm removes the host
-from your list only after Tensorlake confirms both the sandbox and its snapshots are deleted. If no saved API key can
-confirm the deletion (for example, after clearing or replacing your key), the host stays listed and **Delete sandbox**
-in **Hosts** offers a second confirmation (**Forget sandbox**) warning that the sandbox and its snapshots may still
-exist, continue billing, and hold delivered credentials. After a failed setup with neither a recorded sandbox ID nor a
-pending creation request, **Delete sandbox** removes only the local entry (with or without a key) and warns you to check
-Tensorlake for leftovers.
+**Delete sandbox** always asks for confirmation naming the sandbox, listing up to five known sessions on it, and warning
+that its files and sessions will be gone; **Remove hosts without asking** never skips it. Agents cannot delete a
+Tensorlake sandbox host. Farhelm removes the host from your list only after Tensorlake confirms both the sandbox and its
+snapshots are deleted. If no saved API key can confirm the deletion (for example, after clearing or replacing your key),
+the host stays listed and **Delete sandbox** in **Hosts** offers a second confirmation (**Forget sandbox**) warning that
+the sandbox and its snapshots may still exist, continue billing, and hold delivered credentials. After a failed setup
+with neither a recorded sandbox ID nor a pending creation request, **Delete sandbox** removes only the local entry (with
+or without a key) and warns you to check Tensorlake for leftovers.
 
 ### Delete a session in its own sandbox
 

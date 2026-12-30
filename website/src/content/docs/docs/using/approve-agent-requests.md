@@ -33,14 +33,16 @@ move through its enabled buttons and waiting request headers (even with macOS Ke
 return without answering. In a short window, `Page Up`, `Page Down`, `Home`, and `End` scroll the dialog while a button
 has focus; if scrolling hides that button, `Enter` or `Space` scrolls it back into view first instead of activating it.
 If more than one request is waiting, the oldest stays expanded and the rest sit as clickable headers underneath with a
-count of how many are waiting.
+count of how many are waiting; each waiting header shows the action, its target (when it has one), the asking session,
+and that session's host so you can tell requests apart before opening one.
 
-Every approval dialog shows who asked (the host, session title, and session ID), the action, and what it targets: the
-destination host, folder or [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout), agent or
-command, permissions and [folder trust](/docs/using/start-a-session/#folder-trust) chips, any initial prompt, or the
-full launch template being written. Values the agent supplied — titles, paths, commands, prompts, URLs — are shown as
-labelled data rather than woven into Farhelm's own sentences, so an agent cannot disguise its input as Farhelm's
-wording.
+Every approval dialog shows who asked (the host — including both the recipe label and exact resource name or alias for a
+sandbox or container — session title, and session ID), the action, and what it targets: the destination host, folder or
+[managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout), agent or command (showing both the
+current display name and registration ID separately for custom agents), permissions and
+[folder trust](/docs/using/start-a-session/#folder-trust) chips, any initial prompt, or the full launch template being
+written. Values the agent supplied — titles, paths, commands, prompts, URLs — are shown as labelled data rather than
+woven into Farhelm's own sentences, so an agent cannot disguise its input as Farhelm's wording.
 
 While a request waits:
 
@@ -57,9 +59,10 @@ While a request waits:
 - A session cannot delete itself through the agent CLI (it can stop itself, and restarting itself warns that its own CLI
   reply may be cut off).
 - When an agent asks to **Stop** a session, the approval dialog shows the session's live status and how many terminal
-  tabs would close, pausing the answers briefly whenever either changes. If you approve while the dialog shows zero open
-  tabs, Farhelm refuses to stop the session if any tab is open when it checks (approval still covers a new main program
-  that starts while the dialog waits).
+  tabs would close, pausing the answers briefly whenever either changes, and pins a live summary directly above the
+  answer buttons stating whether Stop will close all open tabs or refuse if any tab is open. If you approve while the
+  dialog shows zero open tabs, Farhelm refuses to stop the session if any tab is open when it checks (approval still
+  covers a new main program that starts while the dialog waits).
 
 ## Stop asking for a host
 

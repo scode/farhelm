@@ -48,8 +48,9 @@ To open an existing Pi conversation, expand **More options** and enter its **Ses
 resolved from the session's folder, and `~` is not expanded.
 
 Before resuming, Farhelm verifies that the recorded session file still exists and still matches the conversation. If the
-file is missing or changed — or if Pi runs without a session file — Farhelm withdraws **Restart** rather than silently
-starting a fresh conversation.
+file is missing or changed — or if Pi runs without a session file — Farhelm withdraws **Restart** (and notifies you if
+the file is missing) rather than silently starting a fresh conversation. A temporary error reading the file refuses only
+that attempt and keeps **Restart** available so you can try again.
 
 :::note
 

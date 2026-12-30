@@ -98,7 +98,9 @@ to the agent as a WAV attachment without external transcription):
   agent), and configure the server URL (`https://ntfy.sh` by default), topic, optional access token, priority, **Grace
   period** (default 10 seconds), and optional **Quiet hours** (in your helm machine's local time). Click **Save**, then
   use **Send test** to verify the saved configuration even while alerts are turned off — connection errors and server
-  rejections appear inline. See [ntfy alerts](/docs/using/session-list/#ntfy-alerts).
+  rejections appear inline. **Send test** confirms only that the ntfy server accepted the alert (make sure your ntfy app
+  is subscribed to the same topic to receive it), and Settings warns if **Agent is blocked** is on while **Ask agents to
+  notify when blocked** above is off. See [ntfy alerts](/docs/using/session-list/#ntfy-alerts).
 
 ### Credentials
 
@@ -163,9 +165,10 @@ uncertain mid-import, the error stays on screen until you click **OK**.
 
 ### App
 
-Shown in the installed desktop app. Displays the running version with a **Check for updates** button, **Install updates
-automatically** (on by default; applies to this installation only), and **Show what's new after updates** (on by
-default; shared across your helm). See [Update and uninstall](/docs/using/update-and-uninstall/).
+Shown in the installed desktop app. Displays the running version with a **Check for updates** button (showing the latest
+check result right under **Version** without closing Settings), **Install updates automatically** (on by default;
+applies to this installation only), and **Show what's new after updates** (on by default; shared across your helm). See
+[Update and uninstall](/docs/using/update-and-uninstall/).
 
 ## Where sessions run
 
@@ -197,7 +200,9 @@ Defaults for [managed checkouts](/docs/using/start-a-session/#start-from-a-manag
   expands to each host's home folder, and missing folders are created on first use). Save an empty field to clear the
   default.
 - **Post-clone command**: An optional multi-line command that runs in each new managed checkout after cloning and before
-  the agent starts. Applies to all hosts unless overridden per host from the CLI.
+  the agent starts. Applies to all hosts unless overridden per host from the CLI. Because it runs in a non-interactive
+  shell, login-shell aliases and unexported shell functions are not available — put tools on `PATH` or load functions
+  inside the command.
 - **Keep a checkout ready for faster launches** (on by default): Keeps a ready copy of each repository per host in the
   background (in addition to a shared repository cache kept regardless of the switch) so the next managed checkout
   updates that copy instead of cloning from scratch. Turning it off asks connected hosts to discard unused ready copies
@@ -214,8 +219,9 @@ Defaults for [managed checkouts](/docs/using/start-a-session/#start-from-a-manag
 Shows whether each Linux host is ready to run [container sessions](/docs/agents/containerized-sessions/) with rootless
 Podman. When a usable Linux host's account does not linger (so sessions can end at logout), it warns and offers **Keep
 sessions running** to turn lingering on for that account. Below that sits a refreshable **Containers not on this helm**
-list for leftover containers from interrupted launches that you can delete explicitly (listing hosts it did not ask
-under **Not checked**).
+list for leftover containers from interrupted launches that you can delete explicitly (each entry — and its delete
+confirmation — shows the container's host, purpose, recipe, creation time, and last known state, and any hosts not asked
+appear under **Not checked**).
 
 ### Recipes
 
@@ -224,7 +230,8 @@ The helm-wide catalog of environment recipes used by [container sessions](/docs/
 packages, outbound tunnels, GitHub token, agent API endpoints (a Codex API endpoint applies to terminal Codex only and
 prevents **Codex (Farhelm)** launches), and (for Tensorlake-capable bases) CPU, memory, and disk size. Each recipe lists
 readiness separately for your **Tensorlake** account (**Build snapshot** / **Rebuild snapshot**) and each eligible
-container host (**Rebuild**), along with the hosts currently using it.
+container host (showing when its image was built, the Claude Code and Codex versions recorded then, and **Rebuild** —
+re-preparing leaves installed agents alone while **Rebuild** updates them), along with the hosts currently using it.
 
 ### Tensorlake
 
@@ -245,11 +252,12 @@ have a page saying so.
   agent sessions on your Mac, SSH hosts, and standalone Tensorlake sandboxes added with **Add host**, plus (except Pi) a
   switch to show or hide the trust hint above the terminal. Sandbox sessions and container sessions trust their folders
   automatically regardless of these switches. See [Folder trust](/docs/using/start-a-session/#folder-trust).
-- **Conversation hooks**: [Grok](/docs/agents/grok/) and [Antigravity](/docs/agents/antigravity/) have an opt-in switch
-  to install persistent conversation hooks in the agent's configuration across all hosts so **Restart** can resume
-  conversations, plus a switch for the hook setup prompt and hint.
+- **Conversation tracking**: [Grok](/docs/agents/grok/) and [Antigravity](/docs/agents/antigravity/) have an opt-in
+  switch (**Set up conversation tracking hooks on all hosts at launch**) to install persistent conversation hooks in the
+  agent's configuration across all hosts so **Restart** can resume conversations, plus **Show conversation tracking
+  reminders** for the setup prompt and hint.
 - **[Antigravity (Farhelm)](/docs/using/work-in-a-session/#antigravity-farhelm-sessions)**: Explains that the
-  experimental protocol integration needs no hook or folder-trust setup.
+  experimental protocol integration needs no conversation-tracking hook or folder-trust setup.
 - **[Codex (Farhelm)](/docs/agents/codex/#codex-farhelm)**: Explains that the experimental protocol integration uses
   your existing Codex sign-in on the session host, links via **Open Codex folder trust** to the shared **Trust folders
   automatically in Codex** switch under **Codex**, and warns that Codex (Farhelm) can still save trust for a new project

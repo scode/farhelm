@@ -158,9 +158,9 @@ Here is what works differently from standard terminal Codex:
   readable cleanly; written into Codex's thread history on disk).
 - **Steering vs. queueing**: While a turn is running, pressing `Enter` steers the active turn immediately, while
   clicking **Queue** or pressing `Ctrl+Enter` queues your message to send after the current turn finishes. Queued
-  messages live in the host-side queue, survive disconnects and Farhelm restarts, show when they are waiting for a
-  stopped turn to finish, and can be pulled back with `Esc` (showing pending progress if take-back takes more than a
-  second).
+  messages live in the host-side queue, survive disconnects and Farhelm restarts, show when they are waiting for your
+  answer to a permission request or for a stopped turn to finish, and can be pulled back with `Esc` (showing pending
+  progress if take-back takes more than a second).
 - **Mid-session `/model`, `/effort`, and `/permission`**: Pick **Model** or **Effort** from the prompt strip or type
   `/model` or `/effort`. Choices apply on the next new turn (not on a steer) and show directly on the prompt strip right
   away — with `Next turn` while another turn is running, `Checking` once sent while Codex confirms them (during which

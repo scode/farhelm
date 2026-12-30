@@ -17,12 +17,14 @@ Grok reads its [hooks](/docs/how-it-works/agent-hook-injection/) from a file in 
 from a per-launch flag, so Farhelm never writes that file unless you opt in. The first time you pick **Grok Build 2.x**
 in the [session launcher](/docs/using/start-a-session/), Farhelm offers three choices:
 
-- **Set up and launch**: turns on hook setup for all hosts and launches the session.
-- **Launch without**: launches without changing Grok's configuration, and asks again next time.
+- **Set up and launch** (**Set up and replace** in **Replace with…**): turns on hook setup for all hosts and launches
+  the session.
+- **Launch without** (**Replace without** in **Replace with…**): launches without changing Grok's configuration, and
+  asks again next time.
 - **Don't ask again**: dismisses the launcher prompt across Farhelm without launching.
 
 You can also change this setting or restore dismissed prompts any time under **Settings** → **Agents** → **Grok Build
-2.x** (**Set up conversation hooks on all hosts at launch**).
+2.x** (**Set up conversation tracking hooks on all hosts at launch**).
 
 When enabled, Farhelm creates and keeps updated `~/.grok/hooks/farhelm.json` (or `$GROK_HOME/hooks/farhelm.json` if the
 supervisor has `GROK_HOME` set) before each Grok launch. Any manual hooks you have in other files keep working.

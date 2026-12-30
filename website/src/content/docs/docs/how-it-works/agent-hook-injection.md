@@ -107,7 +107,9 @@ installed elsewhere alone.
 
 When Farhelm skipped conversation tracking at launch for a known reason — host policy (`FARHELM_AGENT_HOOKS`), a Claude
 Code custom command passing `--settings` before `--`, or an unavailable Pi or OMP tracking extension — **Restart** and
-**Restart with…** name that cause directly and remember it even after you reopen the session.
+**Restart with…** name that cause directly and remember it even after you reopen the session (and whenever **Restart
+with…** is available for a session without a captured conversation, **Restart**'s hover help points straight to it in
+the **Restart** menu).
 
 For other cases, because hooks stay quiet in your terminal, diagnostics are written to the host's Farhelm state folder:
 
@@ -137,7 +139,7 @@ conversation ID (or session file path for Pi and OMP) from the agent's own histo
 [Find a conversation ID](/docs/agents/antigravity/#find-a-conversation-id) for Antigravity) and enter it under **More
 options** in the session launcher
 ([Continue a conversation you know](/docs/using/start-a-session/#continue-a-conversation-you-know)), or use **Restart
-with** where supported.
+with…** where supported.
 
 ## Next
 

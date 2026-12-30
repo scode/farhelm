@@ -16,12 +16,12 @@ Every session across your Mac and your remote hosts lives in one list in the sid
   alt="A single session row in the sidebar with callouts pointing to its status mark, agent and permission shield, host and folder line, and last-active age"
 />
 
-Hovering over a row opens a summary beside the sidebar with the full folder path, host, managed checkout details if any, start time, and last-active time. That hover works in **Compact** view too, where the second line is hidden.
+Hovering over a row opens a summary beside the sidebar with the full folder path, host (or sandbox/container recipe and host), ended details or host state when a status may be out of date, managed checkout details if any, start time, and last-active time. That hover works in **Compact** view too, where the second line is hidden.
 
 A few marks on a row carry details worth knowing:
 
 - **Permission shield.** Green means guarded or an approval mode; an amber slashed shield means YOLO or custom flags. Plain [shell sessions](/docs/agents/shells/) show `$_` or `%_` instead of a shield. Hover the shield to see the launch mode and full command (and, for [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) and [Codex (Farhelm)](/docs/agents/codex/#codex-farhelm), the model, effort, and mode requested at launch). For Claude, Grok, and Muse, if Farhelm sees the agent switch to an unrestricted mode during the run, the shield escalates to amber and stays amber until you restart or replace the session. For **Antigravity (Farhelm)** and **Codex (Farhelm)**, green requires current verified evidence that permission checks are active — the shield shows amber whenever Farhelm cannot verify current permissions (including while disconnected), while a broader-access request is pending, or after an unrestricted switch or possible bypass (hover the shield to see why; run-long warnings survive `/clear` and supervisor restarts until **Restart** or **Replace**). See [Permission modes](/docs/agents/#permission-modes) for what each mode means.
-- **Host mark.** Each row carries its host's icon and color (red laptop for your Mac and cloud for remote hosts by default). If a host becomes unreachable, its sessions stay in the list from the [helm](/docs/how-it-works/the-pieces/)'s last-known state with a still grey dot and a label such as `Waiting for supervisor`, rather than disappearing.
+- **Host mark.** Each row carries its host's icon and color (red laptop for your Mac and cloud for remote hosts by default). If a host becomes unreachable, its sessions stay in the list from the [helm](/docs/how-it-works/the-pieces/)'s last-known state with a still grey mark and a label describing why (such as `Connecting to host`, `Host unreachable, retrying`, `Host isn't running Farhelm`, or `Local supervisor not running`), rather than disappearing. Opening an unreachable session lets you click **Try now** directly (or follow the card's recovery step, such as **Update** in **Hosts**).
 - **Last-active age.** The short time on the right (`2m`, `3h`) is when the agent was last working or started waiting — idle screen redraws do not move it. Hover the age for the full timestamp.
 
 ## What the statuses mean
@@ -31,11 +31,11 @@ A few marks on a row carry details worth knowing:
   alt="Several session rows showing waiting, idle unread, and ended statuses with callouts explaining each state"
 />
 
-Unselected live rows show a colored dot beside the title; the currently open row uses shapes instead so the status stays legible over the selection highlight:
+Live rows show a colored shape beside the title (switching to white on the currently open row so the shape stays legible over the selection highlight):
 
-- **Running** *(pulsing green dot / circle)* — the agent is actively working. The pulse pauses while the Farhelm window is unfocused to save power.
-- **Waiting** *(red dot / triangle)* — the agent is asking a question, showing a blocking question form, or waiting for approval, or it reported itself blocked with `farhelm agent notify`. Claude, Codex, **Codex (Farhelm)**, Muse, and [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) report questions and approvals automatically; terminal Antigravity reports only the folder-trust prompt. Other agents show **Idle** while waiting unless they run `farhelm agent notify`. A blocked mark clears as soon as you switch to the session or type into it.
-- **Idle** *(blue dot / diamond when unread, grey dot / ring when read)* — the agent is alive and at rest. Opening a session marks it read automatically (and new output while you stay on it stays read); new work while you are viewing another session turns it unread again.
+- **Running** *(pulsing green circle)* — the agent is actively working. The pulse pauses while the Farhelm window is unfocused to save power.
+- **Waiting** *(red triangle)* — the agent is asking a question, showing a blocking question form, or waiting for approval, or it reported itself blocked with `farhelm agent notify`. Claude, Codex, **Codex (Farhelm)**, Muse, and [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) report questions and approvals automatically; terminal Antigravity reports only the folder-trust prompt. Other agents show **Idle** while waiting unless they run `farhelm agent notify`. A blocked mark clears as soon as you switch to the session or type into it.
+- **Idle** *(blue diamond when unread, grey ring when read)* — the agent is alive and at rest. Opening a session marks it read automatically (and new output while you stay on it stays read); new work while you are viewing another session turns it unread again.
 - **Exited** — the agent process ended, showing its exit code when known or `stopped by user` if you stopped it. Its terminal stays readable.
 - **Interrupted** — the host rebooted while the session was running.
 - **Error** — the agent could not start, or an [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) or **Codex (Farhelm)** session could not open or stay connected.
@@ -55,19 +55,19 @@ Use the status segments (**All**, **Running**, **Waiting**, **Idle**) and the ho
 
 ### Pin a session to the top
 
-Open a row's menu and choose **Pin to top** to keep a session anchored at the top of the list (or at the top of its group) above a separator. Drag the grip on a pinned row's left edge — or use **Move up** and **Move down** in its menu — to arrange pins in your own order. Pins stay put regardless of sort order or mute, survive **Restart** and **Replace**, and work even while a host is unreachable.
+Open a row's menu and choose **Pin to top** (or **Pin in group** for a grouped session) to keep a session anchored at the top of the list or its group above a separator. Drag the grip on a pinned row's left edge — or use **Move up** and **Move down** in its menu — to arrange pins in your own order. Pins stay put regardless of sort order or mute, survive **Restart** and **Replace**, and work even while a host is unreachable.
 
 ### Group related sessions
 
 To group sessions together across any combination of hosts, choose **Move to group** → **New group…** from a row's menu or the marked-rows menu. Once a group exists, you can move rows into it from the menu or by dragging a row's left-edge grip onto the group header or any member. Drag a row onto an ungrouped session (or onto the **Drop here to remove from group** strip when no ungrouped rows are visible) to take it out.
 
-Click a group header to collapse or expand it. A collapsed header shows a dot for its most urgent matching member — waiting red, then unread idle blue, then running green — and a blue left-edge stripe when it holds the session you currently have open. Right-click a group header (or open its `⋯` menu) to **Rename**, **Ungroup**, **Move up**, or **Move down**; a group disappears automatically once its last member leaves or is deleted.
+Click a group header to collapse or expand it. A collapsed header shows a mark for its most urgent matching member — waiting red, then unread idle blue, then running green — and a blue left-edge stripe when it holds the session you currently have open. Right-click a group header (or open its `⋯` menu) to **Rename**, **Ungroup**, **Move up**, or **Move down**; a group disappears automatically once its last member leaves or is deleted.
 
 Sort order, **Compact**, pins, and groups are stored by the [helm](/docs/how-it-works/the-pieces/) and shared across windows.
 
 ### Jump with the keyboard
 
-Press `Cmd+K` from anywhere — including inside a focused terminal — to open the quick switcher. It matches text across session titles, host names, and folder paths on every host, ignoring sidebar filters, pins, and groups. Picking a session hidden by your current filter resets the filter to **All** and opens it.
+Press `Cmd+K` from anywhere — including inside a focused terminal — to open the quick switcher. It matches multiple space-separated words across session titles, host names, and folder paths on every host (as well as `host:folder` destinations such as `build:~/src`), ignoring sidebar filters, pins, and groups. Picking a session hidden by your current filter resets the filter to **All** and opens it.
 
 You can also start sessions from the switcher:
 
@@ -173,7 +173,7 @@ Click the trash button to review trashed checkouts grouped by host, newest first
 - **Per-checkout delete button** — asks for confirmation in place inside that host's section (naming the checkout and host, with focus on **Cancel**) before permanently deleting that trashed checkout.
 - **Delete all** *(per host or in the dialog footer)* — asks once in place, listing the affected hosts, checkout count, and disk space before permanently deleting those trashed checkouts (unreachable hosts and checkouts already being removed are skipped).
 
-Deleting moves the folder aside and frees disk space in the background so your sessions stay responsive; the trash can turns upside down and bobs while any host is still freeing space. If background removal fails (for example, due to file permissions), the folder stays listed with the reason and a **Retry** button, and raises a notice in the navigation rail bell.
+Deleting moves the folder aside and frees disk space in the background so your sessions stay responsive; the trash can turns upside down and bobs while any host is still freeing space. If background removal fails (for example, due to file permissions), the folder stays listed with the reason (naming the failing file or folder when known), its current path on the host with a **Copy path** button, and a **Retry** button, and raises a notice in the navigation rail bell (which also includes **Copy path** while unresolved).
 
 ## Notices about a host
 

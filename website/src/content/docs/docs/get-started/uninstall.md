@@ -25,11 +25,11 @@ Remote hosts are uninstalled from inside the Farhelm app, one host at a time:
    of hosts, and shows a notice naming the kept data folder and any kept hook files on that machine.
 
 Remote uninstall leaves the host's Farhelm data folder (`~/.local/state/farhelm`), your project folders, any
-[managed checkouts](/docs/using/start-a-session/) (along with any cached repository copies kept in the background), and
-your installed coding agents untouched. If Farhelm installed conversation hook files for **Grok** or **Antigravity** on
-that host, uninstall leaves those files in place too and names any found in their standard locations along with how to
-delete them (a Grok hook under a custom `GROK_HOME` may not be listed). On Linux, your user `linger` setting is also
-left alone.
+[managed checkouts](/docs/using/start-a-session/) — along with any hidden `.farhelm-spares` folders holding cached
+repository copies inside your checkout folders, which you can delete by hand after uninstalling — and your installed
+coding agents untouched. If Farhelm installed conversation hook files for **Grok** or **Antigravity** on that host,
+uninstall leaves those files in place too and names any found in their standard locations along with how to delete them
+(a Grok hook under a custom `GROK_HOME` may not be listed). On Linux, your user `linger` setting is also left alone.
 
 If you only want Farhelm on your Mac to stop tracking a remote host without touching what is installed on it, use
 **Remove** in the host menu instead — see [Manage hosts](/docs/using/manage-hosts/).
@@ -84,10 +84,11 @@ When you are ready, run uninstall and confirm at the prompt (or pass `--yes` to 
   history, attachments, credentials, your list of hosts, preferences, and logs. Opening the Mac app from Finder,
   Spotlight, or the Dock does not inherit a shell's `XDG_STATE_HOME`, so both folders can exist at once; the command
   names each one that exists before asking and when it finishes. There is no `--purge` flag.
-- Your project folders, any managed checkouts (and any cached repository copies Farhelm kept in the background in your
-  checkout folder), your installed coding agents, and unrelated files in `~/Applications` or `~/.local/bin`. If Farhelm
-  installed hook files for **Grok** or **Antigravity**, uninstall leaves them in place and prints the paths found in
-  their standard locations along with how to delete them (a Grok hook under a custom `GROK_HOME` may not be listed).
+- Your project folders, any managed checkouts (along with any hidden `.farhelm-spares` folders holding cached repository
+  copies inside your checkout folders, which you can delete by hand after uninstalling), your installed coding agents,
+  and unrelated files in `~/Applications` or `~/.local/bin`. If Farhelm installed hook files for **Grok** or
+  **Antigravity**, uninstall leaves them in place and prints the paths found in their standard locations along with how
+  to delete them (a Grok hook under a custom `GROK_HOME` may not be listed).
 - Everything on your remote hosts, including sessions still running there.
 
 ### If uninstall refuses or stops partway
@@ -101,9 +102,10 @@ and finishes removing the app.
 
 If `farhelm uninstall` cannot run at all — or refuses with manual removal instructions (for example, on a volume where
 files cannot be locked) — stop your local sessions and quit Farhelm, then **reboot** your Mac with **Reopen windows when
-logging back in** turned off so the old local supervisor is no longer running. Before opening Farhelm again, move
-`~/Applications/Farhelm.app` (or the app copy path `farhelm uninstall` named, if you moved it) to the Trash, and remove
-`~/.local/bin/farhelm` only if it belongs to that installation (leaving other links and wrappers alone).
+logging back in** turned off so the old local supervisor is no longer running. After rebooting and before opening
+Farhelm again, check that `~/Applications/Farhelm.app` (or the app copy path `farhelm uninstall` named, if you moved it)
+is the Farhelm app you meant to remove, then move it to the Trash, and remove `~/.local/bin/farhelm` only if it belongs
+to that installation (leaving other links and wrappers alone).
 
 ## Delete saved data (optional)
 
@@ -117,7 +119,8 @@ rm -rf ~/.local/state/farhelm
 If you also set `XDG_STATE_HOME` in your shell, check and remove `$XDG_STATE_HOME/farhelm` as well — do not skip
 `~/.local/state/farhelm`, since an app opened from Finder or the Dock stores its data there. Deleting these folders
 removes session history, preferences, credentials, and your list of hosts, while leaving your project folders, managed
-checkouts, and coding agents intact.
+checkouts, and coding agents intact. If you used managed checkouts, you can also delete any hidden `.farhelm-spares`
+folders inside your checkout folders on your Mac or remote hosts.
 
 ## Related
 

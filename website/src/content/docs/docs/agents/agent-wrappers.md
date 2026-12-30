@@ -19,8 +19,9 @@ prefix in **Wrapper prefix**. A few typical examples:
 
 Farhelm puts your prefix in front of the command it builds for both the initial launch and **Restart**, then runs the
 combined line through non-login, non-interactive `bash -c` with Farhelm's own arguments single-quoted after your prefix.
-Quotes, variables, and Bash syntax in your prefix keep their usual shell meaning. There are no placeholders like `{cwd}`
-here — the session is already in its working folder when the prefix runs.
+Quotes, variables, and Bash syntax in your prefix keep their usual shell meaning, though login-shell aliases and
+unexported shell functions are not available — put programs on `PATH` or load functions inside the prefix. There are no
+placeholders like `{cwd}` here — the session is already in its working folder when the prefix runs.
 
 Wrapper prefixes work with built-in agents, Bash and Zsh shells, and [custom agents](/docs/agents/custom-agents/).
 Farhelm remembers the last wrapper prefix you launched with for each agent (launching without one clears that agent's

@@ -23,7 +23,8 @@ You do not need to wait on a session while one of these actions finishes. Switch
 it, and if it fails right away, the error stays visible on that session's row in the
 [session list](/docs/using/session-list/) and at the top when you reopen it. If the host has not answered after 20
 seconds, the row shows a neutral waiting line, and any late failure or unconfirmed outcome clears that line and lands in
-the navigation rail's **Notifications** bell instead (for single and bulk actions alike).
+the navigation rail's **Notifications** bell instead (for single and bulk actions alike). You can dismiss an error or
+waiting line without cancelling the action.
 
 ## The header's actions
 
@@ -93,19 +94,19 @@ before resuming.
 The agent, host, folder, and session title stay fixed in **Restart with…**—to switch agents in place use **Replace
 with…**, and to start in another folder or on another host use **Clone**. Farhelm validates your edited settings before
 stopping the running agent, so an invalid change leaves the session untouched. Even when plain **Restart** is greyed out
-because no conversation has been recorded yet, **Restart with…** stays available whenever the agent can resume a
-conversation you name by ID.
+because no conversation has been recorded yet, its hover help points to **Restart with…** whenever the agent can resume
+a conversation you name by ID or session file path.
 
 ## Replace and clone
 
 **Replace** creates a brand-new session with a fresh conversation in the same folder on the same host, using the same
 title and launch settings, and then deletes the old session. Farhelm creates the replacement before touching the
 original, so if the new launch fails, your old session is still there. If the new session starts successfully and
-removing the old one fails, Farhelm reports both sessions so you can clean up the old one by hand. When **Replace**
-finishes, Farhelm opens the replacement if you were still looking at the old session; if you switched elsewhere while it
-ran, you stay where you are. If a **Replace** triggers a
-[YOLO confirmation](/docs/using/start-a-session/#confirm-a-yolo-launch), you can choose **Replace as guarded instead**
-right from the prompt without opening the launcher.
+removing the old one fails (or cannot be confirmed), Farhelm tells you that the new session started and that the
+original may still exist so you can check and delete it by hand. When **Replace** finishes, Farhelm opens the
+replacement if you were still looking at the old session; if you switched elsewhere while it ran, you stay where you
+are. If a **Replace** triggers a [YOLO confirmation](/docs/using/start-a-session/#confirm-a-yolo-launch), you can
+choose **Replace as guarded instead** right from the prompt without opening the launcher.
 
 **Replace with…** (from the **Replace** button's caret menu, or the row menu) opens the session launcher pre-filled from
 the session so you can change what runs in place—switch to a different agent or custom command, adjust model, effort,
@@ -239,12 +240,14 @@ editor instead of running inside a terminal, so a few lifecycle details work dif
   above a separator line—with any unfinished tool calls marked cancelled—or is replaced by the agent's own replay of the
   conversation if it reloads rather than resuming in place.
 - **Drafts and queued prompts**: **Restart** keeps your current draft in the prompt editor (and if the agent exited
-  while you were typing, you can still copy your draft). Prompts still waiting in the host's prompt queue when you
-  **Restart** are not carried into the new run: Farhelm clears the queue, warns about messages the agent did not receive
-  (or may not have received), and lets you recall each one with `Up` along with its attached files and voice recordings
-  (naming any missing files so you can attach them again).
-  After a host reboot, while Farhelm stays open, the interrupted session keeps the last queue the app saw so you can
-  copy those messages before restarting or replacing.
+  while you were typing, you can still copy your draft). While **Replace** is running or waiting on a YOLO confirmation,
+  the prompt editor stays visible and read-only so you can still select and copy your draft without losing new writing
+  (with a **Cancel** button beside it during YOLO confirmation to resume editing). Prompts still waiting in the host's
+  prompt queue when you **Restart** are not carried into the new run: Farhelm clears the queue, warns about messages the
+  agent did not receive (or may not have received), and lets you recall each one with `Up` along with its attached files
+  and voice recordings (naming any missing files so you can attach them again). After a host reboot, while Farhelm stays
+  open, the interrupted session keeps the last queue the app saw so you can copy those messages before restarting or
+  replacing.
 - **Codex (Farhelm) active-goal check and Restart with…**: before stopping or resuming a **Codex (Farhelm)**
   conversation, Farhelm checks whether a goal is active; if active or unknown, it asks for explicit confirmation
   (starting on **Cancel**; skipped by bulk **Restart/Replace**) because Codex may start work and spend money before your
