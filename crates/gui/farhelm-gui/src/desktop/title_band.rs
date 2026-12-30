@@ -2,8 +2,8 @@
 //! (R-N25GD), ported from the old app's `window_chrome.rs` and `assets/click-detail.js` at
 //! reference commit `24bc0580`.
 //!
-//! R-N25GD's rule: pressing anywhere on the band's empty background and moving drags the window, and double-clicking
-//! there zooms it (repeating restores the prior frame); a single click without movement never zooms. Empty background is
+//! Pressing anywhere on the band's empty background and moving drags the window. Double-clicking there follows macOS's
+//! title-bar double-click setting (R-N25GD, R-656ZK). A single click without movement never acts. Empty background is
 //! everything in the band but its controls (buttons, tabs, the version readout, the sidebar's resize edge) and its text;
 //! the wordmark, the gaps and the band's top and bottom edges count as background, and so does the main pane's half with
 //! no session open. Controls, text and the terminal keep their own interactions.
@@ -23,14 +23,11 @@
 //! - **Text claims a press through [`claims_presses`]**, which marks the press without preventing its default: a press
 //!   on text is still an ordinary press on the page's empty space for the focus rules, so focus goes home as on any
 //!   other empty press, but it does not move the window.
-//! - **What a press does is [`decide`]**, the old `decide_press`: a primary press on empty background drags; a repeat
-//!   (GPUI's click count, which on macOS is AppKit's, so it follows the system's double-click speed) zooms, but only when
-//!   the press before it, anywhere in the window, was also a primary press on the same row's empty background, so a
-//!   press on a tab followed quickly by one beside it neither zooms nor drags (the old "eligibility"). No repeat ever
-//!   drags, so a triple-click cannot fling the window. Nothing acts in native fullscreen, where the window has no frame
-//!   to move or zoom. A zoom is always a zoom, whatever the system's "double-click a window's title bar to" setting,
-//!   because the old app's band toggled the window's maximized state the same way and R-N25GD says the double-click
-//!   zooms (GPUI's `titlebar_double_click`, which follows that setting, is not used).
+//! - **Which presses pair up** is [`decide`]'s job. On macOS GPUI gets the click count from AppKit, so the system's
+//!   double-click speed applies. A repeat counts only if the previous press anywhere in the window was also a primary
+//!   press on the same row's empty background. That keeps a press on a tab followed quickly by one beside it from
+//!   acting on the window. No repeat ever drags, so a triple-click cannot fling the window. Nothing acts in native
+//!   fullscreen.
 //! - **Text has to opt in.** Anything in a band row that is text, not a control, must be wrapped in
 //!   [`claims_presses`], or a press on it moves the window; a new row's text is the easy one to miss.
 //!
@@ -73,7 +70,7 @@ pub fn traffic_light_room(window: &Window) -> Option<Pixels> {
     (ON && !window.is_fullscreen()).then_some(TRAFFIC_LIGHT_ROOM)
 }
 
-/// One of the rows that make up the band. Two presses pair up for a zoom only on the same row.
+/// Two presses pair up for a double-click only on the same row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
     /// The sidebar's app bar (the wordmark and the version readout).
@@ -89,13 +86,12 @@ pub enum Row {
     LinuxTitleBar,
 }
 
-/// What one press on the band does. Exactly one of these per press: no press both drags and zooms. A drag starts only
-/// once the pointer moves with the button held (see [`band`]).
+/// A press can arm a drag or complete a double-click, never both. The platform decides what the double-click does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PressAction {
     /// Start the window's native move; it moves only if the pointer moves, so a click alone does nothing.
     Drag,
-    /// Zoom the window, or restore it from zoom.
+    /// Follow the macOS title-bar setting (R-N25GD, R-656ZK) or maximize/restore on Linux (R-8DCBW).
     Zoom,
     /// Leave the press to whatever else handles it.
     None,
@@ -146,7 +142,7 @@ struct Presses {
 /// distance.
 const DRAG_THRESHOLD: Pixels = px(2.);
 
-/// What a decided press does: the window's move or zoom in the app, a recorder in tests.
+/// The app dispatches the window gesture. Tests can record it before native handling.
 type Act = std::rc::Rc<dyn Fn(PressAction, &mut Window, &mut App)>;
 
 impl Global for Presses {}
@@ -430,7 +426,7 @@ fn drag(event: &MouseMoveEvent, window: &mut Window, cx: &mut App) -> bool {
 }
 
 /// Mark `element` (text in the band: the version readout until it becomes a control, a label) as keeping its presses:
-/// a press on it neither drags nor zooms the window. Its default is left alone, so the focus rules treat the press as
+/// a press on it starts no window gesture. Its default is left alone, so the focus rules treat the press as
 /// any other press on the page's empty space.
 pub fn claims_presses<E: InteractiveElement + ParentElement>(element: E) -> E {
     element
@@ -438,8 +434,8 @@ pub fn claims_presses<E: InteractiveElement + ParentElement>(element: E) -> E {
         .on_mouse_down(MouseButton::Left, |_, _, cx| presses(cx).claimed = true)
 }
 
-/// Make `element` one of the band's rows: a press on its empty background drags the window, and a double-click there
-/// zooms it (see the module docs). Only on macOS; elsewhere the row is returned as it was.
+/// On macOS, dragging the row's empty background moves the window and a double-click there follows macOS's
+/// title-bar double-click setting (R-N25GD, R-656ZK). Elsewhere the row is returned as it was.
 pub fn row<E: InteractiveElement + ParentElement>(element: E, row: Row) -> E {
     if ON {
         band(element, row, move |action, window, cx| {
@@ -485,7 +481,7 @@ pub(super) fn band<E: InteractiveElement + ParentElement>(
 }
 
 /// Share click pairing and drag arming across direct and veiled presses. In particular, a
-/// double-click cannot start on one row and zoom on the other.
+/// double-click cannot start on one row and act on the other.
 fn background_press(
     row: Row,
     act: &Act,
@@ -520,7 +516,8 @@ pub(crate) struct Decisions(pub(crate) Vec<(Row, PressAction)>);
 #[cfg(test)]
 impl Global for Decisions {}
 
-/// Perform a press `row` decided on the real window (or, in a test that installed [`Decisions`], record it).
+/// The macOS band delegates double-clicks to AppKit (R-N25GD, R-656ZK). The drawn Linux bar always toggles
+/// maximization (R-8DCBW). Tests that install [`Decisions`] see the gesture before either platform handles it.
 fn act(row: Row, action: PressAction, window: &mut Window, cx: &mut App) {
     #[cfg(test)]
     if cx.has_global::<Decisions>() {
@@ -528,10 +525,11 @@ fn act(row: Row, action: PressAction, window: &mut Window, cx: &mut App) {
         return;
     }
     #[cfg(not(test))]
-    let _ = (row, cx);
+    let _ = cx;
     match action {
         PressAction::Drag => window.start_window_move(),
-        PressAction::Zoom => window.zoom_window(),
+        PressAction::Zoom if row == Row::LinuxTitleBar => window.zoom_window(),
+        PressAction::Zoom => window.titlebar_double_click(),
         PressAction::None => {}
     }
 }

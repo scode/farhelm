@@ -568,8 +568,8 @@ linux/prompt-body--dark.png 39b23e47bdac0482f838a109e928439082d7734c
 linux/prompt-body--light.png f022017f94a22015bad009d7f8cbbb496021b566
 linux/prompt-host-text--dark.png 199007c733541188ae3b7cf41f23f99c5707b80b
 linux/prompt-host-text--light.png 15dee6b0d9b05fe61960d26bfbf579fe32653115
-linux/quick-switcher-custom-agents--dark.png b5607b63ac9363289ad0b63872b8ed3696d2b40b
-linux/quick-switcher-custom-agents--light.png 85e6caaa37b3422598d2a86ec8f2cc2b34115f1b
+linux/quick-switcher-custom-agents--dark.png 466dad4171812675ef80ec5d6ae934b58dfe8e9e
+linux/quick-switcher-custom-agents--light.png 371ee7b8a77d051e3e462e1069a259b51b62833c
 linux/quick-switcher-query--dark.png dc173ddfbaf1a567bdbe355f3eab2433c1e7ef12
 linux/quick-switcher-query--light.png bc3f8e2d750373e3032c7b5023480dd59a4eb627
 linux/quick-switcher-sessions--dark.png 693b1c00be2657807facb29b912e6f08aba94aef

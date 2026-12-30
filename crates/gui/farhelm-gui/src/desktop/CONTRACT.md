@@ -115,8 +115,8 @@ own schedule and state transitions are the desktop crate's; the user-facing upda
 ## Summary
 
 - R-656ZK: On macOS the sidebar's and the session's top rows are the title band, where a drag moves the window and a
-  double-click zooms it; text placed in a band row, and any control there not built on `Button`, must be wrapped in
-  `claims_presses` to keep its presses.
+  double-click follows macOS's title-bar double-click setting. Text placed in a band row, and any control there not
+  built on `Button`, must be wrapped in `claims_presses` to keep its presses.
 - R-43VDK: The client-helm edge has no version hello: the desktop app talks only to the helm it embeds, which is its own
   build.
 - R-J3YS3: The updater's published notice identity changes when a request starts or first joins a run, or when an

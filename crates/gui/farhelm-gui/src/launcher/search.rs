@@ -1114,7 +1114,8 @@ fn model_field(inputs: &Inputs<'_>) -> bool {
 }
 
 /// The line shown when `value` under `scope` offers no rows (the old `empty_search_message`); `None` for an empty box.
-/// A model miss names the Model field only where the form shows one (R-PZ31S).
+/// A model miss names the Model field only where the form shows one. An empty template catalog is informational
+/// because changing the query cannot turn up any templates (R-PZ31S).
 fn empty_message(
     scope: Scope,
     value: &str,
@@ -1174,6 +1175,7 @@ fn empty_message(
             Scope::Github => {
                 return Some(repository_empty_message(value, inputs.repository_history));
             }
+            Scope::Templates if matches!(inputs.templates, Ok([])) => ("No templates yet", false),
             Scope::Templates => ("No template matches", true),
         }
     };

@@ -41,7 +41,7 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 - R-SJJ3S: The merged terminal-tabs-and-session-actions row continues the app surface to the top edge, aligned with the
   sidebar's app bar at 48px high.
 - R-N25GD: On macOS the two top rows form a full-width title band: dragging its empty background moves the window and
-  double-clicking zooms (background defined in detail).
+  double-clicking follows macOS's title-bar double-click setting (background defined in detail).
 - R-ZF97Y: On Linux the app's own rows keep their existing appearance and gain no title-band drag or zoom behavior; the
   title bar the window may draw above them is R-8DCBW's.
 - R-8DCBW: On Linux, where the compositor draws no title bar, the main window and the notices window draw one of their
@@ -141,9 +141,9 @@ keyboard-focus part; the session list's own rows and filters are in the session-
   after the first `:` starts with `/`.
 - R-SXMET: Every quick switcher match is reachable by scrolling; if the helm's listing cap cut the snapshot, the
   switcher says only the most recently active sessions were searched.
-- R-KBCWJ: Quick switcher rows show the harness mark, title and host:path (home abbreviated), with the host's chosen
-  mark, status glyph and activity age on the right. Hover help names the agent and gives the status details and last
-  activity time.
+- R-KBCWJ: Quick switcher rows show the harness mark, title and host:path (home abbreviated, long paths cut at the
+  start), with the host's chosen mark, status glyph and activity age on the right. Hover help names the agent, host,
+  full directory, status details and last activity time.
 - R-5Z8ZW: For each typed word, matching characters in the values a row shows are marked at the first word-start
   occurrence, else the first unbroken one, else the leftmost scattered characters.
 - R-4F4BY: Arrow keys choose and Enter opens the selected session even during a pending session action. The first match
@@ -158,7 +158,8 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 - R-ZRXNE: The empty quick switcher field shows search and naming examples, and the navigation keys stay visible below
   the results.
 - R-WWYEG: A loading quick switcher says loading (not no matches) and Enter picks nothing until a reply arrives; a
-  failed read says so.
+  failed read says so. When a complete listing has no sessions, or there are no templates, it says there are none yet.
+  An empty template catalog also offers **Open Templates**, which Enter in the search field never presses.
 - R-S1SXV: With text typed, a pinned "New session named X" row follows the matches. It starts selected for a search with
   no matches, except while loading. Losing the selected session never selects New (R-4F4BY).
 - R-NS099: Picking "New session named X" opens New with that name, the default launch target and directory, and
@@ -330,8 +331,8 @@ test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_band_rows_are_48_high_at_t
 
 Together the sidebar's app bar and the merged session row form the window's title band, which spans the whole width of
 the window and behaves like a classic title bar: pressing anywhere on its empty background and moving drags the window;
-double-clicking there zooms it, and repeating the gesture restores the prior frame; a single click without movement
-never zooms.
+double-clicking there follows macOS's title-bar double-click setting (zoom, fill, minimize, or do nothing). A single
+click without movement never acts.
 
 Empty background is everything in the band except its controls (buttons, tabs, the version readout, the sidebar's resize
 edge) and its text. The wordmark counts as background, like a title, and so do the gaps between and around controls and
@@ -669,10 +670,13 @@ test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_reply_is
 
 ### R-KBCWJ: Switcher rows
 
-The host mark is the host's chosen mark. Hover help names the agent and gives the status details and last activity time.
+The host mark is the host's chosen mark. Long working directories truncate from the start so the trailing path stays
+visible. Hover help names the agent, host, full unabbreviated directory, status details and last activity time.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_row_draws_its_hosts_chosen_mark_to_the_right_of_the_destination,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_long_folder_keeps_its_matching_tail,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::row_help_gives_the_escaped_host_and_full_folder,
 review
 
 ### R-5Z8ZW: Marking the matched characters
@@ -733,7 +737,9 @@ enforced_by: review
 ### R-WWYEG: Loading and a failed read
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::loading_picks_nothing_and_a_failed_read_says_so
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::loading_picks_nothing_and_a_failed_read_says_so,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::only_a_complete_empty_reply_says_no_sessions_yet,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::an_empty_catalog_offers_open_templates_without_taking_enter
 
 ### R-S1SXV: The New row
 

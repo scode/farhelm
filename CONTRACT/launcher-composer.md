@@ -99,10 +99,11 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 - R-P3FVM: Beyond R-CZ78B, accepting a host search action also clears the search without launching.
 - R-17G3N: Accepting a search result applies it and clears the box while keeping focus there, except Custom moves focus
   to its flags editor.
-- R-PZ31S: Scoped queries with no results show a live reason (missing name, no match, pending list, folder or setup
-  history not read, or repository owner/repo form); on the Agent tab, an unmatched effort or permission query with no
-  offered row asks for a harness first when none is chosen, and an effort word waits for a model list its agent still
-  needs (detail). On a failed or offline folder read suggest typing a path only when the folder can change.
+- R-PZ31S: Scoped queries with no results show a live reason (missing name, no match, pending list, empty template
+  catalog, folder or setup history not read, or repository owner/repo form); on the Agent tab, an unmatched effort or
+  permission query with no offered row asks for a harness first when none is chosen, and an effort word waits for a
+  model list its agent still needs (detail). On a failed or offline folder read suggest typing a path only when the
+  folder can change.
 - R-VPVPC: Invalid `gh:` input cannot launch a hidden existing directory.
 - R-ZN25R: Host, installation, destination, title, title auto-numbering state, agent or observed configuration changes
   invalidate an undispatched checkout preview; late responses cannot restore it or steal focus.
@@ -456,20 +457,21 @@ test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::custom_from_searc
 
 ### R-PZ31S: Why a scoped query found nothing
 
-The reason shows in the results area: a missing name, no matching choice, a pending model or template list, or the
-owner/repo form a repository needs. A `folder:` or `recent:` query says that nothing matches only when no history it
-searches is still unread: the chosen host's, and for recent setups also the launches into new environments. Otherwise it
-says that the history is loading, could not be loaded, or cannot be searched because the host is not connected. On a
-failed or offline folder read suggest typing a path only when the folder can change. With no host chosen, or with a new
-environment as the destination and the host chosen before not connected, there is no host history to wait for. Unknown
-model ids belong in the model field, which the reason names only where the form shows one. On the Agent tab, an
-unmatched effort or permission word, or an `effort:` or `perms:` query with no offered row, asks for a harness first
-when none is chosen (R-6HS4Y says when an agent no longer offered counts as none). With a built-in agent chosen there
-that offers efforts, an effort word or `effort:` query with no offered row says, until the model list is read, that the
-efforts are loading or could not be loaded. Such a word offers no session name meanwhile (R-CZ78B).
+The reason shows in the results area: a missing name, no matching choice, a pending model or template list, an empty
+template catalog, or the owner/repo form a repository needs. A `folder:` or `recent:` query says that nothing matches
+only when no history it searches is still unread: the chosen host's, and for recent setups also the launches into new
+environments. Otherwise it says that the history is loading, could not be loaded, or cannot be searched because the host
+is not connected. On a failed or offline folder read suggest typing a path only when the folder can change. With no host
+chosen, or with a new environment as the destination and the host chosen before not connected, there is no host history
+to wait for. Unknown model ids belong in the model field, which the reason names only where the form shows one. On the
+Agent tab, an unmatched effort or permission word, or an `effort:` or `perms:` query with no offered row, asks for a
+harness first when none is chosen (R-6HS4Y says when an agent no longer offered counts as none). With a built-in agent
+chosen there that offers efforts, an effort word or `effort:` query with no offered row says, until the model list is
+read, that the efforts are loading or could not be loaded. Such a word offers no session name meanwhile (R-CZ78B).
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::empty_results_say_why_and_warn_only_on_a_miss,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::a_fixed_folder_suppresses_only_the_path_advice,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::an_empty_template_catalog_is_not_a_search_miss,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::choice_words_before_a_harness_say_to_choose_one,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_scoped_miss_says_why_and_enter_changes_nothing,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::choice_words_treat_a_retired_agent_as_none_but_not_a_shell,
