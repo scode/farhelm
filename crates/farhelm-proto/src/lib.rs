@@ -2015,6 +2015,7 @@ impl RestartOffer {
         kind: AgentKind,
         launch_kind: LaunchKind,
         is_shell: bool,
+        undeclared_command: bool,
         ended: bool,
         hook_setup: &PersistentHookSetup,
     ) -> Option<String> {
@@ -2059,6 +2060,9 @@ impl RestartOffer {
                         .to_string(),
                 }
             }
+            RestartOffer::NoConversationReporting if undeclared_command => return Some(
+                "Restart needs this session's own conversation, and this command was started without an agent type, so Farhelm didn't track one. To track conversations, use Replace with… in the app and choose an agent type. Replace starts the session over".to_owned()
+            ),
             RestartOffer::NoConversationReporting => {
                 "Farhelm can't track a conversation to resume for this session".to_string()
             }
@@ -7866,6 +7870,42 @@ mod tests {
         let _ = resolved;
     }
 
+    /// The same command text with and without a declaration must get
+    /// distinct advice even when both launches have the generic kind.
+    #[farhelm_testtrace::test]
+    fn command_restart_refusal_uses_the_declaration() {
+        for agent in [None, Some(LaunchHarness::OpenCode)] {
+            let launch = SessionLaunch::Command(CommandLaunch {
+                custom_agent: None,
+                command: "opencode".into(),
+                agent,
+                yolo: false,
+                resume: None,
+            });
+            let reason = RestartOffer::NoConversationReporting
+                .unavailable_reason(
+                    AgentKind::Generic,
+                    LaunchKind::Command,
+                    launch.is_shell(),
+                    launch.is_undeclared_command(),
+                    false,
+                    &PersistentHookSetup::NotRequested,
+                )
+                .unwrap();
+            assert_eq!(
+                reason.contains("started without an agent type"),
+                agent.is_none(),
+                "{reason}"
+            );
+            assert_eq!(
+                reason.contains("choose an agent type"),
+                agent.is_none(),
+                "{reason}"
+            );
+            assert!(reason.contains("Replace"), "{reason}");
+        }
+    }
+
     /// Bash has no agent conversation. Every refusal should lead back to
     /// the app's shell replacement action, without changing an offered Resume.
     #[farhelm_testtrace::test]
@@ -7880,6 +7920,7 @@ mod tests {
                 AgentKind::Generic,
                 LaunchKind::Agent,
                 true,
+                false,
                 true,
                 &PersistentHookSetup::NotRequested,
             );
@@ -7907,6 +7948,7 @@ mod tests {
                     LaunchKind::Agent,
                     false,
                     false,
+                    false,
                     &PersistentHookSetup::Installed
                 )
                 .as_deref(),
@@ -7917,6 +7959,7 @@ mod tests {
                 .unavailable_reason(
                     AgentKind::Muse,
                     LaunchKind::Command,
+                    false,
                     false,
                     false,
                     &PersistentHookSetup::Installed
@@ -7938,7 +7981,14 @@ mod tests {
             (AgentKind::Custom, LaunchKind::Agent),
         ] {
             let reason = RestartOffer::NotCaptured
-                .unavailable_reason(kind, launch, false, false, &PersistentHookSetup::Installed)
+                .unavailable_reason(
+                    kind,
+                    launch,
+                    false,
+                    false,
+                    false,
+                    &PersistentHookSetup::Installed,
+                )
                 .unwrap();
             assert!(reason.contains("Replace"), "{reason}");
             assert!(!reason.contains("Restart with"), "{reason}");
@@ -7956,7 +8006,7 @@ mod tests {
         ] {
             let reason = |setup| {
                 RestartOffer::NotCaptured
-                    .unavailable_reason(kind, LaunchKind::Agent, false, false, setup)
+                    .unavailable_reason(kind, LaunchKind::Agent, false, false, false, setup)
                     .expect("there is no conversation to resume")
             };
             let missing = reason(&PersistentHookSetup::NotRequested);
@@ -8044,6 +8094,7 @@ mod tests {
                         LaunchKind::Agent,
                         false,
                         false,
+                        false,
                         &PersistentHookSetup::Installed,
                     )
                     .unwrap();
@@ -8066,6 +8117,7 @@ mod tests {
                     LaunchKind::Agent,
                     false,
                     false,
+                    false,
                     &PersistentHookSetup::Installed,
                 )
                 .unwrap();
@@ -8073,6 +8125,7 @@ mod tests {
                 .unavailable_reason(
                     kind,
                     LaunchKind::Agent,
+                    false,
                     false,
                     true,
                     &PersistentHookSetup::Installed,
@@ -8146,6 +8199,7 @@ mod tests {
                     .unavailable_reason(
                         AgentKind::AntigravityAcp,
                         LaunchKind::Agent,
+                        false,
                         false,
                         ended,
                         &PersistentHookSetup::Installed,
@@ -11064,6 +11118,7 @@ mod tests {
                     .unavailable_reason(
                         AgentKind::Codex,
                         LaunchKind::Agent,
+                        false,
                         false,
                         false,
                         &PersistentHookSetup::Installed

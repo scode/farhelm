@@ -3,7 +3,7 @@
 [Effort brief](../user-experience-tweaks.md)
 
 - [Agent commands](#agent-commands) (1)
-- [Agent setup and restart](#agent-setup-and-restart) (5)
+- [Agent setup and restart](#agent-setup-and-restart) (2)
 - [Checkouts and trash](#checkouts-and-trash) (6)
 - [Containers and sandboxes](#containers-and-sandboxes) (6)
 - [Conversations and agent activity](#conversations-and-agent-activity) (11)
@@ -31,25 +31,13 @@
 
 ## Agent setup and restart
 
-- [`reporter-setup-failure-gives-no-cause.md`](reporter-setup-failure-gives-no-cause.md) — When Farhelm cannot set up
-  tracking for a Pi or OMP session, the notification says Restart won't work but gives neither the cause, which Farhelm
-  knows, nor a fix.
-
 - [`hook-log-guide-misses-skipped-launches.md`](hook-log-guide-misses-skipped-launches.md) — The guide says a session's
   hook log shows whether hooks were added or skipped, but Farhelm never writes that there and the guide does not say how
   to find the session's ID.
 
-- [`undeclared-command-called-unsupported-agent.md`](undeclared-command-called-unsupported-agent.md) — A session started
-  from the Command tab with no agent type, such as plain claude, says that Farhelm can't resume this agent and never
-  names the missing agent type as the reason.
-
 - [`grok-restart-reason-too-technical.md`](grok-restart-reason-too-technical.md) — Hovering over the greyed Restart of a
   new Grok Build session shows several sentences about verified records and IDs instead of saying to wait for the first
   reply.
-
-- [`grok-launch-refusal-hides-missing-program.md`](grok-launch-refusal-hides-missing-program.md) — Launching Grok where
-  it is not installed, or where its first start takes over 5 seconds, says to check `grok --version` and upgrade from
-  1.x (`supervisor/src/launch.rs:2222`), never that it was not found or ran out of time.
 
 ## Checkouts and trash
 

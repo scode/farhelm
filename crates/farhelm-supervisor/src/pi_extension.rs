@@ -101,6 +101,9 @@ pub(crate) fn reporter_asset(kind: farhelm_proto::AgentKind) -> Option<VendorAss
 /// Any other content, and anything that is not a regular file (a link
 /// included), is refused and left alone.
 ///
+/// Launch appends the full error chain to the session notification. The
+/// shared reader already names the path and includes the underlying cause.
+///
 /// Launches may run this at the same time for the same asset. All of them
 /// write the same bytes, each by renaming a complete file into place, so a
 /// reader sees either the old copy or a whole one.
@@ -109,22 +112,29 @@ pub(crate) async fn materialize_asset(
     asset: &VendorAsset,
 ) -> anyhow::Result<PathBuf> {
     let directory = state_dir.join("integrations").join(asset.directory);
-    crate::ensure_private_dir(&directory).await?;
+    crate::ensure_private_dir(&directory)
+        .await
+        .with_context(|| {
+            format!(
+                "Farhelm couldn't prepare the tracking folder {}",
+                directory.display()
+            )
+        })?;
     let path = directory.join(asset.file_name);
     // Compared as raw bytes: a cut can fall inside a character, and decoding
     // would replace that character and hide that the file is a beginning of
     // the expected one. One byte more than expected tells a longer file apart.
     let existing = crate::agent_kind::read_file_start(&path, asset.source.len() + 1)
         .await
-        .with_context(|| format!("verifying the existing {} extension", asset.directory))?
+        .context("Farhelm couldn't check the tracking file")?
         .unwrap_or_default();
     if existing == asset.source {
         return Ok(path);
     }
     if !asset.source.starts_with(&existing) {
         anyhow::bail!(
-            "the existing {} extension does not contain Farhelm's expected bytes",
-            asset.directory
+            "{} differs from the tracking file this version of Farhelm installs. Remove it so Farhelm can reinstall it on the next launch.",
+            path.display()
         );
     }
     let destination = path.clone();
@@ -133,8 +143,18 @@ pub(crate) async fn materialize_asset(
         crate::files::overwrite_private_file_sync(&destination, source, &crate::files::RealFs)
     })
     .await
-    .context("joining the extension's write")?
-    .with_context(|| format!("publishing the {} extension", asset.directory))?;
+    .with_context(|| {
+        format!(
+            "Farhelm couldn't confirm that it wrote the tracking file {}",
+            path.display()
+        )
+    })?
+    .with_context(|| {
+        format!(
+            "Farhelm couldn't write the tracking file {}",
+            path.display()
+        )
+    })?;
     Ok(path)
 }
 
@@ -189,7 +209,14 @@ mod tests {
         let error = materialize(state.path())
             .await
             .expect_err("mismatched collision must be refused");
-        assert!(format!("{error:#}").contains("does not contain Farhelm's expected bytes"));
+        let reason = format!("{error:#}");
+        assert!(
+            reason.contains(&path.display().to_string())
+                && reason.contains("Remove it")
+                && reason.contains("next launch"),
+            "{reason}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"not Farhelm's extension");
     }
 
     /// A file that a power loss left empty or cut short is written again,
@@ -313,7 +340,17 @@ mod tests {
         let error = materialize_asset(state.path(), &OMP_ASSET)
             .await
             .expect_err("mismatched collision must be refused");
-        assert!(format!("{error:#}").contains("does not contain Farhelm's expected bytes"));
+        let reason = format!("{error:#}");
+        assert!(
+            reason.contains(&collision.display().to_string())
+                && reason.contains("Remove it")
+                && reason.contains("next launch"),
+            "{reason}"
+        );
+        assert_eq!(
+            std::fs::read(&collision).unwrap(),
+            b"not Farhelm's extension"
+        );
     }
 
     /// The gated asset publishes BESIDE the gateless `v1` bytes, never over

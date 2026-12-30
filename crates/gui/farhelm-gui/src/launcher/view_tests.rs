@@ -6650,8 +6650,8 @@ fn home_end_up_and_space_in_the_host_list(cx: &mut TestAppContext) {
 
 /// The Command tab's agent type says which agent the command runs, so Farhelm can track and resume it (R-FZ2CQ: the
 /// optional declared agent type); declaring one offers the `{farhelm_args}` hint and Resume, and None takes them away
-/// again. Why this matters: Resume is only meaningful for a declared agent, so without the choice a command launch
-/// could never be resumed, and Resume offered without it would promise something Farhelm cannot do.
+/// again. With None selected, the visible note must explain why Resume is missing. Leaving it on screen after
+/// a declaration would contradict the Resume control beside it.
 #[gpui::test]
 fn declaring_the_commands_agent_type_offers_resume(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
@@ -6664,6 +6664,8 @@ fn declaring_the_commands_agent_type_offers_resume(cx: &mut TestAppContext) {
         !drawn(cx, "launcher-resume"),
         "the premise: no Resume without an agent type"
     );
+    let note = "With no agent type, Farhelm won't track";
+    assert!(painted(cx, note));
     test_support::click(cx, "launcher-command-agent");
     test_support::click(cx, "launcher-command-agent-option-Codex");
     assert_eq!(draft(cx).command.agent, Some(LaunchHarness::Codex));
@@ -6671,6 +6673,7 @@ fn declaring_the_commands_agent_type_offers_resume(cx: &mut TestAppContext) {
         drawn(cx, "launcher-resume"),
         "Resume is offered for a declared agent"
     );
+    assert!(!painted(cx, note));
     assert!(
         painted(cx, "Put {farhelm_args}"),
         "and the farhelm_args hint"
@@ -6679,6 +6682,7 @@ fn declaring_the_commands_agent_type_offers_resume(cx: &mut TestAppContext) {
     test_support::click(cx, "launcher-command-agent-option-none");
     assert_eq!(draft(cx).command.agent, None);
     assert!(!drawn(cx, "launcher-resume"), "and goes with None");
+    assert!(painted(cx, note));
 }
 
 /// A wrapper needn't name the agent or its flags. Show Claude's tracking caveat alongside the placeholder help

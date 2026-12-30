@@ -3238,6 +3238,9 @@ pub struct SessionSnapshot {
     /// The generic agent kind alone cannot identify a shell. Retain
     /// the launch's own classification for Restart's recovery advice.
     pub is_shell: bool,
+    /// Keep the command's declaration separate from the generic agent
+    /// kind so Restart can explain how to supply a missing type.
+    pub undeclared_command: bool,
     /// The durable launch category. A command can declare the same agent kind as a composed agent launch.
     pub launch_kind: LaunchKind,
     pub resume_template: Option<Vec<String>>,
@@ -3283,6 +3286,7 @@ impl SessionSnapshot {
             self.kind,
             self.launch_kind,
             self.is_shell,
+            self.undeclared_command,
             ended,
             &self.persistent_hook_setup,
         )
@@ -3639,7 +3643,7 @@ impl HookSkips {
             (FarhelmArgsMode::Legacy, _) => Some(HookSkip::Legacy(refusal.reason())),
             (_, Some(TrackingSkip::UserSettingsFlag)) => Some(HookSkip::UserSettingsFlag),
             (_, Some(TrackingSkip::ReporterUnavailable) | None) => {
-                Some(HookSkip::ReporterUnavailable)
+                Some(HookSkip::ReporterUnavailable(None))
             }
         };
         Self { tracking, notice }
@@ -9383,6 +9387,7 @@ impl Supervisor {
             kind: snapshot.kind,
             launch_kind: row.launch.launch_kind(),
             is_shell: row.launch.is_shell(),
+            undeclared_command: row.launch.is_undeclared_command(),
             resume_template: snapshot.resume_template,
             captured_conversation: captured,
             generation: row.generation,
@@ -17809,6 +17814,7 @@ impl Supervisor {
         let hook_policy = &self.seams.agent_hooks;
         let vendor_asset = crate::pi_extension::reporter_asset(snapshot.kind)
             .filter(|_| hook_policy.allows(snapshot.kind));
+        let mut reporter_error = None;
         let vendor_extension = match vendor_asset {
             Some(asset) => {
                 match crate::pi_extension::materialize_asset(&self.state_dir, &asset).await {
@@ -17820,6 +17826,7 @@ impl Supervisor {
                             "could not materialize the agent's conversation extension; launching \
                              without identity capture or instruction injection"
                         );
+                        reporter_error = Some(format!("{error:#}"));
                         None
                     }
                 }
@@ -17998,7 +18005,15 @@ impl Supervisor {
             .await;
         let hooked =
             hooked || persistent_hook_setup == farhelm_proto::PersistentHookSetup::Installed;
-        let hook_skip = persistent_hook_skip.or(skips.notice);
+        let mut hook_skip = persistent_hook_skip.or(skips.notice);
+        // A command refusal shares the fallback notice but has no file
+        // cause. Preserve the launch decision even if setup also failed.
+        if skips.tracking == Some(farhelm_proto::TrackingSkip::ReporterUnavailable)
+            && let Some(super::notifications::HookSkip::ReporterUnavailable(reason)) =
+                &mut hook_skip
+        {
+            *reason = reporter_error;
+        }
 
         // Launch provenance for the OMP ownership proof, recorded for
         // EVERY OMP launch from the one place that decides injection:
@@ -21376,6 +21391,7 @@ pub(crate) mod tests {
             kind,
             launch_kind: LaunchKind::Agent,
             is_shell: false,
+            undeclared_command: false,
             resume_template,
             captured_conversation,
             generation: 0,
@@ -21429,6 +21445,7 @@ pub(crate) mod tests {
                 snapshot.kind,
                 snapshot.launch_kind,
                 snapshot.is_shell,
+                snapshot.undeclared_command,
                 false,
                 &snapshot.persistent_hook_setup,
             ) {
@@ -25399,6 +25416,30 @@ pub(crate) mod tests {
         )
         .await
         .expect("named restart succeeds after removing the obstruction");
+        if fail_reporter {
+            // A cause in the log alone would still leave the user unable
+            // to repair the launch. Check the stored notice for both vendors.
+            let asset = crate::pi_extension::reporter_asset(harness.agent_kind()).unwrap();
+            let path = state
+                .path()
+                .join("integrations")
+                .join(asset.directory)
+                .join(asset.file_name);
+            let notices = sup.store.session_notifications(&created.id).await.unwrap();
+            assert!(
+                notices
+                    .iter()
+                    .any(|notice| notice.text.contains(&path.display().to_string())
+                        && notice.text.contains("Remove it")
+                        && notice.text.contains("next launch")),
+                "missing reporter remedy: {:?}",
+                notices.iter().map(|n| &n.text).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                std::fs::read(path).unwrap(),
+                b"not the expected reporter bytes"
+            );
+        }
         let cleared = sup.store.session(&created.id).await.unwrap().unwrap();
         assert_eq!(cleared.generation, restored.generation + 1);
         assert_eq!(cleared.tracking_skip, expected_skip);
@@ -28612,13 +28653,10 @@ await new Promise(() => {});
         // The user hears about it on the session (R-KX083).
         assert_eq!(
             fixture.notification_texts(&id).await,
-            vec![
-                crate::service::notifications::reporter_mismatch_text(
-                    crate::service::notifications::ReporterMismatch::UnverifiedReporter,
-                    false,
-                )
-                .to_string()
-            ]
+            vec![crate::service::notifications::reporter_mismatch_text(
+                crate::service::notifications::ReporterMismatch::UnverifiedReporter,
+                false,
+            )]
         );
         assert_eq!(
             fixture.offer(&id).await,
@@ -28784,13 +28822,10 @@ await new Promise(() => {});
         );
         assert_eq!(
             fixture.notification_texts(&id).await,
-            vec![
-                crate::service::notifications::reporter_mismatch_text(
-                    crate::service::notifications::ReporterMismatch::FileDiffers,
-                    false,
-                )
-                .to_string()
-            ],
+            vec![crate::service::notifications::reporter_mismatch_text(
+                crate::service::notifications::ReporterMismatch::FileDiffers(&asset_path),
+                false,
+            )],
             "a diverged reporter is told to the user"
         );
         std::fs::remove_file(&asset_path).expect("remove the asset");
@@ -29232,6 +29267,35 @@ await new Promise(() => {});
         let error =
             relaunch_argv(&snapshot).expect_err("resume is refused against a withdrawn offer");
         assert_eq!(error_kind(&error), ErrorKind::Conflict);
+
+        // Even though the binding survived, repairing a changed reporter
+        // cannot give Restart a session file. The notice must offer Replace.
+        let asset = crate::pi_extension::OMP_ASSET;
+        let path = fixture
+            .state
+            .path()
+            .join("integrations")
+            .join(asset.directory)
+            .join(asset.file_name);
+        std::fs::write(&path, b"changed reporter").unwrap();
+        fixture
+            .report(
+                &id,
+                fixture.locator_token("omp-parent", None),
+                "agent_end",
+                Some(peer),
+            )
+            .await
+            .expect_err("changed reporter must be refused");
+        let notices = fixture.notification_texts(&id).await;
+        assert!(
+            notices
+                .iter()
+                .any(|text| text.contains(&path.display().to_string())
+                    && text.contains("Replace with…")
+                    && !text.contains("Restart")),
+            "{notices:?}"
+        );
     }
 
     /// A nested interactive child's persistent report —
@@ -36441,6 +36505,18 @@ exit 1
             .3
         };
         let start = |harness| FarhelmArgsMode::Expand(LaunchPhase::Start, Some(harness));
+        // A command can prevent hook injection even with a healthy
+        // reporter. In that case there is no file for the user to fix.
+        let refused = HookSkips::for_launch(
+            &AgentHooks::All,
+            LaunchHarness::Pi.agent_kind(),
+            start(LaunchHarness::Pi),
+            Some(crate::agent_kind::HookRefusal::Other("command refused")),
+        );
+        assert_eq!(
+            refused.notice.unwrap().text(),
+            crate::service::notifications::REPORTER_UNAVAILABLE_TEXT
+        );
         let opted_out = HookSkips {
             tracking: Some(TrackingSkip::HostPolicy),
             notice: None,
@@ -36458,7 +36534,7 @@ exit 1
                     ),
                     HookSkips {
                         tracking: Some(TrackingSkip::ReporterUnavailable),
-                        notice: Some(HookSkip::ReporterUnavailable)
+                        notice: Some(HookSkip::ReporterUnavailable(None))
                     },
                     "{program} {phase:?}"
                 );

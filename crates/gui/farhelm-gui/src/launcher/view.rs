@@ -3396,9 +3396,7 @@ impl Launcher {
             let options = std::iter::once(SelectOption::new(
                 NO_AGENT,
                 "None",
-                HoverHelp::tooltip(
-                    "Don't associate an agent — Farhelm won't track or resume conversations for this command.",
-                ),
+                HoverHelp::tooltip("Run without an agent type."),
             ))
             .chain(
                 LaunchHarness::BUILT_INS
@@ -3414,19 +3412,28 @@ impl Launcher {
                     }),
             )
             .chain(std::iter::once(SelectOption::new(
-                harness_label(LaunchHarness::Custom), "Custom",
+                harness_label(LaunchHarness::Custom),
+                "Custom",
                 HoverHelp::tooltip("Treat this command as a custom agent"),
             )))
-            .chain(collections.ordered::<CustomAgent>().into_iter()
-                .map(|agent| {
-                    let label = HostSentence::new("declared-custom-agent")
-                        .host(&HostText::from_host(agent.display_name.as_str()));
-                    SelectOption::new(
-                        format!("custom:{}", agent.id),
-                        label.accessible_name(),
-                        HoverHelp::tooltip(format!("Treat this command as custom agent {}", agent.id)),
-                    ).mark(crate::assets::Icon::HarnessCustom)
-                }));
+            .chain(
+                collections
+                    .ordered::<CustomAgent>()
+                    .into_iter()
+                    .map(|agent| {
+                        let label = HostSentence::new("declared-custom-agent")
+                            .host(&HostText::from_host(agent.display_name.as_str()));
+                        SelectOption::new(
+                            format!("custom:{}", agent.id),
+                            label.accessible_name(),
+                            HoverHelp::tooltip(format!(
+                                "Treat this command as custom agent {}",
+                                agent.id
+                            )),
+                        )
+                        .mark(crate::assets::Icon::HarnessCustom)
+                    }),
+            );
             let chosen = self.draft.command.custom_agent.as_ref().map_or_else(
                 || {
                     self.draft
@@ -3514,6 +3521,9 @@ impl Launcher {
                 )
                 .into_any_element(),
             );
+            if self.draft.command.agent.is_none() {
+                fields.push(help_line("With no agent type, Farhelm won't track or resume conversations for this command.", palette).into_any_element());
+            }
         }
         if let Some(agent) = self.draft.command.agent {
             fields.push(

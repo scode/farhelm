@@ -4197,6 +4197,7 @@ impl Supervisor {
                     kind,
                     launch.launch_kind(),
                     launch.is_shell(),
+                    launch.is_undeclared_command(),
                     false,
                     &snapshot.persistent_hook_setup,
                 )

@@ -1846,8 +1846,10 @@ pub fn exec_launch_spec_with_seam(
         let report = record_launch_failure(status_path, format!("{error:#}"), seam);
         return error.context(report);
     }
-    if spec.require_grok_build && !shim_grok_version_ok(&spec) {
-        let report = record_launch_failure(status_path, GROK_BUILD_REQUIRED.into(), seam);
+    if spec.require_grok_build
+        && let Err(error) = check_shim_grok_version(&spec)
+    {
+        let report = record_launch_failure(status_path, error.to_string(), seam);
         return anyhow::anyhow!(report);
     }
     if spec.claude_workspace_trust {
@@ -2345,7 +2347,7 @@ fn reported_home(stdout: &[u8], request: &str, pointer: &str) -> Option<PathBuf>
 }
 
 /// [`ask_profile_home`] from the synchronous shim, with the production
-/// deadline and command. Like [`shim_grok_version_ok`], it runs on a private
+/// deadline and command. Like [`check_shim_grok_version`], it runs on a private
 /// current-thread runtime that is dropped before the shim execs.
 fn shim_profile_home(probe: &HomeProbe, spec: &LaunchSpec) -> Result<PathBuf, HomeProbeFailure> {
     // A spec is data from disk; an empty argv must not reach the indexing in
@@ -2564,44 +2566,73 @@ pub(crate) const GROK_BUILD_REQUIRED: &str = "Farhelm couldn't verify Grok Build
 
 /// Only the leading version identifies the program. The unified CLI
 /// also prints the version on the public channel, which may still be 1.x.
-fn is_grok_build_2(output: &[u8]) -> bool {
-    let Ok(line) = std::str::from_utf8(output).map(str::trim) else {
-        return false;
-    };
+fn check_grok_output(output: &[u8]) -> Result<(), GrokCheckFailure> {
+    use GrokCheckFailure::Unverified;
+    let line = std::str::from_utf8(output).map_err(|_| Unverified)?.trim();
     if line.contains(['\r', '\n']) {
-        return false;
+        return Err(Unverified);
     }
-    let Some(version) = line
+    let version = line
         .strip_prefix("grok ")
         .unwrap_or(line)
         .split_ascii_whitespace()
         .next()
-    else {
-        return false;
-    };
+        .ok_or(Unverified)?;
     let mut parts = version.split('.');
+    let major = parts.next().ok_or(Unverified)?;
     let number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
-    parts.next() == Some("2")
-        && parts.next().is_some_and(number)
-        && parts.next().is_some_and(number)
-        && parts.next().is_none()
+    if !number(major) || !parts.next().is_some_and(number) {
+        return Err(Unverified);
+    }
+    if major == "2" {
+        return if parts.next().is_some_and(number) && parts.next().is_none() {
+            Ok(())
+        } else {
+            Err(Unverified)
+        };
+    }
+    // Only a bounded numeric token may leave the probe. In particular,
+    // never copy a wrapper's diagnostic or an alternate channel's version.
+    if version.len() > 32 || !parts.all(number) {
+        return Err(Unverified);
+    }
+    Err(GrokCheckFailure::Unsupported {
+        version: version.to_owned(),
+        advice: if major == "1" {
+            " To upgrade from 1.x, run `grok update --channel unified`."
+        } else {
+            ""
+        },
+    })
 }
 
 /// The shim's version check. No shell starts here, so one deadline bounds the
 /// program and the end of its output together, and one size limit covers all
 /// it prints. A successful prefix followed by a hang or an error proves
 /// nothing.
-async fn grok_version_output(command: std::process::Command) -> Option<Vec<u8>> {
-    use crate::bounded_command::{Ended, OutputCaps, run};
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+async fn check_grok_command(command: std::process::Command) -> Result<(), GrokCheckFailure> {
+    use crate::bounded_command::{Ended, GroupChild, OutputCaps};
+    let limit = Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + limit;
     let caps = OutputCaps {
         stdout: 4096,
         stderr: None,
     };
     let mut command = tokio::process::Command::from(command);
-    match run(&mut command, deadline, caps).await.ok()? {
-        Ended::Exited(output) if output.status.success() => Some(output.stdout),
-        _ => None,
+    // Only a spawn failure can tell us the executable was missing.
+    // A later I/O failure while collecting the output cannot.
+    let mut child = GroupChild::spawn(&mut command, caps).map_err(|error| {
+        GrokCheckFailure::NotStarted(format_exec_failure(
+            ExecStep::Program,
+            command.as_std().get_program(),
+            &error,
+        ))
+    })?;
+    match child.finish(deadline, caps).await {
+        Ok(Ended::Exited(output)) if output.status.success() => check_grok_output(&output.stdout),
+        Ok(Ended::Exited(output)) => Err(GrokCheckFailure::Exit(output.status)),
+        Ok(Ended::TimedOut) => Err(GrokCheckFailure::VersionTimedOut(limit)),
+        Ok(Ended::OutputOverCap) | Err(_) => Err(GrokCheckFailure::Unverified),
     }
 }
 
@@ -2614,7 +2645,7 @@ pub(crate) const GROK_RESTART_LIMITS: MarkedLimits = MarkedLimits {
     stdout: 4096,
 };
 
-/// Why Restart could not establish the Grok version, in the words of its
+/// Why the shim or Restart refused Grok, in the words of the
 /// refusal. Each names what the user can look at: their shell's startup files,
 /// the temporary directory, a `grok` that hangs, or the installed version.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -2634,10 +2665,27 @@ pub(crate) enum GrokCheckFailure {
     /// The shell was ready, but the version command took longer than this.
     #[error(
         "Farhelm couldn't check the Grok version because `grok --version` didn't finish within \
-         {} seconds.",
+         {} seconds. Try again.",
         .0.as_secs()
     )]
     VersionTimedOut(Duration),
+    /// The shim tried the exact executable selected for the session.
+    #[error("{0}")]
+    NotStarted(String),
+    /// Only the shell's exit status is available after Restart's marker.
+    #[error(
+        "Farhelm couldn't check the Grok version ({0}). `grok` may be missing or unable to run. Check `grok --version` on this host."
+    )]
+    MayBeMissing(std::process::ExitStatus),
+    /// A shell can fail before it even tries Grok.
+    #[error("Farhelm couldn't verify Grok Build 2.x ({0}). Check `grok --version` on this host.")]
+    Exit(std::process::ExitStatus),
+    /// A known different release needs different advice from a failed check.
+    #[error("Found Grok {version}, but Farhelm needs Grok Build 2.x.{advice}")]
+    Unsupported {
+        version: String,
+        advice: &'static str,
+    },
     /// The check ran and did not show a supported version, or could not run.
     #[error("{GROK_BUILD_REQUIRED}")]
     Unverified,
@@ -2729,7 +2777,19 @@ pub(crate) async fn check_grok_restart_version(
         Ok(MarkedEnd::Exited {
             status,
             output: Some(output),
-        }) if status.success() && is_grok_build_2(&output) => Ok(()),
+        }) if status.success() => check_grok_output(&output),
+        // Before the NUL marker, 126/127 can be a login startup failure.
+        // Afterwards even 127 is only a hint: grok may exist but lack
+        // the interpreter named by its #! line.
+        Ok(MarkedEnd::Exited {
+            status,
+            output: Some(_),
+        }) if matches!(status.code(), Some(126 | 127)) => {
+            Err(GrokCheckFailure::MayBeMissing(status))
+        }
+        Ok(MarkedEnd::Exited { status, .. }) if !status.success() => {
+            Err(GrokCheckFailure::Exit(status))
+        }
         Ok(MarkedEnd::StartupTimedOut) => Err(GrokCheckFailure::ShellTimedOut(limits.startup)),
         Ok(MarkedEnd::ProgramTimedOut) => Err(GrokCheckFailure::VersionTimedOut(limits.program)),
         Ok(MarkedEnd::Exited { .. } | MarkedEnd::OutputOverCap) | Err(_) => {
@@ -2743,7 +2803,7 @@ pub(crate) async fn check_grok_restart_version(
 /// PTY. Check again in the shim after entering the session directory,
 /// using the same executable and PATH as the final command. Withhold
 /// arguments and the session bearer until the check passes.
-fn shim_grok_version_ok(spec: &LaunchSpec) -> bool {
+fn check_shim_grok_version(spec: &LaunchSpec) -> Result<(), GrokCheckFailure> {
     let mut command = launch_child_command(&spec.argv[0], spec);
     if let Some(directory) = &spec.working_directory {
         command.env("PWD", directory);
@@ -2755,12 +2815,9 @@ fn shim_grok_version_ok(spec: &LaunchSpec) -> bool {
         .enable_all()
         .build()
     else {
-        return false;
+        return Err(GrokCheckFailure::Unverified);
     };
-    runtime
-        .block_on(grok_version_output(command))
-        .as_deref()
-        .is_some_and(is_grok_build_2)
+    runtime.block_on(check_grok_command(command))
 }
 
 /// Build the final agent command, including Farhelm's private launch
@@ -6761,10 +6818,8 @@ printf 'AGENT-RAN\n'
     /// establish which CLI would actually run.
     #[farhelm_testtrace::test]
     fn grok_version_uses_the_active_release_only() {
-        assert!(is_grok_build_2(
-            b"grok 2.0.15 (abc, public 1.0.106) [unified]\n"
-        ));
-        assert!(is_grok_build_2(b"2.12.34\n"));
+        check_grok_output(b"grok 2.0.15 (abc, public 1.0.106) [unified]\n").unwrap();
+        check_grok_output(b"2.12.34\n").unwrap();
         for output in [
             "grok 1.0.106 (abc, unified 2.0.15)",
             "grok 3.0.0",
@@ -6775,7 +6830,27 @@ printf 'AGENT-RAN\n'
             "grok 2.0.15\ngrok 1.0.106",
             "",
         ] {
-            assert!(!is_grok_build_2(output.as_bytes()), "{output:?}");
+            assert!(check_grok_output(output.as_bytes()).is_err(), "{output:?}");
+        }
+    }
+
+    /// Only the shim gets the OS error from starting Grok. The user
+    /// needs to know which file failed and whether to check permissions.
+    #[farhelm_testtrace::test]
+    async fn grok_shim_names_missing_and_unexecutable_programs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grok");
+        for advice in ["was not found", "Permission was denied"] {
+            let error = check_grok_command(std::process::Command::new(&path))
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, GrokCheckFailure::NotStarted(_))
+                    && error.to_string().contains(path.to_str().unwrap())
+                    && error.to_string().contains(advice),
+                "{error}"
+            );
+            std::fs::write(&path, "not executable").unwrap();
         }
     }
 
@@ -6839,6 +6914,7 @@ noise)
     ) &
     ;;
 stop) exit 0 ;;
+126|127) exit "$STARTUP" ;;
 hang) exec /bin/sleep 300 ;;
 slow) /bin/sleep 0.5 ;;
 banner) i=0; while [ $i -lt 100 ]; do printf '%0100d\n' 0; i=$((i+1)); done ;;
@@ -6858,6 +6934,10 @@ if [ "$STARTUP" = noise ]; then
     : > "$BACKGROUND_PID.ready"
     while [ ! -f "$BACKGROUND_PID.printed" ]; do :; done
 fi
+case "$VERSION" in
+126|127) exit "$VERSION" ;;
+1.*|2.1|3.*) echo "grok $VERSION"; exit 0 ;;
+esac
 echo 'grok 2.0.15'
 [ "$VERSION" = fail ] && exit 3
 [ "$VERSION" = flood ] && { printf '%5000s' ''; exec /bin/sleep 300; }
@@ -6867,11 +6947,69 @@ exit 0
         let background = fixture.tmp.path().join("background.pid");
         let long = Duration::from_secs(60);
         let short = Duration::from_millis(200);
+        // The same status before and after the marker must lead to
+        // different advice. Never blame Grok for the shell's own exit.
+        use std::os::unix::process::ExitStatusExt as _;
+        let exit = |code| std::process::ExitStatus::from_raw(code << 8);
         for (startup, version, limits, expected) in [
             ("", "", (long, long), Ok(())),
             ("banner", "", (long, long), Ok(())),
             ("noise", "", (long, long), Ok(())),
-            ("", "fail", (long, long), Err(GrokCheckFailure::Unverified)),
+            (
+                "",
+                "fail",
+                (long, long),
+                Err(GrokCheckFailure::Exit(exit(3))),
+            ),
+            (
+                "126",
+                "",
+                (long, long),
+                Err(GrokCheckFailure::Exit(exit(126))),
+            ),
+            (
+                "127",
+                "",
+                (long, long),
+                Err(GrokCheckFailure::Exit(exit(127))),
+            ),
+            (
+                "",
+                "126",
+                (long, long),
+                Err(GrokCheckFailure::MayBeMissing(exit(126))),
+            ),
+            (
+                "",
+                "127",
+                (long, long),
+                Err(GrokCheckFailure::MayBeMissing(exit(127))),
+            ),
+            (
+                "",
+                "1.2",
+                (long, long),
+                Err(GrokCheckFailure::Unsupported {
+                    version: "1.2".into(),
+                    advice: " To upgrade from 1.x, run `grok update --channel unified`.",
+                }),
+            ),
+            (
+                "",
+                "3.0.0",
+                (long, long),
+                Err(GrokCheckFailure::Unsupported {
+                    version: "3.0.0".into(),
+                    advice: "",
+                }),
+            ),
+            ("", "2.1", (long, long), Err(GrokCheckFailure::Unverified)),
+            (
+                "",
+                "3.1234567890123456789012345678901",
+                (long, long),
+                Err(GrokCheckFailure::Unverified),
+            ),
             ("background", "", (long, long), Ok(())),
             ("stop", "", (long, long), Err(GrokCheckFailure::Unverified)),
             ("", "flood", (long, long), Err(GrokCheckFailure::Unverified)),
@@ -6986,12 +7124,30 @@ exit 0
     /// never authorizes the probe as an agent, and never hands off input.
     #[farhelm_testtrace::test]
     fn grok_version_gates_exec_in_the_launch_directory() {
-        for (probe, accepted) in [
-            ("echo 'grok 2.0.15'", true),
-            ("echo 'grok 1.0.106'", false),
-            ("echo unknown", false),
-            ("echo 'grok 2.0.15'; exit 1", false),
-            ("printf 'grok 2.0.15 %5000s' x", false),
+        for (probe, refusal) in [
+            ("echo 'grok 2.0.15'", None),
+            (
+                "echo 'grok 1.0.106'",
+                Some(
+                    "Found Grok 1.0.106, but Farhelm needs Grok Build 2.x. To upgrade from 1.x, run `grok update --channel unified`.",
+                ),
+            ),
+            (
+                "echo 'grok 3.0.0'",
+                Some("Found Grok 3.0.0, but Farhelm needs Grok Build 2.x."),
+            ),
+            ("echo 'grok 2.1'", Some(GROK_BUILD_REQUIRED)),
+            (
+                "echo 'grok 3.1234567890123456789012345678901'",
+                Some(GROK_BUILD_REQUIRED),
+            ),
+            ("echo unknown", Some(GROK_BUILD_REQUIRED)),
+            (
+                "echo 'grok 2.0.15 private-output'; exit 1",
+                Some("exit status: 1"),
+            ),
+            ("exec /bin/sleep 300", Some("within 5 seconds. Try again.")),
+            ("printf 'grok 2.0.15 %5000s' x", Some(GROK_BUILD_REQUIRED)),
         ] {
             let fixture = PrepFixture::new("unused", None, "/bin/sh");
             let path = fixture.write_spec();
@@ -7026,15 +7182,23 @@ esac
             let calls = std::fs::read_to_string(cwd.join("calls")).unwrap();
             assert_eq!(
                 LaunchArtifacts::from_spec_path(&path).handoff().exists(),
-                accepted
+                refusal.is_none()
             );
-            if accepted {
+            if let Some(expected) = refusal {
+                assert_eq!(calls, "--version\n");
+                assert!(report.contains(expected), "{report}");
+                assert!(fixture.sentinel_contains(expected));
+                for hidden in ["private-output", "To upgrade from 1.x"] {
+                    if !expected.contains(hidden) {
+                        assert!(
+                            !report.contains(hidden) && !fixture.sentinel_contains(hidden),
+                            "{report}"
+                        );
+                    }
+                }
+            } else {
                 assert_eq!(calls, "--version\n--serve\n");
                 assert!(report.is_empty() && !spec.status_file.exists());
-            } else {
-                assert_eq!(calls, "--version\n");
-                assert!(report.contains(GROK_BUILD_REQUIRED), "{report}");
-                assert!(fixture.sentinel_contains(GROK_BUILD_REQUIRED));
             }
         }
     }

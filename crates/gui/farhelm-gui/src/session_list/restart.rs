@@ -271,6 +271,9 @@ pub(crate) fn offer_clause(
         RestartOffer::NoConversationReporting if row.info.launch.is_shell() => {
             "this shell has no conversation to resume, so Replace starts a fresh shell"
         }
+        RestartOffer::NoConversationReporting if row.info.launch.is_undeclared_command() => {
+            "this command was started without an agent type, so Farhelm didn't track a conversation. To track conversations, use Replace with… and choose an agent type"
+        }
         RestartOffer::NoConversationReporting => {
             if let Some(pointer) = pointer {
                 let subject = if capitalize {
@@ -938,6 +941,43 @@ mod tests {
         entry["restart_offer"] = json!(offer);
         entry["agent_kind"] = json!(agent);
         serde_json::from_value(entry).unwrap()
+    }
+
+    /// A command can name OpenCode without declaring it. Only the
+    /// undeclared launch should tell the user to choose an agent type.
+    #[test]
+    fn command_restart_help_distinguishes_an_undeclared_command_from_opencode() {
+        for agent in [None, Some(farhelm_proto::LaunchHarness::OpenCode)] {
+            let mut session = row(
+                json!({"state": "running"}),
+                "no_conversation_reporting",
+                "generic",
+            );
+            session.info.launch =
+                farhelm_proto::SessionLaunch::Command(farhelm_proto::CommandLaunch {
+                    custom_agent: None,
+                    command: "opencode".into(),
+                    agent,
+                    yolo: false,
+                    resume: None,
+                });
+            let help = hover_help(&session);
+            assert_eq!(
+                help.contains("started without an agent type"),
+                agent.is_none(),
+                "{help}"
+            );
+            assert_eq!(
+                help.contains("choose an agent type"),
+                agent.is_none(),
+                "{help}"
+            );
+            assert_eq!(
+                help.contains("can't resume conversations for this agent"),
+                agent.is_some(),
+                "{help}"
+            );
+        }
     }
 
     /// The opening paragraph is where a sighted user learns why Restart is greyed, so

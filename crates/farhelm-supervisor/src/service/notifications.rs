@@ -320,10 +320,9 @@ pub(crate) fn hook_silent_text(
 
 /// The text of a [`NotificationKind::HookNotAdded`] notification for a
 /// launch that was composed with `{farhelm_args}` but whose reporter could
-/// not be set up: there is nothing in the user's command to change, so the
-/// text says only what they lose.
-pub(crate) const REPORTER_UNAVAILABLE_TEXT: &str = "Farhelm could not set up its conversation \
-     reporter for this launch, so Restart will not be able to resume this conversation.";
+/// not be set up. A command refusal carries no evidence of a file error.
+pub(crate) const REPORTER_UNAVAILABLE_TEXT: &str = "Farhelm couldn't set up conversation tracking \
+     for this launch, so Restart can't resume this conversation.";
 
 /// The text of a [`NotificationKind::HookNotAdded`] notification for a
 /// session created before launch kinds, whose own command stopped Farhelm
@@ -345,8 +344,9 @@ pub(crate) fn legacy_hook_not_added_text(reason: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HookSkip {
     /// A launch composed with `{farhelm_args}` whose reporter extension could
-    /// not be set up.
-    ReporterUnavailable,
+    /// not be set up. Only a failed installation supplies a file error,
+    /// which must read as a standalone explanation after the Restart warning.
+    ReporterUnavailable(Option<String>),
     /// Adding the hook could override the user's own `--settings`.
     /// The notice needs only the flag name, never its value.
     UserSettingsFlag,
@@ -366,7 +366,8 @@ impl HookSkip {
     /// The notification text for this skip.
     pub(crate) fn text(self) -> String {
         match self {
-            HookSkip::ReporterUnavailable => REPORTER_UNAVAILABLE_TEXT.to_string(),
+            HookSkip::ReporterUnavailable(None) => REPORTER_UNAVAILABLE_TEXT.to_string(),
+            HookSkip::ReporterUnavailable(Some(reason)) => format!("{REPORTER_UNAVAILABLE_TEXT} {reason}"),
             HookSkip::UserSettingsFlag => "Claude uses only the last --settings flag. \
                 Farhelm kept yours and skipped conversation tracking, so Restart can’t resume this conversation. \
                 To enable tracking, move those settings to Claude’s settings files and start a new session without the flag."
@@ -414,7 +415,7 @@ pub(crate) fn resume_withdrawn_text(launch: &SessionLaunch) -> String {
 
 /// Why an OMP launch's reports could not be accepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ReporterMismatch {
+pub(crate) enum ReporterMismatch<'a> {
     /// The launch record can be missing after a restore, a failed write
     /// or an upgrade from a build that never recorded the reporter. The file
     /// on disk today cannot tell us which reporter the session loaded.
@@ -425,15 +426,13 @@ pub(crate) enum ReporterMismatch {
     /// The reporter file Farhelm installed differs from this build's. The
     /// next launch writes it again only when it is empty or cut short
     /// (R-EAW2W); with any other contents a new launch does not fix this.
-    FileDiffers,
+    FileDiffers(&'a std::path::Path),
 }
 
-/// The text of a [`NotificationKind::ReporterMismatch`] notification, by
-/// cause and by whether the session already had a captured conversation:
-/// with one, Restart still resumes that conversation, so the loss is only
-/// that later switches go unseen.
-pub(crate) fn reporter_mismatch_text(cause: ReporterMismatch, captured: bool) -> &'static str {
-    match (cause, captured) {
+/// Offer Restart only when the saved conversation can actually resume.
+/// A reporter can supply an OMP locator without a session file.
+pub(crate) fn reporter_mismatch_text(cause: ReporterMismatch<'_>, resumable: bool) -> String {
+    match (cause, resumable) {
         (ReporterMismatch::UnverifiedReporter, true) => {
             "Farhelm can't verify how conversation tracking was set up for this OMP session, \
              so it can no longer follow conversation changes. Restart restores tracking and \
@@ -454,16 +453,15 @@ pub(crate) fn reporter_mismatch_text(cause: ReporterMismatch, captured: bool) ->
              not be able to resume this conversation. Replace with starts it again with the \
              current reporter, in a new conversation."
         }
-        (ReporterMismatch::FileDiffers, true) => {
-            "The OMP conversation reporter installed for Farhelm differs from the one this version \
-             ships, so Farhelm cannot follow which conversation this session is in. Restart can \
-             only resume the conversation Farhelm knew before."
+        (ReporterMismatch::FileDiffers(path), _) => {
+            let recovery = if resumable {
+                "use Restart to restore tracking and resume the last conversation Farhelm knew about."
+            } else {
+                "use Replace with… to start a new conversation with tracking enabled."
+            };
+            return format!("Farhelm can't track this OMP conversation because {} differs from the tracking file this version installs. Remove that file so Farhelm can reinstall it, then {recovery}", path.display());
         }
-        (ReporterMismatch::FileDiffers, false) => {
-            "The OMP conversation reporter installed for Farhelm differs from the one this version \
-             ships, so Restart will not be able to resume this conversation."
-        }
-    }
+    }.to_owned()
 }
 
 impl Supervisor {
@@ -832,6 +830,24 @@ mod tests {
             assert_eq!(text.contains("Restart with…"), named, "{text}");
             assert_eq!(text.contains("conversation ID"), named, "{text}");
             assert!(text.ends_with(&format!("use {replace}.")), "{text}");
+        }
+    }
+
+    /// Only a changed reporter warrants removing a file. Recovery must
+    /// name that file and offer an action the session can actually use.
+    #[test]
+    fn changed_omp_reporter_names_the_file_and_an_available_recovery() {
+        let path = std::path::Path::new("/state/omp/reporter.ts");
+        for captured in [true, false] {
+            let text = reporter_mismatch_text(ReporterMismatch::FileDiffers(path), captured);
+            assert!(text.contains("/state/omp/reporter.ts") && text.contains("Remove that file"));
+            assert_eq!(text.contains("Restart"), captured);
+            assert_eq!(text.contains("resume the last conversation"), captured);
+            assert_eq!(text.contains("Replace with…"), !captured);
+            assert_eq!(
+                text.contains("new conversation with tracking enabled"),
+                !captured
+            );
         }
     }
 

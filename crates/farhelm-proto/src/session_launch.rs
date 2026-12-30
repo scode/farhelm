@@ -284,6 +284,15 @@ impl SessionLaunch {
             .is_some_and(|selection| selection.harness.is_shell())
     }
 
+    /// A command's declaration is the only evidence of its agent type.
+    /// OpenCode and an undeclared command share the generic agent kind.
+    pub fn is_undeclared_command(&self) -> bool {
+        match self {
+            Self::Command(_) => self.agent_type().is_none(),
+            Self::Agent { .. } | Self::Legacy { .. } => false,
+        }
+    }
+
     /// Check the one-time message independently of reusable launch settings.
     /// Both the helm and supervisor enforce this before any create side effect;
     /// declaring an agent on a custom command does not grant prompt support.
