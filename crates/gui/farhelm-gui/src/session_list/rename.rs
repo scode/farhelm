@@ -277,7 +277,7 @@ fn open_editor(
     let editor = cx.new(|cx| RenameEditor::new(subject, title, &store, window, cx));
     let start = editor.read(cx).title.input().focus_handle(cx);
     let weak = editor.downgrade();
-    // Enter on the dialog itself (after a click on its empty space) saves, unless Save is unavailable.
+    // Keep the container's main action (R-JM7S7) even though empty clicks leave focus alone (R-K8WN2).
     let main_action: MainAction = Rc::new(move |window, cx| {
         let _ = weak.update(cx, |editor, cx| editor.save(window, cx));
     });
@@ -301,8 +301,7 @@ fn open_editor(
             // None on purpose: the editor never closes when its session goes, it turns Save off (module docs).
             subject: None,
             main_action: Some(main_action),
-            // R-K8WN2: Rename does not have the keep-focus-on-empty-click rule yet.
-            keeps_focus_on_empty_click: false,
+            keeps_focus_on_empty_click: true,
             returns_to,
             on_dismiss: Some(on_dismiss),
             placement: layers::DialogPlacement::Centered,

@@ -130,7 +130,7 @@
 //! focus is inside it, or clicked, returns focus to what held it when it opened, inside the owner's dialog (or to the
 //! control its owner named instead, [`ask_inline_returning_to`]). A click counts wherever focus is when the answer
 //! runs: on macOS a click focuses no button, so its press falls through to the owning dialog's empty-space rule, and in
-//! a dialog whose empty space takes focus (Templates, Trash) focus is on the dialog itself by then. Inside a dialog
+//! a dialog whose empty space takes focus (Trash, for example) focus is on the dialog itself by then. Inside a dialog
 //! both moves go through the focus coordinator's [`focus::focus_in_layer`], which waits for the frame that first draws
 //! the starting answer and scrolls it into view as Tab would, so the owner scrolls nothing itself; on the page they go
 //! through [`focus::focus_control`]. Escape while focus is in it means Cancel and is taken there, so the owning dialog
@@ -436,11 +436,9 @@ impl<T: Clone + 'static> Question<T> {
 
     /// A click on the question's empty space (or its text, which counts as empty space since labels are not
     /// selectable, as the GPUI migration's orchestrator decided on 2026-11-13) keeps focus on the answer in use,
-    /// instead of moving it to the question itself. R-K8WN2 gives this rule to the session row
-    /// and header Stop, Restart, Replace and Delete questions, which must call this when they are ported: without it a
-    /// click on their empty space focuses the question, and a following Enter presses Confirm. Rename, tab close, the
-    /// interrupted card's Replace question and the host update confirmation do not have the rule yet; those leave it
-    /// off. Not for an inline question, whose empty space is its owner's ([`ask_inline`]; a debug build asserts it).
+    /// instead of moving it to the question itself. Use this for the questions listed in R-K8WN2. Without it a
+    /// click on empty space focuses the question and a following Enter presses Confirm. An inline question
+    /// inherits its owner's rule ([`ask_inline`], checked in debug builds).
     pub fn keeps_focus_on_empty_click(mut self) -> Self {
         self.keeps_focus_on_empty_click = true;
         self
@@ -665,8 +663,7 @@ impl<T: Clone + 'static> Question<T> {
     /// question opened). For a question about a control other than the one that asked it, so not the
     /// [`ReturnTo::Control`] a dialog names its opening button with, which returns there only if the button held focus
     /// (R-DK175): the Templates editor's leave question, asked by a press that took focus out of the editor, returns
-    /// focus to the editor's name field (R-W310D's exception to R-DK175), and asked by a macOS click whose press left
-    /// focus on the dialog itself, to the editor control that held focus as the press began (R-1AB5B). Naming the
+    /// focus to the editor's name field (R-W310D's exception to R-DK175). Naming the
     /// control costs no focus move before the question opens, where focusing the control first is one more visible move
     /// (scrolling the editor, there), and one the focus coordinator refuses once the user has moved on.
     ///
@@ -1163,8 +1160,7 @@ impl<T: Clone + 'static> Prompt<T> {
                 .any(|answer| answer.is_focused(window));
             // A click on an answer is an answer from inside the question wherever it left focus. The macOS click rule
             // focuses no button, and the press goes on to the owner's empty-space rule, which in a dialog that takes
-            // focus there has put focus on the dialog: reading only `holds`, Keep editing on a Mac left focus on the
-            // Templates dialog rather than in the name field. The click's own mark goes to the focus coordinator, which
+            // focus there has put focus on the dialog by now. The click's own mark goes to the focus coordinator, which
             // refuses the move once the user has moved on since the click (a press elsewhere while the answer's
             // attempt ran), as it refuses any move for an action the user has left behind.
             let clicked = self.clicked.take();

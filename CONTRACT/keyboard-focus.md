@@ -147,8 +147,8 @@ the test in R-8E0C9.
   supplies its normal focus (known gap: the UI is behind, R-R42A3).
 - R-CQBAQ: Once a submitted launch is pending, its hidden launcher releases that isolation until it needs to show an
   outcome or question.
-- R-K8WN2: A primary click on empty space keeps focus on the control in use in the dialogs the detail lists; Rename, tab
-  close, the interrupted card's Replace question and the host update confirmation do not have this rule yet.
+- R-K8WN2: A primary click on empty space keeps focus on the control in use in the dialogs the detail lists. Tab close,
+  the interrupted card's Replace question and the host update confirmation do not have this rule yet.
 - R-JM7S7: Enter on a focused dialog container presses its enabled main action, even a destructive confirmation; a
   dialog without one main action does nothing.
 - R-DK175: Closing something the user opened returns focus to where it was before it opened, on every platform, also
@@ -835,14 +835,16 @@ enforced_by: review
 
 ### R-K8WN2: A click on empty space keeps focus in the listed dialogs
 
-The dialogs: the session launcher; Restart with; the dialogs that share the host and Settings installer; the session row
-and header Stop, Restart, Replace and Delete questions; the Templates dialog's permanent deletion question (R-NNAQK);
-the bell's Retry now question (R-8P5AM); and the tunnel consent warning.
+This applies to the session launcher, Restart with, Templates and its permanent deletion question (R-NNAQK), Rename
+(including group and quick-launch naming), and the dialogs that share the host and Settings installer. It also applies
+to the session row and header Stop, Restart, Replace and Delete questions, the bell's Retry now question (R-8P5AM) and
+the tunnel consent warning.
 
-Known gap: Rename, tab close, the interrupted card's Replace question and the host update confirmation do not have this
-rule yet. Host Update currently asks no confirmation (R-B6TC1), so that last entry names no dialog today.
+Tab close, the interrupted card's Replace question and the host update confirmation do not have this rule yet. Host
+Update currently asks no confirmation (R-B6TC1), so that last entry names no dialog today.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::clicks_beside_a_template_field_keep_its_caret,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_click_beside_the_title_keeps_its_caret,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::the_page_behind_a_dialog_takes_no_clicks_and_empty_space_keeps_focus,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_that_opts_in_keeps_focus_on_an_empty_space_click,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::delete_then_enter_asks_about_a_live_session_and_enter_deletes_it,

@@ -725,11 +725,8 @@ fn a_typed_title_is_sent_verbatim_and_an_empty_one_too(cx: &mut TestAppContext) 
     );
 }
 
-/// A click on the title field must leave focus in it. Rename's empty-space rule moves focus to the dialog itself, and
-/// until the layer manager told a click into a field apart from one on empty space, every click into the field lost
-/// focus that way, so the field could be typed into only from the keyboard. The layer manager's own test covers dialogs
-/// in general; this pins it for the editor. From another control, clicks on the text area and on the visible well's
-/// padding both move focus to the editor, where typing replaces the selected title.
+/// A press in the field's padding must still count as a press in the field, even though nearby empty space
+/// leaves focus alone (R-K8WN2). Both the text and the padding must take focus from another control.
 #[gpui::test]
 fn a_click_on_the_field_focuses_it(cx: &mut TestAppContext) {
     let (_helm, cx) = open_main(cx, fleet("old"));
@@ -773,28 +770,41 @@ fn the_field_is_read_only_while_saving_and_keeps_its_caret(cx: &mut TestAppConte
     assert_eq!(field(cx), "oldxz", "the caret stayed at the end");
 }
 
-/// R-SA17S: "Close uses the same cancellation and busy-state rules as Cancel", and Escape is a Close. A click on the
-/// dialog's empty space gives the dialog itself focus (Rename's rule, so Enter then saves), and Escape from there must
-/// not close the editor mid-save either: the draft and the refusal that may follow would be lost, leaving only the
-/// row's copy. Specified: during a save, a click on the card's empty margin puts focus on the dialog itself. Escape
-/// leaves the editor open; after the helm's refusal the draft is still there, and Escape then closes the editor.
-#[gpui::test]
-fn escape_on_the_dialog_itself_does_not_close_it_while_saving(cx: &mut TestAppContext) {
-    let (mut helm, cx) = open_main(cx, fleet("old"));
-    keys(cx, RENAME);
-    keys(cx, "end x enter");
-    let (id, _) = one_rename(&mut helm);
-    // Beside the field, inside the card's left margin.
+/// The same empty spot beside the title whether or not the field accepts edits.
+fn click_margin(cx: &mut VisualTestContext) {
     let corner = test_support::bounds(cx, "rename").origin;
     cx.simulate_click(
         point(corner.x + px(4.), corner.y + px(20.)),
         Modifiers::none(),
     );
     test_support::check(cx);
-    let on_dialog = cx.update(|window, cx| {
-        layers::top_container(window, cx).is_some_and(|dialog| dialog.is_focused(window))
-    });
-    assert!(on_dialog, "the premise: the dialog itself has focus");
+}
+
+/// Clicking beside the title should let the user keep typing in the middle of it. Checking the actual
+/// insertion rules out a field that got focus back with the selection reset.
+#[gpui::test]
+fn a_click_beside_the_title_keeps_its_caret(cx: &mut TestAppContext) {
+    let (_helm, cx) = open_main(cx, fleet("old"));
+    keys(cx, RENAME);
+    assert!(field_focused(cx));
+    keys(cx, "end left");
+    click_margin(cx);
+    assert!(field_focused(cx));
+    keys(cx, "x");
+    assert_eq!(field(cx), "olxd");
+}
+
+/// A click beside the read-only field should keep focus there too. Escape must leave the editor open
+/// until the reply (R-SA17S), so a refusal still leaves the draft available for correction.
+#[gpui::test]
+fn escape_after_a_margin_click_keeps_the_editor_open_while_saving(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_main(cx, fleet("old"));
+    keys(cx, RENAME);
+    keys(cx, "end x enter");
+    let (id, _) = one_rename(&mut helm);
+    assert!(field_focused(cx));
+    click_margin(cx);
+    assert!(field_focused(cx));
 
     keys(cx, "escape");
     assert!(any_open(cx), "Escape did not close the editor mid-save");

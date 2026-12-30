@@ -91,7 +91,8 @@ template commands are in the agent CLI parts.
   and editable in one they have, while keeping its raw value across saves unless a save check trims or refuses it
   (exceptions in detail).
 - R-BKGDB: Incompatible template fields stay visible and prevent saving until corrected or removed.
-- R-1RSBF: Template saving is explicit; Save is greyed and inert with no unsaved changes and keeps focus after saving.
+- R-1RSBF: Click Save or press Enter in an editable one-line field to save a template. Save is greyed and inert with no
+  unsaved changes. Saving leaves focus where it was when the save began.
 - R-ZMCGP: A save the helm refuses is reported and the editor keeps the draft, never treating it as saved and never
   retrying it.
 - R-W310D: Leaving the editor asks Keep editing, Discard or Save only when Save would store edits; focus starts on Save,
@@ -526,9 +527,15 @@ test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::a_new_environment_nee
 
 ### R-1RSBF: Explicit saving
 
-There is no autosave.
+There is no autosave. A fresh Enter in an editable one-line text field saves the template and leaves focus in that
+field. It does nothing if there are no unsaved changes or a write is in flight. Holding Enter does not repeat the save.
+A field shown escaped and read-only (R-FFS9P) takes no Enter. In the multi-line Initial prompt, Enter inserts a line
+break.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::fresh_enter_saves_name_and_model_without_moving_focus,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::the_initial_prompt_keeps_its_line_breaks,
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_later_save_clears_an_undo_refusal,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::save_writes_the_whole_template_once_and_keeps_focus, review
 
 ### R-ZMCGP: A refused save

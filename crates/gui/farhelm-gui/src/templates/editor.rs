@@ -31,7 +31,8 @@
 //!   as it arrives, and the draft gets the characters that the codes stand for (R-YQCPT; `components::spelling`). An
 //!   input follows the edit history back to its loaded value on Undo. A picked suggestion starts that history over,
 //!   even when the text matches. A custom agent's effort is left out because its box shows no codes.
-//! - **Saving.** Save sends the whole draft as one write on the template's key in the operation store. Creating or
+//! - **Saving.** The button and Enter in a one-line field share one save path (R-1RSBF).
+//!   Save sends the whole draft as one write on the template's key in the operation store. Creating or
 //!   replacing a template uses `PUT` at [`template_path`]. Before sending, Save checks a new or changed name against
 //!   the new-name rule (R-G1759), then applies the draft's own checks ([`Draft::refusal`]), the helm's shape check
 //!   and finally the check for a name another template has ([`name_refusal`]). The dialog shows the first refusal or
@@ -285,6 +286,9 @@ pub(super) struct Editor {
     runs_on_focus: FocusHandle,
     /// Save's focus handle, so it keeps focus through a save.
     pub(super) save_focus: FocusHandle,
+    /// Neutral landing on the heading when an approval card skips a discard action (R-EN4P4).
+    /// Enter in Name would now save the draft.
+    card_return: FocusHandle,
     /// The editor pane's own handle, never a tab stop and never focused by a press (`OnPress::Keep`): it exists only so
     /// the leave question can tell whether a control is inside the editor ([`Editor::contains`]).
     pane_focus: FocusHandle,
@@ -355,6 +359,7 @@ impl Editor {
             yolo_focus: cx.focus_handle().tab_stop(true),
             runs_on_focus: cx.focus_handle().tab_stop(true),
             save_focus: cx.focus_handle().tab_stop(true),
+            card_return: cx.focus_handle(),
             pane_focus: cx.focus_handle(),
             status: None,
             writing: None,
@@ -1297,6 +1302,19 @@ impl Editor {
         };
         let fields = &self.draft.fields;
 
+        // The heading needs to know whether any row can throw away writing, including text the draft
+        // cannot represent yet. Delete can also lose a change made entirely with buttons.
+        let mut has_discard = departure.discards || (self.previous.is_some() && self.dirty());
+        let mut field_rows = Vec::new();
+        for field in Field::ALL.into_iter().filter(|field| field.is_set(fields)) {
+            let discards = self.writing.is_none() && self.removal_discards(field, cx);
+            has_discard |= discards;
+            field_rows.push(rows.field(field, discards));
+        }
+        // Finish drawing from the borrowed catalog and store before the heading registers its
+        // approval-card return target, which needs exclusive access to the app.
+        let name = rows.name_field();
+        let switch = rows.switch();
         let mut pane = div()
             .id("templates-editor")
             .role(Role::Region)
@@ -1306,8 +1324,8 @@ impl Editor {
             .flex()
             .flex_col()
             .gap(px(EDITOR_GAP))
-            .child(self.heading(palette))
-            .child(rows.name_field());
+            .child(self.heading(palette, has_discard, window, cx))
+            .child(name);
         if self.read_only(Text::TemplateName) {
             pane = pane
                 .child(rows::hint(
@@ -1334,7 +1352,7 @@ impl Editor {
         }
         pane = pane
             .child(self.quick_state(bindings, palette, cx))
-            .child(rows.switch());
+            .child(switch);
         if self.previous.is_some() && self.baseline.fields.kind.is_none() && fields.kind.is_some() {
             pane = pane.child(rows::hint(
                 "templates-inferred",
@@ -1350,19 +1368,8 @@ impl Editor {
                 .text_color(theme::color(palette.fg_1))
                 .child("Sets"),
         );
-        // Delete can lose even a change made entirely with buttons, with no edited field
-        // below to register the fallback for it.
-        let mut has_discard = departure.discards || (self.previous.is_some() && self.dirty());
-        for field in Field::ALL.into_iter().filter(|field| field.is_set(fields)) {
-            let discards = self.writing.is_none() && self.removal_discards(field, cx);
-            has_discard |= discards;
-            pane = pane.child(rows.field(field, discards));
-        }
-        // The template editor saves only on an explicit press. Enter in Name leaves every field alone.
-        if has_discard && let Some(name) = self.name_focus(cx) {
-            focus::card_fallback(&name, window, cx);
-        }
         let pane = pane
+            .children(field_rows)
             .child(self.add_area(busy, &drawn, palette))
             .child(rows::hint(
                 "templates-fields-hint",
@@ -1371,17 +1378,43 @@ impl Editor {
             ))
             .child(self.footer(departure, weak, palette, window, cx));
         // Tracked only so the leave question can ask whether a control is inside the pane. `Keep` means the pane itself
-        // never takes focus; a press on its empty space still goes on to the dialog, which takes focus as before.
+        // leaves clicks beside a field to the dialog's empty-space rule (R-K8WN2).
         focus::track(pane, &self.pane_focus, focus::OnPress::Keep).into_any_element()
     }
 
     /// The heading row: "Edit template" or "New template", and "Unsaved changes" while the draft differs from its
-    /// baseline.
-    fn heading(&self, palette: &Palette) -> impl IntoElement {
+    /// baseline. Keep the card return stop mounted while focused even if the last discard action goes away.
+    fn heading(
+        &self,
+        palette: &Palette,
+        has_discard: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement {
         let title = if self.previous.is_some() {
             "Edit template"
         } else {
             "New template"
+        };
+        let heading = div().id("templates-editor-title");
+        let heading = if has_discard || self.card_return.is_focused(window) {
+            crate::components::return_stop(
+                heading,
+                "templates-editor-title",
+                &self.card_return,
+                Role::Label,
+                title.into(),
+                crate::components::Ring {
+                    ink: None,
+                    inset_x: px(-2.),
+                    inset_y: px(-2.),
+                    radius: metrics::RADIUS_SM,
+                },
+                window,
+                cx,
+            )
+        } else {
+            heading.role(Role::Label).aria_label(title)
         };
         div()
             .flex()
@@ -1389,10 +1422,7 @@ impl Editor {
             .items_center()
             .justify_between()
             .child(
-                div()
-                    .id("templates-editor-title")
-                    .role(Role::Label)
-                    .aria_label(title)
+                heading
                     .text_size(px(HEADING_TEXT))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::color(palette.fg_0))
@@ -1840,7 +1870,7 @@ pub(super) fn spec(which: Text, fields: &TemplateFields) -> TextSpec {
 
 /// A text input for `which`, subscribed so the user's edits reach the editor, with its [`TextSpec`]'s placeholder. The
 /// prompt is the growing box, four rows at the start (R-FFS9P: "The initial prompt box grows with its text up to a
-/// cap and then scrolls"); every other input is one line.
+/// cap and then scrolls"); every other input is one line. Only editable one-line inputs report Enter.
 fn make_input(
     which: Text,
     fields: &TemplateFields,
@@ -1859,10 +1889,18 @@ fn make_input(
         window,
         cx,
         move |dialog: &mut TemplatesDialog, event, window, cx| {
-            if event == TextInputEvent::Changed
-                && let Some(editor) = dialog.editor.as_mut()
-            {
-                editor.typed(which, window, cx);
+            let Some(editor) = dialog.editor.as_mut() else {
+                return;
+            };
+            match event {
+                TextInputEvent::Changed => editor.typed(which, window, cx),
+                TextInputEvent::Submitted { held: false }
+                    if !editor.is_writing() && !editor.read_only(which) && editor.dirty() =>
+                {
+                    // A clean Enter mustn't reach save_editor, which clears the dialog's last Undo refusal.
+                    dialog.save_editor(window, cx);
+                }
+                TextInputEvent::Submitted { .. } => {}
             }
         },
     );

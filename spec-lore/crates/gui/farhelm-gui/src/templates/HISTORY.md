@@ -124,6 +124,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   including in Restart with. Replay now takes the answer from the fold, even when it leaves the question open. Source is
   the `template-validation-and-stacking` plan.
 
+- 2026-12-29 (R-1AB5B, R-K8WN2): Templates now keeps focus on a macOS button press. The departure question can use the
+  focused control directly without recovering focus from the start of the press. Source is the
+  `template-editor-and-shortcut-polish` plan.
+
 ## Retired old-app rules
 
 - 2026-12-13 (R-BH250, R-AH1B8): retired two rules that described the old app. R-BH250 had the launcher reread templates
