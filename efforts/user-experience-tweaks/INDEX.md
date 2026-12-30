@@ -5,7 +5,7 @@
 - [Agent commands](#agent-commands) (1)
 - [Agent setup and restart](#agent-setup-and-restart) (5)
 - [Checkouts and trash](#checkouts-and-trash) (6)
-- [Containers and sandboxes](#containers-and-sandboxes) (7)
+- [Containers and sandboxes](#containers-and-sandboxes) (6)
 - [Conversations and agent activity](#conversations-and-agent-activity) (11)
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
@@ -90,10 +90,6 @@
 - [`container-host-advice-names-missing-refresh.md`](container-host-advice-names-missing-refresh.md) — Several reasons a
   container host cannot be used end in "press Refresh". In the launcher there is no such button, and nothing says that
   it is in Settings under Containers.
-
-- [`missing-recipe-shown-without-name.md`](missing-recipe-shown-without-name.md) — When a template uses a deleted
-  recipe, the Recipe control says only "Unavailable recipe", so the user cannot tell which recipe to recreate or
-  replace.
 
 - [`recipe-cannot-be-duplicated.md`](recipe-cannot-be-duplicated.md) — Recipe names are permanent and there is no
   Duplicate, so fixing a mistyped name or making a variant means retyping every package, tunnel, endpoint and credential

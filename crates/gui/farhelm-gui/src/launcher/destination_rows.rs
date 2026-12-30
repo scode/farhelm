@@ -167,6 +167,31 @@ fn empty_recipe_option(catalog: &Recipes) -> SelectOption {
     }
 }
 
+/// A saved name can arrive before the catalog. Only a successful listing can tell us that the recipe is gone.
+fn retained_recipe(name: &str, catalog: &Recipes) -> (HostSentence, HoverHelp) {
+    let name = HostText::from_host(name);
+    let label = HostSentence::new("retained-recipe").host(&name);
+    let help = HostSentence::new("retained-recipe-help");
+    match catalog {
+        Recipes::Listed(_) => {
+            (
+                label.text(" (unavailable)"),
+                HoverHelp::sentence(help.text("Recipe ").host(&name).text(
+                    " is missing. Choose another recipe or create it in Settings → Recipes.",
+                )),
+            )
+        }
+        Recipes::Loading => (label, HoverHelp::tooltip(LOADING_RECIPES)),
+        Recipes::Unreadable(error) => (
+            label,
+            HoverHelp::sentence(
+                help.text("Couldn't load recipes: ")
+                    .host(&HostText::from_host(error.as_str())),
+            ),
+        ),
+    }
+}
+
 /// Build Recipe and Container host and include Runs on when authoring a template.
 /// Ordinary Host and launch-only notes belong to the caller. Recipes and hosts arrive in display order. An option
 /// already chosen remains visible even if the backing entry disappears.
@@ -236,7 +261,6 @@ pub(crate) fn build_placement_controls(
         return controls;
     };
     let words = ProviderUi(target.provider());
-    let help = HoverHelp::tooltip(RECIPE_HELP);
     // The closed control cuts a long label like a row of the list does, and the size after it goes first. Its help
     // then has to say all of it, as the row's does.
     let mut chosen_help = None;
@@ -275,15 +299,17 @@ pub(crate) fn build_placement_controls(
         options.push(empty_recipe_option(catalog));
     }
     let edit_recipe = edit.clone();
-    let mut recipe = Select::new(
-        format!("{prefix}-recipe"),
-        "Recipe",
-        chosen_help.unwrap_or_else(|| help.clone()),
-        Role::ComboBox,
-    )
+    let select = |help| Select::new(format!("{prefix}-recipe"), "Recipe", help, Role::ComboBox);
+    let mut recipe = match chosen_help {
+        Some(help) => select(help),
+        None if target.recipe().is_empty() => select(HoverHelp::tooltip(RECIPE_HELP)),
+        None => {
+            let (label, help) = retained_recipe(target.recipe(), catalog);
+            select(help.clone()).retained(label, help)
+        }
+    }
     .options(options)
-    .placeholder("Choose a recipe")
-    .retained("Unavailable recipe", help);
+    .placeholder("Choose a recipe");
     recipe = hear_picks(recipe, &mode, move |value, window, cx| {
         edit_recipe(PlacementEdit::Recipe(value.to_string()), window, cx);
     });
