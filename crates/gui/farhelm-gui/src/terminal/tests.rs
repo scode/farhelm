@@ -1685,6 +1685,78 @@ fn right_to_left_text_and_an_override_keep_their_wire_columns(cx: &mut TestAppCo
     );
 }
 
+/// A white cursor can disappear on a single light cell or across an entire terminal after OSC 11.
+/// Move every shape across both kinds of cell and a dark neighbor. The lower half block makes the
+/// glyph under a block cursor observable as a second quad without relying on a font rasterizer.
+#[gpui::test]
+fn the_cursor_and_its_block_glyph_swap_colors_over_light_cells(cx: &mut TestAppContext) {
+    // Keep both cursor colors out of the rest of the scene. In particular, give OSC 11 a
+    // light gray distinct from both the light ANSI cell and the white cursor.
+    let screen = serde_json::json!([[0, {"w":false, "r":[
+        [0, 1, "▄", [0, 2, 0]],
+        [1, 1, "▄", [0, 2, 15]],
+        [2, 1, "▄", [0, 2, -1]]
+    ]}]]);
+    let cursor = serde_json::json!({"x":0,"y":0,"visible":false,"shape":"block","blink":false});
+    let (terminal, window) = drawn(3, 1, screen, cursor, cx);
+    terminal.update(cx, |view, cx| {
+        let mut state = view.state.unwrap();
+        state.default_bg = Some(Color::Rgb {
+            r: 216,
+            g: 216,
+            b: 216,
+        });
+        view.apply([GridOutput::State(state)], cx).1.unwrap();
+    });
+    cx.run_until_parked();
+
+    let light = gpui::Background::from(TerminalColor::of(TERMINAL.cursor).hsla(1.));
+    let dark = gpui::Background::from(TerminalColor::of(TERMINAL.cursor_accent).hsla(1.));
+    let inks = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, _| window.painted_quads())
+            .unwrap()
+            .into_iter()
+            .map(|quad| quad.background)
+            .filter(|color| *color == light || *color == dark)
+            .collect::<Vec<_>>()
+    };
+    assert!(inks(cx).is_empty(), "only the cursor uses these two colors");
+    let mut rev = 1;
+    for (x, ink, glyph) in [(0, light, dark), (1, dark, light), (2, dark, light)] {
+        for (focused, shape, expected) in [
+            (false, CursorShape::Block, vec![ink; 4]),
+            (true, CursorShape::Bar, vec![ink]),
+            (true, CursorShape::Underline, vec![ink]),
+            (true, CursorShape::Block, vec![ink, glyph]),
+        ] {
+            rev += 1;
+            let frame = GridOutput::Frame {
+                rev,
+                cols: 3,
+                rows: 1,
+                shift: 0,
+                cursor: Cursor {
+                    x,
+                    y: 0,
+                    visible: true,
+                    shape,
+                    blink: false,
+                },
+            };
+            terminal.update(cx, |view, cx| {
+                view.set_cursor_phase(CursorPhase { focused, on: true }, cx);
+                view.apply([frame], cx).1.unwrap();
+            });
+            cx.run_until_parked();
+            assert_eq!(
+                inks(cx),
+                expected,
+                "column {x}, {shape:?}, focused={focused}"
+            );
+        }
+    }
+}
+
 /// A program hides the cursor while it redraws (`CSI ? 25 l`) and shows it again after, and both must reach the
 /// screen: a cursor left showing flickers across every redraw, and one that never comes back leaves the user typing
 /// blind. The old app's test fed the frames directly, as this one does.

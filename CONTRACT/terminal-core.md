@@ -37,7 +37,8 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
 - R-PT2FR: Fidelity targets what common agent CLIs and shells use; the terminal need not match xterm in a listed set of
   rare modes and edge cases (list in detail).
 - R-J1KKS: The terminal's default palette, foreground and background are Ghostty's defaults.
-- R-GC548: The cursor keeps the theme's color even when a program sets its own.
+- R-GC548: The cursor keeps the theme's two colors even when a program sets its own. It uses the darker cursor accent
+  over light cell backgrounds.
 - R-D454N: Terminal programs always get `TERM_PROGRAM=farhelm`, `TERM_PROGRAM_VERSION`, `TERM=xterm-256color` and
   `COLORTERM=truecolor`, whatever the supervisor's environment holds, and no `TMUX` or `TMUX_PANE` (container sessions
   too).
@@ -73,8 +74,9 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
 **Text size**
 
 - R-1G35Z: Terminal text size steps with Cmd+Shift +/− (macOS), Ctrl+Shift elsewhere, or the top row's −/+ buttons. All
-  open terminals change text size together within a fixed range. Resize each terminal unless it still shows an ended
-  program's full-screen frame. In that case only the viewport resizes (R-7BF1B).
+  open terminals change text size together within a fixed range. At each limit the corresponding button becomes
+  unavailable and says why. Resize each terminal unless it still shows an ended program's full-screen frame. In that
+  case only the viewport resizes (R-7BF1B).
 - R-H6KZ6: A fixed-width, display-only readout between the buttons shows the size in points, follows every change and
   adds no tab stop.
 - R-WQ1JJ: While a terminal is open (a directly integrated agent's surface counts, R-Q52B9), the text size shortcut
@@ -275,9 +277,11 @@ enforced_by: test:crates/farhelm-terminal-emulator/tests/queries.rs::color_and_c
 
 ### R-GC548: The theme's cursor color
 
-The cursor is drawn in the theme's color even when a program sets its own cursor color.
+The terminal ignores the program's cursor color. On a dark cell the light theme color draws the cursor and the dark one
+draws the character under a block cursor. On a light cell they swap.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/tests.rs::the_cursor_and_its_block_glyph_swap_colors_over_light_cells, review
 
 ### R-D454N: The terminal's environment
 
@@ -388,9 +392,11 @@ enforced_by: review
 The buttons are the magnifier − / + at the start of the action group on the right of the session's top row. Each step
 changes every open terminal's text size together, hidden tabs included, within a fixed range. A running program sees its
 new rows and columns. For a full-screen frame left showing at exit (R-7BF1B), only the number of original rows and
-columns that fit in the pane changes.
+columns that fit in the pane changes. At the smallest size the decrease button is disabled and explains the limit. The
+increase button does the same at the largest size.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_text_size_buttons_explain_the_limits_and_reenable_after_a_step,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_text_size_buttons_step_the_shared_size_and_the_readout_follows,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_text_size_stops_at_the_ends_of_its_range,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_text_size_step_resizes_every_open_terminal,

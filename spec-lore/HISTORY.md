@@ -7,6 +7,12 @@ removing a cited rule; nothing here is a current rule.
 The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
 where a later entry describes one of those decisions at more length, it repeats the date.
 
+## Terminal cursor contrast
+
+- 2026-12-30 (R-GC548) A pale cursor could disappear on a light cell. Swapping the theme's two cursor colors there keeps
+  it visible while honoring the 2026-11-21 decision to ignore colors set by the program. From plan
+  `terminal-links-and-chrome-polish`.
+
 ## Reading back in a direct agent's chat
 
 - 2026-12-29 (R-P2FZ3) The new-lines button used to leave no way to jump back with the pointer until the agent wrote

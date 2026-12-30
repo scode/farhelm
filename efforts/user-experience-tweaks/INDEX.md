@@ -18,9 +18,9 @@
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (6)
 - [Requests and approvals](#requests-and-approvals) (2)
-- [Sessions and window controls](#sessions-and-window-controls) (23)
+- [Sessions and window controls](#sessions-and-window-controls) (22)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
-- [Terminal and shell tabs](#terminal-and-shell-tabs) (13)
+- [Terminal and shell tabs](#terminal-and-shell-tabs) (12)
 - [Tunnels](#tunnels) (2)
 
 ## Agent commands
@@ -397,10 +397,6 @@
   promises a bell when a session waits, and the Waiting filter says 'No waiting sessions', but for Grok, OMP, Goose, Pi
   and custom agents Farhelm cannot tell; only the ntfy form says so.
 
-- [`text-size-buttons-hide-limit.md`](text-size-buttons-hide-limit.md) — At the smallest (9) and largest (28) terminal
-  text size the minus or plus button looks and explains itself as usual, but pressing it does nothing, so it seems
-  stuck.
-
 - [`title-double-click-ignores-mac-setting.md`](title-double-click-ignores-mac-setting.md) — A Mac user who set title
   bar double-clicks to minimize or do nothing still gets Farhelm's window zoomed.
 
@@ -499,10 +495,6 @@
 - [`scrolled-terminal-hides-new-output.md`](scrolled-terminal-hides-new-output.md) — While a terminal is scrolled back,
   nothing says that it shows old output or that more has arrived, and no key or button jumps to the end, so a working
   agent can look frozen.
-
-- [`cursor-invisible-on-light-background.md`](cursor-invisible-on-light-background.md) — The terminal cursor is always
-  white, so in a program that paints a light background a bar, underline or unfocused cursor cannot be seen, and the
-  user cannot tell where typing will land.
 
 - [`terminal-history-has-no-search.md`](terminal-history-has-no-search.md) — A terminal keeps at least 10,000 lines, but
   there is no way to search them. The usual Find shortcut does nothing, so finding an earlier error means scrolling and
