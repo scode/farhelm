@@ -2,14 +2,9 @@
 //! two places that show the run in a line too short for it, the Hosts row's inline status and the attention list's
 //! working rows.
 //!
-//! R-CM77P and R-1JGF5 ("Hovering that status opens the same card as a working host in the attention list ... The card
-//! shows the host's mark and name; the operation and completed-step count with elapsed time; every step with its status
-//! and explanation, the current step highlighted; and any degraded or failed step's reason. While the host is not
-//! connected, connection detail follows the steps ... the run's own message follows when present." "In a short window
-//! the step list shrinks, keeping the current step in view ... If connection detail or a run message cannot fit beside
-//! a readable current step, only the oversized text becomes a preview of whole lines from its end, and the card says
-//! `Full details in Hosts`. Messages that fit stay whole. The card stays non-interactive") and R-S21X7 (the attention
-//! list's working rows). Ported from the old app's `HostProgressCard` in `hosts.rs`, the fit in `tooltip.js`
+//! The current step can grow while the card is open, for example when the host first reports an upload amount.
+//! Its measured height includes that progress so the fit makes room for both lines (R-CM77P, R-1JGF5, R-S21X7).
+//! Ported from the old app's `HostProgressCard` in `hosts.rs`, the fit in `tooltip.js`
 //! (`fitHostProgress`, `diagnosticPreviewHeights`, `followCurrentStep`) and the `.host-progress-*` and
 //! `.farhelm-tooltip[data-kind="card"]` rules in `app.css`, at reference commit `24bc0580`.
 //!

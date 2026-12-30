@@ -668,10 +668,10 @@ fn unverified_identity_remedy(recorded: &str) -> String {
 
 /// The running supervisor and the installed binary can each rule out an
 /// Update after confirmation. Keep this local explanation out of host stderr.
-fn changed_update_target(refusal: String) -> BackendFailure {
+pub(super) fn changed_update_target(refusal: String) -> BackendFailure {
     BackendFailure::new(
         format!(
-            "This host changed before Update could run, so Farhelm didn't update it: {refusal}"
+            "This host changed before Update could run, so Farhelm didn't update it:\n{refusal}"
         ),
         "",
     )
@@ -754,12 +754,10 @@ fn schema_refusal(host_schema: Option<i64>) -> Option<String> {
 
 /// Explain manual recovery when this helm cannot update the source release.
 ///
-/// Dial paths name the installation that actually answered, which can differ
-/// from the registry. A binary's parent is not necessarily Farhelm's private
-/// directory: Update also supports executables in shared bin directories.
-/// Advice therefore conditions directory removal on dedicated ownership and
-/// keeps optional data deletion separate. Unknown and development versions do
-/// not establish an unsupported source; the shared predicate exempts them.
+/// The probe can find a different installation than the registry names.
+/// It precedes OS inspection, so give both stop commands (R-KFY6N,
+/// R-KXYW8). Keep all host values quoted and out of those commands so
+/// a line break in a path can't introduce another instruction.
 pub(super) fn upgrade_floor_refusal(
     host_build: &str,
     floor: &str,
@@ -772,24 +770,48 @@ pub(super) fn upgrade_floor_refusal(
     let program = peer_text(&dial_farhelm.to_string_lossy());
     let data = match dial_state_dir {
         Some(path) => format!(
-            "Its data directory is {}. Keep it, or delete it too only if you accept losing \
-             its Farhelm data; a new installation may not use every feature's older data.",
+            "Its data folder is {}. Keep it, or delete it only if you accept losing \
+             its Farhelm data. A new installation may not use every feature's older data.",
             peer_text(&path.to_string_lossy()),
         ),
-        None => "The supervisor did not report its data directory; locate it before choosing \
+        None => "The supervisor did not report its data folder. Locate it before choosing \
                  to delete data, and delete it only if you accept losing that data."
             .to_string(),
     };
     Some(format!(
-        "the host runs Farhelm {}, older than this helm's upgrade floor of {floor}; it is too \
-         old to update in place. On that host, stop its Farhelm supervisor service. Its Farhelm \
-         executable is {program}. Remove its installation directory only if that directory is \
+        "The host runs Farhelm {}, which is too old to update in place. The oldest version \
+         this Farhelm can update from is {floor}.\n\
+         1. On that host, stop its Farhelm supervisor service. If Farhelm set it up, run the command for that host's operating system.\n\
+         Linux: systemctl --user disable --now {}\n\
+         macOS: launchctl bootout \"user/$(id -u)/io.farhelm.supervisor\"\n\
+         2. Its Farhelm executable is {program}. Remove its installation folder only if that folder is \
          dedicated to Farhelm (normally ~/.local/lib/farhelm). For a shared or custom binary \
-         directory, remove only the Farhelm-owned files, including that executable; do not \
-         delete the shared parent directory. {data} Then remove the host from Farhelm and set \
-         it up again",
+         folder, remove only the Farhelm-owned files, including that executable, and do not \
+         delete the shared parent folder.\n\
+         3. {data}\n\
+         4. Remove the host from Farhelm and set it up again.",
         peer_text(host_build),
+        crate::units::SUPERVISOR_UNIT_NAME,
     ))
+}
+
+/// Choose one unit from the total so a slow upload doesn't change
+/// scales midway through. Tenths of a MiB keep the line short.
+fn upload_amount(received: u64, total: u64) -> String {
+    const KIB: u64 = 1024;
+    const MIB: u64 = KIB * KIB;
+    let (scale, unit) = if total >= MIB {
+        (MIB, "MiB")
+    } else if total >= KIB {
+        (KIB, "KiB")
+    } else {
+        return format!("{received} of {total} bytes");
+    };
+    format!(
+        "{:.1} of {:.1} {unit}",
+        received as f64 / scale as f64,
+        total as f64 / scale as f64
+    )
 }
 
 /// Select transport and payloads before the manager can run a connection hook.
@@ -4582,7 +4604,7 @@ impl ProvisioningService {
             let index = offset + index;
             self.set_step(host, index, StepStatus::Running, None).await;
             let outcome = self
-                .execute_action(host, &plan, action, prepared.as_ref())
+                .execute_action(host, index, &plan, action, prepared.as_ref())
                 .await;
             let (status, message) = match outcome {
                 Ok(ActionOutcome::Completed) => (StepStatus::Completed, None),
@@ -4727,13 +4749,47 @@ impl ProvisioningService {
     async fn execute_action(
         &self,
         host: HostId,
+        index: usize,
         plan: &ProvisioningPlan,
         action: &ProvisioningAction,
         prepared: Option<&PreparedPayload>,
     ) -> Result<ActionOutcome, BackendFailure> {
         match action {
+            ProvisioningAction::UploadPayload { .. } => {
+                // Keep the watch in the task that owns the step. Once
+                // this returns, no report can overwrite its final result.
+                let (tx, mut rx) = tokio::sync::watch::channel(None);
+                let upload = super::installation::execute_install_action(
+                    self.backend.as_ref(),
+                    plan,
+                    action,
+                    prepared,
+                    Some(tx),
+                );
+                tokio::pin!(upload);
+                let mut last = None;
+                loop {
+                    tokio::select! {
+                        // Consume a pending report before resuming the
+                        // upload. Only that future produces new reports.
+                        biased;
+                        Ok(()) = rx.changed() => {
+                            let Some((received, total)) = *rx.borrow_and_update() else {
+                                continue;
+                            };
+                            let text = upload_amount(received, total);
+                            // Every set_step wakes the fleet (R-3FF5Q), even
+                            // when two reports round to the same amount.
+                            if last.as_ref() != Some(&text) {
+                                last = Some(text.clone());
+                                self.set_step(host, index, StepStatus::Running, Some(text)).await;
+                            }
+                        }
+                        result = &mut upload => return result,
+                    }
+                }
+            }
             ProvisioningAction::EnsureDirectories { .. }
-            | ProvisioningAction::UploadPayload { .. }
             | ProvisioningAction::InstallPayload { .. }
             | ProvisioningAction::WriteUnit { .. }
             | ProvisioningAction::DaemonReload
@@ -4744,6 +4800,7 @@ impl ProvisioningService {
                     plan,
                     action,
                     prepared,
+                    None,
                 )
                 .await
             }

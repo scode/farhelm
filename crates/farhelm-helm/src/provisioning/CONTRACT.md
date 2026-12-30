@@ -334,7 +334,8 @@ rule here that starts "Beyond R-..." adds to that product rule.
 - R-7CJSB: Update refuses a host whose supervisor reports a database schema newer than the helm's supervisor can open,
   whatever the versions say; a host reporting no schema is not refused on this ground.
 - R-T6BVF: The below-floor refusal's recovery advice uses the probed program and data paths and says to remove only
-  Farhelm-owned files from a shared binary directory.
+  Farhelm-owned files from a shared binary directory. Give each step its own numbered line and include Linux and Mac
+  commands to stop a service Farhelm set up (R-KFY6N).
 
 **Automatic updates**
 
@@ -846,15 +847,19 @@ enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::update_refuses_a_hos
 
 ### R-T6BVF: Recovery advice below the upgrade floor
 
-Beyond R-KFY6N: a single refusal helper takes the floor as an input and uses the probed program and data paths in its
-manual recovery advice: stop the host's Farhelm supervisor service, remove its dedicated Farhelm installation directory,
-optionally remove the data directory if losing that data is accepted, then remove the host from Farhelm and set it up
-again. The reported executable can live in a shared or custom binary directory: its parent is not assumed to be
-Farhelm-owned, and the advice says to remove only Farhelm-owned files there, preserving the shared parent. A missing
-data path stays unknown rather than being inferred from the executable.
+One refusal helper takes the floor as an input and uses the probed program and data paths in its manual recovery advice.
+The advice puts each step on its own numbered line. It starts with stopping the host's supervisor service, including
+R-KFY6N's Linux and Mac commands for a service Farhelm set up. It then tells the user to remove the dedicated Farhelm
+installation directory, optionally remove the data directory if losing that data is accepted, and finally remove the
+host from Farhelm and set it up again.
+
+The reported executable can live in a shared or custom binary directory: its parent is not assumed to be Farhelm-owned,
+and the advice says to remove only Farhelm-owned files there, preserving the shared parent. A missing data path stays
+unknown rather than being inferred from the executable.
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning.rs::upgrade_floor_advice_preserves_shared_directories_and_unknown_data,
+test:/crates/farhelm-helm/src/provisioning.rs::upgrade_floor_commands_and_steps_survive_confirmation,
 test:/crates/farhelm-helm/src/provisioning.rs::update_refuses_a_host_below_its_upgrade_floor
 
 ### R-4VKET: When automatic remote-host updates may start

@@ -111,9 +111,14 @@ impl EnvironmentPreparer for InstallerSnapshotPreparer {
             ) {
                 continue;
             }
-            let outcome =
-                execute_install_action(self.backend.as_ref(), &plan, action, prepared.as_ref())
-                    .await?;
+            let outcome = execute_install_action(
+                self.backend.as_ref(),
+                &plan,
+                action,
+                prepared.as_ref(),
+                None,
+            )
+            .await?;
             if let ActionOutcome::Degraded(reason) = outcome {
                 anyhow::bail!("the snapshot installation is not boot-capable: {reason}");
             }

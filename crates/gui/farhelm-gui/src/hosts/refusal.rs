@@ -313,6 +313,9 @@ impl Render for RefusalDialog {
             [close, copy].into_iter().chain(remove).collect(),
         )
         .heading(heading)
+        // The recovery steps can run past the footer. All buttons sit outside
+        // the scrolling body, so it needs its own way in from the keyboard.
+        .scroll_stop("Host error details")
         .tile(host_mark(
             refusal.icon,
             refusal.color,
