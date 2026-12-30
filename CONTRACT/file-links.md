@@ -18,9 +18,10 @@ ideographic and full-width marks that end a printed path or web address.
 - R-0XTTT: File paths printed in terminal output can be downloaded from the session's host, including the local host.
 - R-57YR9: Absolute, `~/`, and relative paths with a slash or extension count as file paths; plain words, version
   numbers and scheme-bearing text do not.
-- R-N67K8: Diagnostic line/column suffixes and trailing punctuation are excluded from paths; printed paths and web
-  addresses end at ideographic and full-width stops, commas and closing brackets (detail); relative paths resolve
-  against the session's directory, not the shell's later one.
+- R-N67K8: Paths exclude diagnostic locations (including ranges and `#L` anchors) and trailing punctuation. An absolute,
+  `~/`, `./` or `../` path in an option or assignment starts after `=` (detail). Printed paths and web addresses end at
+  U+2500–U+259F table borders and ideographic and full-width stops, commas and closing brackets (detail). Relative paths
+  resolve against the session's directory even if the shell later changes directories.
 - R-7RD79: A printed path never includes a cell a program's hyperlink owns (any scheme, even concealed), and such a cell
   is never skipped when joining a cut path.
 - R-017WP: Program hyperlinks are limited to http and https; any other scheme (`file://` included) is inert, yet keeps
@@ -151,7 +152,8 @@ test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_saves_into_down
 Absolute and `~/` paths, and relative paths containing a slash or a file extension, count; plain words, version numbers
 and plain scheme-bearing text do not.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-grid-model/tests/paths.rs::diagnostic_ranges_and_anchors_are_not_part_of_the_path,
+test:crates/gui/farhelm-grid-model/tests/paths.rs::table_borders_and_assignments_bound_printed_paths,
 test:crates/gui/farhelm-grid-model/tests/paths.rs::paths_exclude_diagnostic_locations_prose_punctuation_urls_and_versions,
 test:crates/gui/farhelm-grid-model/tests/paths.rs::version_spellings_stay_out_including_a_long_near_match
 
@@ -161,9 +163,15 @@ The marks are the stops `。` `．` `｡`, the commas `、` `，` `､`, and the
 `〗` `〙` `〛` `）` `］` `｝` `｠` `｣`. Chinese and Japanese text puts no space after them, so they end a link even when
 more text follows. A file name or an unescaped address that contains one is cut there.
 
+Diagnostic suffixes include `:line`, `:line:col`, ranges (`:12-58`, `:12:4-20`, `:12:4-15:8`) and anchors (`#L12`,
+`#L12-L20`, `#L12-20`). Start after the first `=` if no `/` precedes it and `/`, `~/`, `./` or `../` immediately
+follows, as in `--out=/srv/a.csv`. Otherwise keep `=` in the name, as in `dir/a=b.txt`. The text after the prefix must
+still qualify as a path (R-57YR9).
+
 One colon after a path, or after its line/column suffix, counts as trailing punctuation, as in `src/a.c:12:5: error`.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-grid-model/tests/paths.rs::diagnostic_ranges_and_anchors_are_not_part_of_the_path,
+test:crates/gui/farhelm-grid-model/tests/paths.rs::table_borders_and_assignments_bound_printed_paths,
 test:crates/gui/farhelm-grid-model/tests/paths.rs::paths_exclude_diagnostic_locations_prose_punctuation_urls_and_versions,
 test:crates/gui/farhelm-grid-model/tests/paths.rs::cjk_marks_end_printed_paths_and_separate_what_follows,
 test:crates/gui/farhelm-grid-model/tests/links.rs::cjk_marks_end_printed_urls_on_and_off_the_grid,
@@ -201,8 +209,8 @@ enforced_by: review
 A deliberate exception to conservative recognition. A path cut by a program's line break links to the joined path from
 either half when all of these hold:
 
-- the head row ends in an unclosed path-like token with no trailing sentence or label punctuation or `:line` location
-  (padding after it is ignored);
+- the head row ends in an unclosed path-like token with no trailing sentence or label punctuation or diagnostic location
+  suffix (R-N67K8, ignoring padding after it);
 - the next row starts with its continuation (indentation is ignored), which does not begin a new `~/` path root, a
   repeated decorative divider line, or `,`, `;`, `!`, `?` or `:`;
 - that continuation would not fit in the head row's remaining columns after allowing up to four columns for a TUI's

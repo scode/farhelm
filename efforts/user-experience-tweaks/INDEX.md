@@ -20,7 +20,7 @@
 - [Requests and approvals](#requests-and-approvals) (2)
 - [Sessions and window controls](#sessions-and-window-controls) (23)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
-- [Terminal and shell tabs](#terminal-and-shell-tabs) (16)
+- [Terminal and shell tabs](#terminal-and-shell-tabs) (13)
 - [Tunnels](#tunnels) (2)
 
 ## Agent commands
@@ -519,17 +519,6 @@
 - [`reconnect-press-shows-no-progress.md`](reconnect-press-shows-no-progress.md) — Pressing Reconnect on a detached
   terminal removes the red notice at once. The old screen then looks connected, but everything typed is dropped until
   the reattach finishes, and nothing says it is still connecting.
-
-- [`bracketed-file-paths-never-link.md`](bracketed-file-paths-never-link.md) — Printed paths containing brackets or
-  parentheses, such as app/[id]/page.tsx in web projects or report(1).pdf, are split at them, so the file never becomes
-  a link and nothing says why.
-
-- [`path-touching-text-never-links.md`](path-touching-text-never-links.md) — A printed path that touches an option name,
-  a table border or a diff's a/ or b/ prefix is looked up with that text included, so it silently never becomes a link.
-
-- [`path-with-line-range-never-links.md`](path-with-line-range-never-links.md) — Agents' file references with a line
-  range (src/main.rs:12-20) or a GitHub-style suffix (#L12) never become links, although src/main.rs:12 does, and
-  nothing says why.
 
 - [`terminal-link-address-cannot-be-copied.md`](terminal-link-address-cannot-be-copied.md) — When a terminal hyperlink
   shows a word such as docs or #123, its real address appears only in a hover that can't be selected, so the user must

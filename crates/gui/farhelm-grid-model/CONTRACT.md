@@ -23,8 +23,9 @@ in the crate's `README.md` and has no rules here yet.
   link order; `text_links` applies the same rules to one plain-text line, offering no links past the length limit
   (R-1A6GH).
 - R-2F1VQ: Plain schemes and protocol-relative tokens are never file paths.
-- R-E1B0S: Accepted gap: whitespace, quotes, brackets and the marks R-N67K8 lists delimit printed paths, so a file name
-  containing one is never offered whole.
+- R-E1B0S: Whitespace, quotes, braces, angle brackets, U+2500–U+259F and the marks in R-N67K8 delimit printed paths.
+  Parentheses and square brackets also delimit them unless a balanced pair has path text on both sides and the contents
+  aren't a path (detail). Farhelm can't offer a file name containing a delimiter whole.
 - R-H06PD: A cell a program's hyperlink owns never becomes part of a printed path, a path cut, or a cut's padding
   (details in detail).
 - R-1A6GH: A logical line over 8192 UTF-16 units, or reaching more than 128 rows past its first, is not linkified; for
@@ -78,9 +79,16 @@ enforced_by: test:tests/paths.rs::paths_exclude_diagnostic_locations_prose_punct
 
 ### R-E1B0S: Paths containing a delimiter cannot be offered whole
 
-Refines R-0XTTT.
+Refines R-0XTTT. Keep a balanced pair and its nested brackets when a name character or `/` immediately precedes the
+opening bracket, a name character, `/` or an extension immediately follows the closing bracket, and the contents don't
+themselves qualify as a path. This keeps `app/[id]/page.tsx` and `report(1).pdf` whole. In `Update(src/main.rs)`,
+`open(src/main.rs).read()`, `src/app.ts(12,5): error` and `[name](src/main.rs)`, only the path links. A bracket at an
+excerpt cut can't establish the end of a path (R-NGDBY).
 
-enforced_by: test:tests/paths.rs::cut_paths_keep_delimiters_column_limits_and_the_two_row_boundary,
+enforced_by: test:tests/paths.rs::only_internal_brackets_belong_to_printed_paths,
+test:tests/paths.rs::brackets_do_not_settle_a_cut_excerpt,
+test:tests/paths.rs::table_borders_and_assignments_bound_printed_paths,
+test:tests/paths.rs::cut_paths_keep_delimiters_column_limits_and_the_two_row_boundary,
 test:tests/paths.rs::cjk_marks_end_printed_paths_and_separate_what_follows, review
 
 ### R-H06PD: A printed path never takes a hyperlink's cells

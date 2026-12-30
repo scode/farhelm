@@ -190,6 +190,7 @@ fn paths_exclude_diagnostic_locations_prose_punctuation_urls_and_versions() {
         "file:///tmp/out.csv",
         "data:report.pdf",
         "mailto:a@host.example",
+        "open(mailto:user@example.org?body=/tmp/report.csv)",
         "javascript:alert/report.pdf",
         "https:report.pdf",
         "javascript:alert(document.domain)",
@@ -201,6 +202,122 @@ fn paths_exclude_diagnostic_locations_prose_punctuation_urls_and_versions() {
             paths(&printed(&format!("{input}:")), 0).is_empty(),
             "{input}:"
         );
+    }
+}
+
+/// The grid and transcript must agree on exactly which bytes to send to the host. In particular, a framework's
+/// route segment belongs to its path, but the command, punctuation or prose around a path does not (R-E1B0S).
+#[test]
+fn only_internal_brackets_belong_to_printed_paths() {
+    for (input, path) in [
+        ("app/users/[id]/page.tsx", "app/users/[id]/page.tsx"),
+        ("app/(auth)/login/page.tsx", "app/(auth)/login/page.tsx"),
+        ("app/[[...slug]]/page.tsx", "app/[[...slug]]/page.tsx"),
+        ("report(1).pdf", "report(1).pdf"),
+        ("foo(1)bar.rs", "foo(1)bar.rs"),
+        ("Update(app/[id]/page.tsx)", "app/[id]/page.tsx"),
+        ("(see src/main.rs)", "src/main.rs"),
+        ("(src/main.rs)", "src/main.rs"),
+        ("[src/main.rs]", "src/main.rs"),
+        ("[name](src/main.rs)", "src/main.rs"),
+        ("Read(src/main.rs)", "src/main.rs"),
+        ("Read(src/main.rs:12)", "src/main.rs"),
+        ("Update(src/main.rs)", "src/main.rs"),
+        ("open(src/main.rs).read()", "src/main.rs"),
+        ("open(report(1).pdf).read()", "report(1).pdf"),
+        ("src/app.ts(12,5): error", "src/app.ts"),
+        ("[INFO]/var/log/app.log", "/var/log/app.log"),
+        ("name[broken)/src/main.rs", "/src/main.rs"),
+    ] {
+        assert_eq!(paths(&printed(input), 0), [path], "{input}");
+        let start = input.find(path).unwrap();
+        assert_eq!(
+            farhelm_grid_model::text_links(input),
+            [(LinkKind::Path, start..start + path.len())],
+            "{input}"
+        );
+    }
+    assert!(farhelm_grid_model::text_links("javascript:alert(document.domain)").is_empty());
+}
+
+/// A bracket at the right cut may still be part of a longer filename. A table border on either side settles
+/// the boundary even when the transcript omits the rest of the adjacent cell (R-NGDBY).
+#[test]
+fn brackets_do_not_settle_a_cut_excerpt() {
+    use farhelm_grid_model::text_links_in_excerpt;
+    for kept in [
+        "src/report.rs(",
+        "src/report.rs(1)",
+        "src/report.rs[",
+        "src/report.rs[1]",
+    ] {
+        assert!(
+            text_links_in_excerpt(&format!("{kept}…"), 0..kept.len()).is_empty(),
+            "{kept}"
+        );
+    }
+    let text = "…│src/main.rs█…";
+    let start = "…│".len();
+    assert_eq!(
+        text_links_in_excerpt(text, "…".len()..text.len() - "…".len()),
+        [(LinkKind::Path, start..start + "src/main.rs".len())],
+    );
+}
+
+/// Sending the border or flag along with the filename makes the host look for a different file. Only an explicit
+/// path prefix after the first equals sign advances the link, and a network address stays inert (R-N67K8).
+#[test]
+fn table_borders_and_assignments_bound_printed_paths() {
+    for (input, path) in [
+        ("│src/main.rs│", "src/main.rs"),
+        ("─src/main.rs▟", "src/main.rs"),
+        ("--output=/srv/out/report.csv", "/srv/out/report.csv"),
+        ("FILE=~/notes.md", "~/notes.md"),
+        ("--out=./dist/app.js", "./dist/app.js"),
+        ("CFG=../a.toml", "../a.toml"),
+        ("dir/a=b.txt", "dir/a=b.txt"),
+        ("dir/a=/b.txt", "dir/a=/b.txt"),
+        ("a=b.txt", "a=b.txt"),
+        ("FILE=src/main.rs", "FILE=src/main.rs"),
+    ] {
+        let col = input[..input.find(path).unwrap()].chars().count() as u16;
+        assert_eq!(
+            found(&printed(input), 0),
+            [(path.to_owned(), (0, col), (0, col + path.len() as u16))],
+            "{input}"
+        );
+    }
+    for input in [
+        "--registry=//host/pkg",
+        "SRC=//cdn.test/a.js",
+        "SRC=//cdn.test/(app.js)",
+    ] {
+        assert!(paths(&printed(input), 0).is_empty(), "{input}");
+    }
+}
+
+/// Bare filenames with a diagnostic range can look like schemes. Strip the whole location before judging either
+/// kind of path, leaving the line or column outside the clickable range (R-N67K8).
+#[test]
+fn diagnostic_ranges_and_anchors_are_not_part_of_the_path() {
+    for path in ["src/session.rs", "session.rs"] {
+        for suffix in [
+            ":12-58",
+            ":12:4-20",
+            ":12:4-15:8",
+            ":12:4-15:8:",
+            "#L12",
+            "#L12-L20",
+            "#L12-20",
+        ] {
+            let input = format!("{path}{suffix}");
+            assert_eq!(paths(&printed(&input), 0), [path], "{input}");
+            assert_eq!(
+                farhelm_grid_model::text_links(&input),
+                [(LinkKind::Path, 0..path.len())],
+                "{input}"
+            );
+        }
     }
 }
 
@@ -620,7 +737,7 @@ fn assert_rows(model: &GridModel, expected: [&[&str]; 2], what: &str) {
 /// no spare columns and passes the cut's fit rule; joining them offered `render.py.~/.local/…/demo.mp4`, a file that
 /// does not exist, in place of the path the user saw. A path that reaches the edge without punctuation is still a
 /// possible cut, so the refusal has to come from the head's last token. Specified (R-1TGWM: no trailing sentence or
-/// label punctuation or `:line` location): a full-width head ending in a sentence's `.`, a `:line` location or a
+/// label punctuation or diagnostic location): a full-width head ending in a sentence's `.`, a location or a
 /// label's `:` never joins the row below, whether that row is the reported `~/` path or a relative one, and each row
 /// keeps its own path; the same head with the punctuation removed does join the relative row (the premise that only
 /// the punctuation refused it). The accepted price: a path cut right after a dot is no longer joined.
@@ -635,6 +752,8 @@ fn a_head_ending_in_punctuation_or_a_label_never_joins_the_path_below() {
         ("Wrote demo.mp4.", "demo.mp4", "Wrote demo.mp4"),
         ("Encoded as video/mp4:", "video/mp4", "Encoded as video/mp4"),
         ("Failed in render.py:12", "render.py", "Failed in render.py"),
+        ("render.py:12:4-15:8", "render.py", "render.py"),
+        ("render.py#L12-L20", "render.py", "render.py"),
     ] {
         for tail in [REPORTED, "videos/demo.mp4"] {
             let model = lines(vec![ascii(head, 0, false), ascii(tail, 0, false)]);
@@ -704,8 +823,8 @@ fn a_tail_that_opens_a_new_home_path_is_never_a_continuation() {
 /// rule is wider than the spare columns, so it passed the cut's fit rule and was joined into `demo.mp4────…`, which
 /// names no file. Specified (R-1TGWM: the continuation does not begin a repeated decorative divider line): a path above
 /// a full-width row of box-drawing (`─`, `═`, `━`), block (`▔`) or ASCII (`=`, `-`) rule glyphs is offered alone, and
-/// the rule offers nothing; the same rule with two letters in front of it joins (the premise that the fit rule held and
-/// only the rule's leading glyphs refused it).
+/// the rule offers nothing. With two leading letters an ASCII rule joins, proving the tail was long enough.
+/// A box-drawing glyph anywhere already ends the token, even with letters before it.
 #[test]
 fn a_divider_line_below_a_path_is_never_its_continuation() {
     for glyph in ["─", "═", "━", "▔", "=", "-"] {
@@ -713,7 +832,7 @@ fn a_divider_line_below_a_path_is_never_its_continuation() {
         let model = lines(vec![ascii(REPORTED, 80, false), narrow(&rule, 80)]);
         assert_rows(&model, [&[REPORTED], &[]], &format!("{glyph} rule"));
     }
-    let lettered = format!("ab{}", "─".repeat(78));
+    let lettered = format!("ab{}", "-".repeat(78));
     let premise = lines(vec![ascii(REPORTED, 80, false), narrow(&lettered, 80)]);
     let joined = format!("{REPORTED}{lettered}");
     assert_rows(
@@ -727,16 +846,47 @@ fn a_divider_line_below_a_path_is_never_its_continuation() {
 /// two dashes or underscores (`-notes.md`, `--verbose.log`, `__init__.py`), and only three rule glyphs in a row make a
 /// drawn line. Specified: under a head with exactly the TUI margin to spare, which joins any tail it can, a tail
 /// opening with three rule glyphs is refused whatever their mix (`├──`, `=-=`) or kind (`---`, `~~~`, `▔▔▔`), and the
-/// head keeps its own path; a tail opening with fewer (`──`, `--verbose.log`, `-notes.md`, `__init__.py`) joins.
+/// head keeps its own path. A shorter ASCII prefix joins, while even one box-drawing glyph ends a token.
 #[test]
 fn the_divider_rule_needs_three_rule_glyphs_at_the_tails_start() {
     let model = |tail: &str| lines(vec![ascii("/tmp/head-", 14, false), narrow(tail, 0)]);
-    for tail in ["---", "~~~", "___", "***", "▔▔▔", "├──", "=-="] {
+    for tail in [
+        "---",
+        "~~~",
+        "___",
+        "***",
+        "▔▔▔",
+        "├──",
+        "=-=",
+        "──",
+        "─",
+        "--│",
+    ] {
         assert_rows(&model(tail), [&["/tmp/head-"], &[]], tail);
     }
-    for tail in ["──", "--verbose.log", "-notes.md", "__init__.py"] {
+    for tail in ["--verbose.log", "-notes.md", "__init__.py"] {
         let joined = format!("/tmp/head-{tail}");
         assert_rows(&model(tail), [&[joined.as_str()], &[joined.as_str()]], tail);
+    }
+}
+
+/// A TUI wraps the entire continuation. At one column short of fitting it, the width through the first bracket
+/// alone would wrongly leave two fragments. With exactly enough room the same two rows must stay separate.
+#[test]
+fn a_cut_counts_internal_brackets_in_the_tail() {
+    for (head, tail) in [
+        ("src/components/users/", "[id]/page.tsx"),
+        ("src/components/us", "ers/[id]/page.tsx"),
+    ] {
+        let joined = format!("{head}{tail}");
+        let model = |width| lines(vec![ascii(head, width, false), ascii(tail, 0, false)]);
+        assert_rows(
+            &model(joined.len() + 3),
+            [&[joined.as_str()], &[joined.as_str()]],
+            tail,
+        );
+        let separate = model(joined.len() + 4);
+        assert_eq!(paths(&separate, 0), [head], "{tail}");
     }
 }
 

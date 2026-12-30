@@ -63,9 +63,11 @@ static NUMERIC_VERSION: LazyLock<Regex> = LazyLock::new(|| {
 static SCHEME: LazyLock<Regex> = LazyLock::new(|| constant_regex(r"(?i)^[a-z][a-z0-9+.-]*:"));
 static EXTENSION: LazyLock<Regex> =
     LazyLock::new(|| constant_regex(r"(?i)[^/.]+\.[a-z0-9][a-z0-9_-]*$"));
-static LOCATION: LazyLock<Regex> = LazyLock::new(|| constant_regex(r":[0-9]+(?::[0-9]+)?$"));
+static LOCATION: LazyLock<Regex> = LazyLock::new(|| {
+    constant_regex(r"(?::[0-9]+(?::[0-9]+)?(?:-[0-9]+(?::[0-9]+)?)?|#L[0-9]+(?:-L?[0-9]+)?)$")
+});
 
-/// Quotes and brackets end a path, so a file name containing one cannot be offered from the terminal.
+/// Possible token boundaries. Only parentheses and square brackets can turn out to be part of a name.
 const DELIMITERS: &[char] = &['"', '\'', '`', '<', '>', '(', ')', '{', '}', '[', ']'];
 /// Sentence punctuation dropped from a path's end.
 const SENTENCE_END: &[char] = &['.', ',', ';', '!', '?'];
@@ -79,7 +81,7 @@ const CHUNK_END: &[char] = &[
 /// `---` heading underlines, and `~~~` fences.
 const ASCII_RULE: &[char] = &['-', '=', '_', '*', '~'];
 /// How many rule glyphs in a row make a drawn line rather than part of a file name. Two leading dashes or underscores
-/// are ordinary in names (`--verbose.log`, `__init__.py`), so a shorter run never counts.
+/// are ordinary in names (`--verbose.log`, `__init__.py`). A single table border already ends a chunk.
 const RULE_RUN: usize = 3;
 
 /// The C0 controls and DEL, which no path may contain.
@@ -87,10 +89,15 @@ fn is_control(ch: char) -> bool {
     ch <= '\u{1f}' || ch == '\u{7f}'
 }
 
+/// A single table border separates cells even when neither side has a space.
+fn is_box_or_block(ch: char) -> bool {
+    ('\u{2500}'..='\u{259f}').contains(&ch)
+}
+
 /// Whether `ch` is a glyph a terminal program draws rules and bars with: anything in Unicode's Box Drawing
 /// (`─`, `═`, `━`, `├`, `╰`) and Block Elements (`▔`, `▁`, `█`) blocks, or one of the [`ASCII_RULE`] characters.
 fn is_rule_glyph(ch: char) -> bool {
-    ('\u{2500}'..='\u{259f}').contains(&ch) || ASCII_RULE.contains(&ch)
+    is_box_or_block(ch) || ASCII_RULE.contains(&ch)
 }
 
 /// Whether `text` begins with a drawn divider line: at least [`RULE_RUN`] rule glyphs in a row, in any mix, since a
@@ -109,7 +116,7 @@ fn scheme_bearing(text: &str) -> bool {
     SCHEME.is_match(text) || text.contains("://") || text.starts_with("//")
 }
 
-/// `text` without a trailing `:line` or `:line:column` suffix.
+/// Drop a diagnostic location or a source link's `#L` anchor, including either kind of range.
 fn without_location(text: &str) -> &str {
     LOCATION
         .find(text)
@@ -150,15 +157,102 @@ fn runs(text: &str, separator: impl Fn(char) -> bool) -> Vec<(usize, &str)> {
     found
 }
 
-/// What ends a chunk of text: whitespace (JavaScript's, which the old pattern's `\s` was) and the CJK marks, which do
-/// the work of a space in text that has none (R-N67K8).
+/// Whitespace, CJK punctuation and table borders start a new chunk, even after a URL (R-N67K8).
 fn ends_chunk(ch: char) -> bool {
-    is_js_space(ch) || CJK_MARKS.contains(ch)
+    is_js_space(ch) || CJK_MARKS.contains(ch) || is_box_or_block(ch)
 }
 
-/// What ends a path token: the end of its chunk, quotes and brackets.
-fn separates(ch: char) -> bool {
-    ends_chunk(ch) || DELIMITERS.contains(&ch)
+/// A quote or brace settles the end of a path even in a cut excerpt. A parenthesis or square bracket may yet
+/// prove internal once the rest arrives, as in `src/report.rs(1).txt`.
+fn settles_end(ch: char) -> bool {
+    ends_chunk(ch) || matches!(ch, '"' | '\'' | '`' | '<' | '>' | '{' | '}')
+}
+
+/// A slash before the first '=' makes it part of the name. Only peel an option or assignment when the value
+/// starts with an explicit path prefix. Check for a network path after peeling, both before and after splitting
+/// on brackets, so even `SRC=//cdn.test/(app.js)` cannot donate a filename.
+fn assignment_value(text: &str) -> &str {
+    if let Some((key, value)) = text.split_once('=')
+        && !key.contains('/')
+        // Inside a call the chunk can start with the function name. A URI query in its
+        // argument still belongs to the URI even when the value looks like a local path.
+        && !SCHEME.is_match(key)
+        && ["/", "~/", "./", "../"]
+            .into_iter()
+            .any(|prefix| value.starts_with(prefix))
+    {
+        value
+    } else {
+        text
+    }
+}
+
+/// Return the byte offset and name of the path in a piece. Apply the same test to the text between brackets.
+/// A call like `open(src/main.rs).read()` must offer the argument even though both shapes look like paths.
+fn path_in(piece: &str) -> Option<(usize, &str)> {
+    let value = assignment_value(piece);
+    if !value.contains(['/', '.']) {
+        return None;
+    }
+    let path = without_suffix(value, SENTENCE_END);
+    // A version can have the shape of an extension (`1.5x`). A slash rules out a version, so `./1.5x` still counts.
+    (!path.chars().any(is_control)
+        && !scheme_bearing(path)
+        && !NUMERIC_VERSION.is_match(path)
+        && (path.contains('/') || EXTENSION.is_match(path)))
+    .then_some((piece.len() - value.len(), path))
+}
+
+/// Brackets need name text or a slash on either side. An extension can also follow, as in `report(1).pdf`.
+fn touches_path(before: &str, after: &str) -> bool {
+    let name = |ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '-' | '/');
+    before.ends_with(name)
+        && (after.starts_with(name)
+            || after
+                .strip_prefix('.')
+                .is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_alphanumeric())))
+}
+
+/// Split at quotes and brackets, reclaiming a balanced pair and everything nested in it when the pair belongs
+/// to the surrounding name. Remember offsets rather than recursing on a terminal line of arbitrary nesting depth.
+fn path_pieces(chunk: &str) -> Vec<(usize, &str)> {
+    let mut pieces: Vec<(usize, &str)> = Vec::new();
+    // Each opening records how to undo its split. Inner pairs only truncate later pieces, so the index
+    // of the piece before an outstanding opening stays valid until that opening is matched or discarded.
+    let mut openings = Vec::new();
+    let mut start = 0;
+    for (at, mark) in chunk.match_indices(DELIMITERS) {
+        let piece = &chunk[start..at];
+        match mark {
+            "(" | "[" => openings.push((mark, start, pieces.len())),
+            ")" | "]" => {
+                if let Some((left, from, index)) = openings.pop()
+                    && matches!((left, mark), ("(", ")") | ("[", "]"))
+                {
+                    // The piece before the opening bracket and any delimited pieces inside it are tentative.
+                    // If the pair belongs to the name, continue that first piece across both brackets.
+                    let (_, before) = pieces[index];
+                    if touches_path(before, &chunk[at + 1..])
+                        && path_in(piece).is_none()
+                        && !pieces[index + 1..]
+                            .iter()
+                            .any(|&(_, inner)| path_in(inner).is_some())
+                    {
+                        pieces.truncate(index);
+                        start = from;
+                        continue;
+                    }
+                } else {
+                    openings.clear();
+                }
+            }
+            _ => openings.clear(),
+        }
+        pieces.push((start, piece));
+        start = at + 1;
+    }
+    pieces.push((start, &chunk[start..]));
+    pieces
 }
 
 /// The byte ranges of `text` that are paths, in order. A whole chunk ([`ends_chunk`]) that is scheme-bearing gives
@@ -172,24 +266,17 @@ fn path_tokens(text: &str) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
     for (chunk_at, chunk) in runs(text, ends_chunk) {
         let unwrapped = without_suffix(chunk.trim_start_matches(DELIMITERS), CHUNK_END);
-        if SCHEME.is_match(unwrapped) || chunk.contains("://") || unwrapped.starts_with("//") {
+        if SCHEME.is_match(unwrapped)
+            || chunk.contains("://")
+            || assignment_value(unwrapped).starts_with("//")
+        {
             continue;
         }
-        for (piece_at, piece) in runs(chunk, |ch| DELIMITERS.contains(&ch)) {
-            let path = without_suffix(piece, SENTENCE_END);
-            // A slash covers absolute and `~/` paths as well as relative ones. A version is refused even though
-            // it has a file-extension shape (`1.5x`); nothing with a slash matches the version pattern, so
-            // `./1.5x` stays a path.
-            if path.is_empty()
-                || path.chars().any(is_control)
-                || scheme_bearing(path)
-                || NUMERIC_VERSION.is_match(path)
-                || !(path.contains('/') || EXTENSION.is_match(path))
-            {
-                continue;
+        for (piece_at, piece) in path_pieces(chunk) {
+            if let Some((offset, path)) = path_in(piece) {
+                let start = chunk_at + piece_at + offset;
+                found.push((start, start + path.len()));
             }
-            let start = chunk_at + piece_at;
-            found.push((start, start + path.len()));
         }
     }
     found
@@ -245,18 +332,14 @@ pub fn text_links_in_excerpt(
         };
         (
             first(ends_chunk),
-            first(|ch| {
-                ends_chunk(ch)
-                    || ('\u{2500}'..='\u{259f}').contains(&ch)
-                    || "\"{}|\\^<>`".contains(ch)
-            }),
+            first(|ch| ends_chunk(ch) || "\"{}|\\^<>`".contains(ch)),
         )
     };
     // A diagnostic suffix alone doesn't settle the end of a filename. For an address
     // only the URL recognizer can tell a closer from punctuation at the cut (R-D3RVW).
     let cut = (kept.end < text.len()).then_some(kept.end);
     let path_end = if cut.is_some() {
-        kept.start + content.rfind(separates).unwrap_or(0)
+        kept.start + content.rfind(settles_end).unwrap_or(0)
     } else {
         text.len()
     };
@@ -546,7 +629,7 @@ impl GridModel {
     /// The fit rule alone cannot tell a cut from a TUI's own hard-wrapped output, where a full-width row ends in a
     /// token and a path, or a drawn rule, starts the next one. So the rows must also look like a cut, not like two
     /// things printed in turn. The head's path must reach the padding whole: a sentence that ends `render.py.`, a
-    /// `:line` location or a label like `video/mp4:` ends with something a path does not, so the row finished there.
+    /// diagnostic location or a label like `video/mp4:` ends with something a path does not, so the row finished there.
     /// The tail must not open a new `~/` path, which is another path rather than the rest of this one, or a divider
     /// line ([`starts_with_divider`]). A tail starting with `/` stays joinable, because a program may break a path
     /// just before one of its slashes. The price is that a path cut right after a `.` (`demo.` above `mp4`), another
@@ -574,16 +657,13 @@ impl GridModel {
         }
         // Padding and indentation stop at a hyperlink's cell: a space a hyperlink owns stays, and then separates.
         let end = a.padded_end();
-        // The head row's last path must end exactly at the padding. A path token starts where a run between
-        // separators does and loses only what it strips from its end, so a token ending at the padding is the row's
-        // whole last run: no quote, bracket or CJK mark, sentence end, colon or `:line` suffix follows it. A plain word
-        // or a URI there gives no token, and an earlier path then ends short of the padding.
+        // A stripped diagnostic suffix, punctuation or an outer bracket completes the head's token.
+        // Only a path reaching the padding itself can continue onto the next row.
         let (last_at, last_end) = path_tokens(&a.text[..end]).pop()?;
         let indent = b.indentation();
         let rest = &b.text[indent..];
-        let next_len = rest.find(separates).unwrap_or(rest.len());
         if last_end != end
-            || next_len == 0
+            || rest.is_empty()
             || rest.starts_with([',', ';', '!', '?', ':'])
             || rest.starts_with("~/")
             || starts_with_divider(rest)
@@ -591,11 +671,6 @@ impl GridModel {
             return None;
         }
         let remaining = i32::from(head_cols) - i32::from(a.owners.get(end - 1)?.end);
-        let tail_columns = i32::from(b.owners.get(indent + next_len - 1)?.end)
-            - i32::from(b.owners.get(indent)?.col);
-        if remaining - TUI_MARGIN >= tail_columns {
-            return None;
-        }
         a.text.truncate(end);
         a.owners.truncate(end);
         a.units = a.text.encode_utf16().count();
@@ -606,6 +681,16 @@ impl GridModel {
         let (start, finish) = path_tokens(&a.text)
             .into_iter()
             .find(|&(start, finish)| start == last_at && finish > end)?;
+        // Only the joined line can tell us whether a leading `[id]` belongs to the tail. Measure the entire
+        // printed token, including diagnostic punctuation stripped from the link, just as the TUI had to fit it.
+        let token_end = a.text[finish..]
+            .find(|ch| ends_chunk(ch) || DELIMITERS.contains(&ch))
+            .map_or(a.text.len(), |offset| finish + offset);
+        let tail_columns =
+            i32::from(a.owners.get(token_end - 1)?.end) - i32::from(a.owners.get(end)?.col);
+        if remaining - TUI_MARGIN >= tail_columns {
+            return None;
+        }
         Some((a.link(start, finish)?, a.hyperlinked(start, finish)))
     }
 }
