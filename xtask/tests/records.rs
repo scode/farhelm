@@ -1365,8 +1365,8 @@ fn a_long_executor_log_is_trimmed_after_it_was_pushed_whole() {
     let short = world.read("exec-1", log).unwrap();
     assert!(short.len() < 110 * 1024, "{}", short.len());
     assert!(short.contains(&commit), "the note names the commit");
-    // What the agent's entry has to name, so that an entry from an earlier trim does not pass for this one's.
-    assert!(short.contains(&format!("`Carried forward (trim {})`", &commit[..12])));
+    // The note is all an agent resuming from the short log sees, so it has to lead to the rules for that case.
+    assert!(short.contains("`plans/.agents/outside-files.md`, \"Trimmed logs\""));
     assert!(short.ends_with(&whole[whole.len() - 50_000..]));
     let said = stderr(&output);
     let copy = said

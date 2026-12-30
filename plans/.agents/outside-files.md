@@ -54,9 +54,14 @@ The records:
   it. Run `path plan/<slug>` right after winning the claim; that is how a new holder gets the earlier holders' log and
   notes. Whoever holds the plan's claim writes it, a later claimer reads all of it, and nothing writes it once the claim
   has ended. Each holder opens its claim with an entry naming its slot and claim id, and records after each push the
-  commit pushed for each bookmark. `notes/` holds anything a later claimer needs that is not log text (resume-check
-  findings, drafts of a Blocked question or report): the previous holder's scratch directory is never available to the
-  next. Slugs are never reused, so an old record can never be mistaken for a new plan's.
+  commit pushed for each bookmark. An instruction the maintainer gives in conversation about what this plan should
+  build, or how, goes here too, as soon as they give it, in their words. Orders to this executor alone, such as to stop,
+  give the plan back or use other workers, stay in the executor log, or the next holder would follow them too. This log
+  is never trimmed and the next holder reads all of it, while your executor log is trimmed and never reaches them. The
+  instruction holds until it is carried out, the plan lands, a later Decision replaces it, or the maintainer withdraws
+  it. `notes/` holds anything a later claimer needs that is not log text (resume-check findings, drafts of a Blocked
+  question or report): the previous holder's scratch directory is never available to the next. Slugs are never reused,
+  so an old record can never be mistaken for a new plan's.
 - `landing`: the monitor's own log, `log.md`, read first after any start, compaction or resume
   (`plans/.agents/landing.md`, "Starting and resuming"). There is one, because one monitor runs at a time. It starts
   with a `## Status` section holding one line, `running, last checked <UTC time>` or `stopped <UTC time>: <reason>`,
@@ -79,29 +84,45 @@ rewritten every minute, and its fixed place lets a resumed session find an earli
 
 After a push, the tool cuts an executor's or the monitor's `log.md` to about its newest 100 KB once its history is over
 200 KB. The monitor's keeps everything above `## History`. The cut leaves a note in the log that starts with
-`NOTE: The records tool trimmed older entries here`, and `push` prints `records: trimmed older entries from <path>`. So
-a fact that must outlast a day or so cannot live in one old entry.
+`NOTE: The records tool trimmed older entries here`, and `push` prints `records: trimmed older entries from <path>`.
 
-Whenever `push` prints that line, or you read your log and find that note with no entry below it headed
-`Carried forward` that names the same commit, carry the standing facts forward before your next step. An entry that
-names another commit belongs to an earlier trim and does not count:
+When `push` prints that line, do this before your next step, a queue verb you just logged included. It goes out with
+your next push.
 
-1. Search the old log for facts that still hold and that the live log no longer has. The note names the file on the host
-   that trimmed it, which you may read but never change, and the commit that has it. If that file is missing, or on
-   another host, read that commit in a clone of your own (`.agents/agent-records.md`, "Reading records").
-2. Write them down again, together with those the live log still has only in old entries, which the next trim cuts: the
-   monitor in `## Monitor state`, an executor in the entry of step 3.
-3. Add an entry headed `Carried forward (trim <commit>)`, with the commit as the note gives it there, at the end of the
-   log (for the monitor, in `## History`), even when there was nothing to carry. The next trim then needs only the log
-   it cut, not the ones before.
+- An executor adds an entry headed `State after trim <commit>`, with the first 12 characters of the commit the note
+  names, from what it knows now: the flow in progress, whether it keeps monitoring, and its reading list; its scratch
+  directory; the claim in progress, with its slug, claim id and the verb it is about to run or last ran; the watcher and
+  remote workers in progress; the choice to run without notifications, if the maintainer made it; and any other
+  instruction from the maintainer that still applies. Those last until the maintainer stops the flow, through every wait
+  and every further drain, or until the plan or time they were given for is over. One that belongs in the plan's log
+  (above) and is missing there is copied there, but only while you hold the claim. If the verb you are about to run ends
+  the claim, push `plan/<slug>` and `executor` again before running it, since nothing may write the plan's log
+  afterwards.
+- The monitor brings `## Monitor state` up to date. Add what it still needs and has only under `## History`, looking in
+  the old log for anything on this list that was cut: running counts, `cross full` lines, classes of change that always
+  get full reviews, blocks left for the maintainer, what it has notified about, and pending TODO entries. Delete what is
+  finished, expired or superseded, but always keep the `- Landing claim in progress:` line, even when it says none, and
+  the choice about notifications. An instruction from the maintainer goes only when it was carried out, when the plan,
+  round, session or time it was given for is over, or when a later instruction, a setting or an instruction file
+  replaced it. When unsure, keep it. The push has already saved the old text in the records' history. After a compaction
+  or resume, do this again if you cannot tell whether it was done for the newest note.
+
+An executor does not otherwise search the old log for facts to rescue: most of what looks like a standing rule in there
+has since been dropped. The exception is an executor that, after a compaction or resume, finds the note with no
+`State after trim` entry below it that names the same commit (one that names another belongs to an earlier trim). It
+writes that entry before its next step, and looks up in the old log only what the entry lists and the live log lacks,
+going back no further than the last `State after trim` entry there, or else the start of the current flow. The note
+names the file on the host that trimmed it, which you may read but never change, and the commit that has it. If the file
+is missing, or on another host, read the commit in a clone of your own (`.agents/agent-records.md`, "Reading records").
+Notes from older versions of the tool ask for an entry headed `Carried forward`. Ignore that request, whenever the note
+was written. An entry with that heading counts as a `State after trim` for the commit it names.
+
+A rule for every executor, or one meant to outlast the current flow, does not live in an executor's log. It belongs in
+the repository's instruction files or in the maintainer's settings (below). When the maintainer gives an executor such a
+rule in conversation, follow it until they stop the flow, and tell them in the reply that it ends there unless it is
+added to those.
 
 `records: the push succeeded, but ...` with exit 0 is about a failed trim. The push counts, and there is nothing to do.
-
-Standing facts are: instructions from the maintainer that were not limited to work now done, including a choice to run
-without notifications; the flow in progress, whether it keeps monitoring, and its reading list; your scratch directory;
-the claim, watcher and remote workers in progress; and for the monitor also running counts, `cross full` lines, classes
-of change that always get full reviews, blocks left for the maintainer, what it has notified about, and pending TODO
-entries.
 
 ## The maintainer's settings
 

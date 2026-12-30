@@ -10,9 +10,9 @@
 //! replace the file, which is only right after the remote has confirmed it. The dropped entries are therefore always
 //! in the repository's history, and the note this leaves in the log names a commit that has them.
 //!
-//! What this does not do: it knows nothing about the meaning of an entry. A standing fact written once into the
-//! history part of a log leaves the live file like any other old entry, so the instructions tell agents where such
-//! facts go (`plans/.agents/outside-files.md`, "Trimmed logs").
+//! What this does not do: it knows nothing about the meaning of an entry. The current claim or scratch directory leaves
+//! the live file like any other old entry, so the instructions have agents write their current state again after a trim,
+//! and say where lasting rules go instead of a log (`plans/.agents/outside-files.md`, "Trimmed logs").
 
 use super::names::RecordName;
 

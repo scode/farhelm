@@ -31,11 +31,10 @@ Before starting, read these in full, and again after any compaction or resume:
 - Nothing runs twice locally. The deflake sweep owns the routine runtime batteries. The tooling checks and live agent
   suite below have their own commands. Do not "warm up" by running a battery the sweep will run anyway.
 - Fix what is straightforward, on one linear jjstack stack, one draft PR per fix, with the per-PR gates from
-  `AGENTS.md`, "Tests and validation", and `.agents/validation.md`, and a cold-read commit message. Straightforward
-  means a clear cause and a small, low-risk fix inside the existing design: a test that assumes an old limit, a lint, a
-  renamed symbol. Anything that grows scope, adds complexity, or needs a design or product decision is not fixed here:
-  record it where the deflake protocol says (a `TODO.md` bucket, with the evidence) and list it in the final report for
-  the maintainer to decide.
+  `AGENTS.md`, "Tests and validation", and `.agents/validation.md`. Straightforward means a clear cause and a small,
+  low-risk fix inside the existing design: a test that assumes an old limit, a lint, a renamed symbol. Anything that
+  grows scope, adds complexity, or needs a design or product decision is not fixed here: record it where the deflake
+  protocol says (a `TODO.md` bucket, with the evidence) and list it in the final report for the maintainer to decide.
 - Act on failures as they arrive: investigate and make reasonable fixes proactively, without waiting for the sweep or
   the whole flow to finish, or for another request from the maintainer. During the sweep, defer only runtime validation
   that would compete with its timing-sensitive phases, as step 3 describes; that is not a reason to postpone the fix.

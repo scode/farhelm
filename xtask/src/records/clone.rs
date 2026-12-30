@@ -851,9 +851,9 @@ impl<'g> SlotClone<'g> {
     /// the newer log with the old one. Two cases can still leave one, until the next push: a process killed between the
     /// two steps, and an agent that wrote to the short log before its push failed, whose entry must not be lost.
     ///
-    /// The note names the commit twice: to say where the old log is, and as what the agent's `Carried forward` entry has
-    /// to name. The next trim cuts about where this one's entry was written, so an entry that named no trim could stay
-    /// and pass for having handled that one too.
+    /// The note only says where the old log is. It must not ask for old facts to be written down again: agents would
+    /// bring back instructions the maintainer has long dropped. What a trim does call for is in the instructions it
+    /// points to, where that can change without a new version of the tool.
     pub fn trim_log(
         &self,
         directory: &str,
@@ -876,11 +876,9 @@ impl<'g> SlotClone<'g> {
         }
         let whole = fs::read(&file).map_err(failed)?;
         let saved = fresh_dir(&self.root.join(".git").join(TRIMMED_DIR)).join(&path);
-        let trim = &head[..head.len().min(12)];
         let note = format!(
             "NOTE: The records tool trimmed older entries here. The log as it was before is in commit {head}, and on \
-             the host that trimmed it in {}. Unless an entry below is headed `Carried forward (trim {trim})`, carry \
-             the standing facts forward before your next step: `plans/.agents/outside-files.md`, \"Trimmed logs\".",
+             the host that trimmed it in {}. What a trim calls for: `plans/.agents/outside-files.md`, \"Trimmed logs\".",
             saved.display()
         );
         // Lossy only for bytes that are not UTF-8, which the old file still has.
@@ -1658,8 +1656,16 @@ mod tests {
         assert_eq!(patience, Duration::ZERO);
         assert!(lock_within(&path, &mut patience).unwrap().is_none());
         drop(held);
+        // Another test may be starting a child process right now, which has a copy of the lock's file, and so holds the
+        // lock, until its exec closes it. The released lock is free only after that, so this wait needs patience again.
+        patience = Duration::from_secs(10);
         assert!(lock_within(&path, &mut patience).unwrap().is_some());
         fs::remove_file(&path).unwrap();
+        // A free lock needs no patience at all. This one was never locked, so no child can be holding it.
+        let free = path.with_extension("free");
+        patience = Duration::ZERO;
+        assert!(lock_within(&free, &mut patience).unwrap().is_some());
+        fs::remove_file(&free).unwrap();
     }
 
     fn strings(list: &[&str]) -> Vec<String> {
