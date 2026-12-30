@@ -8117,6 +8117,13 @@ mod tests {
         assert_eq!(view.steps[1].status, StepStatus::Running);
         assert_eq!(view.steps[1].message, None);
 
+        // Update can still be reconnecting the host after saving its paths.
+        // Every connection change wakes the same fleet feed as the upload.
+        // Join the connection tasks while the fake backend holds the upload
+        // open, then end the run at the next step, before it needs to attach.
+        harness.manager.shutdown_and_wait().await;
+        *backend.fail.lock().unwrap() = Some("install-farhelm".into());
+
         const MIB: u64 = 1024 * 1024;
         let mut feed = harness.manager.events().subscribe();
         for (received, text) in [(MIB / 2, "0.5 of 48.0 MiB"), (12 * MIB, "12.0 of 48.0 MiB")] {
