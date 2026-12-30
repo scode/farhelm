@@ -1884,76 +1884,25 @@ fn unavailable_attach(req_id: u64, message: String, lasting_refusal: bool) -> Co
     }
 }
 
-/// Decide from one observation before takeover (R-YP71A). A refused
-/// folder needs repair even though the supervisor keeps checking it.
-/// Delete does its own fresh checks (R-NNGTQ). A peer seen at a socket
-/// alone doesn't identify the session, and attach never probes the
-/// program or enumerates the other tabs to predict Delete's result.
+/// Refuse before takeover so a failed attach leaves the current viewer alone.
+/// The message and recovery hint must describe the same observation (R-YP71A).
 fn host_attach_refusal(
     req_id: u64,
     host: &crate::hosts::HostTerminal,
     terminal: &TerminalId,
     entry: &SessionEntry,
 ) -> Option<ControlMsg> {
-    use crate::hosts::{Liveness, Unavailability, registry::ScanFailure};
-    let Liveness::Unavailable { reason, .. } = host.status().liveness else {
+    use super::core::TerminalRequest;
+    let crate::hosts::Liveness::Unavailable { reason, .. } = host.status().liveness else {
         return None;
     };
-    let main = *terminal == TerminalId::Agent;
-    let subject = if main {
-        "this terminal"
+    let request = if *terminal == TerminalId::Agent {
+        TerminalRequest::AttachMain
     } else {
-        "this shell tab"
+        TerminalRequest::AttachShell
     };
-    let refused = |message, lasting| Some(unavailable_attach(req_id, message, lasting));
-    if let Unavailability::NotScanned(ScanFailure::UnsafeFolder(problem)) = reason {
-        return refused(format!("Farhelm can't open {subject}. {problem}"), true);
-    }
-    if main && entry.run.recovery == super::core::LaunchRecovery::FolderUnreadable {
-        return refused(
-            "Farhelm is still checking which terminal belongs to this session.".into(),
-            false,
-        );
-    }
-    let mut why = format!(
-        "Farhelm can't open {subject} because {}.",
-        reason.tab_problem()
-    );
-    if reason.may_pass() {
-        if main {
-            why.push_str(" Farhelm keeps trying to connect.");
-        } else {
-            why.push_str(" Try Reconnect in a moment.");
-        }
-        return refused(why, false);
-    }
-    if reason.is_from_newer_version() {
-        why.push_str(" Update Farhelm on this host to use it.");
-    } else if !main {
-        why.push_str(" Waiting won't fix this.");
-    }
-    if main {
-        // A runtime can know the session from a valid tag on platforms
-        // without peer credentials. Delete needs a fresh match in that
-        // case. A replacement at the same address invalidates that lead.
-        // At startup, restoring the screen follows a successful tag match.
-        // A failure leaves a placeholder without the tag or process pin,
-        // but Delete can still verify the tag again at the saved address.
-        let identified = matches!(reason, Unavailability::Snapshot(_))
-            || (!matches!(reason, Unavailability::Replaced)
-                && host
-                    .tag()
-                    .is_some_and(|tag| tag.session_id == entry.info.id));
-        if host.adopted_process().is_some() || identified {
-            why.push_str(
-                " You can delete the session if Farhelm can verify the terminal and all open tabs. \
-                 This ends the tabs too.",
-            );
-        } else {
-            why.push_str(" Farhelm can't confirm this terminal belongs to the session.");
-        }
-    }
-    refused(why, true)
+    let (message, lasting) = request.unreadable(host, entry, &reason);
+    Some(unavailable_attach(req_id, message, lasting))
 }
 
 /// What an attach streams. Only the grid can be prepared outside

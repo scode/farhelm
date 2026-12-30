@@ -2951,7 +2951,12 @@ impl Transcript {
                 Tone::Warning,
                 match (code, signal) {
                     (Some(code), _) => format!("The agent ended (exit code {code})"),
-                    (None, Some(signal)) => format!("The agent ended (signal {signal})"),
+                    // The session row may already describe a later run. Only this event
+                    // can tell us how the agent ended at this point in the transcript.
+                    (None, Some(signal)) => {
+                        crate::terminal::chrome::signal_exit("The agent", *signal)
+                            .unwrap_or_else(|| format!("The agent ended (signal {signal})"))
+                    }
                     (None, None) => "The agent ended".to_owned(),
                 },
             )),

@@ -1704,10 +1704,8 @@ fn link_only(link: crate::direct_agent::runtime::Link) -> crate::direct_agent::D
 /// tab could start beside a host that had ended (the restart gap) or could
 /// not be read, which the tab gate refuses (R-HHQBD).
 ///
-/// Specified: with the wait bounded short, an open on a runtime that stays
-/// connecting is refused as a conflict naming the agent process as unreadable
-/// because its runtime is still connecting, and only once the bound has
-/// passed.
+/// Only after the wait expires should the refusal say the connection
+/// is pending. Don't suggest Restart or expose the session identifier.
 #[farhelm_testtrace::test]
 async fn opening_a_tab_on_a_runtime_that_never_connects_refuses_as_unreadable() {
     use crate::direct_agent::runtime::Link;
@@ -1727,11 +1725,9 @@ async fn opening_a_tab_on_a_runtime_that_never_connects_refuses_as_unreadable() 
         "the open waited for the bound first"
     );
     assert_eq!(error.kind, ErrorKind::Conflict);
-    assert!(
-        error.message.contains("agent process cannot be read")
-            && error.message.contains("still connecting"),
-        "{}",
-        error.message
+    assert_eq!(
+        error.message,
+        "Farhelm is still connecting to this agent. Try again shortly."
     );
 }
 
@@ -1769,9 +1765,9 @@ async fn opening_a_tab_after_replay_fails_gives_the_chat_cause() {
         let error = sup.open_tab("s1").await.expect_err("no readable host");
         assert_eq!(error.kind, ErrorKind::Conflict);
         let message = error.message;
+        assert!(message.contains(cause), "{message}");
         assert!(
-            message.contains(cause)
-                && message.contains("couldn't open a terminal tab for session s1"),
+            !message.contains("s1") && !message.contains("open a terminal tab"),
             "{message}"
         );
         assert_eq!(
@@ -1830,10 +1826,9 @@ async fn opening_a_tab_waits_for_a_connecting_runtime_and_takes_its_answer() {
         .expect("the open task")
         .expect_err("an ended host takes no tab");
     assert_eq!(error.kind, ErrorKind::Conflict);
-    assert!(
-        error.message.contains("restart the session first"),
-        "{}",
-        error.message
+    assert_eq!(
+        error.message,
+        "This session can no longer open new terminal tabs. Use Restart if available, or choose Replace with… to start fresh."
     );
 }
 

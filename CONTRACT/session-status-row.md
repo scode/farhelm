@@ -85,7 +85,8 @@ part; each harness's own status reading is in its harness part.
 - R-RSKP3: Exited sessions show their exit code when known; an exit during supervisor downtime shows it only if the
   terminal retains it, else an explicit unknown.
 - R-ZKTPS: A user stop yields Exited with an annotation, not a stopped status: "stopped before it finished starting" or
-  "stopped by user". Older rows can carry an earlier wording, which still counts as a stop (detail).
+  "stopped by user". Older rows can carry an earlier wording, which still counts as a stop (detail). The main terminal
+  names the stop alongside a known exit code or in place of a bare signal.
 - R-20VZQ: While a stop is pending a dead terminal alone never becomes a launch error; the launch shim can still report
   a real failure until the annotated exit commits.
 - R-AW509: Host unreachability is per-host connection state, not a session status.
@@ -505,7 +506,10 @@ reads "stopped before it finished starting"; otherwise it reads "stopped by user
 still running one, may carry "stopped before the agent finished starting", which the app continues to recognize as a
 stop.
 
-enforced_by: test:crates/farhelm-supervisor/src/store.rs::stopped_startup_annotation_is_chosen_once_across_exit_writers,
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_stop_explains_the_signal_and_keeps_the_exit_code,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::only_the_main_terminal_borrows_the_session_stop,
+test:crates/farhelm-supervisor/src/store.rs::stopped_startup_annotation_is_chosen_once_across_exit_writers,
 test:crates/gui/farhelm-gui/src/session_list/compact_tests.rs::legacy_startup_stop_keeps_its_stopped_icon,
 test:crates/farhelm/tests/e2e/boot_id_durable_outcome.rs::a_stop_annotation_is_written_where_it_happens_and_read_back_elsewhere
 

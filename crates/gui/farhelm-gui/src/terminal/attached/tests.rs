@@ -1944,15 +1944,150 @@ fn a_tab_closed_before_it_was_ever_attached_explains_itself(cx: &mut TestAppCont
     assert!(!line.offers_reconnect);
 }
 
-/// The exit line's words are the old app's, for a status and for a signal. A replay that already holds the exit
-/// shows the line with the screen, in the one redraw that shows the replay, rather than a frame later.
+/// A stop can produce a code if the process handled the signal. Keep that code,
+/// but let the user's action explain a bare signal, even for older startup stops.
+#[test]
+fn a_stop_explains_the_signal_and_keeps_the_exit_code() {
+    use farhelm_proto::{
+        LEGACY_STOP_BEFORE_START_ANNOTATION, STOP_ANNOTATION, STOP_BEFORE_START_ANNOTATION,
+    };
+
+    let mut row: SessionRow =
+        serde_json::from_value(test_support::session_entry("s1").value).unwrap();
+    row.info.status = SessionStatus::Exited { exit_code: None };
+    for (annotation, line, with_code) in [
+        (
+            STOP_ANNOTATION,
+            "Stopped by user",
+            "Process exited with status 3 — stopped by user",
+        ),
+        (
+            STOP_BEFORE_START_ANNOTATION,
+            "Stopped before it finished starting",
+            "Process exited with status 3 — stopped before it finished starting",
+        ),
+        (
+            LEGACY_STOP_BEFORE_START_ANNOTATION,
+            "Stopped before it finished starting",
+            "Process exited with status 3 — stopped before it finished starting",
+        ),
+    ] {
+        row.info.annotation = Some(annotation.into());
+        assert_eq!(exit_text(ExitState::Signal(9), Some(&row)), line);
+        assert_eq!(exit_text(ExitState::Code(3), Some(&row)), with_code);
+    }
+    row.info.status = SessionStatus::Running;
+    assert_eq!(
+        exit_text(ExitState::Signal(15), Some(&row)),
+        "The process was asked to stop (signal 15)"
+    );
+    row.info.status = SessionStatus::Exited { exit_code: None };
+    row.info.annotation = Some("unrelated".into());
+    assert_eq!(
+        exit_text(ExitState::Signal(30), Some(&row)),
+        "Process ended by signal 30"
+    );
+}
+
+/// A shell tab has its own process. Only the main terminal can explain the
+/// signal with the stop on the session row.
+#[gpui::test]
+fn only_the_main_terminal_borrows_the_session_stop(cx: &mut TestAppContext) {
+    let mut sessions = test_support::sessions(&["s1"]);
+    sessions.entries[0].value["annotation"] = farhelm_proto::STOP_ANNOTATION.into();
+    sessions.entries[0].value["status"] = serde_json::json!({"state":"exited","exit_code":null});
+    let mut h = harness_connected(cx, false, vec![sessions]);
+    let asked = h.fake().attach();
+    for message in screen(
+        asked.cols,
+        asked.rows,
+        "bye",
+        serde_json::json!({"signal":15}),
+    ) {
+        h.fake().output(message);
+    }
+    h.fake().replay_complete();
+    settle(h.cx);
+    assert!(h.painted().iter().any(|text| text == "Stopped by user"));
+    assert_eq!(
+        test_support::label(h.cx, "terminal-exit").as_deref(),
+        Some("Stopped by user")
+    );
+
+    let connection = h.connection.clone();
+    h.cx.update(|_, cx| {
+        let session = connection.read(cx).session().cloned().unwrap();
+        let target = TerminalTarget {
+            session: "s1".into(),
+            tab: Some("t1".into()),
+            lease: AttachmentLease::new(),
+        };
+        let tab = cx.new(|cx| {
+            AttachedTerminal::new(&session, target, metrics(), opener(Rc::default()), cx)
+        });
+        assert!(tab.read(cx).main_row(cx).is_none());
+    });
+}
+
+/// At the pane's width floor, large text can push even the signal number off the end of the row.
+/// Hovering the shortened line must reveal the same full explanation a screen reader gets.
+#[test]
+fn a_narrow_exit_line_shows_the_signal_or_stop_in_full_on_hover() {
+    for (exit, annotation, expected) in [
+        (
+            serde_json::json!({"signal": 9}),
+            None,
+            "The process was killed (signal 9). The host may have run out of memory.",
+        ),
+        (
+            serde_json::json!({"code": 3}),
+            Some(farhelm_proto::STOP_BEFORE_START_ANNOTATION),
+            "Process exited with status 3 — stopped before it finished starting",
+        ),
+    ] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut sessions = test_support::sessions(&["s1"]);
+            let row = &mut sessions.entries[0].value;
+            row["annotation"] = serde_json::json!(annotation);
+            row["status"] = serde_json::json!({"state":"exited","exit_code":exit["code"]});
+            let mut h = harness_connected(cx, false, vec![sessions]);
+            let asked = h.fake().attach();
+            for message in screen(asked.cols, asked.rows, "bye", exit) {
+                h.fake().output(message);
+            }
+            h.fake().replay_complete();
+            settle(h.cx);
+            h.size.set((320., PANE.1));
+            redraw(h.cx);
+            h.cx.update(|_, cx| super::super::text_size::step(14, cx));
+            settle(h.cx);
+
+            let frame = test_support::frame(h.cx);
+            let line = crate::session_list::tests::texts_within(&frame, "terminal-exit");
+            assert_eq!(line.len(), 1);
+            assert!(line[0].text.ends_with('…'), "{line:?}");
+            assert_eq!(
+                test_support::label(h.cx, "terminal-exit").as_deref(),
+                Some(expected)
+            );
+            assert_eq!(h.hover_help("terminal-exit").as_deref(), Some(expected));
+        });
+    }
+}
+
+/// A replay that already holds the exit shows the line in the same redraw as
+/// the screen. Waiting for another frame could leave the user looking at a
+/// prompt that won't take input.
 #[gpui::test]
 fn a_replayed_exit_shows_its_line_with_the_screen(cx: &mut TestAppContext) {
     assert_eq!(
-        exit_text(ExitState::Code(3)),
+        exit_text(ExitState::Code(3), None),
         "Process exited with status 3"
     );
-    assert_eq!(exit_text(ExitState::Signal(9)), "Process ended by signal 9");
+    assert_eq!(
+        exit_text(ExitState::Signal(9), None),
+        "The process was killed (signal 9). The host may have run out of memory."
+    );
     let mut h = harness(cx);
     let asked = h.fake().attach();
     let mut replay = screen(
@@ -1972,6 +2107,10 @@ fn a_replayed_exit_shows_its_line_with_the_screen(cx: &mut TestAppContext) {
     settle(h.cx);
     assert!(h.cx.debug_bounds("terminal-exit").is_some());
     assert_eq!(h.renders("attached-terminal"), 1);
+    assert_eq!(
+        test_support::label(h.cx, "terminal-exit").as_deref(),
+        Some("Process exited with status 3")
+    );
 }
 
 /// A program that exits while the terminal is live sends nothing but a new state; the owner draws the exit line from
@@ -1994,6 +2133,10 @@ fn a_live_exit_shows_its_line(cx: &mut TestAppContext) {
     h.fake().output(state(serde_json::json!({"signal": 15})));
     settle(h.cx);
     assert!(h.cx.debug_bounds("terminal-exit").is_some());
+    assert_eq!(
+        test_support::label(h.cx, "terminal-exit").as_deref(),
+        Some("The process was asked to stop (signal 15)")
+    );
     assert!(
         h.read(|owner, cx| owner.shown_lift(cx)).unwrap() > 0.,
         "the premise: the exit line lifts the fitted screen"
@@ -2005,6 +2148,7 @@ fn a_live_exit_shows_its_line(cx: &mut TestAppContext) {
         h.cx.debug_bounds("terminal-exit").is_none(),
         "a state without an exit removes the line"
     );
+    assert_eq!(test_support::label(h.cx, "terminal-exit"), None);
     assert_eq!(h.read(|owner, cx| owner.shown_lift(cx)), Some(0.));
 }
 
@@ -2154,20 +2298,44 @@ impl Harness<'_> {
         self.cx.debug_bounds(STATUS_BANNER_ID).is_some()
     }
 
+    /// The old screen is readable but typing goes nowhere yet. Show one
+    /// named progress line without offering a second press or promising retries.
+    fn assert_manual_reconnect(&mut self) {
+        assert!(!self.read(|owner, _| owner.is_live()));
+        assert!(!self.card_drawn());
+        assert!(!self.banner_drawn());
+        assert!(self.cx.debug_bounds(STATUS_RECONNECT_ID).is_none());
+        let frame = test_support::frame(self.cx);
+        let line = frame
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(MANUAL_RECONNECT_ID))
+            .expect("manual retry has a status line");
+        assert_eq!(line.role, Some(Role::Status));
+        assert_eq!(line.label.as_deref(), Some("Reconnecting…"));
+        assert!(
+            crate::session_list::tests::painted(&frame)
+                .iter()
+                .any(|text| text == "Reconnecting…")
+        );
+    }
+
     /// Every line of text a fresh frame painted.
     fn painted(&mut self) -> Vec<String> {
         crate::session_list::tests::painted(&test_support::frame(self.cx))
     }
 
     /// The card's phase line as a fresh frame paints it, `None` when no line is drawn. The painted text carries no
-    /// selector, so the line is picked out by its opening words (no other text on the card or the test
-    /// screens starts with them); finding two is a failure, since the card draws one.
+    /// selector. Exclude the manual retry's progress, which starts with the
+    /// same word and never belongs to the card.
     fn phase_line(&mut self) -> Option<String> {
         let openings = ["Reconnecting", "Checking ", "Next check", "Retrying every"];
         let lines: Vec<String> = self
             .painted()
             .into_iter()
-            .filter(|text| openings.iter().any(|opening| text.starts_with(opening)))
+            .filter(|text| {
+                text != MANUAL_RECONNECT_TEXT
+                    && openings.iter().any(|opening| text.starts_with(opening))
+            })
             .collect();
         let drawn = self.cx.debug_bounds(RECONNECT_LINE_ID).is_some();
         assert_eq!(
@@ -2781,6 +2949,82 @@ fn a_stalled_detach_attaches_again_only_when_the_user_asks(cx: &mut TestAppConte
     assert_eq!(h.fake().received(), [FakeTerminalRequest::TakeControl]);
 }
 
+/// The old screen stays visible through attachment and replay. A refusal ends
+/// the attempt, and the next press needs the same progress until input works.
+#[gpui::test]
+fn reconnect_after_a_stall_or_refusal_shows_progress_until_live(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_showing("before");
+    h.fake()
+        .detach(Some(DetachCode::Stalled), DETACH_REASON_STALLED);
+    settle(h.cx);
+    assert!(h.banner_drawn());
+    click(h.cx, STATUS_RECONNECT_ID);
+    assert_eq!(h.fake().phase(), FakePhase::Attaching);
+    settle(h.cx);
+    h.assert_manual_reconnect();
+    assert!(h.read(|owner, cx| owner.shown_lift(cx)).unwrap() > 0.);
+
+    // Delete suppresses all notices. Restart holds just the automatic
+    // recovery card, so the user still needs to see the manual retry.
+    for hold in [Hold::Everything, Hold::ReconnectCard] {
+        h.owner.update(h.cx, |owner, cx| {
+            owner.hold_notices(Box::new(move |_| hold));
+            cx.notify();
+        });
+        settle(h.cx);
+        if hold == Hold::Everything {
+            assert!(h.cx.debug_bounds(MANUAL_RECONNECT_ID).is_none());
+            assert_eq!(h.read(|owner, cx| owner.shown_lift(cx)), Some(0.));
+        } else {
+            h.assert_manual_reconnect();
+        }
+    }
+
+    h.fake().refuse(401);
+    settle(h.cx);
+    assert!(h.banner_drawn());
+    assert!(h.cx.debug_bounds(MANUAL_RECONNECT_ID).is_none());
+    click(h.cx, STATUS_RECONNECT_ID);
+    assert_eq!(h.fake().phase(), FakePhase::Attaching);
+    settle(h.cx);
+    h.assert_manual_reconnect();
+
+    let asked = h.fake().attach();
+    for message in screen(asked.cols, asked.rows, "after", serde_json::Value::Null) {
+        h.fake().output(message);
+    }
+    settle(h.cx);
+    assert_eq!(h.text().as_deref().map(first_line), Some("before"));
+    h.assert_manual_reconnect();
+    h.fake().replay_complete();
+    settle(h.cx);
+    assert!(h.read(|owner, _| owner.is_live()));
+    assert_eq!(h.text().as_deref().map(first_line), Some("after"));
+    assert!(h.cx.debug_bounds(MANUAL_RECONNECT_ID).is_none());
+}
+
+/// A protocol error during the user's replay hands recovery back to the
+/// automatic ladder. Showing both messages would imply two ongoing attempts.
+#[gpui::test]
+fn an_unreadable_replay_replaces_manual_progress_with_the_card(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_showing("before");
+    h.fake()
+        .detach(Some(DetachCode::Stalled), DETACH_REASON_STALLED);
+    settle(h.cx);
+    assert!(h.banner_drawn());
+    click(h.cx, STATUS_RECONNECT_ID);
+    assert_eq!(h.fake().phase(), FakePhase::Attaching);
+    h.fake().attach();
+    settle(h.cx);
+    h.assert_manual_reconnect();
+    h.undecodable();
+    assert!(h.card_drawn());
+    assert!(!h.banner_drawn());
+    assert!(h.cx.debug_bounds(MANUAL_RECONNECT_ID).is_none());
+}
+
 // ---- Protocol faults -----------------------------------------------------------------------------------------------
 
 /// The grid model's words for the fault these tests make: a second hello on one attachment.
@@ -3087,9 +3331,8 @@ fn undecodable_first_messages_back_off_and_end_in_the_red_band(cx: &mut TestAppC
 
 /// The band after the restarts ran out must not be a dead end: a peer fixed since (a supervisor updated, say) is one
 /// press away, and the press starts the count over, since the user chose to try again. Specified: from the band, a
-/// click on Reconnect opens a new stream at once, with no time passing, and shows neither band nor card (an attach
-/// the user asked for, like Reconnect after a stall); its replay shows "again" live; a fault after that waits the
-/// first rung again, attempt 1 of 6.
+/// click on Reconnect opens a new stream at once, with no time passing, and shows only the neutral progress band
+/// until its replay shows "again" live. A fault after that waits the first rung again, attempt 1 of 6.
 #[gpui::test]
 fn reconnect_after_the_stream_error_attaches_a_fresh_stream(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -3103,11 +3346,12 @@ fn reconnect_after_the_stream_error_attaches_a_fresh_stream(cx: &mut TestAppCont
         FakePhase::Attaching,
         "Reconnect opened a stream"
     );
-    assert!(!h.banner_drawn());
-    assert!(!h.card_drawn());
+    settle(h.cx);
+    h.assert_manual_reconnect();
     assert_eq!(h.status(), None);
 
     h.attach_showing("again");
+    assert!(h.cx.debug_bounds(MANUAL_RECONNECT_ID).is_none());
     assert!(h.read(|owner, _| owner.is_live()));
     assert_eq!(h.text().as_deref().map(first_line), Some("again"));
     h.fault();
@@ -3637,6 +3881,13 @@ fn a_first_attach_that_is_refused_says_so_instead_of_catching_up(cx: &mut TestAp
     assert!(!h.read(|owner, _| owner.is_live()));
     keys(h.cx, "x");
     assert_eq!(h.sent(), []);
+
+    // With no screen to mistake for a live one, the placeholder still covers the wait.
+    click(h.cx, STATUS_RECONNECT_ID);
+    assert_eq!(h.fake().phase(), FakePhase::Attaching);
+    settle(h.cx);
+    assert!(h.cx.debug_bounds("terminal-connecting").is_some());
+    assert!(h.cx.debug_bounds(MANUAL_RECONNECT_ID).is_none());
 }
 
 // ---- Lifetime ------------------------------------------------------------------------------------------------------

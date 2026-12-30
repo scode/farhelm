@@ -42,8 +42,8 @@ the test in R-8E0C9.
   Send on a kept recording's bar or notice and no live Send or Cancel while opening the microphone or listening
   (R-3J7J9) and reach nothing under the file status line or refused-click explanation that the first click put away
   (R-GJ3JZ), the upload messages it dismissed in a terminal or chat (R-EDBS2), a dictation message it dismissed
-  (R-EF4P7), a session outcome it dismissed (R-FYHV7) or a prompt setting menu. They activate no other prompt setting or
-  choice.
+  (R-EF4P7), a session outcome it dismissed (R-FYHV7), a tab close's refusal or waiting line it dismissed (R-W9PAV) or a
+  prompt setting menu. They activate no other prompt setting or choice.
 - R-V4P1S: New terminal immediately selects and focuses the opening tab. Its completion never takes the user back after
   a switch. Once the user has moved on, a later result moves no focus, opens no dialog and switches no session, except
   that a Replace whose source is still selected selects its replacement (still moving no focus), and that an open
@@ -375,9 +375,14 @@ it closes the launcher and discards the draft. The later clicks of a double-clic
 nor close the launcher.
 
 The later clicks of a double-click on Dismiss for a session's outcome line reach nothing that moved into its place, on
-the row, below the header or on a card. The next independent click works at once.
+the row, below the header or on a card. The same holds for a tab close's line, whether another line, a terminal, a chat
+or the recovery card takes its place. The next independent click works at once.
 
-enforced_by: test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::voice_dismiss_absorbs_the_second_grid_click,
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::dismissed_close_leaves_only_the_other_tabs_notice,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::double_clicking_tab_dismiss_spares_the_terminal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::double_clicking_tab_dismiss_spares_the_chat,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::double_clicking_tab_dismiss_spares_the_recovery_card,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::voice_dismiss_absorbs_the_second_grid_click,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_dismiss_spares_the_chat_link,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::double_clicking_dismiss_keeps_marks_and_opens_no_row,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::repeated_header_dismiss_clicks_keep_the_download_failure,

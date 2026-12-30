@@ -1,6 +1,7 @@
 //! What a session says about its own operations beyond "in flight": the refusal of the last one, the notice a
 //! successful one left, and whether a Restart or Replace is queued or waiting on the host. The row, header
-//! and recovery card share the same lines.
+//! and recovery card share the same lines. A refused or still waiting tab close has its own
+//! operation key and line but uses the same Dismiss control ([`tab_outcome`]).
 //!
 //! R-FYHV7: "a failure or partial result shows on the source row", and R-4WWSV, R-N3XXK: after a Replace or Restart
 //! request "has waited about two seconds, the sidebar row, session header and interrupted-session card share a spinner,
@@ -232,12 +233,7 @@ pub(super) fn row_line(
                     outcome_ink(line.tone, selected, theme::palette(cx)),
                 )),
             recovery,
-            Dismiss {
-                key: key.to_owned(),
-                surface: "session-line",
-                place: HelpPlace::Row { selected },
-                line,
-            },
+            Dismiss::session(key, "session-line", HelpPlace::Row { selected }, line),
         )
         .capture_key_down(super::reveal_before_activation(key.to_owned())),
     )
@@ -328,26 +324,86 @@ fn with_controls(line: Div, recovery: Option<impl IntoElement>, dismiss: Dismiss
         .child(dismiss)
 }
 
+/// A tab can learn its number after a close was refused. The strip owns both
+/// that name and the notice that would follow the user to another session.
+struct TabDismiss {
+    label: String,
+    /// Check that the strip is still live and shows the label captured above.
+    current: Box<CurrentTab>,
+    /// Retire the pending notice only if the store accepted the dismissal.
+    dismissed: Box<dyn Fn(&mut App)>,
+}
+
+type CurrentTab = dyn Fn(&App, &str) -> bool;
+
+/// The strip supplies the text because it owns the tab's current name. Keep the
+/// controls in the same row even when a long refusal needs several lines.
+pub(crate) fn tab_outcome(
+    text: Div,
+    key: OpKey,
+    id: String,
+    line: Failure,
+    label: String,
+    current: impl Fn(&App, &str) -> bool + 'static,
+    dismissed: impl Fn(&mut App) + 'static,
+) -> Div {
+    with_controls(
+        text.flex_1().min_w_0(),
+        None::<Button>,
+        Dismiss {
+            key,
+            id,
+            place: HelpPlace::Ordinary,
+            line,
+            tab: Some(TabDismiss {
+                label,
+                current: Box::new(current),
+                dismissed: Box::new(dismissed),
+            }),
+        },
+    )
+}
+
 /// Each copy needs its own presentation history. Capture it at render time so the row
 /// and recovery card can build their lines while borrowing the store.
 #[derive(IntoElement)]
 struct Dismiss {
-    key: String,
-    surface: &'static str,
+    key: OpKey,
+    id: String,
     place: HelpPlace,
     line: Failure,
+    tab: Option<TabDismiss>,
+}
+
+impl Dismiss {
+    /// Copies in different places act on the same slot, but a press on one
+    /// must never count as having seen another.
+    fn session(key: &str, surface: &str, place: HelpPlace, line: Failure) -> Self {
+        Self {
+            key: OpKey::session(key),
+            id: format!("{surface}-dismiss-{key}"),
+            place,
+            line,
+            tab: None,
+        }
+    }
 }
 
 impl RenderOnce for Dismiss {
     fn render(self, window: &mut gpui::Window, cx: &mut App) -> impl IntoElement {
-        let id = format!("{}-dismiss-{}", self.surface, self.key);
+        let id = self.id;
         let frame =
             window.use_keyed_state(SharedString::from(format!("{id}-frame")), cx, |_, _| {
-                crate::prompt::ActionFrame::<Failure, Option<gpui::EntityId>>::default()
+                crate::prompt::ActionFrame::<Failure, _>::default()
             });
         let connection = session::current_ui_session(cx);
+        let offer = (
+            connection,
+            self.key.clone(),
+            self.tab.as_ref().map(|tab| tab.label.clone()),
+        );
         let shown = frame.update(cx, |frame, _| {
-            frame.capture_with(self.line, connection, Failure::same_line, window)
+            frame.capture_with(self.line, offer, Failure::same_line, window)
         });
         let tier = match self.place {
             HelpPlace::Ordinary => Tier::Ghost,
@@ -369,13 +425,21 @@ impl RenderOnce for Dismiss {
                 return;
             };
             if session::current_ui_session(cx) == connection
+                && self
+                    .tab
+                    .as_ref()
+                    .is_none_or(|tab| (tab.current)(cx, &tab.label))
                 && let Some(operations) = session::current_operations(cx)
                 && operations.update(cx, |operations, cx| {
-                    operations.dismiss_session_line(&OpKey::session(&self.key), line, cx)
+                    operations.dismiss_session_line(&self.key, line, cx)
                 })
-                && matches!(event, gpui::ClickEvent::Mouse(_))
             {
-                crate::focus::absorb_remaining_clicks(cx);
+                if let Some(tab) = &self.tab {
+                    (tab.dismissed)(cx);
+                }
+                if matches!(event, gpui::ClickEvent::Mouse(_)) {
+                    crate::focus::absorb_remaining_clicks(cx);
+                }
             }
         })
     }
@@ -448,12 +512,7 @@ pub(crate) fn pane_outcome(
     with_controls(
         text.flex_1().min_w_0(),
         recovery,
-        Dismiss {
-            key: key.to_owned(),
-            surface,
-            place: HelpPlace::Ordinary,
-            line,
-        },
+        Dismiss::session(key, surface, HelpPlace::Ordinary, line),
     )
     .pl(px(10.))
     .capture_key_down(reveal_card_action)

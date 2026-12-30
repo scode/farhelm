@@ -1,6 +1,6 @@
 +++
 summary = "Putting a terminal in a new host (and the rules an agent host shares with it): terminal kind committed first, the launch record drawn before the first stage, child environment (TERM, no TMUX), each tab its own host, Restart never reuses a host and settles earlier records."
-depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/terminal-host"]
+depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/terminal-host"]
 implements = ["terminal-core","terminal-tabs","session-creation","sessions-lifecycle","sessions-restart","process-cleanup","harness-codex","harness-grok","environments-credentials","direct-agents","durability-and-upgrades"]
 implements_rules = ["R-MSEN9","R-9BG71","R-SBZ3E","R-K3WPG","R-W1MDY","R-48MNQ","R-1DHJ0","R-C34JG"]
 
@@ -372,11 +372,11 @@ test:crates/farhelm/tests/e2e/host_processes.rs::a_bare_supervisor_run_creates_a
 ### R-HHQBD: The tab-open gate
 
 The gate asks the agent's host: it must still run, either with its program or showing its final screen. A host that has
-ended is the restart gap (the session needs Restart first, so the open is answered as the restart gap, not as a tab
-open). A host that cannot be read refuses the open. A directly integrated agent's session asks its agent host the same
-question through the agent's runtime: a host that still serves the agent or its final transcript takes tabs. A runtime
-still connecting to its host has not answered yet, so the open waits for its answer, up to one connection attempt's
-deadline, and a runtime still connecting then refuses the open as a host that cannot be read.
+ended is the restart gap. Refuse the open as a conflict even when Restart is unavailable (R-3XDE5, R-1B2H0). A host that
+cannot be read refuses the open. A directly integrated agent's session asks its agent host the same question through the
+agent's runtime: a host that still serves the agent or its final transcript takes tabs. A runtime still connecting to
+its host has not answered yet, so the open waits for its answer, up to one connection attempt's deadline, and a runtime
+still connecting then refuses the open as a host that cannot be read.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/tab_lifecycle_edges.rs::opening_a_tab_on_a_restart_gap_session_is_a_restart_first_conflict,

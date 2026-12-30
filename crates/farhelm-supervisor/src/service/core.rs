@@ -38,11 +38,11 @@ use host_handover::{GoneHosts, HostDiscovery, RowHost};
 /// Terminal tabs that run in terminal hosts: opening, closing and reaping
 /// them, and finding them again after a restart (see its own docs).
 mod host_tabs;
-pub(super) use host_tabs::names_tab;
 pub(crate) use host_tabs::{
     HostTab, HostTabs, find_host_tab, host_tab_cell, host_tabs_of, listed_host_tabs,
     reap_due_host_tabs,
 };
+pub(super) use host_tabs::{TerminalRequest, names_tab};
 /// Restarting a host agent into a new terminal host that keeps the old
 /// one's history (see its own docs).
 mod host_restart;
@@ -16981,13 +16981,19 @@ impl Supervisor {
         self: &Arc<Self>,
         session_id: &str,
     ) -> Result<TabInfo, RequestError> {
-        // A directly integrated agent's runtime still connecting has not yet
-        // said whether its host runs (R-HHQBD), so the open waits for its
-        // answer, up to a bound, BEFORE taking the session's lifecycle claim:
-        // the wait only reads, and under the claim a runtime stuck connecting
-        // would hold the session's Stop, Delete and Restart behind every
-        // queued tab open for the whole bound each. The gate below reads the
-        // link again under the claim, without waiting.
+        // A refusal can quote the shell's last screen. Keep that out of
+        // the log and keep the session identifier out of the dialog.
+        self.try_open_tab(session_id).await.inspect_err(|error| {
+            warn!(session = ?session_id, kind = ?error.kind, "terminal tab open refused");
+        })
+    }
+
+    /// Wait for a direct agent's first answer outside the lifecycle
+    /// claim, then decide under the same claim used by Delete and Stop.
+    async fn try_open_tab(self: &Arc<Self>, session_id: &str) -> Result<TabInfo, RequestError> {
+        // A connecting agent hasn't reported host liveness (R-HHQBD).
+        // Waiting under the claim would delay Stop, Delete and Restart
+        // by one timeout per queued open. Recheck without waiting below.
         let pending = self
             .sessions
             .lock()
@@ -17011,38 +17017,19 @@ impl Supervisor {
         if self.sealed.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(RequestError::new(ErrorKind::Sealed, SEALED_REFUSAL));
         }
-        let entry = self.sessions.lock().await.get(session_id).cloned();
-        let Some(entry) = entry else {
-            return Err(RequestError::new(
-                ErrorKind::NotFound,
-                format!("no such session: {}", truncate_for_error(session_id)),
-            ));
-        };
+        let missing = || RequestError::new(ErrorKind::NotFound, "This session no longer exists.");
+        let entry = self
+            .sessions
+            .lock()
+            .await
+            .get(session_id)
+            .cloned()
+            .ok_or_else(missing)?;
         require_active_launch(&entry.info.launch)?;
-        let restart_first = || {
-            RequestError::new(
-                ErrorKind::Conflict,
-                format!(
-                    "session {} has no terminals to add a tab to; restart the session first",
-                    truncate_for_error(session_id),
-                ),
-            )
-        };
-        // `host` names what the agent runs in: a terminal agent's terminal
-        // host, or a directly integrated agent's agent host.
-        let unreadable = |host: &str, reason: &dyn std::fmt::Display| {
-            RequestError::new(
-                ErrorKind::Conflict,
-                format!(
-                    "session {}'s {host} cannot be read ({reason}), so no \
-                     terminal tab can be opened beside it",
-                    truncate_for_error(session_id)
-                ),
-            )
-        };
+        let no_terminal = || host_tabs::missing_terminal(&entry.info.launch);
         // The gate is "the agent's terminal still exists": its host. One
         // still running, with its program or its final screen, takes tabs;
-        // one that has ended is the restart gap, which gets restart-first
+        // one that has ended is the restart gap, which gets launch-specific
         // advice; and one that cannot be read is "could not tell" (the
         // plan's D-16), which refuses rather than open a tab beside it. A
         // directly integrated agent's host answers the same question through
@@ -17054,9 +17041,13 @@ impl Supervisor {
                 match agent.liveness() {
                     crate::hosts::Liveness::Running { .. }
                     | crate::hosts::Liveness::Exited { .. } => {}
-                    crate::hosts::Liveness::Gone => return Err(restart_first()),
+                    crate::hosts::Liveness::Gone => return Err(no_terminal()),
                     crate::hosts::Liveness::Unavailable { reason, .. } => {
-                        return Err(unreadable("agent terminal host", &reason));
+                        warn!(session = ?session_id, socket = %agent.socket().display(), %reason,
+                            "the main terminal could not be read before opening a tab");
+                        let (message, _) =
+                            TerminalRequest::NewTab.unreadable(agent, &entry, &reason);
+                        return Err(RequestError::new(ErrorKind::Conflict, message));
                     }
                 }
                 Some(agent.clone())
@@ -17065,14 +17056,14 @@ impl Supervisor {
                 match direct.status().link {
                     crate::direct_agent::runtime::Link::Connected => {}
                     crate::direct_agent::runtime::Link::Connecting => {
-                        return Err(unreadable(
-                            "agent process",
-                            &"Farhelm is still connecting to it; try again shortly",
+                        return Err(RequestError::new(
+                            ErrorKind::Conflict,
+                            "Farhelm is still connecting to this agent. Try again shortly.",
                         ));
                     }
                     crate::direct_agent::runtime::Link::Gone
                     | crate::direct_agent::runtime::Link::Closed { .. } => {
-                        return Err(restart_first());
+                        return Err(no_terminal());
                     }
                     crate::direct_agent::runtime::Link::Unavailable {
                         stopped,
@@ -17097,16 +17088,13 @@ impl Supervisor {
                         };
                         return Err(RequestError::new(
                             ErrorKind::Conflict,
-                            format!(
-                                "Farhelm couldn't open a terminal tab for session {}. {cause}{advice}",
-                                truncate_for_error(session_id)
-                            ),
+                            format!("{cause}{advice}"),
                         ));
                     }
                 }
                 None
             }
-            (None, None) => return Err(restart_first()),
+            (None, None) => return Err(no_terminal()),
         };
         let cwd = entry.info.cwd.clone();
         ensure_cwd_usable(&cwd)
@@ -17116,13 +17104,11 @@ impl Supervisor {
             .store
             .session_token(session_id)
             .await
-            .map_err(|e| RequestError::new(ErrorKind::Internal, format!("{e:#}")))?
-            .ok_or_else(|| {
-                RequestError::new(
-                    ErrorKind::NotFound,
-                    format!("no such session: {}", truncate_for_error(session_id)),
-                )
-            })?;
+            .map_err(|error| {
+                warn!(session = ?session_id, error = %format_args!("{error:#}"), "reading the session token failed");
+                RequestError::new(ErrorKind::Internal, "Farhelm couldn't read the saved session.")
+            })?
+            .ok_or_else(missing)?;
 
         // Everything past here is destructive or owes cleanup, so it runs
         // on a task this supervisor owns and the lifecycle claim moves
@@ -17143,10 +17129,13 @@ impl Supervisor {
         });
         match task.await {
             Ok(result) => result,
-            Err(join) => Err(RequestError::new(
-                ErrorKind::Internal,
-                format!("the terminal-tab open task failed: {join}"),
-            )),
+            Err(join) => {
+                warn!(session = ?session_id, %join, "terminal tab open task failed");
+                Err(RequestError::new(
+                    ErrorKind::Internal,
+                    "Farhelm couldn't finish opening the terminal.",
+                ))
+            }
         }
     }
 

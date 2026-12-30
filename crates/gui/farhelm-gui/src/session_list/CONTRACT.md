@@ -159,8 +159,8 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   progress or a failed deletion awaiting Retry even then (R-08Z5Q).
 - R-0AM7N: For plain Stop, Restart, Rename, ordinary Delete, Replace, New terminal and closing a tab, only a 504 with
   `HelmMarker::HostReplyBound` draws as a neutral waiting line. An unmarked 504 stays a failure. Clear on newer evidence
-  for that session, action and, for a close, tab, or when the user dismisses a session's line (missing rows, removals
-  and accepted gaps in detail). A bulk action that skips the session leaves it in place. Environment actions and an
+  for that session, action and, for a close, tab, or when the user dismisses the line (missing rows, removals and
+  accepted gaps in detail). A bulk action that skips the session leaves it in place. Environment actions and an
   environment session's Delete keep their own handling (R-VFSWX, R-P529B).
 - R-VFSWX: Stop and suspend uses typed helm markers and grouped results to distinguish Stop failures, withheld
   suspension, post-Stop recovery and the neutral deadline notice.
@@ -550,12 +550,13 @@ nothing. A filter can hide a queued bulk target before dispatch (R-7VQSH), and t
 success. A Delete's or Replace's line also goes when the listing proves the session gone.
 
 A tab close has its own waiting line (R-W9PAV). Its notice must match the tab as well. The line also goes when the tab
-leaves the row's tab list or on the next close of that tab. Dismiss or the session's next operation clears the session's
-line, and a reset clears all lines. A bulk action that skips the session starts nothing on it, so the reason appears
-beside the line. Dismissing a Replace line leaves the prompt box's timeout note and lock in place until the wait would
-otherwise end (R-DEXZZ). R-FYHV7 lists the accepted gaps.
+leaves the row's tab list, when the user dismisses the line, or on the next close of that tab. Dismiss or the session's
+next operation clears the session's line, and a reset clears all lines. A bulk action that skips the session starts
+nothing on it, so the reason appears beside the line. Dismissing a Replace line leaves the prompt box's timeout note and
+lock in place until the wait would otherwise end (R-DEXZZ). R-FYHV7 lists the accepted gaps.
 
-enforced_by: test:lifecycle_tests.rs::only_the_helms_timeout_waits_for_a_late_restart,
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::dismissing_a_tab_wait_keeps_its_late_report,
+test:lifecycle_tests.rs::only_the_helms_timeout_waits_for_a_late_restart,
 test:lifecycle_tests.rs::dismiss_accepts_a_learned_waiting_baseline,
 test:lifecycle_tests.rs::dismiss_session_line_ignores_a_learned_baseline,
 test:lifecycle_tests.rs::dismiss_rejects_a_new_bulk_skip,

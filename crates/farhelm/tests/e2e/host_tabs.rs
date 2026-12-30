@@ -409,7 +409,7 @@ async fn a_host_tab_beside_a_host_agent_opens_attaches_and_closes() {
 /// the death certain before the open looks. Spec:
 /// with a launch shell that, for a tab (no `-c`), records its pid, prints
 /// `SHELL-REFUSED-TO-START` and exits 9: the open, released once that
-/// shell's pid is gone, fails saying the shell was already dead and quoting
+/// shell's pid is gone, fails saying the shell exited immediately and quoting
 /// that line; the session lists no tab; the socket directory holds only the
 /// agent's socket, and no tab record is left.
 #[farhelm_testtrace::test]
@@ -459,7 +459,7 @@ async fn a_tab_shell_dead_at_open_is_refused_with_its_last_words_and_leaves_noth
         settle_release.notify_one();
     });
     let refused = format!("{:#}", opened.expect_err("a dead shell refuses the open"));
-    assert!(refused.contains("already dead"), "{refused}");
+    assert!(refused.contains("exited immediately"), "{refused}");
     assert!(refused.contains("SHELL-REFUSED-TO-START"), "{refused}");
     assert!(listed_tabs(&h.client, &session.id).await.is_empty());
     assert_eq!(
@@ -487,7 +487,7 @@ async fn a_tab_shell_dead_at_open_is_refused_with_its_last_words_and_leaves_noth
 /// deletes but the launch record; the seam stands for any failure between
 /// the shell starting and the tab being published, which no other input
 /// reaches. Spec: with the open failed just before publishing, the open
-/// fails with the injected reason saying the tab was removed again; when it
+/// fails with the injected reason saying the tab was removed; when it
 /// returns, the session lists no tab, the socket directory holds only the
 /// agent's socket and only the agent's host process runs, no tab record is
 /// left, and no process carries the session's tab markers.
@@ -521,7 +521,8 @@ async fn an_open_that_fails_after_its_shell_started_leaves_nothing() {
             .expect_err("the injected failure refuses the open")
     );
     assert!(
-        refused.contains("injected failure before publishing") && refused.contains("removed again"),
+        refused.contains("injected failure before publishing")
+            && refused.contains("The tab was removed."),
         "{refused}"
     );
     assert!(

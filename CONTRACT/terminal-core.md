@@ -114,8 +114,9 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
 - R-6F2BJ: An attaching or reconnecting viewer gets the current screen, then the whole scrollback once (oldest first),
   then only changes: the current screen and appended lines.
 - R-DQE5Y: Scrollback stays while a full-screen program shows and after it exits, but cannot be scrolled to while a
-  running program shows its full-screen display; how the program ended shows below the last row; otherwise every
-  retained line and the lost-output notice can be scrolled to.
+  running program shows its full-screen display; how the program ended, including a user's stop, shows below the last
+  row. Terminals and chats name common signals alongside their numbers (see detail for stops on the main terminal).
+  Otherwise every retained line and the lost-output notice can be scrolled to.
 - R-1Q9ZE: Ordinary width, height or font size changes preserve history even in hidden tabs, up to the 1,000,000-cell
   surplus cap (R-KXZG3). Show when output or that cap displaces older content. When an append cannot show a change,
   resend all retained history once it settles, not at every step of a resize drag.
@@ -192,7 +193,9 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
   terminal whose network returns overnight is there again.
 - R-X2Z4P: The recovery phase shows in the terminal with a way to retry at once during scheduled waits (shown
   unavailable while an attempt is under way). A recovered terminal reattaches like any attach, landing where the session
-  is now or, if it was scrolled back, at the reading place R-SA04J keeps.
+  is now or, if it was scrolled back, at the reading place R-SA04J keeps. After a manual reconnect with a screen still
+  visible, a neutral `Reconnecting…` line without a button stays over the screen until live output returns, the terminal
+  stops again or the recovery card takes over. Without a screen, show the ordinary connecting message.
 - R-13JEK: A stream that keeps sending messages the terminal cannot read gets the bounded retries, then stops on an
   error line with a way to retry, without re-probing.
 
@@ -539,7 +542,16 @@ neither scrolled to nor selected, as terminals normally do. Once the program lea
 line can be scrolled to and selected again, including the history above a full-screen program's final frame, and the
 notice can be reached by scrolling.
 
-enforced_by: test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_live_exit_shows_its_line,
+On the main terminal a stop annotation (R-ZKTPS) accompanies a known exit code and takes the place of a bare signal.
+Otherwise both terminal and chat name common portable signals alongside their numbers and show just the number for other
+signals.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_stop_explains_the_signal_and_keeps_the_exit_code,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::only_the_main_terminal_borrows_the_session_stop,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_replayed_exit_shows_its_line_with_the_screen,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::transcript_exits_explain_portable_signals_only,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_live_exit_shows_its_line,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::an_exited_alternate_screen_can_scroll_and_select_its_primary_history,
 test:crates/gui/farhelm-grid-model/tests/model.rs::lifted_rows_leave_the_oldest_line_and_notice_reachable
 
@@ -841,9 +853,18 @@ test:crates/farhelm-helm-client/src/terminal/tests.rs::a_successful_attachment_s
 
 A recovered terminal does not scroll its history past again.
 
+The manual reconnect line has no button. With a screen already visible, it covers stalls (R-QT6HH), detaches, refused
+attaches and repeated unreadable messages (R-13JEK). Without a screen, as after a shell tab's first refused attach
+(R-2VD3M), the ordinary connecting message appears instead.
+
 `Reconnect now` is unavailable while an attempt is under way, as R-48MNQ describes.
 
-enforced_by: test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_phase_line_follows_the_ladder_into_probing,
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::reconnect_after_a_stall_or_refusal_shows_progress_until_live,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::an_unreadable_replay_replaces_manual_progress_with_the_card,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::reconnect_after_the_stream_error_attaches_a_fresh_stream,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_first_attach_that_is_refused_says_so_instead_of_catching_up,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_phase_line_follows_the_ladder_into_probing,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::reconnect_now_sends_one_request_per_press,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_reset_after_partial_catch_up_restores_the_original_place,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_staged_reset_cannot_extend_the_attach_cutoff,

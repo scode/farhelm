@@ -7,6 +7,13 @@ removing a cited rule; nothing here is a current rule.
 The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
 where a later entry describes one of those decisions at more length, it repeats the date.
 
+## Dismissing tab close messages
+
+- 2026-12-30 (R-W9PAV, R-6V6DF) A double-click on Dismiss could reach a terminal or another control after the line
+  disappeared. The session outcome guard now covers tab closes too. Dismissing a refusal discards the pending window
+  notice so it won't resurface. A waiting line still has an unresolved close, so the bell continues to report late
+  problems. From plan `terminal-links-and-chrome-polish`.
+
 ## Terminal cursor contrast
 
 - 2026-12-30 (R-GC548) A pale cursor could disappear on a light cell. Swapping the theme's two cursor colors there keeps

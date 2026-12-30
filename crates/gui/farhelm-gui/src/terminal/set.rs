@@ -52,12 +52,13 @@
 //!   tab's own key, so siblings close side by side. A close holds no lifecycle actions. It asks first under the ×,
 //!   naming the tab and that its shell and everything it started die, unless **Skip session confirmations** is on
 //!   (R-CR7XB: the switch skips "terminal-tab Close"). A refused close shows under the strip, on a line of that tab's
-//!   own ("Problem closing Terminal 2: " and the helm's words), until its next close. The line goes with its tab.
+//!   own ("Problem closing Terminal 2: " and the helm's words), until its next close or Dismiss. The line goes with its tab.
 //!   A refusal often comes just before the push that drops it. The host confirmed the shell ended, but not what
 //!   it left running. So a refusal whose tab leaves the strip first or within a few seconds, or whose set does, becomes
-//!   a window notice that stays until dismissed ([`TerminalSet::remember_refused_close`], R-W9PAV).
-//!   At the helm's deadline both operations instead leave a neutral line until the pushed result. A close names
-//!   the tab on that line too. A late open has no reply naming the new tab, so it never selects or focuses it
+//!   a window notice unless the user already dismissed the line ([`TerminalSet::remember_refused_close`], R-W9PAV).
+//!   At the helm's deadline both operations instead leave a neutral line until the pushed result or Dismiss.
+//!   A close names the tab on that line too. Dismiss hides the wait without affecting a late report in Notifications.
+//!   A late open has no reply naming the new tab, so it never selects or focuses it
 //!   (R-Z6GFB). The opening tab stays selected and inert until the user leaves it, so what they type while waiting
 //!   can't land in the agent.
 //!
@@ -3678,17 +3679,16 @@ impl TerminalSet {
 
     /// One line per listed tab whose close was refused or is still waiting, in the strip's order.
     /// They stand above the shown terminal, or above the recovery card ([`Self::beside_card`]).
-    fn refusals(&self, cx: &App) -> Vec<AnyElement> {
+    /// Both need the same weak handle so a press can check the strip and cancel
+    /// its pending notice without holding the set open after a session switch.
+    fn refusals(&self, set: WeakEntity<Self>, cx: &App) -> Vec<AnyElement> {
         let palette = theme::palette(cx);
         let operations = session::current_operations(cx);
         self.tabs
             .iter()
             .filter_map(|tab| {
-                let failure = operations
-                    .as_ref()?
-                    .read(cx)
-                    .failure(&OpKey::tab(&self.key, &tab.id))?
-                    .clone();
+                let key = OpKey::tab(&self.key, &tab.id);
+                let failure = operations.as_ref()?.read(cx).failure(&key)?.clone();
                 let id = close_refusal_id(&tab.id);
                 // Use the tab's current label while it is visible. A timeout is still waiting for
                 // an answer, so distinguish tabs without calling it a failure (R-0AM7N).
@@ -3699,15 +3699,48 @@ impl TerminalSet {
                 } else {
                     line.text(format!("Problem closing {}: ", tab.label))
                 };
+                let text = div()
+                    .text_size(theme::metrics::TEXT_SM)
+                    .text_color(theme::color(ink))
+                    .child(line.host(&failure.message));
+                // The host card leaves the strip visible but inert. Recheck that at
+                // the press too, since the host can go away before the next frame.
+                let row = if self.inert {
+                    text.pr(px(REFUSAL_PAD.1))
+                } else {
+                    let owner = set.clone();
+                    let tab_id = tab.id.clone();
+                    let pending_owner = set.clone();
+                    let pending_tab = tab.id.clone();
+                    crate::session_list::outcome::tab_outcome(
+                        text,
+                        key,
+                        format!("session-terminal-close-dismiss-{}", tab.id),
+                        failure,
+                        tab.label.clone(),
+                        move |cx, label| {
+                            owner.upgrade().is_some_and(|set| {
+                                let set = set.read(cx);
+                                !set.inert
+                                    && !set.parked
+                                    && set.tabs.iter().any(|t| t.id == tab_id && t.label == label)
+                            })
+                        },
+                        move |cx| {
+                            // The refusal outlives the tab only to give the user a
+                            // chance to read it. Dismiss has already done that.
+                            let _ = pending_owner.update(cx, |set, _| {
+                                set.refused_closes
+                                    .retain(|refused| refused.tab != pending_tab);
+                            });
+                        },
+                    )
+                };
                 Some(
-                    div()
-                        .debug_selector(move || id.clone())
+                    row.debug_selector(move || id.clone())
                         .flex_none()
                         .py(px(REFUSAL_PAD.0))
-                        .px(px(REFUSAL_PAD.1))
-                        .text_size(theme::metrics::TEXT_SM)
-                        .text_color(theme::color(ink))
-                        .child(line.host(&failure.message))
+                        .pl(px(REFUSAL_PAD.1))
                         .into_any_element(),
                 )
             })
@@ -3724,7 +3757,7 @@ impl TerminalSet {
     /// pane is ([`Self::measured`]). Nothing else gives them a size here, and a tab without one stays unattached until
     /// the user chooses it: the tab shortcuts skip it, and its shell keeps the size it had before a window resize.
     pub(crate) fn beside_card(set: &Entity<Self>, card: AnyElement, cx: &App) -> AnyElement {
-        let refusals = set.read(cx).refusals(cx);
+        let refusals = set.read(cx).refusals(set.downgrade(), cx);
         let set = set.downgrade();
         // Handed over after the frame, as a terminal's own measurement is: a notify during paint would be lost.
         let measure = canvas(
@@ -3871,7 +3904,7 @@ impl Render for TerminalSet {
             .size_full()
             .flex()
             .flex_col()
-            .children(self.refusals(cx))
+            .children(self.refusals(cx.weak_entity(), cx))
             .child(shown)
     }
 }

@@ -20,7 +20,7 @@
 - [Requests and approvals](#requests-and-approvals) (2)
 - [Sessions and window controls](#sessions-and-window-controls) (22)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
-- [Terminal and shell tabs](#terminal-and-shell-tabs) (12)
+- [Terminal and shell tabs](#terminal-and-shell-tabs) (8)
 - [Tunnels](#tunnels) (2)
 
 ## Agent commands
@@ -500,17 +500,9 @@
   there is no way to search them. The usual Find shortcut does nothing, so finding an earlier error means scrolling and
   reading.
 
-- [`signal-exit-line-unexplained.md`](signal-exit-line-unexplained.md) — After Stop, or when the system kills an agent
-  for memory, the terminal says only `Process ended by signal 15` or `9`. It never says that the user stopped it or what
-  the number means.
-
 - [`prompt-icons-cut-off.md`](prompt-icons-cut-off.md) — Folder, home, clock and git icons in shell prompts and file
   listings lose up to two fifths of their width in Farhelm, because its font draws them wider than one cell and the
   terminal clips them.
-
-- [`reconnect-press-shows-no-progress.md`](reconnect-press-shows-no-progress.md) — Pressing Reconnect on a detached
-  terminal removes the red notice at once. The old screen then looks connected, but everything typed is dropped until
-  the reattach finishes, and nothing says it is still connecting.
 
 - [`terminal-link-address-cannot-be-copied.md`](terminal-link-address-cannot-be-copied.md) — When a terminal hyperlink
   shows a word such as docs or #123, its real address appears only in a hover that can't be selected, so the user must
@@ -527,12 +519,6 @@
 - [`wheel-crawls-in-pagers.md`](wheel-crawls-in-pagers.md) — In full-screen programs without mouse support, such as
   less, man and git log, each wheel event moves one line however far it scrolled, so getting through a long page takes
   far too many turns.
-
-- [`failed-tab-close-names-internal-id.md`](failed-tab-close-names-internal-id.md) — The error line after a failed
-  terminal tab close has no Dismiss button.
-
-- [`failed-new-terminal-message-unclear.md`](failed-new-terminal-message-unclear.md) — A failed New terminal quotes the
-  session's internal ID, repeats itself, speaks of an "agent terminal host" and often gives no next step.
 
 ## Tunnels
 

@@ -121,7 +121,7 @@ use super::host_launch::{
 };
 use super::{
     KeyedGuard, RequestError, SessionEntry, Supervisor, TabCloseSweep, TabOpenStage, TabReapAnchor,
-    error_kind, truncate_for_error,
+    error_kind,
 };
 use crate::hosts::terminal::{Child, pin_child};
 use crate::hosts::{
@@ -133,6 +133,123 @@ use crate::service::session_hosts::{RecordFor, RecordedHost};
 use crate::service::sweep::{CleanupAction, ManagerQuery, Reaped, cleanup_failure};
 use crate::service::terminals::{TAB_LAUNCH_SETTLE, TAB_LAUNCH_SETTLE_STEP};
 use crate::terminal_process::TerminalProbe;
+
+/// The main terminal may disappear between the click and the lifecycle claim.
+/// Choose the shell hint from the launch under the claim (R-1B2H0).
+/// For other launches this gate hasn't checked the restart offer (R-3XDE5).
+pub(super) fn missing_terminal(launch: &farhelm_proto::SessionLaunch) -> RequestError {
+    let advice = if launch.is_shell() {
+        "Use Replace to start a fresh shell."
+    } else {
+        "Use Restart if available, or choose Replace with… to start fresh."
+    };
+    RequestError::new(
+        ErrorKind::Conflict,
+        format!("This session can no longer open new terminal tabs. {advice}"),
+    )
+}
+
+/// Keep the remedy for common write failures without exposing the internal
+/// record path. The caller logs the original I/O error with its context.
+fn record_problem(kind: std::io::ErrorKind) -> &'static str {
+    match kind {
+        std::io::ErrorKind::StorageFull => {
+            "The disk on this host is full. Free some space and try again."
+        }
+        std::io::ErrorKind::PermissionDenied => {
+            "Farhelm doesn't have permission to save the new terminal's state on this host."
+        }
+        _ => "Farhelm couldn't save the new terminal's state.",
+    }
+}
+
+/// Attach and New terminal ask about the same runtime. Only Attach can
+/// target a shell tab or ask the app to stop reconnecting automatically.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::service) enum TerminalRequest {
+    AttachMain,
+    AttachShell,
+    NewTab,
+}
+
+impl TerminalRequest {
+    /// Explain the observed failure and tell Attach whether waiting can
+    /// help. New terminal uses the explanation alone. A refused folder
+    /// needs repair even while the supervisor keeps checking it.
+    pub(in crate::service) fn unreadable(
+        self,
+        host: &crate::hosts::HostTerminal,
+        entry: &SessionEntry,
+        reason: &crate::hosts::Unavailability,
+    ) -> (String, bool) {
+        use crate::hosts::registry::ScanFailure;
+        let subject = match self {
+            Self::AttachMain => "this terminal",
+            Self::AttachShell => "this shell tab",
+            Self::NewTab => "a new terminal tab",
+        };
+        if let Unavailability::NotScanned(ScanFailure::UnsafeFolder(problem)) = reason {
+            return (format!("Farhelm can't open {subject}. {problem}"), true);
+        }
+        if self != Self::AttachShell
+            && entry.run.recovery == super::LaunchRecovery::FolderUnreadable
+        {
+            return (
+                "Farhelm is still checking which terminal belongs to this session.".into(),
+                false,
+            );
+        }
+        let mut why = format!(
+            "Farhelm can't open {subject} because {}.",
+            reason.tab_problem()
+        );
+        if reason.may_pass() {
+            why.push_str(match self {
+                Self::AttachMain => " Farhelm keeps trying to connect.",
+                Self::AttachShell => " Try Reconnect in a moment.",
+                Self::NewTab => " Try again shortly.",
+            });
+            return (why, false);
+        }
+        if reason.is_from_newer_version() {
+            if self == Self::NewTab {
+                why.push_str(" Update Farhelm on this host.");
+                return (why, true);
+            }
+            why.push_str(" Update Farhelm on this host to use it.");
+        } else if self == Self::AttachShell {
+            why.push_str(" Waiting won't fix this.");
+        }
+        if self != Self::AttachShell {
+            if self == Self::NewTab {
+                why.push_str(" The session's main program may still be running.");
+            }
+            // Delete has to verify ownership afresh (R-NNGTQ). A peer
+            // at the socket alone isn't a lead. A tag can identify the
+            // session even without peer credentials, but a replacement
+            // invalidates it. A failed screen restore follows a tag match
+            // even though its placeholder has neither tag nor process pin.
+            let identified = matches!(reason, Unavailability::Snapshot(_))
+                || (!matches!(reason, Unavailability::Replaced)
+                    && host
+                        .tag()
+                        .is_some_and(|tag| tag.session_id == entry.info.id));
+            if host.adopted_process().is_some() || identified {
+                why.push_str(
+                    " You can delete the session if Farhelm can verify the terminal and all open tabs.",
+                );
+                why.push_str(if self == Self::NewTab {
+                    " This ends the program and any open tabs."
+                } else {
+                    " This ends the tabs too."
+                });
+            } else {
+                why.push_str(" Farhelm can't confirm this terminal belongs to the session.");
+            }
+        }
+        (why, true)
+    }
+}
 
 // ---- The session's host tabs -----------------------------------------------------
 
@@ -467,6 +584,9 @@ enum TabStartFailure {
         /// unlink. A collision leaves the previous record untouched.
         record: Option<PathBuf>,
         error: anyhow::Error,
+        /// Keep the address for diagnostics even after a confirmed exit.
+        /// Only `left` authorizes a cleanup attempt there.
+        socket: Option<PathBuf>,
         left: HostLeft,
     },
     /// The start was interrupted on purpose (`HostStartInterrupt`), as a
@@ -508,13 +628,16 @@ impl Supervisor {
         let session_id = entry.info.id.as_str();
         let tab_id = uuid::Uuid::new_v4().to_string();
         let number = next_tab_number(&entry.session.host_tabs).ok_or_else(|| {
+            warn!(session = ?session_id, tab = %tab_id, "terminal tab numbers exhausted");
             RequestError::new(
                 ErrorKind::Conflict,
                 "No higher terminal tab number is available in this session.",
             )
         })?;
         // Before anything starts: without a scope there is no tab (R-CEY1Z).
-        let scope_prefix = self.tab_scope_prefix(session_id, &tab_id).await?;
+        let scope_prefix = self.tab_scope_prefix(session_id, &tab_id).await.inspect_err(|error| {
+            warn!(session = ?session_id, tab = %tab_id, %error, "preparing the terminal tab scope failed");
+        })?;
         let scoped = !scope_prefix.is_empty();
         let env = self.tab_environment(session_id, session_token, &tab_id);
         let (argv, shell) = self.tab_command(cwd, scope_prefix).await;
@@ -544,7 +667,10 @@ impl Supervisor {
                 error,
                 left,
                 record,
+                socket,
             }) => {
+                warn!(session = ?session_id, tab = %tab_id, ?socket, error = %format_args!("{error:#}"),
+                    "starting the terminal tab failed");
                 return Err(self
                     .unwind_unstarted_tab(
                         session_id,
@@ -620,18 +746,17 @@ impl Supervisor {
                         format!(": {}", words.trim())
                     }
                 } else {
-                    ", and its output could not be read (the terminal host did not report its \
-                     exit in time)"
-                        .to_string()
+                    ", and Farhelm couldn't read its output in time".to_string()
                 };
+                Some(format!("The shell ({shell}) exited immediately{detail}"))
+            }
+            Err((cause, error)) => {
+                warn!(session = ?session_id, tab = %tab_id, socket = %tab.host.socket().display(),
+                    error = %format_args!("{error:#}"), "checking the new terminal tab failed");
                 Some(format!(
-                    "the terminal tab's shell ({shell}) was already dead when the tab \
-                     opened{detail}"
+                    "Farhelm couldn't confirm the shell is running because {cause}."
                 ))
             }
-            Err(error) => Some(format!(
-                "could not confirm the new terminal tab's shell is running: {error:#}"
-            )),
         };
         // The seam stands in for any failure after the shell started and
         // before the tab is published, which no other input reaches.
@@ -732,25 +857,25 @@ impl Supervisor {
             &shell_variable,
             cwd,
         );
+        let nothing = |error: anyhow::Error| TabStartFailure::Unwind {
+            record: None,
+            socket: None,
+            error,
+            left: HostLeft::Nothing,
+        };
+        // Both readers already keep private values out of their errors.
+        // Wrapping them would hide the reason the file couldn't be used.
         crate::github_token::inject(
             &mut child_env,
             &crate::github_token::host_file(&self.state_dir),
         )
-        .map_err(|error| TabStartFailure::Unwind {
-            record: None,
-            error,
-            left: HostLeft::Nothing,
-        })?;
+        .map_err(nothing)?;
         // Tabs inherit the recipe values without composing an agent command.
         crate::recipe_credentials::RecipeCredentials::read(&crate::recipe_credentials::host_file(
             &self.state_dir,
         ))
         .await
-        .map_err(|error| TabStartFailure::Unwind {
-            record: None,
-            error,
-            left: HostLeft::Nothing,
-        })?
+        .map_err(nothing)?
         .inject(&mut child_env);
         let child = ChildSpec {
             argv: argv.into_iter().map(OsString::from).collect(),
@@ -763,19 +888,21 @@ impl Supervisor {
             journal_cap: DEFAULT_JOURNAL_CAP,
             initial_snapshot: None,
         };
-        let nothing = |error: anyhow::Error| TabStartFailure::Unwind {
+        let name = crate::hosts::free_host_name(&self.state_dir).map_err(|e| nothing(e.into()))?;
+        let socket = name.socket_in(&crate::hosts::hosts_dir(&self.state_dir));
+        let before_record = |error| TabStartFailure::Unwind {
             record: None,
+            socket: Some(socket.clone()),
             error,
             left: HostLeft::Nothing,
         };
-        let name = crate::hosts::free_host_name(&self.state_dir).map_err(|e| nothing(e.into()))?;
         let spawning = self.host_scan.clone().read_owned().await;
         let starting =
             crate::hosts::start_host(&self.host_program(), &self.state_dir, name, child, tag)
-                .map_err(|e| nothing(e.into()))?;
+                .map_err(|e| before_record(e.into()))?;
         let Some(starter) = starting.starter() else {
-            return Err(nothing(anyhow::anyhow!(
-                "its first stage's process could not be read"
+            return Err(before_record(anyhow::anyhow!(
+                "Farhelm couldn't verify the process starting the terminal."
             )));
         };
         let recorded = super::host_launch::LaunchHostRecord {
@@ -788,7 +915,10 @@ impl Supervisor {
             recorded.encode().as_bytes(),
         )
         .await
-        .map_err(|e| nothing(anyhow::Error::new(e).context("recording the tab's terminal host")))?;
+        .map_err(|e| {
+            let problem = record_problem(e.kind());
+            before_record(anyhow::Error::new(e).context(problem))
+        })?;
         #[cfg(any(test, feature = "test-seams"))]
         {
             if let Some(interrupt) = self.seams.faults.host_start_interrupt()
@@ -820,6 +950,7 @@ impl Supervisor {
                 };
                 return Err(TabStartFailure::Unwind {
                     record: Some(record),
+                    socket: Some(socket),
                     error: anyhow::Error::new(error),
                     left,
                 });
@@ -830,6 +961,7 @@ impl Supervisor {
         {
             return Err(TabStartFailure::Unwind {
                 record: Some(record),
+                socket: Some(socket),
                 error,
                 left: HostLeft::MayRemain {
                     socket: spawned.socket,
@@ -858,8 +990,8 @@ impl Supervisor {
                 };
                 Err(TabStartFailure::Unwind {
                     record: Some(record),
-                    error: anyhow::Error::new(error)
-                        .context("connecting to the tab's new terminal host"),
+                    socket: Some(socket),
+                    error: anyhow::Error::new(error),
                     left,
                 })
             }
@@ -872,14 +1004,33 @@ impl Supervisor {
     /// Reads the runtime's probe, which says dead as soon as the pinned
     /// child is no longer running (before the host's exit record arrives),
     /// so the settle ends on the death itself. A host that ended or cannot
-    /// be read is an error, which refuses the open.
-    async fn settled_host_tab(&self, host: &HostTerminal) -> anyhow::Result<bool> {
+    /// be read refuses the open. Return both a cause safe for the dialog
+    /// and the underlying error for the supervisor log.
+    async fn settled_host_tab(
+        &self,
+        host: &HostTerminal,
+    ) -> Result<bool, (&'static str, anyhow::Error)> {
         let deadline = tokio::time::Instant::now() + TAB_LAUNCH_SETTLE;
         loop {
-            match host.probe()? {
-                TerminalProbe::Dead => return Ok(false),
-                TerminalProbe::Running(_) => {}
-                TerminalProbe::Gone => anyhow::bail!("the tab's terminal host ended"),
+            // The runtime can change while we log the failure. Derive the
+            // plain cause and the diagnostic from the same observation.
+            let status = host.status();
+            match status.probe() {
+                Ok(TerminalProbe::Dead) => return Ok(false),
+                Ok(TerminalProbe::Running(_)) => {}
+                Ok(TerminalProbe::Gone) => {
+                    return Err((
+                        "the terminal ended",
+                        anyhow::anyhow!("terminal gone during settle"),
+                    ));
+                }
+                Err(error) => {
+                    let cause = match &status.liveness {
+                        Liveness::Unavailable { reason, .. } => reason.tab_problem(),
+                        _ => "the process couldn't be verified",
+                    };
+                    return Err((cause, error));
+                }
             }
             if tokio::time::Instant::now() >= deadline {
                 return Ok(true);
@@ -911,49 +1062,33 @@ impl Supervisor {
         left: HostLeft,
         error: anyhow::Error,
     ) -> RequestError {
-        let ended = match left {
+        let ended = match &left {
             HostLeft::Nothing => Ok(()),
-            HostLeft::MayRemain { socket } => self.end_launch_host(None, &socket, session_id).await,
+            HostLeft::MayRemain { socket } => self.end_launch_host(None, socket, session_id).await,
         };
         let swept = self
             .reap_tab_processes(session_id, tab_id, scoped, None)
             .await;
-        let mut left_behind: Vec<String> = Vec::new();
-        match ended {
-            Ok(()) => {
-                if let Some(record) = record {
-                    remove_tab_record(record).await;
-                }
-            }
-            Err(why) => left_behind.push(format!(
-                "its terminal host, which keeps its record so that deleting the session may still \
-                 end it ({why})"
-            )),
+        if ended.is_ok()
+            && let Some(record) = record
+        {
+            remove_tab_record(record).await;
         }
-        if let Err(why) = swept {
-            left_behind.push(format!("its processes ({why:#})"));
+        if let Err(why) = &ended {
+            warn!(session = ?session_id, tab = %tab_id, error = %why, "couldn't end the new terminal");
         }
-        if left_behind.is_empty() {
-            return RequestError::new(
-                error_kind(&error),
-                format!(
-                    "could not open a terminal tab for session {}: {error:#}",
-                    truncate_for_error(session_id)
-                ),
-            );
+        if let Err(why) = &swept {
+            warn!(session = ?session_id, tab = %tab_id, error = %format_args!("{why:#}"),
+                "couldn't sweep processes after a failed terminal start");
         }
-        warn!(session = %session_id, tab = %tab_id,
-            "a failed terminal-tab open could not be fully unwound");
-        RequestError::new(
-            ErrorKind::Internal,
-            format!(
-                "could not open a terminal tab for session {}: {error:#}, and it could not be \
-                 cleaned up: {} of terminal tab {} may still exist",
-                truncate_for_error(session_id),
-                left_behind.join(" and "),
-                truncate_for_error(tab_id)
-            ),
-        )
+        let mut message = tab_start_problem(&error);
+        let kind = if let Some(tail) = cleanup_tail(ended.is_err(), swept.is_err()) {
+            message.push_str(tail);
+            ErrorKind::Internal
+        } else {
+            error_kind(&error)
+        };
+        RequestError::new(kind, message)
     }
 
     /// Tear down a tab host an open decided not to keep, and turn `because`
@@ -963,17 +1098,16 @@ impl Supervisor {
     /// its record is removed once that end is confirmed, and what outlived
     /// the hangup is swept by the tab's marker and scope. The caller must
     /// not hold `host_scan`.
-    async fn discard_failed_host_tab(
+    pub(super) async fn discard_failed_host_tab(
         &self,
         session_id: &str,
         tab: &HostTab,
         record: &Path,
         because: String,
     ) -> RequestError {
-        info!(session = %session_id, tab = %tab.tab_id, socket = %tab.host.socket().display(),
-            reason = "failed_open", "discarding a terminal tab that did not finish opening");
-        let mut left_behind: Vec<String> = Vec::new();
-        if let Err(error) = self
+        // Don't log `because`. A shell that died at startup may have
+        // printed private text, which belongs only in the caller's reply.
+        let tree = self
             .reap_tab_tree(
                 session_id,
                 &tab.host,
@@ -981,43 +1115,93 @@ impl Supervisor {
                 tab.scoped,
                 TabReapAnchor::TerminalIfLive,
             )
-            .await
-        {
-            left_behind.push(format!("its processes ({error:#})"));
-        }
-        match self
+            .await;
+        let ended = self
             .end_launch_host(Some(&tab.host), tab.host.socket(), session_id)
-            .await
-        {
-            Ok(()) => remove_tab_record(record).await,
-            Err(why) => left_behind.push(format!("its terminal host ({why})")),
+            .await;
+        if ended.is_ok() {
+            remove_tab_record(record).await;
         }
-        // What outlived the host's hangup, by the tab's marker and scope, as
-        // a close's second pass does.
-        if let Err(error) = self
+        // The hangup may leave processes behind. As on Close, sweep by
+        // marker and scope too, even if the first pass failed.
+        let swept = self
             .reap_tab_processes(session_id, &tab.tab_id, tab.scoped, None)
-            .await
-        {
-            left_behind.push(format!("its processes ({error:#})"));
-        }
-        if left_behind.is_empty() {
-            return RequestError::new(
-                ErrorKind::Internal,
-                format!("{because}, so the tab was removed again"),
-            );
-        }
-        warn!(session = %session_id, tab = %tab.tab_id,
-            "a failed terminal-tab open could not be fully unwound");
-        RequestError::new(
-            ErrorKind::Internal,
-            format!(
-                "{because}, and it could not be cleaned up: {} of terminal tab {} may still \
-                 exist (terminal host {})",
-                left_behind.join(" and "),
-                truncate_for_error(&tab.tab_id),
-                tab.host.socket().display()
+            .await;
+        warn!(session = ?session_id, tab = %tab.tab_id, socket = %tab.host.socket().display(),
+            reason = "failed_open", tree_error = ?tree.as_ref().err(), end_error = ?ended.as_ref().err(),
+            sweep_error = ?swept.as_ref().err(), "cleanup after a terminal tab failed to open");
+        let tail = cleanup_tail(ended.is_err(), tree.is_err() || swept.is_err())
+            .unwrap_or(" The tab was removed.");
+        let period = if because.ends_with(['.', '!', '?']) {
+            ""
+        } else {
+            "."
+        };
+        RequestError::new(ErrorKind::Internal, format!("{because}{period}{tail}"))
+    }
+}
+
+/// Launch errors also serve other callers. Translate them only here, where
+/// we know we're explaining New terminal and have already logged the chain.
+/// In particular, the spawn's initial uncertainty isn't evidence of a
+/// leftover. Only the subsequent cleanup can say that.
+fn tab_start_problem(error: &anyhow::Error) -> String {
+    if let Some(spawn) = error.downcast_ref::<SpawnError>() {
+        const CHECK_LOG: &str = "Check the supervisor log on this session's host.";
+        return match spawn {
+            SpawnError::StateDir(_) => "Farhelm couldn't locate its state folder.".into(),
+            SpawnError::HostsDir(dir) => dir.unsafe_folder().unwrap_or_else(|| {
+                "Farhelm couldn't open the folder it uses to connect to terminals.".into()
+            }),
+            SpawnError::Tag(_) => "Farhelm couldn't identify the new terminal.".into(),
+            SpawnError::Name(_) => {
+                "Farhelm couldn't prepare a connection to the new terminal on this host.".into()
+            }
+            SpawnError::Start { source, .. } => {
+                // Recover the OS explanation without displaying a custom error or the executable's path.
+                let reason = source.raw_os_error().map_or_else(
+                    || source.kind().to_string(),
+                    |code| std::io::Error::from_raw_os_error(code).to_string(),
+                );
+                format!("Farhelm couldn't start the terminal program: {reason}.")
+            }
+            SpawnError::Refused { status, .. } => {
+                format!("The terminal stopped during startup (exit code {status}). {CHECK_LOG}")
+            }
+            SpawnError::Abandoned { .. } => {
+                format!("The terminal didn't finish starting. {CHECK_LOG}")
+            }
+            SpawnError::MayRemain { .. } => {
+                format!("Farhelm couldn't confirm that the terminal started. {CHECK_LOG}")
+            }
+        };
+    }
+    if let Some(adoption) = error.downcast_ref::<AdoptError>() {
+        return match adoption {
+            AdoptError::Gone(_) => "The terminal ended before Farhelm could connect.".into(),
+            AdoptError::Unavailable { reason, .. } => format!(
+                "Farhelm couldn't connect to the new terminal because {}.",
+                reason.tab_problem()
             ),
-        )
+        };
+    }
+    // The outer message is safe to show, including credential readers'
+    // own diagnostics. Following the chain could reveal a record path.
+    error.to_string()
+}
+
+/// A failed sweep doesn't imply the terminal itself survived. Mention
+/// Delete only when we kept the record it needs to find the terminal.
+fn cleanup_tail(terminal: bool, processes: bool) -> Option<&'static str> {
+    match (terminal, processes) {
+        (false, false) => None,
+        (false, true) => Some(" Some processes from the new terminal may still be running."),
+        (true, false) => {
+            Some(" The new terminal may still be running. Deleting the session may end it.")
+        }
+        (true, true) => Some(
+            " The new terminal and its processes may still be running. Deleting the session may end them.",
+        ),
     }
 }
 
@@ -2353,6 +2537,58 @@ mod tests {
     use super::*;
     use crate::hosts::terminal::test_host::adopt_test_host;
 
+    /// A launch refusal needs a cause or a way to find it. Only the log
+    /// can include paths and raw diagnostics. An unfinished start alone
+    /// can't tell the user whether cleanup left a terminal running.
+    #[farhelm_testtrace::test]
+    fn tab_spawn_failures_keep_the_cause_or_point_to_the_log() {
+        let cause = std::io::Error::from_raw_os_error(libc::EMFILE);
+        let reason = cause.to_string();
+        let start = SpawnError::Start {
+            program: "private-program".into(),
+            source: cause,
+        };
+        let message = tab_start_problem(&start.into());
+        assert!(message.contains(&reason), "{message}");
+        assert!(!message.contains("private-program"));
+
+        for error in [
+            SpawnError::Refused {
+                status: 1,
+                message: "private-details".into(),
+            },
+            SpawnError::Abandoned {
+                reason: "private-reason".into(),
+            },
+            SpawnError::MayRemain {
+                reason: "private-reason".into(),
+                socket: "private-socket".into(),
+            },
+        ] {
+            let message = tab_start_problem(&error.into());
+            assert!(
+                message.contains("supervisor log on this session's host"),
+                "{message}"
+            );
+            assert!(!message.contains("private-"), "{message}");
+            assert!(!message.contains("may still be running"), "{message}");
+        }
+    }
+
+    /// Private record paths stay in logs, but a full disk and denied access
+    /// call for different repairs when New terminal fails.
+    #[farhelm_testtrace::test]
+    fn tab_record_failures_keep_the_actionable_cause() {
+        use std::io::ErrorKind::{PermissionDenied, StorageFull};
+        for (kind, cause) in [(StorageFull, "disk"), (PermissionDenied, "permission")] {
+            let error = std::io::Error::new(kind, "private-record-path");
+            let refusal =
+                tab_start_problem(&anyhow::Error::new(error).context(record_problem(kind)));
+            assert!(refusal.contains(cause), "{refusal}");
+            assert!(!refusal.contains("private-record-path"));
+        }
+    }
+
     /// The recorded scope's probe error is a source, not the outer error.
     /// Preserve the conflict code and retry advice without leaking a tab ID.
     #[farhelm_testtrace::test]
@@ -2479,6 +2715,9 @@ mod tests {
             " You can try deleting the session. This also ends the agent."
         );
         let shell = launch(LaunchHarness::Bash);
+        // A missing main terminal calls for the same distinction as a failed close.
+        assert!(missing_terminal(&shell).message.contains("Replace"));
+        assert!(missing_terminal(&agent).message.contains("Restart"));
         assert_eq!(
             unreadable_tab_way_out(&lasting, true, Running, &shell),
             " You can try deleting the session. This also ends the main shell."
