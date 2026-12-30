@@ -1,4 +1,4 @@
-//! Tests of pins and the order hold in the real main view: Pin to top, Unpin, Move up and Move down in a row's menu
+//! Tests of pins and the order hold in the real main view: Pin to top, Pin in group, Unpin and moves in a row's menu
 //! (their words, where they sit, when they are offered, the exact request each sends, what a pending or refused one
 //! does), the order and the separator a pinned list is drawn with, the glyph and the row's accessible name, focus after
 //! a Move, and the hold's rules (the pointer over the rows holds the order, leaving or 5 seconds of stillness releases
@@ -118,18 +118,50 @@ fn separator_between(cx: &mut VisualTestContext, above: &'static str, below: &'s
     line.top() >= above.bottom() && line.bottom() <= below.top()
 }
 
-// ---- Pin to top and Unpin ------------------------------------------------------------------------------------------
+// ---- Pin and Unpin -------------------------------------------------------------------------------------------------
 
-/// R-HHT6W: "Directly after the Mark read toggle, in the menu's first metadata group, **Pin to top** / **Unpin**
-/// toggles the shared pin", pinned rows come first, R-7HDBV: a subdued pin glyph immediately before the title names a
-/// pinned row in its tooltip and accessible text, and R-XC924: the separator follows the leading pinned run when
-/// something follows it. The old `pins.spec.ts` case "pin from the menu groups the sidebar and unpin restores title
-/// order". Specified: with a, b and c unpinned in that order and a open, c's menu offers "Pin to top" with its
-/// description right after Mark unread; Enter on it closes the menu, leaves focus on c's button and sends `{"pinned":
-/// true}` to c's pin route; once the helm pushes c pinned (pointer off the rows), c leads, draws a glyph named
-/// "Pinned", reads "Pinned c" as its name, and the separator sits between c and a; c's menu then offers "Unpin" and, as
-/// a lone pin, no Move items; Unpin sends `{"pinned": false}`, and once pushed the list is a, b, c again with no glyph
-/// and no separator.
+/// A pin stays within its group. Both sides of the toggle must say so, including Unpin whose label
+/// alone doesn't tell the user which sessions their row will sort with (R-HHT6W).
+#[gpui::test]
+fn pin_and_unpin_name_the_group_in_the_row_menu(cx: &mut TestAppContext) {
+    use super::groups_tests::{group, grouped_snapshot};
+    use super::host_rail::tests::{hover_help, texts_within};
+    let state = grouped_snapshot(
+        &[session("a").grouped(10), session("b").grouped(10).pinned(1)],
+        vec![group(10, "Project", 2, false)],
+    );
+    let (_fake, cx) = open_main(cx, state);
+    assert_eq!(row_order(&frame(cx)), ["b", "a"]);
+    for (button, label, line, help) in [
+        (
+            "session-menu-a",
+            "Pin in group",
+            "Keep this session at the top of its group",
+            "Pin in group: keep this session at the top of its group",
+        ),
+        (
+            "session-menu-b",
+            "Unpin",
+            "Sort this session with the rest of its group",
+            "Unpin: sort this session with the rest of its group",
+        ),
+    ] {
+        test_support::click(cx, button);
+        let item = "session-menu-pin";
+        assert_eq!(label_of(cx, item).as_deref(), Some(label));
+        assert!(
+            texts_within(&frame(cx), item)
+                .iter()
+                .any(|text| text.text.as_ref() == line)
+        );
+        assert_eq!(hover_help(cx, item).as_deref(), Some(help));
+        test_support::keys(cx, "escape");
+    }
+}
+
+/// For an ungrouped row the pin toggle follows Mark unread and returns keyboard focus to the button
+/// (R-HHT6W). The push from the helm moves the row to the top with its glyph and separator (R-7HDBV,
+/// R-XC924). Unpin restores the original order so a temporary pin leaves no trace in the list.
 #[gpui::test]
 fn pin_and_unpin_regroup_the_list_with_the_glyph_and_the_separator(cx: &mut TestAppContext) {
     let rows = [(session("a"), 0), (session("b"), 0), (session("c"), 0)];

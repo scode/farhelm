@@ -84,8 +84,9 @@
 //! check when drawn and again on activation. A confirmation already on screen keeps its own refusal path.
 //!
 //! Each row has an actions menu ([`menu`]) whose commands so far are Rename ([`rename`]), Mark read or Mark unread
-//! ([`seen`], also on a click on the row's status dot), Pin to top or Unpin and Move up and Move down ([`pins`]; a
-//! movable pin's grip drags it to the same effect, [`pin_drag`]), Replace ([`replace`]), Stop ([`stop`]) and Delete
+//! ([`seen`], also on a click on the row's status dot), Pin to top (Pin in group for a member), Unpin, Move up
+//! and Move down ([`pins`], with drag handles where a drop is possible, [`pin_drag`]), Replace ([`replace`]),
+//! Stop ([`stop`]) and Delete
 //! ([`delete`]), and the open session's header (`session_pane/header.rs`) asks the same Stop, Replace and Delete
 //! through the same functions, plus Restart ([`restart`]), which the old row menu never had; the Rename shortcut
 //! reaches Rename for the open session ([`rename::open_for_selected`]), and the Delete shortcut the header's Delete. A
@@ -1242,9 +1243,9 @@ impl Render for SessionList {
             let projection = exposed
                 .then(|| marking::project(&listed, &current.marks, |row| seen::pending(row, cx)));
             self.moves = if exposed { moves } else { HashMap::new() };
-            // The rows a drag may land beside, and whose grips may drag them: the movable pins, in the order drawn, and
-            // none while the rows are not shown or the listing is unavailable (`pin_drag`'s "The list cancels too"). A
-            // retired session's pin is one of them as a target; `pin_drag` refuses only its own drag.
+            // This frame supplies the drop targets in display order. A retired pin can still be a target.
+            // `pin_drag` decides which sources can move and have somewhere to land. Hiding the rows or losing
+            // the listing clears the targets (`pin_drag`'s "The list cancels too").
             let drag_bands = if exposed {
                 drag
             } else {
@@ -1493,7 +1494,6 @@ impl Render for SessionList {
                             )
                         } else {
                             let selected = selected.as_deref() == Some(key.as_str());
-                            let marked = marked.iter().any(|shown| shown == key);
                             draw_row(
                                 &shared,
                                 &pin_drag,
@@ -1501,7 +1501,7 @@ impl Render for SessionList {
                                 key,
                                 focus,
                                 selected,
-                                marked,
+                                &marked,
                                 member_groups
                                     .get(key)
                                     .and_then(|id| headers.get(&groups::header_key(*id)))
@@ -1557,7 +1557,7 @@ fn draw_row(
     key: &str,
     focus: &RowFocus,
     selected: bool,
-    marked: bool,
+    shown_marks: &[String],
     group: Option<&str>,
     steps: row::Steps,
     window: &mut Window,
@@ -1582,8 +1582,18 @@ fn draw_row(
     let bell = (!retired)
         .then(|| crate::notices_bell::bell(key, selected, window, cx))
         .flatten();
+    // Use the same projected marks for the marker and the grip. A hidden mark can't turn a reorder into a batch.
+    let marked = shown_marks.iter().any(|shown| shown == key);
     let drag = pin_drag::paint(
-        pin_drag, shared, weak, key, selected, row_active, window, cx,
+        pin_drag,
+        shared,
+        weak,
+        key,
+        selected,
+        row_active,
+        marked && shown_marks.len() > 1,
+        window,
+        cx,
     );
     let card = summary::SummaryCard::of(key, steps, window, cx);
     let outcome = outcome::row_line(key, selected, window, cx);

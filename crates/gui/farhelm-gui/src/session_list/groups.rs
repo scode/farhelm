@@ -14,7 +14,8 @@ use farhelm_proto::ui_channel::{Collection, SessionGroup, SessionRow};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Transformation, WeakEntity, Window, div, px, radians, svg,
+    Subscription, Transformation, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    radians, svg,
 };
 use serde_json::json;
 
@@ -219,7 +220,8 @@ pub(super) fn draw_header(
     let group_menu = header
         .live
         .then(|| menu::menu_button(shared, list, &key, &header.name, false, active, window, cx));
-    let drag = pin_drag::paint(drag, shared, list, &key, false, active, window, cx);
+    // A header always moves alone, even when several of its members are marked.
+    let drag = pin_drag::paint(drag, shared, list, &key, false, active, false, window, cx);
     let palette = theme::palette(cx);
     let words = if header.collapsed {
         "Expand group"
@@ -384,7 +386,8 @@ pub(super) enum MoveTargets {
 
 /// Offer destinations based on the whole roster, skipping a destination
 /// only if every targeted session is already there. The submenu handles
-/// focus and dismissal exactly as it does for Mute.
+/// focus and dismissal exactly as it does for Mute. Only a single row has a session hold here.
+/// The marked menu checks each target separately when applying the choice.
 ///
 /// The entry's face is the trigger's alone, so destinations that come or go
 /// while the submenu is open do not close the menu it belongs to.
@@ -392,7 +395,7 @@ pub(super) fn move_menu(
     id: &'static str,
     focus: &FocusHandle,
     targets: MoveTargets,
-    busy: bool,
+    hold: Option<super::availability::Blocker>,
     apply: impl Fn(Destination, &mut Window, &mut App) + Clone + 'static,
     window: &mut Window,
     cx: &mut App,
@@ -411,7 +414,7 @@ pub(super) fn move_menu(
     // Every other item in the row menu says in a line what it does; without one this item read as a bare label.
     .description("Keep related sessions together")
     .help_covers_line()
-    .disabled(busy)
+    .when_some(hold, menu::explain_hold)
     .focus(focus);
     let face = item.face();
     let element = submenu(

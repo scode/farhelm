@@ -149,10 +149,11 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 - R-08Z5Q: Every surface gets single-session Stop, Stop and suspend, Restart, Restart with, Replace, Replace with,
   Clone, Delete, Suspend and Resume availability from `session_list::availability`. Use exhaustive `SessionAction` for
   drawing and `Actionable::allows_action` for the live check before confirmation or direct dispatch. No private
-  availability flags or boolean parameters to select availability checks. Resume host uses the standalone helper, Rename
-  and the status dot share `menu::refused`, and open questions keep visible refusals. Centered single-session Stop,
-  Suspend and Stop and suspend questions stay open with the reason when an answer cannot start the request (surface
-  differences and bulk actions in detail). Row and header Delete both ask on interruption unless skipped.
+  availability flags or boolean parameters to select availability checks. Resume host uses the standalone helper.
+  Rename, the other metadata items of a session's menu, the status dot and the mute bell share `menu::refused` and one
+  stated reason for it. Open questions keep visible refusals. Centered single-session Stop, Suspend and Stop and suspend
+  questions stay open with the reason when an answer cannot start the request (surface differences and bulk actions in
+  detail). Row and header Delete both ask on interruption unless skipped.
 - R-M9ES0: Withhold plain Stop on unresolved hosts, with an explanation. Single-session and bulk Stop recheck the
   captured host at dispatch even when a filter hides the row. For a single-session plain Stop, explain a deletion in
   progress or a failed deletion awaiting Retry even then (R-08Z5Q).
@@ -505,10 +506,14 @@ Keep the surface differences the product specifies (R-KJ5VF).
 
 The unavailable card's **Resume host** targets a standalone host (R-HBM0E). Use the standalone helper in
 `session_list::availability` for both drawing and dispatch. Rename and the status dot check retirement and
-`menu::refused` directly. Quick-launch naming can precede its row (R-4THBT), and drawing a status dot needs no lifecycle
+`menu::refused` directly. Their reason, and that of the other metadata items and the mute bell, comes from one shared
+helper beside it. Quick-launch naming can precede its row (R-4THBT), and drawing a status dot needs no lifecycle
 snapshot (R-WA74T). Bulk eligibility stays in `bulk.rs` and `bulk_environment.rs` (R-RY01J, R-X4PSX).
 
-enforced_by: test:availability.rs::session_action_matrix, test:environment_tests.rs::session_action_parity,
+enforced_by: test:menu_tests.rs::metadata_explains_a_pending_replace_and_its_yolo_question,
+test:menu_tests.rs::metadata_explains_an_open_card_question,
+test:environment_tests.rs::metadata_explains_the_activity_check_then_deletion,
+test:availability.rs::session_action_matrix, test:environment_tests.rs::session_action_parity,
 test:lifecycle_tests.rs::a_consented_replace_that_finds_its_session_busy_says_so,
 test:environment_tests.rs::centered_session_answers_retry_only_after_showing_the_refusal,
 test:environment_tests.rs::a_refused_recovery_keeps_the_suspend_offer,

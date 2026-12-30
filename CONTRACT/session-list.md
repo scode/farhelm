@@ -119,6 +119,10 @@ sessions-lifecycle, and the main pane in session-view.
 
 **Row and group menus**
 
+- R-M73QC: While a session is held by another action, an open question or a change to its environment, its row menu's
+  Rename, Mark read or unread, Pin, Move, Move to group and Mute items are unavailable and say why. Its mute bell gives
+  the same reason, and so does its status dot when that offers Mark read or unread. A deletion takes precedence. If it
+  failed, point to Hosts (R-4S0RT).
 - R-0R196: A right press anywhere on a session row opens its actions menu at the pointer, inside the window, with the ⋯
   button's commands (⋯ still shows on hover and focus); a group header's right press opens the group's menu. A menu
   opened at the pointer stays at its opening position while the list shifts and closes if its row or group disappears;
@@ -205,8 +209,8 @@ sessions-lifecycle, and the main pane in session-view.
 - R-C17C9: A group disappears when its last member moves out or is deleted, including when a host entry is removed or
   replaced by an import.
 - R-0X06T: Restart keeps group membership; Replace and Replace with carry it and the pin's position; Delete removes it.
-- R-D1N9C: Pin to top appends to its group's pins (or the global pins if ungrouped); Unpin keeps group membership, and
-  re-pinning appends in that area.
+- R-D1N9C: **Pin to top** (worded **Pin in group** for a grouped session) appends to its group's pins (or the global
+  pins if ungrouped); **Unpin** keeps group membership, and re-pinning appends in that area.
 - R-XG8HX: Move up and Move down rearrange pins relative to the displayed neighbors within their area.
 - R-V1338: Pins work even while a host is unreachable.
 - R-CPW3S: Delete removes a pin, Restart keeps it, and Replace and Replace with carry it at its current position.
@@ -235,7 +239,8 @@ sessions-lifecycle, and the main pane in session-view.
 
 **Dragging**
 
-- R-1VJTC: Hovering or focusing an eligible row reveals a grip on its left edge; dragging the grip lifts the row.
+- R-1VJTC: Hovering or focusing an eligible row or group header reveals a grip on its left edge only if it has somewhere
+  to land. Dragging the grip lifts the row. The grip stays until the drag ends, even if the last destination disappears.
 - R-5ER8E: An unpinned row joins a group when dropped on its header or members; the sort places it; a collapsed group
   accepts drops on its header and stays collapsed.
 - R-F9E7Q: Dropping on an ungrouped row removes membership; with no ungrouped rows shown, a **Drop here to remove from
@@ -753,6 +758,15 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_yolo_refusal
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_rows_yolo_question_shows_at_the_open_session_while_its_row_is_not_drawn,
 review
 
+### R-M73QC: Why metadata actions are unavailable
+
+A deletion's own reason comes first, so a failed one points to Hosts (R-4S0RT).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::metadata_explains_a_pending_replace_and_its_yolo_question,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::metadata_explains_an_open_card_question,
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::metadata_explains_the_activity_check_then_deletion
+
 ### R-0R196: Right press opens the menu at the pointer
 
 Anywhere on a session row includes its status dot, notification bell and pin grip. The menu is kept inside the window. A
@@ -1177,7 +1191,14 @@ enforced_by: review
 
 ### R-1VJTC: The grip
 
+A row, lone pin or lone group header with nowhere to land offers no grip. A row being dragged keeps its grip until the
+drag ends, even if its last destination goes.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::a_collapsed_group_accepts_members_but_has_no_slot_for_a_single_pin,
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::marked_pins_need_a_group_to_drag_together,
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::a_shift_sweep_without_groups_keeps_the_anchor_gripless,
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::escape_cancels_a_grip_drag_after_its_last_destination_disappears,
 test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::movable_pins_have_a_named_grip_revealed_by_the_pointer
 
 ### R-5ER8E: Dropping a row on a group

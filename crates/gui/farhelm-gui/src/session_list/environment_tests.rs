@@ -2742,6 +2742,38 @@ fn a_row_being_deleted_shows_the_phase_in_place_of_its_cause(cx: &mut TestAppCon
     );
 }
 
+/// A Suspend activity check holds its session before the host starts changing. If deletion overtakes
+/// that check, the row must give the deletion's own advice even while the read is still outstanding.
+#[gpui::test]
+fn metadata_explains_the_activity_check_then_deletion(
+    ordinary: &mut TestAppContext,
+    quiet: &mut TestAppContext,
+) {
+    use super::menu_tests::{assert_metadata_hold, hold_rows};
+    for (cx, muted) in [(ordinary, false), (quiet, true)] {
+        let mut host = environment_host(Provider::Sandbox, connected());
+        let (mut fake, cx) = open(cx, &hold_rows(muted), false, &host);
+        pending(&mut fake);
+        choose(cx, "session-menu-a", "session-menu-suspend");
+        one(&mut fake, Method::Get, "/api/sessions?host=2");
+        let wait = super::availability::Blocker::Busy.reason();
+        assert!(cx.update(|_, cx| super::environment::reading("a", cx)));
+        assert_metadata_hold(cx, muted, wait, wait);
+        host.state = deleting(None);
+        push_host(&mut fake, &host, cx);
+        assert!(cx.update(|_, cx| super::environment::reading("a", cx)));
+        assert_metadata_hold(cx, muted, "Deleting…", SANDBOX_DELETING);
+        host.state = deleting(Some("removal failed"));
+        push_host(&mut fake, &host, cx);
+        assert_metadata_hold(
+            cx,
+            muted,
+            "Delete failed",
+            "Deleting this session's sandbox failed, so its actions are unavailable. Open Hosts to retry deleting it.",
+        );
+    }
+}
+
 /// R-4S0RT: the held status dot is the only advice a compact row gives, and after a failed deletion no action is
 /// running, so "wait for the current action" would leave the user waiting for nothing. Specified: with idle a on a
 /// container whose deletion failed, its dot is named and helped by the status and the deletion's own sentence, which

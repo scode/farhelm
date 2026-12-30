@@ -1748,7 +1748,7 @@ impl Render for MarkedMenu {
                         id,
                         focus,
                         super::groups::MoveTargets::Marked(keys),
-                        false,
+                        None,
                         move |destination, window, cx| {
                             let _ = list.update(cx, |list, cx| {
                                 list.apply_metadata(
