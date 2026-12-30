@@ -25,14 +25,14 @@ pub(super) enum ProvisioningRequestError {
     /// machine untouched, or for a Tensorlake host deleting its sandbox.
     #[error("{0}")]
     RemoveInstead(String),
-    #[error("This plan is no longer valid or was already used. Start the check again.")]
+    #[error("This request expired or was already used. Start the action again.")]
     UnknownPlan,
     #[error(
         "This host is busy with another operation, such as a setup, update, or uninstall. Try again after it finishes."
     )]
     Busy,
     /// A proposal waited behind a route edit. It never reached the replacement connection.
-    #[error("The SSH connection settings changed. Start the check again.")]
+    #[error("The SSH connection settings changed. Try again.")]
     SshRouteChanged,
 }
 

@@ -2783,6 +2783,8 @@ mod tests {
             crate::store::HostStoreError::IdentityClaimedBeforeRegistration {
                 identity: "identity-owned".to_string(),
                 owner: 42,
+                owner_label: "\"devbox\"".into(),
+                owner_kind: crate::store::HostKind::Ssh,
             },
         );
         let response = super::http_error(err);

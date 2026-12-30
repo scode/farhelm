@@ -248,13 +248,14 @@ fn a_frozen_row_sends_the_owner_the_user_saw(cx: &mut TestAppContext) {
     assert_eq!(work(cx), Some(Work::TakeOverHost { registers: false }));
     assert_eq!(label(cx, "host-take-over-summary"), Some(summary));
     // The helm's own words don't say that this question keeps the old owner.
-    let refusal = "host 2 is no longer awaiting this takeover; check its current state";
+    let refusal =
+        "This host is no longer waiting for that takeover. Check its current state in Hosts.";
     helm.reply(id, 409, Some(json!(refusal)));
     settle(cx);
     assert_eq!(
         label(cx, "host-refusal-reason"),
         Some(format!(
-            "Couldn't take over this host: {refusal}. If the host's owner or state changed, cancel and reopen the host menu."
+            "Couldn't take over this host: {refusal} If the host's owner or state changed, cancel and reopen the host menu."
         ))
     );
     assert_eq!(label(cx, "host-take-over-credentials"), Some(warning));
@@ -420,8 +421,7 @@ fn adopt_sends_the_identity_it_showed_and_keeps_a_refusal_in_the_question(cx: &m
     let (sent, body) = one_command(&mut helm, Method::Post, "/api/hosts/2/adopt");
     assert_eq!(body, json!({ "reported": REPORTED }));
     assert_eq!(work(cx), Some(Work::AdoptHost));
-    let words =
-        format!("host 2 now reports identity-since-changed, not {REPORTED}; look again and decide");
+    let words = "This host now reports a different host ID than the one you approved, so nothing was adopted.";
     helm.reply(sent, 409, Some(json!(words)));
     settle(cx);
     assert_eq!(
@@ -430,9 +430,7 @@ fn adopt_sends_the_identity_it_showed_and_keeps_a_refusal_in_the_question(cx: &m
     );
     let refusal = label(cx, "host-adopt-refused").unwrap();
     assert!(
-        refusal.starts_with(&format!(
-            "Couldn't adopt this host: {words}. If the host ID"
-        )),
+        refusal.starts_with(&format!("Couldn't adopt this host: {words} If the host ID")),
         "{refusal}"
     );
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
@@ -504,7 +502,7 @@ fn adopt_sends_the_identity_the_menu_showed_not_one_read_at_the_press(cx: &mut T
     helm.reply(
         sent,
         409,
-        Some(json!(format!("host 2 now reports {since}, not {REPORTED}"))),
+        Some(json!("This host now reports a different host ID than the one you approved, so nothing was adopted.")),
     );
     settle(cx);
     assert_eq!(
@@ -742,12 +740,16 @@ fn a_refusal_after_the_user_moved_on_shows_under_the_row(cx: &mut TestAppContext
     click(cx, "host-menu-retry");
     let (sent, _) = one_command(&mut helm, Method::Post, "/api/hosts/2/retry");
     keys(cx, "shift-tab");
-    helm.reply(sent, 404, Some(json!("host 2 is not registered")));
+    helm.reply(
+        sent,
+        404,
+        Some(json!("This host is no longer in your list.")),
+    );
     settle(cx);
     assert!(!any_open(cx));
     assert_eq!(
         label(cx, "host-error-2").as_deref(),
-        Some("host 2 is not registered")
+        Some("This host is no longer in your list.")
     );
 }
 

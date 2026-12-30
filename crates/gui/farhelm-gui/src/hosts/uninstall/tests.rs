@@ -45,7 +45,7 @@ const SESSIONS: &str = "uninstall is refused while sessions on this host have no
                         uninstall again";
 
 /// The helm's refusal of a plan it no longer holds.
-const USED: &str = "This plan is no longer valid or was already used. Start the check again.";
+const USED: &str = "This request expired or was already used. Start the action again.";
 
 /// The reference screens' `build-box` uninstall plan, as the helm words one for a connected Linux host: its lead, the
 /// six steps a full uninstall plans, and what it keeps.
@@ -621,7 +621,11 @@ fn a_refusal_after_the_host_vanished_still_opens_and_takes_the_notice_back(
         None,
         "the premise: the row is gone"
     );
-    helm.reply(confirm, 409, Some(json!("host 2 is not registered")));
+    helm.reply(
+        confirm,
+        409,
+        Some(json!("This host is no longer in your list.")),
+    );
     settle(cx);
     assert_eq!(
         label(cx, "host-refusal-title").as_deref(),
@@ -629,7 +633,7 @@ fn a_refusal_after_the_host_vanished_still_opens_and_takes_the_notice_back(
     );
     assert_eq!(
         label(cx, "host-refusal-reason").as_deref(),
-        Some("host 2 is not registered")
+        Some("This host is no longer in your list.")
     );
     keys(cx, "escape");
     assert_eq!(

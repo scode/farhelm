@@ -78,6 +78,20 @@ mod tests {
     mod macos_real_tests;
     mod new_address;
 
+    /// These refusals pass straight through to a person who never saw the
+    /// internal probe or plan. Each should tell them how to retry the action.
+    #[farhelm_testtrace::test]
+    fn stale_setup_requests_offer_a_retry_in_product_terms() {
+        assert_eq!(
+            ProvisioningRequestError::UnknownPlan.to_string(),
+            "This request expired or was already used. Start the action again."
+        );
+        assert_eq!(
+            ProvisioningRequestError::SshRouteChanged.to_string(),
+            "The SSH connection settings changed. Try again."
+        );
+    }
+
     #[allow(unused_imports)]
     use super::*;
 
@@ -3047,6 +3061,22 @@ mod tests {
         harness.manager.sync_registry().await.unwrap();
         let row = stored_row(&harness.store, host).await;
         assert!(row.tailscale);
+        // An explicit mismatch needs a settings change. A legacy request that
+        // leaves the choice open below must still inherit the stored mode.
+        let mismatch = service
+            .probe(ProbeRequest {
+                target: ProbeDestination::Ssh {
+                    destination: destination.into(),
+                    tailscale: Some(false),
+                },
+                ..known_ssh_probe(destination)
+            })
+            .await
+            .expect_err("discovery must not override the host's Tailscale setting");
+        assert_eq!(
+            mismatch.to_string(),
+            "Change the Tailscale setting for this host in Host settings, then try again."
+        );
         let response = service
             .probe(ProbeRequest {
                 target: ProbeDestination::Ssh {
@@ -4938,6 +4968,8 @@ mod tests {
                 .await
                 .expect_err("unverified Update"),
         );
+        let lead = "Farhelm can't update this host until its host ID is verified.";
+        assert!(refusal.contains(lead), "{refusal}");
         assert!(refusal.contains("without an identity"), "{refusal}");
         assert!(
             refusal.contains("wait") || refusal.contains("Wait"),
@@ -4969,6 +5001,7 @@ mod tests {
             let text = run.message.expect("Update gives a remedy");
             match reported {
                 None => {
+                    assert!(text.contains(lead), "{text}");
                     assert!(text.contains("without an identity"), "{text}");
                     assert!(text.contains("reports its identity again"), "{text}");
                 }
@@ -8153,7 +8186,10 @@ mod tests {
         assert_eq!(view.status, RunStatus::Failed);
         let message = view.message.unwrap_or_default();
         assert!(
-            message.contains("3.0.0") && message.contains("2.0.0"),
+            message.contains(
+                "This host changed before Update could run, so Farhelm didn't update it:"
+            ) && message.contains("3.0.0")
+                && message.contains("2.0.0"),
             "{message}"
         );
         assert_eq!(probes(), 2);
@@ -17690,10 +17726,9 @@ if gate.exists():
     /// Discovery is still allowed to observe a local supervisor after setup.
     /// What it must not do is turn an adopt-or-fix conflict into an internal
     /// failure, because the panel then loses the state it needs to recover.
-    /// The refusal must name the stored identity as what the host *is* and
-    /// the reported one as what was *expected*, matching the variant's
-    /// contract and the ssh-discovery producer in `HelmStore`; this path used
-    /// to invert them.
+    /// The first probe can already disagree with the saved ID. Explain the
+    /// mismatch without claiming it changed during the action or printing
+    /// the store's raw identity fields.
     #[farhelm_testtrace::test]
     async fn local_probe_identity_conflict_is_reported_without_replacing_the_identity() {
         let mut harness = harness().await;
@@ -17743,12 +17778,12 @@ if gate.exists():
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let body = String::from_utf8(body.to_vec()).unwrap();
         assert!(
-            body.contains("identity is Some(\"recorded-identity\")"),
-            "the recorded identity must be the one the host is on record as: {body}"
+            body.contains("This host's ID doesn't match the one Farhelm has on record, so nothing was changed. Check this host in Hosts."),
+            "{body}"
         );
         assert!(
-            body.contains("not the expected \"test-identity\""),
-            "the reported identity must be the expected one: {body}"
+            !body.contains("recorded-identity") && !body.contains("test-identity"),
+            "{body}"
         );
         let after = harness
             .store
