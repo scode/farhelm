@@ -15,16 +15,20 @@ impl Supervisor {
     async fn notify_omp_reporter_mismatch(
         &self,
         row: &StoredSession,
-        cause: crate::service::notifications::ReporterMismatch,
+        cause: crate::service::notifications::ReporterMismatch<'_>,
     ) {
+        // A fileless OMP locator still identifies the conversation, but
+        // cannot resume it. Offer the same recovery the session menu can
+        // perform, including for commands without a resume template.
+        let resumable = IntegrationSnapshot::of(&row.launch).restart_offer(
+            row.captured_conversation.as_deref(),
+            row.capture_ownership_version,
+        ) == farhelm_proto::RestartOffer::Resume;
         self.notify_session(
             &row.id,
             row.generation,
             crate::service::notifications::NotificationKind::ReporterMismatch,
-            crate::service::notifications::reporter_mismatch_text(
-                cause,
-                row.captured_conversation.is_some(),
-            ),
+            &crate::service::notifications::reporter_mismatch_text(cause, resumable),
         )
         .await;
     }
@@ -171,8 +175,11 @@ impl Supervisor {
                 // mismatch worth telling the user about; a missing one may be
                 // between Farhelm removing and reinstalling it.
                 if found.is_some() {
-                    self.notify_omp_reporter_mismatch(&row, ReporterMismatch::FileDiffers)
-                        .await;
+                    self.notify_omp_reporter_mismatch(
+                        &row,
+                        ReporterMismatch::FileDiffers(&asset_path),
+                    )
+                    .await;
                 }
                 return Err(RequestError::new(
                     ErrorKind::Conflict,

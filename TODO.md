@@ -202,14 +202,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   filter, and add an Open Hosts button beside Hosts-naming remedies on unavailable session cards. Effort:
   `efforts/user-experience-tweaks.md`. Plan: `plans/queue/switcher-shortcuts-and-pane-copy.md`.
 
-- - **Clarify supervisor checkout, shell, cleanup, reporter, and Grok diagnostics.** Name checkout paths and settings in
-    checkout refusals and vanished-folder Restart errors, use accurate trash or disposable-environment wording in Delete
-    checkout notices, remove "agent" misnaming from shell startup, Stop, Delete, and Restart wording, replace raw
-    systemd cleanup jargon with plain operation-specific retry advice, surface Pi/OMP reporter setup causes and
-    actionable mismatch steps, report concrete Grok version-check failures, and explain undeclared-command Restart
-    limits in the session view and launcher. Effort: `efforts/user-experience-tweaks.md`. Plan:
-    `plans/queue/supervisor-session-and-checkout-copy.md`.
-
 - - **Improve rail notice context, retry progress, and Checkout Trash diagnostics.** Add recovery remedies and
     hidden-running-session wording to host and fleet session-limit notices, show live "Retrying…" progress (mirrored in
     Checkout Trash) and specific unavailable reasons on Trash Retry now, add ticking relative ages with full local

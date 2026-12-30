@@ -28,7 +28,8 @@ sessions-restart part.
 - R-EYYXD: OMP sessions launched under the old gateless asset fail closed (they run with no capture) until a relaunch
   installs the current asset.
 - R-KX083: An OMP launch whose conversation reporter is unrecorded or differs from the running Farhelm's gets a
-  session-tracking notification. Only these refused reports notify.
+  session-tracking notification. Only these refused reports notify. When the installed file differs, name it and advise
+  removal, then Restart if a saved conversation can resume, or Replace with… otherwise.
 
 **Reports and locators**
 
@@ -103,11 +104,15 @@ review
 ### R-KX083: An unverified or mismatched OMP reporter notifies
 
 When there is no record of the launch's reporter, for example after restoring an older backup, the session-tracking
-notification says that Farhelm cannot verify the reporter. A missing or unreadable file alone does not notify. Every
-other refused report is the system working and never notifies (R-EZETZ, in the notifications-notices part).
+notification says that Farhelm cannot verify the reporter. When the installed reporter file differs from this build's,
+the notification names the file and tells the user to remove it so Farhelm can reinstall it (R-EAW2W), then to use
+Restart if Farhelm has a saved conversation to resume, or Replace with… otherwise. A missing or unreadable file alone
+does not notify. Every other refused report is the system working and never notifies (R-EZETZ, in the
+notifications-notices part).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::omp_recorded_older_reporter_warns_once_per_launch,
 test:crates/farhelm-supervisor/src/service/notifications.rs::unverified_omp_reporter_advice_depends_on_the_saved_conversation,
+test:crates/farhelm-supervisor/src/service/notifications.rs::changed_omp_reporter_names_the_file_and_an_available_recovery,
 review
 
 ### R-D3WQT: What refuses OMP attribution

@@ -1004,7 +1004,7 @@ async fn the_grok_version_seam_answers_only_for_a_launch_farhelm_checks() {
     let refusal = check(&selection).await.unwrap_err().to_string();
     assert!(probed.try_exists().unwrap(), "premise: 1.x was asked");
     assert!(
-        refusal.contains("couldn't verify Grok Build 2.x"),
+        refusal.contains("Found Grok 1.0.106") && refusal.contains("grok update --channel unified"),
         "{refusal}"
     );
 }
