@@ -1598,7 +1598,10 @@ fn a_stopped_remote_host_points_to_update_only_while_offered(cx: &mut TestAppCon
     let evidence = "Farhelm is not running on the remote host";
     assert_eq!(
         details(&nodes, 3),
-        [evidence, "Choose Update from this host's menu to start it."]
+        [
+            evidence,
+            "Choose Update from this host's menu in Hosts to start it."
+        ]
     );
 
     let running = setup_run(
@@ -1636,7 +1639,7 @@ fn details_show_the_last_failure_once_through_retries(cx: &mut TestAppContext) {
     assert_eq!(label(&nodes, "host-failure-3"), detail);
     assert_eq!(
         details(&nodes, 3),
-        ["Choose Update from this host's menu to start it."]
+        ["Choose Update from this host's menu in Hosts to start it."]
     );
 
     down.state = connecting(2, Some(error));

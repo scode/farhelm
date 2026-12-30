@@ -678,8 +678,8 @@ fn session_recovery_cards(
 
 /// The unavailable card the session pane draws while the open session's host cannot be reached, with the stale band
 /// above it, for a running session on a host that does not answer (the transport's error as its diagnostics), for an
-/// exited one on a host that needs an update (the helm's remedy as its explanation), and for a running one on a host
-/// that reports another identity (its remedy with the button to Host settings), each over a box the size of a
+/// exited one on an older host (Update in Hosts), and for a running one on a host that reports another identity
+/// (Open Hosts alongside Open Host settings). Each card sits over a box the size of a
 /// narrow window's terminal area, as the old `.session-unavailable-overlay` covered it. No terminal under any, as
 /// for a session opened that way, so each draws the terminal's ground and veil itself. Each card has a focus handle of
 /// its own, made for the frame (nothing focuses it), so no two elements track one handle.
@@ -712,7 +712,8 @@ pub(super) fn session_unavailable_cards(
                 peer_build: "0.39.0".into(),
                 our_protocol: 8,
                 our_build: "0.40.0".into(),
-                remediation: "Update the host so it runs this helm's Farhelm 0.40.0".into(),
+                // Match the helm's skew_remediation so the screenshot shows why Open Hosts is here.
+                remediation: "buildbox runs an older version of Farhelm. Choose Update from its menu in Hosts.".into(),
                 other_manager: None,
             },
         ),

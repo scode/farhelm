@@ -195,13 +195,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   internal supervisor jargon. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/launcher-validation-errors.md`.
 
-- **Polish quick switcher, macOS title band, waiting notices, and session pane wording.** Distinguish empty session and
-  template catalogs from unmatched searches in the quick switcher and launcher, truncate switcher folders from the start
-  with host and full path on hover, honor macOS's title-bar double-click setting, call plain command sessions commands
-  without mentioning a conversation, state waiting-detection limits under the Session waiting sound and empty Waiting
-  filter, and add an Open Hosts button beside Hosts-naming remedies on unavailable session cards. Effort:
-  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/switcher-shortcuts-and-pane-copy.md`.
-
 - - **Improve rail notice context, retry progress, and Checkout Trash diagnostics.** Add recovery remedies and
     hidden-running-session wording to host and fleet session-limit notices, show live "Retrying…" progress (mirrored in
     Checkout Trash) and specific unavailable reasons on Trash Retry now, add ticking relative ages with full local
