@@ -1020,16 +1020,23 @@ pub(super) fn progress_cards(state: &SceneState, _: &mut Window, cx: &mut App) -
 
 /// The host refusal dialog for a refused Update of `build-box` below the upgrade floor (no reference: the old dialog's
 /// look is reference `host-uninstall-refusal`, the same dialog for Uninstall): "Update host · build-box", the red
-/// summary, the destination and the helm's manual remedy naming the executable, and Close with focus.
+/// summary, the destination and the helm's numbered remedy with both stop commands, and Close with focus.
 pub(super) fn host_update_refusal_setup(_: &SceneState, window: &mut Window, cx: &mut App) {
     use crate::hosts::refusal::{self, Refusal};
     let view = crate::hosts::tests::reference_hosts().remove(1);
     let words = HostText::from_host(
-        "the host runs Farhelm 0.12.0, older than this helm's upgrade floor of 0.14.0; it is too old to \
-         update in place. On that host, stop its Farhelm supervisor service. Its Farhelm executable is \
-         /home/dev/.local/lib/farhelm/farhelm. Remove its installation directory only if that directory is \
-         dedicated to Farhelm (normally ~/.local/lib/farhelm). Then remove the host from Farhelm and set it \
-         up again",
+        "The host runs Farhelm \"0.12.0\", which is too old to update in place. The oldest version \
+         this Farhelm can update from is 0.14.0.\n\
+         1. On that host, stop its Farhelm supervisor service. If Farhelm set it up, run the command for that host's operating system.\n\
+         Linux: systemctl --user disable --now farhelm-supervisor.service\n\
+         macOS: launchctl bootout \"user/$(id -u)/io.farhelm.supervisor\"\n\
+         2. Its Farhelm executable is \"/home/dev/.local/lib/farhelm/farhelm\". Remove its installation folder only if that folder is \
+         dedicated to Farhelm (normally ~/.local/lib/farhelm). For a shared or custom binary \
+         folder, remove only the Farhelm-owned files, including that executable, and do not \
+         delete the shared parent folder.\n\
+         3. Its data folder is \"/home/dev/.local/state/farhelm\". Keep it, or delete it only if you accept losing \
+         its Farhelm data. A new installation may not use every feature's older data.\n\
+         4. Remove the host from Farhelm and set it up again.",
     );
     let reason = crate::operations::Refusal {
         words,

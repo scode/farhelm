@@ -37,8 +37,10 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
   confirmation is skipped; they mirror the host dialogs' permanent answers.
 - R-R7GRE: Provisioning is idempotent and doubles as recovery: re-running it, even from a new helm, re-registers the
   host with its sessions intact (after Take over if another helm owns it).
-- R-CTVMY: Remote binary upload appears as its own step before installation; while the helm first downloads the files,
-  the step that needs them shows as running.
+- R-CTVMY: Remote binary upload has its own step before installation. The open host row and progress hover card show
+  received and total bytes only once the host reports file growth. While the helm first downloads the files from
+  get.farhelm.io, both show the step that needs them running with **Downloading Farhelm**. Snapshot and container
+  preparation keep their own text.
 
 **What provisioning needs and does**
 
@@ -67,8 +69,10 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
   host needs a build at least that new.
 - R-DKVDX: The newer-schema refusal names the host's schema, and helms from v0.31.0 on refuse rather than install a
   supervisor that would refuse the database.
-- R-KFY6N: A host build below this release's upgrade floor blocks Update, with a manual recovery remedy (stop the
-  service, remove the installation directory, remove and set up the host again).
+- R-KFY6N: A host build below this release's upgrade floor blocks Update. Give recovery steps on separate lines. Stop
+  the service (give Linux and Mac commands for a service Farhelm set up), name the reported executable, remove only
+  Farhelm's installation (keep shared directories), then remove and set up the host again. Delete data only if the user
+  accepts losing it.
 - R-67TBP: Hosts' `Update all` sends each remote host's ordinary Update when its Update is available at the click; busy
   hosts are skipped, not queued, the local host is excluded, and each host keeps its own result.
 
@@ -243,12 +247,16 @@ test:crates/farhelm-helm/src/provisioning.rs::takeover_discovery_waits_for_one_u
 
 Why: so the user can tell when network transfer is still underway.
 
-During a download from get.farhelm.io that step says **Downloading Farhelm** in the open host row. Files from a staged
-directory aren't downloaded, so there it runs without that text. The step waits its turn again once the files are ready.
-A download made while preparing a snapshot or container image happens inside that preparation's step, which keeps its
-own text.
+During a download from get.farhelm.io that step says **Downloading Farhelm** in the open host row and in the progress
+hover card (R-CM77P). Files from a staged directory aren't downloaded, so there it runs without that text. The step
+waits its turn again once the files are ready. A download made while preparing a snapshot or container image happens
+inside that preparation's step, which keeps its own text.
 
-enforced_by:
+Once the host reports that the file has grown, the running upload step shows received and total bytes (for example,
+"12.4 of 48.2 MiB") from the host's periodic file-size reports. Before that it shows no amount (R-77V0C).
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::upload_progress_publishes_only_new_amounts,
+test:crates/gui/farhelm-gui/src/hosts/progress/tests.rs::running_messages_show_in_the_panel_and_card,
 test:crates/farhelm-helm/src/provisioning.rs::failed_remote_upload_stops_before_install_and_update_can_retry,
 test:crates/farhelm-helm/src/provisioning.rs::a_download_shows_on_the_step_that_needs_the_files, review
 
@@ -335,10 +343,11 @@ enforced_by: test:crates/farhelm-helm/src/provisioning.rs::update_refuses_a_host
 ### R-KFY6N: Below the upgrade floor
 
 The floor is checked against the build the supervisor reports. The remedy: stop the host's Farhelm supervisor service,
-then remove its dedicated Farhelm installation directory, then remove the host from Farhelm and set it up again. It
-names the executable the host reported; that executable's parent may be a shared or custom binary directory, in which
-case only Farhelm-owned files are removed and the shared directory stays. The host's data directory can stay, or the
-user can delete it too if they accept losing it.
+then remove its dedicated Farhelm installation directory, then remove the host from Farhelm and set it up again. The
+refusal lists these steps on separate lines and gives the commands to stop the service on Linux and on a Mac for a host
+Farhelm set up. It names the executable the host reported; that executable's parent may be a shared or custom binary
+directory, in which case only Farhelm-owned files are removed and the shared directory stays. The host's data directory
+can stay, or the user can delete it too if they accept losing it.
 
 Accepted gap: a kept data directory comes with no promise that the new release can use every feature's old data.
 
@@ -347,6 +356,7 @@ in it outlive the remedy's stop of the service (R-YWC78) and keep running after 
 neither ends nor lists them, and, when the data directory was kept, shows those sessions as interrupted (R-4XKDA).
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::update_refuses_a_host_below_its_upgrade_floor,
+test:crates/farhelm-helm/src/provisioning.rs::upgrade_floor_commands_and_steps_survive_confirmation,
 test:crates/farhelm-helm/src/provisioning.rs::upgrade_floor_advice_preserves_shared_directories_and_unknown_data
 
 ### R-67TBP: Update all

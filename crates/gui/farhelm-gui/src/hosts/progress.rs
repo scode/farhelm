@@ -715,9 +715,8 @@ enum Surface {
     /// The open row's step list ([`run_section`]): the snapshot preparation step's explanation
     /// ([`PREPARATION_STEP`]), then its message unless the host has stored it.
     Panel { redundant: bool },
-    /// The progress card ([`card`]): the step's explanation under its name, and its message only for a warning or a
-    /// failure (R-CM77P: "every step with its status and explanation, ... and any degraded or failed step's reason");
-    /// the running step's name set semibold, the old `.host-progress-step-current`. Ids start `host-card-step-`.
+    /// The progress card ([`card`]) keeps explanations, live progress and
+    /// reasons for warnings and failures (R-CM77P). Ids start `host-card-step-`.
     Card,
 }
 
@@ -743,9 +742,12 @@ impl Surface {
             ),
             Surface::Card => (
                 step.explanation.as_deref(),
-                matches!(step.status, StepStatus::Degraded | StepStatus::Failed)
-                    .then_some(step.message.as_deref())
-                    .flatten(),
+                matches!(
+                    step.status,
+                    StepStatus::Running | StepStatus::Degraded | StepStatus::Failed
+                )
+                .then_some(step.message.as_deref())
+                .flatten(),
             ),
         };
         let explanation = explanation.map(|line| ("explanation", line));

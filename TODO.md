@@ -227,14 +227,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     to Start, Restart, or Replace. Effort: `efforts/user-experience-tweaks.md`. Plan:
     `plans/queue/launcher-form-and-confirm-copy.md`.
 
-- - **Hosts panel diagnostics, upload progress, and menu states.** Stop repeating identical connection errors inside
-    Hosts details, explain connected Too new hosts in details for keyboard and mouse users, clean up failed-deletion
-    lines and menu Retry advice, drop frozen tunnel retry countdowns, disambiguate hosts sharing a short name in
-    attention rows and session filters, explain why busy host menu commands are unavailable, show Saving… and held-close
-    feedback during Host settings saves, report live received/total bytes during remote binary uploads, and list
-    concrete Linux and macOS service-stop commands on separate numbered lines when a host is too old to update in place.
-    Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/hosts-panel-status-and-actions.md`.
-
 - - **Terminal file-path linking, cursor/text-size chrome, reconnect/tab feedback, and file/tunnel errors.** Link
     bracketed, table-bordered, option-assigned, and line-ranged terminal file paths; swap the theme's cursor colors for
     contrast over light backgrounds and disable text-size buttons at 9 and 28 with limit tooltips; explain signal exits

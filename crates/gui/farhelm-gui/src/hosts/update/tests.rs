@@ -217,6 +217,53 @@ fn the_menus_update_plans_then_confirms_under_the_hosts_key(cx: &mut TestAppCont
     );
 }
 
+/// A host too old to update can need several screens of recovery instructions.
+/// Close keeps initial focus, but a keyboard user must be able to reach the
+/// text and read the final step without copying it into another application.
+#[gpui::test]
+fn the_keyboard_reaches_the_last_recovery_step(cx: &mut TestAppContext) {
+    let (mut helm, cx) = panel(cx, vec![hosts(&reference_hosts()), progress(&[])]);
+    let plan = choose_update(&mut helm, 2, cx);
+    let reason = "A recovery step.\n".repeat(64) + "Set up the host again.";
+    helm.reply(plan, 409, Some(json!(reason)));
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("host-refusal-done"));
+    assert_eq!(
+        label(cx, "host-refusal-reason").as_deref(),
+        Some(reason.as_str())
+    );
+
+    let edges = |cx: &mut VisualTestContext| {
+        let nodes = frame(cx);
+        let bottom = |id: &str| {
+            nodes
+                .iter()
+                .find(|node| node.element_id.as_deref() == Some(id))
+                .unwrap_or_else(|| panic!("missing {id}"))
+                .bounds
+                .bottom()
+        };
+        (bottom("host-refusal-reason"), bottom("host-refusal-body"))
+    };
+    let (last, edge) = edges(cx);
+    assert!(
+        last > edge,
+        "the last step must start below the visible body"
+    );
+    keys(cx, "shift-tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("host-refusal-body-stop"));
+    assert_eq!(
+        label(cx, "host-refusal-body-stop").as_deref(),
+        Some("Host error details")
+    );
+    keys(cx, "end");
+    let (last, edge) = edges(cx);
+    assert!(
+        last <= edge,
+        "End must reveal the last step ({last:?} > {edge:?})"
+    );
+}
+
 /// R-V0PFN, R-XFK4F and R-KFY6N: Update refuses a host on a newer build "with both versions named", a newer database
 /// schema and a supervisor below the upgrade floor with its manual remedy; the old app showed each such refusal in its
 /// host refusal dialog. The helm words each, so the dialog shows its words whatever they are. Specified: a 409 to the

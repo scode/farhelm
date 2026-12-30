@@ -456,6 +456,9 @@ mod tests {
         pub(super) entered: tokio::sync::Notify,
         pub(super) release: tokio::sync::Notify,
         pub(super) block_first: std::sync::atomic::AtomicBool,
+        /// Hand the test the real step's progress sender and hold the
+        /// upload until `release`, so it can inspect intermediate reports.
+        hold_upload: Mutex<Option<tokio::sync::oneshot::Sender<TransferProgress>>>,
         /// Hold one named credential step until its deadline, independently
         /// of a refusal at another step in the same pass.
         pub(super) stall: Mutex<Option<&'static str>>,
@@ -565,6 +568,7 @@ mod tests {
                 entered: tokio::sync::Notify::new(),
                 release: tokio::sync::Notify::new(),
                 block_first: std::sync::atomic::AtomicBool::new(false),
+                hold_upload: Mutex::new(None),
                 stall: Mutex::new(None),
                 block_probe: std::sync::atomic::AtomicBool::new(false),
                 stateful: std::sync::atomic::AtomicBool::new(false),
@@ -896,6 +900,23 @@ mod tests {
         ) -> Result<ActionOutcome, BackendFailure> {
             self.record_peer("upload-farhelm", target);
             self.record("upload-farhelm")
+        }
+
+        async fn upload_path_with_progress(
+            &self,
+            target: &ProvisioningTarget,
+            payload: &PreparedPayload,
+            destination: &Path,
+            temporary: &Path,
+            progress: TransferProgress,
+        ) -> Result<ActionOutcome, BackendFailure> {
+            let hold = self.hold_upload.lock().unwrap().take();
+            if let Some(hold) = hold {
+                hold.send(progress).unwrap();
+                self.release.notified().await;
+            }
+            self.upload_path(target, payload, destination, temporary)
+                .await
         }
 
         async fn install_path(
@@ -4409,17 +4430,52 @@ mod tests {
                 .expect("the literal source is below the literal floor");
             assert!(text.contains(&crate::manager::peer_text(program.to_str().unwrap())));
             assert!(text.contains(&crate::manager::peer_text(data.to_str().unwrap())));
-            assert!(text.contains("only if that directory is dedicated to Farhelm"));
+            assert!(text.contains("only if that folder is dedicated to Farhelm"));
             assert!(text.contains("remove only the Farhelm-owned files"));
-            assert!(text.contains("do not delete the shared parent directory"));
+            assert!(text.contains("do not delete the shared parent folder"));
             assert!(text.contains("only if you accept losing"));
         }
         let program = Path::new("/opt/shared/\u{1b}[31mfarhelm");
         let text = service::upgrade_floor_refusal("0.9.0", "1.0.0", program, None).unwrap();
         assert!(text.contains(&crate::manager::peer_text(program.to_str().unwrap())));
         assert!(!text.contains('\u{1b}'));
-        assert!(text.contains("did not report its data directory"));
-        assert!(!text.contains("Its data directory is"));
+        assert!(text.contains("did not report its data folder"));
+        assert!(!text.contains("Its data folder is"));
+    }
+
+    /// The commands must be usable on the host, even before OS inspection.
+    /// Only Farhelm can introduce a new instruction. At confirmation the
+    /// app keeps the steps on separate lines while logs get one line.
+    #[farhelm_testtrace::test]
+    fn upgrade_floor_commands_and_steps_survive_confirmation() {
+        let refusal = service::upgrade_floor_refusal(
+            "0.9.0",
+            "1.0.0",
+            Path::new("/opt/bin/\n5. forged"),
+            Some(Path::new("/srv/data\r\n6. forged")),
+        )
+        .unwrap();
+        let lines: Vec<_> = refusal.lines().collect();
+        assert_eq!(lines.len(), 7, "{refusal}");
+        assert!(lines[0].contains("oldest version this Farhelm can update from is 1.0.0"));
+        assert!(lines[1].starts_with("1. "));
+        assert_eq!(
+            lines[2],
+            "Linux: systemctl --user disable --now farhelm-supervisor.service"
+        );
+        assert_eq!(
+            lines[3],
+            r#"macOS: launchctl bootout "user/$(id -u)/io.farhelm.supervisor""#
+        );
+        assert!(!refusal.contains("gui/"));
+        assert!(lines[4].starts_with("2. ") && lines[4].contains(r"/opt/bin/\n5. forged"));
+        assert!(lines[5].starts_with("3. ") && lines[5].contains(r"/srv/data\r\n6. forged"));
+        assert!(lines[6].starts_with("4. "));
+
+        let failure = service::changed_update_target(refusal.clone());
+        let app = failure.rendered_for_app();
+        assert!(app.ends_with(&format!("\n{refusal}")));
+        assert_eq!(failure.rendered(), app.replace('\n', " "));
     }
 
     /// Update refuses a below-floor source on both protocol paths, first
@@ -4492,7 +4548,7 @@ mod tests {
                 "stop its Farhelm supervisor service",
                 observed_program.to_str().unwrap(),
                 observed_data.to_str().unwrap(),
-                "Then remove the host from Farhelm and set it up again",
+                "Remove the host from Farhelm and set it up again",
             ] {
                 assert!(text.contains(expected), "{expected}: {text}");
             }
@@ -4560,7 +4616,8 @@ mod tests {
             assert_eq!(view.status, RunStatus::Failed);
             let message = view.message.unwrap_or_default();
             for expected in [
-                "upgrade floor",
+                "oldest version this Farhelm can update from is 1.0.0",
+                "\n1. ",
                 changed_program.to_str().unwrap(),
                 changed_data.to_str().unwrap(),
             ] {
@@ -8020,6 +8077,77 @@ mod tests {
             matches!(response, ProbeResponse::Discovered { host_id, .. } if host_id == accepted.host_id)
         );
         assert!(backend.operations.lock().unwrap().is_empty());
+    }
+
+    /// A slow upload needs visible progress, but a byte that doesn't
+    /// change the displayed amount shouldn't wake every fleet subscriber.
+    /// Hold the upload open across two distinct amounts and a third
+    /// report that rounds to the second. Completion clears the amount.
+    #[farhelm_testtrace::test]
+    async fn upload_progress_publishes_only_new_amounts() {
+        let harness = harness().await;
+        let root = tempfile::tempdir().unwrap();
+        let host = harness
+            .store
+            .add_ssh_host("upload.example", None, None)
+            .await
+            .unwrap();
+        harness.manager.sync_registry().await.unwrap();
+        harness.await_refreshed(host).await;
+        let backend = FakeBackend::absent(root.path().to_owned());
+        let (hold, held) = tokio::sync::oneshot::channel();
+        *backend.hold_upload.lock().unwrap() = Some(hold);
+        let service = service(&harness, backend.clone(), root.path());
+        let plan = service.plan_update(host).await.unwrap();
+        service
+            .start_update(
+                host,
+                ProvisionRequest {
+                    probe_id: plan.probe_id,
+                },
+            )
+            .await
+            .unwrap();
+        let progress = tokio::time::timeout(Duration::from_secs(5), held)
+            .await
+            .expect("the run reached the upload")
+            .unwrap();
+        let view = service.view(host).await.unwrap();
+        assert_eq!(view.steps[1].step, "upload-farhelm");
+        assert_eq!(view.steps[1].status, StepStatus::Running);
+        assert_eq!(view.steps[1].message, None);
+
+        const MIB: u64 = 1024 * 1024;
+        let mut feed = harness.manager.events().subscribe();
+        for (received, text) in [(MIB / 2, "0.5 of 48.0 MiB"), (12 * MIB, "12.0 of 48.0 MiB")] {
+            let before = *feed.borrow_and_update();
+            progress.send(Some((received, 48 * MIB))).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), feed.changed())
+                .await
+                .expect("a new amount wakes the fleet")
+                .unwrap();
+            assert_eq!(*feed.borrow(), before + 1);
+            let view = service.view(host).await.unwrap();
+            assert_eq!(view.steps[1].status, StepStatus::Running);
+            assert_eq!(view.steps[1].message.as_deref(), Some(text));
+        }
+        // The step consumes a pending report before polling the upload
+        // again. Sample there, before the completion itself bumps the feed.
+        let before = *feed.borrow();
+        let (sample, mut sampled) = tokio::sync::oneshot::channel();
+        *backend.on_operation.lock().unwrap() = Some((
+            "upload-farhelm",
+            Box::new(move || {
+                sample.send(*feed.borrow()).unwrap();
+            }),
+        ));
+        progress.send(Some((12 * MIB + 1, 48 * MIB))).unwrap();
+        backend.release.notify_one();
+        let view = wait_finished(&service, host).await;
+        assert_eq!(sampled.try_recv().expect("the upload completed"), before);
+        assert_eq!(view.steps[1].status, StepStatus::Completed);
+        assert_eq!(view.steps[1].message, None);
+        assert!(progress.is_closed(), "the finished step no longer listens");
     }
 
     /// While a run gets its files, the step that needs them shows as running,
@@ -14458,7 +14586,7 @@ if gate.exists():
             tag: super::command_status::Tag::new(),
             stdout: Some(marker),
         };
-        let (result, startup) = capture_transfer_child(child, 10, Duration::from_secs(2), None, Some(&markers))
+        let (result, startup) = capture_transfer_child(child, 10, Duration::from_secs(2), None, Some(&markers), None)
             .await
             .unwrap_or_else(|failure| panic!(
                 "verified remote growth must renew the idle deadline; {failure:?}; remote bytes: {:?}",
@@ -14741,6 +14869,7 @@ if gate.exists():
     /// The idle deadline still runs after local input reaches EOF and after
     /// stdout closes. Pipe completion alone cannot prove that the remote upload
     /// has completed, so a stuck SSH process must be killed in this boundary too.
+    /// Even a report of all four bytes is progress, not success.
     #[farhelm_testtrace::test]
     async fn transfer_capture_stalls_after_input_and_progress_stream_close() {
         let root = tempfile::tempdir().unwrap();
@@ -14766,9 +14895,18 @@ if gate.exists():
         stdin.write_all(b"data").await.unwrap();
         stdin.shutdown().await.unwrap();
         drop(stdin);
-        let failure = capture_transfer_child(child, 4, Duration::from_millis(200), None, None)
-            .await
-            .expect_err("the deadline must survive both feeder EOF and stdout EOF");
+        let (progress, reports) = tokio::sync::watch::channel(None);
+        let failure = capture_transfer_child(
+            child,
+            4,
+            Duration::from_millis(200),
+            None,
+            None,
+            Some(progress),
+        )
+        .await
+        .expect_err("the deadline must survive both feeder EOF and stdout EOF");
+        assert_eq!(*reports.borrow(), Some((4, 4)));
         assert!(failure.context.contains("stalled"), "{failure:?}");
         assert_eq!(
             tokio::fs::read(&remote).await.unwrap(),
@@ -14833,6 +14971,7 @@ if gate.exists():
                 10,
                 Duration::from_millis(300),
                 Some(feeder.abort_handle()),
+                None,
                 None,
             ),
         )
@@ -14950,9 +15089,10 @@ if gate.exists():
             terminate_child(&mut child).await;
             panic!("the descendant exited before the stall observation");
         }
-        let failure = capture_transfer_child(child, 10, Duration::from_millis(300), None, None)
-            .await
-            .expect_err("pipe noise cannot renew a stalled transfer");
+        let failure =
+            capture_transfer_child(child, 10, Duration::from_millis(300), None, None, None)
+                .await
+                .expect_err("pipe noise cannot renew a stalled transfer");
         assert!(failure.context.contains("stalled"), "{failure:?}");
         // sleep-ok: let a surviving descendant reach its delayed marker write.
         tokio::time::sleep(Duration::from_millis(1300)).await;

@@ -26,6 +26,21 @@ pub(crate) fn step(name: &str, status: StepStatus) -> StepView {
     }
 }
 
+/// A folded row has room for the step name alone. Opening the row or
+/// its card must reveal what the helm is waiting for in either phase.
+#[test]
+fn running_messages_show_in_the_panel_and_card() {
+    use super::Surface;
+
+    let mut upload = step("Upload the farhelm binary", StepStatus::Running);
+    for text in ["Downloading Farhelm", "12.4 of 48.2 MiB"] {
+        upload.message = Some(text.into());
+        for surface in [Surface::Panel { redundant: false }, Surface::Card] {
+            assert_eq!(surface.lines(&upload), [("message", text)]);
+        }
+    }
+}
+
 /// An instant some way into the scheduler's day, and `secs` seconds after it.
 fn at(secs: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + secs)

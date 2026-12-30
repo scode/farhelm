@@ -618,7 +618,13 @@ impl BackendFailure {
     /// Stderr must already be safe to show. Podman masks proxy secrets
     /// first with `map_stderr`. Credential uploads use `redacted_reason`.
     pub(crate) fn rendered(&self) -> String {
-        let diagnostic = self.render_diagnostic(&display_line(self.detail()), "");
+        // Context can contain Farhelm's numbered recovery instructions.
+        // Keep their line breaks in the app and fold them here without
+        // applying the host output size limit to our own instructions.
+        let diagnostic = self
+            .render_diagnostic(&display_line(self.detail()), "")
+            .replace("\r\n", " ")
+            .replace(['\r', '\n'], " ");
         if let Some(StartupDiagnosis::AfterSsh(reason)) = &self.startup_reason {
             let gap = farhelm_proto::text::sentence_gap(&diagnostic);
             return format!("{diagnostic}{gap}{reason}");
@@ -652,6 +658,10 @@ impl BackendFailure {
         }
     }
 }
+
+/// The latest (received, total) byte counts for a binary upload. Until
+/// the remote file grows there's no progress to display.
+pub(crate) type TransferProgress = tokio::sync::watch::Sender<Option<(u64, u64)>>;
 
 /// The system-facing half of provisioning. Tests replace it with a recorder
 /// for failure taxonomy and linger behavior; real transport tests use the
@@ -815,6 +825,19 @@ pub(crate) trait ProvisioningBackend: Send + Sync {
         destination: &Path,
         temporary: &Path,
     ) -> Result<ActionOutcome, BackendFailure>;
+    /// A host run can show the amount received while the upload is in
+    /// flight. Backends without remote size reports leave the step alone.
+    async fn upload_path_with_progress(
+        &self,
+        target: &ProvisioningTarget,
+        payload: &PreparedPayload,
+        destination: &Path,
+        temporary: &Path,
+        _progress: TransferProgress,
+    ) -> Result<ActionOutcome, BackendFailure> {
+        self.upload_path(target, payload, destination, temporary)
+            .await
+    }
     async fn install_path(
         &self,
         target: &ProvisioningTarget,
@@ -1789,7 +1812,9 @@ impl SystemBackend {
             }
             ProvisioningTarget::Remote { route, prepared } => {
                 async {
-                    self.upload(route, prepared.as_deref(), source, temporary)
+                    // This path also carries credentials. Only binary
+                    // uploads have a progress message.
+                    self.upload(route, prepared.as_deref(), source, temporary, None)
                         .await?;
                     // Only a generation mismatch (79) merits a second merge.
                     // A link or special file (80) can also appear after a missing
@@ -1866,10 +1891,10 @@ impl SystemBackend {
     async fn upload_source(
         &self,
         target: &ProvisioningTarget,
-        source: &Path,
-        source_hash: &str,
+        payload: &PreparedPayload,
         destination: &Path,
         temporary: &Path,
+        progress: Option<TransferProgress>,
     ) -> Result<ActionOutcome, BackendFailure> {
         let ProvisioningTarget::Remote { route, prepared } = target else {
             return Err(BackendFailure::own(
@@ -1884,7 +1909,7 @@ impl SystemBackend {
         self.cleanup_orphaned_temporaries(target, destination)
             .await?;
         if let Some(installed) = self.metadata_on_target(target, destination).await?
-            && installed.hash == source_hash
+            && installed.hash == payload.hash
         {
             self.remove_owned_file(target, temporary).await?;
             return Ok(ActionOutcome::Skipped(format!(
@@ -1894,8 +1919,14 @@ impl SystemBackend {
         }
         self.remove_owned_file(target, temporary).await?;
         let upload = async {
-            self.remote_put(route, prepared.as_deref(), source, temporary)
-                .await?;
+            self.remote_put(
+                route,
+                prepared.as_deref(),
+                payload.path(),
+                temporary,
+                progress,
+            )
+            .await?;
             self.require_shell(
                 target,
                 &format!(
@@ -1904,7 +1935,7 @@ impl SystemBackend {
                        printf '%s\\n' 'uploaded payload digest mismatch' >&2; exit 76; \
                      }}",
                     remote_sha256sum(&shell_path(temporary)?),
-                    crate::ssh::shell_quote(source_hash)
+                    crate::ssh::shell_quote(&payload.hash)
                 ),
                 "verifying the uploaded payload",
             )
@@ -2043,9 +2074,16 @@ impl SystemBackend {
         prepared: Option<&crate::ssh::SshAccess>,
         source: &Path,
         remote: &Path,
+        progress: Option<TransferProgress>,
     ) -> Result<(), BackendFailure> {
-        self.upload(route, prepared, InstallSource::Path(source), remote)
-            .await
+        self.upload(
+            route,
+            prepared,
+            InstallSource::Path(source),
+            remote,
+            progress,
+        )
+        .await
     }
 
     /// Both sources use the same remote growth reports and feeder supervision.
@@ -2056,6 +2094,7 @@ impl SystemBackend {
         prepared: Option<&crate::ssh::SshAccess>,
         source: InstallSource<'_>,
         remote: &Path,
+        progress: Option<TransferProgress>,
     ) -> Result<(), BackendFailure> {
         let (source_bytes, label) = match &source {
             InstallSource::Path(path) => (
@@ -2102,6 +2141,7 @@ impl SystemBackend {
             TRANSFER_IDLE_TIMEOUT,
             Some(feeder.abort_handle()),
             Some(&status_tag),
+            progress,
         )
         .await
         .and_then(|(output, startup)| {
@@ -3055,12 +3095,15 @@ where
 /// measured (see `ssh_stand_in`), killing the ssh process already closes the
 /// remote command's stdin and makes the feeder's next write fail.
 /// A tagged transfer keeps the same stderr diagnostic limit as a shell command.
+/// Report only the growth that renews the deadline. That way a banner,
+/// an empty temporary or a bogus size can't move the running step either.
 pub(super) async fn capture_transfer_child(
     mut child: tokio::process::Child,
     source_bytes: u64,
     idle_timeout: Duration,
     input: Option<tokio::task::AbortHandle>,
     markers: Option<&CommandMarkers>,
+    progress: Option<TransferProgress>,
 ) -> Result<(CommandResult, StartupState), BackendFailure> {
     let context = "the payload transfer";
     let stdout = child.stdout.take().expect("captured transfer stdout");
@@ -3138,6 +3181,9 @@ pub(super) async fn capture_transfer_child(
                     if bytes > observed_bytes && bytes <= source_bytes {
                         observed_bytes = bytes;
                         deadline = Some(tokio::time::Instant::now() + idle_timeout);
+                        if let Some(progress) = &progress {
+                            progress.send_replace(Some((observed_bytes, source_bytes)));
+                        }
                     }
                 }
             },
@@ -3937,14 +3983,20 @@ impl ProvisioningBackend for SystemBackend {
         destination: &Path,
         temporary: &Path,
     ) -> Result<ActionOutcome, BackendFailure> {
-        self.upload_source(
-            target,
-            payload.path(),
-            &payload.hash,
-            destination,
-            temporary,
-        )
-        .await
+        self.upload_source(target, payload, destination, temporary, None)
+            .await
+    }
+
+    async fn upload_path_with_progress(
+        &self,
+        target: &ProvisioningTarget,
+        payload: &PreparedPayload,
+        destination: &Path,
+        temporary: &Path,
+        progress: TransferProgress,
+    ) -> Result<ActionOutcome, BackendFailure> {
+        self.upload_source(target, payload, destination, temporary, Some(progress))
+            .await
     }
 
     async fn install_path(
@@ -5455,6 +5507,7 @@ mod tests {
                 None,
                 &control.path().join("missing-payload"),
                 &control.path().join("remote"),
+                None,
             )
             .await
             .unwrap_err()
@@ -5681,7 +5734,7 @@ mod tests {
             access: crate::ssh::SshAccessKind::UserConfig,
         };
         let error = backend
-            .remote_put(&route, None, &source, control.path())
+            .remote_put(&route, None, &source, control.path(), None)
             .await
             .unwrap_err();
         assert!(error.context.starts_with("transferring "), "{error:?}");
@@ -6207,7 +6260,7 @@ mod tests {
         let route = target.route().unwrap();
         backend.launcher = Arc::new(LoginShell("printf '42\\nhello'"));
         backend
-            .remote_put(route, None, &source, &destination)
+            .remote_put(route, None, &source, &destination, None)
             .await
             .unwrap();
         assert_eq!(std::fs::read(&destination).unwrap(), b"x\0y");
@@ -6216,7 +6269,7 @@ mod tests {
             "printf 'private\\033[2J\\nhello'; echo diagnostic >&2; exit 3",
         ));
         let error = backend
-            .remote_put(route, None, &source, &destination)
+            .remote_put(route, None, &source, &destination, None)
             .await
             .unwrap_err();
         let app = error.rendered_for_app();
@@ -6289,6 +6342,7 @@ mod tests {
                     None,
                     &source,
                     &root.path().join("upload"),
+                    None,
                 )
                 .await
                 .unwrap_err(),
@@ -6390,7 +6444,7 @@ mod tests {
         let target = ProvisioningTarget::remote(route.clone());
         let temporary = Path::new("/home/developer/.payload.tmp");
         let primary = backend
-            .remote_put(&route, None, &source, temporary)
+            .remote_put(&route, None, &source, temporary, None)
             .await
             .unwrap_err();
         let cleanup = backend
@@ -6438,7 +6492,7 @@ mod tests {
                 .await
                 .unwrap_err();
             let upload = backend
-                .remote_put(&route, None, &source, &root.path().join("uploaded"))
+                .remote_put(&route, None, &source, &root.path().join("uploaded"), None)
                 .await
                 .unwrap_err();
             let probe = backend
@@ -6589,6 +6643,7 @@ mod tests {
                 None,
                 &source,
                 &root.path().join("upload"),
+                None,
             ),
         )
         .await;

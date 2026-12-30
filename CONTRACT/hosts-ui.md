@@ -687,12 +687,15 @@ test:crates/gui/farhelm-gui/src/hosts/tests.rs::the_elapsed_time_counts_from_whe
 ### R-CM77P: The update's hover card
 
 Hovering that status opens the same card as a working host in the attention list (R-S21X7). The card shows the host's
-mark and name; the operation and completed-step count with elapsed time; every step with its status and explanation, the
-current step highlighted; and any degraded or failed step's reason. While the host is not connected, connection detail
-follows the steps, including the attempt and the last connection error; the run's own message follows when present.
+mark and name, the operation and completed-step count with elapsed time, and every step with its status and explanation.
+It highlights the current step, shows the running step's progress text and gives the reason for any degraded or failed
+step. While the host is not connected, connection detail follows the steps, including the attempt and the last
+connection error; the run's own message follows when present.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/progress/card/tests.rs::the_card_shows_the_host_its_count_time_and_every_step,
+test:crates/gui/farhelm-gui/src/hosts/progress/tests.rs::running_messages_show_in_the_panel_and_card,
+test:crates/gui/farhelm-gui/src/hosts/progress/card/tests.rs::the_current_step_stays_whole_as_the_run_moves_it,
 test:crates/gui/farhelm-gui/src/hosts/progress/card/tests.rs::the_connection_detail_follows_the_hosts_phase
 
 ### R-1JGF5: The card in a short window

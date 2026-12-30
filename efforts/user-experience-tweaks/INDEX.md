@@ -10,7 +10,7 @@
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
-- [Host setup and connections](#host-setup-and-connections) (10)
+- [Host setup and connections](#host-setup-and-connections) (8)
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (2)
 - [Launch templates](#launch-templates) (1)
@@ -185,14 +185,6 @@
 - [`reboot-guide-omits-remote-macs.md`](reboot-guide-omits-remote-macs.md) — The website's "After a reboot" section
   covers remote Linux hosts and the user's own Mac but not remote Macs, the one kind that stays down until the user
   chooses Update in the host's menu.
-
-- [`host-upload-shows-no-amount.md`](host-upload-shows-no-amount.md) — While Farhelm is copied to a slow host the row
-  shows only the step and a clock; the helm knows how many bytes have arrived but does not show it, so slow and stuck
-  look alike.
-
-- [`old-host-cleanup-names-no-command.md`](old-host-cleanup-names-no-command.md) — For a host too old to update, Farhelm
-  tells the user to stop 'its Farhelm supervisor service' and delete files by hand, but gives neither the service's name
-  nor a command, in one dense paragraph.
 
 - [`restart-supervisor-advice-has-no-way.md`](restart-supervisor-advice-has-no-way.md) — The website, and one error in
   the app, say to restart the supervisor on a host, but no control, command or page says how, and quitting the app does

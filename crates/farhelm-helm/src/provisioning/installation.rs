@@ -5,7 +5,8 @@
 //! tunnels and host bookkeeping out of the preparer's dependencies.
 
 use super::backend::{
-    ActionOutcome, BackendFailure, PreparedPayload, ProvisioningBackend, stage_payload,
+    ActionOutcome, BackendFailure, PreparedPayload, ProvisioningBackend, TransferProgress,
+    stage_payload,
 };
 use super::payloads::PayloadSource;
 use super::plan::{PayloadTarget, ProvisioningAction, ProvisioningPlan};
@@ -47,11 +48,13 @@ pub(super) async fn prepare_payloads(
 /// Attach, Update-only and Uninstall actions are refused. The ordinary
 /// service dispatches those itself; preparation explicitly omits attachment
 /// and must fail if planning ever adds an action it does not understand.
+/// Only a host run has a step to receive the binary upload's progress.
 pub(super) async fn execute_install_action(
     backend: &dyn ProvisioningBackend,
     plan: &ProvisioningPlan,
     action: &ProvisioningAction,
     prepared: Option<&PreparedPayload>,
+    progress: Option<TransferProgress>,
 ) -> Result<ActionOutcome, BackendFailure> {
     match action {
         ProvisioningAction::EnsureDirectories { directories } => {
@@ -65,9 +68,24 @@ pub(super) async fn execute_install_action(
             let source = prepared.ok_or_else(|| {
                 BackendFailure::new("the prepared payload disappeared before upload", "")
             })?;
-            backend
-                .upload_path(&plan.target, source, destination, temporary)
-                .await
+            match progress {
+                Some(progress) => {
+                    backend
+                        .upload_path_with_progress(
+                            &plan.target,
+                            source,
+                            destination,
+                            temporary,
+                            progress,
+                        )
+                        .await
+                }
+                None => {
+                    backend
+                        .upload_path(&plan.target, source, destination, temporary)
+                        .await
+                }
+            }
         }
         ProvisioningAction::InstallPayload {
             destination,

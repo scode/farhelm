@@ -202,9 +202,8 @@ fn the_card_expands_a_colliding_host_name(cx: &mut TestAppContext) {
     );
 }
 
-/// Why this matters: R-CM77P: the card shows "the host's mark and name, operation and completed-step count
-/// with elapsed time, every step with its status and explanation, the current step highlighted, and any degraded or
-/// failed step's reason"; the sidebar is too narrow for any of it, so the card is the one place it shows on hover.
+/// The sidebar has no room for individual steps. Hovering must give
+/// enough detail to tell a warning from work still underway (R-CM77P).
 /// Specified: the title is the host's short name (its alias); the count reads "Setting up: 2 of 4 steps done", a
 /// warned step counting as done; the time reads "0:00 elapsed"; the list "Setup steps" names every step with its result
 /// word; the completed step shows its explanation and not its message, the warned one its reason, the running one its
@@ -519,14 +518,9 @@ fn long_run(current: usize) -> ProvisioningView {
     view
 }
 
-/// Why this matters: R-1JGF5: "In a short window the step list shrinks, keeping the current step in view
-/// as it changes", so the card must keep each new current step in view as the helm pushes the run, not only the one it
-/// first drew. The old card followed its marked step list again after every update (`tooltip.spec.ts`, "a card
-/// follows only its marked step list after every clone", at reference commit `24bc0580`, which moved the current step
-/// from late in the list to early; its unmarked list, left where it was, was the old tooltip's own markup, with nothing
-/// here to port). Specified: in a window of the app's least size, a setup of 24 steps whose list does not fit draws its
-/// running step 18 whole; pushed with step 4 running instead, it draws step 4 whole; each time some step is not drawn
-/// whole, so the list did shrink.
+/// A progress line can arrive after the card measured the step. In the
+/// smallest window the list must still leave that step and its amount
+/// whole, both when the line first appears and when the step moves.
 #[gpui::test]
 fn the_current_step_stays_whole_as_the_run_moves_it(cx: &mut TestAppContext) {
     let height = f32::from(crate::bootstrap::MIN_WINDOW_SIZE.height);
@@ -534,7 +528,9 @@ fn the_current_step_stays_whole_as_the_run_moves_it(cx: &mut TestAppContext) {
     cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
     assert!(show(&harness, 2, cx), "the premise: the card shows");
     for current in [18, 4] {
-        push_run(&mut fake, &long_run(current), cx);
+        let mut run = long_run(current);
+        run.steps[current].message = Some("12.4 of 48.2 MiB".into());
+        push_run(&mut fake, &run, cx);
         let nodes = fitted(cx);
         let drawn_whole = |n: usize| whole(&nodes, &format!("host-card-step-2-{n}"), height);
         assert!(
@@ -545,6 +541,9 @@ fn the_current_step_stays_whole_as_the_run_moves_it(cx: &mut TestAppContext) {
             drawn_whole(current),
             "step {current}, the current one, is drawn whole"
         );
+        let line = format!("host-card-step-2-{current}-line-0");
+        assert_eq!(label(&nodes, &line).as_deref(), Some("12.4 of 48.2 MiB"));
+        assert!(whole(&nodes, &line, height), "the amount is visible");
     }
 }
 

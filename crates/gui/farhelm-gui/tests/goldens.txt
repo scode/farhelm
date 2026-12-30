@@ -392,8 +392,8 @@ linux/host-uninstall-running-hosts-panel--dark.png da6ca6a3e531a27852f77fd49c699
 linux/host-uninstall-running-hosts-panel--light.png fb7654c0d482d6556a58386adac423fb96b7e5a0
 linux/host-update-mac-missing-date--dark.png b3debde6b93870400b2a27b6073890bdfae6634f
 linux/host-update-mac-missing-date--light.png d6ca5911e930d8ef441fe36c3290162188a0d7e1
-linux/host-update-refusal--dark.png f1f7b7fedad9a4241e6f632c3dd7810c9f1767b3
-linux/host-update-refusal--light.png be85f6e3de15faad25e2ae9afc6b2fbd19e435cd
+linux/host-update-refusal--dark.png f53269e9262c9ac814ab331cd64e4ec7d27f0b67
+linux/host-update-refusal--light.png 5d094793bb4edbf4a393a268b10060442dfb314c
 linux/host-update-running-hosts-panel--dark.png fe71352b901057821afa61f9d53ddfed9b58a68b
 linux/host-update-running-hosts-panel--light.png b31c335404996f77fea718a2730cb7eae36de4c5
 linux/hosts-panel--dark.png 318515cc366d7b53d393620f97c7b6c54c427134
