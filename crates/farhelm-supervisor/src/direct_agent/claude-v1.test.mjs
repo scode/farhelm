@@ -2,7 +2,7 @@
 // the framing, module lookup and lifetime of the callbacks under test.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -491,6 +491,47 @@ test("unreadable saved conversation", { timeout: 5000 }, async (t) => {
   assert.equal(await f.closed, 0);
   assert.equal(f.stderr(), "");
 });
+
+// A recorded preset can silently retain old instructions on resume.
+// Observe the SDK arguments independently of the adapter's catalog.
+// The supervisor decides what goes in the append and when to omit it.
+for (const start of ["new", "resume", "resume without instructions"]) {
+  test(`fresh Claude Code preset on ${start}`, { timeout: 5000 }, async (t) => {
+    const f = await fixture(t, async (root) => {
+      const dir = join(root, "@anthropic-ai/claude-agent-sdk");
+      await rename(join(dir, "sdk.mjs"), join(dir, "peer.mjs"));
+      await writeFile(join(dir, "sdk.mjs"), `
+        import { writeFileSync } from "node:fs";
+        import { query as open } from "./peer.mjs";
+        export function getSessionInfo(sessionId, { dir }) { return { sessionId, cwd: dir }; }
+        export function query(args) {
+          const { cwd, sessionId, resume, settingSources, systemPrompt } = args.options;
+          writeFileSync(new URL("./options.json", import.meta.url),
+            JSON.stringify({ cwd, sessionId, resume, settingSources, systemPrompt }), { flag: "wx" });
+          return open(args);
+        }
+      `);
+    });
+    const resume = start === "new" ? undefined : "saved";
+    const append = start === "resume without instructions" ? undefined : "pointer\nnotify\nextra λ";
+    f.send("load", { root: f.root, cwd: f.cwd, resume });
+    const loaded = await f.next();
+    assert.equal(loaded.type, "loaded");
+    assert.equal(loaded.session, resume);
+    f.send("open", {
+      exclude_isolation: true, cwd: f.cwd, cli: process.execPath, mode: "auto",
+      session: resume ? undefined : "fresh", resume, append,
+    });
+    assert.equal((await f.next()).type, "catalog");
+    const path = join(f.root, "@anthropic-ai/claude-agent-sdk/options.json");
+    assert.deepEqual(JSON.parse(await readFile(path, "utf8")), {
+      cwd: f.cwd,
+      ...(resume ? { resume } : { sessionId: "fresh" }),
+      settingSources: ["user", "project", "local"],
+      systemPrompt: { type: "preset", preset: "claude_code", snapshot: false, ...(append ? { append } : {}) },
+    });
+  });
+}
 
 // A queued follow-up can refer to an older run. Keep that distinction
 // and the complete membership even when the descriptions don't fit.
