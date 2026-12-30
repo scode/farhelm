@@ -4751,17 +4751,23 @@ fn a_refused_text_size_falls_back_to_the_stored_one(cx: &mut TestAppContext) {
 /// The range is fixed (9 to 28 points, the glyph atlas's bound), and the helm refuses a size outside it, so a step past
 /// an end must send nothing rather than a write certain to be refused. A stored size outside the range (an older or
 /// foreign client) draws at the default rather than at a size the terminal was never meant to take. Specified: at 28,
-/// Larger sends nothing and the readout stays 28; at 9, Smaller sends nothing and it stays 9; a stored 40 reads 14.
+/// Larger sends nothing and the readout stays 28. At 9, Smaller sends nothing and it stays 9. This holds for
+/// shortcuts too, which reach the step even when the button is disabled. A stored 40 reads 14.
 #[gpui::test]
 fn the_text_size_stops_at_the_ends_of_its_range(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, sized(Some(28)));
     size_writes(&mut fake);
+    assert!(cx.update(|_, cx| crate::terminal::text_size::any_terminal_open(cx)));
     test_support::click(cx, crate::terminal::text_size::LARGER_ID);
+    cx.dispatch_action(crate::actions::IncreaseTerminalTextSize);
+    test_support::settle(cx);
     assert_eq!(size_writes(&mut fake), [], "nothing past the top");
     assert_eq!(readout(cx), "28");
     push_size(&mut fake, 9, cx);
     assert_eq!(readout(cx), "9");
     test_support::click(cx, crate::terminal::text_size::SMALLER_ID);
+    cx.dispatch_action(crate::actions::DecreaseTerminalTextSize);
+    test_support::settle(cx);
     assert_eq!(size_writes(&mut fake), [], "nothing past the bottom");
     assert_eq!(readout(cx), "9");
     push_size(&mut fake, 40, cx);
@@ -4770,6 +4776,62 @@ fn the_text_size_stops_at_the_ends_of_its_range(cx: &mut TestAppContext) {
         "14",
         "a stored size out of range draws at the default"
     );
+}
+
+/// A no-op at either end looks like a broken button. Both pointer and screen reader users should
+/// get the reason, and the button should work again as soon as the readout moves off that limit,
+/// even before the helm has answered the step.
+#[gpui::test]
+fn the_text_size_buttons_explain_the_limits_and_reenable_after_a_step(cx: &mut TestAppContext) {
+    use crate::terminal::text_size::{LARGER_ID, SMALLER_ID};
+
+    let (mut fake, cx) = open_main(cx, sized(None));
+    size_writes(&mut fake);
+    for (limit, inside, button, other, label, reason) in [
+        (
+            9,
+            10,
+            SMALLER_ID,
+            LARGER_ID,
+            "Smaller terminal text",
+            "Smallest text size",
+        ),
+        (
+            28,
+            27,
+            LARGER_ID,
+            SMALLER_ID,
+            "Larger terminal text",
+            "Largest text size",
+        ),
+    ] {
+        push_size(&mut fake, limit, cx);
+        assert_eq!(readout(cx), limit.to_string());
+        let nodes = frame(cx);
+        let unavailable = only_node(&nodes, button);
+        assert!(unavailable.disabled);
+        assert_eq!(
+            unavailable.label.as_deref(),
+            Some(crate::components::unavailable_name(label, reason).as_str())
+        );
+        assert_eq!(hover(cx, button).as_deref(), Some(reason));
+        assert!(!only_node(&nodes, other).disabled);
+        // Move off the disabled button so the next hover has to fetch its new help.
+        let at = test_support::center(cx, other);
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        test_support::click(cx, other);
+        assert_eq!(readout(cx), inside.to_string());
+        let nodes = frame(cx);
+        let available = only_node(&nodes, button);
+        assert!(!available.disabled);
+        assert_eq!(available.label.as_deref(), Some(label));
+        assert!(hover(cx, button).unwrap().starts_with(label));
+
+        let writes = size_writes(&mut fake);
+        assert_eq!(writes.len(), 1);
+        fake.reply(writes[0].0, 204, None);
+        test_support::settle(cx);
+    }
 }
 
 /// R-WQ1JJ: "While a terminal is open, the text size shortcut works wherever focus is"; with none open it has nothing
@@ -4879,7 +4941,8 @@ fn the_text_size_buttons_keep_their_places_as_the_readout_and_the_session_change
 
 /// A size change mid-command used to send the next Space to the button on Linux. Both buttons must leave
 /// the terminal focused under either platform's rule, even when the size has already reached its limit.
-/// Stepping back through the toolbar by keyboard still reaches both and keeps focus there on activation.
+/// Reaching a limit by keyboard must leave the next Enter or Space on that button. Sending it to
+/// the terminal instead could run a command. Both unavailable buttons must still be tab stops.
 #[gpui::test]
 fn a_text_size_press_leaves_focus_on_the_terminal(cx: &mut TestAppContext) {
     use crate::terminal::text_size::{LARGER_ID, SMALLER_ID};
@@ -4893,11 +4956,15 @@ fn a_text_size_press_leaves_focus_on_the_terminal(cx: &mut TestAppContext) {
         test_support::click(cx, LARGER_ID);
         assert_eq!(size_writes(&mut fake), [], "already at the limit");
         assert_eq!(focused_id(cx).as_deref(), Some("terminal-grid"));
-        for (button, size) in [(SMALLER_ID, "27"), (LARGER_ID, "28")] {
+        for (button, size) in [(SMALLER_ID, 27), (LARGER_ID, 28)] {
             test_support::click(cx, button);
-            assert_eq!(size_writes(&mut fake).len(), 1);
-            assert_eq!(readout(cx), size);
+            let writes = size_writes(&mut fake);
+            assert_eq!(writes.len(), 1);
+            assert_eq!(readout(cx), size.to_string());
             assert_eq!(focused_id(cx).as_deref(), Some("terminal-grid"));
+            push_size(&mut fake, size, cx);
+            fake.reply(writes[0].0, 204, None);
+            test_support::settle(cx);
         }
     }
 
@@ -4909,18 +4976,36 @@ fn a_text_size_press_leaves_focus_on_the_terminal(cx: &mut TestAppContext) {
             break;
         }
     }
-    assert_eq!(focused_id(cx).as_deref(), Some(LARGER_ID));
-    test_support::click(cx, SMALLER_ID);
-    assert_eq!(readout(cx), "27");
-    assert_eq!(focused_id(cx).as_deref(), Some(LARGER_ID));
-    test_support::keys(cx, "enter");
-    assert_eq!(readout(cx), "28");
-    assert_eq!(focused_id(cx).as_deref(), Some(LARGER_ID));
-    cx.dispatch_action(crate::actions::FocusPreviousControl);
-    assert_eq!(focused_id(cx).as_deref(), Some(SMALLER_ID));
-    test_support::keys(cx, "enter");
-    assert_eq!(readout(cx), "27");
-    assert_eq!(focused_id(cx).as_deref(), Some(SMALLER_ID));
+    for (button, other, limit, inside) in [
+        (LARGER_ID, SMALLER_ID, 28, 27),
+        (SMALLER_ID, LARGER_ID, 9, 10),
+    ] {
+        if button == SMALLER_ID {
+            push_size(&mut fake, limit, cx);
+            assert_eq!(focused_id(cx).as_deref(), Some(LARGER_ID));
+            cx.dispatch_action(crate::actions::FocusPreviousControl);
+        }
+        assert_eq!(readout(cx), limit.to_string());
+        assert_eq!(focused_id(cx).as_deref(), Some(button));
+        test_support::click(cx, other);
+        assert_eq!(readout(cx), inside.to_string());
+        assert_eq!(focused_id(cx).as_deref(), Some(button));
+        test_support::keys(cx, "enter");
+        assert_eq!(readout(cx), limit.to_string());
+        assert_eq!(focused_id(cx).as_deref(), Some(button));
+        assert!(only_node(&frame(cx), button).disabled);
+        let writes = size_writes(&mut fake);
+        assert_eq!(writes.len(), 2);
+        test_support::keys(cx, "enter space");
+        assert_eq!(focused_id(cx).as_deref(), Some(button));
+        assert_eq!(size_writes(&mut fake), []);
+
+        // Release the hold on the latest step so a pushed size can put us at the other limit.
+        for (id, _) in writes {
+            fake.reply(id, 204, None);
+        }
+        test_support::settle(cx);
+    }
 }
 
 /// R-KG94Z: a step held ahead of the store is forgotten on a reset, as R-TH7YZ has the sidebar's hold forgotten, since

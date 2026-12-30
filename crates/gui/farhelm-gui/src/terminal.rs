@@ -1677,8 +1677,21 @@ impl TerminalElement {
         });
     }
 
-    /// Paint the cursor: outlined while unfocused, otherwise in its shape, with a block re-painting its glyph in the
-    /// accent color. A blinking cursor is skipped during the blink's off phase; an unfocused one never blinks.
+    /// The program can set a light background on one cell or the whole pane. Keep the theme's two
+    /// cursor colors (R-GC548), swapping them when the dark one stands out better against that cell.
+    fn cursor_colors(&self, row: usize, x: u16) -> (TerminalColor, TerminalColor) {
+        let mut ground = style::defaults(self.state).1;
+        self.background_spans(row, x..x + 1, |_, bg| ground = bg);
+        let light = TerminalColor::of(TERMINAL.cursor);
+        let dark = TerminalColor::of(TERMINAL.cursor_accent);
+        if colors::contrasting_ink(ground.rgb(), light.rgb(), dark.rgb()) == light.rgb() {
+            (light, dark)
+        } else {
+            (dark, light)
+        }
+    }
+
+    /// Outline the cursor while unfocused, otherwise draw its shape. Only a focused cursor blinks.
     fn paint_cursor(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let Some(cursor) = self
             .cursor
@@ -1690,7 +1703,8 @@ impl TerminalElement {
             return;
         };
         let m = self.cell;
-        let cursor_color = TerminalColor::of(TERMINAL.cursor).hsla(1.);
+        let (ink, glyph) = self.cursor_colors(row, cursor.x);
+        let cursor_color = ink.hsla(1.);
         let (start, cells) = self.cursor_cell(cursor, row);
         let area = Bounds::new(
             bounds.origin + point(px(f32::from(start) * m.width), px(row as f32 * m.height)),
@@ -1700,7 +1714,7 @@ impl TerminalElement {
             outline(area, cursor_color, window);
         } else if cursor.shape == CursorShape::Block {
             window.paint_quad(fill(area, cursor_color));
-            self.paint_cursor_glyph(cursor, row, area, bounds, window, cx);
+            self.paint_cursor_glyph((row, cursor.x), glyph, area, bounds, window, cx);
         } else {
             let shape = if cursor.shape == CursorShape::Bar {
                 Bounds::new(area.origin, size(px(1.), area.size.height))
@@ -1714,12 +1728,12 @@ impl TerminalElement {
         }
     }
 
-    /// Re-paint the glyph under a block cursor in the accent color, reusing its shaped layout: only this cell needs the
-    /// second color, so shaping every row twice is never necessary.
+    /// Repaint the covered character in the other cursor color. Reuse its shaped layout so the second
+    /// copy lands exactly on the first, even for a cursor on the second cell of a wide character.
     fn paint_cursor_glyph(
         &self,
-        cursor: Cursor,
-        y: usize,
+        (y, x): (usize, u16),
+        glyph: TerminalColor,
         area: Bounds<Pixels>,
         bounds: Bounds<Pixels>,
         window: &mut Window,
@@ -1730,7 +1744,6 @@ impl TerminalElement {
             return;
         };
         let shaped = row.shaped.borrow();
-        let accent = TerminalColor::of(TERMINAL.cursor_accent).hsla(1.);
         for run in shaped
             .as_ref()
             .into_iter()
@@ -1738,8 +1751,8 @@ impl TerminalElement {
             .filter(|r| !r.style.hidden)
         {
             if let Some(block) = run.block
-                && run.col <= cursor.x
-                && cursor.x < run.col + run.width
+                && run.col <= x
+                && x < run.col + run.width
             {
                 let cell = Bounds::new(
                     point(
@@ -1748,15 +1761,14 @@ impl TerminalElement {
                     ),
                     size(px(f32::from(run.width) * m.width), area.size.height),
                 );
-                let ink = TerminalColor::of(TERMINAL.cursor_accent).hsla(block.opacity);
+                let ink = glyph.hsla(block.opacity);
                 for rect in block.rects(cell) {
                     window.paint_quad(fill(rect, ink));
                 }
             }
             for piece in &run.pieces {
                 let col = run.col + piece.col;
-                if col <= cursor.x && cursor.x < col + piece.width {
-                    // Placed exactly as `paint_rows` placed the glyph it covers, so the accent copy lands on it.
+                if col <= x && x < col + piece.width {
                     let origin = point(
                         bounds.origin.x + px(f32::from(col) * m.width),
                         px(self.baselines(bounds.origin.y, window).origin_y(
@@ -1768,7 +1780,7 @@ impl TerminalElement {
                     window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
                         let decoration = gpui::DecorationRun {
                             len: piece.line.len() as u32,
-                            color: accent,
+                            color: glyph.hsla(1.),
                             background_color: None,
                             underline: None,
                             strikethrough: None,

@@ -39,6 +39,7 @@ use super::TextSize;
 use crate::assets::Icon;
 use crate::components::{
     BUTTON_JOIN_GAP, Button, Condensed, HoverHelp, IconButton, JoinSide, TOOLBAR_TEXT, Tier,
+    unavailable_name,
 };
 use crate::desktop::title_band;
 use crate::direct_agent::DirectAgentView;
@@ -191,8 +192,9 @@ pub(crate) fn step(delta: i8, cx: &mut App) {
 
 /// The − / readout / + group at the start of the toolbar. One-pixel gaps separate each tinted magnifier button from
 /// the fixed-width readout of the current size in points. The readout is display-only, and the buttons step [`current`]
-/// by one point. In the macOS window the group is
-/// part of the title band, where the readout counts as text: a press on it neither drags nor zooms the window
+/// by one point. At a limit the disabled button explains why another step would do nothing.
+/// In the macOS window the group is part of the title band. The readout counts as text there, so a press
+/// on it neither drags nor zooms the window
 /// ([`title_band::claims_presses`]; R-N25GD).
 ///
 /// The three cells stretch to [`Button::toolbar_height`] so the group lines up with the lifecycle buttons in both
@@ -203,18 +205,36 @@ pub(crate) fn controls(compact: bool, cx: &App) -> AnyElement {
     let palette = theme::palette(cx);
     let points = current(cx).points();
     let height = Button::toolbar_height(compact.then_some(Condensed::Words));
-    let magnifier = |button: IconButton, side| {
-        // The user can keep typing in the terminal through a size change on either platform (R-V7ZBZ).
-        let button = button
+    let at_min = points <= *TERMINAL_TEXT_SIZE_RANGE.start() as u8;
+    let at_max = points >= *TERMINAL_TEXT_SIZE_RANGE.end() as u8;
+    let magnifier =
+        |id: &'static str, icon, label: &'static str, key: &str, limit: Option<&str>, side| {
+            let (name, help) = match limit {
+                Some(reason) => (unavailable_name(label, reason).into(), reason.to_owned()),
+                None => (
+                    SharedString::from(label),
+                    format!("{label} ({})", chord(key)),
+                ),
+            };
+            // A pointer press leaves focus alone. For keyboard users, busy keeps the magnifier
+            // in the tab order even when their last step just made it unavailable (R-V7ZBZ).
+            let button = IconButton::new(
+                id,
+                icon,
+                name,
+                HoverHelp::tooltip(help).below(),
+                Role::Button,
+            )
+            .busy(limit.is_some())
             .tier(Tier::Neutral)
             .joined(side)
             .keeps_focus_on_press();
-        if compact {
-            button.compact()
-        } else {
-            button.toolbar().square(height)
-        }
-    };
+            if compact {
+                button.compact()
+            } else {
+                button.toolbar().square(height)
+            }
+        };
     // Text in the macOS title band keeps its presses; the buttons claim theirs as controls already.
     let readout = title_band::claims_presses(div())
         .id(READOUT_ID)
@@ -246,13 +266,11 @@ pub(crate) fn controls(compact: bool, cx: &App) -> AnyElement {
         .items_stretch()
         .child(
             magnifier(
-                IconButton::new(
-                    SMALLER_ID,
-                    Icon::ZoomOut,
-                    "Smaller terminal text",
-                    HoverHelp::tooltip(format!("Smaller terminal text ({})", chord("−"))).below(),
-                    Role::Button,
-                ),
+                SMALLER_ID,
+                Icon::ZoomOut,
+                "Smaller terminal text",
+                "−",
+                at_min.then_some("Smallest text size"),
                 JoinSide::Right,
             )
             .on_click(|_, _, cx| step(-1, cx)),
@@ -260,13 +278,11 @@ pub(crate) fn controls(compact: bool, cx: &App) -> AnyElement {
         .child(readout)
         .child(
             magnifier(
-                IconButton::new(
-                    LARGER_ID,
-                    Icon::ZoomIn,
-                    "Larger terminal text",
-                    HoverHelp::tooltip(format!("Larger terminal text ({})", chord("+"))).below(),
-                    Role::Button,
-                ),
+                LARGER_ID,
+                Icon::ZoomIn,
+                "Larger terminal text",
+                "+",
+                at_max.then_some("Largest text size"),
                 JoinSide::Left,
             )
             .on_click(|_, _, cx| step(1, cx)),
