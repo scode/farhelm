@@ -1112,11 +1112,9 @@ pub(crate) fn host_label(row: &SessionRow, host: Option<&HostView>) -> String {
         .unwrap_or_else(|| row.host_name.clone())
 }
 
-/// A registered host's short name for a row's host, the host rail's caption and the filter chip, as raw host text the
-/// caller escapes: [`crate::hosts::identity::short_name`], the rule the attention list and the host progress card use
-/// too, so no two surfaces name one host differently. That is its alias, `Local`, or the name derived from an SSH
-/// destination, else the registry's own name, which is what a sandbox or container host without an alias reads (that
-/// function's docs say why its destination is not used).
+/// Session rows and rail captions stay short even when two hosts share a short name.
+/// The caller escapes this raw text. Filters and attention can expand the name
+/// with [`crate::hosts::identity::distinct_name_among`].
 pub(crate) fn short_name(host: &HostView) -> String {
     crate::hosts::identity::short_name(host).raw().to_owned()
 }

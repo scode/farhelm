@@ -1101,8 +1101,14 @@ impl HostsPanel {
             }
         };
         let chosen = input.chosen;
+        // Opening a setup run alone doesn't disclose a past SSH exchange. Suppress the
+        // phase's copy of the failure only when the user can read the full diagnostic.
+        let failure = host
+            .connection_failure
+            .as_ref()
+            .filter(|_| self.details || chosen);
         let mut lines: Vec<AnyElement> = if open {
-            phase::detail_lines(host, twin, input.zone)
+            phase::detail_lines(host, twin, input.zone, failure.is_some())
                 .into_iter()
                 // A first setup can still be installing Farhelm when the dial finds it missing.
                 // Don't point at Update until the menu offers it. Keep the dial evidence either way.
@@ -1226,46 +1232,41 @@ impl HostsPanel {
             )
         });
         // Keep the failure ahead of long reports. Even when Details is on, provisioning or tunnel reports shouldn't
-        // push the reason the user opened Hosts out of view. A setup opening its own steps doesn't authorize
-        // showing an unrelated SSH exchange.
-        let failure = host
-            .connection_failure
-            .as_ref()
-            .filter(|_| self.details || chosen)
-            .map(|failure| {
-                let line = phase::failure_line(
-                    HostSentence::new(SharedString::from(format!("host-failure-{id}"))),
-                    failure,
-                );
-                let help = name
-                    .clone()
-                    .with_id(SharedString::from(format!("host-copy-failure-help-{id}")))
-                    .prepend_text("Copy the last connection error for ");
-                // Copy this frame's escaped words. A retry can push a replacement before the click arrives.
-                let copy = copy_button(
-                    format!("host-copy-failure-{id}"),
-                    "Copy",
-                    HoverHelp::sentence(help).beside(),
-                    line.accessible_name(),
+        // push the reason the user opened Hosts out of view.
+        let failure = failure.map(|failure| {
+            let line = phase::failure_line(
+                HostSentence::new(SharedString::from(format!("host-failure-{id}"))),
+                failure,
+            );
+            let help = name
+                .clone()
+                .with_id(SharedString::from(format!("host-copy-failure-help-{id}")))
+                .prepend_text("Copy the last connection error for ");
+            // Copy this frame's escaped words. A retry can push a replacement before the click arrives.
+            let copy = copy_button(
+                format!("host-copy-failure-{id}"),
+                "Copy",
+                HoverHelp::sentence(help).beside(),
+                line.accessible_name(),
+            )
+            .compact();
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px(px(DETAIL_PAD_X))
+                        .text_size(metrics::TEXT_SM)
+                        .text_color(theme::color(palette.fg_0))
+                        .child("Last connection error")
+                        .child(copy),
                 )
-                .compact();
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .px(px(DETAIL_PAD_X))
-                            .text_size(metrics::TEXT_SM)
-                            .text_color(theme::color(palette.fg_0))
-                            .child("Last connection error")
-                            .child(copy),
-                    )
-                    .child(detail_line(Kind::Evidence, line, palette))
-            });
+                .child(detail_line(Kind::Evidence, line, palette))
+        });
         // These remedies come before even a selected host's saved error and stay visible with Details off.
         // Waiting won't restore a missing machine or start the local supervisor (R-08DR0, R-PJQMQ).
         let missing = phase::missing_environment(host)

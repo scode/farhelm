@@ -842,8 +842,8 @@ fn delete_sandbox_refuses_during_a_launch(cx: &mut TestAppContext) {
 
 // ---- Retry on a failed deletion ------------------------------------------------------------------------------------
 
-/// Why this matters: a failed deletion may leave a sandbox and its snapshots billing, and its remedy reads "Retry to
-/// delete it again", so the menu's Retry must delete again rather than reconnect to a sealed Farhelm; the helm answers
+/// A failed deletion may leave a sandbox and its snapshots billing. The recommended menu command must
+/// retry deletion rather than reconnect to a sealed Farhelm. The helm answers
 /// it within its reply bound, so a deletion still running then has not failed again and must not read as if it had.
 ///
 /// Specified: on `gpubox` shown "Delete failed", the row's details say Farhelm could not finish deleting the sandbox
@@ -862,9 +862,12 @@ fn retry_on_a_failed_deletion_deletes_again_and_a_late_answer_carries_on(cx: &mu
     assert_eq!(
         label(cx, "host-detail-4-2").as_deref(),
         Some(
-            "Couldn't finish deleting this sandbox and its snapshots — some may still exist and keep billing. \
-             Click Retry to try again: Tensorlake refused the termination"
+            "Couldn't finish deleting this sandbox and its snapshots — some may still exist and keep billing: Tensorlake refused the termination"
         )
+    );
+    assert_eq!(
+        label(cx, "host-detail-4-3").as_deref(),
+        Some("Choose Retry from this host's menu to try deleting it again.")
     );
     click(cx, "host-menu-toggle-4");
     assert!(painted(cx).contains("Finish the deletion"));

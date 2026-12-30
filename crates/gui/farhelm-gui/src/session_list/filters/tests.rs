@@ -252,6 +252,37 @@ fn every_query_carries_both_the_host_and_the_status(cx: &mut TestAppContext) {
 
 // ---- The empty answer ----------------------------------------------------------------------------------------------
 
+/// When two rail captions say render-west, the chip and the empty answer must identify which host the
+/// filter picked. Otherwise the empty answer can look like the other host lost its sessions.
+#[gpui::test]
+fn a_colliding_host_expands_the_chip_and_empty_sentence(cx: &mut TestAppContext) {
+    let mut listed = fleet_hosts();
+    listed.push(crate::session_list::host_rail::tests::remote(
+        5,
+        "dev@render-west.lab.invalid",
+    ));
+    let (mut fake, cx) = open_main(
+        cx,
+        vec![
+            listing(&["a", "b"], &[session("a"), session("b")]),
+            preferences(&["a"], None),
+            hosts(&listed),
+        ],
+    );
+    answer_everything(&mut fake);
+    click(cx, "host-rail-host-5");
+    answer_empty(&mut fake, cx, &["b"]);
+    let nodes = frame(cx);
+    assert_eq!(
+        label(&nodes, "host-filter-chip"),
+        "Filtered to host dev@render-west.lab.invalid; remove filter"
+    );
+    assert_eq!(
+        label(&nodes, "filter-empty"),
+        "No sessions on dev@render-west.lab.invalid."
+    );
+}
+
 /// R-S7722: "An empty filtered list names its filters", in the old sentences, and offers a link for each filter it
 /// names, Show all hosts before Show all statuses; this is the old app's full table of complete empty answers. The
 /// empty fleet's own "No sessions" (All and All) is `an_empty_fleet_says_so_in_the_list_and_the_pane`'s. Specified, for

@@ -1136,8 +1136,8 @@ impl ProviderUi {
         }
     }
 
-    /// What a host whose machine is being deleted says about it under its row; with `failed`, that the deletion failed
-    /// and Retry finishes it (the old `deleting_detail`).
+    /// The failure summary leads straight into the provider's reason. The row gives
+    /// the Retry instruction separately, after that evidence.
     pub(crate) fn deleting_detail(self, failed: bool) -> &'static str {
         match (self.0, failed) {
             (ProviderKind::Tensorlake, false) => {
@@ -1145,11 +1145,10 @@ impl ProviderUi {
             }
             (ProviderKind::Podman, false) => "Farhelm is deleting this container and its files",
             (ProviderKind::Tensorlake, true) => {
-                "Couldn't finish deleting this sandbox and its snapshots — some may still exist and keep billing. \
-                 Click Retry to try again"
+                "Couldn't finish deleting this sandbox and its snapshots — some may still exist and keep billing"
             }
             (ProviderKind::Podman, true) => {
-                "Couldn't finish deleting this container — it may still exist. Click Retry to try again"
+                "Couldn't finish deleting this container — it may still exist"
             }
         }
     }

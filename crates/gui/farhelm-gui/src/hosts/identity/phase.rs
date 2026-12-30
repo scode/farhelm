@@ -323,12 +323,16 @@ pub(crate) enum Kind {
 /// same machine and advise by its kind, or gives `None` when the registry does not list it. `zone` is the viewer's
 /// time zone, for the times the evidence gives.
 ///
+/// When `failure_shown`, Last connection error already covers the last failed attempt. Keep the current
+/// attempt and the local supervisor's plain explanation. Neither is part of the duplicated diagnostic.
+///
 /// Each line is drawn under `host-detail-<host id>-<n>`, numbered from 0 in this order, which is how the panel's tests
 /// and the agent bridge find a row's lines.
 pub(crate) fn detail_lines<'a>(
     host: &HostView,
     twin: impl Fn(i64) -> Option<&'a HostView>,
     zone: Zone,
+    failure_shown: bool,
 ) -> Vec<(Kind, HostSentence)> {
     let id = host.id;
     let numbered =
@@ -356,17 +360,28 @@ pub(crate) fn detail_lines<'a>(
                 .mono(&pushed(destination)),
         ));
     }
-    lines.push((
-        Kind::Evidence,
-        host_evidence(numbered(lines.len()), host, &twin, zone),
-    ));
+    // The short error and the copyable diagnostic can have different wording and line breaks.
+    // Use the phase, not a comparison of their text, to tell which evidence it replaces.
+    let line = numbered(lines.len());
+    let phase = match &host.state {
+        HostStateView::Unreachable { .. }
+            if failure_shown && !local_supervisor_stopped(&host.state) =>
+        {
+            None
+        }
+        HostStateView::Connecting { attempt, stage, .. } if failure_shown => {
+            Some(line.text(attempt_progress(*attempt, stage)))
+        }
+        _ => Some(host_evidence(line, host, &twin, zone)),
+    };
+    lines.extend(phase.map(|line| (Kind::Evidence, line)));
     let last = remedy(numbered(lines.len()), host, &twin);
     lines.extend(last.map(|line| (Kind::Remedy, line)));
     lines
 }
 
-/// The progress card's connection detail for `host`, drawn under `id`: what the helm knows about its phase, the same
-/// line its row's details show ([`detail_lines`]' evidence), or `None` while it is connected, when the card has no
+/// The progress card's connection detail for `host`, drawn under `id`. Keep the error here even when Hosts
+/// shows it separately. Return `None` while the host is connected, when the card has no
 /// connection section (the old card's `host_state_detail`, shown only while `!is_connected`). The card follows the host
 /// entry, not the run, so a host that reconnects mid-run loses the section at the next push. `twin` finds a duplicate's
 /// other entry, as for the row, and `zone` is the viewer's, for the times the line gives. After the other
@@ -412,10 +427,8 @@ fn machine_line(line: HostSentence, host: &HostView) -> Option<HostSentence> {
     Some(line)
 }
 
-/// A host's forwards as details lines (the old `TunnelDetails`): their health in one sentence ("Tunnels up", "Tunnels
-/// failed: <reason>", "Tunnels failed; retrying in 4s: <reason>", "Tunnels connecting…"), then one line per forward,
-/// "127.0.0.1:<sandbox port> → <host>:<port>", each started from `line(n)`, the empty line numbered `n` from 0. The
-/// reasons and the forwards' hosts come from the recipe or from SSH, so they are host text.
+/// Show live tunnel health and the reason for a failure, then one line per forward.
+/// The retry delay is the length of the backoff. It can't tell us how much time remains.
 fn tunnel_lines<'a>(
     view: &'a TunnelView,
     line: impl Fn(usize) -> HostSentence + 'a,
@@ -425,9 +438,9 @@ fn tunnel_lines<'a>(
         TunnelState::Failed { reason } => line(0).text("Tunnels failed: ").host(&pushed(reason)),
         TunnelState::Retrying {
             reason: Some(reason),
-            delay_secs,
+            ..
         } => line(0)
-            .text(format!("Tunnels failed (retrying in {delay_secs}s): "))
+            .text("Tunnels failed (retrying): ")
             .host(&pushed(reason)),
         TunnelState::Retrying { reason: None, .. } => line(0).text("Tunnels connecting…"),
     };
@@ -519,6 +532,20 @@ fn stopped_line(line: HostSentence, start_failed: Option<&str>) -> HostSentence 
     }
 }
 
+/// Keep the current attempt independent of the previous failure. Hosts can show them
+/// separately while the progress and session cards need both in a single sentence.
+fn attempt_progress(attempt: u32, stage: &ConnectionStage) -> String {
+    let progress = match stage {
+        ConnectionStage::WaitingToConnect => "waiting for the next connection attempt…",
+        ConnectionStage::ConnectingToHost => "connecting to the host…",
+        ConnectionStage::WaitingForSignIn => "waiting for sign-in…",
+        ConnectionStage::ConnectingToSupervisor => "connecting to the local supervisor…",
+        ConnectionStage::WaitingForHello => "waiting for the supervisor to answer…",
+        ConnectionStage::SettingUp => "finishing connection setup…",
+    };
+    format!("Attempt {}: {progress}", attempt.max(1))
+}
+
 /// What the helm knows about the host's phase (the old `state_detail`), appended to `line`. For a connected host this
 /// one line is its version, identity and session count. Visible to the crate for the session pane's unavailable card,
 /// whose smaller diagnostics line is this one after the host's name, as the old card's was. The progress card reaches it
@@ -536,17 +563,7 @@ pub(crate) fn evidence<'a>(
             stage,
             last_error,
         } => {
-            // These phrases continue after the attempt prefix, so they start in lower case.
-            let progress = match stage {
-                ConnectionStage::WaitingToConnect => "waiting for the next connection attempt…",
-                ConnectionStage::ConnectingToHost => "connecting to the host…",
-                ConnectionStage::WaitingForSignIn => "waiting for sign-in…",
-                ConnectionStage::ConnectingToSupervisor => "connecting to the local supervisor…",
-                ConnectionStage::WaitingForHello => "waiting for the supervisor to answer…",
-                ConnectionStage::SettingUp => "finishing connection setup…",
-            };
-            let attempt = (*attempt).max(1);
-            let lead = format!("Attempt {attempt}: {progress}");
+            let lead = attempt_progress(*attempt, stage);
             match last_error {
                 Some(error) => line
                     .text(format!("{lead} (last error: "))
@@ -721,6 +738,7 @@ pub(crate) fn fixed_in_settings(host: &HostView) -> bool {
 pub(crate) const LOCAL_REMEDY: &str = "Quit and reopen Farhelm to start the local supervisor.";
 
 /// Only remedies following the evidence belong here. The local reopen instruction comes first (R-PJQMQ).
+/// A connected host can still be too new. Include the hover's comparison for keyboard users.
 ///
 /// A changed, missing or duplicate identity is worded by the kind of host (R-NEN0F, R-JWFRY, R-DRFP1): only an ordinary
 /// SSH host has a destination to change, a sandbox or container has its own Delete command instead of Remove, and the
@@ -743,6 +761,10 @@ pub(crate) fn remedy<'a>(
             stage: ConnectionStage::WaitingForSignIn,
             ..
         } => Some(line.text("Answer the SSH sign-in prompt to continue.")),
+        HostStateView::Connected {
+            newer_version: true,
+            ..
+        } => Some(hover(line, &host.state)),
         HostStateView::Unreachable { .. }
             if remote_supervisor_stopped(&host.state) && missing_environment(host).is_none() =>
         {
@@ -798,7 +820,7 @@ pub(crate) fn remedy<'a>(
         }
         HostStateView::SignInNeeded => Some(line.text("Choose Sign in to try again.")),
         HostStateView::Deleting { failure: Some(_) } => {
-            Some(line.text("Choose Retry to try deleting it again."))
+            Some(line.text("Choose Retry from this host's menu to try deleting it again."))
         }
     }
 }
