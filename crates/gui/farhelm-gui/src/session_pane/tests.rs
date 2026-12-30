@@ -3349,6 +3349,53 @@ mod voice {
         assert_eq!(mic.starts.borrow().len(), 1);
     }
 
+    /// A pointer aimed at Send must never end up over Cancel as the timer grows.
+    /// Leave the recorder open past the cap to exercise a delayed final buffer.
+    /// Only readiness should be announced, even when the warning appears.
+    #[test]
+    fn voice_final_minute_keeps_the_buttons_in_place() {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let (mut fleet, mic, _transfers) = live(cx);
+            listen(&mut fleet, &mic, 0);
+            fleet.cx.simulate_accessibility_activation();
+            // Skip the intervening animation frames while keeping the shared
+            // seconds clock running, as for hands-free dictation in the background.
+            fleet.cx.deactivate_window();
+            settle(fleet.cx);
+            advance(fleet.cx, Duration::from_secs(539));
+            fleet.cx.update(|window, _| window.activate_window());
+            settle(fleet.cx);
+            let mut before = None;
+            for (step, expected) in [
+                (0, "8:59"),
+                (1, "9:00 / 10:00"),
+                (12, "9:12 / 10:00"),
+                (48, "10:00 / 10:00"),
+                (1, "10:00 / 10:00"),
+            ] {
+                advance(fleet.cx, Duration::from_secs(step));
+                let nodes = test_support::frame(fleet.cx);
+                let timer = node(&nodes, "voice-elapsed").unwrap();
+                assert_eq!(timer.role, Some(gpui::Role::Label));
+                assert_eq!(test_support::spoken(timer), Some(expected));
+                let lines = crate::session_list::tests::texts_within(&nodes, "voice-elapsed");
+                assert_eq!(lines.len(), 1);
+                assert_eq!(lines[0].text.as_ref(), expected);
+                assert!(lines[0].bounds.size.width <= timer.bounds.size.width);
+                let buttons =
+                    ["voice-cancel", "voice-send"].map(|id| node(&nodes, id).unwrap().bounds);
+                assert_eq!(buttons, *before.get_or_insert(buttons), "{expected}");
+                let tree = test_support::accessibility_tree(fleet.cx);
+                let live: Vec<_> = tree
+                    .iter()
+                    .filter(|node| !node["aria"]["live"].is_null())
+                    .map(|node| node["element_id"].as_str())
+                    .collect();
+                assert_eq!(live, [Some("voice-readiness")]);
+            }
+        });
+    }
+
     /// The pill must announce real readiness without resizing the PTY.
     /// A refused choice leaves that same recording live and cancellable.
     /// Each state is announced politely as it comes. The clock beside it is not, or a screen reader

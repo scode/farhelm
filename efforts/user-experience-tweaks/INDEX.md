@@ -8,7 +8,7 @@
 - [Containers and sandboxes](#containers-and-sandboxes) (18)
 - [Conversations and agent activity](#conversations-and-agent-activity) (22)
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
-- [Dictation](#dictation) (2)
+- [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
 - [Host setup and connections](#host-setup-and-connections) (28)
 - [Installation and updates](#installation-and-updates) (7)
@@ -264,10 +264,6 @@
 - [`dictation-needs-listening-model-unsaid.md`](dictation-needs-listening-model-unsaid.md) — Dictation sends a sound
   file, not text; the app offers it for every agent and never says that a model without audio input cannot use it, so
   the spoken prompt is wasted.
-
-- [`dictation-limit-gives-no-warning.md`](dictation-limit-gives-no-warning.md) — A long dictation is cut off
-  mid-sentence at ten minutes and submitted, and neither the recording pill nor Settings mentions the limit before it is
-  hit.
 
 ## Files and attachments
 

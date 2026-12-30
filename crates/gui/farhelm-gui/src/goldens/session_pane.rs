@@ -74,7 +74,8 @@ pub(super) fn voice_input(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyEl
         .gap(px(8.))
         .child(pane("opening", &Phase::Opening, None, false))
         .child(pane("listening", &listening, Some((78, Some(0.25))), false))
-        .child(pane("unsaved", &listening, Some((78, Some(0.25))), true))
+        // The last minute and a failed save can warn at the same time.
+        .child(pane("unsaved", &listening, Some((552, Some(0.25))), true))
         .child(pane(
             "disconnected",
             &Phase::Error(

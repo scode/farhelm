@@ -48,6 +48,25 @@ fn voice_page(cx: &mut TestAppContext) -> crate::test_support::MainWindow<'_> {
     main
 }
 
+/// Someone looking up the limit before dictating should find it in the
+/// shortcut's help, including by searching for the duration itself.
+#[gpui::test]
+fn voice_recording_limit_is_searchable(cx: &mut TestAppContext) {
+    let main = voice_page(cx);
+    assert!(painted(main.cx).contains("Recordings stop after 10 minutes."));
+    click(main.cx, "settings-search-field");
+    assert!(crate::test_support::focus_in(
+        main.cx,
+        "settings-search-field"
+    ));
+    main.cx.simulate_input("10 minutes");
+    settle(main.cx);
+    assert!(drawn(
+        main.cx,
+        "settings-result-voice-settings-voice-shortcut"
+    ));
+}
+
 /// Settings owns every key while capturing. Rejecting the reserved chord leaves the old
 /// binding intact and keeps focus in Settings even with a waiting card.
 #[gpui::test]

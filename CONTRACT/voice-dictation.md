@@ -33,12 +33,15 @@ connection for dictation.
   microphone choice local. Apply the same validation on import, including the 2,000-character ASCII allowlist.
 - R-EF4P7: Only the first real audio buffer turns amber Opening microphone into green Listening. Show elapsed time
   without resizing the terminal, and the live level only while the window is active and motion isn't reduced, without
-  moving the controls. Keep a microphone failure before any audio arrives until the user dismisses it, chooses a
-  microphone, dictates again or leaves (detail). Earlier refusals and “no audio recorded” go by themselves. Expose both
-  states, and an error or note shown in their place, to assistive technology and announce each as it appears, without
-  the elapsed time or the level. Only while a lone modifier is held to record, show, expose to assistive technology and
-  announce once that another key cancels the recording. Follow the placement, controls, motion and reduced-motion limits
-  below. If saving audio to disk fails while recording, warn and announce it once without disturbing readiness.
+  moving the controls. In the final minute, turn the timer amber without announcing it or moving the controls. Show the
+  ten-minute limit beside the time. On the compact row shared with a permission request and a save warning, give the
+  limit in hover help and the accessible name instead. Keep a microphone failure before any audio arrives until the user
+  dismisses it, chooses a microphone, dictates again or leaves (detail). Earlier refusals and “no audio recorded” go by
+  themselves. Expose both states, and an error or note shown in their place, to assistive technology and announce each
+  as it appears, without the elapsed time or the level. Only while a lone modifier is held to record, show, expose to
+  assistive technology and announce once that another key cancels the recording. Follow the placement, controls, motion
+  and reduced-motion limits below. If saving audio to disk fails while recording, warn and announce it once without
+  disturbing readiness.
 - R-2P4J5: An open recording prevents idle auto-suspend. Only Cancel, plain Escape while recording (after keyboard
   capture, focus-taking layers and the half-second guard; also cancel any sidebar drag or Shift sweep), Discard and a
   held modifier's cancel gesture (R-6VHWT) throw speech away. While continuing a kept recording, Cancel and plain Escape
@@ -237,10 +240,17 @@ Default” on the chip. Keep that name even if the Mac's default changes later. 
 it in full in hover help and the accessible name. If the input name is unknown, show just System Default. Show the RMS
 level only while the window is active and motion isn't reduced. Leave out the track and fill otherwise without moving
 the controls, since an empty bar looks like a dead microphone. A kept recording takes the same place with its own
-controls (R-3J7J9), without taking focus. Use the shared one-second clock for elapsed time. Animate only in active
-windows, at most ten times a second, and stay static under reduced motion.
+controls (R-3J7J9), without taking focus. Use the shared one-second clock for elapsed time.
+
+In the last minute before the ten-minute limit (R-MC1DX), turn the timer amber and show the limit beside the time (for
+example, 9:12 / 10:00). Never show a time past 10:00. When a permission request and a save warning share the compact
+layout, turn the time amber without widening it. Give the full limit in hover help and the accessible name so the row
+still fits at the minimum width. Keep the timer a silent label. The warning must never move Cancel or Send. Animate only
+in active windows, at most ten times a second, and stay static under reduced motion.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_meter_leaves_the_buttons_in_place,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_final_minute_keeps_the_buttons_in_place,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_final_minute_fits_above_the_draft,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_names_the_bound_default,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_forgets_an_unconfirmed_default,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::voice_dismiss_does_not_follow_a_replacement,
