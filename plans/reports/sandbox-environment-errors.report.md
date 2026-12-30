@@ -65,3 +65,36 @@ Gemini 4 Neon reviewed the in-app wording at high effort. I applied all four sug
 isn't running, SSH is waiting for sign-in, a host is disconnected or deletion failed. The deletion cases use simulated
 states because a disposable environment can't currently host a container. A final spec review of those changes found no
 issues.
+
+### Landing
+
+Main added **Try now** for unreachable hosts. Both changes reset connection state when changing tunnels reconnects a
+host. I kept both resets so the next connection starts without an old retry result or launch error. Hosts still gives
+recovery advice for an entry you can manage. A launch that cleans up the entry reports the cause without telling you to
+act on a disappearing host.
+
+The other plan in this round handles messages inside chat. I kept both plans' removals from the task list and updated
+the remaining counts. The executor's caveats about SSH key refusals and sign-in and approval dialogs still apply.
+
+The independent cross-plan review and the full three-part review of this stack found no product conflict. I fixed and
+verified line wrapping in the draft release notes locally. No wording changed.
+
+The SSH worker was unreachable. The recorder ran these checks on x86_64 Linux boats at `4ff4b23f`, the combined tree of
+`b5039a74`.
+
+- `cargo nextest run --locked -p farhelm-helm -p farhelm-supervisor --lib -E …` passed all 2,530 selected tests for
+  environments, connections, hosts, provisioning, agent requests, direct agents and status
+  (881353ae-051f-4397-8b85-16d0b111d644).
+- `cargo nextest run --locked -p farhelm-gui --lib -E …` passed all 5,396 selected tests for host text, settings,
+  launch, notices, hosts, session lists and panes, and chat (9eefdd25-d93c-40f6-8a91-38ee627ce6b2). Neither selection
+  reported runtime skips.
+- `python3 scripts/check-gui-goldens.py --jobs 16` matched 892 pictures (926c816f-10bd-446a-9c82-6d53418d0306).
+
+I reused these results on `191483d7` and the final `84e4cab9`. The additional changes on main affected instructions, an
+instruction checker and records. Both plans’ patches stayed identical until the release note formatting pass. I skipped
+the full workspace suite, live agent sessions and native Mac tests because the interaction was in how the app reports
+failures. The selected tests inject those failures and exercise the affected views.
+
+`git diff --check`, `cargo fmt --all -- --check`, `dprint check …`, `python -B scripts/check-test-sleeps.py`,
+`python3 -B scripts/todo-picker.py check` and `python3 releasing/check-changelog.py format` passed.
+`python3 -B scripts/spec-for check` and `python3 scripts/check-agents-md.py` passed with warnings.
