@@ -24,6 +24,7 @@ use gpui_component::Root;
 
 use super::Hint;
 use super::dispatch_tests::push as push_state;
+use super::sequence::{Binding, Reference};
 use crate::components::{Button, HoverHelp, Role};
 use crate::focus::{self, Mark};
 use crate::host_text::tests::painted_words;
@@ -95,7 +96,11 @@ impl Render for Header {
                 )
                 .on_click(move |_, window, cx| {
                     let mark = Mark::take(cx);
-                    super::open_with_hint(Hint::NumberKey, &mark, window, cx);
+                    let hint = Hint::from(Binding {
+                        reference: Reference::Key("2".into()),
+                        alone: true,
+                    });
+                    super::open_with_hint(hint, &mark, window, cx);
                 }),
             );
         root::wrap(content, &self.root, window, cx)
@@ -323,7 +328,7 @@ fn the_button_opens_the_list_of_names_and_summaries(cx: &mut TestAppContext) {
         );
     }
     assert!(
-        !text.contains("Assign a number shortcut"),
+        !text.contains("Use the key button next to ⚡"),
         "no hint without a shortcut"
     );
 }
@@ -436,13 +441,135 @@ fn a_shortcut_opens_the_dialog_with_its_hint(cx: &mut TestAppContext) {
     assert!(any_open(cx));
     let text = painted(cx);
     assert!(
-        text.contains("Assign a number shortcut with the key button next to ⚡."),
+        text.contains("Use the key button next to ⚡ to assign a number shortcut."),
         "{text}"
     );
     assert_eq!(
         test_support::label(cx, "templates-hint"),
-        Some(Hint::NumberKey.text())
+        Some(format!(
+            "No template is assigned to {}. Use the key button next to ⚡ to assign a number shortcut. \
+             Press {} to launch it directly.",
+            super::number_key_name("2"),
+            super::number_key_name("number")
+        ))
     );
+}
+
+/// An empty list means two different things. Only a successful read warrants telling the user to make
+/// a template first. A failed read leaves the ordinary instructions in place and shows its own error.
+#[gpui::test]
+fn only_a_readable_empty_list_suggests_creating_a_template(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &[], None);
+    click(cx, "unbound-key");
+    let chord = super::number_key_name("2");
+    assert_eq!(
+        test_support::label(cx, "templates-hint"),
+        Some(format!(
+            "No template is assigned to {chord}. Create a template with + New template first."
+        ))
+    );
+    push(
+        &mut helm,
+        &[],
+        Availability::Unavailable {
+            error: "busy".into(),
+        },
+        cx,
+    );
+    assert!(painted(cx).contains("Templates unavailable: busy"));
+    let hint = test_support::label(cx, "templates-hint").unwrap();
+    assert!(
+        hint.starts_with(&format!(
+            "No template is assigned to {chord}. Use the key button next to ⚡"
+        )),
+        "{hint}"
+    );
+}
+
+/// The hint survives the click and the pending write. Once the helm reports the assignment, it stays
+/// gone even if the user frees the key again.
+#[gpui::test]
+fn assigning_the_named_key_retires_its_hint(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    click(cx, "unbound-key");
+    let hint = test_support::label(cx, "templates-hint").unwrap();
+    assert!(hint.contains(&super::number_key_name("2")));
+    click(cx, "template-key-my-codex");
+    click(cx, "templates-key-2-item");
+    let (id, body) = one_write(&mut helm);
+    assert_eq!(
+        body,
+        serde_json::json!({"template_shortcuts": {"2": "my-codex"}})
+    );
+    assert_eq!(test_support::label(cx, "templates-hint"), Some(hint));
+    store_and_reply(
+        &mut helm,
+        id,
+        &Preferences {
+            template_shortcuts: [("2".into(), "my-codex".into())].into(),
+            ..Preferences::default()
+        },
+        cx,
+    );
+    assert_eq!(test_support::label(cx, "templates-hint"), None);
+    push_keys(&mut helm, &[], cx);
+    assert_eq!(test_support::label(cx, "templates-hint"), None);
+}
+
+/// A binding may arrive before its template. A different key or even a case variant of the target
+/// can't make this shortcut work. The exact template arriving should clear the hint without another write.
+#[gpui::test]
+fn a_pushed_binding_retires_the_hint_only_when_its_template_exists(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    click(cx, "unbound-key");
+    let hint = test_support::label(cx, "templates-hint").unwrap();
+    push_keys(&mut helm, &[("1", "my-codex"), ("2", "WEBBUILDER")], cx);
+    assert_eq!(test_support::label(cx, "templates-hint"), Some(hint));
+    push_names(
+        &mut helm,
+        &["WEBBUILDER", "my-codex", "webbuilder"],
+        &[],
+        cx,
+    );
+    assert_eq!(test_support::label(cx, "templates-hint"), None);
+}
+
+/// A mark can be repaired in the dialog the shortcut opened. The explanation should leave with the
+/// unmarked state, even though the dialog stays open.
+#[gpui::test]
+fn marking_a_template_retires_the_quick_launch_hint(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    cx.update(|window, cx| {
+        let mark = Mark::take(cx);
+        let hint = Hint::from(Binding {
+            reference: Reference::Mark,
+            alone: true,
+        });
+        super::open_with_hint(hint, &mark, window, cx).unwrap();
+    });
+    settle(cx);
+    assert!(
+        test_support::label(cx, "templates-hint")
+            .unwrap()
+            .starts_with("No template is marked ⚡ for quick launch. Mark a template with ⚡")
+    );
+    click(cx, "template-bolt-my-codex");
+    let (id, body) = one_write(&mut helm);
+    assert_eq!(
+        body,
+        serde_json::json!({"quick_launch_template": "my-codex"})
+    );
+    store_and_reply(
+        &mut helm,
+        id,
+        &Preferences {
+            quick_launch_template: Some("my-codex".into()),
+            ..Preferences::default()
+        },
+        cx,
+    );
+    assert_eq!(bolt_lit(cx, "my-codex"), Some(true));
+    assert_eq!(test_support::label(cx, "templates-hint"), None);
 }
 
 /// The window can be as narrow as 720 pixels (R-A373P), and the old dialog clamped itself to the window less its

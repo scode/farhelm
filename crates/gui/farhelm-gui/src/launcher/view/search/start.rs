@@ -430,6 +430,9 @@ impl Launcher {
                         let hint =
                             HostSentence::new("launcher-template-hint").text(EXPERIMENTAL_HINT);
                         HoverHelp::paragraphs(refusal.into_iter().chain([hint, help]))
+                    } else if disabled && (template.marked || template.key.is_some()) {
+                        // A held field can block applying a template here even when its shortcut works on the page.
+                        HoverHelp::paragraphs(refusal.into_iter().chain([help]))
                     } else {
                         HoverHelp::sentence(refusal.unwrap_or(help))
                     };
@@ -842,9 +845,17 @@ fn template_choice(
     let title = HostSentence::new("launcher-template-title")
         .host(&name)
         .named_by_parent();
-    let label = HostSentence::new("launcher-start-template-label")
+    let mut label = HostSentence::new("launcher-start-template-label")
         .text("Template: ")
         .host(&name);
+    // A long wrapper prefix can use up all eight lines of short help (R-AVV1M). Put the shortcuts first.
+    let chord = template.key.map(crate::templates::number_key_name);
+    if let Some(key) = &chord {
+        label = label.text(format!(" · {key}"));
+    }
+    if template.marked {
+        label = label.text(" · Quick launch");
+    }
     let (ink, quiet) = row_inks(selected, palette);
     let help = template
         .summary
@@ -863,31 +874,43 @@ fn template_choice(
     } else {
         label
     };
-    let contents = command_row_content(
-        Some(launcher_row_mark(icon, mark)),
-        None,
-        [
-            if experimental {
-                super::badged(title, true, selected, palette)
-            } else {
-                div().truncate().child(title).into_any_element()
-            },
-            summary::line("launcher-template-summary", &template.summary)
-                .text_size(metrics::TEXT_SM)
-                .text_color(theme::color(quiet))
-                .into_any_element(),
-        ],
-    )
-    .when(template.marked, |row| {
-        row.child(command_glyph(
-            Icon::BoltFilled,
-            if selected { ink } else { palette.warn_bright },
-        ))
-    })
-    .when_some(template.key, |row, key| {
-        row.child(key_chip(key, quiet, palette))
-    })
-    .when(active, |row| row.child(key_chip(RETURN_KEY, ink, palette)));
+    // In the 250 px start pane, a Linux number chord and the Enter chip together can leave less
+    // space than the badge alone needs. Keep the shortcuts together under the summary in that
+    // case, even before highlighting, so moving the highlight doesn't move the next row.
+    let separate = experimental && chord.is_some();
+    let shortcuts = div()
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .when(template.marked, |row| {
+            row.child(command_glyph(
+                Icon::BoltFilled,
+                if selected { ink } else { palette.warn_bright },
+            ))
+        })
+        .when_some(chord, |row, key| row.child(key_chip(key, quiet, palette)));
+    let mut lines = vec![
+        if experimental {
+            super::badged(title, true, selected, palette)
+        } else {
+            div().truncate().child(title).into_any_element()
+        },
+        summary::line("launcher-template-summary", &template.summary)
+            .text_size(metrics::TEXT_SM)
+            .text_color(theme::color(quiet))
+            .into_any_element(),
+    ];
+    let trailing = if separate {
+        lines.push(shortcuts.into_any_element());
+        None
+    } else if template.marked || template.key.is_some() {
+        Some(shortcuts.flex_none())
+    } else {
+        None
+    };
+    let contents = command_row_content(Some(launcher_row_mark(icon, mark)), None, lines)
+        .children(trailing)
+        .when(active, |row| row.child(key_chip(RETURN_KEY, ink, palette)));
     (
         id,
         label.accessible_name(),

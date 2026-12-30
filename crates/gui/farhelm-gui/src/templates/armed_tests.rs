@@ -912,7 +912,38 @@ fn enter_with_an_unbound_key_opens_templates_with_its_hint(cx: &mut TestAppConte
     assert_ended(&mut main, "after Enter");
     assert!(test_support::any_open(main.cx), "Templates opened");
     let text = main.text();
-    assert!(text.contains("Assign a number shortcut"), "{text:?}");
+    assert!(text.contains("Use the key button next to ⚡"), "{text:?}");
+    assert!(text.contains(&super::number_key_name("9")), "{text:?}");
+}
+
+/// Enter still answers the sequence's captured bindings (R-H3AH3). If the key has since been assigned,
+/// Templates should explain how to bind keys without saying the key is still free.
+#[gpui::test]
+fn a_key_assigned_after_the_prefix_opens_templates_with_instructions_only(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, true);
+    main.arm();
+    keys(main.cx, "9");
+    assert!(pill_name(main.cx).contains("Unbound key 9"));
+    main.helm.push(change(preferences_state(Preferences {
+        visit_history: vec!["a".into()],
+        template_shortcuts: BTreeMap::from([("9".into(), "web".into())]),
+        ..Preferences::default()
+    })));
+    settle(main.cx);
+    assert_eq!(
+        main.cx.update(|_, cx| Bindings::current(cx).key_of("web")),
+        Some("9")
+    );
+    assert!(pill_name(main.cx).contains("Unbound key 9"));
+    keys(main.cx, "enter");
+    assert_ended(&mut main, "after Enter");
+    assert_eq!(
+        test_support::label(main.cx, "templates-hint"),
+        Some(format!(
+            "Use the key button next to ⚡ to assign a number shortcut. Press {} to launch it directly.",
+            super::number_key_name("number")
+        ))
+    );
 }
 
 /// R-KD04V: an armed sequence starts over after a reset. A capture that outlived it would go on eating keys behind the

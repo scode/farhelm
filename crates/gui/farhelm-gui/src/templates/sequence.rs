@@ -356,8 +356,7 @@ impl From<Unread> for Refusal {
     }
 }
 
-/// The unbound number key or ⚡ a refusal is about, and whether the sequence held it alone, which decides the
-/// launcher's wording.
+/// The first unbound shortcut and enough context to name it the same way in New and Templates.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Binding {
     pub reference: Reference,
@@ -381,14 +380,7 @@ impl Refusal {
     /// opens New with [`Refusal::sentence`] instead.
     pub fn hint(&self) -> Option<Hint> {
         match self {
-            Refusal::Unbound(Binding {
-                reference: Reference::Key(_),
-                ..
-            }) => Some(Hint::NumberKey),
-            Refusal::Unbound(Binding {
-                reference: Reference::Mark,
-                ..
-            }) => Some(Hint::QuickLaunch),
+            Refusal::Unbound(binding) => Some(Hint::from(binding.clone())),
             Refusal::UnknownWord(_)
             | Refusal::AmbiguousWord { .. }
             | Refusal::Missing(_)
@@ -431,7 +423,7 @@ impl Refusal {
                 host(name),
                 words(" is no longer available"),
             ],
-            Refusal::Unbound(binding) => unbound_sentence(binding),
+            Refusal::Unbound(binding) => vec![Part::Words(unbound_sentence(binding))],
             Refusal::Unavailable(error) => {
                 vec![words("Couldn't prepare quick launch: "), host(error)]
             }
@@ -442,43 +434,38 @@ impl Refusal {
         }
     }
 
-    /// The refusal the launcher shows below the command field, in the old launcher's words (`list/view.rs`). Word
-    /// refusals and a missing name read as they do outside it, naming the word or the template that is gone. An unbound
-    /// key or ⚡ is named when the sequence was that reference alone. A failed template or binding read is the old
-    /// launcher's "Couldn't load templates:" with its reason.
+    /// The refusal below the command field. Only a failed read needs different wording here, since the user
+    /// was applying templates to the open draft.
     pub fn launcher_sentence(&self) -> Vec<Part> {
         match self {
-            Refusal::Unbound(binding) => unbound_sentence(binding),
             Refusal::Unavailable(error) => vec![words("Couldn't load templates: "), host(error)],
             Refusal::BindingsNotArrived => vec![
                 words("Couldn't load templates: "),
                 words(Unread::NOT_ARRIVED),
             ],
-            Refusal::UnknownWord(_) | Refusal::AmbiguousWord { .. } | Refusal::Missing(_) => {
-                self.sentence()
-            }
+            Refusal::Unbound(_)
+            | Refusal::UnknownWord(_)
+            | Refusal::AmbiguousWord { .. }
+            | Refusal::Missing(_) => self.sentence(),
         }
     }
 }
 
-/// What the launcher says of an unbound reference beside others. A bound one whose template is gone is named instead
-/// ([`Refusal::sentence`]).
-const SEQUENCE_UNBOUND: &str = "A shortcut in this sequence isn't assigned";
-
-/// The launcher's wording for an unbound reference: by name when the sequence was that reference alone.
-fn unbound_sentence(binding: &Binding) -> Vec<Part> {
-    let text = match binding {
-        Binding {
-            reference: Reference::Mark,
-            alone: true,
-        } => "No template is marked ⚡ for quick launch".to_owned(),
-        Binding {
-            reference: Reference::Key(key),
-            alone: true,
-        } => format!("No template is bound to key {key}"),
-        Binding { alone: false, .. } => SEQUENCE_UNBOUND.to_owned(),
-    };
-    vec![Part::Words(text)]
+/// Name the direct chord on its own and the offending entry in a longer sequence. Templates adds a remedy
+/// after this sentence, while New shows just the refusal.
+pub(super) fn unbound_sentence(binding: &Binding) -> String {
+    match (&binding.reference, binding.alone) {
+        (Reference::Mark, true) => "No template is marked ⚡ for quick launch".to_owned(),
+        (Reference::Mark, false) => {
+            "This sequence uses ⚡, but no template is marked for quick launch".to_owned()
+        }
+        (Reference::Key(key), true) => {
+            format!("No template is assigned to {}", super::number_key_name(key))
+        }
+        (Reference::Key(key), false) => {
+            format!("No template is assigned to key {key} in this sequence")
+        }
+    }
 }
 
 /// App wording, drawn as is.

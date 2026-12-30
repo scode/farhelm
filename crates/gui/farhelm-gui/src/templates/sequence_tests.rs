@@ -592,8 +592,8 @@ fn refusals_use_the_old_words_with_names_as_host_parts() {
 }
 
 /// Outside the launcher, only an unbound reference opens Templates, with the hint for the first unbound reference
-/// (the old app's own two hints are one here). Inside the launcher, an unbound key or ⚡ is named when the sequence was
-/// that one reference and gets a sentence about the sequence otherwise. A key, ⚡ or completed name whose template is
+/// (the old app's own two hints are one here). Both surfaces identify the shortcut even in a longer sequence,
+/// since the pill is gone by then. A key, ⚡ or completed name whose template is
 /// gone names that template, as outside the launcher: the user has to know which of several is missing. Word refusals
 /// read as they do outside the launcher too.
 #[test]
@@ -608,27 +608,33 @@ fn key_refusals_choose_a_hint_and_a_launcher_sentence() {
     };
     let missing = || Refusal::Missing("gone".into());
 
-    assert_eq!(Refusal::Unbound(key(true)).hint(), Some(Hint::NumberKey));
-    assert_eq!(
-        Refusal::Unbound(mark(false)).hint(),
-        Some(Hint::QuickLaunch)
-    );
     assert_eq!(missing().hint(), None, "a gone template opens New");
     assert_eq!(Refusal::UnknownWord("zz".into()).hint(), None);
 
-    assert_eq!(
-        plain(&Refusal::Unbound(key(true)).launcher_sentence()),
-        "No template is bound to key 3"
-    );
-    assert_eq!(
-        plain(&Refusal::Unbound(mark(true)).launcher_sentence()),
-        "No template is marked ⚡ for quick launch"
-    );
-    for refusal in [Refusal::Unbound(key(false)), Refusal::Unbound(mark(false))] {
+    let chord = super::number_key_name("3");
+    for (binding, reason) in [
+        (key(true), format!("No template is assigned to {chord}")),
+        (
+            mark(true),
+            "No template is marked ⚡ for quick launch".into(),
+        ),
+        (
+            key(false),
+            "No template is assigned to key 3 in this sequence".into(),
+        ),
+        (
+            mark(false),
+            "This sequence uses ⚡, but no template is marked for quick launch".into(),
+        ),
+    ] {
+        let refusal = Refusal::Unbound(binding.clone());
+        let hint = refusal.hint().unwrap();
+        assert_eq!(hint, Hint::from(binding));
+        assert_eq!(plain(&refusal.launcher_sentence()), reason);
+        assert!(hint.text(false).starts_with(&format!("{reason}. ")));
         assert_eq!(
-            plain(&refusal.launcher_sentence()),
-            "A shortcut in this sequence isn't assigned",
-            "{refusal:?}"
+            hint.text(true),
+            format!("{reason}. Create a template with + New template first.")
         );
     }
     assert_eq!(
