@@ -98,3 +98,36 @@ Each draft passed its independent Opus review. The whole stack was reviewed agai
 review. The last wording correction for shells was checked locally. The wording review led to seven edits to Restart
 messages. The Hosts tooltip keeps the last diagnosis because repeating the progress label there would hide why the host
 was unreachable.
+
+### Landing
+
+This round also covers uninstall and update diagnostics. The two plans changed separate messages and reference pictures.
+Main had added conversation tracking advice. When a built-in terminal agent hasn't reported its conversation, Restart
+now points to Restart with… in the app before suggesting Replace. That lets you try the existing conversation before
+starting over. The merged focus rule protects both dictation and session messages against repeated clicks reaching the
+terminal underneath.
+
+Independent cross-plan review and the full six-part spec review covered the combined changes and conflict repairs. After
+review I clarified the Pi and OMP read-error summaries and three code comments. I also shortened the merged Restart
+advice after wording review and updated its tests. I verified those corrections locally. The executor's suggested
+tab-close follow-up is already planned under `terminal-links-and-chrome-polish`.
+
+The SSH worker was unreachable. On x86_64 Linux boats, these checks passed through the test recorder.
+
+- On d2265a9d, `cargo nextest run --locked -p farhelm-supervisor -p farhelm-proto --lib -E …` passed 326 Restart,
+  Resume, tracking and installation tests (7de7daf4-ecfd-4681-8ff1-92985323ca1d). `python3 scripts/check-gui-goldens.py`
+  matched 892 pictures (529ebc2a-c999-4261-a293-ddc4c34e53a6).
+- On 18160080, `cargo nextest run --locked -p farhelm-gui --lib -E …` passed 2,287 session, host, dismissal and
+  replacement tests (3c810411-079f-4b2f-a7e2-0ed7cd4a84e9).
+- After the final wording and test edits, `cargo nextest run --locked -p farhelm-proto --lib -E 'test(restart)'` passed
+  15 tests (c8ab5683-53f1-496c-8c68-89f5671221b7). `cargo build --locked -p farhelm` and
+  `bash scripts/test-install-sh.sh --farhelm target/debug/farhelm` passed all 626 installer checks with a Mac fixture on
+  Linux (a8184914-2b17-4e34-99f7-660eea02b808).
+
+Reused the earlier runs for unchanged behavior and rendering. The revised Restart advice appears in no reference scene.
+Skipped a wider suite and native Mac run because the landing changed no platform code or installation behavior.
+
+Passed `git diff --check`, `cargo fmt --all -- --check`, `dprint check …`, `sh -n scripts/install.sh`,
+`shellcheck scripts/install.sh scripts/test-install-sh.sh`, `python -B scripts/check-test-sleeps.py`,
+`python3 -B scripts/todo-picker.py check` and `python3 releasing/check-changelog.py format`. Both
+`python3 scripts/check-agents-md.py` and `python3 -B scripts/spec-for check` passed with warnings.
