@@ -948,7 +948,7 @@ fn refusal_text(
         ),
         HostState::Connecting { last_error, .. } => match last_error {
             Some(error) => {
-                format!("Farhelm is still connecting to {host}. The last attempt failed — {error}")
+                format!("Farhelm is still connecting to {host}. Last error — {error}")
             }
             None => format!("Farhelm is still connecting to {host}. Try again once it connects."),
         },

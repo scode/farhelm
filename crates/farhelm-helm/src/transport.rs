@@ -286,7 +286,8 @@ impl SystemTransport {
                         prepared.as_ref(),
                     )
                     .await?;
-                if lowered.program == std::path::Path::new("ssh") {
+                let process_route = ProcessRoute::for_route(route);
+                if process_route.runs_ssh() {
                     lowered.program = self.ssh_program.clone();
                 }
                 let mut cmd = lowered.command();
@@ -312,17 +313,17 @@ impl SystemTransport {
                     .kill_on_drop(true)
                     .spawn()
                     .map_err(|error| {
-                        dial_command(&lowered, false, None, &[])
-                            .with_cause(&error.to_string())
-                            .with_message(format!(
-                                "spawning the supervisor connection process: {error}"
-                            ))
+                        process_route.launch_failure(
+                            dial_command(&lowered, false, None, &[]),
+                            &error,
+                            format!("spawning the supervisor connection process: {error}"),
+                        )
                     })?;
                 let mut connection = process_connection(
                     child,
                     host.id,
                     route.destination().to_string(),
-                    ProcessRoute::for_route(route),
+                    process_route,
                     Some(lowered),
                     watchdog_enabled,
                 );
@@ -647,6 +648,25 @@ pub(crate) enum ProcessRoute {
 }
 
 impl ProcessRoute {
+    /// At spawn, the SSH routes are starting the local OpenSSH client.
+    /// There's no working directory override and the remote command hasn't
+    /// run, so NotFound here points to a missing client (R-R73TB). A local
+    /// container starts Podman instead. Keep the OS error in Hosts either way.
+    pub(crate) fn launch_failure(
+        &self,
+        evidence: CommandFailure,
+        error: &std::io::Error,
+        context: String,
+    ) -> CommandFailure {
+        let evidence = evidence.with_cause(&error.to_string());
+        if self.runs_ssh() && error.kind() == std::io::ErrorKind::NotFound {
+            let advice = "The ssh program was not found. Install the OpenSSH client.";
+            evidence.with_cause(advice).with_message(advice.into())
+        } else {
+            evidence.with_message(context)
+        }
+    }
+
     /// Retain enough route context for diagnosis after the registry changes.
     pub(crate) fn for_route(route: &RemoteRoute) -> Self {
         match route {
@@ -1619,8 +1639,8 @@ mod tests {
         assert_eq!(output.text.bytes().len(), 1025);
     }
 
-    /// argv belongs only in local evidence, including when the executable
-    /// never starts and there is no process observation to attach it to.
+    /// Only SSH routes should suggest installing OpenSSH. A missing local
+    /// Podman executable gives the same OS error. Both keep argv private.
     #[farhelm_testtrace::test]
     async fn missing_dial_program_keeps_private_command_evidence() {
         let directory = tempfile::tempdir_in("/tmp").unwrap();
@@ -1631,8 +1651,10 @@ mod tests {
         let Err(error) = transport.connect(&ssh_row()).await else {
             panic!("unexpectedly opened the missing executable");
         };
-        assert!(!format!("{error:#}").contains("missing-ssh"));
+        let advice = "The ssh program was not found. Install the OpenSSH client.";
+        assert_eq!(format!("{error:#}"), advice);
         let failure = error.downcast_ref::<CommandFailure>().unwrap();
+        assert!(failure.detail().contains("SSH started: no"));
         assert!(failure.detail().contains("missing-ssh"));
         assert!(
             failure
@@ -1640,6 +1662,129 @@ mod tests {
                 .contains(&std::io::Error::from_raw_os_error(libc::ENOENT).to_string())
         );
         assert!(failure.detail().contains("BatchMode=yes"));
+
+        let mut transport = transport;
+        transport.sign_in = Some(Arc::new(crate::ssh_sign_in::SignIn::new(
+            directory.path().to_owned(),
+            "/bin/true".into(),
+            Arc::default(),
+        )));
+        let error = transport
+            .sign_in(&ssh_row(), Duration::from_secs(5), false, &mut |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(format!("{error:#}"), advice);
+        let detail = error.downcast_ref::<CommandFailure>().unwrap().detail();
+        assert!(
+            detail.contains("missing-ssh") && detail.contains("-O check"),
+            "{detail}"
+        );
+        assert!(detail.contains("SSH started: no"));
+
+        use crate::access::{BaseRoute, ConnectionPolicy, ContainerUser, RemoteCommand};
+        let route = RemoteRoute::PodmanExec {
+            via: BaseRoute::Local,
+            podman: directory.path().join("missing-podman"),
+            container: "a".repeat(64),
+            user: ContainerUser {
+                name: "developer".into(),
+                home: "/home/developer".into(),
+                uid: 1000,
+            },
+        };
+        let command = route
+            .command(
+                directory.path(),
+                ConnectionPolicy::OneShot,
+                RemoteCommand::Script("true"),
+            )
+            .await
+            .unwrap();
+        let error = command.command().spawn().unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        let failure = ProcessRoute::for_route(&route).launch_failure(
+            dial_command(&command, false, None, &[]),
+            &error,
+            error.to_string(),
+        );
+        assert_eq!(failure.to_string(), error.to_string());
+        assert!(failure.detail().contains("missing-podman"));
+        assert!(!failure.detail().contains("OpenSSH"));
+    }
+
+    /// A failed ssh -G may print both the error and a partial configuration.
+    /// Hosts can show the former. The agent refusal gets only the remedy (R-H3RQE).
+    #[farhelm_testtrace::test]
+    async fn ssh_configuration_errors_stay_out_of_agent_refusals() {
+        use crate::manager::{Cadence, ConnectionManager, HostState};
+
+        let (dir, program) = fake_ssh(
+            r#"for arg do
+                if [ "$arg" = -G ]; then
+                    echo 'proxycommand private-config'
+                    echo 'private-keyword' >&2
+                    exit 23
+                fi
+            done
+            exit 255"#,
+        );
+        let mut transport = SystemTransport::with_ssh_program(dir.path(), program);
+        transport.sign_in = Some(Arc::new(crate::ssh_sign_in::SignIn::new(
+            dir.path().to_owned(),
+            "/bin/true".into(),
+            Arc::default(),
+        )));
+        let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+        let host = store
+            .add_ssh_host("fixture.invalid", None, None)
+            .await
+            .unwrap();
+        let manager = ConnectionManager::start(store, Arc::new(transport), Cadence::default())
+            .await
+            .unwrap();
+        let state = tokio::time::timeout(
+            Duration::from_secs(10),
+            manager.wait_for_state(host, |state| {
+                matches!(
+                    state,
+                    HostState::Connecting {
+                        last_error: Some(_),
+                        ..
+                    }
+                )
+            }),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("no SSH configuration refusal: {:?}", manager.state(host)))
+        .unwrap();
+        let HostState::Connecting {
+            last_error: Some(public),
+            ..
+        } = state
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            public,
+            "SSH could not read its configuration. Check ~/.ssh/config."
+        );
+        let detail = manager
+            .snapshots()
+            .into_iter()
+            .find(|row| row.id == host)
+            .unwrap()
+            .connection_failure
+            .unwrap()
+            .detail;
+        assert!(
+            detail.contains("private-keyword") && detail.contains("Exit status: 23"),
+            "{detail}"
+        );
+        assert!(!detail.contains("private-config"));
+        let refusal = crate::sessions::session_refusal_for_test(&manager, host);
+        assert!(refusal.contains(&public), "{refusal}");
+        assert!(!refusal.contains("private-"), "{refusal}");
+        manager.shutdown_and_wait().await;
     }
 
     /// stdout may close before the final stderr and natural status. Keeping

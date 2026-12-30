@@ -152,7 +152,10 @@ starts "Beyond R-..." adds only what the client does past that product rule.
   macOS and unconditionally setting `TAILSCALE_BE_CLI=1` on every Tailscale child), and OpenSSH verifies the host key
   against a private known-hosts snapshot under the helm's state directory. A `Match host` block that names the host
   doesn't apply then (accepted, in detail).
-- R-B9B3D: A missing Tailscale peer or advertised key stops the connection or provisioning attempt before SSH runs.
+- R-B9B3D: A missing Tailscale peer or advertised key stops the connection or provisioning attempt before SSH runs. A
+  peer Tailscale reports as offline is still tried and the report never affects peer comparison. If the interactive SSH
+  sign-in client times out or exits 255 without a shared connection before any question or notice, mention the offline
+  report after any specific SSH error.
 
 **Podman and nested environments**
 
@@ -523,7 +526,12 @@ test:/crates/farhelm-helm/src/ssh/tailscale.rs::userspace_proxy_runs_the_cli_in_
 Beyond R-FQ3VN (an unverifiable Tailscale host gets an actionable error): a missing peer or a missing advertised key
 stops the connection or provisioning attempt before SSH runs.
 
-enforced_by: test:/crates/farhelm-helm/src/ssh/tailscale.rs::requires_one_node_with_a_key
+Tailscale's offline report can lag. It never stops an attempt or affects peer comparison (R-HG9BC, R-8T5AV). Before any
+question or notice, if the interactive SSH sign-in client times out or exits 255 without leaving a shared connection,
+append the offline report after any specific SSH failure.
+
+enforced_by: test:/crates/farhelm-helm/src/ssh/tailscale.rs::requires_one_node_with_a_key,
+test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::tailscale_online_status_never_stops_sign_in_or_changes_the_peer
 
 ### R-HV1Q8: The Podman exec login environment
 

@@ -319,10 +319,9 @@ struct RefreshStep {
     /// Fresh raw readings from an accepted list, never durable retained status.
     /// None means this refresh added no evidence for the alert policy.
     alert_observations: Option<Vec<crate::ntfy::Observation>>,
-    /// `Some(reason)` tears the connection down and re-enters the connect
-    /// path; the reason is log text, not a state (the state the user sees
-    /// is whatever the reconnection produces).
-    end_connection: Option<&'static str>,
+    /// A timeout and a stale identity both force a redial. Only the
+    /// timeout can be evidence of a lost connection (R-FNM4N).
+    end_connection: Option<ConnectionEnd>,
     /// What this refresh means for an identity-less host's in-memory list
     /// (see [`LiveSessions`]). Always [`LiveSessions::Clear`] for a host
     /// that has an identity: its sessions live in helm.db, and a second
@@ -465,8 +464,8 @@ pub enum HostState {
         /// Current attempt evidence, or an explicit wait between attempts. This never
         /// carries the finished attempt's stage forward into a retry's backoff.
         stage: ConnectionStage,
-        /// Why the previous attempt failed; `None` before the first one
-        /// has been made.
+        /// Why the previous attempt failed, or why the live connection
+        /// was lost when this is the first attempt to get it back.
         last_error: Option<String>,
     },
     /// The active window is spent and background re-probing has taken
@@ -1063,6 +1062,8 @@ struct ActorStatus {
     /// so cancellation of the hook can't keep its transport alive.
     setting_up_tunnels: std::sync::Weak<SupervisorClient>,
     /// Published under the same withdrawal guard as the attempt's state.
+    /// A new connection can still carry its predecessor's failure until
+    /// it produces a usable listing (R-FNM4N).
     connection_failure: Option<ConnectionFailure>,
     /// Belongs to this actor's dial. A replacement starts without it,
     /// even if it inherits a removal hold and its presentation.
@@ -4768,9 +4769,7 @@ async fn wait_after_sign_in_stopped(nudge: &mut NudgeReceiver, attempt: u64) {
     while next_nudge(nudge).await.acknowledge_sign_in(attempt) {}
 }
 
-/// Whether [`HostActor::publish_refresh`] writes unconditionally, or only
-/// while no manager withdrawal (a retarget, an adoption) has happened since
-/// the actor last checked.
+/// What must still be current for [`HostActor::publish_refresh`] to write.
 ///
 /// The actor checks for a pending retarget and then publishes as separate
 /// steps, and a publish of a connection after a withdrawal undoes it: the old
@@ -4780,9 +4779,6 @@ async fn wait_after_sign_in_stopped(nudge: &mut NudgeReceiver, attempt: u64) {
 /// so check and write cannot be split.
 #[derive(Clone, Copy)]
 enum PublishGuard<'a> {
-    /// Publishes that put no connection in place (connecting, unreachable,
-    /// frozen states) and so cannot undo a withdrawal.
-    Always,
     /// A refresh republishing the connection it ran on: written only while
     /// that connection is still the published one.
     WhileCurrent,
@@ -4947,6 +4943,7 @@ fn status_refusal(reason: StatusReason, command: Option<CommandFailure>) -> Atte
                 sign_in: None,
                 detail: format!("{}\nChecking host status", display_lines(&error)),
                 sign_in_outcome: None,
+                loss_incarnation: None,
             },
             CommandFailure::into_view,
         )),
@@ -4961,6 +4958,63 @@ pub(crate) fn unix_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as i64)
+}
+
+/// Why the actor is leaving a live connection. A manager withdrawal can
+/// also wake the transport, so the wake alone doesn't establish a loss.
+#[derive(Clone, Copy, Debug)]
+enum ConnectionEnd {
+    Closed,
+    RefreshTimeout(Duration),
+    Nudged,
+    IdentitySuperseded,
+    Removed,
+}
+
+impl ConnectionEnd {
+    /// Decide what to carry into the redial when either arm of the
+    /// closed-vs-nudge race can win. A retarget or adoption withdraws the
+    /// client before nudging, while Retry can nudge without withdrawing it.
+    fn loss(
+        self,
+        status: &ActorStatus,
+        client: &Arc<SupervisorClient>,
+        nudge: &mut NudgeReceiver,
+    ) -> Option<AttemptOutcome> {
+        // Always consume the nudge. The imminent redial already answers it.
+        if taken_nudge(nudge).is_some()
+            || status.hold.is_some()
+            || !same_connection(status.client.as_ref(), Some(client))
+        {
+            return None;
+        }
+        // A local write failure also signals closed. Nothing here tells
+        // us which side ended the connection or whether it used SSH.
+        let (step, error) = match self {
+            Self::Closed => (
+                "Maintaining the host connection",
+                "The connection to the host closed".to_string(),
+            ),
+            Self::RefreshTimeout(timeout) => (
+                "Refreshing sessions",
+                format!(
+                    "Connection dropped because the host did not list its sessions within {timeout:?}"
+                ),
+            ),
+            Self::Nudged | Self::IdentitySuperseded | Self::Removed => return None,
+        };
+        Some(AttemptOutcome::Failed {
+            cause: UnreachableCause::TransportFailure,
+            launch_error: None,
+            diagnostic: Some(ConnectionFailure {
+                sign_in: None,
+                sign_in_outcome: None,
+                loss_incarnation: Some(status.incarnation),
+                detail: format!("{step}\n{error}"),
+            }),
+            error,
+        })
+    }
 }
 
 /// How one connection attempt ended — the actor's whole decision surface,
@@ -5011,8 +5065,8 @@ enum AttemptOutcome {
         resume_failed: Option<String>,
     },
     Stopped,
-    /// No usable connection was established, including a hello that succeeded
-    /// but whose identity recording or browser-link setup then failed.
+    /// No usable connection was established, or the previous connection
+    /// was lost and the actor is about to make its first redial.
     Failed {
         cause: UnreachableCause,
         /// Logged on every failed attempt and used for session refusals.
@@ -5474,6 +5528,10 @@ impl HostActor {
         let mut active = true;
         let mut stopped = StoppedEpisode::default();
         let mut last_settled_interrupt = 0;
+        // Only a live connection's loss can follow us into the next
+        // Connected state. Keep it across an interrupted reconnect, but
+        // never resurrect it after a newer failure or withdrawal.
+        let mut loss: Option<AttemptOutcome> = None;
         // Taken on the first pass that reaches the dial, so only an actor's
         // start honors the persisted freeze, and re-armed when a
         // withdrawal (a hold, a retarget) interrupts a freeze
@@ -5484,7 +5542,12 @@ impl HostActor {
             // Read BEFORE the reload: see `PublishGuard::WhileIncarnation`.
             let incarnation = self.status.borrow().incarnation;
             match self.reload_row().await {
-                RowStatus::Present(fresh) => row = *fresh,
+                RowStatus::Present(fresh) => {
+                    if !same_entry(&row, &fresh) {
+                        loss = None;
+                    }
+                    row = *fresh;
+                }
                 RowStatus::Removed => {
                     info!("registry row is gone; the connection actor is stopping");
                     return;
@@ -5500,6 +5563,7 @@ impl HostActor {
             // on the way here, so from this point the actor reaches nothing.
             let hold = self.status.borrow().hold;
             if let Some(hold) = hold {
+                loss = None;
                 self.status.send_modify(|status| status.parked = Some(hold));
                 let request = next_nudge(&mut nudge).await;
                 // The release asks for the ladder when the host should be
@@ -5582,6 +5646,11 @@ impl HostActor {
             };
             let known_owner_refusal =
                 matches!(self.status.borrow().state, HostState::OwnedElsewhere { .. });
+            if let Some(AttemptOutcome::Failed { diagnostic, .. }) = &loss
+                && self.status.borrow().connection_failure != *diagnostic
+            {
+                loss = None;
+            }
             let (outcome, attempt) = self
                 .connect_phase(
                     &row,
@@ -5590,6 +5659,7 @@ impl HostActor {
                     incarnation,
                     &mut nudge,
                     std::mem::take(&mut startup),
+                    loss.as_ref(),
                 )
                 .await;
             let running_seen_at = self.status.borrow().running_seen_at;
@@ -5717,15 +5787,31 @@ impl HostActor {
                         client.retire();
                         continue;
                     };
-                    self.serve(
-                        client,
-                        identity,
-                        build_version,
-                        incarnation,
-                        &mut nudge,
-                        &mut refresh,
-                    )
-                    .await;
+                    // A failed dial earlier on this ladder may have
+                    // replaced the loss since attempt zero.
+                    let retained = match &loss {
+                        Some(AttemptOutcome::Failed { diagnostic, .. })
+                            if *diagnostic == self.status.borrow().connection_failure =>
+                        {
+                            diagnostic.clone()
+                        }
+                        _ => None,
+                    };
+                    // Retry can interrupt the first list after reconnecting. It
+                    // supplies no new loss, but the previous one still applies
+                    // if it survives the status check before the next dial.
+                    loss = self
+                        .serve(
+                            client,
+                            identity,
+                            build_version,
+                            incarnation,
+                            &mut nudge,
+                            &mut refresh,
+                            retained,
+                        )
+                        .await
+                        .or(loss);
                     // A connection that WAS up and was lost earns a fresh
                     // active window: a supervisor restarted by hand is
                     // back within a second or two, and that is precisely
@@ -6083,6 +6169,9 @@ impl HostActor {
     /// [`Cadence::attempt_timeout`] allows. Losing that race cancels the
     /// attempt in flight — which, for the ssh transport, kills the child
     /// (see `transport::ProcessChannel`) rather than leaving it behind.
+    /// A loss seeds attempt zero only. Even an empty ladder must make
+    /// its own attempt before returning a failure.
+    #[allow(clippy::too_many_arguments)]
     async fn connect_phase(
         &self,
         row: &HostRow,
@@ -6091,6 +6180,7 @@ impl HostActor {
         incarnation: u64,
         nudge: &mut NudgeReceiver,
         startup: bool,
+        loss: Option<&AttemptOutcome>,
     ) -> (AttemptOutcome, u64) {
         let mut last: Option<AttemptOutcome> = None;
         // The number of the most recent dial. Every path out of the loop
@@ -6102,29 +6192,7 @@ impl HostActor {
         let confirmed_suspend = matches!(self.status.borrow().state, HostState::Suspended { .. });
         for attempt in 0..=ladder.len() as u32 {
             if active && (!confirmed_suspend || attempt > 0) {
-                let (last_error, diagnostic, launch_error) = match &last {
-                    Some(AttemptOutcome::Failed {
-                        error,
-                        diagnostic,
-                        launch_error,
-                        ..
-                    }) => (
-                        Some(error.clone()),
-                        diagnostic.clone(),
-                        launch_error.clone(),
-                    ),
-                    _ => (None, None, None),
-                };
-                self.set_state(
-                    HostState::Connecting {
-                        attempt,
-                        stage: ConnectionStage::WaitingToConnect,
-                        last_error,
-                    },
-                    incarnation,
-                    diagnostic,
-                    launch_error,
-                );
+                self.publish_connecting(attempt, incarnation, last.as_ref().or(loss));
             }
             if attempt > 0 {
                 let wait = ladder[attempt as usize - 1];
@@ -6297,12 +6365,23 @@ impl HostActor {
             }
             let preflight = error.downcast_ref::<crate::ssh_sign_in::BeforeQuestion>();
             let started = preflight.is_some();
+            let mut command = command.map(CommandFailure::into_view);
             let mut outcome = if let Some(preflight) = preflight {
                 // This child is opening a master. Even a natural exit 75
                 // here says nothing about a remote supervisor.
                 let mut detail =
                     "SSH sign-in failed while connecting or logging in to the host".to_owned();
                 append_process_detail(&mut detail, &preflight.snapshot, "SSH", false);
+                preflight.append_offline_hint(&mut detail);
+                // Hosts and Copy use the command detail instead of last_error.
+                // Start a new line so the hint stays out of the command itself.
+                if preflight.tailscale_offline
+                    && let Some(view) = &mut command
+                {
+                    view.detail.push('\n');
+                    view.detail
+                        .push_str(crate::ssh_sign_in::BeforeQuestion::OFFLINE_HINT);
+                }
                 if preflight.timed_out {
                     self.connection_timeout(UnreachableCause::TransportFailure, detail)
                 } else {
@@ -6315,10 +6394,8 @@ impl HostActor {
                 error, diagnostic, ..
             } = &mut outcome
             {
-                *diagnostic = Some(command.map_or_else(
-                    || failure_summary("SSH sign-in", started, error),
-                    CommandFailure::into_view,
-                ));
+                *diagnostic =
+                    Some(command.unwrap_or_else(|| failure_summary("SSH sign-in", started, error)));
             }
             return outcome;
         }
@@ -6356,6 +6433,7 @@ impl HostActor {
                         ConnectionFailure {
                             sign_in: None,
                             sign_in_outcome: None,
+                            loss_incarnation: None,
                             detail: progress.status_command.as_ref().map_or_else(
                                 || error.clone(),
                                 |command| format!("{error}\n{}", command.detail()),
@@ -6405,6 +6483,7 @@ impl HostActor {
                         command.detail()
                     ),
                     sign_in_outcome: None,
+                    loss_incarnation: None,
                 });
             } else if diagnostic.is_none() {
                 *diagnostic = Some(failure_summary(
@@ -7369,7 +7448,7 @@ impl HostActor {
     /// host that goes down one second after a refresh would otherwise
     /// spend most of a cadence looking healthy.
     /// Four things end this phase, and each is a real event rather than a
-    /// timeout on a healthy connection: the peer closing, a refresh that
+    /// timeout on a healthy connection: the transport closing, a refresh that
     /// expired or was refused as identity-stale (see [`RefreshStep`]), and
     /// a nudge from the manager (a registry edit, or an explicit retry).
     /// The nudge case cancels an in-flight refresh and publishes nothing
@@ -7382,6 +7461,10 @@ impl HostActor {
     /// pending would interrupt the reconnection this return is about to
     /// start, which is a redundant dial and never a useful one: the return
     /// already delivers everything a nudge asks for.
+    ///
+    /// Returns the unexpected loss to seed the next ladder. The prior
+    /// loss, if any, stays in Hosts until a kept list arrives (R-FNM4N).
+    #[allow(clippy::too_many_arguments)]
     async fn serve(
         &self,
         client: Arc<SupervisorClient>,
@@ -7390,7 +7473,8 @@ impl HostActor {
         incarnation: u64,
         nudge: &mut NudgeReceiver,
         refresh: &mut watch::Receiver<u64>,
-    ) {
+        mut retained: Option<ConnectionFailure>,
+    ) -> Option<AttemptOutcome> {
         // Anything sent before this connection existed is not about it.
         refresh.mark_unchanged();
         // Connection-local rather than durable: reconnecting must baseline
@@ -7435,10 +7519,10 @@ impl HostActor {
             None,
             PublishGuard::WhileIncarnation(incarnation),
             None,
-            None,
+            retained.clone(),
             None,
         );
-        let mut ended = "the peer closed the connection";
+        let mut ended = ConnectionEnd::Closed;
         // Change hints (`ControlMsg::SessionsChanged`): the supervisor saying
         // something the user can see changed, so poll now. The count is each
         // hint's number; `answered` is the highest one a refresh that STARTED
@@ -7476,7 +7560,7 @@ impl HostActor {
             }
             let mut step = tokio::select! {
                 _ = next_nudge(nudge) => {
-                    ended = "the host was reconfigured or an immediate retry was requested";
+                    ended = ConnectionEnd::Nudged;
                     break;
                 }
                 step = self.refresh_once(&client, identity.as_deref()) => step,
@@ -7509,7 +7593,7 @@ impl HostActor {
                 if step.cache_changed {
                     self.events.bump();
                 }
-                ended = "the host was reconfigured or an immediate retry was requested";
+                ended = ConnectionEnd::Nudged;
                 break;
             }
             let end_connection = step.end_connection;
@@ -7535,6 +7619,9 @@ impl HostActor {
             // A failure is news whether or not the refresh was kept.
             if !(discarded && refresh_ok) {
                 kept_health = step.health;
+                if refresh_ok {
+                    retained = None;
+                }
             }
             #[cfg(test)]
             self.before_refresh_publication().await;
@@ -7556,7 +7643,7 @@ impl HostActor {
                 step.truncated,
                 PublishGuard::WhileCurrent,
                 None,
-                None,
+                retained.clone(),
                 None,
             );
             // The publication gate may have yielded to a retarget. Hold the
@@ -7659,7 +7746,7 @@ impl HostActor {
                 } => {}
                 nudge = next_nudge(nudge) => {
                     let _ = nudge;
-                    ended = "the host was reconfigured or an immediate retry was requested";
+                    ended = ConnectionEnd::Nudged;
                     break;
                 }
                 // A change hint (or one still owed, above): refresh now
@@ -7677,24 +7764,16 @@ impl HostActor {
                 } => {}
             }
         }
-        // Whatever ended this connection, the nudge that may also have
-        // arrived has now been ANSWERED, so it must not survive to
-        // interrupt the reconnection. Returning from here is precisely what
-        // a nudge asks for — [`Self::run`] reloads the row and dials with a
-        // fresh active window on the very next pass — and the two are
-        // racing on every retarget: the manager withdraws the client (which
-        // retires it, signalling `closed`) and then nudges, so both arms of
-        // the select above are ready at once and either may win. When
-        // `closed` won, a nudge left behind here would cut the new
-        // destination's dial short the instant it was made, and the actor
-        // would dial the same address a second time to no purpose — an ssh
-        // child spawned and killed for nothing on the real transport, and
-        // a connection the peer must tear down again.
-        let _ = taken_nudge(nudge);
+        // Connected minted a new token. Sample it with the client so a
+        // withdrawal after the R-FNM4N loss check also wins the publish.
+        let (current, loss) = {
+            let status = self.status.borrow();
+            (status.incarnation, ended.loss(&status, &client, nudge))
+        };
         info!(
             connected_for_secs = connected_at.elapsed().as_secs(),
             destination = %self.destination(),
-            reason = ended,
+            reason = ?ended,
             "dropped the connection to the host supervisor; re-entering active retries"
         );
         // The policy that settled this connection's waiting spells goes with
@@ -7704,18 +7783,10 @@ impl HostActor {
         // the connection, and the next accepted listing clears a mark whose
         // session is over, which withdraws its alert.
         self.ntfy.cancel_host_waiting(self.id);
-        // Dropping the last handle is what actually tears the transport
-        // down (see `SupervisorClient`'s task-weakness discipline), so the
-        // client must leave the published status before the next attempt
-        // opens a second connection to the same host.
-        self.publish(
-            HostState::Connecting {
-                attempt: 0,
-                stage: ConnectionStage::WaitingToConnect,
-                last_error: None,
-            },
-            None,
-        );
+        // Retire the client before the reload. Even this first Connecting
+        // snapshot should explain why the connection went away.
+        self.publish_connecting(0, current, loss.as_ref());
+        loss
     }
 
     /// Clear the blocked mark of every session on this host that the listing
@@ -7841,7 +7912,9 @@ impl HostActor {
                             self.cadence.refresh_timeout
                         ),
                     },
-                    end_connection: Some("the host stopped answering its session list"),
+                    end_connection: Some(ConnectionEnd::RefreshTimeout(
+                        self.cadence.refresh_timeout,
+                    )),
                     live: LiveSessions::Retain,
                     truncated: None,
                     cache_changed: false,
@@ -8027,9 +8100,9 @@ impl HostActor {
                     alert_observations: None,
                     health: RefreshHealth::Failed { error },
                     end_connection: if superseded {
-                        Some("this connection's identity is no longer the row's")
+                        Some(ConnectionEnd::IdentitySuperseded)
                     } else if removed {
-                        Some("this host's registry row is gone")
+                        Some(ConnectionEnd::Removed)
                     } else {
                         None
                     },
@@ -8102,42 +8175,32 @@ impl HostActor {
         );
     }
 
-    /// Publish this actor's state and its live client together, logging
-    /// the transition when the PHASE changed.
-    ///
-    /// The phase check is what keeps the trail readable: a connected
-    /// host republishes its status on every refresh tick, and logging each
-    /// of those as a transition would bury the handful of lines that
-    /// describe what actually happened to the host. Per-event detail
-    /// (which attempt, which identity, why a refresh failed) is logged at
-    /// the point of decision instead, where the evidence is in hand.
-    fn publish(&self, state: HostState, client: Option<Arc<SupervisorClient>>) {
-        self.publish_with_live(state, client, LiveSessions::Clear);
-    }
-
-    /// [`Self::publish`] with an explicit disposition for the in-memory
-    /// list an identity-less host serves from (see [`LiveSessions`]).
-    ///
-    /// Separate from `publish` only so the ordinary call sites cannot get it
-    /// wrong: every transition OUT of a live connection must drop that list,
-    /// and defaulting to [`LiveSessions::Clear`] is what makes forgetting to
-    /// think about it produce the safe answer rather than a host serving
-    /// sessions it can no longer see.
-    fn publish_with_live(
-        &self,
-        state: HostState,
-        client: Option<Arc<SupervisorClient>>,
-        live: LiveSessions,
-    ) {
-        self.publish_refresh(
-            state,
-            client,
-            live,
-            None,
-            PublishGuard::Always,
-            None,
-            None,
-            None,
+    /// The disconnect and the next ladder both publish attempt zero.
+    /// Keep their public reason and private detail together across the
+    /// row reload, under each publication's own withdrawal guard.
+    fn publish_connecting(&self, attempt: u32, incarnation: u64, last: Option<&AttemptOutcome>) {
+        let (last_error, diagnostic, launch_error) = match last {
+            Some(AttemptOutcome::Failed {
+                error,
+                diagnostic,
+                launch_error,
+                ..
+            }) => (
+                Some(error.clone()),
+                diagnostic.clone(),
+                launch_error.clone(),
+            ),
+            _ => (None, None, None),
+        };
+        self.set_state(
+            HostState::Connecting {
+                attempt,
+                stage: ConnectionStage::WaitingToConnect,
+                last_error,
+            },
+            incarnation,
+            diagnostic,
+            launch_error,
         );
     }
 
@@ -8228,7 +8291,6 @@ impl HostActor {
             // A guarded publish that a withdrawal has overtaken is dropped
             // whole. See `PublishGuard`.
             let overtaken = match guard {
-                PublishGuard::Always => false,
                 PublishGuard::WhileCurrent => {
                     !same_connection(status.client.as_ref(), client.as_ref())
                 }
@@ -8304,9 +8366,9 @@ impl HostActor {
                 // connection that delivered the list.
                 status.complete_list_of = (!truncated).then_some(status.incarnation);
             }
-            // A question or a fresh retry ladder can erase last_error. Keep
-            // the completed attempt separate from that progress. A settled
-            // refusal or a successful connection replaces both together.
+            // A question or a fresh ladder can erase last_error. Keep the
+            // diagnostic separate from progress. For Connected, serve
+            // supplies any loss that still applies (R-FNM4N).
             let replace = diagnostic.is_some() || !matches!(state, HostState::Connecting { .. });
             // Automatic probes can update the diagnosis while the last
             // user result stays put. Leaving Unreachable ends both the
@@ -8329,7 +8391,7 @@ impl HostActor {
                 status.connection_failure = diagnostic;
             }
             // Stage updates carry last_error forward without resupplying
-            // either diagnosis. A fresh ladder has no last_error at all.
+            // either diagnosis. A fresh ladder can start without last_error.
             if replace
                 || !matches!(
                     state,
@@ -9713,7 +9775,8 @@ mod tests {
     }
 
     /// A silent preflight on the startup dial is an ordinary connection timeout. The actor keeps its retry
-    /// ladder, but the next attempt must lose the startup focus eligibility of the first one.
+    /// ladder and reports Tailscale's offline hint, but the next attempt must lose the startup
+    /// focus eligibility of the first one.
     #[farhelm_testtrace::test]
     async fn silent_ssh_preflight_keeps_the_retry_ladder_and_limits_startup_origin() {
         struct SilentPreflight {
@@ -9737,11 +9800,16 @@ mod tests {
                     if !startup {
                         return std::future::pending().await;
                     }
-                    Err(crate::ssh_sign_in::BeforeQuestion {
+                    Err(anyhow::Error::new(crate::ssh_sign_in::BeforeQuestion {
                         snapshot: SshObservation::new().snapshot(),
                         timed_out: true,
-                    }
-                    .into())
+                        tailscale_offline: true,
+                    })
+                    .context(CommandFailure::reason(
+                        "SSH sign-in timed out",
+                        true,
+                        "",
+                    )))
                 })
             }
 
@@ -9807,6 +9875,22 @@ mod tests {
             assert!(
                 error.contains("connecting or logging in to the host"),
                 "{error}"
+            );
+            assert!(
+                error.ends_with("Tailscale reports the host as offline."),
+                "{error}"
+            );
+            let detail = manager
+                .snapshots()
+                .into_iter()
+                .find(|row| row.id == host)
+                .unwrap()
+                .connection_failure
+                .unwrap()
+                .detail;
+            assert!(
+                detail.ends_with("\nTailscale reports the host as offline."),
+                "{detail}"
             );
             assert_eq!(
                 observed.recv().await,
@@ -13091,6 +13175,206 @@ mod tests {
             .wait_for_state(host, HostState::is_connected)
             .await
             .expect("actor is running");
+    }
+
+    /// A quick reconnect can hide why a flapping host keeps disappearing.
+    /// Both kinds of loss must survive attempt zero, a new hello, a
+    /// discarded list and a refusal, ending with the first list we keep.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_lost_connection_keeps_its_reason_until_a_refresh_succeeds() {
+        for (timeout, step, reason) in [
+            (
+                false,
+                "Maintaining the host connection",
+                "The connection to the host closed",
+            ),
+            (
+                true,
+                "Refreshing sessions",
+                "Connection dropped because the host did not list its sessions within 7s",
+            ),
+        ] {
+            let cadence = Cadence {
+                refresh_timeout: Duration::from_secs(7),
+                ..quiet_cadence()
+            };
+            let fixture = fixture(cadence, |store, transport| async move {
+                let host = store
+                    .add_ssh_host("loss.example", None, None)
+                    .await
+                    .unwrap();
+                transport.set_script(host, Script::default());
+            })
+            .await;
+            let (host, _) = connected_hinting_host(&fixture).await;
+            let manager = &fixture.manager;
+            let transport = &fixture.transport;
+            let mut published = status_receiver(manager, host);
+            assert!(published.borrow().connection_failure.is_none());
+            assert_eq!(transport.attempts(host).len(), 1);
+            let lost_incarnation = published.borrow().incarnation;
+
+            // Stop the second dial before setup completes. Seeing the
+            // disconnect's own brief Connecting publish wouldn't prove
+            // that the next ladder carried the reason through the reload.
+            let setup = Arc::new(tokio::sync::Semaphore::new(0));
+            transport.edit(host, |script| {
+                script.browser_gate = Some(setup.clone());
+                script.silent_list = timeout;
+            });
+            if timeout {
+                assert!(manager.refresh_now(host));
+            } else {
+                transport.kill_connections();
+            }
+            let bound = Duration::from_secs(15);
+            tokio::time::timeout(bound, transport.wait_for_attempts(host, 2))
+                .await
+                .unwrap_or_else(|_| panic!("no redial: {:?}", manager.state(host)));
+            assert!(matches!(&published.borrow().state,
+                HostState::Connecting { attempt: 0, last_error: Some(error), .. } if error == reason));
+            let loss = Some(ConnectionFailure {
+                detail: format!("{step}\n{reason}"),
+                sign_in: None,
+                sign_in_outcome: None,
+                loss_incarnation: Some(lost_incarnation),
+            });
+            assert_eq!(published.borrow().connection_failure, loss);
+
+            let list = Arc::new(tokio::sync::Semaphore::new(0));
+            let before = transport.requests(host).len();
+            transport.edit(host, |script| {
+                script.silent_list = false;
+                script.list_gate = Some(list.clone());
+            });
+            setup.add_permits(1);
+            wait_for_requests(&fixture, host, before, "first list after reconnect").await;
+            assert!(matches!(
+                published.borrow().state,
+                HostState::Connected {
+                    last_refresh: RefreshHealth::Pending,
+                    ..
+                }
+            ));
+            assert_eq!(published.borrow().connection_failure, loss);
+
+            // Seed while the first reply is held. The next request proves
+            // the actor finished discarding that reply (R-7TRZ7).
+            let current = manager.status(host).unwrap();
+            let claim = SessionClaim {
+                host,
+                is_session_owned: current.is_session_owned,
+                entry_uuid: current.entry_uuid.clone(),
+                incarnation: current.incarnation,
+                identity: Some("identity-a".into()),
+            };
+            manager
+                .remember_session(
+                    &claim,
+                    &crate::store::CachedRow::new(host, session("seed", 1)).unwrap(),
+                )
+                .await
+                .unwrap();
+            transport.edit(host, |script| {
+                script.list_error = Some("list refused".into())
+            });
+            assert!(manager.refresh_now(host));
+            list.add_permits(1);
+            wait_for_requests(&fixture, host, before + 1, "second list after the discard").await;
+            assert!(matches!(
+                published.borrow().state,
+                HostState::Connected {
+                    last_refresh: RefreshHealth::Pending,
+                    ..
+                }
+            ));
+            assert_eq!(published.borrow().connection_failure, loss);
+
+            list.add_permits(1);
+            let _ = tokio::time::timeout(bound, published.wait_for(|status| matches!(
+                &status.state, HostState::Connected { last_refresh: RefreshHealth::Failed { error }, .. } if error.contains("list refused")
+            ))).await.unwrap_or_else(|_| panic!("no list refusal: {:?}", manager.state(host))).unwrap();
+            assert_eq!(published.borrow().connection_failure, loss);
+            // A manual Retry supplies no new loss. The new hello still
+            // hasn't answered the list that would clear the previous one.
+            let before_retry = transport.requests(host).len();
+            transport.edit(host, |script| {
+                script.list_error = None;
+                script.browser_gate = None;
+            });
+            manager.retry_now(host).await.unwrap();
+            wait_for_requests(&fixture, host, before_retry, "first list after Retry").await;
+            assert!(matches!(
+                published.borrow().state,
+                HostState::Connected {
+                    last_refresh: RefreshHealth::Pending,
+                    ..
+                }
+            ));
+            assert_eq!(published.borrow().connection_failure, loss);
+            list.add_permits(1);
+            let _ = tokio::time::timeout(
+                bound,
+                published.wait_for(|status| {
+                    matches!(
+                        status.state,
+                        HostState::Connected {
+                            last_refresh: RefreshHealth::Ok { .. },
+                            ..
+                        }
+                    )
+                }),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("no successful refresh: {:?}", manager.state(host)))
+            .unwrap();
+            assert!(published.borrow().connection_failure.is_none());
+            assert_eq!(transport.attempts(host).len(), 3);
+        }
+    }
+
+    /// Exercise the closed arm directly. Letting select pick a winner
+    /// could pass by taking the nudge every time, missing the interval
+    /// between withdrawal and the manager sending that nudge.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_closed_connection_racing_a_nudge_does_not_report_a_loss() {
+        let fixture = fixture(quiet_cadence(), |store, transport| async move {
+            let host = store
+                .add_ssh_host("withdraw.example", None, None)
+                .await
+                .unwrap();
+            transport.set_script(host, Script::default());
+        })
+        .await;
+        let (host, _) = connected_hinting_host(&fixture).await;
+        let live = status_receiver(&fixture.manager, host).borrow().clone();
+        let client = live.client.as_ref().unwrap();
+        let (sender, mut nudge) = pending_nudge(false);
+        let closed = ConnectionEnd::Closed;
+        // Retry leaves the live client in place. The unread interrupt
+        // is the only evidence that this disconnect was requested.
+        assert!(closed.loss(&live, client, &mut nudge).is_none());
+        assert!(taken_nudge(&mut nudge).is_none());
+        assert!(closed.loss(&live, client, &mut nudge).is_some());
+
+        // Retarget and adoption both withdraw the client before nudging.
+        // Reproduce the shared boundary even when the nudge is still to come.
+        let mut withdrawn = live.clone();
+        assert!(withdrawn.withdraw_connection().is_some());
+        assert!(closed.loss(&withdrawn, client, &mut nudge).is_none());
+        Nudge::send(&sender, true, None);
+        assert!(closed.loss(&withdrawn, client, &mut nudge).is_none());
+        assert!(taken_nudge(&mut nudge).is_none());
+
+        // Isolate Suspend's hold check from its withdrawal and nudge.
+        let mut held = live.clone();
+        held.hold = Some(held.incarnation);
+        assert!(closed.loss(&held, client, &mut nudge).is_none());
+        assert!(
+            ConnectionEnd::IdentitySuperseded
+                .loss(&live, client, &mut nudge)
+                .is_none()
+        );
     }
 
     /// A dial that CONNECTS and then says nothing must cost one attempt,

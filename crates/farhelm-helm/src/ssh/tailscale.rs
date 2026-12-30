@@ -89,6 +89,9 @@ pub(crate) async fn lock_destination_files(directory: PathBuf) -> DestinationFil
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TailscaleSshAccess {
     address: IpAddr,
+    /// Only explains a failed login. A stale status must neither prevent
+    /// dialing nor change the peer or the master we trust (R-B9B3D).
+    pub(crate) peer_online: Option<bool>,
     known_hosts: String,
     proxy: String,
     control_dir: PathBuf,
@@ -124,7 +127,7 @@ impl TailscaleSshAccess {
         destination: &str,
     ) -> anyhow::Result<Self> {
         let host = destination_host(destination)?;
-        let (contents, address, proxy) = resolve_peer(program, host).await?;
+        let (contents, address, proxy, peer_online) = resolve_peer(program, host).await?;
         let path = known_hosts_path(state, destination, &contents)?;
         let known_hosts = super::ssh_config_path_option(
             "UserKnownHostsFile",
@@ -139,6 +142,7 @@ impl TailscaleSshAccess {
             publish_destination_files(state, runtime, destination, path, contents).await?;
         Ok(Self {
             address,
+            peer_online,
             known_hosts,
             proxy,
             control_dir,
@@ -413,7 +417,10 @@ fn status_command(program: &Path) -> tokio::process::Command {
 
 /// Resolve the peer before dropping the command observation. A stopped daemon or a missing key is
 /// also a failure at this step. Once we have the pins, errors publishing them are local file errors.
-async fn resolve_peer(program: &Path, host: &str) -> anyhow::Result<(String, IpAddr, String)> {
+async fn resolve_peer(
+    program: &Path,
+    host: &str,
+) -> anyhow::Result<(String, IpAddr, String, Option<bool>)> {
     use tokio::io::AsyncReadExt as _;
 
     // Keep what we observed if a wrapper prints an error and stalls, or exits leaving a pipe open.
@@ -463,13 +470,13 @@ async fn resolve_peer(program: &Path, host: &str) -> anyhow::Result<(String, IpA
             success,
             "Could not read Tailscale status. Check that it is running and retry."
         );
-        let (address, keys) = status.resolve(host)?;
+        let (address, keys, online) = status.resolve(host)?;
         let proxy = if status.tun {
             "ProxyCommand=none".into()
         } else {
             proxy_option(program)?
         };
-        Ok((key_lines(address, keys)?, address, proxy))
+        Ok((key_lines(address, keys)?, address, proxy, online))
     };
     resolve().map_err(|error| status_failure(program, exit, &stderr, unparsed_stdout, error))
 }
@@ -657,6 +664,8 @@ struct Tailnet {
 #[serde(rename_all = "PascalCase")]
 struct Peer {
     #[serde(default)]
+    online: Option<bool>,
+    #[serde(default)]
     sharee_node: bool,
     host_name: String,
     #[serde(rename = "DNSName")]
@@ -697,7 +706,7 @@ impl Status {
     /// The chosen peer supplies both the address and the keys. Decide whether the user gave
     /// an explicit address before matching anything, so even a single-label DNSName in status
     /// can't turn a short name into an exact match outside the local tailnet (R-8NGCK).
-    fn resolve(&self, host: &str) -> anyhow::Result<(IpAddr, &[String])> {
+    fn resolve(&self, host: &str) -> anyhow::Result<(IpAddr, &[String], Option<bool>)> {
         let name = host.trim_end_matches('.');
         let exact_ip = host.parse::<IpAddr>().ok();
         let suffix = self.local_suffix();
@@ -741,7 +750,7 @@ impl Status {
             .or_else(|| addresses.iter().copied().find(IpAddr::is_ipv4))
             .or_else(|| addresses.first().copied())
             .context("Tailscale does not advertise a network address for that node.")?;
-        Ok((address, keys))
+        Ok((address, keys, peer.online))
     }
 
     /// A machine can report any hostname. Only consider it for a connection if there are
@@ -1112,7 +1121,7 @@ mod tests {
             let mut peers = others.clone();
             peers.push(real);
             let status = status_of("helm.tail.example.", &peers);
-            let (address, keys) = status.resolve("dev").unwrap();
+            let (address, keys, _) = status.resolve("dev").unwrap();
             assert_eq!(address, real.2.parse::<IpAddr>().unwrap(), "{others:?}");
             assert_eq!(keys, [format!("ssh-ed25519 {}", real.2)]);
 
@@ -1144,7 +1153,7 @@ mod tests {
         json["Peer"]["nodekey:100.100.3.4"]["ShareeNode"] = true.into();
         json["Peer"]["nodekey:100.100.3.5"]["ShareeNode"] = true.into();
         let status: Status = serde_json::from_value(json).unwrap();
-        let (address, _) = status.resolve("Dev").unwrap();
+        let (address, ..) = status.resolve("Dev").unwrap();
         assert_eq!(address, "100.100.3.1".parse::<IpAddr>().unwrap());
         let error = status.resolve("twin").unwrap_err().to_string();
         assert!(error.contains("More than one Tailscale node"), "{error}");
@@ -1194,7 +1203,7 @@ mod tests {
             json["CurrentTailnet"] = current;
             json["MagicDNSSuffix"] = legacy.into();
             let status: Status = serde_json::from_value(json.clone()).unwrap();
-            let (address, keys) = status.resolve("DEV.").unwrap();
+            let (address, keys, _) = status.resolve("DEV.").unwrap();
             assert_eq!(address, ip.parse::<IpAddr>().unwrap());
             assert_eq!(keys, [format!("ssh-ed25519 {ip}")]);
         }
@@ -1218,7 +1227,7 @@ mod tests {
             for &(_, dns, ip) in outside {
                 assert!(error.contains(dns), "{error}");
                 for host in [dns, ip] {
-                    let (address, keys) = status.resolve(host).unwrap();
+                    let (address, keys, _) = status.resolve(host).unwrap();
                     assert_eq!(address, ip.parse::<IpAddr>().unwrap());
                     assert_eq!(keys, [format!("ssh-ed25519 {ip}")]);
                 }
@@ -1370,7 +1379,7 @@ mod tests {
             ("build.tail.example", "100.100.12.35", "ssh-ed25519 BBBB"),
             ("build", "100.100.12.35", "ssh-ed25519 BBBB"),
         ] {
-            let (actual, keys) = status.resolve(host).unwrap();
+            let (actual, keys, _) = status.resolve(host).unwrap();
             assert_eq!(actual, ip.parse::<IpAddr>().unwrap());
             assert_eq!(keys, [key]);
         }
@@ -2251,6 +2260,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn all_shared_operations_keep_the_pinned_transport() {
         let access = SshAccess::Tailscale(TailscaleSshAccess {
+            peer_online: None,
             address: "100.100.12.34".parse().unwrap(),
             known_hosts: "UserKnownHostsFile=/tmp/pins".into(),
             proxy: "ProxyCommand=none".into(),

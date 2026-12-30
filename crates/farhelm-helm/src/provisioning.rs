@@ -9203,6 +9203,7 @@ mod tests {
                         return Err(crate::ssh_sign_in::BeforeQuestion {
                             snapshot: crate::transport::SshObservation::new().snapshot(),
                             timed_out: true,
+                            tailscale_offline: false,
                         }
                         .into());
                     }

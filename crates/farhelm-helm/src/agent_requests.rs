@@ -6886,6 +6886,7 @@ mod tests {
             detail: "private-ssh-error".into(),
             sign_in: Some("private-ssh-error".into()),
             sign_in_outcome: Some(farhelm_proto::ui_channel::SignInOutcome::Rejected),
+            loss_incarnation: None,
         });
         let gui = serde_json::to_value(&view).unwrap();
         assert_eq!(gui["connection_failure"]["detail"], "private-ssh-error");

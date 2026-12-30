@@ -1547,6 +1547,7 @@ fn sign_in_uses_the_completed_attempt_or_only_the_known_phase() {
         detail: format!("{sign_in}\nCommand: ssh private.invalid"),
         sign_in: Some(sign_in.clone()),
         sign_in_outcome: None,
+        loss_incarnation: None,
     });
     let attempt = card(&host);
     let (_, remedy, detail) = lines(&attempt);

@@ -170,10 +170,12 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 - R-HJNNB: Reconnecting to a host uses bounded retries, then periodic low-frequency re-probing, so a host that comes
   back resurfaces by itself.
 - R-FNM4N: For a failed host connection, Hosts identifies the failed step and whether SSH started for that step. An
-  environment status result or timeout without command evidence says nothing about SSH. Within the running helm the last
-  failure stays available separately from current progress through backoff and automatic or manual retries. It ends when
-  the connection succeeds, the host settles in another state (a new failure, a refusal, version skew, Suspended or
-  Stopped), or the target or connection changes (an edit, an adoption, or a Suspend, Resume or removal hold).
+  environment status result, a timeout without command evidence or the loss of a live connection says nothing about SSH.
+  Within the running helm the last failure stays available separately from current progress through backoff and
+  automatic or manual retries. It ends when the connection succeeds, except that the reason a live connection was lost
+  stays until a session list refresh succeeds. It also ends when the host settles in another state (a new failure, a
+  refusal, version skew, Suspended or Stopped), or the target or connection changes (an edit, an adoption, or a Suspend,
+  Resume or removal hold).
 - R-H3RQE: When a local command prevents a host connection, Hosts shows which step failed, whether SSH started for that
   step, the executable and arguments, the exit status when available and the command’s actual error text. Include
   unexpected text on standard output even on exit 0. Show unfamiliar errors too. Bound the excerpt, mark truncation and
@@ -877,7 +879,16 @@ nor contact with a supervisor.
 A settled state other than a new failure carries its own diagnosis and remedy, so it replaces the retained failure
 rather than standing beside it.
 
-enforced_by: review
+A live connection is lost when the host stops answering its session list (R-F15QJ) or the connection closes while the
+entry's settings and holds are unchanged. Its reason also shows while Farhelm reconnects. A disconnect for an edit, an
+adoption, a hold or a Retry is not a loss and leaves no reason. A session list refresh that fails after reconnecting
+keeps the reason.
+
+A badly loaded host can reconnect within seconds and be lost again, so ending the reason on reconnecting would hide it
+every time.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::a_lost_connection_keeps_its_reason_until_a_refresh_succeeds,
+test:crates/farhelm-helm/src/manager.rs::a_closed_connection_racing_a_nudge_does_not_report_a_loss, review
 
 ### R-H3RQE: Command errors in Hosts and Copy
 
@@ -892,7 +903,7 @@ other protections for secrets. A user’s own script can print sensitive text in
 every secret in arbitrary text. Keep the new command details out of agent replies and logs. The existing SSH log relay
 is unchanged.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-helm/src/transport.rs::ssh_configuration_errors_stay_out_of_agent_refusals, review
 
 ### R-XTWEW: Remote shell startup output
 

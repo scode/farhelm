@@ -244,14 +244,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     to Start, Restart, or Replace. Effort: `efforts/user-experience-tweaks.md`. Plan:
     `plans/queue/launcher-form-and-confirm-copy.md`.
 
-- - **Host refusals, version-mismatch advice, local-supervisor state, and SSH diagnostics.** Replace internal host
-    numbers, raw debug text, and planning or probe jargon in host refusals; name the existing host when adding a
-    duplicate machine; point version-mismatch advice to Update in Hosts or updating this computer; align the local
-    no-supervisor state with stopped-host status and remedy-first layout; replace removed-duplicate host numbers with
-    Retry advice for SSH and non-SSH hosts alike; and surface missing `ssh`, broken `~/.ssh/config`, offline Tailscale
-    peer hints, and dropped-connection reasons. Effort: `efforts/user-experience-tweaks.md`. Plan:
-    `plans/queue/host-connection-and-ssh-diagnostics.md`.
-
 - - **Hosts panel diagnostics, upload progress, and menu states.** Stop repeating identical connection errors inside
     Hosts details, explain connected Too new hosts in details for keyboard and mouse users, clean up failed-deletion
     lines and menu Retry advice, drop frozen tunnel retry countdowns, disambiguate hosts sharing a short name in
