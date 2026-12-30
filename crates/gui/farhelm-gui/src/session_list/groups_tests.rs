@@ -589,14 +589,19 @@ fn a_group_menu_stays_open_while_its_items_stay_the_same(cx: &mut TestAppContext
     assert_eq!(focused_id(cx).as_deref(), Some("session-menu-group/10"));
 }
 
-/// Marked New group opens one draft for the selection. Cancel preserves
-/// the marks and returns to their menu. A save sends one request and clears
-/// them at dispatch. After a refusal, closing the editor must land focus
-/// somewhere Tab can work, since the marked menu is already gone.
+/// A duplicate name should cost the user only a name change. Cancel before or after a refusal returns
+/// to the marked menu button with both rows still marked. Retrying in the dialog sends one request for
+/// the same rows and clears the marks only on the successful reply (R-YF39B).
 #[gpui::test]
-fn marked_new_group_sends_one_request_and_clears_marks_at_dispatch(cx: &mut TestAppContext) {
+fn marked_new_group_keeps_marks_through_refusal_and_clears_them_on_success(
+    cx: &mut TestAppContext,
+) {
     use super::marking::{Gesture, MENU_TOGGLE_ID};
-    let state = grouped_snapshot(&[session("a"), session("b")], Vec::new());
+    use super::marking_tests::markers;
+    let state = grouped_snapshot(
+        &[session("a"), session("b"), session("c").grouped(10)],
+        vec![group(10, "work", 1, false)],
+    );
     let (mut fake, list, cx) = super::marking_tests::open_list(cx, state);
     let _ = group_commands(&mut fake);
     cx.update(|_, cx| {
@@ -606,43 +611,45 @@ fn marked_new_group_sends_one_request_and_clears_marks_at_dispatch(cx: &mut Test
         })
     });
     test_support::settle(cx);
-    assert!(
-        drawn(cx, MENU_TOGGLE_ID),
-        "premise: two session rows are marked"
-    );
+    assert_eq!(markers(cx), ["a", "b"]);
     let open = |cx: &mut gpui::VisualTestContext| {
         test_support::click(cx, MENU_TOGGLE_ID);
         test_support::click(cx, "session-marked-menu-group");
         test_support::click(cx, "session-marked-menu-group-new");
-        assert!(drawn(cx, "rename-field"));
+        assert!(test_support::focus_in(cx, "rename-field"));
     };
     open(cx);
     test_support::keys(cx, "escape");
-    assert!(drawn(cx, MENU_TOGGLE_ID));
-    assert_eq!(
-        test_support::focused_id(cx).as_deref(),
-        Some(MENU_TOGGLE_ID)
-    );
+    assert_eq!(markers(cx), ["a", "b"]);
+    assert_eq!(focused_id(cx).as_deref(), Some(MENU_TOGGLE_ID));
     assert!(group_commands(&mut fake).is_empty());
-    open(cx);
-    test_support::keys(cx, "w o r k enter");
-    let [create] = &group_commands(&mut fake)[..] else {
-        panic!("one request for both sessions")
+    let request = |fake: &mut FakeHelm, name: &str| {
+        let [create] = &group_commands(fake)[..] else {
+            panic!("one request for both sessions")
+        };
+        assert_eq!(create.path, "/api/session-groups");
+        assert_eq!(create.method, Method::Post);
+        assert_eq!(
+            create.body,
+            Some(json!({"name": name, "sessions": ["a", "b"]}))
+        );
+        create.id
     };
-    assert_eq!(create.path, "/api/session-groups");
-    assert_eq!(create.method, Method::Post);
-    assert_eq!(
-        create.body,
-        Some(json!({"name": "work", "sessions": ["a", "b"]}))
-    );
-    assert!(!drawn(cx, MENU_TOGGLE_ID));
-    fake.reply(create.id, 400, Some(json!("a group already has that name")));
-    test_support::settle(cx);
-    assert!(drawn(cx, "rename-field"));
-    assert_eq!(
-        label_of(cx, "rename-refusal").as_deref(),
-        Some("a group already has that name")
-    );
+    let refuse = |fake: &mut FakeHelm, cx: &mut gpui::VisualTestContext| {
+        open(cx);
+        test_support::keys(cx, "w o r k enter");
+        let create = request(fake, "work");
+        assert_eq!(markers(cx), ["a", "b"]);
+        fake.reply(create, 400, Some(json!("a group already has that name")));
+        test_support::settle(cx);
+        assert!(test_support::focus_in(cx, "rename-field"));
+        assert_eq!(markers(cx), ["a", "b"]);
+        assert_eq!(
+            label_of(cx, "rename-refusal").as_deref(),
+            Some("a group already has that name")
+        );
+    };
+    refuse(&mut fake, cx);
     // The refusal is a tab stop whose name says which dialog it belongs to (R-SA17S).
     assert_eq!(
         label_of(cx, "rename-body-stop").as_deref(),
@@ -650,12 +657,26 @@ fn marked_new_group_sends_one_request_and_clears_marks_at_dispatch(cx: &mut Test
     );
     test_support::keys(cx, "escape");
     assert!(!drawn(cx, "rename-field"));
-    assert!(!drawn(cx, MENU_TOGGLE_ID));
-    test_support::keys(cx, "tab");
-    assert!(
-        test_support::focused_id(cx).is_some(),
-        "Tab can reach a drawn control after the editor closes"
+    assert_eq!(markers(cx), ["a", "b"]);
+    assert_eq!(focused_id(cx).as_deref(), Some(MENU_TOGGLE_ID));
+
+    refuse(&mut fake, cx);
+    test_support::keys(cx, "s enter");
+    let retry = request(&mut fake, "works");
+    // The roster can reach the window a frame before the reply (R-6XCCZ).
+    push_membership(
+        &mut fake,
+        cx,
+        &["a", "b", "c"],
+        vec![group(10, "work", 1, false), group(20, "works", 2, false)],
+        &[session("a").grouped(20), session("b").grouped(20)],
     );
+    assert_eq!(markers(cx), ["a", "b"]);
+    fake.reply(retry, 200, None);
+    test_support::settle(cx);
+    assert!(!drawn(cx, "rename-field"));
+    assert!(!drawn(cx, MENU_TOGGLE_ID));
+    assert!(markers(cx).is_empty());
 }
 
 /// Why this matters: the button here is Create, so a line that something was "not saved" would leave the user wondering

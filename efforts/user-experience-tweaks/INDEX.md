@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (11)
 - [Requests and approvals](#requests-and-approvals) (4)
-- [Sessions and window controls](#sessions-and-window-controls) (37)
+- [Sessions and window controls](#sessions-and-window-controls) (34)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (16)
 - [Tunnels](#tunnels) (3)
@@ -497,9 +497,6 @@
 
 ## Sessions and window controls
 
-- [`new-group-refusal-loses-marks.md`](new-group-refusal-loses-marks.md) — A refused New group loses the marked sessions
-  even though none moved.
-
 - [`waiting-limits-named-only-under-ntfy.md`](waiting-limits-named-only-under-ntfy.md) — The Session waiting sound
   promises a bell when a session waits, and the Waiting filter says 'No waiting sessions', but for Grok, OMP, Goose, Pi
   and custom agents Farhelm cannot tell; only the ntfy form says so.
@@ -538,14 +535,6 @@
 - [`running-mark-hides-restart-replace.md`](running-mark-hides-restart-replace.md) — After a reboot, one still-running
   session among the marked ones makes Restart/Replace disappear from the marked bar and menu, and nothing says why or
   which session is the cause.
-
-- [`disabled-restart-replace-help-misleads.md`](disabled-restart-replace-help-misleads.md) — When marked sessions only
-  need their container resumed, the disabled Restart/Replace says something is running or the host "isn't ready". In
-  mixed selections it sends "retired" sessions to a command they don't have.
-
-- [`suspend-skip-reason-hides-already-suspended.md`](suspend-skip-reason-hides-already-suspended.md) — When a marked
-  sandbox is already suspended, bulk Suspend lists it as skipped because the action "is unavailable in the host's
-  current state", without saying that the sandbox is already suspended.
 
 - [`pin-to-top-stays-inside-group.md`](pin-to-top-stays-inside-group.md) — Pin to top says it keeps the session above
   unpinned ones, but a session in a group moves only to the top of that group, below other groups' unpinned sessions and

@@ -339,9 +339,16 @@ fn a_disabled_batch_explains_both_a_retired_and_a_running_agent(cx: &mut TestApp
     mark(cx, &["session-row-a", "session-row-b"]);
     assert_eq!(count(cx).as_deref(), Some("2 marked"));
     let help = hover_help(cx, START_ID).expect("the unavailable action explains why");
-    for words in ["Replace with", "retired sessions", "may still be running"] {
+    for words in [
+        "older versions of Farhelm",
+        "an agent it no longer supports",
+        "Replace with…",
+        "may still be running",
+        "needs resuming or is being deleted",
+    ] {
         assert!(help.contains(words), "{help}");
     }
+    assert!(!help.contains("retired sessions"), "{help}");
     test_support::click(cx, START_ID);
     test_support::settle(cx);
     assert!(settle_queries(&mut fake).is_empty());
@@ -2258,10 +2265,8 @@ fn a_hidden_row_keeps_its_bulk_check_and_a_changed_offer_is_refused_locally(
     assert!(settle_queries(&mut fake).is_empty());
 }
 
-/// Why this matters: the plan offers the action only while "at least one marked session can be restarted or replaced";
-/// a button that looks ready but starts nothing would leave the user guessing. Specified: with a and b not resumable
-/// and their terminals gone while their agents read as running, both marked, the bar draws Restart/Replace with
-/// [`NONE_CAN_START`] as its help, and a click sends nothing and leaves no line.
+/// The disabled button can't put advice on the rows. When Replace could end either agent, its help must
+/// point to individual confirmation. A click sends nothing and leaves no line.
 #[gpui::test]
 fn the_button_is_unavailable_while_no_marked_session_could_start(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
@@ -2273,7 +2278,13 @@ fn the_button_is_unavailable_while_no_marked_session_could_start(cx: &mut TestAp
     );
     requests(&mut fake);
     mark(cx, &["session-row-a", "session-row-b"]);
-    assert_eq!(hover_help(cx, START_ID).as_deref(), Some(NONE_CAN_START));
+    assert_eq!(count(cx).as_deref(), Some("2 marked"));
+    assert_eq!(
+        hover_help(cx, START_ID).as_deref(),
+        Some(
+            "Marked sessions may still be running, and Replace would end them. Use Replace from the session menu to confirm."
+        )
+    );
     test_support::click(cx, START_ID);
     test_support::settle(cx);
     assert!(!fake.commands().iter().any(starts), "nothing is sent");
@@ -2282,6 +2293,98 @@ fn the_button_is_unavailable_while_no_marked_session_could_start(cx: &mut TestAp
         None,
         "and nothing is said on the rows"
     );
+}
+
+/// A stopped container blocks both Restart and Replace. Even a last-known running agent needs the
+/// host back first, so the button should point to Resume for the whole selection.
+#[gpui::test]
+fn a_stopped_host_points_the_marked_sessions_to_resume(cx: &mut TestAppContext) {
+    let host = environment_host(
+        Provider::Container,
+        HostStateView::Stopped { start_failed: None },
+    );
+    let mut state = snapshot(&[(ended("a"), 0), (unresumable_running("b"), 0)], false);
+    state.push(registry(&host));
+    let (_fake, _list, cx) = open_list(cx, state);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"));
+    assert_eq!(
+        hover_help(cx, START_ID).as_deref(),
+        Some("The host is suspended, stopped, or changing. Resume it, then try again.")
+    );
+}
+
+/// Resuming the container can't make a Cursor launch reusable. Deletion in turn blocks even an
+/// edited launch, so the same button must switch to the deletion reason and point to Hosts on failure.
+#[gpui::test]
+fn a_stopped_host_keeps_replace_with_advice_until_deletion(cx: &mut TestAppContext) {
+    let host = environment_host(
+        Provider::Container,
+        HostStateView::Stopped { start_failed: None },
+    );
+    let mut state = snapshot(
+        &[
+            (ended("a").cursor_agent(), 0),
+            (ended("b").cursor_command(), 0),
+        ],
+        false,
+    );
+    state.push(registry(&host));
+    let (mut fake, _list, cx) = open_list(cx, state);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"));
+    cx.update(|_, cx| {
+        for key in ["a", "b"] {
+            assert!(super::environment::of_key(key, cx).is_some_and(|env| env.stopped()));
+        }
+    });
+    assert_eq!(
+        hover_help(cx, START_ID).as_deref(),
+        Some(super::replace::RETIRED_AGENT_REASON)
+    );
+
+    for failure in [None, Some("could not delete")] {
+        // Each assertion asks for a fresh hover. Leaving the pointer over
+        // Restart/Replace can keep the previous tooltip on screen.
+        let away = test_support::center(cx, COUNT_ID);
+        cx.simulate_mouse_move(away, None, gpui::Modifiers::none());
+        test_support::settle(cx);
+        let host = environment_host(Provider::Container, deleting(failure));
+        push_host(&mut fake, &host, cx);
+        assert_eq!(count(cx).as_deref(), Some("2 marked"));
+        assert_eq!(
+            hover_help(cx, START_ID).as_deref(),
+            Some(ProviderUi(ProviderKind::Podman).session_deleting_help(failure.is_some()))
+        );
+    }
+}
+
+/// Individual confirmation on one host and Resume on another call for different advice, but neither
+/// session needs a new launch. Only adding a third session that needs an edit warrants Replace with…
+/// advice, even though the first two reasons already differ.
+#[gpui::test]
+fn a_suspended_host_and_a_running_agent_need_no_launch_edit(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, suspended_at(0));
+    let mut state = snapshot(
+        &[
+            (ended("a"), 0),
+            (unresumable_running("b").host(3), 0),
+            (ended("c").cursor_agent().host(3), 0),
+        ],
+        false,
+    );
+    state.push(registry(&host));
+    let (_fake, _list, cx) = open_list(cx, state);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"));
+    let help = hover_help(cx, START_ID).expect("the disabled batch explains why");
+    assert_eq!(help, NONE_CAN_START);
+    assert!(!help.contains("Replace with"), "{help}");
+
+    mark(cx, &["session-row-c"]);
+    assert_eq!(count(cx).as_deref(), Some("3 marked"));
+    let help = hover_help(cx, START_ID).expect("the disabled batch explains why");
+    assert!(help.contains("Replace with…"), "{help}");
 }
 
 /// A restart-only batch runs immediately. A second click that started another batch over rows the first holds

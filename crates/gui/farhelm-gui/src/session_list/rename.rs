@@ -206,8 +206,8 @@ fn open_returning(
     )
 }
 
-/// Both menus end their list's order hold when Create succeeds. Only the marked menu clears marks, and it
-/// does so earlier, when the request goes out. An editor opened directly for a test has no menu.
+/// Both menus end their list's order hold when Create succeeds. Only the marked menu also clears marks.
+/// An editor opened directly for a test has no menu.
 #[derive(Clone)]
 pub(super) struct GroupMenu {
     pub(super) list: WeakEntity<SessionList>,
@@ -593,8 +593,8 @@ impl RenameEditor {
         self.waiting = None;
     }
 
-    /// Save the draft as the session's title, exactly as it stands. Does nothing while Save is unavailable or a save is
-    /// in flight. A timely success closes the editor. A refusal stays in the draft unless the helm is still
+    /// Save the draft as the session title or group name, exactly as it stands. Does nothing while Save is
+    /// unavailable or in flight. A timely success closes the editor. A refusal stays in the draft unless the helm is still
     /// waiting for the host, in which case [`Self::settle_wait`] decides what to show. A save the store
     /// refuses because the subject has other work in flight sends nothing and says so in the same place. In naming mode a
     /// draft that is the session's current title closes the editor with nothing sent.
@@ -623,13 +623,18 @@ impl RenameEditor {
             window,
             cx,
             move |editor, settled, cx| {
-                if let Subject::NewGroup {
-                    menu: Some(menu), ..
-                } = &editor.subject
-                {
-                    groups::after_menu_change(&menu.list, settled, cx);
-                }
                 if let Outcome::Done(_) = settled.outcome {
+                    if let Subject::NewGroup {
+                        menu: Some(menu), ..
+                    } = &editor.subject
+                    {
+                        groups::after_menu_change(&menu.list, settled, cx);
+                        // Create can fail for the whole selection. Keep the marks until it succeeds so
+                        // the user can cancel after a refusal and pick an existing group (R-YF39B).
+                        if menu.clear_marks {
+                            let _ = menu.list.update(cx, |list, cx| list.clear_marks(cx));
+                        }
+                    }
                     editor.close_later(handle, cx);
                 } else if let Outcome::Refused(refusal) = &settled.outcome
                     && let Some(operations) = session::current_operations(cx)
@@ -662,15 +667,6 @@ impl RenameEditor {
             Ok(()) => {
                 // Only a Save that went out supersedes an earlier wait.
                 self.waiting = None;
-                // A marked metadata choice clears its marks when it sends
-                // the write. Cancel before dispatch leaves them available.
-                if let Subject::NewGroup {
-                    menu: Some(menu), ..
-                } = &self.subject
-                    && menu.clear_marks
-                {
-                    let _ = menu.list.update(cx, |list, cx| list.clear_marks(cx));
-                }
             }
             Err(not_started) => {
                 tracing::debug!(?not_started, "name not sent");

@@ -19,21 +19,12 @@ sent the requests, at line 1294 for groups and line 1338 for the other actions. 
 
 How to verify: mark two sessions, choose Mute, and look at the marks.
 
-New group for marked sessions loses them after a refusal too, although nothing was moved. The user marks eight sessions,
-chooses New group and types a name that is already in use. The dialog says so
-(`crates/farhelm-helm/src/store/session_groups.rs`, `create`). The natural next step is to close it and move the
-sessions to the group that has the name, but the marks went when the request started (`RenameEditor::save` in
-`crates/gui/farhelm-gui/src/session_list/rename.rs`), and all eight have to be marked again.
-`marked_new_group_sends_one_request_and_clears_marks_at_dispatch` in `groups_tests.rs` pins this. Clearing the marks
-only once the group is made would be enough here. This case comes from the settled item
-`new-group-dead-end-when-session-gone.md`, whose fix leaves out sessions that are gone and does not touch it.
-
 Fix: keep the marks after actions that remove no session. Clear, Escape in the list, and a plain click already dismiss
 them.
 
-Possible cover: R-EG5RF specifies that the marks are cleared once the requests are sent. It gives no reason. If they are
-cleared on purpose, so that a later Stop or Delete can't hit a forgotten selection, that reason belongs in the rule, and
-this item can be rejected with it.
+Possible cover: For these actions R-EG5RF specifies that the marks are cleared once the requests are sent. It gives no
+reason. If they are cleared on purpose, so that a later Stop or Delete can't hit a forgotten selection, that reason
+belongs in the rule, and this item can be rejected with it.
 
 Suggested bucket: other. It is repeated work, and nothing is lost. Confidence: confirmed from source and the test.
 
