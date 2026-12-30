@@ -530,8 +530,8 @@ fn check_chord(platform: Platform, chord: Chord, runs: Runs, what: &str, cx: &gp
 /// session's Cmd+W). Paste via file upload, which only a focused terminal or directly integrated agent's surface
 /// answers, is checked against the terminal's own row of the terminal key table on both platforms, and this platform's
 /// keymap must run it with a terminal focused. Quick launch is checked as bound to its action alone and inside a
-/// sequence. Menu hints and the approval card must spell the same chords as the dialog rows. The mark key has no
-/// app-wide binding, so press the key the table shows on the focused session button and check the visible mark.
+/// sequence. Menu hints, the approval card and the prompt size refusal must spell the same chords as the dialog rows.
+/// The mark key has no app-wide binding, so press it on the focused session button and check the visible mark.
 #[gpui::test]
 fn every_chord_the_table_shows_runs_the_action_its_row_names(cx: &mut TestAppContext) {
     let mut main = open_main(cx, fleet(Preferences::default()));
@@ -568,6 +568,9 @@ fn every_chord_the_table_shows_runs_the_action_its_row_names(cx: &mut TestAppCon
                                 }
                                 Name::Words("Keyboard shortcuts") => {
                                     Some(actions::KEYBOARD_SHORTCUTS_SHORTCUT_NAME)
+                                }
+                                Name::Words("Paste via file upload") => {
+                                    Some(actions::PASTE_VIA_FILE_UPLOAD_SHORTCUT_NAME)
                                 }
                                 _ => None,
                             };

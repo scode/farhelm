@@ -447,11 +447,11 @@ use farhelm_input_mapping::Platform;
 use farhelm_proto::approvals::PendingApproval;
 use farhelm_proto::direct_agent::{
     ClearObstacle, ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS,
-    DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput,
-    DirectAgentOutput, DirectAgentPhase, IfWaiting, MidTurnBehavior, NoticeKind, PendingChange,
-    PendingKind, PermissionOption, PermissionOptionKind, PermissionRequest, PromptIntent,
-    PromptRecording, QueuedPrompt, StopReason, StopTarget, clear_refused, diff_common_lines,
-    queued_prompt_bytes_with_intent,
+    DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentError,
+    DirectAgentInput, DirectAgentOutput, DirectAgentPhase, IfWaiting, MidTurnBehavior, NoticeKind,
+    PendingChange, PendingKind, PermissionOption, PermissionOptionKind, PermissionRequest,
+    PromptIntent, PromptRecording, QueuedPrompt, StopReason, StopTarget, clear_refused,
+    diff_common_lines, queued_prompt_bytes_with_intent,
 };
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::launch::LaunchHarness;
@@ -1006,7 +1006,7 @@ impl ActivityParts {
     }
 }
 
-/// A prompt the editor refuses, because the stream's codec would refuse it.
+/// Fallback if the codec ever refuses a draft without giving its size.
 pub(crate) const TOO_LONG_TEXT: &str = "This prompt is too long to send. Shorten it and try again.";
 
 /// A disconnected view keeps the draft and its chips but queues no prompts or commands (R-ATSYP).
@@ -1389,8 +1389,13 @@ enum HandOver {
 /// Every other refusal stays until a prompt sent, a command run or another refusal replaces it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ViewRefusal {
-    /// One of the app's fixed sentences: not ready, not connected, the pane closed, too long, or a queue limit.
+    /// A fixed sentence, e.g. a disconnected session or a full queue.
     Static(&'static str),
+    /// Encoded bytes at submission. The user can keep editing under this refusal.
+    TooLong {
+        len: usize,
+        max: usize,
+    },
     /// A value command's refusal (`/model`, `/effort`), which can quote what the user typed.
     Slash(slash::Refusal),
     Permission(HostText),
@@ -1447,6 +1452,16 @@ impl ViewRefusal {
     fn sentence(&self) -> HostSentence {
         match self {
             ViewRefusal::Static(words) => refusal_sentence(*words),
+            ViewRefusal::TooLong { len, max } => {
+                // Round up so even one byte over the limit reads as over it. The shortcut
+                // uploads the clipboard, so the user first needs to cut text from the draft.
+                let size = len.div_ceil(1024);
+                let limit = max / 1024;
+                let shortcut = actions::PASTE_VIA_FILE_UPLOAD_SHORTCUT_NAME;
+                refusal_sentence(format!(
+                    "Exceeded {limit} KiB (~{size} KiB). Cut and paste as a file ({shortcut})."
+                ))
+            }
             ViewRefusal::Permission(reason) | ViewRefusal::Input(reason) => {
                 HostSentence::new(REFUSAL_ID).host(reason)
             }
@@ -2215,6 +2230,16 @@ impl Closed {
                 Exit::Restart => LOST_RESTART_TEXT,
                 Exit::Stop => LOST_REPLACE_TEXT,
             },
+        }
+    }
+
+    /// The status line already says what happened to the agent. Answer the file offer
+    /// separately so the user knows whether an upload started. Setup can fail on `/clear` too.
+    fn attachment_refusal(self) -> &'static str {
+        match self {
+            Self::Ended => "Nothing attached. The agent is no longer running.",
+            Self::Failed => "Nothing attached. The agent couldn't start taking prompts.",
+            Self::Lost => "Nothing attached. Connection to the agent was lost.",
         }
     }
 }
@@ -3981,6 +4006,13 @@ impl DirectAgentView {
         self.scroll.bounds()
     }
 
+    /// Exercise the refusal row at large encoded sizes without shaping a multi-megabyte draft.
+    #[cfg(test)]
+    pub(super) fn show_size_refusal(&mut self, len: usize, max: usize, cx: &mut Context<Self>) {
+        self.refusal = Some(ViewRefusal::TooLong { len, max });
+        cx.notify();
+    }
+
     /// The text size the surface draws at, for tests.
     #[cfg(test)]
     pub(crate) fn text_size(&self) -> TextSize {
@@ -5479,8 +5511,11 @@ impl DirectAgentView {
             recordings: recordings.clone(),
             prompt_id: id.clone(),
         };
-        if input.encode().is_err() {
-            self.refusal = Some(ViewRefusal::Static(TOO_LONG_TEXT));
+        if let Err(error) = input.encode() {
+            self.refusal = Some(match error {
+                DirectAgentError::TooLarge { len, max } => ViewRefusal::TooLong { len, max },
+                _ => ViewRefusal::Static(TOO_LONG_TEXT),
+            });
             cx.notify();
             return;
         }
@@ -8153,7 +8188,7 @@ impl DirectAgentView {
     /// when the files are known, since a clipboard read can take time.
     ///
     /// An agent that ended, failed or lost its session takes no prompt, though its attachment can stay live, so a new
-    /// offer is refused before upload, in the closed line's words. What the draft already holds is a different matter:
+    /// offer is refused before upload with its own explanation. What the draft already holds is a different matter:
     /// its chips, and those of uploads admitted while the agent could still take the prompt that finish after it
     /// closed, stay drawn beside the closed line, where the user can see and remove them ([`Self::closed_chips`],
     /// R-1S9PD). A starting agent still takes attachments, since the editor is there and the prompt waits for it.
@@ -12820,14 +12855,14 @@ impl DirectAgentView {
             .into_any_element()
     }
 
+    /// Explain the permission wait before checking for an open turn (R-ACCKR).
+    /// After an answer the same row may still need to explain a turn wait.
     /// A held prompt can outlast the attachment that asked the turn to stop.
     /// Use the open turn even for Split (R-7SXR6) or after lost timing
     /// (R-MG4R6). Neither tells us whether Stop succeeded.
     fn turn_wait(&self, entry: Option<&super::outbox::Entry<Message>>) -> Option<&'static str> {
         if !self.is_live()
             || !self.ready()
-            || self.transcript.turn().is_none()
-            || self.transcript.root_permission_waits()
             || self.blocking_question()
             || self.outbox.borrow().opening()
             || self
@@ -12837,6 +12872,10 @@ impl DirectAgentView {
         {
             return None;
         }
+        if self.transcript.root_permission_waits() {
+            return Some("Waiting for your answer to the permission request");
+        }
+        self.transcript.turn()?;
         let wait = "Waiting for the turn to end";
         match self.transcript.meta().mid_turn_behavior {
             MidTurnBehavior::Wait | MidTurnBehavior::Split => Some(wait),
@@ -13401,7 +13440,7 @@ impl DirectAgentView {
             Some(AttachmentRefusal::Replacing) => Some("Can't attach files during Replace.".into()),
             Some(AttachmentRefusal::Closed) => self
                 .closed()
-                .map(|reason| SharedString::from(reason.line(self.exit))),
+                .map(|reason| SharedString::from(reason.attachment_refusal())),
             Some(AttachmentRefusal::Limit(words)) => Some(words.clone().into()),
             None => None,
         };

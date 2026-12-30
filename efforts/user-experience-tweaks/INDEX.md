@@ -16,8 +16,8 @@
 - [Launch templates](#launch-templates) (1)
 - [Launcher](#launcher) (32)
 - [Notifications and feedback](#notifications-and-feedback) (1)
-- [Prompts and forms](#prompts-and-forms) (11)
-- [Requests and approvals](#requests-and-approvals) (4)
+- [Prompts and forms](#prompts-and-forms) (9)
+- [Requests and approvals](#requests-and-approvals) (3)
 - [Sessions and window controls](#sessions-and-window-controls) (28)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (16)
@@ -434,10 +434,6 @@
 
 ## Prompts and forms
 
-- [`too-long-refusal-names-no-limit.md`](too-long-refusal-names-no-limit.md) — Pasting a long log into an Antigravity
-  (Farhelm) prompt gives "This prompt is too long to send. Shorten it and try again.", without the limit, the size, or
-  the hint that it can go as a file.
-
 - [`queued-prompt-take-back-undiscoverable.md`](queued-prompt-take-back-undiscoverable.md) — A queued prompt has no
   button, menu or hint for removing it; Escape does so, but only for the newest and only into an empty editor, and
   nothing on screen says it.
@@ -445,9 +441,6 @@
 - [`failed-attachment-talks-of-paths.md`](failed-attachment-talks-of-paths.md) — In an Antigravity (Farhelm) prompt, a
   failed upload ends with "not uploaded, and no path was inserted", though files there are attached and never inserted
   as paths.
-
-- [`closed-session-file-refusal-unnamed.md`](closed-session-file-refusal-unnamed.md) — Dropping a file on a session
-  whose agent has ended repeats the sentence already on screen and never says that the file was not attached.
 
 - [`agent-command-descriptions-unreadable.md`](agent-command-descriptions-unreadable.md) — The slash menu cuts an agent
   command's name and description to about 40 characters, and hovering shows only "Send this command to the agent as a
@@ -482,10 +475,6 @@
 - [`approval-card-cannot-be-folded.md`](approval-card-cannot-be-folded.md) — An agent's approval card covers up to three
   quarters of the open session, or the dialog the user is typing in, and can't be folded or moved. To read why the agent
   asks, or to finish their own work, the user must answer first.
-
-- [`reply-to-permission-waits-unexplained.md`](reply-to-permission-waits-unexplained.md) — A user who answers an agent's
-  permission request in words sees the message marked only `queued` while the agent goes on waiting, and nothing says
-  that it won't be read until an answer is chosen.
 
 - [`waiting-request-headers-look-identical.md`](waiting-request-headers-look-identical.md) — The list of other waiting
   requests shows only the kind of action and the host. Three requests from one machine read word for word the same, and

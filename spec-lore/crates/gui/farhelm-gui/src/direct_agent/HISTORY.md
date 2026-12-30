@@ -4,6 +4,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Chat diagnostics
 
+- 2026-12-29 (R-1S9PD, R-F20D9) Repeating the closed agent's status after a file drop looked like the same message shown
+  twice and never mentioned the file. The refusal now says nothing was attached and why. This replaces the wording
+  chosen on 2026-12-11. The 2026-12-13 decision to keep removable chips beside the status line stands. See
+  `closed-session-file-refusal-unnamed` in the `chat-prompt-and-form-polish` plan.
+
 - 2026-12-29 (R-P8XKC, R-51AQN) A submitted setting could look successful while the refusal was off screen. Keep the
   draft when a blocking form prevents the change. Show live refusals beside the editor while waiting for a setting. When
   the reader has scrolled up and the wait ends without confirmation, point to the latest messages. Clear both notes on

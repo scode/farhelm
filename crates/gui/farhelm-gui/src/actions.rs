@@ -274,6 +274,13 @@ pub(crate) const RENAME_SESSION_SHORTCUT_NAME: &str = if cfg!(target_os = "macos
     "Ctrl+Shift+L"
 };
 
+/// Prompt size refusals point to the same clipboard upload chord as Keyboard shortcuts.
+pub(crate) const PASTE_VIA_FILE_UPLOAD_SHORTCUT_NAME: &str = if cfg!(target_os = "macos") {
+    "⌘+Shift+V"
+} else {
+    "Ctrl+Alt+V"
+};
+
 /// The Help menu's display name for the physical Slash shortcut. The shortcut table tests check it against the
 /// dialog's label and the physical key's binding.
 pub(crate) const KEYBOARD_SHORTCUTS_SHORTCUT_NAME: &str = if cfg!(target_os = "macos") {
