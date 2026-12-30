@@ -80,3 +80,33 @@ reviews checked the fixes, including a recording that starts while a setting rem
 test lookups, specification link and unused argument removal locally. The wording review led to six edits across the
 three PRs, including clearer loss of contact, less repetition in permission refusals and complete sentences for refused
 settings. I verified these wording changes locally against the same rules.
+
+### Landing
+
+Main changed dictation feedback and how sessions offer Restart and Replace. A refused setting and voice advice can
+appear together. A lost chat points to the recovery action available for that session. The other plan in this round
+changes how host errors appear, separately from the notices in chat. I reconciled the remaining report counts. The
+executor's recommendation to investigate how to recognize a signed-out agent separately still applies.
+
+The independent cross-plan review and the full three-part review of this stack found no product conflict. I fixed and
+verified line wrapping in the draft release notes locally. No wording changed.
+
+The SSH worker was unreachable. The recorder ran these checks on x86_64 Linux boats at `4ff4b23f`, the combined tree of
+`b5039a74`.
+
+- `cargo nextest run --locked -p farhelm-helm -p farhelm-supervisor --lib -E …` passed all 2,530 selected tests for
+  environments, connections, hosts, provisioning, agent requests, direct agents and status
+  (881353ae-051f-4397-8b85-16d0b111d644).
+- `cargo nextest run --locked -p farhelm-gui --lib -E …` passed all 5,396 selected tests for host text, settings,
+  launch, notices, hosts, session lists and panes, and chat (9eefdd25-d93c-40f6-8a91-38ee627ce6b2). Neither selection
+  reported runtime skips.
+- `python3 scripts/check-gui-goldens.py --jobs 16` matched 892 pictures (926c816f-10bd-446a-9c82-6d53418d0306).
+
+I reused these results on `191483d7` and the final `84e4cab9`. The additional changes on main affected instructions, an
+instruction checker and records. Both plans’ patches stayed identical until the release note formatting pass. I skipped
+the full workspace suite, live agent sessions and native Mac tests because the interaction was in how the app reports
+failures. The selected tests inject those failures and exercise the affected views.
+
+`git diff --check`, `cargo fmt --all -- --check`, `dprint check …`, `python -B scripts/check-test-sleeps.py`,
+`python3 -B scripts/todo-picker.py check` and `python3 releasing/check-changelog.py format` passed.
+`python3 -B scripts/spec-for check` and `python3 scripts/check-agents-md.py` passed with warnings.
