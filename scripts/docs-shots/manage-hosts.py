@@ -81,8 +81,8 @@ SHOTS = [
         ["id:host-settings"],
         park="id:host-settings-heading",
         annotations=[
-            # The sidebar callout sits above the dialog so the picture stays compact, and the Connection callouts sit
-            # down the right margin level with their controls.
+            # The sidebar callout sits above the dialog so the picture stays compact, Destination and Alias sit down
+            # the right margin level with their Edit buttons, and Tailscale sits in the open space below its card.
             Callout("id:host-settings-sections",
                     "Switch sections: Connection, Appearance, Checkouts, Permissions, Credentials, and Tunnels.",
                     side="top", dx=-40, dy=-80),
@@ -90,7 +90,7 @@ SHOTS = [
                     side="right", dy=-30),
             Callout("id:host-settings-edit-alias", "Display name shown across Farhelm.", side="right", dy=20),
             Callout("id:host-settings-tailscale",
-                    "Resolve Tailscale names and verify the SSH key through Tailscale.", side="right", dy=70),
+                    "Resolve Tailscale names and verify the SSH key through Tailscale.", side="bottom", dx=45, dy=45),
         ],
         max_width=980,
     ),
@@ -122,8 +122,8 @@ SHOTS = [
                     "Open Settings → Hosts for host update, confirmation, and auto-suspend defaults.",
                     side="top", dx=-80, dy=-385),
             Callout("id:settings-skip-host-setup",
-                    "Toggle confirmation prompts for setting up or removing hosts.", side="top", dx=-90,
-                    dy=-225),
+                    "Toggle confirmation prompts for setting up or removing hosts.", side="top", dx=25,
+                    dy=-325),
         ],
         max_width=930,
     ),

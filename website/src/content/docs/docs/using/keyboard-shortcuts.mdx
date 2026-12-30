@@ -14,9 +14,12 @@ App-wide shortcuts work even while a session's terminal has focus — Farhelm in
 | Shortcut | Action |
 | --- | --- |
 | `Cmd+N` | Open the [session launcher](/docs/using/start-a-session/) to start a new session |
-| `Right Option` *(customizable)* | [Dictate a prompt](/docs/using/work-in-a-session/#dictate-a-prompt): hold to record and release to send, or tap for hands-free recording; press another key while holding to cancel without typing or triggering its shortcut (change under [Settings → General → Voice](/docs/using/settings/#voice)) |
+| `Cmd+,` | Open [Settings](/docs/using/settings/) (also under **Farhelm → Settings…** in the menu bar) |
+| `Right Option` *(customizable)* | [Dictate a prompt](/docs/using/work-in-a-session/#dictate-a-prompt): hold to record and release to send, or tap for hands-free recording; press another key while holding to cancel without typing or triggering its shortcut (change under [Settings → General → Voice](/docs/using/settings/#voice); fixed Farhelm shortcuts such as `Cmd+B` and `Cmd+,` are reserved) |
 | `Cmd+K` | Open the quick switcher to jump to any session across all hosts by title, host, or folder (type `tl:` to search [launch templates](/docs/using/launch-templates/)) |
-| `Cmd+Shift+A` | Focus a waiting [approval dialog](/docs/using/approve-agent-requests/) (even over another dialog or from a terminal); `Escape` returns without answering |
+| `Cmd+B` | Move focus between the open session (including its header, transcript, or an open question) and the [session list](/docs/using/session-list/); press again to return (back to an open answer field if you were writing in one) |
+| `M` | Mark or unmark the focused session row in the [session list](/docs/using/session-list/) without opening it |
+| `Cmd+Shift+A` | Focus a waiting [approval dialog](/docs/using/approve-agent-requests/) (even over another dialog or from a terminal); `Tab` / `Shift+Tab` move through its buttons and waiting headers even with macOS Keyboard navigation off, `Page Up` / `Page Down` / `Home` / `End` scroll long dialogs, and `Escape` returns without answering |
 | `Cmd+L` | Rename the open session, even if the sidebar filter hides its row |
 | `Cmd+W` | [Delete](/docs/using/stop-restart-resume/) the open session (asks for confirmation unless skipped in [Settings](/docs/using/settings/)); when a shell tab is shown, closes that tab instead |
 | `Cmd+/` | Open the in-app **Keyboard shortcuts** dialog |
@@ -24,6 +27,7 @@ App-wide shortcuts work even while a session's terminal has focus — Farhelm in
 | `Shift+F10` | Open the actions menu for the focused session row, group header, or host icon in the navigation rail |
 | `Escape` | Close the topmost open dialog, menu, or popover and return focus where it was |
 | `Option+Tab` / `Option+Shift+Tab` | Move keyboard focus to the next or previous control, buttons included |
+| `Page Up` / `Page Down` / `Home` / `End` | Scroll long messages in Settings, Add host, Checkout Trash, and short-window approval dialogs (in an approval dialog, if scrolling hides the focused button, `Enter` or `Space` brings it back into view first instead of pressing it) |
 
 Farhelm omits **Close Window** from the Window menu so `Cmd+W` belongs to sessions and shell tabs. Use `Cmd+Q` or the window's close button to quit Farhelm; your sessions keep running in the background. When the **Open-Source Notices** window is active, `Escape` and `Cmd+W` close only that window. If a shown terminal tab closes on its own, pressing `Cmd+W` right afterward asks once before closing the next tab or deleting the session, even with **Skip session confirmations** on.
 
@@ -89,8 +93,8 @@ In an [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) or 
 | `Ctrl+Enter` | In **Codex (Farhelm)**, queue a prompt for the next turn while a turn is running |
 | `Shift+Enter` | Insert a new line in the prompt editor |
 | `Up` / `Down` | Walk prompt history (from the first or last line), move through the open `/` menu, or select a permission option once focus is in the permission bar |
-| `/` | At the start of a single-line prompt, open the slash-command menu (`/clear`, `/model`, `/effort`, and agent commands); `Tab` completes, `Enter` runs, `Escape` closes |
-| `Tab` | Move focus from the prompt editor (or a question form) to a waiting permission request; once focused there, press `Space` on the focused button, `y`/`a`/`n`/`1`–`9`, or `Up`/`Down` then `Enter` |
+| `/` | At the start of a single-line prompt, open the slash-command menu (`/model`, `/effort`, `/permission`, `/clear`, and agent commands); `Tab` completes, `Enter` runs, `Escape` closes |
+| `Tab` | Move focus from the prompt editor (or a question form) to a waiting permission request (press `Space` on the focused button, `y`/`a`/`n`/`1`–`9`, or `Up`/`Down` then `Enter`) or to the **Model**, **Effort**, and **Permissions** controls on the prompt strip (`Left`/`Right` between settings, `Enter` to open the menu, `Up`/`Down` to pick, `Escape` to return without disturbing your draft) |
 | `Escape` | Close the `/` menu, return from focused permission answers without acting, or (even with a draft in the editor) step through putting away an open question form, pulling back the newest waiting prompt, stopping the running turn, refusing a permission request between turns, or cancelling a pending setting change or `/clear` |
 | `Ctrl+C` | Clear the current draft (keeping it in prompt history), or stop the running turn when the prompt editor is empty and no question form is waiting |
 | `Option+1` – `Option+9` | Answer a waiting permission prompt by option number straight from the prompt editor, after a brief safety delay |

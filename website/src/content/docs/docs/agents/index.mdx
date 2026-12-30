@@ -144,10 +144,10 @@ Codex and Claude are highlighted as first-class integrations. Hover or focus any
     <tr>
       <th scope="row" class="agent-matrix-label"><span class="agent-matrix-cell agent-matrix-has agent-matrix-lab" tabindex="0" data-tip="Escalates a green permission shield to amber if a non-YOLO session switches to an unrestricted mode while running.">Observed YOLO<span class="agent-matrix-i" aria-hidden="true">i</span></span></th>
       <td class="agent-matrix-t0"><span class="agent-matrix-n">—</span></td>
-      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Detects unrestricted access reported over the protocol.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Shows an amber shield whenever unrestricted access is active or current permissions cannot be verified.">✓</span></td>
       <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Watches Claude's status line for bypass permissions on.">✓</span></td>
       <td><span class="agent-matrix-n">—</span></td>
-      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Detects switches to an unrestricted mode over the protocol.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Shows an amber shield whenever unrestricted access is active or current permissions cannot be verified.">✓</span></td>
       <td><span class="agent-matrix-n">—</span></td>
       <td><span class="agent-matrix-n">—</span></td>
       <td><span class="agent-matrix-n">—</span></td>
@@ -164,13 +164,13 @@ Codex and Claude are highlighted as first-class integrations. Hover or focus any
       <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Automatic; Restart becomes available once you send your first prompt.">✓</span></td>
       <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Native over the protocol once confirmed; checks saved root and asks before resuming active or unknown goals.">✓</span></td>
       <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Automatic; Restart reopens your conversation.">✓</span></td>
-      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Requires opt-in hook setup in Settings → Agents, which installs Farhelm's Antigravity plugin.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Uses Farhelm's Antigravity plugin (installed via opt-in setup in Settings → Agents; an existing plugin on disk still reports if setup is turned off).">◐</span></td>
       <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Native over the protocol; no hook setup needed.">✓</span></td>
       <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Automatic via Farhelm's extension. Native Goose sub-agents can replace the resume target.">✓</span></td>
       <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Automatic via Farhelm's extension.">✓</span></td>
       <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Automatic via Farhelm's extension.">✓</span></td>
       <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Automatic; Restart becomes available once you send your first prompt.">✓</span></td>
-      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Requires opt-in hook setup in Settings → Agents, which writes ~/.grok/hooks/farhelm.json.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Uses ~/.grok/hooks/farhelm.json (installed via opt-in setup in Settings → Agents; an existing hook on disk still reports if setup is turned off).">◐</span></td>
       <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="No resume; use Replace to start a fresh session.">—</span></td>
       <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Shells have no conversation to resume; use Replace for a fresh shell.">—</span></td>
       <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Opt-in per registration; your tool reports its ID with farhelm custom-agent report-conversation.">◐</span></td>
@@ -187,7 +187,7 @@ Codex and Claude are highlighted as first-class integrations. Hover or focus any
       <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Takes a session file path.">✓</span></td>
       <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Takes a session file path.">✓</span></td>
       <td><span class="agent-matrix-y">✓</span></td>
-      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Later Restart works when opt-in hooks are enabled.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Later Restart works whenever a reporting hook is installed on the host.">✓</span></td>
       <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="One-time start only; does not enable plain Restart afterwards.">◐</span></td>
       <td><span class="agent-matrix-n">—</span></td>
       <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Available when resumption is enabled on the custom agent registration.">◐</span></td>
@@ -254,7 +254,7 @@ Here is what **Guarded** runs on each agent that offers it:
 
 :::caution
 
-Farhelm controls only the flags (or protocol mode) it starts the agent with. Your own allow rules, hooks, plugins, always-allow answers, sandbox settings, or mode switches inside a running session can loosen those checks, and agents can change how their modes behave between versions.
+The launcher's permission mode controls what Farhelm starts the agent with (in **Antigravity (Farhelm)** and **Codex (Farhelm)** you can also switch permissions mid-session from the prompt strip or `/permission`). Your own allow rules, hooks, plugins, always-allow answers, sandbox settings, or mode switches inside a running session can loosen those checks, and agents can change how their modes behave between versions.
 
 :::
 
@@ -274,7 +274,11 @@ Every non-shell row in the [session list](/docs/using/session-list/) displays a 
 
 Hover any shield to see the launch mode, what it means, and the exact command that started the session (for **Antigravity (Farhelm)** and **Codex (Farhelm)**, the hover also lists the model, effort, and mode Farhelm requested over the protocol).
 
-For Claude Code, Muse, Grok Build 2.x (from the agent's status line), and **Antigravity (Farhelm)** and **Codex (Farhelm)** (over their protocol), if a non-YOLO session switches to an unrestricted mode while running, Farhelm turns its green shield amber and adds **YOLO observed** to the row's hover summary for the rest of that run. This check is best effort and display-only — it never loosens a YOLO shield, and **Restart** or **Replace** clears it for the next run.
+For Claude Code, Muse, and Grok Build 2.x, if Farhelm sees a non-YOLO session switch to an unrestricted mode on the agent's status line while running, it turns the green shield amber and adds **YOLO observed** to the row's hover summary for the rest of that run.
+
+For **Antigravity (Farhelm)** and **Codex (Farhelm)**, a green shield requires current verified evidence that permission checks are active. The shield shows amber whenever Farhelm cannot verify current permissions (including while the host is disconnected or before permissions are reported), while a broader-access request is pending, or when the agent accepted unrestricted access or may have run without checks. Hover the shield to see why, separately from the launch settings. Run-long warnings on these sessions survive `/clear` and supervisor restarts, and clear only on **Restart** or **Replace**.
+
+In all cases the shield is display-only — it never loosens a YOLO shield, and **Restart** or **Replace** clears run-long warnings for the next run.
 
 ## Status, Restart, and folder trust
 

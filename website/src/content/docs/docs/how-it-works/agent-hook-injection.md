@@ -42,10 +42,10 @@ Agents fall into three groups depending on what their CLI supports:
   quietly when you run Grok or Antigravity outside Farhelm or after uninstalling. These persistent hooks do not carry
   the `farhelm agent` instructions pointer.
 - <span id="antigravity-farhelm-needs-no-hooks"></span>**Protocol-native (no hooks needed):**
-  [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) and **Codex (Farhelm)** report their
-  conversations directly over the agent protocol and receive Farhelm's instructions over the protocol (in the system
-  prompt for Antigravity (Farhelm), or appended to developer instructions when readable cleanly for Codex (Farhelm)).
-  They need no hooks and have no hook setup switch.
+  [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) and
+  [Codex (Farhelm)](/docs/agents/codex/#codex-farhelm) report their conversations directly over the agent protocol and
+  receive Farhelm's instructions over the protocol (in the system prompt for Antigravity (Farhelm), or appended to
+  developer instructions when readable cleanly for Codex (Farhelm)). They need no hooks and have no hook setup switch.
 
 OpenCode has no conversation hooks in Farhelm, so **Restart** is not offered for OpenCode sessions.
 
@@ -98,13 +98,18 @@ starts, so restart the supervisor on that host after changing them:
 
 For Grok and terminal Antigravity, you can turn off setup across all hosts in **Settings → Agents**. As with
 `FARHELM_AGENT_HOOKS`, installed hooks can still report conversation IDs and **Restart** can become available once
-Farhelm has checked the saved conversation. To stop those reports, remove the [Grok hook file](/docs/agents/grok/#setup)
-or the entire [Antigravity plugin folder](/docs/agents/antigravity/#set-up-restart) on each affected host. Leave any
-hooks you installed elsewhere alone.
+Farhelm has checked the saved conversation. Removing the [Grok hook file](/docs/agents/grok/#setup) or the entire
+[Antigravity plugin folder](/docs/agents/antigravity/#set-up-restart) on each affected host prevents future launches
+from loading it; an already-running session may keep reporting conversation IDs until it exits. Leave any hooks you
+installed elsewhere alone.
 
 ## When something goes wrong
 
-Because hooks stay quiet in your terminal, diagnostics are written to the host's Farhelm state folder:
+When Farhelm skipped conversation tracking at launch for a known reason — host policy (`FARHELM_AGENT_HOOKS`), a Claude
+Code custom command passing `--settings` before `--`, or an unavailable Pi or OMP tracking extension — **Restart** and
+**Restart with…** name that cause directly and remember it even after you reopen the session.
+
+For other cases, because hooks stay quiet in your terminal, diagnostics are written to the host's Farhelm state folder:
 
 ```text
 ~/.local/state/farhelm/hook-log/<session-id>.log

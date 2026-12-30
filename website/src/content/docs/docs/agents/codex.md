@@ -140,7 +140,9 @@ releases. Use standard **Codex** above for daily driving.
 
 Codex (Farhelm) runs `codex --no-daemon app-server --listen stdio://` and speaks Codex's app-server protocol directly
 instead of running Codex's terminal UI. Farhelm draws the session itself as a local, terminal-styled transcript with a
-prompt editor at the bottom, sharing the same layout, work-group folding, links, attachments, and keyboard shortcuts as
+prompt editor at the bottom, sharing the same layout, indented work groups, prompt strip (leading with **Codex** before
+interactive **Model**, **Effort**, and **Permissions** pickers, plus a `Context XX%` gauge with exact token counts on
+hover from the last model call, which can lag the conversation), links, attachments, and keyboard shortcuts as
 [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) (see
 [Work in a session](/docs/using/work-in-a-session/#antigravity-farhelm-sessions)).
 
@@ -156,10 +158,15 @@ Here is what works differently from standard terminal Codex:
   readable cleanly; written into Codex's thread history on disk).
 - **Steering vs. queueing**: While a turn is running, pressing `Enter` steers the active turn immediately, while
   clicking **Queue** or pressing `Ctrl+Enter` queues your message to send after the current turn finishes. Queued
-  messages live in the host-side queue, survive disconnects and Farhelm restarts, and can be pulled back with `Esc`.
-- **Mid-session `/model` and `/effort`**: Changing `/model` or `/effort` applies on the next new turn (not on a steer)
-  and appears below the editor as a pending next-turn change until confirmed. Plain **Restart** keeps `/model` and
-  `/effort` choices only once a turn has confirmed them.
+  messages live in the host-side queue, survive disconnects and Farhelm restarts, show when they are waiting for a
+  stopped turn to finish, and can be pulled back with `Esc` (showing pending progress if take-back takes more than a
+  second).
+- **Mid-session `/model`, `/effort`, and `/permission`**: Pick **Model** or **Effort** from the prompt strip or type
+  `/model` or `/effort`. Choices apply on the next new turn (not on a steer) and show directly on the prompt strip right
+  away — with `Next turn` while another turn is running, `Checking` once sent while Codex confirms them (during which
+  `/clear` waits), and `Unconfirmed` if verification fails or another turn overtakes it. Plain **Restart** keeps
+  `/model` and `/effort` choices only once a turn has confirmed them. For changing access mid-session with
+  **Permissions** or `/permission`, see [Switching permissions mid-session](#switching-permissions-mid-session) below.
 - **Permissions and question forms**: Codex (Farhelm) asks inline for single-turn file edits (showing the patch) and
   network or file access requests, and supports structured question forms (which always require reviewing your answers
   before **Submit**; **Decline** and **Cancel question** are not offered). Command-execution approvals and MCP input
@@ -175,6 +182,28 @@ Here is what works differently from standard terminal Codex:
   confirmation (starting on **Cancel**, and requiring **Allow** on an approval dialog for agent requests — never skipped
   by **Skip session confirmations** or standing host permissions, and skipped by bulk **Restart/Replace**) because Codex
   may start work and spend money before your first message.
+
+### Switching permissions mid-session
+
+While a **Codex (Farhelm)** session is idle (no running turn, queued prompts, pending requests, or background work) on a
+supported Codex configuration, you can choose **Permissions** on the prompt strip or type `/permission` to stage
+**Read-only**, **Workspace write**, or **Full access** for your next turn:
+
+- **Applies to your next new turn only**: A staged choice appears on the prompt strip with a `Next turn` cue even while
+  idle. It takes effect only on your next new prompt — never on a steer or a queued message — and expires visibly with a
+  notice if other work intervenes or you disconnect before sending.
+- **Conversation-wide once accepted**: Once Codex accepts that turn, the chosen permission level applies to subsequent
+  messages from everyone in the conversation.
+- **`/clear` and Restart restore launch permissions**: Mid-session permission choices never change the session's launch
+  settings. Running `/clear` discards any live override and restores the launch permissions — Farhelm names the restored
+  setting in the `/clear` row before proceeding and again when the new conversation opens, because restoring a **YOLO**
+  launch gives Codex _more_ access if you had narrowed permissions during the run. **Restart** also returns to launch
+  permissions.
+- **Session-list shield**: While a broader-access request is pending, after Codex accepts **Full access** or may have
+  run without checks, or whenever Farhelm cannot verify current permissions (including while disconnected), the session
+  list shows an amber shield with a hover explanation. Run-long warnings survive `/clear` and supervisor restarts until
+  **Restart** or **Replace** (see
+  [Permission shields in the session list](/docs/agents/#permission-shields-in-the-session-list)).
 
 ### Start a Codex (Farhelm) session
 

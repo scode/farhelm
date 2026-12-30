@@ -136,12 +136,12 @@ set to **None** and configure it in your base image instead.
 Recipe tunnels let processes inside a sandbox reach a service on your helm's machine or local network — for example, a
 local API gateway, proxy, or internal service that is not exposed to the internet.
 
-Each tunnel row takes three values:
+Each tunnel row (up to 32 tunnels per recipe, shown beside **Add tunnel**) takes three values:
 
-- **Sandbox port:** the port listening on `127.0.0.1` inside the sandbox.
+- **Inside port:** the port listening on `127.0.0.1` inside the sandbox.
 - **Host** and **Port:** the target address and port as seen from your helm's machine.
 
-For example, setting **Sandbox port** to `8080`, **Host** to `127.0.0.1`, and **Port** to `8080` lets an agent endpoint
+For example, setting **Inside port** to `8080`, **Host** to `127.0.0.1`, and **Port** to `8080` lets an agent endpoint
 URL of `http://127.0.0.1:8080` reach a gateway running on your Mac.
 
 Tunnels are established when Farhelm connects to the sandbox (never baked into snapshots) and stay open only while the
@@ -168,11 +168,11 @@ Editing a recipe's base or packages does not rebuild on its own — the recipe's
 snapshot is out of date, or when the recipe's disk size is now smaller than its built snapshot (the editor shows both
 sizes before you save, and **Add host**, the session launcher, and quick-launch shortcuts explain why the recipe cannot
 be used until you **Rebuild snapshot** or raise the disk size again). Rebuilding replaces the recorded snapshot only
-after the new build completes, then deletes the old snapshot (keeping any snapshot that another recipe on this helm uses
-as its base — once the temporary builder or preparation sandbox is cleaned up, Farhelm no longer tracks that kept
-snapshot, so it continues billing in Tensorlake until you delete it there); sandboxes already running from the old
-snapshot keep running. If a build fails, the previous snapshot stays in use and Farhelm cleans up the builder while
-sparing any snapshot used as a recipe base.
+after the new build completes, then deletes the old recorded snapshot; sandboxes already running from the old snapshot
+keep running. When cleaning up a temporary builder or preparation sandbox (whether a build finishes or fails), Farhelm
+spares any snapshot that another recipe on this helm uses as its base — once that temporary sandbox is cleaned up,
+Farhelm no longer tracks that kept snapshot, so it continues billing in Tensorlake until you delete it there. If a build
+fails, the previous snapshot stays in use.
 
 **First-use preparation:** The first time you create a host or launch a sandbox session from a built snapshot, Farhelm
 runs a short **Prepare snapshot** step that installs the [supervisor](/docs/how-it-works/the-pieces/) so new sandboxes

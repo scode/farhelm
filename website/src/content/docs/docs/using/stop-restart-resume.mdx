@@ -70,7 +70,9 @@ specific reason:
 
 - **Shell sessions** (Bash and Zsh) have no conversation to resume; use **Replace** when you want a fresh shell.
 - **Agents without conversation tracking**, or agents that only report a conversation after you send your first prompt,
-  cannot be resumed yet. See [Agents](/docs/agents/) for per-agent support and
+  cannot be resumed yet. If tracking was skipped at launch for a known reason — host tracking turned off, a Claude
+  command passing `--settings`, or an unavailable Pi or OMP extension — **Restart** and **Restart with…** explain that
+  cause even after you reopen the session. See [Agents](/docs/agents/) for per-agent support and
   [how Farhelm tracks conversations](/docs/how-it-works/agent-hook-injection/) for how reporting works.
 - **Custom command sessions** only offer **Restart** when you declared an agent and configured a resume command for the
   session.
@@ -109,8 +111,9 @@ right from the prompt without opening the launcher.
 the session so you can change what runs in place—switch to a different agent or custom command, adjust model, effort,
 permissions, initial prompt, or title—while staying in the same folder (including the same
 [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout)) on the same host. When **Restart** can
-resume the session's conversation, **Replace with…** reminds you that replacing removes Farhelm's link to that
-conversation. Submitting runs the same create-then-delete replacement.
+resume an ended session's conversation, **Replace with…** warns that replacing deletes that session so you can no longer
+use **Restart** on it to reopen that conversation (though you can still reopen the conversation by supplying its
+conversation ID). Submitting runs the same create-then-delete replacement.
 
 **Clone** opens the ordinary session launcher pre-filled with the session's host, folder, title, and launch choices, and
 leaves the original session alone. Everything is editable before you launch. If the original session uses a managed
@@ -171,7 +174,8 @@ the switch on, Farhelm still asks before:
 - deleting a single stuck session when Farhelm cannot verify what is running or cannot read its launch record (offers a
   warned delete starting on **Cancel**; does not apply to bulk Delete or sandbox/container sessions),
 - replacing an [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) or **Codex (Farhelm)** session
-  that has an unsent draft or saved recovery messages,
+  that has a visible unsent draft or active recovery notice (messages available only through `Up` prompt history do not
+  trigger Replace or Quit warnings),
 - deleting a sandbox or container session,
 - host-wide activity or mixed-selection checks on **Suspend** and **Stop and suspend** (the switch skips Stop warnings
   about busy agents, live shells, and open tabs there),
@@ -188,10 +192,12 @@ while the host list cannot be read. Bulk **Stop and suspend** stops the marked s
 or container, freezing any unmarked sessions on that host (keeping the host up if a Stop fails); **Resume** runs without
 asking and starts stopped containers without restoring their processes. **Restart/Replace** appears once every marked
 session has ended or been interrupted: it restarts each session Farhelm can resume and replaces the ones it cannot,
-asking once before replacing any marked sessions (including sessions with open terminal tabs once confirmed, while
-skipping replacements that would stop a running agent and **Codex (Farhelm)** sessions needing goal confirmation). Even
-with **Skip session confirmations** on, it still asks before replacing sessions with open terminal tabs, lost status, or
-unsent drafts.
+asking once before replacing any marked sessions (keeping a summary above the list of how many may still be running,
+will lose open terminal tabs, or will lose visible unsent drafts or recovery notices, while skipping replacements that
+would stop a running agent, **Codex (Farhelm)** sessions needing goal confirmation, and **Antigravity (Farhelm)** or
+**Codex (Farhelm)** sessions whose last reply may be unread after losing contact during reconnect). Even with **Skip
+session confirmations** on, it still asks before replacing sessions with open terminal tabs, lost status, or visible
+unsent drafts or recovery notices.
 
 ## After a reboot
 
@@ -235,7 +241,8 @@ editor instead of running inside a terminal, so a few lifecycle details work dif
 - **Drafts and queued prompts**: **Restart** keeps your current draft in the prompt editor (and if the agent exited
   while you were typing, you can still copy your draft). Prompts still waiting in the host's prompt queue when you
   **Restart** are not carried into the new run: Farhelm clears the queue, warns about messages the agent did not receive
-  (or may not have received, noting any attached files to add again), and lets you recall their full text with `Up`.
+  (or may not have received), and lets you recall each one with `Up` along with its attached files and voice recordings
+  (naming any missing files so you can attach them again).
   After a host reboot, while Farhelm stays open, the interrupted session keeps the last queue the app saw so you can
   copy those messages before restarting or replacing.
 - **Codex (Farhelm) active-goal check and Restart with…**: before stopping or resuming a **Codex (Farhelm)**

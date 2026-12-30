@@ -99,10 +99,11 @@ read the message, fix what it names, and run `~/.local/bin/farhelm uninstall` ag
 If an uninstall is interrupted partway through, rerunning `~/.local/bin/farhelm uninstall` picks up where it left off
 and finishes removing the app.
 
-If `farhelm uninstall` cannot run at all (for example, on an older release that predates it or a broken installation),
-stop your local sessions and quit Farhelm, then **reboot** your Mac with **Reopen windows when logging back in** turned
-off so the old local supervisor is no longer running. Before opening Farhelm again, move `~/Applications/Farhelm.app` to
-the Trash and delete `~/.local/bin/farhelm` if it is Farhelm's link.
+If `farhelm uninstall` cannot run at all — or refuses with manual removal instructions (for example, on a volume where
+files cannot be locked) — stop your local sessions and quit Farhelm, then **reboot** your Mac with **Reopen windows when
+logging back in** turned off so the old local supervisor is no longer running. Before opening Farhelm again, move
+`~/Applications/Farhelm.app` (or the app copy path `farhelm uninstall` named, if you moved it) to the Trash, and remove
+`~/.local/bin/farhelm` only if it belongs to that installation (leaving other links and wrappers alone).
 
 ## Delete saved data (optional)
 

@@ -5,8 +5,8 @@ sidebar:
   order: 8.5
 ---
 
-Click the gear at the foot of the [navigation rail](/docs/using/manage-hosts/) to open **Settings**. It opens on
-**Sessions** with focus on the first switch.
+Click the gear at the foot of the [navigation rail](/docs/using/manage-hosts/), press `Cmd+,`, or choose **Farhelm →
+Settings…** from the menu bar to open **Settings**. It opens on **Sessions** with focus on the first switch.
 
 Almost every setting here belongs to your [helm](/docs/how-it-works/the-pieces/), applies across every host connected to
 it, and updates live — including changes made from the command line or by an agent. The one per-installation exception
@@ -18,7 +18,9 @@ is **Install updates automatically** under **App**.
   section name, label, or help text. Click a result or press `Enter` to jump directly to that control. Press `Escape`
   once to clear your query before closing Settings.
 - **Switches and choices**: Toggle switches, radio choices, and pickers (including the **Voice** shortcut and microphone
-  and the **Hosts** idle auto-suspend delay) save immediately when you change them.
+  and the **Hosts** idle auto-suspend delay) save immediately when you change them. For immediate switches in Settings
+  and Host settings, click the switch or its short label to toggle it; you can select and copy the explanation
+  underneath without changing the setting.
 - **Forms**: Pages with text fields or editors (**Terminal** file types, **Voice** preamble, **Notifications** blocked
   agents and ntfy alerts, **Credentials**, **Checkouts**, **Recipes**, and **Custom agents**) mark edited fields and
   sections with a dot and show **Save** and **Discard** in the footer. Switching sections keeps your unsaved drafts in
@@ -69,8 +71,9 @@ to the agent as a WAV attachment without external transcription):
 
 - **Voice shortcut** (default **Right Option**; saves immediately): Hold to talk and release to send, or tap for
   hands-free recording. Click to capture a side-specific modifier (`Left`/`Right` Option, Command, Control, or Shift), a
-  modifier chord, or `F5`–`F12`; press `Escape` to cancel rebinding without closing Settings. Included in configuration
-  exports.
+  modifier chord, or `F5`–`F12`; press `Escape` to cancel rebinding without closing Settings. Farhelm's fixed shortcuts
+  (including `Cmd+B` and `Cmd+,`) are reserved: if a previously saved shortcut becomes reserved, Farhelm falls back to
+  **Right Option** and refuses to import a configuration file that uses it. Included in configuration exports.
 - **Microphone** (**System Default** or a specific macOS input; saves immediately): Shared with the recording pill and
   the microphone picker in the session details bar, and switches live during recording. Stays local to this Mac and is
   never included in configuration exports.
@@ -154,8 +157,9 @@ Farhelm refuses to import until this machine's own host has connected to this Fa
 unresolved changed or duplicate identity (resolve it in **Hosts** — for example, with **Take over** — first). It also
 refuses while this machine still has a Tensorlake sandbox, a container session, or a recipe with built images or
 unfinished work (naming what to delete first), or while another Settings save, **Clear cache**, unanswered Tensorlake
-key prompt, host change, or launch is in flight. If a connection error leaves the outcome uncertain mid-import, Farhelm
-reports that the configuration may have been replaced rather than claiming nothing changed.
+key prompt, unanswered recipe deletion, host change, or launch is in flight. Settings stays on **Export & import** while
+you pick a file and until the export or import finishes; if a transfer fails or a connection error leaves the outcome
+uncertain mid-import, the error stays on screen until you click **OK**.
 
 ### App
 

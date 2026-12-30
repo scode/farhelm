@@ -28,9 +28,12 @@ exception is `farhelm agent instructions`, which prints the built-in manual offl
 
 When an agent requests an action that needs approval, an approval dialog appears centered near the top of the main area
 (below an open session's tabs), leaving the sidebar and your terminal usable. Press `Cmd+Shift+A` from anywhere in the
-window (even from a focused terminal or over another dialog) to focus a waiting approval dialog, and press `Escape` to
-return without answering. If more than one request is waiting, the oldest stays expanded and the rest sit as clickable
-headers underneath with a count of how many are waiting.
+window (even from a focused terminal or over another dialog) to focus a waiting approval dialog, `Tab` or `Shift+Tab` to
+move through its enabled buttons and waiting request headers (even with macOS Keyboard navigation off), and `Escape` to
+return without answering. In a short window, `Page Up`, `Page Down`, `Home`, and `End` scroll the dialog while a button
+has focus; if scrolling hides that button, `Enter` or `Space` scrolls it back into view first instead of activating it.
+If more than one request is waiting, the oldest stays expanded and the rest sit as clickable headers underneath with a
+count of how many are waiting.
 
 Every approval dialog shows who asked (the host, session title, and session ID), the action, and what it targets: the
 destination host, folder or [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout), agent or
@@ -53,6 +56,10 @@ While a request waits:
   block other session commands.
 - A session cannot delete itself through the agent CLI (it can stop itself, and restarting itself warns that its own CLI
   reply may be cut off).
+- When an agent asks to **Stop** a session, the approval dialog shows the session's live status and how many terminal
+  tabs would close, pausing the answers briefly whenever either changes. If you approve while the dialog shows zero open
+  tabs, Farhelm refuses to stop the session if any tab is open when it checks (approval still covers a new main program
+  that starts while the dialog waits).
 
 ## Stop asking for a host
 
@@ -66,7 +73,9 @@ you grant standing permission to the asking host so Farhelm stops asking for fut
   request. Agents on that host can then manage sessions on any host and edit or delete launch templates without asking.
 
 Either **Always allow** option applies going forward; other approval dialogs already waiting still need their own
-answers.
+answers. If you choose **Always allow** on a **Stop** dialog and Farhelm refuses that Stop because a terminal tab opened
+in the meantime, the saved **Always allow** permission still stays on and future Stop requests it covers can close tabs
+without asking.
 
 You can turn either switch on or off at any time in [Host settings](/docs/using/manage-hosts/#host-settings) under
 **Permissions**, where each switch keeps its own saved state. Turning on **Run farhelm commands without asking** gives
