@@ -37,9 +37,10 @@ parts, and the notices bell in the notifications-notices part.
 - R-0H21T: Archiving never blocks deleting a session: if the checkout cannot be archived safely, Delete still removes
   the session, releases the checkout and leaves the folder (after a failed move, possibly at its journaled archive
   destination: R-74JV4).
-- R-74JV4: A Delete or Replace that leaves a checkout unarchived is never silent: a not-archived notice naming the path
-  and, where known, why, shows wherever the result is shown and is also saved in the rail's notices bell (best effort),
-  and a later Delete's result never replaces it.
+- R-74JV4: A Delete or Replace that leaves a checkout unarchived is never silent: the notice says Farhelm could not
+  finish moving the checkout to the trash (in a disposable environment, deleting it). It names the path, any possible
+  journaled destination and, where known, the reason. It appears wherever the result is shown and is also saved in the
+  rail's notices bell (best effort). A later Delete's result never replaces it.
 
 **Delete and Replace notices**
 
@@ -180,12 +181,13 @@ test:crates/farhelm-supervisor/src/service/teardown.rs::archive_parent_sync_fail
 
 ### R-74JV4: An unarchived checkout is never silent
 
-Delete completes with a visible notice that the checkout was not archived, naming the path left behind and, where known,
-why. Wherever Delete's result is shown, the notice is shown with it. In the app's window it stays until the user
-dismisses it or the window's session with its helm is reset; notices from several Deletes are shown together, and a new
-one scrolls into view without moving focus. A refused or failed archive step does not fail Delete: the session and its
-checkout registry row are retired and the reply carries the notice. After a failed move the folder may be at its
-journaled archive destination, and the notice then names that destination rather than claiming the folder stayed put.
+Delete completes with a visible notice that Farhelm could not finish moving the checkout to the trash (or, in a
+disposable environment, deleting it). The notice names the checkout path and, where known, the reason. Wherever Delete's
+result is shown, the notice is shown with it. In the app's window it stays until the user dismisses it or the window's
+session with its helm is reset; notices from several Deletes are shown together, and a new one scrolls into view without
+moving focus. A refused or failed archive step does not fail Delete: the session and its checkout registry row are
+retired and the reply carries the notice. After a failed move the folder may be at its journaled archive destination,
+and the notice then names that destination rather than claiming the folder stayed put.
 
 The notice is saved in the rail's notices bell once per deleted session, however the reply went (R-CP3RF, R-3SVK0), and
 stays until the user clears it or its host is removed (R-GSDNM). Dismissing it in the app's window marks the saved one

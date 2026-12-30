@@ -2744,10 +2744,6 @@ consequences.
   that the checkout's folder moves to the trash. If the folder had been moved or renamed by hand, Delete succeeds
   without a word and the trash does not contain it.
 
-- [`removed-checkout-root-said-to-stay.md`](removed-checkout-root-said-to-stay.md) — After the whole checkouts folder
-  was removed or its disk unplugged, every Delete warns that the checkout "stays where it is" with the reason "No such
-  file or directory".
-
 - [`failed-stop-leaves-tabs-open-silently.md`](failed-stop-leaves-tabs-open-silently.md) — The user confirms "Stop the
   agent and close 2 terminal tabs?". If the agent's cleanup cannot be confirmed, Farhelm does not try the tabs, and the
   error speaks only of the agent.

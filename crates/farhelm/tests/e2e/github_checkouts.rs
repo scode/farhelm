@@ -337,8 +337,10 @@ async fn agent_create_checkout_replays_and_templates_use_fresh_admission() {
     // Preserve the launcher's existing refusal and prove there was no suffix
     // or replacement of the first checkout's untracked work.
     assert!(
-        String::from_utf8_lossy(&taken.stderr)
-            .contains("a directory with that checkout name already exists; choose another title"),
+        String::from_utf8_lossy(&taken.stderr).contains(&format!(
+            "The checkout name is taken at {}. Either a directory with that checkout name already exists, a file or link uses it, or Farhelm has reserved it. Choose another name.",
+            session.cwd
+        )),
         "taken-name refusal: {}",
         String::from_utf8_lossy(&taken.stderr)
     );

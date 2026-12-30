@@ -243,9 +243,18 @@ impl Remover {
     /// failed move during Delete, the retirement marker covers the gap.
     /// For a queued removal, the in-flight ID does the same job.
     pub(super) fn failed(&self, id: &str, error: &anyhow::Error) {
+        let reason = Self::failure_reason(error);
+        let mut pending = self.pending.lock().expect("trash queue poisoned");
+        pending.inflight.remove(id);
+        record_failure(&mut pending, id, reason);
+    }
+
+    /// Delete and the first Trash listing describe the same attempt. Neither
+    /// should expose a stale path just because it reports the failure first.
+    pub(super) fn failure_reason(error: &anyhow::Error) -> String {
         use crate::working_copies::WorkingCopyError;
 
-        let reason = if error.chain().any(|cause| {
+        if error.chain().any(|cause| {
             cause
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
@@ -282,10 +291,7 @@ impl Remover {
                 }
                 _ => format!("{error:#}").chars().take(512).collect(),
             }
-        };
-        let mut pending = self.pending.lock().expect("trash queue poisoned");
-        pending.inflight.remove(id);
-        record_failure(&mut pending, id, reason);
+        }
     }
 
     /// Successful removal or explicit forgetting clears this run's failure

@@ -3003,13 +3003,120 @@ fn registry_claimed_basenames(
         .collect()
 }
 
+/// The supervisor sees only the effective path. Keep the host setting
+/// conditional since a failed launch can remove the host before the user
+/// sees this refusal (R-DS5H8, R-RQ73C).
+const CHANGE_THE_FOLDER: &str = "Change the Default checkout folder in Settings → Checkouts unless this host has its own Checkout folder. In that case, change it in the host's settings.";
+
+/// Keep an invalid host home distinct from invalid input when adding the
+/// settings hint. A checkout may be on a different host from the app.
+fn expand_checkout_folder<'a>(
+    root: &'a str,
+    home: Option<&Path>,
+) -> anyhow::Result<std::borrow::Cow<'a, str>> {
+    expand_tilde_path("checkout folder", root, home).map_err(|mut error| {
+        if let Some(request) = error.downcast_mut::<RequestError>() {
+            if let Some(first) = request.message.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            request.message.push_str(". ");
+            request.message.push_str(CHANGE_THE_FOLDER);
+        }
+        error
+    })
+}
+
+/// Only a complete scan can establish a name conflict. A failed scan
+/// must never prompt an older launcher to advance to another name.
+fn checkout_listing_error(root: &str, error: impl std::fmt::Display) -> RequestError {
+    RequestError::new(
+        ErrorKind::InvalidRequest,
+        format!("Could not read the checkout folder {root}: {error}. {CHANGE_THE_FOLDER}"),
+    )
+}
+
+/// Resolution and the final metadata lookup can race a folder removal.
+/// Keep the configured spelling in both errors so the setting is identifiable.
+fn unusable_checkout_folder(root: &str, error: std::io::Error) -> RequestError {
+    RequestError::new(
+        ErrorKind::InvalidRequest,
+        format!(
+            "The checkout folder {root} is not usable on this host: {error}. {CHANGE_THE_FOLDER}"
+        ),
+    )
+}
+
+/// The nearest existing ancestor must still be a directory when checked.
+async fn check_checkout_ancestor(root: &str, canonical: &Path) -> Result<(), RequestError> {
+    if !tokio::fs::metadata(canonical)
+        .await
+        .map_err(|error| unusable_checkout_folder(root, error))?
+        .is_dir()
+    {
+        return Err(RequestError::new(
+            ErrorKind::InvalidRequest,
+            format!("The checkout path {root} doesn't point to a folder. {CHANGE_THE_FOLDER}"),
+        ));
+    }
+    Ok(())
+}
+
+/// Only an absent root is empty. Even a not-found error mid-scan means
+/// the set of occupied names is incomplete and cannot support a preview.
+async fn preview_occupied_names(
+    root: &str,
+    repo: &str,
+) -> Result<std::collections::HashSet<String>, RequestError> {
+    Ok(match tokio::fs::symlink_metadata(root).await {
+        Ok(_) => {
+            crate::working_copies::occupied_related_names(
+                std::path::Path::new(root),
+                repo,
+                crate::working_copies::OCCUPANCY_SCAN_CAP,
+            )
+            .map_err(|error| match error {
+                crate::working_copies::WorkingCopyError::IncompleteScan { scanned } => {
+                    checkout_listing_error(
+                        root,
+                        format_args!("Farhelm stopped after checking {scanned} items"),
+                    )
+                }
+                other => checkout_listing_error(root, other),
+            })?
+            .names
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::collections::HashSet::new()
+        }
+        Err(error) => return Err(checkout_listing_error(root, error)),
+    })
+}
+
+/// A configured alias can resolve to a longer or non-UTF-8 name. Bound
+/// the refusal before using lossy conversion for display only.
+fn checkout_folder_text<'a>(root: &str, canonical: &'a Path) -> Result<&'a str, RequestError> {
+    if canonical.as_os_str().len() > 4096 {
+        return Err(RequestError::new(
+            ErrorKind::InvalidRequest,
+            format!(
+                "The resolved checkout folder exceeds the 4096-byte limit. {CHANGE_THE_FOLDER}"
+            ),
+        ));
+    }
+    canonical.to_str().ok_or_else(|| {
+            RequestError::new(
+                ErrorKind::InvalidRequest,
+                format!("The checkout folder {root} resolves to {}, which is not valid UTF-8. Farhelm does not support such paths. {CHANGE_THE_FOLDER}", canonical.display()),
+            )
+        })
+}
+
 /// The refusal for a planned checkout path that would be too long to
 /// archive, shared by the preview and the create recheck so both say the
 /// same thing (see `working_copies::MAX_ADMITTED_CHECKOUT_PATH`).
 fn checkout_path_too_long() -> String {
     format!(
-        "the checkout path would exceed {} bytes, which leaves no room to archive it later; \
-         choose a shorter checkout root or title",
+        "The checkout path would be longer than {} bytes, which leaves no room to move it to the trash later. Choose a shorter name or use a shorter checkout folder path. {CHANGE_THE_FOLDER}",
         crate::working_copies::MAX_ADMITTED_CHECKOUT_PATH
     )
 }
@@ -3055,9 +3162,9 @@ fn fresh_root_constraint_error(
         let managed = std::path::Path::new(managed);
         if planned == managed || planned.starts_with(managed) {
             return Some(format!(
-                "the planned checkout {} sits inside the managed checkout {}; nested \
-                 managed checkouts are not supported, because deleting the outer one \
-                 could not archive it safely. Choose a path outside it",
+                "The checkout at {} overlaps the managed checkout {}. Nested \
+                 managed checkouts aren't supported because Farhelm couldn't move \
+                 the outer checkout to the trash safely. {CHANGE_THE_FOLDER}",
                 planned.display(),
                 managed.display()
             ));
@@ -6464,15 +6571,14 @@ impl Supervisor {
         let Some(root) = root else {
             return Err(RequestError::new(
                 ErrorKind::InvalidRequest,
-                "preview needs a checkout folder; set one in this host's settings or a default in Settings → Checkouts",
+                format!("No checkout folder was supplied. {CHANGE_THE_FOLDER}"),
             )
             .into());
         };
         let Some(config_revision) = config_revision else {
             return Err(RequestError::new(
                 ErrorKind::InvalidRequest,
-                "preview needs the checkout-configuration revision the root was \
-                 resolved under",
+                "The checkout settings are missing from this preview request. Try again.",
             )
             .into());
         };
@@ -6489,41 +6595,32 @@ impl Supervisor {
         }
         let canonical_root = sup.resolve_checkout_root(&root).await?;
 
-        // One bounded scan feeds both the occupancy set (titled names) and
-        // the lowest-free number (untitled). The scan cap refusal is
-        // honest incompleteness, never a guessed name.
-        // Only an absent root is empty. An entry-read error from an existing
-        // directory is incomplete evidence, even when its OS kind is NotFound.
-        let occupied = match tokio::fs::symlink_metadata(&canonical_root).await {
-            Ok(_) => {
-                crate::working_copies::occupied_related_names(
-                    std::path::Path::new(&canonical_root),
-                    &repo.name,
-                    crate::working_copies::OCCUPANCY_SCAN_CAP,
-                )?
-                .names
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                std::collections::HashSet::new()
-            }
-            Err(error) => return Err(error.into()),
-        };
+        let occupied = preview_occupied_names(&canonical_root, &repo.name).await?;
         let rows = sup.store.working_copy_rows().await?;
         let claimed = registry_claimed_basenames(&canonical_root, &rows);
+        // A titled preview checks one candidate. Keep that name here so
+        // the protocol's unit error need not change to carry a host path.
+        let occupied_path = std::cell::OnceCell::new();
         let name = checkout_basename(&repo, title, &|candidate| {
             // Infrastructure stays reserved before it exists and after migration.
-            crate::working_copies::reserved_checkout_name(std::ffi::OsStr::new(candidate))
+            let taken = crate::working_copies::reserved_checkout_name(std::ffi::OsStr::new(candidate))
                 || occupied.contains(candidate)
-                || claimed.contains(candidate)
+                || claimed.contains(candidate);
+            if taken {
+                occupied_path.get_or_init(|| Path::new(&canonical_root).join(candidate));
+            }
+            taken
         })
         .map_err(|error| match error {
             farhelm_proto::github_checkout::NameError::EmptySlug => RequestError::new(
                 ErrorKind::InvalidRequest,
                 "the name contains no usable characters; use letters, digits or hyphens",
             ),
+            // Shipped launchers recognize the exact words through
+            // "already exists" to advance default names (R-AF6SM, R-BHMV9).
             farhelm_proto::github_checkout::NameError::Occupied => RequestError::new(
                 ErrorKind::Conflict,
-                "a directory with that checkout name already exists; choose another title",
+                format!("The checkout name is taken at {}. Either a directory with that checkout name already exists, a file or link uses it, or Farhelm has reserved it. Choose another name.", occupied_path.get().expect("occupied candidate").display()),
             ),
             other => RequestError::new(
                 ErrorKind::InvalidRequest,
@@ -11275,28 +11372,19 @@ impl Supervisor {
         if root.len() > 4096 {
             return Err(RequestError::new(
                 ErrorKind::InvalidRequest,
-                "checkout root exceeds the 4096-byte limit",
+                format!("The checkout folder exceeds the 4096-byte limit. {CHANGE_THE_FOLDER}"),
             )
             .into());
         }
-        let expanded = expand_tilde_cwd(root, self.user_home.as_deref())?;
+        let expanded = expand_checkout_folder(root, self.user_home.as_deref())?;
         if !Path::new(expanded.as_ref()).is_absolute() {
             return Err(RequestError::new(
                 ErrorKind::InvalidRequest,
-                "checkout root must be absolute or start with ~/ on the target host",
+                format!("The checkout folder {root} must be an absolute path or start with ~/ on this host. {CHANGE_THE_FOLDER}"),
             )
             .into());
         }
-        const CHANGE_THE_FOLDER: &str = "Change this host's Checkout folder in its settings, or \
-                                         the Default checkout folder in Settings → Checkouts.";
-        let unusable = |error: std::io::Error| {
-            RequestError::new(
-                ErrorKind::InvalidRequest,
-                format!(
-                    "The checkout folder is not usable on this host: {error}. {CHANGE_THE_FOLDER}"
-                ),
-            )
-        };
+        let unusable = |error| unusable_checkout_folder(root, error);
         let mut ancestor = PathBuf::from(expanded.as_ref());
         let mut missing = Vec::new();
         let mut canonical = loop {
@@ -11320,7 +11408,7 @@ impl Supervisor {
                     else {
                         return Err(RequestError::new(
                             ErrorKind::InvalidRequest,
-                            "a missing checkout folder must not contain unresolved parent components",
+                            format!("The checkout folder {root} doesn't exist yet. The missing part of the path can't contain '..'. {CHANGE_THE_FOLDER}"),
                         )
                         .into());
                     };
@@ -11330,29 +11418,11 @@ impl Supervisor {
                 Err(error) => return Err(unusable(error).into()),
             }
         };
-        if !tokio::fs::metadata(&canonical).await?.is_dir() {
-            return Err(RequestError::new(
-                ErrorKind::InvalidRequest,
-                "the checkout root is not a directory",
-            )
-            .into());
-        }
+        check_checkout_ancestor(root, &canonical).await?;
         for name in missing.into_iter().rev() {
             canonical.push(name);
         }
-        let canonical = canonical.to_str().ok_or_else(|| {
-            RequestError::new(
-                ErrorKind::InvalidRequest,
-                "the canonical checkout root is not valid UTF-8",
-            )
-        })?;
-        if canonical.len() > 4096 {
-            return Err(RequestError::new(
-                ErrorKind::InvalidRequest,
-                "canonical checkout root exceeds the 4096-byte limit",
-            )
-            .into());
-        }
+        let canonical = checkout_folder_text(root, &canonical)?;
         // Any depth counts: everything below these folders is Farhelm's to
         // delete, not only their direct children.
         if let Some(reserved) = Path::new(canonical)
@@ -14541,13 +14611,23 @@ impl Supervisor {
                 .canonical_path
                 .as_deref()
                 .context("managed checkout has no accepted directory")?;
-            self.recover_checkout_destination(&origin, cwd)?;
+            // Unlike a retried create, Restart can only reuse an existing
+            // checkout. Check the leaf first so a missing drive and an empty
+            // mount point give the same advice. Never follow a replacement link.
+            if std::fs::symlink_metadata(cwd)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                anyhow::bail!(
+                    "The checkout folder {cwd} no longer exists. If you moved it, move it back, or use Clone in the app to start in a new checkout."
+                );
+            }
             let state_path = crate::launch::preparation_state_path(&self.state_dir, &origin.id);
             let state = crate::launch::read_preparation_state(&state_path, &origin.id)?;
             anyhow::ensure!(
                 state.is_some_and(|record| record.state == crate::launch::PreparationState::Ready),
-                "checkout preparation is not Ready; restart will not repeat clone or hook"
+                "The checkout folder {cwd} is not ready. Restart will not repeat checkout setup. Use Clone in the app to start in a new checkout."
             );
+            self.recover_checkout_destination(&origin, cwd)?;
         }
         // The row/membership revalidation is done; the admission's job
         // here is over, and the slow relaunch runs WITHOUT it.
@@ -19912,6 +19992,7 @@ pub(crate) mod tests {
     }
 
     mod browse;
+    mod checkout;
     mod claude_pin;
     mod claude_restart;
     mod direct_agents;
@@ -38779,14 +38860,7 @@ exit 1
             .await
             .unwrap_err()
             .to_string();
-        assert!(
-            message.contains("Change this host's Checkout folder in its settings"),
-            "{message}"
-        );
-        assert!(
-            message.contains("Default checkout folder in Settings → Checkouts"),
-            "{message}"
-        );
+        assert!(message.ends_with(CHANGE_THE_FOLDER), "{message}");
         let future = home.path().join("future");
         // The legacy title produces the exact reserved basename. A leading dot
         // is removed by title slugging, so the hidden name cannot test this gate.
@@ -38914,7 +38988,7 @@ exit 1
             for part in [
                 canonical.to_str().unwrap(),
                 &format!("{reserved} belongs to Farhelm"),
-                "Change this host's Checkout folder in its settings",
+                "change it in the host's settings",
                 "Default checkout folder in Settings → Checkouts",
             ] {
                 assert!(message.contains(part), "{part:?} missing from {message}");
@@ -39113,165 +39187,6 @@ exit 1
                     .is_fresh()
             );
         }
-    }
-
-    /// The binding cannot choose a different name than the requested intent,
-    /// and a newly occupied preview may never allocate an alternative. Dangling
-    /// links occupy names too. These refusals leave every fixture object intact.
-    #[farhelm_testtrace::test]
-    async fn checkout_binding_rejects_forged_names_and_changed_occupancy() {
-        let state = StateDir::new();
-        let root = tempfile::tempdir().unwrap();
-        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
-            .await
-            .unwrap();
-        for name in ["bar", "bar-2", "../escaped", "unrelated"] {
-            let mut checkout = checkout_fixture(root.path());
-            checkout.preview.basename = name.into();
-            checkout.preview.cwd = root
-                .path()
-                .canonicalize()
-                .unwrap()
-                .join(name)
-                .to_str()
-                .unwrap()
-                .into();
-            let error = sup
-                .validate_destination(&checkout, None)
-                .await
-                .err()
-                .expect("forged name refused");
-            assert_eq!(
-                error.downcast_ref::<RequestError>().unwrap().kind,
-                ErrorKind::Conflict
-            );
-        }
-        let checkout = checkout_fixture(root.path());
-        std::fs::write(root.path().join("bar-1"), "foreign-file").unwrap();
-        assert!(root.path().join("bar-1").is_file());
-        let error = sup
-            .validate_destination(&checkout, None)
-            .await
-            .err()
-            .expect("stale binding refused");
-        assert_eq!(
-            error.downcast_ref::<RequestError>().unwrap().kind,
-            ErrorKind::Conflict
-        );
-        assert_eq!(
-            std::fs::read_to_string(root.path().join("bar-1")).unwrap(),
-            "foreign-file"
-        );
-        let missing = root.path().join("missing-target");
-        assert!(!missing.exists());
-        std::os::unix::fs::symlink(&missing, root.path().join("bar-fix")).unwrap();
-        assert!(
-            std::fs::symlink_metadata(root.path().join("bar-fix"))
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
-        assert!(
-            Supervisor::github_checkout_preview(
-                &sup,
-                "acme/bar",
-                Some("Fix"),
-                Some(root.path().to_str().unwrap().into()),
-                Some(1)
-            )
-            .await
-            .is_err()
-        );
-        let mut titled = checkout_fixture(root.path());
-        titled.preview.basename = "bar-fix".into();
-        titled.preview.cwd = format!("{}/bar-fix", titled.root);
-        let error = sup
-            .validate_destination(&titled, Some("Fix"))
-            .await
-            .err()
-            .expect("occupied title refused");
-        assert_eq!(
-            error.downcast_ref::<RequestError>().unwrap().kind,
-            ErrorKind::Conflict
-        );
-        assert_eq!(
-            std::fs::read_link(root.path().join("bar-fix")).unwrap(),
-            missing
-        );
-        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
-        assert!(sup.store.working_copy_rows().await.unwrap().is_empty());
-    }
-
-    /// Root resolution must never replace invalid UTF-8 with a different path,
-    /// or interpret a relative root against the supervisor process. Preview
-    /// bounds and label validation must refuse before scanning or allocation.
-    /// Only the invalid-name fixture is omitted on macOS: APFS cannot create
-    /// that name, but relative-root, bounds and label refusals remain portable.
-    #[farhelm_testtrace::test]
-    async fn checkout_roots_and_preview_fields_fail_closed() {
-        let state = StateDir::new();
-        let root = tempfile::tempdir().unwrap();
-        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
-            .await
-            .unwrap();
-        #[cfg(not(target_os = "macos"))]
-        {
-            use std::os::unix::ffi::OsStringExt;
-            let invalid = root
-                .path()
-                .join(std::ffi::OsString::from_vec(vec![b'x', 0xff]));
-            std::fs::create_dir(&invalid).unwrap();
-            let alias = root.path().join("valid-alias");
-            std::os::unix::fs::symlink(&invalid, &alias).unwrap();
-            assert!(alias.canonicalize().unwrap().to_str().is_none());
-            let error = sup
-                .resolve_checkout_root(alias.to_str().unwrap())
-                .await
-                .unwrap_err();
-            assert!(error.to_string().contains("not valid UTF-8"));
-        }
-        assert!(
-            sup.resolve_checkout_root("relative-root")
-                .await
-                .unwrap_err()
-                .to_string()
-                .contains("absolute")
-        );
-        assert!(
-            sup.resolve_checkout_root(&"x".repeat(4097))
-                .await
-                .unwrap_err()
-                .to_string()
-                .contains("4096-byte")
-        );
-        for title in ["\n".to_string(), "x".repeat(65537)] {
-            assert!(
-                Supervisor::github_checkout_preview(
-                    &sup,
-                    "acme/bar",
-                    Some(&title),
-                    Some(root.path().to_str().unwrap().into()),
-                    Some(1)
-                )
-                .await
-                .is_err()
-            );
-        }
-        let checkout = checkout_fixture(root.path());
-        let error = sup
-            .validate_destination(&checkout, Some("\n"))
-            .await
-            .err()
-            .expect("control-only title refused");
-        assert_eq!(
-            error.downcast_ref::<RequestError>().unwrap().kind,
-            ErrorKind::InvalidRequest
-        );
-        assert_eq!(
-            std::fs::read_dir(root.path()).unwrap().count(),
-            if cfg!(target_os = "macos") { 0 } else { 2 }
-        );
-        assert!(sup.store.working_copy_rows().await.unwrap().is_empty());
     }
 
     /// A fresh-checkout reservation keeps the whole resolved launch, with
@@ -43198,7 +43113,7 @@ kill -9 "$$"
     /// retry must not reconstruct a new destination from current inputs.
     #[farhelm_testtrace::test(flavor = "multi_thread")]
     async fn fresh_checkout_pending_refuses_missing_session_or_replaced_root() {
-        for damage in ["missing-session", "replaced-root"] {
+        for damage in ["missing-session", "replaced-root", "missing-root"] {
             let state = StateDir::new();
             let root = state.path().join("checkouts");
             std::fs::create_dir(&root).unwrap();
@@ -43241,6 +43156,10 @@ kill -9 "$$"
                         )
                         .unwrap();
                 }
+                "missing-root" => {
+                    std::fs::rename(&root, state.path().join("old-root")).unwrap();
+                    assert!(!root.try_exists().unwrap());
+                }
                 "replaced-root" => {
                     std::fs::rename(&root, state.path().join("old-root")).unwrap();
                     std::fs::create_dir(&root).unwrap();
@@ -43248,10 +43167,21 @@ kill -9 "$$"
                 }
                 _ => unreachable!(),
             }
-            fresh_create(&sup, &checkout, Some(claim))
+            let refusal = fresh_create(&sup, &checkout, Some(claim))
                 .await
                 .expect_err("cannot recover authority to allocate");
-            assert_eq!(checkout_directories(&root), 0);
+            // This plan never reached mkdir. It would be misleading to
+            // describe its destination as a lost checkout on Restart.
+            let message = format!("{refusal:#}");
+            assert!(
+                !message.contains("Restart") && !message.contains("no longer exists"),
+                "{message}"
+            );
+            if damage == "missing-root" {
+                assert!(!root.try_exists().unwrap());
+            } else {
+                assert_eq!(checkout_directories(&root), 0);
+            }
             let rows = sup.store.working_copy_rows().await.unwrap();
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].id, plan.id);
@@ -43985,9 +43915,15 @@ kill -9 "$$"
                     .state,
                 incomplete
             );
-            sup.restart_session(&origin.id, true, None, None)
+            let error = sup
+                .restart_session(&origin.id, true, None, None)
                 .await
                 .expect_err("origin setup must finish first");
+            let message = format!("{error:#}");
+            assert!(
+                message.contains(&origin.cwd) && message.contains("Clone in the app"),
+                "{message}"
+            );
             assert_eq!(
                 sup.store
                     .session(&origin.id)
@@ -44081,6 +44017,37 @@ kill -9 "$$"
         assert!(spec.preparation.is_none());
         assert_eq!(std::fs::read(&path).unwrap(), ready_bytes);
 
+        // A missing leaf, a disconnected disk and a bare mount point need
+        // the same remedy. Restore the actual directory for the identity test.
+        let offline = state.path().join("offline");
+        for missing in ["leaf", "root", "mount"] {
+            let source = if missing == "leaf" {
+                Path::new(&origin.cwd)
+            } else {
+                &root
+            };
+            std::fs::rename(source, &offline).unwrap();
+            if missing == "mount" {
+                std::fs::create_dir(&root).unwrap();
+            }
+            assert!(!Path::new(&origin.cwd).try_exists().unwrap());
+            let error = sup
+                .restart_session(&origin.id, true, None, None)
+                .await
+                .unwrap_err();
+            let message = format!("{error:#}");
+            for expected in [
+                &origin.cwd[..],
+                "If you moved it, move it back",
+                "Clone in the app",
+            ] {
+                assert!(message.contains(expected), "{missing}: {message}");
+            }
+            if missing == "mount" {
+                std::fs::remove_dir(&root).unwrap();
+            }
+            std::fs::rename(&offline, source).unwrap();
+        }
         let saved = root.join("saved");
         std::fs::rename(&origin.cwd, &saved).unwrap();
         std::fs::create_dir(&origin.cwd).unwrap();

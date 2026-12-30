@@ -1643,8 +1643,9 @@ fn a_base_name_equal_to_a_clones_title_starts_its_own_numbering() {
 // Taken names, lost races, the inline setup and the guarded answer, in the dialog
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// The supervisor's refusal of a taken checkout name, as the helm passes it on.
-const TAKEN: &str = "a directory with that checkout name already exists; choose another title";
+/// New supervisors name the path before the phrase that shipped
+/// launchers recognize. They cannot assume the entry is a directory.
+const TAKEN: &str = "The checkout name is taken at /work/bar-fix. Either a directory with that checkout name already exists, a file or link uses it, or Farhelm has reserved it. Choose another name.";
 
 /// Answer what the window sent on opening in send order. Give the catalog no models and the other commands before
 /// the first checkout preview an empty answer, as `answer_catalog` does. Leave that preview and everything after it
