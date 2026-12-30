@@ -323,6 +323,42 @@ impl SaveFiles {
     }
 }
 
+/// The file can come from another machine, so a bare "disk full" can send the
+/// user to the wrong disk. Only local filesystem operations go through here.
+fn local_save_error(error: std::io::Error) -> anyhow::Error {
+    use std::io::ErrorKind;
+
+    let context = "couldn't save to Downloads on this computer";
+    let reason = match error.kind() {
+        ErrorKind::StorageFull => "the disk is full",
+        #[cfg(target_os = "macos")]
+        ErrorKind::PermissionDenied => {
+            "permission denied. Check System Settings → Privacy & Security → Files and Folders to allow Farhelm access to Downloads"
+        }
+        #[cfg(not(target_os = "macos"))]
+        ErrorKind::PermissionDenied => "permission denied",
+        _ => return anyhow::anyhow!("{context} — {error}"),
+    };
+    // StagedStream folds cleanup failures into the first error's text.
+    // Even when we replace that error's wording, keep every leftover name.
+    let detail = error.to_string();
+    let cleanup = detail
+        .find("; could not remove ")
+        .map_or("", |i| &detail[i..]);
+    anyhow::anyhow!("{context} — {reason}{cleanup}")
+}
+
+/// Report the kind of failure without tempfile's randomly generated path.
+/// Only a failed cleanup calls for telling the user about a staging path.
+fn staging_directory(directory: &Path) -> anyhow::Result<tempfile::TempDir> {
+    use std::os::unix::fs::PermissionsExt;
+    tempfile::Builder::new()
+        .prefix(".farhelm-download-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in(directory)
+        .map_err(|error| local_save_error(error.kind().into()))
+}
+
 /// Async ownership must not turn a failed transfer into synchronous filesystem
 /// cleanup on a Tokio worker. Drop schedules that cleanup on the blocking pool;
 /// receive and write failures wait for that cleanup before reporting the error.
@@ -335,21 +371,16 @@ impl NativeSave {
     /// and FAT on Linux accept these permissions and ignore them, so staging
     /// is not private there (R-ESSR9).
     fn create(directory: PathBuf, registry: &NativeStaging) -> anyhow::Result<Self> {
-        use std::os::unix::fs::PermissionsExt;
         let mut owners = registry.0.lock().unwrap();
         let owners = owners
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("the app is quitting"))?;
-        std::fs::create_dir_all(&directory)?;
-        let staging = Arc::new(
-            tempfile::Builder::new()
-                .prefix(".farhelm-download-")
-                .permissions(std::fs::Permissions::from_mode(0o700))
-                .tempdir_in(&directory)?,
-        );
+        std::fs::create_dir_all(&directory).map_err(local_save_error)?;
+        let staging = Arc::new(staging_directory(&directory)?);
         owners.retain(|owner| owner.strong_count() > 0);
         owners.push(Arc::downgrade(&staging));
-        let file = StagedStream::create(staging.path(), &directory, "download", &RealFs)?;
+        let file = StagedStream::create(staging.path(), &directory, "download", &RealFs)
+            .map_err(local_save_error)?;
         Ok(Self(Some(SaveFiles {
             file,
             directory: staging,
@@ -360,12 +391,12 @@ impl NativeSave {
     /// await cannot remove the staging source while this blocking write runs.
     fn write_chunk(mut self, seam: &dyn FaultSeam, bytes: Vec<u8>) -> anyhow::Result<Self> {
         if let Err(error) = self.0.as_mut().unwrap().file.write_chunk(seam, &bytes) {
+            let error = local_save_error(error);
             // Drop would only schedule removal. The error event must wait for it.
             if let Err(cleanup) = self.0.take().unwrap().cleanup() {
-                return Err(anyhow::Error::new(error)
-                    .context(format!("download cleanup failed: {cleanup}")));
+                return Err(error.context(format!("download cleanup failed: {cleanup}")));
             }
-            return Err(error.into());
+            return Err(error);
         }
         Ok(self)
     }
@@ -393,7 +424,12 @@ impl NativeSave {
             directory,
             mut file,
         } = self.0.take().unwrap();
+        // A refused mark and a refused rename can both be PermissionDenied.
+        // Remember which failed here. If removing the reservation fails too,
+        // StagedStream rebuilds the error and only its kind and text survive.
+        let mark_failed = std::cell::Cell::new(false);
         let refused = |error: std::io::Error| {
+            mark_failed.set(true);
             std::io::Error::new(
                 error.kind(),
                 format!("couldn't mark the file as downloaded, so it wasn't saved — {error}"),
@@ -404,13 +440,14 @@ impl NativeSave {
         let separate = (download_mark.has_companion)(file.temp_path()).map_err(|error| {
             anyhow::anyhow!("couldn't check how the drive stores the macOS quarantine flag, so the file wasn't saved — {error}")
         })?;
-        file.flush(seam)?;
+        file.flush(seam).map_err(local_save_error)?;
         let owners = registry.0.lock().unwrap();
         let result = match *owners {
             Some(_) => file
                 .publish_on_any_drive(seam, candidates(name), separate, &mark)
                 .and_then(|saved| {
                     if separate && let Err(error) = (download_mark.verify)(&saved) {
+                        mark_failed.set(true);
                         if let Err(cleanup) = seam.remove_temp(&saved) {
                             return Err(std::io::Error::other(format!(
                                 "couldn't confirm {} is still marked as downloaded — {error}. Removing it also failed — {cleanup}. Don't open this file.",
@@ -423,7 +460,13 @@ impl NativeSave {
                     }
                     Ok(saved)
                 })
-                .map_err(Into::into),
+                .map_err(|error| {
+                    if mark_failed.get() {
+                        error.into()
+                    } else {
+                        local_save_error(error)
+                    }
+                }),
             None => {
                 drop(file);
                 Err(anyhow::anyhow!("the app is quitting"))
@@ -672,6 +715,51 @@ fn quarantine_value(now: std::time::SystemTime) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A user downloading from another host needs to know where to free
+    /// space or grant access. A local I/O failure still reports status 500.
+    #[farhelm_testtrace::test]
+    fn local_save_failures_name_the_disk_and_the_permission_to_check() {
+        use std::io::ErrorKind;
+        #[cfg(target_os = "macos")]
+        let permission = "permission denied. Check System Settings → Privacy & Security → Files and Folders to allow Farhelm access to Downloads";
+        #[cfg(not(target_os = "macos"))]
+        let permission = "permission denied";
+        for (kind, reason) in [
+            (ErrorKind::StorageFull, "the disk is full"),
+            (ErrorKind::PermissionDenied, permission),
+            (ErrorKind::Other, "other failure"),
+        ] {
+            for cleanup in ["", "; could not remove staged temp file leftover: locked"] {
+                let error = std::io::Error::new(kind, format!("other failure{cleanup}"));
+                assert_eq!(
+                    save_error(local_save_error(error)),
+                    Event::Error {
+                        status: 500,
+                        message: format!(
+                            "couldn't save to Downloads on this computer — {reason}{cleanup}"
+                        ),
+                    }
+                );
+            }
+        }
+    }
+
+    /// Downloads can disappear after create_dir_all. The failed attempt
+    /// to stage there mustn't send the user looking for a hidden directory.
+    #[farhelm_testtrace::test]
+    fn a_staging_failure_omits_the_random_folder_name() {
+        let parent = tempfile::tempdir().unwrap();
+        let downloads = parent.path().join("missing");
+        assert!(!downloads.try_exists().unwrap());
+        let error = staging_directory(&downloads).unwrap_err();
+        let message = format!("{error:#}");
+        assert!(
+            message.starts_with("couldn't save to Downloads on this computer — "),
+            "{message}"
+        );
+        assert!(!message.contains(".farhelm-download-"), "{message}");
+    }
+
     /// Quit removes live partial bytes without waiting for Drop, closes admission,
     /// and leaves completed saves and another owner's staging untouched.
     #[farhelm_testtrace::test]
@@ -704,7 +792,10 @@ mod tests {
         assert!(!staging.exists());
         assert!(foreign_path.exists());
         assert_eq!(std::fs::read(published).unwrap(), b"complete");
-        assert!(NativeSave::create(downloads.path().join("new"), &registry).is_err());
+        assert!(matches!(
+            NativeSave::create(downloads.path().join("new"), &registry),
+            Err(error) if error.to_string() == "the app is quitting"
+        ));
         assert!(!downloads.path().join("new").exists());
         foreign.cleanup().await.unwrap();
     }
@@ -787,7 +878,10 @@ mod tests {
                 .unwrap();
             let name = downloads.path().join("saved.txt");
             if fail {
-                assert!(saved.unwrap_err().to_string().contains("rename"));
+                assert_eq!(
+                    saved.unwrap_err().to_string(),
+                    "couldn't save to Downloads on this computer — injected failure at rename"
+                );
                 assert!(!name.exists());
             } else {
                 assert_eq!(saved.unwrap(), name);
@@ -795,7 +889,7 @@ mod tests {
             }
 
             let refused = late.publish("late.txt".into(), &registry, &RealFs, SYSTEM_MARK);
-            assert!(refused.unwrap_err().to_string().contains("quitting"));
+            assert_eq!(refused.unwrap_err().to_string(), "the app is quitting");
             let left = std::fs::read_dir(downloads.path()).unwrap().count();
             assert_eq!(left, usize::from(!fail), "nothing but a whole save is left");
         }
@@ -852,12 +946,77 @@ mod tests {
                 .unwrap_err()
                 .to_string();
             assert_eq!(marked.get(), fails_at, "nothing goes on after a failure");
-            assert!(
-                error.contains("mark the file as downloaded")
-                    && error.contains("no attributes here"),
-                "{error}"
+            assert_eq!(
+                error,
+                "couldn't mark the file as downloaded, so it wasn't saved — no attributes here"
             );
             assert_eq!(std::fs::read_dir(downloads.path()).unwrap().count(), 0);
+        }
+    }
+
+    /// Both failures leave an empty reservation in Downloads. Even after
+    /// cleanup rebuilds the error, a refused mark must keep its warning and
+    /// a refused rename must point to local access. Both must name the file.
+    #[farhelm_testtrace::test]
+    async fn a_leftover_reservation_keeps_the_reason_publication_failed() {
+        use std::io::{Error, ErrorKind};
+        // Refuse cleanup only for the reserved name. The stream must
+        // still be able to remove its separate, complete staged copy.
+        struct StuckReservation<'a>(&'a Path);
+        impl FaultSeam for StuckReservation<'_> {
+            fn rename(&self, _: &Path, to: &Path) -> std::io::Result<()> {
+                assert_eq!(to, self.0);
+                Err(Error::new(ErrorKind::PermissionDenied, "rename refused"))
+            }
+
+            fn remove_temp(&self, path: &Path) -> std::io::Result<()> {
+                if path == self.0 {
+                    assert!(std::fs::read(path)?.is_empty());
+                    return Err(Error::other("locked"));
+                }
+                RealFs.remove_temp(path)
+            }
+        }
+        for fail_mark in [true, false] {
+            let downloads = tempfile::tempdir().unwrap();
+            let saved = downloads.path().join("saved.txt");
+            let registry = NativeStaging(Mutex::new(Some(Vec::new())));
+            let mark = DownloadMark {
+                has_companion: &|_| Ok(true),
+                set: &|file| {
+                    if fail_mark && file == saved {
+                        return Err(Error::new(ErrorKind::PermissionDenied, "mark refused"));
+                    }
+                    Ok(())
+                },
+                ..NO_MARK
+            };
+            let error = NativeSave::create(downloads.path().into(), &registry)
+                .unwrap()
+                .write_chunk(&RealFs, b"complete".to_vec())
+                .unwrap()
+                .publish(
+                    "saved.txt".into(),
+                    &registry,
+                    &StuckReservation(&saved),
+                    mark,
+                )
+                .unwrap_err()
+                .to_string();
+            assert!(std::fs::read(&saved).unwrap().is_empty());
+            let reason = if fail_mark {
+                "couldn't mark the file as downloaded, so it wasn't saved — mark refused"
+            } else {
+                "couldn't save to Downloads on this computer — permission denied"
+            };
+            assert!(error.starts_with(reason), "{error}");
+            assert!(
+                error.ends_with(&format!(
+                    "; could not remove the empty file {}: locked",
+                    saved.display()
+                )),
+                "{error}"
+            );
         }
     }
 
@@ -934,7 +1093,10 @@ mod tests {
             .unwrap()
             .publish("saved.txt".into(), &registry, &CompanionDrive, mark)
             .unwrap_err();
-        assert!(error.to_string().contains("lookup failed"), "{error}");
+        assert_eq!(
+            error.to_string(),
+            "couldn't check how the drive stores the macOS quarantine flag, so the file wasn't saved — lookup failed"
+        );
         assert_eq!(std::fs::read_dir(downloads.path()).unwrap().count(), 0);
     }
 
@@ -997,13 +1159,19 @@ mod tests {
                 .expect("Quit during verification")
                 .join()
                 .unwrap();
-            assert!(error.to_string().contains(reason), "{error}");
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "couldn't confirm the file is still marked as downloaded, so it was removed — {reason}"
+                )
+            );
             assert_eq!(std::fs::read_dir(downloads.path()).unwrap().count(), 0);
         }
     }
 
     /// A failed removal leaves the unverified file within reach. The refusal
-    /// must identify it, explain both failures and warn against opening it.
+    /// must identify it, explain both failures and warn against opening it
+    /// even when removal fails with the usual Downloads permission error.
     #[farhelm_testtrace::test]
     async fn a_failed_removal_names_the_unverified_download() {
         struct FailedRemoval<'a> {
@@ -1013,7 +1181,10 @@ mod tests {
             fn remove_temp(&self, path: &Path) -> std::io::Result<()> {
                 assert_eq!(path, self.saved);
                 assert_eq!(std::fs::read(path)?, b"complete");
-                Err(std::io::Error::other("removal failed"))
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "removal failed",
+                ))
             }
         }
         let downloads = tempfile::tempdir().unwrap();
@@ -1037,6 +1208,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert_eq!(std::fs::read(&saved).unwrap(), b"complete");
+        assert!(error.starts_with("couldn't confirm "), "{error}");
         for part in [
             "mark missing",
             "removal failed",
@@ -2051,6 +2223,7 @@ mod tests {
 
     /// A partial local write leaves a real staged file. Its whole directory
     /// must be gone when the reader sees Error, without waiting for body drop.
+    /// The message must identify this computer and keep the write error.
     #[farhelm_testtrace::test]
     async fn write_failure_removes_staging_before_reporting_error() {
         struct FailWrite;
@@ -2071,7 +2244,8 @@ mod tests {
             next_event(&mut body).await,
             Event::Error {
                 status: 500,
-                message: "write failed sentinel".into()
+                message: "couldn't save to Downloads on this computer — write failed sentinel"
+                    .into()
             }
         );
         assert_eq!(std::fs::read_dir(downloads.path()).unwrap().count(), 0);

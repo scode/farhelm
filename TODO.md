@@ -227,15 +227,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     to Start, Restart, or Replace. Effort: `efforts/user-experience-tweaks.md`. Plan:
     `plans/queue/launcher-form-and-confirm-copy.md`.
 
-- - **Terminal file-path linking, cursor/text-size chrome, reconnect/tab feedback, and file/tunnel errors.** Link
-    bracketed, table-bordered, option-assigned, and line-ranged terminal file paths; swap the theme's cursor colors for
-    contrast over light backgrounds and disable text-size buttons at 9 and 28 with limit tooltips; explain signal exits
-    and stop annotations, show a neutral Reconnecting… band during manual Reconnect, make tab-close refusal and waiting
-    lines dismissible, and rewrite New terminal failures without internal IDs or terminal-host jargon; and fix
-    direct-agent interrupted attachment wording, show the file name on failed contents copies, identify this computer's
-    Downloads folder on local save failures, and name the port and host on failed tunnel opens without helm jargon.
-    Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/terminal-links-and-chrome-polish.md`.
-
 ## Linux support
 
 - **Tunnels from remote sessions on Linux.** The desktop app opens Cmd/Ctrl-click tunnels (and approval cards' Tunnel

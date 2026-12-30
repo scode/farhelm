@@ -8353,7 +8353,7 @@ fn declining_the_warning_opens_nothing_and_says_nothing(cx: &mut TestAppContext)
 }
 
 /// Once consent is given (here or elsewhere: it is a shared preference), Cmd-click opens at once; a refusal is
-/// shown in the helm's words in a notice that stays until dismissed. Only Cmd alone means a tunnel: with another
+/// shown with the port and host in a notice that stays until dismissed. Only Cmd alone means a tunnel: with another
 /// modifier the click opens the address as printed, as a plain click does. Specified: with consent pushed, Cmd-click
 /// sends the open with no warning; the helm's refusal shows in the notice; Dismiss puts it away; Cmd+Shift opens the
 /// address in the app.
@@ -8382,7 +8382,7 @@ fn with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed(
     h.helm.reply(
         open[0].id,
         409,
-        Some(serde_json::json!("the helm is shutting down")),
+        Some(serde_json::json!("Farhelm is shutting down")),
     );
     settle(h.cx);
     assert!(
@@ -8391,8 +8391,8 @@ fn with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed(
     );
     assert_eq!(
         h.tunnel_notice().as_deref(),
-        Some("the helm is shutting down"),
-        "in the helm's words"
+        Some("Couldn't open port 5173 on build-box: Farhelm is shutting down"),
+        "the target precedes the refusal"
     );
     let reread = h.helm.commands();
     assert_eq!(reread.len(), 1);
@@ -8454,7 +8454,7 @@ impl Harness<'_> {
         test_support::show_next_frame(self.cx);
         self.click_with(on, cmd());
         let open = self.open_sent();
-        let refusal = serde_json::json!("the helm is shutting down");
+        let refusal = serde_json::json!("Farhelm is shutting down");
         self.helm.reply(open, 409, Some(refusal));
         settle(self.cx);
         self.answer_tunnel_read(true);
@@ -8476,7 +8476,10 @@ impl Harness<'_> {
 
     fn assert_refusal_kept(&mut self) {
         let shown = self.drawn_tunnel_notice();
-        assert_eq!(shown.as_deref(), Some("the helm is shutting down"));
+        assert_eq!(
+            shown.as_deref(),
+            Some("Couldn't open port 5173 on build-box: Farhelm is shutting down")
+        );
     }
 }
 
@@ -8659,7 +8662,7 @@ impl Harness<'_> {
                 .read(cx)
                 .notice(cx)
                 .iter()
-                .map(|line| line.raw().to_string())
+                .map(|line| line.accessible_name().to_string())
                 .collect();
             (!lines.is_empty()).then(|| lines.join("\n"))
         })
@@ -8821,7 +8824,7 @@ fn dismissing_the_tunnel_notice_does_not_reach_the_terminal(cx: &mut TestAppCont
     h.helm.reply(
         open[0].id,
         409,
-        Some(serde_json::json!("the helm is shutting down")),
+        Some(serde_json::json!("Farhelm is shutting down")),
     );
     settle(h.cx);
     let reread = h.helm.commands();
@@ -9903,7 +9906,7 @@ impl Harness<'_> {
 ///
 /// Specified: after a Cmd-click sends `POST /api/sessions/s1/tunnels/open`, showing session s2's terminal in its place
 /// releases s1's terminal; the helm's refusal then arrives while s2 is shown and nothing of s1's tunnel state is left
-/// alive, and s2's terminal shows no notice; showing s1 again draws the notice with the helm's words. Dismiss puts it
+/// alive. Returning to s1 shows the port and reason even before a new listing names its host. Dismiss puts it
 /// away, and it stays away across another switch to s2 and back.
 #[gpui::test]
 fn a_tunnel_open_refused_while_another_session_is_open_shows_on_return(cx: &mut TestAppContext) {
@@ -9925,7 +9928,7 @@ fn a_tunnel_open_refused_while_another_session_is_open_shows_on_return(cx: &mut 
     h.helm.reply(
         open,
         409,
-        Some(serde_json::json!("the helm is shutting down")),
+        Some(serde_json::json!("Farhelm is shutting down")),
     );
     settle(h.cx);
     let (reread, _) =
@@ -9950,7 +9953,7 @@ fn a_tunnel_open_refused_while_another_session_is_open_shows_on_return(cx: &mut 
     h.show_session("s1");
     assert_eq!(
         h.drawn_tunnel_notice().as_deref(),
-        Some("the helm is shutting down"),
+        Some("Couldn't open port 5173: Farhelm is shutting down"),
         "returning to s1 shows the refusal it missed"
     );
     click(h.cx, "terminal-tunnel-notice-dismiss");
@@ -10001,12 +10004,12 @@ fn returning_while_a_tunnel_open_is_in_flight_shows_its_answer(cx: &mut TestAppC
     h.helm.reply(
         open,
         409,
-        Some(serde_json::json!("the helm is shutting down")),
+        Some(serde_json::json!("Farhelm is shutting down")),
     );
     settle(h.cx);
     assert_eq!(
         h.drawn_tunnel_notice().as_deref(),
-        Some("the helm is shutting down")
+        Some("Couldn't open port 5173 on build-box: Farhelm is shutting down")
     );
 }
 
@@ -10086,7 +10089,7 @@ fn a_reset_drops_a_kept_tunnel_failure(cx: &mut TestAppContext) {
     h.helm.reply(
         open,
         409,
-        Some(serde_json::json!("the helm is shutting down")),
+        Some(serde_json::json!("Farhelm is shutting down")),
     );
     settle(h.cx);
     let (reread, _) =
@@ -10099,7 +10102,7 @@ fn a_reset_drops_a_kept_tunnel_failure(cx: &mut TestAppContext) {
     settle(h.cx);
     assert_eq!(
         h.drawn_tunnel_notice().as_deref(),
-        Some("the helm is shutting down"),
+        Some("Couldn't open port 5173 on build-box: Farhelm is shutting down"),
         "the premise: the refusal is shown and kept"
     );
     let before = h.cx.update(|_, cx| session::current_ui_session(cx));
@@ -10172,7 +10175,7 @@ fn sessions_sharing_a_bare_id_keep_their_own_tunnel_failures(cx: &mut TestAppCon
                         .read(cx)
                         .notice(cx)
                         .iter()
-                        .map(|line| line.raw().to_string())
+                        .map(|line| line.accessible_name().to_string())
                         .collect()
                 };
                 (words(first), words(second))
@@ -10180,7 +10183,10 @@ fn sessions_sharing_a_bare_id_keep_their_own_tunnel_failures(cx: &mut TestAppCon
         };
     assert_eq!(
         notices(&first, &second, h.cx),
-        (vec!["no tunnel for you".to_owned()], Vec::new())
+        (
+            vec!["Couldn't open port 5173: no tunnel for you".to_owned()],
+            Vec::new()
+        )
     );
 
     let gone = (first.downgrade(), second.downgrade());
@@ -10198,7 +10204,10 @@ fn sessions_sharing_a_bare_id_keep_their_own_tunnel_failures(cx: &mut TestAppCon
     });
     assert_eq!(
         notices(&first, &second, h.cx),
-        (vec!["no tunnel for you".to_owned()], Vec::new())
+        (
+            vec!["Couldn't open port 5173: no tunnel for you".to_owned()],
+            Vec::new()
+        )
     );
 }
 

@@ -20093,7 +20093,7 @@ fn web_label_existing_tunnel_failure_has_no_browser_fallback(cx: &mut TestAppCon
     h.refused_tunnel(on);
     assert_eq!(
         h.notice_label().as_deref(),
-        Some("the helm is shutting down")
+        Some("Couldn't open port 5173 on build-box: Farhelm is shutting down")
     );
     h.assert_no_navigation();
 }
@@ -20337,7 +20337,7 @@ impl Harness<'_> {
                 .read(cx)
                 .notice(cx)
                 .iter()
-                .map(|line| line.raw().to_string())
+                .map(|line| line.accessible_name().to_string())
                 .collect();
             (!lines.is_empty()).then(|| lines.join("\n"))
         })
@@ -20370,7 +20370,7 @@ impl Harness<'_> {
         self.helm.reply(
             open[0].id,
             409,
-            Some(serde_json::json!("the helm is shutting down")),
+            Some(serde_json::json!("Farhelm is shutting down")),
         );
         settle(self.cx);
         self.answer_tunnel_read(true);
@@ -21042,12 +21042,45 @@ fn a_warning_closed_from_outside_mid_save_opens_nothing(cx: &mut TestAppContext)
     assert_eq!(h.cx.opened_url(), None);
 }
 
+/// The host can change names after an open fails. Even with a right-to-left name and reason,
+/// the port and punctuation must stay in their own reading order and the URL must stay private.
+#[gpui::test]
+fn a_refused_tunnel_isolates_the_host_and_reason_separately(cx: &mut TestAppContext) {
+    use crate::host_text::tests::paints_isolated;
+
+    let mut h = harness(cx);
+    h.tunnel_consent(true);
+    let on = h.tunnel_offered();
+    h.click_with(on, cmd());
+    let (open, _) = test_support::one_command(
+        &mut h.helm,
+        farhelm_helm_client::Method::Post,
+        "/api/sessions/s1/tunnels/open",
+    );
+    let host = "שרת";
+    let reason = "אין גישה";
+    h.helm.reply(open, 409, Some(serde_json::json!(reason)));
+    settle(h.cx);
+    h.answer_tunnel_read_naming(true, host);
+    assert_eq!(
+        h.notice_label(),
+        Some(format!("Couldn't open port 5173 on {host}: {reason}"))
+    );
+    let drawn = h.read(|view, cx| {
+        let lines = view.tunnels().read(cx).notice(cx);
+        assert_eq!(lines.len(), 1);
+        lines[0].drawn_text()
+    });
+    assert!(paints_isolated(&drawn, host), "{drawn}");
+    assert!(paints_isolated(&drawn, reason), "{drawn}");
+}
+
 /// Why: R-Z0J91 makes consent one shared preference, so once given anywhere a Cmd-click needs no second warning; and
 /// R-0GZCQ and R-14Z7Z want a failed open shown in a notice that a later read does not put away, which the transcript
 /// lacked until now (R-CZFGC shares the terminal's tunnels, so it must show their notice too).
 ///
 /// Spec: on a Mac, with consent pushed, a Cmd-click on an address offered a tunnel sends the open with no warning; the
-/// helm's refusal shows in the tunnel notice over the transcript, in the helm's words, and stays after the re-read
+/// helm's refusal shows in the tunnel notice over the transcript with the host and port, and stays after the re-read
 /// succeeds; Dismiss puts it away.
 #[gpui::test]
 fn with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed(
@@ -21069,15 +21102,15 @@ fn with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed(
     h.helm.reply(
         open[0].id,
         409,
-        Some(serde_json::json!("the helm is shutting down")),
+        Some(serde_json::json!("Farhelm is shutting down")),
     );
     settle(h.cx);
     test_support::redraw(h.cx);
     assert!(h.notice_drawn(), "the refusal shows over the transcript");
     assert_eq!(
         h.notice_label().as_deref(),
-        Some("the helm is shutting down"),
-        "in the helm's words"
+        Some("Couldn't open port 5173 on build-box: Farhelm is shutting down"),
+        "the target precedes the refusal"
     );
     h.answer_tunnel_read(true);
     assert!(h.notice_drawn(), "a successful read after it leaves it up");
@@ -21122,7 +21155,7 @@ impl Harness<'_> {
 ///
 /// Spec: on a Mac, with consent pushed, a Cmd-click on an address offered a tunnel sends the open; with a view of
 /// session s2 shown in place of s1's, the helm refuses it, and s2's tunnels hold no notice; a new view of s1, made
-/// on return, draws the refusal in the helm's words. s2's side is checked in its tunnel state, not its drawing: a view
+/// on return, draws the port and refusal even before it knows the host name. Check s2's tunnel state because a view
 /// of a session the listing does not hold may be inert, which hides any notice.
 #[gpui::test]
 fn a_tunnel_open_refused_after_switching_away_shows_in_the_transcript_on_return(
@@ -21147,7 +21180,7 @@ fn a_tunnel_open_refused_after_switching_away_shows_in_the_transcript_on_return(
     h.helm.reply(
         open[0].id,
         409,
-        Some(serde_json::json!("the helm is shutting down")),
+        Some(serde_json::json!("Farhelm is shutting down")),
     );
     settle(h.cx);
     assert_eq!(h.tunnel_notice(), None, "s2's tunnels hold nothing of s1's");
@@ -21155,7 +21188,7 @@ fn a_tunnel_open_refused_after_switching_away_shows_in_the_transcript_on_return(
     h.remount();
     assert_eq!(
         h.notice_label().as_deref(),
-        Some("the helm is shutting down"),
+        Some("Couldn't open port 5173: Farhelm is shutting down"),
         "the view made on return shows the refusal"
     );
 }
@@ -21426,7 +21459,7 @@ fn a_link_refusal_and_the_tunnel_notice_are_drawn_together(cx: &mut TestAppConte
     h.refused_tunnel(first);
     assert_eq!(
         h.notice_label().as_deref(),
-        Some("the helm is shutting down"),
+        Some("Couldn't open port 5173 on build-box: Farhelm is shutting down"),
         "the premise: the notice is up"
     );
     let notice =
@@ -21458,7 +21491,7 @@ fn a_link_refusal_and_the_tunnel_notice_are_drawn_together(cx: &mut TestAppConte
     );
     assert_eq!(
         h.notice_label().as_deref(),
-        Some("the helm is shutting down"),
+        Some("Couldn't open port 5173 on build-box: Farhelm is shutting down"),
         "and so is the notice"
     );
     let refusal =
@@ -22164,7 +22197,7 @@ fn a_rewritten_reply_keeps_save_results_on_the_chat_line(cx: &mut TestAppContext
 }
 
 /// A contents copy has its own completion path. Losing the link during a rewrite
-/// must still leave the reason on the chat's line, without a background notice.
+/// must still leave the reason and file name on the chat's line, without a background notice.
 #[gpui::test]
 fn a_rewritten_reply_keeps_copy_errors_on_the_chat_line(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -22175,7 +22208,7 @@ fn a_rewritten_reply_keeps_copy_errors_on_the_chat_line(cx: &mut TestAppContext)
             status: 502,
             message: "read refused".into(),
         }),
-        "Copy failed: read refused",
+        "Copy failed: read refused, File: plan.md",
     );
 }
 
@@ -22312,6 +22345,28 @@ fn leaving_chat_does_not_restore_a_dismissed_failure(cx: &mut TestAppContext) {
     assert!(h.posted().is_empty());
 }
 
+/// A failed save moves to Downloads at sidebar departure. The copy it displaced must return
+/// with both its own reason and file name, even after the file link has lost the hover.
+#[gpui::test]
+fn leaving_chat_restores_the_file_name_of_a_displaced_copy_failure(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let (save, copy) = h.start_save_and_copy();
+    copy.answer(Err(TransferError::Refused {
+        status: 502,
+        message: "read refused".into(),
+    }));
+    settle(h.cx);
+    h.present();
+    let line = "Copy failed: read refused, File: plan.md";
+    assert_eq!(h.file_status().as_deref(), Some(line));
+    h.fail(save, "broken pipe");
+    assert!(h.file_status().unwrap().contains("broken pipe"));
+    h.leave_and_return_to_chat();
+    assert_eq!(h.file_status().as_deref(), Some(line));
+    assert_eq!(h.waiting_downloads().len(), 1);
+    assert!(h.posted().is_empty());
+}
+
 /// A copy failure can take the line from a save. On return the copy still owns
 /// the line and only that copy can become a notice if the host goes away.
 #[gpui::test]
@@ -22327,7 +22382,7 @@ fn leaving_chat_keeps_a_replaced_save_separate_from_a_copy_failure(cx: &mut Test
     }));
     settle(h.cx);
     h.present();
-    let line = "Copy failed: read refused";
+    let line = "Copy failed: read refused, File: plan.md";
     assert_eq!(h.file_status().as_deref(), Some(line));
     let rows = h.waiting_downloads();
     assert_eq!(rows.len(), 1);

@@ -365,10 +365,8 @@ const LANDED_AFTER_END: &str = " — the terminal's program had ended, so the pa
 const INTERRUPTED_UNSENT_TEXT: &str =
     " was interrupted before it was sent, so nothing was uploaded";
 
-/// The end of the line for an upload the terminal's going away stopped after it started. The old line said the file
-/// "may have reached the host anyway"; like every unknown outcome here, this one says only that it cannot be told.
-const INTERRUPTED_UNKNOWN_TEXT: &str =
-    " was interrupted — couldn't confirm whether it uploaded, and no path was inserted";
+/// After dispatch only the missing edit is certain. The upload itself may still have succeeded.
+const INTERRUPTED_UNKNOWN_TEXT: &str = " was interrupted — couldn't confirm whether it uploaded";
 
 // ---- The strip -------------------------------------------------------------------------------------------------------
 
@@ -799,6 +797,8 @@ impl CarriedLines {
 
 /// An abandoned upload retains the names as offered and how far Farhelm got before the interruption.
 struct Interrupted {
+    /// A chat can inherit a shell tab's interrupted upload. Describe what the original target missed.
+    kind: StreamKind,
     name: HostText,
     title: Option<HostText>,
     sent: bool,
@@ -1809,12 +1809,14 @@ impl Attachments {
             .running
             .take()
             .map(|running| Interrupted {
+                kind: self.kind,
                 name: running.name,
                 title: running.title,
                 sent: running.sent,
             })
             .into_iter()
             .chain(self.queue.drain(..).map(|queued| Interrupted {
+                kind: self.kind,
                 name: queued.name,
                 title: queued.title,
                 sent: false,
@@ -1873,7 +1875,7 @@ impl Attachments {
         }
         for upload in interrupted {
             self.add(
-                interrupted_line(&upload.name, upload.sent),
+                interrupted_line(&upload.name, upload.sent, upload.kind),
                 LineKind::Failure,
             );
         }
@@ -2028,23 +2030,25 @@ fn failure_line(
         .text(" failed: ")
         .host(&HostText::from_host(failure_reason(error)))
         .text(publication)
-        .text(match kind {
-            StreamKind::Grid => ", and no path was inserted",
-            StreamKind::DirectAgent => ", and nothing was added to the draft",
-        })
+        .text(missed_input(kind))
 }
 
-/// The line for an upload of `name` its terminal's going away cut off, `sent` or not yet.
-fn interrupted_line(name: &HostText, sent: bool) -> HostSentence {
-    let ending = if sent {
-        INTERRUPTED_UNKNOWN_TEXT
+/// A sent file can reach the host without reaching the draft or terminal. Say which edit never happened.
+fn missed_input(kind: StreamKind) -> &'static str {
+    match kind {
+        StreamKind::Grid => ", and no path was inserted",
+        StreamKind::DirectAgent => ", and nothing was added to the draft",
+    }
+}
+
+/// Only a request sent before teardown can have left a file on the host. A queued one never got there.
+fn interrupted_line(name: &HostText, sent: bool, kind: StreamKind) -> HostSentence {
+    let line = HostSentence::new(line_id()).text("Attaching ").host(name);
+    if sent {
+        line.text(INTERRUPTED_UNKNOWN_TEXT).text(missed_input(kind))
     } else {
-        INTERRUPTED_UNSENT_TEXT
-    };
-    HostSentence::new(line_id())
-        .text("Attaching ")
-        .host(name)
-        .text(ending)
+        line.text(INTERRUPTED_UNSENT_TEXT)
+    }
 }
 
 /// An upload's answer as an [`Outcome`].

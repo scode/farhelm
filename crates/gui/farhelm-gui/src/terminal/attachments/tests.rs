@@ -2989,6 +2989,50 @@ fn a_closed_tab_reports_its_cut_off_uploads_in_the_agent_terminal(cx: &mut TestA
     );
 }
 
+/// A chat never inserts a path. If the stream goes away after dispatch, its replacement must
+/// explain the missing draft attachment even though the host may have received the file.
+#[gpui::test]
+fn an_interrupted_chat_upload_names_the_draft_on_return(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let target = UploadTarget {
+        session: "s2".into(),
+        tab: None,
+    };
+    let queue = h.cx.update(|_, cx| {
+        assert!(local_state::select("s2", cx));
+        let queue = Attachments::for_target(
+            &h.session,
+            target.clone(),
+            StreamKind::DirectAgent,
+            false,
+            cx,
+        );
+        queue.update(cx, |queue, cx| {
+            queue.attach(vec![Offered::File(real_file())], cx)
+        });
+        queue
+    });
+    settle(h.cx);
+    let running = h.upload_in("s2", UploadSource::File(real_file()), "Cargo.toml");
+    assert!(!running.abandoned());
+
+    let lines = h.cx.update(|_, cx| {
+        queue.update(cx, |queue, cx| queue.hand_over(cx));
+        let next = Attachments::for_target(&h.session, target, StreamKind::DirectAgent, false, cx);
+        next.update(cx, |queue, cx| {
+            queue.take_carried(true, cx);
+            queue.lines_shown()
+        })
+    });
+    settle(h.cx);
+    assert!(running.abandoned());
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(
+        lines[0].as_ref(),
+        "Attaching Cargo.toml was interrupted — couldn't confirm whether it uploaded, and nothing was added to the draft"
+    );
+}
+
 /// A failure already shown stays on the strip across a switch. A later one, while the session
 /// has no terminal, belongs to the notice center alone. Neither file gets uploaded again.
 #[gpui::test]
@@ -3062,6 +3106,7 @@ fn interrupted_upload_batches_use_the_first_nonempty_title(cx: &mut TestAppConte
         local_state::install(cx);
         assert!(local_state::select("departed", cx));
         let upload = |name, title: Option<&str>, sent| Interrupted {
+            kind: StreamKind::Grid,
             name: HostText::from_host(name),
             title: title.map(HostText::from_host),
             sent,

@@ -2444,7 +2444,11 @@ fn a_copy_click_puts_the_contents_on_the_clipboard_without_saving(cx: &mut TestA
         h.click_with(on, copy_chord(Platform::Mac));
         h.read_back(Err(error));
         advance(h.cx, Duration::from_secs(10));
-        assert_eq!(h.status().as_deref(), Some(line), "a failure stays");
+        assert_eq!(
+            h.status(),
+            Some(format!("{line}, File: notes.txt")),
+            "a failure stays"
+        );
         assert_eq!(h.clipboard().as_deref(), Some("hello\n"));
     }
 
@@ -2454,7 +2458,7 @@ fn a_copy_click_puts_the_contents_on_the_clipboard_without_saving(cx: &mut TestA
         h.status().as_deref(),
         Some(
             "Copy failed: Farhelm can copy only supported images or UTF-8 text without null bytes. \
-             Click the file link to download it instead."
+             Click the file link to download it instead., File: notes.txt"
         )
     );
     assert_eq!(
@@ -2532,7 +2536,9 @@ fn images_copy_on_a_mac_and_are_refused_before_reading_on_linux(cx: &mut TestApp
     );
     assert_eq!(
         h.status().as_deref(),
-        Some("Copy failed: only text can be copied on Linux (image copy is macOS-only)")
+        Some(
+            "Copy failed: only text can be copied on Linux (image copy is macOS-only), File: shot.png"
+        )
     );
     h.checked(text, "notes.txt", 6);
     h.click_with(text, copy_chord(Platform::Mac));
@@ -2827,7 +2833,7 @@ fn a_file_the_hover_measured_over_the_cap_is_refused_before_reading(cx: &mut Tes
     );
     assert_eq!(
         h.status().as_deref(),
-        Some("Copy failed: the file is larger than 10 MB")
+        Some("Copy failed: the file is larger than 10 MB, File: big.log")
     );
 }
 
@@ -2859,7 +2865,7 @@ fn a_copy_refused_before_reading_keeps_this_terminals_earlier_copy(cx: &mut Test
     );
     assert_eq!(
         h.status().as_deref(),
-        Some("Copy failed: the file is larger than 10 MB")
+        Some("Copy failed: the file is larger than 10 MB, File: huge.log")
     );
     h.read_back(Ok(b"notes\n".to_vec()));
     assert_eq!(
@@ -2869,7 +2875,7 @@ fn a_copy_refused_before_reading_keeps_this_terminals_earlier_copy(cx: &mut Test
     );
     assert_eq!(
         h.status().as_deref(),
-        Some("Copy failed: the file is larger than 10 MB"),
+        Some("Copy failed: the file is larger than 10 MB, File: huge.log"),
         "the refusal's failure stays over the earlier copy's success"
     );
 }
@@ -3001,7 +3007,7 @@ fn a_save_finishing_behind_a_copy_failure_leaves_the_failure(cx: &mut TestAppCon
         status: 404,
         message: "the file is no longer readable".into(),
     }));
-    let failed = "Copy failed: the file is no longer readable";
+    let failed = "Copy failed: the file is no longer readable, File: data.txt";
     assert_eq!(h.status().as_deref(), Some(failed), "the premise");
 
     h.save(Ok(saved(
@@ -3749,7 +3755,7 @@ fn cancel_preserves_a_save_or_copy_failure(cx: &mut TestAppContext) {
     assert_eq!(h.admitted().len(), 3);
     h.start_copy(on, "notes.txt");
     h.read_back(Err(refused()));
-    let failed = Some("Copy failed: the host went away");
+    let failed = Some("Copy failed: the host went away, File: notes.txt");
     assert_eq!(h.status().as_deref(), failed);
     h.cancel_oldest(2);
     assert_eq!(h.status().as_deref(), failed);
@@ -4456,10 +4462,18 @@ fn departure_leaves_a_dismissed_failure_alone(cx: &mut TestAppContext) {
 fn leave_with_both_failures(cx: &mut TestAppContext, copy_first: bool) {
     let mut h = titled(cx, "Build artifacts");
     h.on(Platform::Mac);
-    h.start_a_save();
-    let on = h.at_cell(2, 6);
-    h.start_copy(on, "notes.txt");
-    let copy = "Copy failed: unreadable";
+    // A restored failure must recover its own name as well as its reason.
+    h.show(
+        vec![row(6, "notes.txt", false), row(7, "draft.txt", false)],
+        None,
+    );
+    let save_on = h.at_cell(2, 6);
+    h.checked(save_on, "notes.txt", 10);
+    h.click(save_on);
+    assert_eq!(h.admitted(), ["/work/notes.txt"]);
+    let copy_on = h.at_cell(2, 7);
+    h.start_copy(copy_on, "draft.txt");
+    let copy = "Copy failed: unreadable, File: draft.txt";
     let save = "Download failed: disk full, File: notes.txt";
     for copying in [copy_first, !copy_first] {
         let error = TransferError::Refused {
@@ -4483,7 +4497,7 @@ fn leave_with_both_failures(cx: &mut TestAppContext, copy_first: bool) {
     assert_eq!(h.waiting_results(), [failed]);
     assert_eq!(
         h.posted(),
-        ["Copying notes.txt from Build artifacts failed: unreadable"]
+        ["Copying draft.txt from Build artifacts failed: unreadable"]
     );
 }
 
@@ -4631,7 +4645,7 @@ fn failures_a_copys_failure_replaced_move_to_notices_when_the_terminal_is_dimmed
         status: 502,
         message: "the host went away".into(),
     }));
-    let copy_failed = "Copy failed: the host went away";
+    let copy_failed = "Copy failed: the host went away, File: notes.txt";
     assert_eq!(h.posted(), [""; 0], "the premise: no notice yet");
     assert_eq!(h.status().as_deref(), Some(copy_failed), "the premise");
     h.set_inert(true);
