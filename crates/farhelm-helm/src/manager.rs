@@ -8463,6 +8463,17 @@ pub(crate) fn diagnostic_excerpt(text: &str, cap: usize) -> String {
     }
 }
 
+/// Both a missing supervisor and an older one can need Update. A relative
+/// executable path rules it out even on an otherwise eligible host because
+/// the installer needs to know which file to replace (R-NH767).
+fn panel_can_update(row: &HostRow) -> bool {
+    row.kind.panel_updates()
+        && row
+            .remote_farhelm
+            .as_deref()
+            .is_none_or(|path| std::path::Path::new(path).is_absolute())
+}
+
 /// Only direct SSH entries Update cannot handle get a manual start command.
 /// Give an exact pasteable remedy only when the command the user will copy is
 /// the command that was built: anything else could start a different install.
@@ -8583,8 +8594,7 @@ fn ssh_failure_detail(
             // failures. Text after the marker doesn't displace a natural
             // exit that explains a broken hello write (R-18MN3).
             let program = row.remote_farhelm.as_deref();
-            let updatable = row.kind.panel_updates()
-                && program.is_none_or(|path| std::path::Path::new(path).is_absolute());
+            let updatable = panel_can_update(row);
             if updatable {
                 unreachable = UnreachableCause::RemoteSupervisorStopped;
             }
@@ -8851,14 +8861,9 @@ fn incarnation_start_from(bits: u64) -> u64 {
     (bits % (1 << 52)) + 1
 }
 
-/// The remediation text a version-skewed host carries.
-///
-/// R-7H7DZ demands errors be actionable, not merely diagnostic. When the
-/// host is behind, the action is to update the farhelm binary on the host;
-/// when the host is AHEAD (its protocol is the higher one), the helm is the
-/// one to update, and recommending the host's update would be wrong twice
-/// over: the panel's Update refuses it, since it would install this helm's
-/// older build over a newer one (R-V0PFN: Update never downgrades a host).
+/// Direct the user to the older side. Update never downgrades a newer
+/// host (R-V0PFN). Reopening the app can replace an older local supervisor
+/// or show recovery steps if startup fails (R-C6XH1, R-X4HJ6).
 ///
 /// A remote host is named because a user staring at a hosts list needs to
 /// know WHICH machine to go to. It is named as the list names it, by its alias
@@ -8872,24 +8877,26 @@ fn skew_remediation(row: &HostRow, peer_protocol: u32, our_protocol: u32) -> Str
     let host_is_newer = peer_protocol > our_protocol;
     let host = row.kind.is_remote().then(|| row.display_name());
     let remedy = match (host, host_is_newer) {
-        (Some(host), false) => format!(
-            "update the farhelm binary on {host} so it speaks the same protocol version as this helm"
-        ),
-        (Some(host), true) => format!(
-            "{host} runs a newer farhelm than this helm; update this helm so the two speak the \
-             same protocol version"
-        ),
-        (None, false) => "update the farhelm binary on this machine so the helm and its local \
-                          supervisor speak the same protocol version"
-            .to_string(),
-        (None, true) => {
-            "the local supervisor runs a newer farhelm than this helm; update the helm \
-                         so the two speak the same protocol version"
-                .to_string()
+        (Some(host), false) if panel_can_update(row) => {
+            format!(
+                "{host} runs an older version of Farhelm. Choose Update from its menu in Hosts."
+            )
         }
+        (Some(host), false) => {
+            format!("{host} runs an older version of Farhelm. Update Farhelm on {host}.")
+        }
+        (Some(host), true) => {
+            format!("{host} runs a newer version of Farhelm. Update Farhelm on this computer.")
+        }
+        (None, false) => "This computer's background Farhelm process is older than this app. \
+                          Quit and reopen Farhelm. If it can't open, follow the steps it shows."
+            .to_string(),
+        (None, true) => "This computer's background Farhelm process is newer than this app. \
+             Update Farhelm on this computer."
+            .to_string(),
     };
     match row.known_manager.as_ref().and_then(KnownManager::other) {
-        Some(tag) => format!("{remedy}; another Farhelm ({tag}) manages this host"),
+        Some(tag) => format!("{remedy} Another Farhelm ({tag}) manages this host."),
         None => remedy,
     }
 }
@@ -10949,10 +10956,9 @@ mod tests {
     /// <host>" even when the host was the newer side, sending the user to
     /// the panel's Update, which now refuses to install the helm's older
     /// build over it. For an older host it also offered updating this helm,
-    /// which can't bring the two together. Specified: an older host is told
-    /// to update the host and only that, a newer host (higher protocol) to
-    /// update this helm, for a remote row and for the local one. Each of the
-    /// four also names another Farhelm known to manage the host, since
+    /// which cannot bring the two together. For an older local supervisor,
+    /// reopening can start a matching version or show recovery steps. Every remedy names
+    /// another Farhelm known to manage the host, since
     /// updating the host can lock that one out; a host this helm manages
     /// names nobody. A remote host goes by its alias alone (R-SD8RV), also a
     /// container, whose stored destination is an internal name. Without an
@@ -10988,7 +10994,7 @@ mod tests {
         let unnamed = row(7, HostKind::Ssh, Some("box.example"));
         assert_eq!(
             skew_remediation(&unnamed, 9, 10),
-            "update the farhelm binary on box.example so it speaks the same protocol version as this helm"
+            "box.example runs an older version of Farhelm. Choose Update from its menu in Hosts."
         );
         let aliased = |kind, destination| HostRow {
             alias: Some("Build box".into()),
@@ -10999,22 +11005,36 @@ mod tests {
             aliased(HostKind::Podman, Some("podman:box")),
         ] {
             let older = skew_remediation(&remote, 9, 10);
-            assert!(
-                older.contains("update the farhelm binary on Build box"),
-                "{older}"
+            assert_eq!(
+                older,
+                "Build box runs an older version of Farhelm. Choose Update from its menu in Hosts."
             );
             let newer = skew_remediation(&remote, 11, 10);
-            assert!(newer.contains("Build box runs a newer farhelm"), "{newer}");
-            assert!(newer.contains("update this helm"), "{newer}");
+            assert_eq!(
+                newer,
+                "Build box runs a newer version of Farhelm. Update Farhelm on this computer."
+            );
             for text in [older, newer] {
                 assert!(!text.contains("box.example"), "{text}");
                 assert!(!text.contains("podman:"), "{text}");
             }
         }
         let local = aliased(HostKind::Local, None);
-        assert!(skew_remediation(&local, 11, 10).contains("update the helm"));
+        assert!(skew_remediation(&local, 11, 10).ends_with("Update Farhelm on this computer."));
+        assert_eq!(
+            skew_remediation(&local, 9, 10),
+            "This computer's background Farhelm process is older than this app. Quit and reopen Farhelm. If it can't open, follow the steps it shows."
+        );
+        // Identical hosts with different program paths can need different remedies.
+        let mut custom = aliased(HostKind::Ssh, Some("box.example"));
+        custom.remote_farhelm = Some("bin/farhelm".into());
+        assert_eq!(
+            skew_remediation(&custom, 9, 10),
+            "Build box runs an older version of Farhelm. Update Farhelm on Build box."
+        );
+        custom.remote_farhelm = Some("/opt/bin/farhelm".into());
         assert!(
-            skew_remediation(&local, 9, 10).contains("update the farhelm binary on this machine")
+            skew_remediation(&custom, 9, 10).ends_with("Choose Update from its menu in Hosts.")
         );
         for row in [unnamed, local] {
             for peer in [9, 11] {
@@ -11029,7 +11049,7 @@ mod tests {
                 );
                 assert_eq!(
                     skew_remediation(&managed_by(KnownManager::Other("ab12".into())), peer, 10),
-                    format!("{plain}; another Farhelm (ab12) manages this host")
+                    format!("{plain} Another Farhelm (ab12) manages this host.")
                 );
             }
         }
@@ -14080,7 +14100,7 @@ mod tests {
         let (manager, unexpected, remedy) = skew(&fixture.manager, host, |_, _| true).await;
         assert_eq!(manager, Some(other.clone()));
         assert!(!unexpected, "it reported the recorded identity");
-        assert!(remedy.contains("another Farhelm (ab12)"), "{remedy}");
+        assert!(remedy.contains("Another Farhelm (ab12)"), "{remedy}");
         assert_eq!(
             known_manager(&fixture.store, host).await,
             Some(other.clone())
@@ -14098,7 +14118,7 @@ mod tests {
         restarted.sync_registry().await.unwrap();
         let (manager, _, remedy) = skew(&restarted, host, |_, _| true).await;
         assert_eq!(manager, Some(other), "remembered across the restart");
-        assert!(remedy.contains("another Farhelm (ab12)"), "{remedy}");
+        assert!(remedy.contains("Another Farhelm (ab12)"), "{remedy}");
 
         fixture
             .transport
@@ -14119,7 +14139,7 @@ mod tests {
         let (manager, unexpected, remedy) = skew(&restarted, host, |_, _| true).await;
         assert_eq!(manager, Some(KnownManager::ThisFarhelm));
         assert!(!unexpected);
-        assert!(!remedy.contains("another Farhelm"), "{remedy}");
+        assert!(!remedy.contains("Another Farhelm"), "{remedy}");
 
         fixture.transport.edit(host, |script| {
             script.identity = Some("identity-b".to_string());
@@ -14430,7 +14450,7 @@ mod tests {
         assert_eq!(peer_build, "0.0.1-old");
         assert_eq!(*our_protocol, PROTOCOL_VERSION);
         assert!(
-            remediation.contains("old.example") && remediation.contains("update"),
+            remediation.contains("old.example") && remediation.contains("Choose Update"),
             "the remediation must name the host to update: {remediation:?}"
         );
         // A refusal is an answer, so it must not have spent the ladder on
@@ -20304,14 +20324,11 @@ mod tests {
         assert_eq!(cause, UnreachableCause::TransportFailure);
     }
 
-    /// A version-skewed LOCAL row's remediation must name THIS machine.
-    ///
-    /// The remote-shaped sentence ("update the farhelm binary on <name>")
-    /// would send the user looking for another machine, so the row's kind
-    /// picks the wording — and skew is precisely the state R-7H7DZ requires to
-    /// carry an actionable remedy rather than a diagnosis.
+    /// The installed app is already the newer side. Update on its local row
+    /// checks for a newer release. Reopening can start the matching supervisor
+    /// or show recovery steps if startup fails (R-7H7DZ).
     #[farhelm_testtrace::test(start_paused = true)]
-    async fn a_skewed_local_row_is_told_to_update_this_machine() {
+    async fn an_older_local_supervisor_prompts_reopening_the_app() {
         let fixture = fixture(Cadence::default(), |store, transport| async move {
             transport.set_script(
                 local_id(&store).await,
@@ -20336,9 +20353,8 @@ mod tests {
             unreachable!("filtered on VersionSkew");
         };
         assert!(
-            remediation.contains("this machine") && !remediation.contains("<local>"),
-            "the local row's remedy must name this machine in prose, not a placeholder \
-             destination: {remediation:?}"
+            remediation.contains("Quit and reopen Farhelm.") && !remediation.contains("<local>"),
+            "an older local supervisor needs reopening advice without a placeholder: {remediation:?}"
         );
     }
 

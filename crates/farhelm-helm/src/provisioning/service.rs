@@ -549,7 +549,7 @@ fn attach_refusal(state: &HostState, listed_twice: Option<&ListedTwice>) -> Opti
                 peer_owner_refusal: None,
                 peer_host_identity: None,
             };
-            format!("{REFUSED}: {skew}; {remediation}")
+            format!("{REFUSED}: {skew}. {remediation}")
         }
         HostState::IdentityMismatch { recorded, reported } => format!(
             "{REFUSED}: it reports identity {}, but this host's recorded identity is {}; adopt the \

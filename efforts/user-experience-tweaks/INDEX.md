@@ -10,7 +10,7 @@
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
-- [Host setup and connections](#host-setup-and-connections) (22)
+- [Host setup and connections](#host-setup-and-connections) (19)
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (3)
 - [Launch templates](#launch-templates) (1)
@@ -218,9 +218,6 @@
 
 ## Host setup and connections
 
-- [`version-mismatch-advice-in-hosts.md`](version-mismatch-advice-in-hosts.md) — Version mismatch advice sends users
-  away from Update in Hosts.
-
 - [`unreachable-host-reads-connecting-for-minutes.md`](unreachable-host-reads-connecting-for-minutes.md) — After Farhelm
   starts or a host drops, a machine that does not answer keeps the neutral "Connecting" for about three minutes and 20
   seconds, although each try has already failed; only then does it appear in the attention list.
@@ -234,17 +231,9 @@
   the hover card (`session_list/summary.rs`) show an environment's internal resource name or alias instead of '\<recipe>
   sandbox' (`R-9V9W1`, `R-G5AX6`).
 
-- [`local-supervisor-error-leads-with-internals.md`](local-supervisor-error-leads-with-internals.md) — If Farhelm's
-  background process on this computer is not running, its row in Hosts opens with a quoted internal error naming a
-  supervisor, a socket path and an error number, and the one helpful sentence comes last.
-
 - [`hosts-details-repeat-the-same-error.md`](hosts-details-repeat-the-same-error.md) — With Details on, an unreachable
   SSH host shows its long connection error under "Last connection error" and then the same text again a few lines below,
   which fills the narrow sidebar.
-
-- [`removed-duplicate-named-by-number.md`](removed-duplicate-named-by-number.md) — After the user removes one of two
-  entries for the same machine, the other stays "Duplicate" and says it is the same machine as "host 3", a number shown
-  nowhere, instead of saying that Retry will now connect it.
 
 - [`owner-shown-as-unknown-code.md`](owner-shown-as-unknown-code.md) — Before Take over, the user sees only that a host
   is managed by "helm ab12"; no window shows any Farhelm its own code, so the user cannot tell which of their computers

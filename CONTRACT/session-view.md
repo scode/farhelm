@@ -44,8 +44,10 @@ filters in the session-list part, and the terminal's own behavior in the termina
   provider confirms a sandbox or container is gone during ordinary connection attempts or probes, the card and even the
   folded Hosts row lead with deleting that host, without a spinner or reconnect promise. When a remote host reads
   Unreachable because Farhelm is stopped or missing on it, and its entry is one Update accepts (R-NH767), the card says
-  so and points to **Update** in the host's menu in Hosts, also without a spinner or reconnect promise. Keep
-  confirmation and the existing priority of other remedies (detail).
+  so and points to **Update** in the host's menu in Hosts, also without a spinner or reconnect promise. When the local
+  host reads Unreachable because no supervisor is running on the computer Farhelm runs on, the card says so and tells
+  the user to quit and reopen Farhelm, also without a spinner or reconnect promise. Keep confirmation and the existing
+  priority of other remedies (detail).
 - R-WHJ9X: An already-open terminal keeps its last screen and tabs dimmed and inert under the unreachable card; a
   session opened while unreachable has no terminal.
 - R-58N4A: When the host returns, the open session's retained terminals retry promptly and automatically, and a session
@@ -289,7 +291,13 @@ this advice only for an entry Update accepts (R-NH767). It stays while an Update
 under way. Confirmed absence (R-ER9V6) and identity, ownership, sign-in and lifecycle states come first. It starts once
 the active attempts end and the host reads Unreachable. While Connecting, keep the ordinary wording.
 
+When no supervisor is running on the computer Farhelm runs on (R-8E43S), say to quit and reopen Farhelm, with the plain
+evidence line from R-PJQMQ. Show no spinner and don't promise that waiting will bring it back. Probing goes on, so a
+supervisor started another way still connects by itself (R-HJNNB). This starts once the active attempts end and the host
+reads Unreachable. While Connecting, keep the ordinary wording.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::try_now_leaves_local_and_sign_in_remedies_alone,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_stopped_remote_supervisor_keeps_update_advice_during_update,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::try_now_shares_retry_availability,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::try_now_uses_the_host_refusal_dialog,

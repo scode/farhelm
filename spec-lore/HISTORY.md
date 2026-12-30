@@ -15,6 +15,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   output arrives below. Short conversations still move up as decided on 2026-12-24. See plan
   `chat-transcript-layout-and-copy`.
 
+## Local supervisor recovery
+
+- 2026-12-30 (R-JPHQX, R-08DR0) The retry label and spinner suggested waiting when no local supervisor was running.
+  Farhelm keeps probing but doesn't start that supervisor until the app reopens (R-QG9WJ). Source: plan
+  `host-connection-and-ssh-diagnostics`.
+
 ## Copying permission requests
 
 - 2026-12-29 (R-N40W8, R-NZ6AQ) The maintainer chose to copy the raw text of a waiting permission request and warn on

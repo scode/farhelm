@@ -59,8 +59,9 @@ implements.
 
 **The local host without a supervisor**
 
-- R-PJQMQ: For the local no-supervisor state, the Hosts panel and the unavailable-session card show only the app's
-  sentence as the remedy; the helm's dial failure is evidence.
+- R-PJQMQ: For the local no-supervisor state, Hosts and the unavailable-session card give the app's sentence as the only
+  remedy, ahead of the evidence, which is a plain no-supervisor sentence. Once the host reads Unreachable, the card no
+  longer shows the helm's raw dial failure, which Hosts keeps as the last connection error below the remedy.
 
 ## Rules
 
@@ -124,11 +125,12 @@ test:settings/tests.rs::saving_tunnels_holds_close_and_waits_for_a_launch, revie
 ### R-PJQMQ: The app's sentence is the local host's only remedy
 
 Beyond R-8E43S (the local row says to quit Farhelm and open it again, and any detail the helm gives is evidence, never
-the instruction): both surfaces take the remedy from the app's own sentence alone, and keep the helm's dial failure only
-as evidence, as the Hosts panel row's evidence line and as the unavailable-session card's diagnostics. The helm's side,
-a dial failure that names no remedy, is R-QG53M.
+the instruction), both surfaces take the remedy from the app's own sentence alone and show it before the evidence, "No
+supervisor is running on this machine." Hosts keeps the helm's raw dial failure under **Last connection error**, below
+the remedy, when **Details** is on or the row was opened from the attention list. **Copy** there copies it. The helm's
+side, a dial failure that names no remedy, is R-QG53M.
 
-enforced_by:
-test:identity/phase/tests.rs::the_local_remedy_is_the_apps_sentence_alone_and_the_helms_detail_stays_evidence,
+enforced_by: test:identity/phase/tests.rs::the_local_remedy_stays_out_of_the_plain_evidence_line,
+test:tests.rs::the_local_reopen_instruction_precedes_the_copyable_connection_failure,
 test:tests.rs::the_local_host_without_a_supervisor_opens_its_row_to_say_what_to_do,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_cards_words_name_the_cause_the_remedy_and_the_evidence

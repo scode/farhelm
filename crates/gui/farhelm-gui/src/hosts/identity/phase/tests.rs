@@ -53,7 +53,7 @@ fn lines_on<'a>(
 /// Why this matters: the phase words and their color are the row's whole status at a glance, and R-A3JGM, R-15A3P fix
 /// the words that matter most (`Connected`, `Old version`, `Too new`, `Needs update`); the color groups phases by what
 /// the user should do, so a phase drawn in the wrong group reads as the wrong urgency. Specified: every phase the helm
-/// reports, including the difference between ordinary retries and a stopped remote Farhelm that needs attention.
+/// reports, including the difference between ordinary retries and a stopped supervisor that needs attention.
 #[test]
 fn every_phase_has_its_words_and_tone() {
     let connected_with = |old_version, newer_version| HostStateView::Connected {
@@ -95,7 +95,7 @@ fn every_phase_has_its_words_and_tone() {
             "Unreachable, retrying",
             Tone::Advisory,
         ),
-        (local_down(""), "Unreachable, retrying", Tone::Advisory),
+        (local_down(""), "Farhelm not running", Tone::Attention),
         (
             crate::hosts::tests::remote_down(),
             "Farhelm not running",
@@ -327,25 +327,9 @@ fn a_connecting_hosts_detail_says_how_far_its_attempt_got() {
     }
 }
 
-/// Why this matters: the desktop app starts the supervisor of the helm's own machine whenever it opens and none
-/// answers, so reopening it is what fixes a missing one there. Specified: with the helm giving no detail (which it
-/// never does in practice), the local host's evidence says no supervisor is running and its remedy is the app's
-/// sentence; another unreachable host shows the helm's error, or "The host did not answer", and no remedy.
+/// An ordinary unreachable host has no local remedy. Keep its actual error or, if empty, say it didn't answer.
 #[test]
-fn the_local_hosts_missing_supervisor_says_to_reopen_the_app() {
-    assert_eq!(
-        lines_of(local_down("  ")),
-        [
-            (
-                Kind::Evidence,
-                "No supervisor is running on this machine".to_owned()
-            ),
-            (
-                Kind::Remedy,
-                "Quit and reopen Farhelm to start the local supervisor.".to_owned()
-            ),
-        ]
-    );
+fn an_ordinary_unreachable_host_keeps_its_dial_error() {
     let unreachable = |error: &str| HostStateView::Unreachable {
         cause: "transport-failure".into(),
         last_error: error.into(),
@@ -360,31 +344,31 @@ fn the_local_hosts_missing_supervisor_says_to_reopen_the_app() {
     );
 }
 
-/// Why this matters: the local row's remedy is the app's sentence alone, because the desktop app starts this machine's
-/// supervisor when it opens, and the helm's dial failure is shown only as evidence of what happened (the deviation for
-/// the local row in `docs/gpui/parity/settings-and-hosts.md` records the decision). Specified: with the helm's real
-/// dial failure ([`LOCAL_DIAL_FAILURE`]), the local host's evidence is that failure verbatim and its remedy is the
-/// app's sentence alone.
+/// Hosts already puts the reopen instruction and any disclosed socket error above the evidence.
+/// Only the plain cause belongs here, even if the helm gave no socket error (R-PJQMQ).
 #[test]
-fn the_local_remedy_is_the_apps_sentence_alone_and_the_helms_detail_stays_evidence() {
-    assert_eq!(
-        lines_of(local_down(LOCAL_DIAL_FAILURE)),
-        [
-            (Kind::Evidence, LOCAL_DIAL_FAILURE.to_owned()),
-            (
-                Kind::Remedy,
-                "Quit and reopen Farhelm to start the local supervisor.".to_owned()
-            ),
-        ]
-    );
+fn the_local_remedy_stays_out_of_the_plain_evidence_line() {
+    for error in ["  ", LOCAL_DIAL_FAILURE] {
+        assert_eq!(
+            lines_on("local", local_down(error), |_| None),
+            [(
+                Kind::Evidence,
+                "No supervisor is running on this machine.".to_owned()
+            )]
+        );
+    }
 }
 
 /// Why this matters: the phases that wait for a person must say what to do, and the duplicate's names the entry that
 /// already holds the machine by the name the user knows it by (R-JWFRY). Specified: each phase's evidence and remedy,
-/// the skew's remedy verbatim from the helm (none when blank), and the duplicate with and without the twin's name.
+/// the skew's remedy verbatim from the helm (none when blank), and the duplicate with the twin's name.
 #[test]
 fn phases_that_wait_for_a_person_say_what_to_do() {
     let mut skewed = skew(1, 2);
+    let advice = "buildbox runs an older version of Farhelm. Choose Update from its menu in Hosts.";
+    if let HostStateView::VersionSkew { remediation, .. } = &mut skewed {
+        *remediation = advice.into();
+    }
     assert_eq!(
         lines_of(skewed.clone()),
         [
@@ -393,7 +377,7 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
                 "Host runs Farhelm 9.0.0 (protocol 1), but this helm runs Farhelm 0.16.0 (protocol 2)."
                     .to_owned()
             ),
-            (Kind::Remedy, "update the host".to_owned()),
+            (Kind::Remedy, advice.to_owned()),
         ]
     );
     if let HostStateView::VersionSkew { remediation, .. } = &mut skewed {
@@ -446,7 +430,7 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
     };
     let gpu = aliased(host(3, "ssh", connected()), "gpu-1", "dev@gpu-1.invalid");
     assert_eq!(
-        lines_with_twin(duplicate.clone(), |id| (id == 3).then_some(&gpu)),
+        lines_with_twin(duplicate, |id| (id == 3).then_some(&gpu)),
         [
             (
                 Kind::Evidence,
@@ -457,21 +441,6 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
             (
                 Kind::Remedy,
                 "Remove gpu-1 or change this host's SSH destination, then choose Retry.".to_owned()
-            ),
-        ]
-    );
-    assert_eq!(
-        lines_of(duplicate),
-        [
-            (
-                Kind::Evidence,
-                "This address points to the same machine as host 3 (host ID id-9), so Farhelm didn't connect it \
-                 again."
-                    .to_owned()
-            ),
-            (
-                Kind::Remedy,
-                "Remove the other host or change this host's SSH destination, then choose Retry.".to_owned()
             ),
         ]
     );
@@ -590,8 +559,33 @@ fn install_ids_are_spelled_so_two_ids_never_look_alike() {
         identity: tricky.into(),
     });
     assert!(
-        duplicate[0].1.contains(&format!("(host ID {spelled}),")),
+        duplicate[0].1.contains(&format!("({spelled}),")),
         "{duplicate:?}"
+    );
+}
+
+/// Removal doesn't unfreeze the duplicate. Even SSH needs only Retry, and the progress card must explain
+/// that without a separate remedy line or the internal number of the removed host (R-JWFRY).
+#[test]
+fn a_removed_duplicate_needs_only_retry_in_hosts_and_progress() {
+    let state = HostStateView::Duplicate {
+        twin: 3,
+        identity: "id-9".into(),
+    };
+    let evidence = "Another host had this host ID (id-9), but it has since been removed.";
+    let remedy = "Choose Retry from this host's menu to connect it.";
+    assert_eq!(
+        lines_of(state.clone()),
+        [
+            (Kind::Evidence, evidence.to_owned()),
+            (Kind::Remedy, remedy.to_owned())
+        ]
+    );
+    let row = host(2, "ssh", state);
+    let progress = super::connection_line(&row, "progress", |_| None, Zone::UTC).unwrap();
+    assert_eq!(
+        progress.accessible_name().as_ref(),
+        format!("{evidence} {remedy}")
     );
 }
 
@@ -652,14 +646,14 @@ fn identity_advice_names_only_what_the_kind_of_host_has() {
     a_sandbox.name = "build-sandbox".into();
     let listed = [&forgettable, &this_computer, &a_sandbox];
     // What the row says to do about `state`. The premise, on every call: the evidence line is there whether or not
-    // there is advice, and it names the entry that holds the machine.
+    // there is advice, and it names the entry that holds the machine or explains its removal.
     let advice = |kind: &str, state: HostStateView| -> Option<String> {
         let holder = match &state {
             HostStateView::Duplicate { twin, .. } => Some(
                 listed
                     .iter()
                     .find(|host| host.id == *twin)
-                    .map_or_else(|| format!("host {twin}"), |host| host.name.clone()),
+                    .map_or("has since been removed", |host| host.name.as_str()),
             ),
             _ => None,
         };
@@ -668,7 +662,7 @@ fn identity_advice_names_only_what_the_kind_of_host_has() {
         });
         assert_eq!(lines[0].0, Kind::Evidence, "{kind}: {lines:?}");
         if let Some(holder) = holder {
-            assert!(lines[0].1.contains(&holder), "{kind}: {lines:?}");
+            assert!(lines[0].1.contains(holder), "{kind}: {lines:?}");
         }
         assert!(lines.len() <= 2, "{kind}: {lines:?}");
         lines.into_iter().nth(1).map(|(line, words)| {

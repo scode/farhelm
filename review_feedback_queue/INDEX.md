@@ -2595,8 +2595,7 @@ consequences.
   isn't responding during the first connection, or while reconnecting after the host has already answered.
 
 - [`outdated-host-card-advises-manual-update.md`](outdated-host-card-advises-manual-update.md) — The card for a session
-  on a host with an older Farhelm says to update a "binary" so two programs "speak the same protocol version". It never
-  mentions Update or an update already running.
+  on a host with an older Farhelm still suggests Update while an automatic update is running.
 
 - [`card-spinner-turns-while-nothing-runs.md`](card-spinner-turns-while-nothing-runs.md) — The card over an unavailable
   session shows a turning spinner for problems that only the user can fix, such as a needed sign-in or a removed host,
@@ -4606,9 +4605,6 @@ consequences.
 
 - [`environment-session-permission-help.md`](environment-session-permission-help.md) — Turning on Run farhelm commands
   in a session-owned environment shows a misleading description of which sessions its agents can manage.
-
-- [`removed-duplicate-ssh-advice.md`](removed-duplicate-ssh-advice.md) — After following the instruction to remove the
-  duplicate entry, the user is still told to remove it or change the SSH address when Retry alone can work.
 
 - [`handshake-misreported-as-connected.md`](handshake-misreported-as-connected.md) — If the connection drops just after
   the first handshake, both settings pages say the host connected even though it never became usable.

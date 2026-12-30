@@ -97,7 +97,7 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   confirms the mismatch. It keeps sign-in waits and existing Adopt or Take over offers.
 - R-JWFRY: An entry reaching a machine another entry holds connects nothing, names that entry and asks the user to fix
   one, where there is a safe way to (detail); Farhelm never connects two entries to one machine or resolves this on its
-  own.
+  own. Once the other entry is gone, Hosts and setup or Update refusals ask only for Retry for every host kind.
 - R-NQMYN: The adoption question explains that all five host permissions reset to asking. On an ordinary SSH host it
   also explains that the host loses its credential choices and outbound tunnels. Adoption makes those changes and clears
   any persisted setup or Update warning. On an ordinary SSH host it sets the credential choices to None and clears the
@@ -326,7 +326,7 @@ Why: that is the one case whose remedy is something the user does on the machine
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::an_absent_local_supervisor_is_answered_with_reopen_the_app,
 test:crates/farhelm-helm/src/provisioning.rs::an_absent_local_supervisor_cannot_be_installed_through_update,
 test:crates/farhelm-helm/src/manager.rs::the_local_row_with_no_supervisor_says_so,
-test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::the_local_remedy_is_the_apps_sentence_alone_and_the_helms_detail_stays_evidence,
+test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::the_local_remedy_stays_out_of_the_plain_evidence_line,
 test:crates/gui/farhelm-gui/src/hosts/offers/tests.rs::the_local_host_without_a_supervisor_offers_no_install
 
 ### R-V0EFW: SSH sign-in questions are shown
@@ -565,11 +565,12 @@ has no Remove, or a sandbox or container, whose removal deletes it), it asks the
 destination instead. An entry without a destination to change names only what it has: a sandbox or container offers
 deleting itself, and the computer Farhelm runs on offers only removing the other entry, where that merely forgets it.
 Where not even that is possible, the entry names the other one and gives no advice. Once the other entry has been
-removed, an entry without a destination to change asks only for Retry, and so does the refusal of a setup or Update,
-whatever the kind of host.
+removed, the entry says so and asks only for Retry, whatever the kind of host, and so does the refusal of a setup or
+Update.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::identity_advice_names_only_what_the_kind_of_host_has,
+test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::a_removed_duplicate_needs_only_retry_in_hosts_and_progress,
 test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::a_duplicate_never_advises_removing_a_host_that_is_not_just_forgotten,
 test:crates/farhelm-helm/src/provisioning.rs::a_shared_identity_never_advises_removing_a_host_that_is_not_just_forgotten,
 test:crates/farhelm-helm/src/manager.rs::a_second_entry_reaching_a_known_identity_is_a_duplicate,

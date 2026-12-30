@@ -640,7 +640,17 @@ impl Registry {
     /// The hosts as the helm pushes them: the local host first, then the remote hosts in order.
     fn listed(&self) -> Vec<HostView> {
         let local = match self.local {
-            Some(failure) => host(1, "local", local_down(failure)),
+            Some(failure) => {
+                // Only Last connection error grows with the socket error.
+                // The local supervisor's evidence line stays fixed (R-PJQMQ).
+                let mut row = host(1, "local", local_down(failure));
+                row.connection_failure = Some(farhelm_proto::ui_channel::ConnectionFailure {
+                    detail: format!("{failure}\nConnecting to the supervisor · SSH started: no"),
+                    sign_in: None,
+                    sign_in_outcome: None,
+                });
+                row
+            }
             None => host(1, "local", connected()),
         };
         let remote = self.order.iter().map(|&id| {
@@ -714,7 +724,7 @@ fn apply(push: Push, now: &mut Registry, helm: &mut FakeHelm, cx: &mut VisualTes
         Push::LocalFailure(failure) => {
             (now.local, shows) = (
                 Some(failure),
-                Some(("host-detail-1-0".into(), failure.into())),
+                Some(("host-failure-1".into(), failure.into())),
             )
         }
         Push::ReadFails => {

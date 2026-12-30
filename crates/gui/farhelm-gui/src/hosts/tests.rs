@@ -159,16 +159,11 @@ pub(crate) fn connecting(attempt: u32, error: Option<&str>) -> HostStateView {
     }
 }
 
-/// The helm's dial failure for its own machine with no supervisor running, exactly as it reaches the window. Outermost
-/// first: the host manager's stage context for the dial (`stage_failure_context`, "connecting to the local
-/// supervisor"), the helm's `classify_local_dial` context, `farhelm_supervisor::service::connect`'s context naming the
-/// socket, then the operating system's error; joined the way the manager records an error (`{error:#}`) and then
-/// Debug-quoted by its `peer_text`, which is why the value carries the surrounding double quotes. It names no
-/// hand-start command: the dial leaves remedies to its callers, and the helm adds none for its own machine, whose
-/// supervisor the desktop app starts when it opens.
-pub(crate) const LOCAL_DIAL_FAILURE: &str = "\"connecting to the local supervisor: no supervisor is running on this \
+/// A local dial failure as the helm sends it, with the socket and operating system error on one unquoted
+/// line. Keep the nested causes here so a test catches the whole chain leaking into the card (R-PJQMQ).
+pub(crate) const LOCAL_DIAL_FAILURE: &str = "connecting to the local supervisor: no supervisor is running on this \
      machine: supervisor does not appear to be running (socket /srv/state/supervisor.sock is not accepting \
-     connections): Connection refused (os error 111)\"";
+     connections): Connection refused (os error 111)";
 
 /// The helm's own machine with no supervisor running, the helm's dial failure reading `error`.
 pub(crate) fn local_down(error: &str) -> HostStateView {
@@ -1622,12 +1617,8 @@ fn a_stopped_remote_host_points_to_update_only_while_offered(cx: &mut TestAppCon
 
 // ---- The local host ------------------------------------------------------------------------------------------------
 
-/// Why this matters: on the helm's own machine the panel never installs a supervisor, and until one exists the local
-/// host must appear with what to do, "not as a phantom unreachable host" (R-8E43S): reopen the Farhelm app,
-/// which starts that machine's supervisor. Nothing else opens this row (no run fails, nothing is refused), so it has to
-/// open itself, with the user's Details switch left off. Specified: with Details off, the local host with no
-/// supervisor is "Local (this machine)" reading "Unreachable, retrying", and its row is open with the helm's dial
-/// failure ([`LOCAL_DIAL_FAILURE`]) and then the app's remedy; once the helm pushes it connected, the row closes.
+/// The local row opens itself because waiting won't start the supervisor (R-8E43S). Even with Details off,
+/// show the instruction and the plain cause until the supervisor connects. Leave the socket error folded.
 #[gpui::test]
 fn the_local_host_without_a_supervisor_opens_its_row_to_say_what_to_do(cx: &mut TestAppContext) {
     let down = host(1, "local", local_down(LOCAL_DIAL_FAILURE));
@@ -1635,14 +1626,16 @@ fn the_local_host_without_a_supervisor_opens_its_row_to_say_what_to_do(cx: &mut 
     let nodes = frame(cx);
     assert!(!details_switch(&nodes), "the premise: Details is off");
     assert_eq!(label(&nodes, "host-row-1"), "Local (this machine)");
-    assert_eq!(label(&nodes, "host-status-1"), "Unreachable, retrying");
+    assert_eq!(label(&nodes, "host-status-1"), "Farhelm not running");
+    assert_eq!(
+        label(&nodes, "host-missing-1"),
+        "Quit and reopen Farhelm to start the local supervisor."
+    );
     assert_eq!(
         details(&nodes, 1),
-        [
-            LOCAL_DIAL_FAILURE,
-            "Quit and reopen Farhelm to start the local supervisor."
-        ]
+        ["No supervisor is running on this machine."]
     );
+    assert!(node(&nodes, "host-failure-1").is_none());
 
     let up = host(1, "local", connected());
     fake.push(CollectionChanges {
@@ -1652,11 +1645,54 @@ fn the_local_host_without_a_supervisor_opens_its_row_to_say_what_to_do(cx: &mut 
         remove: Vec::new(),
     });
     test_support::settle(cx);
+    assert!(node(&frame(cx), "host-missing-1").is_none());
     assert_eq!(
         details(&frame(cx), 1),
         Vec::<String>::new(),
         "a running supervisor closes it"
     );
+}
+
+/// The long socket error used to push the one useful instruction out of view. With Details on, check
+/// the drawn order and that Copy still includes the socket error and failed step together (R-PJQMQ).
+#[test]
+fn the_local_reopen_instruction_precedes_the_copyable_connection_failure() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut down = host(1, "local", local_down(LOCAL_DIAL_FAILURE));
+        let detail =
+            format!("{LOCAL_DIAL_FAILURE}\nConnecting to the supervisor · SSH started: no");
+        down.connection_failure = Some(farhelm_proto::ui_channel::ConnectionFailure {
+            detail: detail.clone(),
+            sign_in: None,
+            sign_in_outcome: None,
+        });
+        let (_fake, _, cx) = open_panel_in_column(cx, vec![hosts(&[down])]);
+        let before = frame(cx);
+        assert!(!details_switch(&before));
+        assert!(node(&before, "host-failure-1").is_none());
+        test_support::click(cx, "host-details-toggle");
+        let nodes = frame(cx);
+        assert!(details_switch(&nodes));
+        assert_eq!(
+            label(&nodes, "host-missing-1"),
+            "Quit and reopen Farhelm to start the local supervisor."
+        );
+        assert_eq!(label(&nodes, "host-failure-1"), detail);
+        assert_eq!(
+            details(&nodes, 1),
+            ["No supervisor is running on this machine."]
+        );
+        let bounds = |id| node(&nodes, id).unwrap().bounds;
+        let heading = painted_as(&nodes, "Last connection error").bounds;
+        assert!(bounds("host-missing-1").bottom() <= heading.top());
+        assert!(heading.bottom() <= bounds("host-failure-1").top());
+        assert!(bounds("host-failure-1").bottom() <= bounds("host-detail-1-0").top());
+        test_support::click(cx, "host-copy-failure-1");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some(detail)
+        );
+    });
 }
 
 // ---- Host text -----------------------------------------------------------------------------------------------------

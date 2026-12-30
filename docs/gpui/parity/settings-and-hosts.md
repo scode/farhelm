@@ -1413,10 +1413,9 @@ replaced: every case is replaced, superseded or dropped, as its entry says.
   a host's commands here, where the old page's one token held every row (Deviations, "The host menu and host settings",
   "Focus starts on the first command that can act", for the greyed items the arrows still reach).
 - "local-host-always-listed: the local row renders its manual-start hint": `tests.rs`
-  `the_local_host_without_a_supervisor_opens_its_row_to_say_what_to_do`, `identity/phase/tests.rs`
-  `the_local_hosts_missing_supervisor_says_to_reopen_the_app` and
-  `the_local_remedy_is_the_apps_sentence_alone_and_the_helms_detail_stays_evidence`; its remedy is the app's sentence
-  (Deviations, "The Hosts panel").
+  `the_local_host_without_a_supervisor_opens_its_row_to_say_what_to_do` and
+  `the_local_reopen_instruction_precedes_the_copyable_connection_failure`, plus `identity/phase/tests.rs`
+  `the_local_remedy_stays_out_of_the_plain_evidence_line` (Deviations, "The Hosts panel").
 - "add-host-discovers: a form-registered ssh host progresses to connected": `add/tests.rs`
   `a_discovered_host_closes_the_dialog`; the row and its connection come from the pushed hosts, and the discovered
   install paths are the helm's.
@@ -1470,8 +1469,8 @@ Other areas' cases of this spec, routed to those areas by the migration's orches
   "reboot-already-interrupted: opening mounts no terminal, and leaving changes nothing" and "reboot-restart: restart
   from the interrupted surface attaches the new terminal". The first one's Hosts row half, the row reaching
   "Unreachable, retrying" with the transport's words under Details, is this area's: the words and the evidence,
-  `identity/phase/tests.rs` `every_phase_has_its_words_and_tone` and the unreachable cases of
-  `the_local_hosts_missing_supervisor_says_to_reopen_the_app`; the row drawing them from a push, `tests.rs`
+  `identity/phase/tests.rs` `every_phase_has_its_words_and_tone` and
+  `an_ordinary_unreachable_host_keeps_its_dial_error`; the row drawing them from a push, `tests.rs`
   `the_local_host_without_a_supervisor_opens_its_row_to_say_what_to_do` and `details_open_and_close_every_row`.
 
 ## `tests/ui-plan-regressions.spec.ts`, host cases
@@ -2202,25 +2201,18 @@ Where the port does not match the old app, and why. Each stays until the work na
 - The inline status is upright like the pending phase words (the reference's is italic, inheriting the connecting
   phase's style). The row's actions toggle is the old stylesheet's: always visible, in the quiet ink (the old
   `.host-row-menu` had no `opacity: 0` rule at rest, whatever its comments said), not a deviation.
-- The helm's own machine with no supervisor opens its own row, whatever the Details switch says, for as long as no
-  supervisor runs there, and shows the helm's dial failure as its evidence and "Quit Farhelm and open it again; it
-  starts this machine's supervisor when it opens" as its remedy, so it never reads as a phantom unreachable host
-  (R-8E43S); the unavailable-session card shows the same remedy, with the dial failure as its diagnostics. The old app
-  showed the helm's dial failure as the remedy whenever there was one, and its own words only when there was none. Its
-  evidence line was always the fixed "No supervisor is running on this machine"; that sentence now shows only when the
-  helm gives no detail, and otherwise the evidence line is the helm's dial failure. The remedy is now always the app's
-  sentence alone because the helm's dial advice for a hand-started helm (start `farhelm supervisor run` with the right
-  state directory) is wrong for the desktop app's own machine: the app starts that supervisor itself whenever it opens
-  and none answers (decided by the migration's orchestrator on 2026-11-16). For the same reason the helm's dial failure
-  for its own machine, which the desktop app supervises, no longer carries that advice at all, so the evidence line
-  shows only the connection error; a remote host's row keeps the helm's own start command, written from the host entry.
-  A helm started by hand loses the advice for its own machine too, which is accepted because the maintainer decided that
-  the standalone helm and `farhelm helm setup` are removed (2026-11-13, confirmed 2026-11-16). The old app also probed
-  the machine once per down transition and showed the probe's `farhelm helm setup` handoff, turning the global Details
-  switch on to do it. The probe and its handoff are not ported, and none is planned (decided by the migration's
-  settings-and-hosts area on 2026-11-14); the switch is left to the user (R-VQBJT: no run writes it). The old menu's
-  "Set up automatically" is not ported either: the panel never installs a supervisor on the helm's own machine (R-8E43S;
-  settled for the port by the migration's orchestrator on 2026-11-14).
+- When the local supervisor stops, its row opens even with Details off. Hosts shows "Farhelm not running" and tells the
+  user to quit and reopen Farhelm. The app starts its supervisor when none answers (R-8E43S). The evidence says "No
+  supervisor is running on this machine." Details keeps the dial failure under "Last connection error" for copying. The
+  unavailable session card also gives the remedy before the diagnostics. The old app could show the dial failure in
+  place of the remedy, including advice meant for a hand-started helm. The helm no longer suggests a manual start on its
+  own machine. This also affects hand-started helms, accepted because the standalone helm and `farhelm helm setup` are
+  removed (2026-11-13, confirmed 2026-11-16). The old app also probed the machine once per down transition and showed
+  the probe's `farhelm helm setup` handoff, turning the global Details switch on to do it. The probe and its handoff are
+  not ported, and none is planned (decided by the migration's settings-and-hosts area on 2026-11-14); the switch is left
+  to the user (R-VQBJT: no run writes it). The old menu's "Set up automatically" is not ported either: the panel never
+  installs a supervisor on the helm's own machine (R-8E43S; settled for the port by the migration's orchestrator on
+  2026-11-14).
 - A row also opens while the last work on its host was refused, with the helm's words under it, until the next work on
   that host starts; the old app opened it only for provisioning errors, and showed other refusals under the row closed.
   Both kinds of refusal now go through the one operation key a host has.
