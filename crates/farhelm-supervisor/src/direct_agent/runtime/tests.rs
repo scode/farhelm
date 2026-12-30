@@ -13961,6 +13961,46 @@ while IFS= read -r line; do :; done"#,
     assert_eq!(close_runtime(&opening, &handle).await.input_accepted, 0);
 }
 
+/// A silent peer can't supply the partial reply or either request again.
+/// Adoption must keep the turn open and the child waiting, without
+/// answering either request or sending another setup command.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_fifteen_claude_active_turn_is_adopted() {
+    let mut active = host(
+        "while IFS= read -r line; do :; done",
+        golden_blob(15, "claude-active"),
+    )
+    .await;
+    active.config.kind = AgentKind::ClaudeDirect;
+    let handle = DirectAgentHandle::start(active.config.clone());
+    until(&handle, "the saved Claude requests", |status| {
+        session(status) == SessionStatus::Waiting
+    })
+    .await;
+    let (snapshot, _, _, _) = handle.attach().expect("attach");
+    let DirectAgentOutput::Snapshot(view) = snapshot else {
+        panic!("expected snapshot")
+    };
+    assert_eq!(said(&view.transcript), "part");
+    assert!(view.turn.is_some());
+    let [child] = view.subagents.rows.as_slice() else {
+        panic!("expected one child")
+    };
+    assert_eq!(
+        child.state,
+        farhelm_proto::direct_agent::SubagentState::Waiting
+    );
+    let [approval] = view.pending_permissions.as_slice() else {
+        panic!("expected one approval")
+    };
+    let [form] = view.pending_questions.as_slice() else {
+        panic!("expected one question")
+    };
+    assert!(approval.child && form.tool_call.is_some());
+    assert_ne!(approval.request_id, form.request_id);
+    assert_eq!(close_runtime(&active, &handle).await.input_accepted, 0);
+}
+
 /// Keep the second turn open until the replacement runtime interrupts
 /// it. Record the actual input so a duplicate write after the last
 /// expected command can't hide behind a successful result.

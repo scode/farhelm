@@ -511,19 +511,81 @@ pub(crate) mod tests {
     /// Pin both sides of session selection. A fresh start has no
     /// UUID yet. A resume has a stable target even in the pending
     /// write, so the fixture needs no substitution of random IDs.
-    pub(in crate::direct_agent) fn fixtures() -> [(&'static str, Vec<u8>); 2] {
+    /// Continue that same resume into a turn with a root question
+    /// and a child approval waiting at the same time.
+    pub(in crate::direct_agent) fn fixtures() -> [(&'static str, Vec<u8>); 3] {
         let mut initial = launch_core(None);
-        let (mut opening, _, _) = assigned_open(Some("019435b7-ae5c-7be2-b081-dc2e37731aa7"));
+        let session = "019435b7-ae5c-7be2-b081-dc2e37731aa7";
+        let (mut opening, offset, _) = assigned_open(Some(session));
+        let opening_blob = checkpoint::encode(opening.checkpoint_body());
         [
             (
                 "claude-initial",
                 checkpoint::encode(initial.checkpoint_body()),
             ),
-            (
-                "claude-opening",
-                checkpoint::encode(opening.checkpoint_body()),
-            ),
+            ("claude-opening", opening_blob),
+            ("claude-active", active_checkpoint(opening, offset, session)),
         ]
+    }
+
+    /// A replacement supervisor has to keep the live callbacks distinct
+    /// even when a child uses the same tool ID as the root question.
+    /// Use a spontaneous turn so no random prompt UUID enters the blob.
+    fn active_checkpoint(mut core: Core, offset: u64, session: &str) -> Vec<u8> {
+        use farhelm_proto::direct_agent::DirectAgentOutput as Event;
+
+        core.on_input(
+            Input::Stop {
+                target: StopTarget::Queued {
+                    prompt_id: "later".into(),
+                },
+            },
+            20,
+        )
+        .unwrap();
+        let end = finish_setup(&mut core, offset);
+        core.acknowledged(end, agent_host::protocol::InputOutcome::Written);
+        let ask = root_question(1);
+        let event = |mut e: Value| {
+            e["session_id"] = json!(session);
+            json!({"v":1,"type":"event","event":e})
+        };
+        for frame in [
+            event(
+                json!({"type":"system","subtype":"task_started","task_type":"local_agent",
+                "task_id":"child-2","run_id":"1"}),
+            ),
+            event(
+                json!({"type":"stream_event","kind":"message_start","message_id":"m","uuid":"a"}),
+            ),
+            event(
+                json!({"type":"stream_event","kind":"content_block_start","index":0,
+                "text":"part","uuid":"b"}),
+            ),
+            event(json!({"type":"assistant","uuid":"c","message_id":"m",
+                "blocks":[{"type":"tool_use","name":"AskUserQuestion","id":"same","input":ask["input"]}]})),
+            ask,
+            child_write(2),
+        ] {
+            checkpoint::tests::stdout(&mut core, format!("{frame}\n").as_bytes(), 30);
+        }
+        let Event::Snapshot(view) = core.snapshot() else {
+            panic!("expected snapshot")
+        };
+        assert!(view.turn.is_some() && view.queued_prompts.is_empty());
+        // The child still has a row, but its approval is holding up the work.
+        assert_eq!(view.subagents.background_count, 0);
+        assert_eq!(view.subagents.rows.len(), 1);
+        assert_eq!(
+            view.subagents.rows[0].state,
+            farhelm_proto::direct_agent::SubagentState::Waiting
+        );
+        assert_eq!(view.pending_permissions.len(), 1);
+        assert_eq!(view.pending_questions.len(), 1);
+        assert!(view.pending_questions[0].tool_call.is_some());
+        assert!(core.transcript_events().iter().any(|e| matches!(e,
+            Event::AssistantTextDelta { text, .. } if text == "part")));
+        checkpoint::encode(core.checkpoint_body())
     }
 
     /// Stop just before the adapter can create the Query. At this
@@ -562,8 +624,21 @@ pub(crate) mod tests {
     /// Stop with the launch prompt assigned and another prompt waiting.
     /// Keep the setup writes in the journal to exercise delayed receipts.
     fn assigned_launch() -> (Core, u64, Vec<u8>) {
+        let (mut core, offset, _) = assigned_open(None);
+        let offset = finish_setup(&mut core, offset);
+        assert!(core.assign(offset));
+        let (_, bytes) = core.next_unsent().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap()["op"],
+            "send"
+        );
+        (core, offset, bytes)
+    }
+
+    /// Drive Open through Guarded setup. Leave the host receipts
+    /// outstanding so the caller can choose the adoption boundary.
+    fn finish_setup(core: &mut Core, mut offset: u64) -> u64 {
         use checkpoint::tests::stdout;
-        let (mut core, mut offset, _) = assigned_open(None);
         for (expected, reply) in [
             (
                 "open",
@@ -584,16 +659,13 @@ pub(crate) mod tests {
             core.mark_sent(start);
             offset += bytes.len() as u64;
             assert!(core.next_unsent().is_none());
-            stdout(&mut core, format!("{reply}\n").as_bytes(), 20);
-            assert!(core.assign(offset));
+            stdout(core, format!("{reply}\n").as_bytes(), 20);
+            if expected == "open" {
+                assert!(core.assign(offset));
+            }
         }
         assert_eq!(core.status().phase, DriverPhase::Ready);
-        let (_, bytes) = core.next_unsent().unwrap();
-        assert_eq!(
-            serde_json::from_slice::<Value>(&bytes).unwrap()["op"],
-            "send"
-        );
-        (core, offset, bytes)
+        offset
     }
 
     /// An accepted Open may already be running project hooks. Repeating
