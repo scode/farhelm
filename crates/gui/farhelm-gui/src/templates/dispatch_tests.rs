@@ -4812,7 +4812,8 @@ fn a_sequence_on_unreadable_bindings_refuses_its_keys_but_not_its_words(cx: &mut
 
 /// The helm's route for a managed checkout's preview.
 const PREVIEW: &str = "/api/github-checkout-preview";
-/// The supervisor's words refusing a checkout name that is taken, as the helm passes them on.
+/// Keep an older supervisor's wording here. Templates must still advance
+/// the name when the host does not include the occupied path.
 const TAKEN: &str = "a directory with that checkout name already exists; choose another title";
 /// The helm's words refusing a create whose preview another create took meanwhile.
 const LOST: &str =

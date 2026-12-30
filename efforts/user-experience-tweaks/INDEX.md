@@ -14,11 +14,11 @@
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (3)
 - [Launch templates](#launch-templates) (1)
-- [Launcher](#launcher) (32)
+- [Launcher](#launcher) (31)
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (6)
 - [Requests and approvals](#requests-and-approvals) (2)
-- [Sessions and window controls](#sessions-and-window-controls) (28)
+- [Sessions and window controls](#sessions-and-window-controls) (26)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (16)
 - [Tunnels](#tunnels) (3)
@@ -353,10 +353,6 @@
   filters as the user types, but it knows only folders used before, so a new folder's whole path has to be typed from
   memory even though the product contract promises completion.
 
-- [`checkout-refusals-omit-path-and-setting.md`](checkout-refusals-omit-path-and-setting.md) — When a new checkout's
-  folder is refused, the launcher says things like "choose another title", "the checkout root is not a directory" or
-  only "Permission denied (os error 13)", without naming the folder, the Name field or the Checkout folder setting.
-
 - [`relative-folder-refused-in-internal-words.md`](relative-folder-refused-in-internal-words.md) — Typing `projects/app`
   in Folder gives no warning, and Launch then answers "a relative path would resolve against the supervisor process, not
   the client" without saying to start with `/` or `~/` or marking the field.
@@ -468,10 +464,6 @@
   such as a dev server, Stop, Replace and Restart speak of "the agent" and of discarding a conversation, neither of
   which exists.
 
-- [`missing-checkout-restart-error-unnamed.md`](missing-checkout-restart-error-unnamed.md) — When a checkout's folder
-  was renamed, deleted or is on an unplugged disk, Restart says only "No such file or directory (os error 2)" or
-  "identity no longer matches (Missing)", without naming the folder.
-
 - [`skipped-sessions-get-red-lines.md`](skipped-sessions-get-red-lines.md) — Pressing Resume or Suspend on a mixed
   selection leaves a red "skipped" line on every marked session that doesn't run in a sandbox or container, and the line
   can't be dismissed.
@@ -539,10 +531,6 @@
 - [`cleanup-failures-speak-in-internals.md`](cleanup-failures-speak-in-internals.md) — When Farhelm cannot confirm that
   a session's processes are gone, Stop, Restart and tab close show text about cgroup scopes and process-tree sweeps. It
   does not say whether the agent ended or that trying again within a minute must fail.
-
-- [`not-archived-notice-avoids-word-trash.md`](not-archived-notice-avoids-word-trash.md) — When a deleted session's
-  checkout cannot go to the trash, the notice says it "was not archived", gives internal reasons, and does not say that
-  Trash will not list it and that the user has to remove it. In a sandbox no trash was offered at all.
 
 - [`delete-notice-omits-host-or-session.md`](delete-notice-omits-host-or-session.md) — After a Delete, the notice about
   a checkout left behind or a container still running names no host and no session, and the row is gone by then. The

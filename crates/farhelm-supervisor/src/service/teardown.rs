@@ -134,6 +134,21 @@ pub(crate) enum CheckoutDisposition {
     Abandon,
 }
 
+impl CheckoutDisposition {
+    /// No move was attempted for a missing folder. Even a disposable
+    /// environment must not imply the reappearing item was deleted.
+    fn late_release_notice(self, path: &str) -> String {
+        debug_assert_ne!(
+            self,
+            Self::Abandon,
+            "abandoned folders are released up front"
+        );
+        format!(
+            "The checkout at {path} was missing when Farhelm deleted the session, but Farhelm couldn't confirm that it was still gone. Farhelm left whatever is at that path now and no longer manages it. Check what it contains before deleting it. Reason: the path changed or couldn't be checked while the session was being deleted."
+        )
+    }
+}
+
 /// Keep the guard with the hosts it checked. If the main terminal goes
 /// silent before teardown takes its sweep root, only a guard that
 /// allowed stopping the agent can still let Delete proceed, and for a tab
@@ -185,31 +200,183 @@ impl PreparedTeardown<'_> {
     }
 }
 
-/// Why a Delete left its checkout unarchived, as the notice will tell it.
-///
-/// `may_have_moved` separates the two outcomes a user must not confuse:
-/// `None` means nothing was moved and the folder is still at its recorded
-/// path; `Some` means a rename was attempted or journaled and its outcome is
-/// unknown, so the folder may be at the recorded path or at the archive
-/// destination (named when known).
+/// A matching inode alone does not make it safe to suggest deleting a
+/// folder. The move can discover a replacement or a missing creation time
+/// after the first identity check.
+#[derive(Debug, PartialEq, Eq)]
+enum FolderEvidence {
+    Confirmed,
+    Unverified,
+    Overlap,
+    MissingRoot,
+    MissingPath,
+}
+
+/// Ownership and location are independent. Even a refusal before today's
+/// move cannot rule out an earlier rename recorded in the journal.
 struct ArchiveSkipped {
+    evidence: FolderEvidence,
     reason: String,
+    /// Some(None) means the move is possible but its destination is unknown.
     may_have_moved: Option<Option<String>>,
 }
 
-/// Whether an archive error is a refusal that moved nothing: the filesystem
-/// refusing the rename outright (see
-/// `working_copies::WorkingCopyError::RenameRefused`), or Farhelm refusing to
-/// move a folder no creation time vouches for. Either releases the checkout
-/// untouched, as opposed to a failure whose outcome is unknown.
-fn rename_refused(error: &anyhow::Error) -> bool {
-    matches!(
-        error.downcast_ref::<crate::working_copies::WorkingCopyError>(),
-        Some(
-            crate::working_copies::WorkingCopyError::RenameRefused { .. }
-                | crate::working_copies::WorkingCopyError::CreationTimeUnconfirmed { .. }
-        )
-    )
+/// Keep registry diagnostics in the log. The notice explains the refusal
+/// without disclosing identifiers or losing the filesystem's own cause.
+fn checkout_reason(error: &crate::working_copies::WorkingCopyError) -> String {
+    use crate::working_copies::WorkingCopyError::*;
+    match error {
+        Conflict { .. } => "another item already uses that name".into(),
+        IncompleteScan { .. } => "there were too many items to check every name".into(),
+        IdentityMismatch { path } => format!("the folder at {} is not the one Farhelm recorded", path.display()),
+        DeviceChangedUnconfirmed { .. } => "the device number changed, possibly after a remount, and there is no creation time to confirm it is the same folder".into(),
+        CreationTimeUnconfirmed { .. } => "its filesystem records no creation time, so Farhelm can't confirm it is the folder it created".into(),
+        OverlappingRecord { .. } => "another session's checkout overlaps that path".into(),
+        SourceIsArchiveRoot { .. } => "the checkout overlaps its checkout folder's trash folder".into(),
+        ArchiveRootIsCheckout { .. } => "the trash folder overlaps another checkout".into(),
+        ArchiveRootSymlink { .. } => "the trash folder is a symbolic link".into(),
+        ArchiveRootNotDirectory { .. } => "the trash folder path leads to something other than a folder".into(),
+        ArchiveRootForeignDevice { .. } => "the trash folder is on another filesystem".into(),
+        DestinationExhausted { .. } => "Farhelm could not find an unused name in the trash folder".into(),
+        RenameRefused { cause, .. } => format!("the filesystem refused to move it: {cause}"),
+        WrongState(_) | RowMissing(_) | UnknownState(_) => "Farhelm could not confirm which folder it manages".into(),
+        AmbiguousOrigin(_) => "more than one checkout belongs to the same original session".into(),
+        Io(cause) => format!("the filesystem reported an error: {cause}"),
+        Db(_) => "Farhelm could not read or update its checkout information".into(),
+        Other(cause) => format!("Farhelm could not finish the operation: {}", cause.root_cause()),
+    }
+}
+
+impl ArchiveSkipped {
+    /// A definite refusal rules out a new rename. Only a confirmed folder
+    /// can receive instructions to delete it by hand.
+    fn untouched(evidence: FolderEvidence, reason: impl Into<String>) -> Self {
+        Self {
+            evidence,
+            reason: reason.into(),
+            may_have_moved: None,
+        }
+    }
+
+    /// Recovery can fail before it has checked either location. Only an
+    /// outright rename refusal proves both identity and an unmoved source.
+    fn move_error(
+        error: &anyhow::Error,
+        recovering: bool,
+        may_have_moved: Option<Option<String>>,
+    ) -> Self {
+        use crate::working_copies::WorkingCopyError as E;
+        use FolderEvidence::*;
+        let Some(cause) = error.downcast_ref::<E>() else {
+            return Self {
+                evidence: Unverified,
+                reason: "Farhelm could not verify the result of the move".into(),
+                may_have_moved,
+            };
+        };
+        let reason = checkout_reason(cause);
+        let evidence = match cause {
+            E::RenameRefused { .. } => return Self::untouched(Confirmed, reason),
+            E::OverlappingRecord { .. } => Overlap,
+            // A checkout occupying the trash path can veto the move before
+            // the source's creation time has been checked.
+            E::ArchiveRootIsCheckout { .. } => Unverified,
+            E::ArchiveRootSymlink { .. }
+            | E::ArchiveRootNotDirectory { .. }
+            | E::ArchiveRootForeignDevice { .. }
+            | E::DestinationExhausted { .. }
+                if !recovering =>
+            {
+                Confirmed
+            }
+            // An I/O failure without a journal can come from the second
+            // identity check itself. A fresh journal follows that check.
+            E::Io(_) | E::Db(_) | E::Other(_)
+                if !recovering && matches!(may_have_moved, Some(Some(_))) =>
+            {
+                Confirmed
+            }
+            _ => Unverified,
+        };
+        Self {
+            evidence,
+            reason,
+            may_have_moved,
+        }
+    }
+
+    /// Name every possible location. An interrupted rename can leave the
+    /// only copy in the trash even if the session has since been deleted.
+    fn notice(&self, path: &str, root: &str, disposition: CheckoutDisposition) -> String {
+        use FolderEvidence::*;
+        let discard = disposition == CheckoutDisposition::Discard;
+        let action = if discard { "deleting" } else { "moving" };
+        let target = if discard { "" } else { " to the trash" };
+        let nothing = if discard {
+            "nothing was deleted"
+        } else {
+            "nothing was moved"
+        };
+        let reason = &self.reason;
+        let location = match &self.may_have_moved {
+            Some(Some(destination)) => format!("may be there or at {destination}"),
+            Some(None) => "may be there or in its checkout folder's trash folder".into(),
+            None => "stays where it is".into(),
+        };
+        let interrupted = format!(
+            "Farhelm could not finish {action} the checkout at {path}{target}. It {location}."
+        );
+        match self.evidence {
+            MissingRoot => {
+                let outcome = if self.may_have_moved.is_some() {
+                    format!(
+                        "Farhelm could not finish {action} the checkout at {path}{target}. It {location}"
+                    )
+                } else {
+                    format!("{nothing} from {path}")
+                };
+                format!(
+                    "The checkout folder {root} is not there now, so {outcome}. If the checkout folder is on a disconnected disk, the checkout may still be on that disk. Farhelm no longer manages it."
+                )
+            }
+            MissingPath => format!(
+                "The checkout at {path} is not there now, so {nothing}. If it is on a disk that is not connected, it may still be on that disk. Farhelm no longer manages it."
+            ),
+            Overlap => {
+                let earlier = if self.may_have_moved.is_some() {
+                    format!(" An earlier move was interrupted, so the folder {location}.")
+                } else {
+                    String::new()
+                };
+                format!(
+                    "Farhelm left the folder at {path} alone because another session's checkout overlaps that path.{earlier} Farhelm no longer manages this one. Check what the folder contains, and which sessions still use it, before deleting anything."
+                )
+            }
+            Unverified if self.may_have_moved.is_some() => format!(
+                "{interrupted} Farhelm no longer manages it. Check what is at either place, and that no other session uses it, before deleting anything. Reason: {reason}"
+            ),
+            Unverified => format!(
+                "Farhelm left the folder at {path} alone because {reason}. Farhelm no longer manages it. Check what it contains, and that no other session uses it, before deleting it."
+            ),
+            Confirmed => {
+                let outcome = if self.may_have_moved.is_some() {
+                    interrupted
+                } else if discard {
+                    format!("The checkout at {path} could not be deleted and {location}.")
+                } else {
+                    format!(
+                        "The checkout at {path} could not be moved to the trash and {location}."
+                    )
+                };
+                let advice = if discard {
+                    "Farhelm will not try again. Delete it yourself, or it will be deleted when the sandbox or container is deleted."
+                } else {
+                    "Farhelm will not remove it, so delete it yourself when you no longer need it."
+                };
+                format!("{outcome} {advice} Reason: {reason}")
+            }
+        }
+    }
 }
 
 /// The full path of a journaled archive destination, which the registry
@@ -220,16 +387,6 @@ fn journaled_destination_path(row: &crate::working_copies::WorkingCopyRow, name:
         .join(name)
         .display()
         .to_string()
-}
-
-impl ArchiveSkipped {
-    /// A refusal made before any move, so the folder has not been touched.
-    fn untouched(reason: impl Into<String>) -> Self {
-        Self {
-            reason: reason.into(),
-            may_have_moved: None,
-        }
-    }
 }
 
 impl Supervisor {
@@ -300,12 +457,10 @@ impl Supervisor {
     /// memberships, and the zero-member records whose archive outcome
     /// settled all commit together. An `archive_pending` row is
     /// reconciled first (crash recovery), and an unresolved `planned` row
-    /// is retired WITHOUT moving the unknown directory. If `archive_move`
-    /// fails, the session row is RETAINED with the failure returned —
-    /// partial deletion is the accepted product contract — and a retry
-    /// re-decides everything. An unrelated unmanaged directory is never
-    /// touched: only registry rows this session is a member of are even
-    /// considered.
+    /// is retired without moving the unknown directory. A failed move
+    /// releases the checkout with a notice and lets Delete proceed
+    /// (R-0H21T). A failure to commit the deletion itself still retains
+    /// the session. Only this session's memberships are considered.
     ///
     /// The attachment-map guard's ENTIRE lifetime is inside this function,
     /// by design: it is taken once the slow phase is over and released
@@ -1049,30 +1204,10 @@ impl Supervisor {
                                         .display()
                                         .to_string()
                                 });
-                                let ArchiveSkipped { reason, may_have_moved } = skipped;
-                                // Name every place the folder can be. After a
-                                // failed or unreconcilable move it may already be
-                                // at its archive destination, and telling the user
-                                // it stayed put would send them to an empty path.
-                                let whereabouts = match may_have_moved {
-                                    None => "stays where it is".to_string(),
-                                    Some(Some(destination)) => {
-                                        format!("may be there or at {destination}")
-                                    }
-                                    Some(None) => {
-                                        "may be there or in its root's archive folder".to_string()
-                                    }
-                                };
-                                warn!(
-                                    session = %session_id, path = %path, reason = %reason,
-                                    whereabouts = %whereabouts,
-                                    "the deleted session's checkout could not be archived and is no \
-                                     longer managed"
-                                );
-                                notices.push(format!(
-                                    "The managed checkout at {path} was not archived and {whereabouts}; \
-                                     Farhelm no longer manages it. Reason: {reason}"
-                                ));
+                                warn!(session = %session_id, path = %path, reason = %skipped.reason,
+                                    destination = ?skipped.may_have_moved,
+                                    "the deleted session's checkout could not be archived and is no longer managed");
+                                notices.push(skipped.notice(&path, &row.canonical_root, disposition));
                                 released.push(row.id.clone());
                             }
                         }
@@ -1108,11 +1243,7 @@ impl Supervisor {
                         "the deleted session's missing checkout could not be re-proved missing; \
                          it is no longer managed"
                     );
-                    notices.push(format!(
-                        "The managed checkout at {} was not archived and whatever is at that path now \
-                         stays there; Farhelm no longer manages it. Reason: {}",
-                        late.path, late.reason
-                    ));
+                    notices.push(disposition.late_release_notice(&late.path));
                 }
                 if !discard.is_empty() {
                     // The session is gone. The journal keeps the work for
@@ -1142,16 +1273,17 @@ impl Supervisor {
                             // annotate. Only the failed moves need a reason here.
                             if let Err(error) = self.trash_remover.enqueue(queued) {
                                 notices.push(format!(
-                                    "The session's checkout is marked for removal, which finishes \
-                                     at the next start of Farhelm here: {error:#}"
+                                    "The session's checkout is marked for removal. Farhelm will try \
+                                     again when this host's Farhelm supervisor next starts. Reason: {error:#}"
                                 ));
                             }
                             for (id, error) in failed {
                                 record_failure(&id, &error);
+                                let reason = super::trash_remover::Remover::failure_reason(&error);
                                 notices.push(format!(
                                     "The session's checkout is marked for removal but could not be \
-                                     moved out of the way yet; the next start of Farhelm here \
-                                     retries it: {error:#}"
+                                     moved out of the way yet. Farhelm will try again when this \
+                                     host's Farhelm supervisor next starts. Reason: {reason}"
                                 ));
                             }
                         }
@@ -1159,9 +1291,10 @@ impl Supervisor {
                             for id in &discard {
                                 record_failure(id, &error);
                             }
+                            let reason = super::trash_remover::Remover::failure_reason(&error);
                             notices.push(format!(
-                                "The session's checkout is marked for removal, which finishes at the \
-                                 next start of Farhelm here: {error:#}"
+                                "The session's checkout is marked for removal. Farhelm will try \
+                                 again when this host's Farhelm supervisor next starts. Reason: {reason}"
                             ));
                         }
                     }
@@ -1364,19 +1497,15 @@ impl Supervisor {
                     })
             })
             .count();
+        use crate::working_copies::{IdentityStatus, WorkingCopyError};
+        use FolderEvidence::*;
         if overlapping > 0 {
-            let reason = "another active checkout record overlaps its path, so moving it would act \
-                          on inconsistent ownership evidence";
-            // The refusal proves no NEW move is safe, not that an earlier
-            // interrupted one never happened, so a pending row still names
-            // where it may have gone.
+            let mut skipped =
+                ArchiveSkipped::untouched(Overlap, "another session's checkout overlaps that path");
             if row.allocation_state == crate::working_copies::AllocationState::ArchivePending {
-                return Err(ArchiveSkipped {
-                    reason: reason.to_string(),
-                    may_have_moved: Some(self.current_archive_destination(row).await),
-                });
+                skipped.may_have_moved = Some(self.current_archive_destination(row).await);
             }
-            return Err(ArchiveSkipped::untouched(reason));
+            return Err(skipped);
         }
         // A pending row first completes its crash recovery; a live row is
         // archived.
@@ -1390,14 +1519,20 @@ impl Supervisor {
                 .await;
             let reconciled = match reconciled {
                 Ok(outcome) => outcome,
-                Err(e) if rename_refused(&e) => {
-                    return Err(ArchiveSkipped::untouched(format!("{e:#}")));
-                }
                 Err(e) => {
-                    return Err(ArchiveSkipped {
-                        reason: format!("an earlier archive move could not be completed: {e:#}"),
-                        may_have_moved: Some(self.current_archive_destination(row).await),
-                    });
+                    warn!(error = %format!("{e:#}"), "checkout recovery failed");
+                    let mut skipped = ArchiveSkipped::move_error(
+                        &e,
+                        true,
+                        Some(self.current_archive_destination(row).await),
+                    );
+                    // A missing destination alone says nothing about the disk.
+                    if skipped.evidence == Unverified
+                        && matches!(crate::working_copies::verified_root(row), Err(WorkingCopyError::Io(ref cause)) if cause.kind() == std::io::ErrorKind::NotFound)
+                    {
+                        skipped.evidence = MissingRoot;
+                    }
+                    return Err(skipped);
                 }
             };
             let moved = !matches!(
@@ -1421,9 +1556,17 @@ impl Supervisor {
         // replacement empty root can otherwise hide a still-owned checkout
         // elsewhere.
         crate::working_copies::verified_root(row).map_err(|e| {
-            ArchiveSkipped::untouched(format!(
-                "its checkout root no longer matches what was recorded: {e:#}"
-            ))
+            let missing = std::io::ErrorKind::NotFound;
+            let evidence = if matches!(&e, WorkingCopyError::Io(cause) if cause.kind() == missing) {
+                MissingRoot
+            } else if row.canonical_path.as_ref().is_some_and(|path| {
+                std::fs::symlink_metadata(path).is_err_and(|cause| cause.kind() == missing)
+            }) {
+                MissingPath
+            } else {
+                Unverified
+            };
+            ArchiveSkipped::untouched(evidence, checkout_reason(&e))
         })?;
         match crate::working_copies::verify_identity(row) {
             Ok(crate::working_copies::IdentityStatus::Missing) => {
@@ -1456,54 +1599,40 @@ impl Supervisor {
                              move; deleting only the record");
                         Ok(false)
                     }
-                    // A refused rename moved nothing and rolled its journal
-                    // back, so the folder is where it was.
-                    Err(e) if rename_refused(&e) => {
-                        Err(ArchiveSkipped::untouched(format!("{e:#}")))
-                    }
-                    // Otherwise the registry says whether a move can have
-                    // happened (R-02QYE, R-JT6BN). With no move journaled (a
-                    // trash folder that cannot be created, say), the folder
-                    // is where it was. With one, the rename may have happened
-                    // before a later durability step failed. A registry that
-                    // cannot be read rules neither out.
-                    Err(e) => Err(match self.current_checkout_row(&row.id).await {
-                        Some(current)
-                            if current.allocation_state
-                                != crate::working_copies::AllocationState::ArchivePending =>
-                        {
-                            ArchiveSkipped::untouched(format!("{e:#}"))
-                        }
-                        current => ArchiveSkipped {
-                            reason: format!("the archive move failed: {e:#}"),
-                            may_have_moved: Some(
+                    Err(e) => {
+                        warn!(error = %format!("{e:#}"), "checkout move failed");
+                        // A durability failure can follow a successful rename.
+                        // An unreadable journal leaves both locations possible.
+                        let journal = match self.current_checkout_row(&row.id).await {
+                            Some(current)
+                                if current.allocation_state
+                                    != crate::working_copies::AllocationState::ArchivePending =>
+                            {
+                                None
+                            }
+                            current => Some(
                                 current
                                     .and_then(|current| current.archive_destination)
                                     .map(|name| journaled_destination_path(row, &name)),
                             ),
-                        },
-                    }),
+                        };
+                        Err(ArchiveSkipped::move_error(&e, false, journal))
+                    }
                 }
             }
-            Ok(crate::working_copies::IdentityStatus::DifferentObject) => {
-                Err(ArchiveSkipped::untouched(
-                    "the folder at that path is no longer the one this checkout recorded",
-                ))
-            }
-            Ok(crate::working_copies::IdentityStatus::DeviceChangedUnconfirmed) => {
-                Err(ArchiveSkipped::untouched(
-                    "the folder's device number changed since it was recorded, as a reboot or \
-                     remount can do on btrfs, NFS or overlayfs, and its filesystem records no \
-                     creation time to confirm it is still the same folder",
-                ))
-            }
-            Ok(status) => Err(ArchiveSkipped::untouched(format!(
-                "its record has no captured identity ({status:?}), so Farhelm cannot tell the \
-                 folder is its own"
-            ))),
-            Err(e) => Err(ArchiveSkipped::untouched(format!(
-                "its identity could not be checked: {e:#}"
-            ))),
+            Ok(IdentityStatus::DifferentObject) => Err(ArchiveSkipped::untouched(
+                Unverified,
+                "the folder there is not the one Farhelm recorded",
+            )),
+            Ok(IdentityStatus::DeviceChangedUnconfirmed) => Err(ArchiveSkipped::untouched(
+                Unverified,
+                "the device number changed, possibly after a remount, and there is no creation time to confirm it is the same folder",
+            )),
+            Ok(IdentityStatus::NoCapturedIdentity) => Err(ArchiveSkipped::untouched(
+                Unverified,
+                "Farhelm has no information to confirm it is the folder it created",
+            )),
+            Err(e) => Err(ArchiveSkipped::untouched(Unverified, checkout_reason(&e))),
         }
     }
 
@@ -3874,6 +4003,19 @@ mod tests {
             .await
             .expect("the present folder is released, not a failed Delete");
         assert_eq!(settlement.late_released.len(), 1);
+        let late = &settlement.late_released[0];
+        for disposition in [CheckoutDisposition::Archive, CheckoutDisposition::Discard] {
+            let notice = disposition.late_release_notice(&late.path);
+            assert!(
+                notice.contains(&late.path) && notice.contains("was missing"),
+                "{notice}"
+            );
+            assert!(
+                notice.contains("Check what it contains before deleting it"),
+                "{notice}"
+            );
+            assert!(!notice.contains(&late.reason), "{notice}");
+        }
         assert_eq!(
             settlement.late_released[0].path,
             path.to_string_lossy(),
@@ -3894,6 +4036,129 @@ mod tests {
             "contents",
             "the folder is untouched"
         );
+    }
+
+    /// A missing birth time can veto a move even after device and inode
+    /// matched. Exercise the typed refusal without relying on the test
+    /// machine's filesystem to omit creation times.
+    #[farhelm_testtrace::test]
+    fn a_move_refusal_only_suggests_deleting_a_verified_folder() {
+        use crate::working_copies::WorkingCopyError as E;
+        let path = PathBuf::from("/work/repo");
+        for disposition in [CheckoutDisposition::Archive, CheckoutDisposition::Discard] {
+            let cause = anyhow::Error::new(E::CreationTimeUnconfirmed { path: path.clone() })
+                .context("archiving the checkout directory");
+            let refusal = ArchiveSkipped::move_error(&cause, false, None).notice(
+                "/work/repo",
+                "/work",
+                disposition,
+            );
+            assert!(refusal.contains("no creation time"), "{refusal}");
+            assert!(
+                !refusal.to_lowercase().contains("delete it yourself"),
+                "{refusal}"
+            );
+            assert!(!refusal.contains("archive"), "{refusal}");
+
+            // An old checkout can occupy the trash path. This refusal
+            // doesn't vouch for the source, even on the first attempt.
+            let overlap = anyhow::Error::new(E::ArchiveRootIsCheckout {
+                path: PathBuf::from("/work/.farhelm-trash"),
+                other_id: "other".into(),
+            });
+            let notice = ArchiveSkipped::move_error(&overlap, false, None).notice(
+                "/work/repo",
+                "/work",
+                disposition,
+            );
+            assert!(
+                notice.contains("trash folder overlaps another checkout"),
+                "{notice}"
+            );
+            assert!(notice.contains("Check what it contains"), "{notice}");
+            assert!(
+                !notice.to_lowercase().contains("delete it yourself"),
+                "{notice}"
+            );
+
+            let denied = anyhow::Error::new(E::RenameRefused {
+                path: path.clone(),
+                cause: std::io::Error::other("read-only disk"),
+            });
+            let notice = ArchiveSkipped::move_error(&denied, true, Some(Some("old-name".into())))
+                .notice("/work/repo", "/work", disposition);
+            assert!(
+                notice.contains("read-only disk") && !notice.contains("old-name"),
+                "{notice}"
+            );
+            assert!(!notice.contains("archive"), "{notice}");
+            let disposable = disposition == CheckoutDisposition::Discard;
+            assert_eq!(
+                notice.contains("when the sandbox or container is deleted"),
+                disposable
+            );
+            assert_eq!(notice.contains("Farhelm will not remove it"), !disposable);
+            assert_eq!(notice.contains("moved to the trash"), !disposable);
+        }
+    }
+
+    /// An interrupted move can already have succeeded. Replacing the
+    /// checkout folder before recovery must preserve both possible paths
+    /// in the notice without directing anyone to delete a stranger's files.
+    /// A disconnected disk can hold the checkout at either location.
+    #[farhelm_testtrace::test]
+    async fn interrupted_move_with_a_replaced_or_missing_root_keeps_the_destination() {
+        for replace in [false, true] {
+            let state = StateDir::new();
+            let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+                .await
+                .unwrap();
+            let root = state.path().join("workroot");
+            std::fs::create_dir(&root).unwrap();
+            let id = planted_checkout(&sup, &root, "repo", &["s-a"]);
+            let entry = seeded_session(&sup, "s-a", root.join("repo").to_str().unwrap()).await;
+            let changed = sup.store.conn.lock().execute(
+                "UPDATE working_copies SET allocation_state = ?2, archive_destination = ?3 WHERE id = ?1",
+                rusqlite::params![id, crate::working_copies::AllocationState::ArchivePending.as_str(), "repo-old"],
+            ).unwrap();
+            assert_eq!(
+                changed, 1,
+                "the interrupted move needs a journaled destination"
+            );
+            let parked = state.path().join("parked");
+            std::fs::rename(&root, &parked).unwrap();
+            if replace {
+                std::fs::create_dir(&root).unwrap();
+            }
+            let deleted = sup
+                .teardown_session(&entry, "s-a", test_admission(&sup).await)
+                .await
+                .unwrap_or_else(|_| panic!("the interrupted move must not block Delete"));
+            let notice = deleted.notice.unwrap();
+            let destination = root
+                .join(crate::working_copies::ARCHIVE_DIR_NAME)
+                .join("repo-old");
+            assert!(
+                notice.contains(&destination.display().to_string()),
+                "{notice}"
+            );
+            assert!(
+                notice.contains(&root.join("repo").display().to_string()),
+                "{notice}"
+            );
+            assert!(
+                !notice.to_lowercase().contains("delete it yourself"),
+                "{notice}"
+            );
+            assert_eq!(notice.contains("is not there now"), !replace, "{notice}");
+            if !replace {
+                assert!(
+                    notice.contains("the checkout may still be on that disk"),
+                    "{notice}"
+                );
+            }
+            assert!(parked.join("repo/file.txt").is_file());
+        }
     }
 
     /// Plant one allocated managed checkout under `root`, named `name`,
@@ -4226,7 +4491,9 @@ mod tests {
         assert_eq!(row.id, checkout);
         assert!(!row.removing);
         let failure = row.stuck.as_ref().unwrap();
-        assert!(failure.reason.contains("identity mismatch"), "{failure:?}");
+        assert!(failure.reason.contains("no longer matches"), "{failure:?}");
+        assert!(!notice.contains("identity mismatch"), "{notice}");
+        assert!(notice.contains("when this host's Farhelm supervisor next starts"));
         assert!(notice.contains(&failure.reason));
         assert!(failure.at > 0);
 
@@ -4605,7 +4872,10 @@ mod tests {
             panic!("a foreign object at the recorded source still deletes, with a notice");
         };
         assert!(
-            notice.contains(&root.join("swap").display().to_string()),
+            notice.contains(&root.join("swap").display().to_string())
+                && !notice.contains("archive")
+                && !notice.to_lowercase().contains("delete it yourself")
+                && notice.contains("Check what it contains"),
             "the notice names the folder left in place: {notice}"
         );
         assert!(
@@ -4900,7 +5170,7 @@ mod tests {
     #[farhelm_testtrace::test]
     async fn deleting_with_a_replaced_root_releases_the_checkout_untouched() {
         use std::os::unix::fs::MetadataExt;
-        for symlink_root in [false, true] {
+        for replacement in ["empty", "symlink", "absent", "link-to-original"] {
             let state = StateDir::new();
             let root = state.path().join("workroot");
             let parked = state.path().join("parked");
@@ -4932,11 +5202,23 @@ mod tests {
             let (preparation, preparation_lock) = preparation_files(state.path(), &checkout_id);
             std::fs::write(root.join("bar/payload"), b"owned bytes").unwrap();
             std::fs::rename(&root, &parked).unwrap();
-            if symlink_root {
+            if replacement == "symlink" {
                 std::fs::create_dir(&foreign).unwrap();
                 std::os::unix::fs::symlink(&foreign, &root).unwrap();
-            } else {
+            } else if replacement == "empty" {
                 std::fs::create_dir(&root).unwrap();
+            } else if replacement == "link-to-original" {
+                // The original checkout is still reachable. Only its
+                // parent fails the no-follow check, so name that parent.
+                std::os::unix::fs::symlink(&parked, &root).unwrap();
+                assert!(matches!(
+                    crate::working_copies::verify_identity(&accepted.row).unwrap(),
+                    crate::working_copies::IdentityStatus::Matches
+                ));
+                assert!(matches!(
+                    crate::working_copies::verified_root(&accepted.row),
+                    Err(crate::working_copies::WorkingCopyError::IdentityMismatch { path }) if path == root
+                ));
             }
             let entry = sup
                 .sessions
@@ -4958,10 +5240,37 @@ mod tests {
             else {
                 panic!("a replaced root still deletes the session, with a notice");
             };
-            assert!(
-                notice.contains("bar"),
-                "the notice names the checkout left behind: {notice}"
-            );
+            if replacement == "link-to-original" {
+                assert!(
+                    notice.contains(&format!(
+                        "the folder at {} is not the one Farhelm recorded",
+                        root.display()
+                    )),
+                    "{notice}"
+                );
+                assert!(
+                    !notice.to_lowercase().contains("delete it yourself"),
+                    "{notice}"
+                );
+            } else {
+                let missing = if replacement == "absent" {
+                    format!("The checkout folder {}", root.display())
+                } else {
+                    format!("The checkout at {}", root.join("bar").display())
+                };
+                assert!(
+                    notice.contains(&format!("{missing} is not there now")),
+                    "{notice}"
+                );
+                assert!(
+                    notice.contains("bar") && notice.contains("nothing was moved"),
+                    "{notice}"
+                );
+                assert!(
+                    !notice.contains("stays where it is") && !notice.contains("alone"),
+                    "{notice}"
+                );
+            }
             assert!(sup.store.session("missing-origin").await.unwrap().is_none());
             assert!(
                 !sup.store
@@ -5075,7 +5384,9 @@ mod tests {
             panic!("an overlap refusal still deletes the session, with a notice");
         };
         assert!(
-            notice.contains(&destination.display().to_string())
+            notice.contains("another session's checkout overlaps")
+                && !notice.to_lowercase().contains("delete it yourself")
+                && notice.contains(&destination.display().to_string())
                 && !notice.contains("stays where it is"),
             "the notice names where the checkout may be: {notice}"
         );
@@ -5165,7 +5476,10 @@ mod tests {
             panic!("a refused archive rename still deletes the session, with a notice");
         };
         assert!(
-            notice.contains("stays where it is") && notice.contains(&source.display().to_string()),
+            notice.contains("stays where it is")
+                && notice.contains(&source.display().to_string())
+                && !notice.contains("archive")
+                && notice.contains("filesystem refused"),
             "the notice says the folder did not move and names it: {notice}"
         );
         assert_eq!(

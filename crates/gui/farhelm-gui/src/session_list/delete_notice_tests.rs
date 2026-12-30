@@ -180,8 +180,8 @@ fn fill(cx: &mut VisualTestContext) {
 
 // ---- Tests ---------------------------------------------------------------------------------------------------------
 
-/// R-74JV4: a checkout that could not be archived "must never be silent: Delete completes with a
-/// visible notice that the checkout was not archived". Before the band the GPUI app played only the trash cue and
+/// R-74JV4: a Delete that leaves a checkout unarchived is never silent and shows a notice.
+/// Before the band the GPUI app played only the trash cue and
 /// dropped the notice. The band is the old `.delete-notice`, in its place under the status segments and above the
 /// rows, with the helm's words as they are and a Dismiss named as the old one was. Specified: before b's Delete is
 /// answered no band is drawn; once the helm answers it with a not-archived notice, the band shows exactly the helm's

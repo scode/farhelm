@@ -3592,6 +3592,20 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
                         .downcast_ref::<RequestError>()
                         .map(|e| e.kind)
                         .unwrap_or(ErrorKind::InvalidRequest);
+                    // Shipped launchers look anywhere in the reply for
+                    // this phrase, even in a configured folder name.
+                    // Escape only the displayed refusal, after all path
+                    // and OS details have been assembled (R-BHMV9).
+                    const TAKEN: &str = "a directory with that checkout name already exists";
+                    let message = if kind != ErrorKind::Conflict && message.contains(TAKEN) {
+                        let escaped = message.replace('\\', "\\\\").replace(
+                            TAKEN,
+                            r"a\x20directory with that checkout name already exists",
+                        );
+                        format!(r"{escaped} (Here \x20 means a space and \\ means a backslash.)")
+                    } else {
+                        message
+                    };
                     reply_error(ctx.tx, req_id, kind, message).await;
                 }
             }
@@ -9259,7 +9273,7 @@ mod tests {
             &sup,
             ControlMsg::GithubCheckoutPreview {
                 req_id: 64,
-                request: preview_request,
+                request: preview_request.clone(),
             },
             ConnectionCtx {
                 panics: &mpsc::channel(1).0,
@@ -9282,8 +9296,55 @@ mod tests {
         // The preview backend exists in unit 2; THIS request carries no
         // resolved root, so the refusal is the actionable
         // folder-not-configured message, not the old not-supported-yet one.
-        assert!(message.contains("needs a checkout folder"));
+        assert!(message.contains("No checkout folder was supplied"));
         assert!(!message.contains("not supported yet"));
+
+        // A path can contain the exact text older launchers take as
+        // permission to try the next suffix. A settings failure must
+        // stop that search even when the client ignores the error kind.
+        let taken = "a directory with that checkout name already exists";
+        let file = state.path().join(taken);
+        std::fs::write(&file, b"wrong kind").unwrap();
+        assert!(file.is_file());
+        handle_control(
+            &sup,
+            ControlMsg::GithubCheckoutPreview {
+                req_id: 65,
+                request: GithubPreviewRequest {
+                    root: Some(file.to_str().unwrap().to_owned()),
+                    config_revision: Some(1),
+                    title: Some("Fix".into()),
+                    ..preview_request
+                },
+            },
+            ConnectionCtx {
+                panics: &mpsc::channel(1).0,
+                tx: &tx,
+                priority: &tx,
+                channels: &mut channels,
+                tasks: &mut tasks,
+            },
+        )
+        .await;
+        let reply: ControlMsg = serde_json::from_slice(&rx.recv().await.unwrap().body).unwrap();
+        let ControlMsg::Error {
+            req_id: 65,
+            kind: ErrorKind::InvalidRequest,
+            message,
+            ..
+        } = reply
+        else {
+            panic!("expected a folder refusal");
+        };
+        assert!(
+            message.contains("doesn't point to a folder")
+                && message.contains("Checkout folder")
+                && !message.contains(taken)
+                && message
+                    .replace(r"\x20", " ")
+                    .contains(file.to_str().unwrap()),
+            "{message}"
+        );
 
         // The root does not exist yet, which is no refusal: the create makes
         // it (R-JRGQJ). It is spelled from the canonical state path because
