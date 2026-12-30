@@ -150,8 +150,10 @@ pub(super) fn draw(
     let settings = Button::new(
         "hook-setup-band-settings",
         "Settings",
-        HoverHelp::tooltip("Open Settings to set up tracking for the next time this agent starts")
-            .below(),
+        HoverHelp::tooltip(
+            "Open Settings to set up conversation tracking for the next time this agent starts",
+        )
+        .below(),
         Role::Button,
     )
     .tier(Tier::Primary)
@@ -287,6 +289,12 @@ mod tests {
                 "Conversation tracking isn't turned on for this session. \
                  Restart won't be available until Farhelm knows which conversation to resume. \
                  Tracking setup takes effect the next time this agent starts."
+            )
+        );
+        assert_eq!(
+            hover_help(main.cx, "hook-setup-band-settings").as_deref(),
+            Some(
+                "Open Settings to set up conversation tracking for the next time this agent starts"
             )
         );
         assert_eq!(

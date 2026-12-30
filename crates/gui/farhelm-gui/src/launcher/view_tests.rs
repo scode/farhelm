@@ -252,8 +252,9 @@ pub(super) fn has_node(cx: &mut VisualTestContext, id: &str) -> bool {
         .any(|node| node.element_id.as_deref() == Some(id))
 }
 
-/// Hook setup is the primary action, but Cancel has initial focus. A one-off launch leaves consent off. The primary
-/// answer needs a successful write before sending a create, even when the normal Launch button is pressed during it.
+/// Before asking for lasting consent, explain why Restart needs tracking. Cancel has initial focus.
+/// A one-off launch leaves consent off. The primary answer needs a successful write before sending
+/// a create, even when the normal Launch button is pressed during it.
 #[gpui::test]
 fn hook_setup_launch_waits_for_consent_and_keeps_the_one_off_answer(cx: &mut TestAppContext) {
     use farhelm_helm_client::Method;
@@ -275,7 +276,17 @@ fn hook_setup_launch_waits_for_consent_and_keeps_the_one_off_answer(cx: &mut Tes
     helm.reply(read.id, 200, Some(json!({ "enabled": false })));
     settle(cx);
     let consent = name_of(cx, "hook-setup-consent").expect("the first pick asks for consent");
-    assert!(consent.contains("Grok Build 2.x"), "{consent}");
+    assert!(
+        consent.starts_with(
+            "Without conversation tracking, Restart isn't available because Farhelm doesn't know \
+             which Grok Build 2.x conversation to resume."
+        ),
+        "{consent}"
+    );
+    assert!(
+        consent.contains("they stay installed afterward"),
+        "{consent}"
+    );
     assert!(consent.contains("Outside Farhelm"), "{consent}");
     assert!(consent.contains("every host"), "{consent}");
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
@@ -410,6 +421,24 @@ fn choosing_an_antigravity_model_offers_hook_setup(cx: &mut TestAppContext) {
     assert!(has_node(cx, "hook-setup-consent"));
 }
 
+/// Clone leaves the original intact. Its setup answers should promise a launch just as New's do.
+#[gpui::test]
+fn cloning_keeps_the_launch_answers_for_hook_setup(cx: &mut TestAppContext) {
+    let source = super::draft_tests::session(codex(None, None, None));
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::clone_of(&source, Some(1)));
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    test_support::click(cx, GROK);
+    answer_grok_setup(&mut helm, cx, false);
+    assert_eq!(
+        name_of(cx, "prompt-confirm").as_deref(),
+        Some("Set up and launch")
+    );
+    assert_eq!(
+        name_of(cx, "prompt-alternative-1").as_deref(),
+        Some("Launch without")
+    );
+}
+
 /// Installing hooks from the first-run question uses the same settings route as the switch. A successful save
 /// resumes the draft once, through the normal launch path.
 #[gpui::test]
@@ -539,7 +568,7 @@ fn save_grok_setup(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
 }
 
 /// The line that says the setting was saved, for a launch that did not go out with it.
-const SETUP_SAVED: &str = "Restart setup saved. Press Launch when you're ready.";
+const SETUP_SAVED: &str = "Conversation tracking setup saved. Press Launch when you're ready.";
 
 /// Both choices save a lasting preference. Even the old frame's controls must leave the question and draft
 /// intact, or an edit could silently discard the confirmed launch or hide a failed save.
@@ -1016,7 +1045,7 @@ fn a_setup_answer_waits_for_a_yolo_save_and_says_so(cx: &mut TestAppContext) {
 
 // ---- Launch pressed while the setup setting is read ----
 
-/// The agent button of Grok Build 2.x, whose choice makes the launcher read whether Restart setup is on.
+/// The agent button of Grok Build 2.x, whose choice makes the launcher read whether hook setup is on.
 pub(crate) const GROK: &str = "launcher-harness-Grok Build 2.x";
 
 /// New in `/tmp` with every read of its opening answered, so that what the helm gets next comes from the test's keys.

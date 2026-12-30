@@ -744,7 +744,7 @@ fn a_draft_arriving_during_hook_setup_stops_replacement(cx: &mut TestAppContext)
     assert!(
         name_of(cx, "launcher-hook-setup-saved")
             .unwrap()
-            .contains("Restart setup saved")
+            .contains("Conversation tracking setup saved")
     );
     assert!(shown_refusal(cx).unwrap().contains("unsent draft"));
     assert_eq!(
@@ -1119,7 +1119,8 @@ fn a_replace_that_waited_for_the_setup_setting_keeps_the_warning_it_showed(
 }
 
 /// A template can add an initial prompt without changing Grok, the destination or the source warning.
-/// Launch without must wait for that prompt to appear even when a click reaches the previous answer.
+/// Both setup answers warn about the deletion and background jobs because either can replace the source.
+/// Replace without must wait for that prompt to appear even when a click reaches the previous answer.
 #[gpui::test]
 fn replace_from_hook_setup_waits_for_the_applied_template(cx: &mut TestAppContext) {
     const ANSWER: &str = "prompt-alternative-1";
@@ -1135,7 +1136,27 @@ fn replace_from_hook_setup_waits_for_the_applied_template(cx: &mut TestAppContex
     );
     answer_catalog(&mut helm, cx, Some(json!([])));
     offer_grok_setup(&mut helm, cx);
-    assert_eq!(name_of(cx, ANSWER).as_deref(), Some("Launch without"));
+    for (id, label, action) in [
+        (
+            "prompt-confirm",
+            "Set up and replace",
+            "Turn on automatic conversation tracking for this agent on all hosts, start this session, then delete the old one and its state",
+        ),
+        (
+            ANSWER,
+            "Replace without",
+            "Start this session, then delete the old one and its state. Farhelm will ask about setup again next time.",
+        ),
+    ] {
+        assert_eq!(name_of(cx, id).as_deref(), Some(label));
+        assert_eq!(
+            crate::session_list::host_rail::tests::hover_help(cx, id),
+            Some(crate::session_list::menu_tests::with_cleanup_warning(
+                action
+            )),
+            "{label}"
+        );
+    }
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::GrokBuild));
     assert_eq!(draft(cx).active_prompt(), None);
     assert_eq!(
@@ -1205,7 +1226,7 @@ fn a_hook_setup_answer_keeps_the_replace_warning_it_showed(cx: &mut TestAppConte
 
 /// A setup answer that cannot replace the session names the button that is shown, Replace, not Launch. Why: the sentence
 /// tells the user what to press, and the dialog has no Launch. Specified: with the host's YOLO setting still being saved
-/// (staged by its count, as in `a_setup_answer_waits_for_a_yolo_save_and_says_so`), "Launch without" replaces nothing and
+/// (staged by its count, as in `a_setup_answer_waits_for_a_yolo_save_and_says_so`), "Replace without" replaces nothing and
 /// says so in those words.
 #[gpui::test]
 fn a_stopped_hook_setup_answer_names_the_replace_button(cx: &mut TestAppContext) {
@@ -1831,7 +1852,7 @@ fn a_late_tab_stays_in_view_beside_the_replace_answers() {
                 assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
                 assert!(paints_words_whole(cx, "prompt-cancel", "Cancel"));
                 let answer = if hook {
-                    "Set up and launch"
+                    "Set up and replace"
                 } else {
                     "Start YOLO session anyway"
                 };
@@ -2034,7 +2055,7 @@ fn hook_answer(cx: &mut TestAppContext, asked: Source, shown: &[Source]) -> serd
     offer_grok_setup(&mut helm, cx);
     assert_eq!(
         name_of(cx, "prompt-alternative-1").as_deref(),
-        Some("Launch without"),
+        Some("Replace without"),
         "the premise: the hook-setup question is open"
     );
     for source in shown {
@@ -2138,7 +2159,7 @@ fn a_yolo_answer_held_across_a_tab_count_change_does_nothing(cx: &mut TestAppCon
     hold_across_tab_change(&mut helm, cx, "prompt-confirm");
 }
 
-/// Launch without bypasses the setup write but still deletes the original. It too needs a fresh answer.
+/// Replace without bypasses the setup write but still deletes the original. It too needs a fresh answer.
 #[gpui::test]
 fn a_hook_answer_held_across_a_tab_count_change_does_nothing(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));

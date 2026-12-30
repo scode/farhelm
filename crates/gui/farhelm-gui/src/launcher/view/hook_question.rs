@@ -17,7 +17,7 @@ use crate::components::{HoverHelp, Tier};
 use crate::focus::Mark;
 use crate::hook_setup::HookAgent;
 use crate::host_text::HostSentence;
-use crate::launcher::draft::{FolderDefault, Install, LaunchDraft, Tab};
+use crate::launcher::draft::{FolderDefault, Install, LaunchDraft, Mode, Tab};
 use crate::launcher::request::Preview;
 use crate::operations::{OpKey, Outcome};
 use crate::prompt::{self, Answer, Attempt, Inline, Question};
@@ -329,8 +329,15 @@ impl Launcher {
                         // The question decides about the launch from here on. It opens in answer to the press, if there
                         // was one, so a key or click between the agent and that press does not keep focus from it.
                         let mark = press.map_or(mark, |press| press.mark);
-                        let weak = cx.weak_entity();
-                        let inline = ask(agent, pick, weak, &mark, window, cx);
+                        let inline = ask(
+                            agent,
+                            pick,
+                            launcher.verb(cx),
+                            &launcher.draft.mode,
+                            &mark,
+                            window,
+                            cx,
+                        );
                         let source = launcher.source_consent(cx);
                         if let Some(state) = launcher.hook_question.as_mut() {
                             state.inline = Some(inline);
@@ -534,7 +541,7 @@ impl Launcher {
     }
 
     /// A template accepted first must finish without a competing preference write.
-    /// “Launch without” changes no preference and keeps its ordinary launch checks.
+    /// The one-off answer changes no preference and keeps its ordinary launch checks.
     fn hook_template_hold(&self) -> Option<&'static str> {
         if self.save_panel.is_some() {
             Some("Finish or cancel saving the template first.")
@@ -551,11 +558,13 @@ impl Launcher {
 fn ask(
     agent: HookAgent,
     pick: u64,
-    launcher: WeakEntity<Launcher>,
+    verb: &str,
+    mode: &Mode,
     mark: &Mark,
     window: &mut Window,
-    cx: &mut App,
+    cx: &mut Context<Launcher>,
 ) -> Inline<HookAnswer> {
+    let launcher = cx.weak_entity();
     let enabling = launcher.clone();
     let dismissing = launcher.clone();
     // Picking an agent can bring this question up during Browse. Each answer except
@@ -576,11 +585,30 @@ fn ask(
     };
     let saves_preference = |answer| available(answer, true);
     let launch_only = |answer| available(answer, false);
-    let setup = Answer::new(
-        "Set up and launch",
-        HoverHelp::tooltip(
-            "Turn on automatic Restart setup for this agent on all hosts, then launch.",
+    let (setup_help, without_help) = match mode {
+        // Either answer can delete the source without another question (R-A4QZ1).
+        Mode::ReplaceWith { .. } => {
+            use crate::session_list::stop::cleanup_help;
+            (
+                cleanup_help(
+                    "Turn on automatic conversation tracking for this agent on all hosts, start this session, then delete the old one and its state",
+                ),
+                cleanup_help(
+                    "Start this session, then delete the old one and its state. Farhelm will ask about setup again next time.",
+                ),
+            )
+        }
+        // Restart with fixes Field::AgentType (R-2YBBH), so this offer never opens there.
+        Mode::New | Mode::Clone { .. } | Mode::RestartWith(_) => (
+            HoverHelp::tooltip(
+                "Turn on automatic conversation tracking for this agent on all hosts, then launch.",
+            ),
+            HoverHelp::tooltip("Launch now and ask again next time"),
         ),
+    };
+    let setup = Answer::new(
+        format!("Set up and {}", verb.to_ascii_lowercase()),
+        setup_help,
         Tier::Primary,
     );
     let dismiss = Answer::new(
@@ -590,13 +618,9 @@ fn ask(
         ),
         Tier::Neutral,
     );
-    let without = Answer::new(
-        "Launch without",
-        HoverHelp::tooltip("Launch now and ask again next time"),
-        Tier::Neutral,
-    );
+    let without = Answer::new(format!("{verb} without"), without_help, Tier::Neutral);
     let question = Question::new(
-        format!("Set up Restart for {}?", agent.name()),
+        format!("Set up conversation tracking for {}?", agent.name()),
         saves_preference(setup),
         HookAnswer {
             agent,
@@ -688,7 +712,7 @@ fn continue_launch(
             if setting_saved {
                 launcher.hook_setup_saved = Some(shown_launch.is_some());
             } else {
-                // Launch without is a press of Launch, so what refuses it shows beside the action, as for any press.
+                // The one-off answer presses the main action, so any refusal shows beside that action.
                 // An older note would stand beside that reason or hide it.
                 launcher.note = None;
                 launcher.pressed = true;

@@ -877,12 +877,13 @@ review
 This covers New, Clone, Replace with and quick-launch refusals from draft validation, the helm or wake preparation; a
 quick launch refused while applying a template shows on the plain warning line instead (R-EZ7S8, R-XENXN). It also
 covers a launch that Farhelm dropped while it waited for its checkout folder (R-QHP63), a launch that waited for the
-setup setting and cannot go out (R-P8CTX), and a launch answer to the setup offer ("Set up and launch" or "Launch
-without") that cannot launch, with two exceptions (R-5BEXS): after a saved setting the line saying so can stand in its
-place, and "Launch without" given before the launcher has shown that a template was dropped does nothing. A launch that
-the user's own edit canceled gets a plain line instead (R-QHP63, R-P8CTX). The alert has a warning icon, sits beside
-Launch (or Restart), puts its prefix before the refusal's own words, and is announced to assistive technology. The
-prefix is left out where it would be untrue:
+setup setting and cannot go out (R-P8CTX), and a launch answer to the setup offer ("Set up and launch" / "Set up and
+replace" or "Launch without" / "Replace without") that cannot launch, with two exceptions (R-5BEXS): after a saved
+setting the line saying so can stand in its place, and the one-off answer ("Launch without" / "Replace without") given
+before the launcher has shown that a template was dropped does nothing. A launch that the user's own edit canceled gets
+a plain line instead (R-QHP63, R-P8CTX). The alert has a warning icon, sits beside Launch (or Restart), puts its prefix
+before the refusal's own words, and is announced to assistive technology. The prefix is left out where it would be
+untrue:
 
 - the helm's own wait for the host ran out, so the launch or restart may still happen (R-JEEEJ);
 - Restart with… was sent and its answer was lost or unusable before the helm's reply deadline (R-N3XXK);
