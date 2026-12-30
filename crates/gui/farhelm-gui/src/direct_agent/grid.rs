@@ -22,9 +22,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, Element, ElementId, FocusHandle, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, LayoutId, Pixels, Point, Style, TextStyle, Window, point,
-    px, relative, size,
+    AnyElement, App, AppContext, Bounds, ContentMask, Element, ElementId, Entity, FocusHandle,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, LayoutId, Pixels, Point, Style,
+    TextStyle, Window, point, px, relative, size,
 };
 
 use super::columns::{Measured, PADDING, Sizing, Value};
@@ -32,6 +32,7 @@ use super::pan::{Pans, TableId};
 use super::table::Align;
 use super::transcript::{Row, RowText, TableRows};
 use super::view::{RowSentence, row_sentence};
+use crate::components::CopyFeedback;
 use crate::render_count;
 use crate::terminal::CellMetrics;
 
@@ -76,6 +77,8 @@ pub(super) struct Grid {
     /// The table's own Tab stop, for panning it from the keyboard.
     pub(super) stop: FocusHandle,
     pub(super) copy: FocusHandle,
+    /// Shared with the held table so scrolling the button out of view doesn't reset its timer.
+    pub(super) copy_feedback: Entity<CopyFeedback>,
 }
 
 impl Grid {
@@ -135,6 +138,13 @@ impl Drawn {
     }
 }
 
+/// Where a wide table's scrollbar ended up within the transcript after pinning.
+#[derive(Clone, Copy)]
+struct PlacedRail {
+    rail: Bounds<Pixels>,
+    view: Bounds<Pixels>,
+}
+
 /// What the frame on screen says about its wide tables. Each frame starts it afresh.
 #[derive(Default)]
 pub(super) struct Shown {
@@ -142,6 +152,9 @@ pub(super) struct Shown {
     tables: RefCell<Vec<(TableId, Hitbox)>>,
     /// How far down from the view's top a pinned heading reaches.
     pinned: Cell<Pixels>,
+    /// A pinned scrollbar and one scrolling away below the last row can both
+    /// land under the jump button. Only the lowest visible one can meet it.
+    last_rail: Cell<Option<PlacedRail>>,
     /// What [`Self::heading_room`] says.
     room: Cell<Option<Pixels>>,
     /// How much of the view a heading and a scrollbar take in place of rows, for the table that goes on above the
@@ -168,6 +181,7 @@ impl Shown {
     pub(super) fn clear(&self) {
         self.tables.borrow_mut().clear();
         self.pinned.set(px(0.));
+        self.last_rail.set(None);
         self.room.set(None);
         self.across.set((px(0.), px(0.)));
     }
@@ -197,6 +211,8 @@ struct Held {
     sizes: Sizes,
     stop: FocusHandle,
     copy: FocusHandle,
+    /// The same lifetime as the table's focus handles, even when its rows aren't drawn.
+    copy_feedback: Entity<CopyFeedback>,
     most: Pixels,
 }
 
@@ -413,6 +429,7 @@ impl Tables {
                         sizes: Sizes::default(),
                         stop: handle(),
                         copy: handle(),
+                        copy_feedback: cx.new(|_| CopyFeedback::default()),
                         most: px(0.),
                     }
                 });
@@ -455,6 +472,7 @@ impl Tables {
                     indent,
                     stop: held.stop.clone(),
                     copy: held.copy.clone(),
+                    copy_feedback: held.copy_feedback.clone(),
                 }
             })
             .collect();
@@ -655,6 +673,13 @@ impl Element for TableBlock {
             let shift = (view.bottom() - place.bottom())
                 .max(head.bottom() - place.top())
                 .min(px(0.));
+            let mut drawn = place;
+            drawn.origin.y += shift;
+            if drawn.intersects(&view) {
+                self.shown
+                    .last_rail
+                    .set(Some(PlacedRail { rail: drawn, view }));
+            }
             body.size.height = place.top() + shift - body.top();
             shift
         });
@@ -692,5 +717,85 @@ impl Element for TableBlock {
         if let Some(rail) = &mut self.rail {
             rail.paint(window, cx);
         }
+    }
+}
+
+/// Keep the transcript's jump button clear of the table arrows (R-PW8TS).
+///
+/// Only prepaint knows both the button's actual height and where the transcript
+/// clamped the last table's scrollbar. The transcript prepaints first so the
+/// button and its hitbox can move together without waiting for another frame.
+pub(super) struct JumpButton {
+    pub(super) button: AnyElement,
+    /// Room to leave for the right arrow when there is no room above the rail.
+    pub(super) arrow_width: Pixels,
+    pub(super) shown: Rc<Shown>,
+}
+
+impl Element for JumpButton {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.button.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let shift = self
+            .shown
+            .last_rail
+            .get()
+            .filter(|placed| placed.rail.intersects(&bounds))
+            .map_or_else(Point::default, |PlacedRail { rail, view }| {
+                if rail.top() - bounds.size.height >= view.top() {
+                    point(px(0.), rail.top() - bounds.bottom())
+                } else {
+                    // A form can leave just one line for the transcript. Keep the
+                    // button's center in reach even when the whole button won't fit.
+                    let down = (view.top() - bounds.top()).max(px(0.));
+                    point(
+                        -self.arrow_width,
+                        down.min(view.center().y - bounds.center().y).max(px(0.)),
+                    )
+                }
+            });
+        window.with_element_offset(shift, |window| {
+            self.button.prepaint(window, cx);
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.button.paint(window, cx);
     }
 }

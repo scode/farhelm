@@ -174,13 +174,13 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   (explicit pane resize or text-size changes refit immediately, holding the active allocation strategy across an
   oscillating resize drag until rest), and solving once when the table closes (never on silence or across a gap) so live
   streaming and replay match at the same settled width. Size rewritten tables afresh. Pan each table by horizontal
-  gesture, Shift+wheel, draggable scrollbar or keyboard. Show where more remains. Vertical input always scrolls the
-  transcript as over prose, even over the rail. What is left of a table's pan never moves another table or the
-  transcript (when a pan ends is in detail). Keep one accessible and selectable header, with values in reading order and
-  column context even outside the view. Pin it to the top of the view while the table's rows scroll by, unless it is
-  taller than a quarter of the view. It yields to the table end without taking space, hiding actions or changing how far
-  the wheel moves the transcript. The page keys go less far where they have to, so that no row passes behind it or the
-  scrollbar unseen, and a drag onto it from elsewhere selects only to the first row below it.
+  gesture, Shift+wheel, draggable scrollbar, a click on a side arrow or keyboard. Show where more remains. Vertical
+  input always scrolls the transcript as over prose, even over the rail. What is left of a table's pan never moves
+  another table or the transcript (when a pan ends is in detail). Keep one accessible and selectable header, with values
+  in reading order and column context even outside the view. Pin it to the top of the view while the table's rows scroll
+  by, unless it is taller than a quarter of the view. It yields to the table end without taking space, hiding actions or
+  changing how far the wheel moves the transcript. The page keys go less far where they have to, so that no row passes
+  behind it or the scrollbar unseen, and a drag onto it from elsewhere selects only to the first row below it.
 - R-TVR0D: Every piece of host or agent text in the surface, controls and transcript alike, is escaped (R-07RYQ). The
   host first removes terminal color and cursor codes, and progress text a carriage return overwrote, from the agent's
   stderr and from command output, never from permission requests, their drawers, pending calls or diffs. For ACP this
@@ -1177,11 +1177,12 @@ end of the reply, on cancellation or before an output gap, also when the turn go
 nothing.
 
 Once the columns can't get any narrower, pan all of them together, each table on its own. A deliberate horizontal
-gesture, Shift+wheel, a draggable scrollbar and the keyboard (R-W4PPP) all pan it, and marks show on which side more
-remains. Vertical input always scrolls the transcript as it does over prose, even over the scrollbar. What is left of a
-table's pan never pans another table and never scrolls the transcript. A pause, a moved pointer, a turn up or down or
-the start of a new gesture (where the system reports it) ends the pan, and what comes after counts as a new gesture. A
-sideways gesture that began outside a wide table isn't told apart from a new one either.
+gesture, Shift+wheel, a draggable scrollbar, a click on the arrow at a side where more remains and the keyboard
+(R-W4PPP) all pan it, and the arrows show on which side that is. Vertical input always scrolls the transcript as it does
+over prose, even over the scrollbar. What is left of a table's pan never pans another table and never scrolls the
+transcript. A pause, a moved pointer, a turn up or down or the start of a new gesture (where the system reports it) ends
+the pan, and what comes after counts as a new gesture. A sideways gesture that began outside a wide table isn't told
+apart from a new one either.
 
 A table has one header, which assistive technology and the selection both see once. Each value is read in reading order
 with its column's title, also while it is outside the view. While rows of the table are in view, its header is pinned to
@@ -1191,6 +1192,7 @@ covers can't be clicked, and a selection dragged onto it from elsewhere ends at 
 less far where they have to, so that no row passes behind the header or the scrollbar unseen. Copying is in R-Z6HX9.
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_reply_table_reads_as_columns,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::table_arrows_pan_without_taking_focus,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_rewritten_table_and_a_withdrawal_match_a_fresh_view,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/reach.rs::a_screen_reader_that_connects_late_gets_every_row,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::vertical_turns_over_a_table_scroll_as_over_prose,
