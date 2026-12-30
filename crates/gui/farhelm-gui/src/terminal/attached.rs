@@ -3023,10 +3023,15 @@ impl Render for AttachedTerminal {
             // Before anything handles the press (the layer manager closes popovers on a press outside them, the
             // destination display among them), decide whether a click on a link starting here may open it.
             .capture_any_mouse_down(cx.listener(|owner, event: &MouseDownEvent, window, cx| {
+                // Dismissing a session outcome can move the grid under the pointer.
+                // Leave the drag notice and link preview alone for the rest of that sequence.
+                if focus::absorbs_click(event, cx) {
+                    return;
+                }
                 // Any press in the terminal puts the drag-copy notice away, the scrollbar's too, which the bar keeps
                 // from the bubble phase.
                 owner.drag_notice_pressed(window, cx);
-                // Recorded here because a repeated Dismiss click never reaches `press`, but still closes the preview
+                // A repeated click on the upload strip's Dismiss never reaches `press`, but still closes the preview
                 // of a link it uncovered. The preview must come back for the next independent click (R-EDBS2).
                 if let Some(shown) = &mut owner.disclosure {
                     shown.pressed = true;

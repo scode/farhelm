@@ -64,7 +64,8 @@ parts, and the notices bell in the notifications-notices part.
   moved on.
 - R-69EG5: If Delete fails after disconnecting a viewer, reconnecting to a surviving terminal and staying detached are
   both acceptable; implement the simpler, and neither is a defect.
-- R-5ZTSZ: After a failed Delete, the cleanup failure stays visible.
+- R-5ZTSZ: After a failed Delete, the cleanup failure stays visible until the user dismisses it, starts another
+  operation on the session, or the window resets (R-FYHV7).
 - R-NGMQG: Recovery after a failed Delete must not restart an agent.
 - R-FKDYP: A session record retained after a failed Delete does not promise that its terminal or scrollback survived
   cleanup (accepted).
@@ -285,7 +286,8 @@ enforced_by: review
 
 ### R-5ZTSZ: The cleanup failure stays visible
 
-This holds whichever viewer outcome R-69EG5 produces.
+This holds whichever viewer outcome R-69EG5 produces. Apart from a window reset, Farhelm never hides the failure on its
+own while the session remains (R-FYHV7).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_refused_delete_shows_the_notices_it_held,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_refusal_shows_on_the_row_until_the_next_delete_starts,

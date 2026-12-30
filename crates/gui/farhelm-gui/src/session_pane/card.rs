@@ -615,12 +615,8 @@ pub(crate) fn draw(
             );
         }
     }
-    if let Some(line) = outcome::pane_line(key, cx) {
-        lines.push(
-            outcome::with_recovery(line, recovery)
-                .w_full()
-                .into_any_element(),
-        );
+    if let Some(line) = outcome::pane_line(key, "session-card", recovery, cx) {
+        lines.push(line.w_full().into_any_element());
     }
     let mut buttons: Vec<AnyElement> = Vec::new();
     if restart::offered(row) {

@@ -243,6 +243,9 @@ struct MovedOn {
     /// The input count at the first press of the current mouse sequence.
     /// Later clicks and intervening keys still advance the ordinary count.
     click_sequence: u64,
+    /// A pointer dismissal can uncover a different control anywhere in the window. The
+    /// dismissed button itself is gone by the time the next press of the sequence arrives.
+    absorb_clicks: bool,
     /// Whether a mouse button came up since the latest press of any kind. A click runs on a release, and other input may
     /// have come since its button went down, so the count alone can't say when the click began. Any button's release,
     /// because GPUI completes a held primary press on the first one that comes up.
@@ -539,6 +542,21 @@ pub(crate) fn note_exit_request(cx: &mut App) {
     }
 }
 
+/// A click that removed a session outcome can expose another row or a card action (R-6V6DF).
+/// Catch later presses at the root, where the start of the next independent sequence is seen too.
+pub(crate) fn absorb_remaining_clicks(cx: &mut App) {
+    if let Some(moved) = installed_mut::<MovedOn>(cx) {
+        moved.absorb_clicks = true;
+    }
+}
+
+/// Page capture listeners run before the root's window listener can stop propagation.
+/// They can already see the terminal or chat a dismissal uncovered. Check the event's
+/// count too, since on a fresh press [`note_click`] hasn't cleared the flag yet.
+pub(crate) fn absorbs_click(event: &MouseDownEvent, cx: &App) -> bool {
+    event.click_count > 1 && installed::<MovedOn>(cx).is_some_and(|moved| moved.absorb_clicks)
+}
+
 /// Every click advances the count and retires the keyboard handoff guard. `focused` is what held focus as the press
 /// began, before any element handled it, kept for [`focus_as_the_press_began`].
 fn note_click(event: &MouseDownEvent, focused: Option<FocusHandle>, cx: &mut App) {
@@ -549,6 +567,7 @@ fn note_click(event: &MouseDownEvent, focused: Option<FocusHandle>, cx: &mut App
     moved.releasing = false;
     if event.click_count <= 1 {
         moved.click_sequence = moved.count;
+        moved.absorb_clicks = false;
     }
     if event.button == MouseButton::Left {
         moved.primary_press = moved.count;
@@ -1537,6 +1556,12 @@ pub fn root(element: Div, attachment: &Attachment) -> Div {
                             // Controls report hits, but only this listener also hears a press on empty space,
                             // which puts focus help away too (R-MJM9P).
                             layers::pointer_pressed(window, cx);
+                            // Count even an absorbed click as moving on, then stop it before
+                            // the bubble phase can start a click on a newly uncovered control.
+                            if absorbs_click(event, cx) {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            }
                         }
                     });
                     // Capture, because a control's click runs in the bubble phase of the same release.

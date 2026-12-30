@@ -620,8 +620,8 @@ linux/session-list--dark.png e68ab6ac90f6c31a94366e1c525b4cb619be93df
 linux/session-list--light.png 3d5d22c23c786cbe438573843559c36d7001b676
 linux/session-list-compact--dark.png cf67c204da36827ec68931e78d07f677043ff51c
 linux/session-list-compact--light.png 8d97b8ff5d5a2b2eb26bc2e2a7fbc0d3f2c28ca8
-linux/session-list-deleting--dark.png f26a83ba0229693ff107da547b8f428d59b8a9d6
-linux/session-list-deleting--light.png 3b68cd0dc373459ac2204010315b5a11f80eec50
+linux/session-list-deleting--dark.png 2a304648f595415c0104acda26557baeb36122ed
+linux/session-list-deleting--light.png b7416513f5c4fcd6d68474848d0bdcbfeaba324a
 linux/session-list-empty--dark.png 3b5eb28ff9acb6f0846c87c5c3dee968802424e3
 linux/session-list-empty--light.png 2d6ad8e050085a429ab4be81bf4cf2b35ec66497
 linux/session-list-groups--dark.png de0014bde65d5ac10185a2fc66f43b4f2f4ba2fd
@@ -792,8 +792,8 @@ linux/ssh-sign-in-needed--dark.png 29ebe086690006b2f5512303448488bc8bbb5314
 linux/ssh-sign-in-needed--light.png 70de78560bbbd94381048e58146755bfe5f1344b
 linux/ssh-sign-in-notice--dark.png 5f8c3f83a404fe2e35c290c3a347c0be491d90f5
 linux/ssh-sign-in-notice--light.png 0dbc783c2ad582e6e55a1818f03d56d0fc702b51
-linux/stop-and-suspend-outcomes--dark.png 567bc30d384ac1dd4f710a6a3a27cf618aa14435
-linux/stop-and-suspend-outcomes--light.png eba8cd7e3226a9fc0f11f41f1f6aaf9bf9d0b6ac
+linux/stop-and-suspend-outcomes--dark.png 53c2962b64e0357e0f507493639f918aa50f8e34
+linux/stop-and-suspend-outcomes--light.png 19d2a62176166c44c36f9e76a1661709a3e46275
 linux/stop-while-launching-confirmation--dark.png 471b56f621d1374bd8a9a5d1848708d02128ded9
 linux/stop-while-launching-confirmation--light.png 24d71e0a8f134dad015c84c1467c341718af1c5c
 linux/switch--dark.png 7b2651bfe584447fd4daea73e59508a1dac0cd54

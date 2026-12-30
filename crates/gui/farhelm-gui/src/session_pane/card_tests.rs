@@ -989,6 +989,55 @@ fn the_cards_restart_is_one_click_and_its_wait_and_refusal_show_in_the_card(
     assert!(drawn_inside(main.cx, "session-header-outcome-a", CARD));
 }
 
+/// The card recenters its controls after Dismiss. Aim the second press at
+/// Restart in the new layout to distinguish swallowing it from a miss.
+/// A fresh click on the very same target should send exactly one Restart.
+#[gpui::test]
+fn double_clicking_dismiss_does_not_restart(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, snapshot(&[(interrupted("a"), 0)], false));
+    lifecycle(&mut main.helm);
+    test_support::click(main.cx, "session-card-restart");
+    let [(id, path, _)] = &lifecycle(&mut main.helm)[..] else {
+        panic!("one Restart expected");
+    };
+    assert_eq!(path, "/api/sessions/a/restart");
+    main.helm.reply(*id, 409, Some(json!("refused")));
+    test_support::settle(main.cx);
+    assert!(drawn_inside(main.cx, "session-card-dismiss-a", CARD));
+    assert!(label_of(main.cx, "session-outcome-a").is_some());
+    test_support::click(main.cx, "session-card-dismiss-a");
+    assert_eq!(label_of(main.cx, "session-header-outcome-a"), None);
+    assert_eq!(label_of(main.cx, "session-outcome-a"), None);
+    let restart_at = test_support::center(main.cx, "session-card-restart");
+    test_support::click_again(main.cx, restart_at);
+    assert!(sent(&mut main.helm).is_empty());
+    test_support::click(main.cx, "session-card-restart");
+    assert_eq!(sent(&mut main.helm), [restart("a")]);
+}
+
+/// A keyboard user must be able to reach Dismiss and land back on
+/// the inert card when it vanishes. Leaving focus on Restart would
+/// let the next Enter start an agent.
+#[gpui::test]
+fn dismiss_from_the_keyboard_returns_to_the_card(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, snapshot(&[(interrupted("a"), 0)], false));
+    lifecycle(&mut main.helm);
+    assert_eq!(focused_id(main.cx).as_deref(), Some(CARD));
+    main.cx.dispatch_action(FocusNextControl);
+    assert_eq!(focused_id(main.cx).as_deref(), Some("session-card-restart"));
+    test_support::keys(main.cx, "enter");
+    let [(id, _, _)] = lifecycle(&mut main.helm)[..] else {
+        panic!("one Restart expected");
+    };
+    main.helm.reply(id, 409, Some(json!("refused")));
+    test_support::settle(main.cx);
+    crate::approvals::region_tests::tab_to(main.cx, "session-card-dismiss-a");
+    test_support::keys(main.cx, "enter");
+    assert_eq!(label_of(main.cx, "session-header-outcome-a"), None);
+    assert_eq!(focused_id(main.cx).as_deref(), Some(CARD));
+    assert!(sent(&mut main.helm).is_empty());
+}
+
 /// The helm answers a Restart before its list stops saying Interrupted: the supervisor's reply carries an Unknown
 /// status, which the helm's cache never lets overwrite a definite one, and the real status comes with the host's next
 /// listing. The old card bridged that gap with its `relaunched` mark (`terminal-restart.spec.ts`: "card gone and
@@ -1483,8 +1532,8 @@ fn count(cx: &mut gpui::VisualTestContext, id: &str) -> usize {
 /// (R-CCZG5, R-ZW3YM).
 ///
 /// Specified, with a in its own sandbox, interrupted or missing its terminal, after a Stop and suspend that left
-/// cleanup unfinished and after one whose Suspend failed: the card shows the message once with one Suspend button beside
-/// it, and nothing shows below the top row. The button reads the host's activity and asks; while its question is open
+/// cleanup unfinished and after one whose Suspend failed, the card shows the message once beside Suspend and Dismiss,
+/// and nothing shows below the top row. Suspend reads the host's activity and asks. While its question is open
 /// the message still shows once, on the card. Confirm sends one Suspend of the host and never another Stop.
 #[gpui::test]
 fn the_card_offers_suspend_after_a_stop_that_suspended_nothing(cx: &mut TestAppContext) {
@@ -1520,6 +1569,7 @@ fn the_card_offers_suspend_after_a_stop_that_suspended_nothing(cx: &mut TestAppC
             assert_eq!(count(cx, RECOVER), 1, "one Suspend");
             assert_eq!(label_of(cx, RECOVER).as_deref(), Some("Suspend"));
             assert!(drawn_inside(cx, RECOVER, CARD));
+            assert!(drawn_inside(cx, "session-card-dismiss-a", CARD));
 
             test_support::click(cx, RECOVER);
             let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");

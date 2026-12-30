@@ -427,7 +427,8 @@ fn a_cached_session_card_sends_a_failed_deletion_to_hosts(cx: &mut TestAppContex
 
 /// A suspended session keeps a stale row. Its card must explain the remaining storage cost and offer Resume
 /// (R-N6RSX). For an observed suspension, show when Farhelm noticed it. A refused Resume belongs on the card
-/// under the explanation and must not appear a second time above the terminal.
+/// under the explanation and must not appear a second time above the terminal. Dismissing
+/// it there clears the same refusal on the row without starting another Resume.
 #[gpui::test]
 fn the_suspended_card_says_so_and_resumes(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, suspended_at(0));
@@ -464,6 +465,12 @@ fn the_suspended_card_says_so_and_resumes(cx: &mut TestAppContext) {
         !drawn(cx, "session-header-outcome-a"),
         "shown once, on the card"
     );
+    assert!(label_of(cx, "session-outcome-a").is_some());
+    test_support::click(cx, "session-unavailable-dismiss-a");
+    assert_eq!(label_of(cx, RESUME_FAILURE_ID), None);
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+    assert!(drawn(cx, RESUME_ID));
+    assert!(pending(&mut fake).is_empty());
 }
 
 /// The card's words per host (the old `unavailable_notice` and `stale_session_notice`'s `resume_host`): only a

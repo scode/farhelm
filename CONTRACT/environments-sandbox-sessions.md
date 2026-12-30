@@ -184,9 +184,9 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 - R-9DAVH: A session's sandbox Delete, the whole-sandbox Delete and Retry each answer within 20 seconds and carry on
   past that.
 - R-1CJK0: A session Delete still running at 20 s answers that it may still delete the session (and sandbox). The
-  desktop keeps that answer on the session as a neutral notice until the session leaves the list, its sandbox is being
-  deleted or is gone, another action starts on the session, or the window resets. The list later shows the outcome, and
-  the notices bell the reason if it failed or could not be confirmed.
+  desktop keeps that answer on the session as a neutral notice until the user dismisses it, the session leaves the list,
+  its sandbox is being deleted or is gone, another action starts on the session, or the window resets. The list later
+  shows the outcome, and the notices bell the reason if it failed or could not be confirmed.
 - R-6T8VQ: A late "nothing decided" does not offer the whole-sandbox Delete at once; the next Delete offers it once the
   sandbox shows not connected.
 - R-AJ1SR: A late whole-sandbox Delete shows the sandbox as being deleted. If it then fails, a sandbox known to be
@@ -240,7 +240,7 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 - R-KND66: If Stop and suspend has not finished within 20 seconds, the answer says it may still be running and that
   suspension requires every selected Stop on that host to finish cleanly.
 - R-QNYE5: The desktop shows the helm's Stop-and-suspend deadline as a neutral notice in the row, menu and header until
-  the host is suspended/deleting or another action starts.
+  the user dismisses it, the host is suspended/deleting or another action starts.
 - R-J29DE: A supervisor timeout during Stop and suspend appears as a Stop failure.
 
 ## Rules
@@ -1053,9 +1053,9 @@ review
 For one session the helm marks incomplete cleanup with `StopAndSuspendCleanupIncomplete` and a failed Suspend after a
 clean Stop with `StopAndSuspendSuspendFailed`. Both show the helm's explanation without a Stop prefix. The row offers
 Suspend alongside it, and so does the open session: in the banner below its header, or on the interrupted or
-missing-terminal card that shows the message in the banner's place (R-2DFP2, R-ZW3YM). The menu already has Suspend.
-Recovery checks host activity afresh, including the clicked session, and never retries Stop. It clears when the host is
-suspended or deleting, or when the user starts another action on the session.
+missing-terminal card that shows the message in the banner's place (R-2DFP2, R-ZW3YM). Recovery checks host activity
+afresh, including the clicked session, and never retries Stop. It clears when the host is suspended or deleting, or when
+the user dismisses it or starts another action on the session. Dismissing the message leaves Suspend in the menu.
 
 For grouped Stops, `SkippedCleanupIncomplete` and `Failed` after clean Stops offer the same recovery on each affected
 row. Preserve the cleanup notice on each session that has one. If any Stop fails, `SkippedStopFailed` takes precedence
@@ -1079,7 +1079,7 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_answers
 ### R-QNYE5: The deadline notice
 
 The notice shows even when the host phase is still unchanged. It clears when the host is suspended or deleting, or when
-the user starts another action on the session.
+the user dismisses it or starts another action on the session.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::a_marked_stop_and_suspend_timeout_shows_until_the_host_suspends,

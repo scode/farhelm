@@ -599,7 +599,9 @@ pub(crate) fn badge(
             let label = ended.line(id.into()).accessible_text();
             let help = match ended.line(format!("{id}-help").into()) {
                 Line::App(words) => HoverHelp::tooltip(words),
-                Line::Sentence(sentence) => HoverHelp::sentence(sentence),
+                // Only host annotations use a sentence. A launch failure's last lines can
+                // explain it, even when the badge and short help would both cut them off.
+                Line::Sentence(sentence) => HoverHelp::paragraphs([sentence]),
             };
             let quotes_host = ended.host.is_some();
             // The words and the host value side by side on one line, each its own text element (a host value drawn

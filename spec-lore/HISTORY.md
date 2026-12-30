@@ -54,6 +54,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   leaves the box read-only with a timeout note for as long as Replace's waiting line lasts. The host can still finish
   replacing the session. See plan `replace-readonly-prompt-box`.
 
+- 2026-12-29 (R-DEXZZ, R-0HQSX, R-FYHV7) Plan `session-errors-and-retry` lets the user hide the session's waiting line.
+  The same timeout note and lock on the prompt box last as long as the line would have lasted without Dismiss. Hiding
+  the line says nothing about whether the host will finish replacing the session.
+
 - 2026-12-28 (R-KXZG3, R-1Q9ZE, R-GW0RR, R-B1E1E, R-H5R7V) The maintainer approved the same 1,000,000-cell surplus for
   live resizes as for checkpoint recovery. A program can redraw between width changes without ever scrolling, growing
   history indefinitely. Beyond one maximum screen of surplus, resizing can displace older content and shows the same
@@ -2461,6 +2465,8 @@ retired: R-976QA
 - 2026-12-28 (R-6V6DF, R-EDBS2): the plan extended the same protection to Dismiss on upload messages in terminals and
   chats. The second click could select text and replace the clipboard after the strip disappeared. The next independent
   click still works immediately. Source: plan `absorb-upload-dismiss-clicks`.
+- 2026-12-29 (R-6V6DF, R-FYHV7) Plan `session-errors-and-retry` extends the same protection to Dismiss on a session's
+  outcome line. Another row or a Restart button can move under the pointer between clicks.
 - 2026-12-24 (R-R42A3): the gap in what an approval card tells a screen reader shrank. Values that wrap, the text inside
   the command, wrapper and message boxes, and the reason an answer was refused are now read out, because each is drawn
   as a host sentence, which has an accessible name. That came with the fix for right-to-left text (R-V21EK). The rest of
@@ -3220,6 +3226,8 @@ retired: R-ZP6WB
 - undated (R-69EG5, R-5ZTSZ, R-NGMQG, R-FKDYP): recorded as a maintainer-confirmed decision that a viewer's state after
   a failed Delete may be either reconnected or detached, with the cleanup failure kept visible and no agent restarted;
   source: P0681.1, P0681.2, P0681.3
+- 2026-12-29 (R-5ZTSZ) Plan `session-errors-and-retry` narrows the confirmed visibility rule. The user can dismiss the
+  cleanup failure without starting another operation on the session. Reconnecting the viewer still can't hide it.
 - 2026-12-12 (R-2PHC8): narrowed the known-gap note on Replace with's pre-create check after `safe-session-replacement`
   made single Replace refuse a visibly mismatched failed run before creating the replacement, while unseen shell tabs
   and changes during creation still leave both sessions running; source: maintainer review of the
@@ -3246,6 +3254,8 @@ retired: R-ZP6WB
   2026-12-13 decision to settle the slow row quietly in a bulk Delete and extends the 2026-09-07 confirmation of
   R-19PR4. Source is the TODO entry on slow sandbox and container session Deletes and plan
   `delete-trash-and-bell-notices`.
+- 2026-12-29 (R-1CJK0) Plan `session-errors-and-retry` lets the user dismiss the 20-second notice that the 2026-12-26
+  decision kept on a session whose Delete carries on. Farhelm still never removes it early on its own.
 
 ## Restart and resume
 

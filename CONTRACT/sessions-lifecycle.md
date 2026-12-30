@@ -29,10 +29,12 @@ the environments-sandbox-sessions and environments-containers parts.
   text copyable and a short note explaining why. While YOLO confirmation waits, offer Cancel beside the box to unlock
   editing (busy while an answer is in flight, R-GYPW2).
 - R-FYHV7: Lifecycle actions and their results survive switching sessions. A failure or partial result shows on the
-  source row and at the top when reopened. Past the 20-second host reply bound, a neutral waiting line shows there until
-  the action settles (exceptions in detail). Failures and unconfirmed outcomes of plain Stop, Restart, Rename, Replace
-  and one session's Delete then show in the notices bell instead, as do tabs a plain Stop could not close or check.
-  Farhelm always saves Delete and Replace cleanup notices there too.
+  source row and at the top when reopened until the user dismisses it, starts another operation on the session or the
+  window resets, except a Rename refusal that its open editor showed. Past the 20-second host reply bound, a neutral
+  waiting line shows there until the action settles or the user dismisses it (exceptions in detail). Late failures and
+  unconfirmed outcomes of plain Stop, Restart, Rename, Replace and one session's Delete show in the notices bell
+  instead, as do tabs a plain Stop could not close or check. Farhelm always saves Delete and Replace cleanup notices
+  there too.
 - R-RZT7J: A view opened during a Stop or Restart observes that operation's completion, including any terminal refresh
   or reattachment it needs.
 - R-WPQ75: A completed Replace opens its replacement only if the source is still selected; otherwise the user stays
@@ -205,7 +207,8 @@ copy the draft, but can't type, paste, dictate, add or remove attachments, walk 
 Ctrl+C or send. Other sessions stay usable (R-NJQ00).
 
 Explain the wait in a short, calm note directly above the box. Reaching the 20-second host reply bound changes the note
-to explain the timeout. Keep the box read-only for as long as Replace's waiting line lasts (R-FYHV7).
+to explain the timeout. Even if the user dismisses Replace's waiting line, keep the box read-only with that note until
+the line would otherwise clear (R-FYHV7). The host could still remove the source session (R-0HQSX).
 
 Keep the box read-only through Replace's inline YOLO question (R-1QBY8). Say what Replace is waiting for and put a
 compact Cancel button beside that note. It cancels the same question shown on the row, header or card. Cancelling from
@@ -229,11 +232,16 @@ and unconfirmed outcomes of plain Stop, Restart, Rename, Replace and one session
 Stop could not close or check (R-PHXYW). Delete and Replace cleanup notices, such as a checkout left behind, reach the
 bell even after a timely reply (R-74JV4, R-CP3RF).
 
+The user can dismiss a session's outcome line on the row, below the header or on the session's card. That changes
+nothing about the action or its late report in the bell. The Rename editor keeps showing its own refusal (R-XRY0V), so
+the row and header don't repeat it, even after Cancel. A refusal that arrives with no editor open to show it still goes
+on the row.
+
 While Farhelm waits for the host's answer past the bound, the row and the open session's header show a neutral line. It
-goes on success, when the action's late notice arrives, on the session's next operation, on a window reset or when the
-session is gone. The Delete of one session in an environment keeps its own notice (even on late failure) and drops it
-also once the environment is being deleted or is gone (R-1CJK0). A whole-environment Delete leaves no such message
-(`crates/gui/farhelm-gui/src/session_list/CONTRACT.md`, R-P529B).
+goes on success, when the action's late notice arrives, when the user dismisses it, on the session's next operation, on
+a window reset or when the session is gone. The Delete of one session in an environment keeps its own notice (even on
+late failure) and drops it also once the environment is being deleted or is gone (R-1CJK0). A whole-environment Delete
+leaves no such message (`crates/gui/farhelm-gui/src/session_list/CONTRACT.md`, R-P529B).
 
 The line can stay until the session's next operation or a reset if the helm couldn't save the late notice or the action
 succeeded while the window didn't have the row. If the user repeats an outstanding action, the first result can clear
@@ -241,6 +249,10 @@ the second waiting line early. A late failure of the second action still reaches
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_refusal_stays_on_its_own_row_whatever_another_rows_stops_do,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::double_clicking_dismiss_keeps_marks_and_opens_no_row,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::cancelling_a_refused_rename_leaves_no_row_error,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_locks_only_its_chat_across_switches_until_a_late_failure,
+test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_suspended_card_says_so_and_resumes,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::only_the_helms_timeout_waits_for_a_late_restart,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::only_a_new_problem_for_this_stop_clears_its_line,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_pending_restart_survives_opening_another_session_and_leaves_its_stop_alone,

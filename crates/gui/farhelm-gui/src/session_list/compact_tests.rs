@@ -271,6 +271,35 @@ fn each_ended_status_draws_its_own_mark_named_and_helped_by_its_full_wording(
     );
 }
 
+/// A tooltip can have the complete accessible name while its painted text
+/// stops at line eight. Measure the actual card for both ways into the same
+/// launch error, with enough output to put the reason beyond that cut.
+#[test]
+fn launch_failure_help_wraps_past_eight_lines_in_both_places() {
+    use crate::session_pane::details::STATUS_ID;
+    use crate::theme::metrics;
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let detail = format!("{}file missing", "output: ".repeat(86));
+        assert_eq!(detail.len(), 700);
+        let row = quiet("a").status(json!({"state": "error", "detail": detail}));
+        let (_fake, cx) = open_rows(cx, &[row], Some(true));
+        for id in ["session-row-a-ended", STATUS_ID] {
+            let help = help_after_crossing(cx, "session-row-a", id);
+            assert_eq!(help, Some(format!("Error — {detail}")), "{id}");
+            let card = test_support::bounds(cx, "tooltip-card").size;
+            assert!(card.width > metrics::TOOLTIP_MAX_WIDTH, "{id}: {card:?}");
+            assert!(
+                card.width <= metrics::TOOLTIP_PARAGRAPHS_MAX_WIDTH,
+                "{id}: {card:?}"
+            );
+            let inset = 2. * f32::from(metrics::TOOLTIP_PAD.0) + 2.;
+            let clamp = metrics::TOOLTIP_MAX_LINES as f32 * f32::from(metrics::TOOLTIP_LINE_HEIGHT);
+            assert!(f32::from(card.height) > clamp + inset, "{id}: {card:?}");
+        }
+    });
+}
+
 /// R-EFWC2: "Ended-state icons do not have the live dot's mark-read action." The ended mark sits where the live dot
 /// sits, so a dot's toggle carried over to it would mark the session read or unread behind the user's back. Specified,
 /// in compact mode, over an exited row already seen (so opening it is due no seen mark): its ended mark takes no click

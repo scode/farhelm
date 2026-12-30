@@ -576,6 +576,7 @@ fn a_partial_result_shows_where_a_refusal_does_until_the_next_start(cx: &mut Tes
             message: HostText::from_host("the host kept one tab"),
             detail: None,
             tone: Tone::Danger,
+            dismissed_wait: false,
             bulk_skip: None,
             recipe_users: Vec::new(),
             yolo_allowed_on: None,

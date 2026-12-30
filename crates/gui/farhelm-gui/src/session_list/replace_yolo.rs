@@ -76,7 +76,6 @@ use gpui::{
     IntoElement, ParentElement as _, Styled as _, Window, div, px,
 };
 
-use crate::components;
 use crate::focus;
 use crate::host_text::HostText;
 use crate::hosts::identity;
@@ -458,17 +457,7 @@ pub(super) fn row_question(key: &str, cx: &App) -> Option<impl IntoElement> {
         div()
             .py(px(8.))
             .px(px(14.))
-            // Capture, to get there before the focused button's own Enter and Space.
-            .capture_key_down(move |event, window, cx| {
-                if components::activates_a_button(event)
-                    && let Some(focused) = window.focused(cx)
-                    && let Some(answer) = focus::control_bounds(&focused, window, cx)
-                    && let Some(list) = super::window_list(window, cx)
-                    && list.update(cx, |list, cx| list.reveal_answer(&key, answer, cx))
-                {
-                    cx.stop_propagation();
-                }
-            })
+            .capture_key_down(super::reveal_before_activation(key))
             .child(
                 div()
                     .bg(theme::color(theme::palette(cx).bg_0))

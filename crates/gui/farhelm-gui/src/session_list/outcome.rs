@@ -10,12 +10,11 @@
 //! Delete and Replace go to the list's Delete notice band (`super::delete_notice`), since the row they were
 //! about is gone. Here's the TLDR of the rules:
 //!
-//! - **One line per session, replaced when the next operation starts.** This is the one statement of that rule;
-//!   the row, its menu and each operation's module link here. The line is the operation store's slot for the session
+//! - **One dismissible line per session.** The row, header and cards act on one operation store slot
 //!   ([`crate::operations::Operations::failure`]): a refusal, or a partial result a success carried (a Stop that could
 //!   not close a tab), which the operation's completion records there with [`crate::operations::Operations::note`]. The
-//!   store keeps either until the key's next start or a reset, whoever starts that work, so an editor or a later header
-//!   needs no call here. At the helm's own reply bound the line uses neutral ink with no prefix. A pushed result
+//!   menu repeats the words without Dismiss. Starting another operation on the session or resetting the
+//!   window also clears the line. At the helm's own reply bound the line uses neutral ink with no prefix. A pushed result
 //!   can clear it earlier ([`forget_settled`], R-0AM7N). A slow environment session Delete uses its own neutral
 //!   notice (R-1CJK0).
 //!   A Stop and suspend deadline and a successful Stop whose sibling failed use the same slot in
@@ -23,15 +22,14 @@
 //!   cleanup when every Stop succeeded has the same lifetime and no prefix, but keeps the failure ink. Its Suspend
 //!   button belongs on the row and in the open session's pane: below the header's top row, or on the recovery card
 //!   while that draws the line instead. The menu already has Suspend. Refusals and partial results are drawn in the
-//!   danger ink. A Stop, Replace, Restart, seen-toggle, pin or move failure carries its operation's name in front of the
-//!   words, as that slot did, and a Rename or Delete refusal shows the words alone, as before. The open session's
+//!   danger ink. Rename names the action like Stop and Restart if the editor wasn't there to take
+//!   the refusal itself. Delete shows the words alone. The open session's
 //!   header shows the same line below its top row ([`pane_line`]), as the old header's error lines did, or on the
 //!   recovery card while that is drawn.
 //! - **A not-started line is one of them.** A marked row a bulk action skipped because its commands were refused says
 //!   so ("Pin: not started, …", "Delete: not started, …"), and so does a session whose own confirmed action found it
-//!   busy. [`super::bulk`] records that line in the same slot with [`crate::operations::Operations::skipped`], so it lasts
-//!   until the session's next operation starts and a refusal the busy request settles with replaces it, as the old
-//!   app's one error slot did. When a skipped action finds a waiting line, host notice or recovery
+//!   busy. [`super::bulk`] records that line in the same slot with [`crate::operations::Operations::skipped`], so a
+//!   refusal the busy request settles with replaces it. When a skipped action finds a waiting line, host notice or recovery
 //!   offer, the explanation shares that line and its lifetime. The earlier outcome
 //!   still determines the ink and the action offered.
 //! - **The wait clock is the ticker's, never a timer of its own.** One clock serves Replace and Restart, the two
@@ -56,13 +54,15 @@ use farhelm_proto::notices::{LateAction, Notice, NoticeContent};
 use farhelm_proto::ui_channel::SessionRow;
 use gpui::{
     App, AppContext as _, Context, Div, ElementId, Entity, Global, Hsla, InteractiveElement,
-    ParentElement, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
-    Subscription, div, prelude::FluentBuilder as _, px,
+    IntoElement, ParentElement, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, Subscription, div, prelude::FluentBuilder as _, px,
 };
 
 use super::availability::{Availability, SessionAction, SessionAvailability};
+use super::row_marks::HelpPlace;
 use super::{environment, menu};
-use crate::components::{Button, HoverHelp, spinner_icon};
+use crate::assets::Icon;
+use crate::components::{Button, HoverHelp, IconButton, Tier, spinner_icon};
 use crate::host_text::HostSentence;
 use crate::operations::{Failure, OpKey, ReplyBound, Tone, Work};
 use crate::theme::{self, metrics};
@@ -74,12 +74,9 @@ pub(crate) const PROGRESS_SHOWS_AFTER: Duration = Duration::from_secs(2);
 
 // ---- The words -------------------------------------------------------------------------------------------------------
 
-/// The name a line about `work` carries in front of the host's words on the row, as the old app's error slot did:
-/// "Stop: ", "Replace: " and "Restart: ", for a refusal and a partial result alike. [`sentence`] leaves waiting lines
-/// and host notices unprefixed (R-0AM7N, R-VFSWX). Other prefixes also
-/// name the action the user took, including Mark read and Mark unread. A Rename or a
-/// Delete refusal (an environment Delete's included) shows the words alone, as it did before Stop and Replace came, and
-/// a save belongs to an editor, which shows its own refusal. Exhaustive, so a new kind of work decides.
+/// Name the action in front of a refusal or partial result, including a Rename its editor
+/// didn't show. Delete keeps the helm's words alone. [`sentence`] leaves waiting lines and
+/// host notices unprefixed (R-0AM7N, R-VFSWX).
 pub(super) fn prefix(work: Work) -> Option<&'static str> {
     match work {
         Work::Stop => Some("Stop: "),
@@ -87,6 +84,7 @@ pub(super) fn prefix(work: Work) -> Option<&'static str> {
         Work::Seen { read: true } => Some("Mark read: "),
         Work::Seen { read: false } => Some("Mark unread: "),
         Work::Restart => Some("Restart: "),
+        Work::Rename => Some("Rename: "),
         // The old app's tab error line ("Open tab: " and the supervisor's words: a vanished folder, a shell that died
         // at once). A new tab is the session's own work, so its refusal shows where the session's others do.
         Work::TabOpen => Some("Open tab: "),
@@ -105,8 +103,7 @@ pub(super) fn prefix(work: Work) -> Option<&'static str> {
         // approval answer is on its request's key, whose card shows its refusal. A tab's close is on the tab's key,
         // whose refusal the tab strip shows. A configuration import is on its own key, and its question shows its
         // refusal.
-        Work::Rename
-        | Work::Delete(_)
+        Work::Delete(_)
         | Work::EnvironmentDelete
         | Work::Save
         | Work::DeleteRecipe
@@ -190,22 +187,60 @@ pub(super) fn forget_settled(cx: &mut App) {
 
 // ---- The lines -------------------------------------------------------------------------------------------------------
 
+const CONTROL_GAP: gpui::Pixels = px(6.);
+const SUSPEND: &str = "Suspend";
+
 /// `key`'s operation outcome under its row. The selected row always uses the fill's ink for legibility.
 pub(super) fn row_line(
     key: &str,
     selected: bool,
-    recovery: Option<Button>,
-    cx: &App,
+    window: &mut gpui::Window,
+    cx: &mut App,
 ) -> Option<Div> {
     let line = current_line(key, cx)?;
-    Some(with_recovery(
-        line_text(
-            SharedString::from(format!("session-outcome-{key}")),
-            &line,
-            outcome_ink(line.tone, selected, theme::palette(cx)),
-        ),
-        recovery,
-    ))
+    // A bulk refusal can put this message on every visible row (R-44AXK). Give the text the
+    // row's full width after any group indent, reserving the controls in padding. Return
+    // that space as margin so the buttons stay in flow and still count toward row height.
+    // Dismiss uses the compact icon (13), RowMenu side padding (5) and border (1).
+    let mut reserved = px(13. + 2. * (5. + 1.)) + CONTROL_GAP;
+    let recovery = recovery(key, "session", window, cx).map(|button| {
+        // Match the ordinary button's label, side padding and border. Only reserve
+        // this space when Suspend is actually offered on this frame.
+        let run = gpui::TextStyle {
+            font_family: crate::assets::UI_FONT.into(),
+            font_weight: gpui::FontWeight::MEDIUM,
+            ..Default::default()
+        }
+        .to_run(SUSPEND.len());
+        let label = window
+            .text_system()
+            .shape_line(SUSPEND.into(), metrics::TEXT_SM, &[run], None);
+        let width = label.width.ceil() + (metrics::BUTTON_PAD.1 + px(1.)) * 2.;
+        reserved += width + CONTROL_GAP;
+        div().w(width).flex_none().child(button)
+    });
+    Some(
+        with_controls(
+            div()
+                .w_full()
+                .flex_none()
+                .pr(reserved)
+                .mr(-reserved)
+                .child(line_text(
+                    SharedString::from(format!("session-outcome-{key}")),
+                    &line,
+                    outcome_ink(line.tone, selected, theme::palette(cx)),
+                )),
+            recovery,
+            Dismiss {
+                key: key.to_owned(),
+                surface: "session-line",
+                place: HelpPlace::Row { selected },
+                line,
+            },
+        )
+        .capture_key_down(super::reveal_before_activation(key.to_owned())),
+    )
 }
 
 /// A post-Stop marker or a grouped outcome determines whether to show recovery. Only Suspend's availability matters for
@@ -245,7 +280,7 @@ pub(crate) fn recovery(
     Some(
         Button::new(
             format!("{surface}-recover-suspend-{key}"),
-            "Suspend",
+            SUSPEND,
             help,
             Role::Button,
         )
@@ -281,15 +316,69 @@ pub(crate) fn recovery(
     )
 }
 
-/// Leave ordinary lines alone. On a recovery line the message wraps in the space left by the button.
-pub(crate) fn with_recovery(line: Div, recovery: Option<Button>) -> Div {
-    let Some(button) = recovery else { return line };
+/// The caller sizes the message. Only the open pane has a single copy that can flex.
+fn with_controls(line: Div, recovery: Option<impl IntoElement>, dismiss: Dismiss) -> Div {
     div()
         .flex()
         .items_center()
+        .gap(CONTROL_GAP)
         .pr(px(8.))
-        .child(line.flex_1().min_w_0())
-        .child(button)
+        .child(line)
+        .children(recovery)
+        .child(dismiss)
+}
+
+/// Each copy needs its own presentation history. Capture it at render time so the row
+/// and recovery card can build their lines while borrowing the store.
+#[derive(IntoElement)]
+struct Dismiss {
+    key: String,
+    surface: &'static str,
+    place: HelpPlace,
+    line: Failure,
+}
+
+impl RenderOnce for Dismiss {
+    fn render(self, window: &mut gpui::Window, cx: &mut App) -> impl IntoElement {
+        let id = format!("{}-dismiss-{}", self.surface, self.key);
+        let frame =
+            window.use_keyed_state(SharedString::from(format!("{id}-frame")), cx, |_, _| {
+                crate::prompt::ActionFrame::<Failure, Option<gpui::EntityId>>::default()
+            });
+        let connection = session::current_ui_session(cx);
+        let shown = frame.update(cx, |frame, _| {
+            frame.capture_with(self.line, connection, Failure::same_line, window)
+        });
+        let tier = match self.place {
+            HelpPlace::Ordinary => Tier::Ghost,
+            HelpPlace::Row { selected } => Tier::RowMenu { on_fill: selected },
+        };
+        IconButton::new(
+            id,
+            Icon::Close,
+            "Dismiss",
+            self.place.place(HoverHelp::tooltip("Dismiss")),
+            Role::Button,
+        )
+        .tier(tier)
+        .compact()
+        .keeps_focus_on_press()
+        .first_click_only(true)
+        .on_click(move |event, _, cx| {
+            let Some(line) = shown.shown_before_press(cx) else {
+                return;
+            };
+            if session::current_ui_session(cx) == connection
+                && let Some(operations) = session::current_operations(cx)
+                && operations.update(cx, |operations, cx| {
+                    operations.dismiss_session_line(&OpKey::session(&self.key), line, cx)
+                })
+                && matches!(event, gpui::ClickEvent::Mouse(_))
+            {
+                crate::focus::absorb_remaining_clicks(cx);
+            }
+        })
+    }
 }
 
 /// `key`'s line inside its open menu, where the menu's own surface determines the ink.
@@ -303,28 +392,71 @@ pub(super) fn menu_line(key: &str, cx: &App) -> Option<Div> {
 }
 
 /// `key`'s outcome below the open session header or on its recovery card. Both use the same words and tone.
-pub(crate) fn pane_line(key: &str, cx: &App) -> Option<Div> {
+pub(crate) fn pane_line(
+    key: &str,
+    surface: &'static str,
+    recovery: Option<Button>,
+    cx: &App,
+) -> Option<Div> {
     let line = current_line(key, cx)?;
     Some(pane_outcome(
+        key,
+        surface,
         format!("session-header-outcome-{key}").into(),
-        &line,
+        line,
+        recovery,
         cx,
     ))
 }
 
+/// A card can keep focus on a button above a long diagnostic after End or a
+/// wheel scroll. Reveal it before a keyboard press can clear a refusal or
+/// start work. Sidebar rows have their own list scroller and reveal handler.
+pub(crate) fn reveal_card_action(
+    event: &gpui::KeyDownEvent,
+    window: &mut gpui::Window,
+    cx: &mut App,
+) {
+    if crate::components::activates_a_button(event)
+        && let Some(focused) = window.focused(cx)
+        && crate::focus::fully_clipped(&focused, window, cx)
+    {
+        cx.stop_propagation();
+        crate::focus::reveal_control(&focused, window, cx);
+    }
+}
+
 /// The unavailable card owns Resume failures while it offers Resume. Give it the same
 /// wording and emphasis as the header, with its own accessible node.
-pub(crate) fn pane_outcome(id: SharedString, line: &Failure, cx: &App) -> Div {
-    div()
+pub(crate) fn pane_outcome(
+    key: &str,
+    surface: &'static str,
+    id: SharedString,
+    line: Failure,
+    recovery: Option<Button>,
+    cx: &App,
+) -> Div {
+    let text = div()
         .py(px(4.))
-        .px(px(10.))
         .text_size(metrics::TEXT_SM)
         .text_color(theme::color(outcome_ink(
             line.tone,
             false,
             theme::palette(cx),
         )))
-        .child(sentence(id, line))
+        .child(sentence(id, &line));
+    with_controls(
+        text.flex_1().min_w_0(),
+        recovery,
+        Dismiss {
+            key: key.to_owned(),
+            surface,
+            place: HelpPlace::Ordinary,
+            line,
+        },
+    )
+    .pl(px(10.))
+    .capture_key_down(reveal_card_action)
 }
 
 /// A notice is explanatory. A failure needs attention. On the selected row the fill's ink gives both enough contrast.
@@ -356,6 +488,13 @@ fn line_text(id: SharedString, line: &Failure, ink: theme::Token) -> Div {
 /// answer changed the host's setting says that last ([`Failure::yolo_allowed_on`]), in the launcher's words for it.
 fn sentence(id: SharedString, line: &Failure) -> HostSentence {
     let mut sentence = HostSentence::new(id);
+    // A later bulk skip gets its own explanation without bringing the dismissed
+    // Replace wait back. The store still needs the wait to know when to unlock the editor.
+    if line.dismissed_wait
+        && let Some(reason) = &line.bulk_skip
+    {
+        return sentence.text(reason.clone());
+    }
     if line.tone == Tone::Danger
         && let Some(prefix) = prefix(line.work)
     {
@@ -745,7 +884,8 @@ mod tests {
         }
     }
 
-    /// A refusal names the pressed action even when several share a route. Delete and Rename keep the helm's words.
+    /// A refusal names the pressed action even when several share a route. A Rename refusal
+    /// that reaches the row has no editor left to tell the user which action failed.
     #[test]
     fn a_refusal_names_the_pressed_action() {
         assert_eq!(prefix(Work::Stop), Some("Stop: "));
@@ -753,10 +893,10 @@ mod tests {
         assert_eq!(prefix(Work::Seen { read: false }), Some("Mark unread: "));
         assert_eq!(prefix(Work::Suspend), Some("Suspend: "));
         assert_eq!(prefix(Work::Restart), Some("Restart: "));
+        assert_eq!(prefix(Work::Rename), Some("Rename: "));
         assert_eq!(prefix(Work::Pin), Some("Pin: "));
         assert_eq!(prefix(Work::MovePin), Some("Move pin: "));
         for work in [
-            Work::Rename,
             Work::Save,
             Work::DeleteRecipe,
             Work::Delete(farhelm_proto::DeleteGuard::Unconditional),

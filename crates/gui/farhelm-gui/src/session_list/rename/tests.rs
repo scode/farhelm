@@ -913,6 +913,33 @@ fn rename_notice(id: i64, outcome: LateOutcome, reason: &str) -> CollectionState
     }
 }
 
+/// Only the marker distinguishes a Save still running from a refusal. Closing the
+/// editor leaves the former on the session, but the latter has already been shown.
+#[gpui::test]
+fn cancelling_a_refused_rename_leaves_no_row_error(cx: &mut TestAppContext) {
+    for waiting in [false, true] {
+        let (mut helm, cx) = open_for_save(cx);
+        if waiting {
+            waiting_save(&mut helm, cx, "old");
+        } else {
+            let request = submit(&mut helm, cx, "old");
+            helm.reply(request, 504, Some(json!(TIMEOUT)));
+            settle(cx);
+            assert_eq!(label_of(cx, "rename-refusal").as_deref(), Some(TIMEOUT));
+        }
+        assert!(any_open(cx));
+        keys(cx, "escape");
+        assert!(terminal_focused(cx));
+        let expected = waiting.then_some(TIMEOUT);
+        for id in ["session-outcome-a", "session-header-outcome-a"] {
+            assert_eq!(label_of(cx, id).as_deref(), expected, "{id}");
+        }
+        test_support::click(cx, "session-menu-a");
+        assert!(any_open(cx));
+        assert_eq!(label_of(cx, "session-menu-outcome-a").as_deref(), expected);
+    }
+}
+
 /// The prior Save can still finish even though the field accepts another Save.
 fn waiting_save(helm: &mut FakeHelm, cx: &mut VisualTestContext, title: &str) -> u64 {
     let request = submit(helm, cx, title);

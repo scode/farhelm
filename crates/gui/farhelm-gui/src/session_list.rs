@@ -1057,8 +1057,7 @@ impl SessionList {
     }
 
     /// Bring `answer`, the drawn bounds of a button in `key`'s row, into the list's view, and return whether it was out
-    /// of view. For an answer of a question drawn in the row, which must not be given while the user can't see it
-    /// (R-G9KB0).
+    /// of view. A question or outcome can extend below an otherwise visible row (R-G9KB0).
     ///
     /// A row that is wholly out of view goes to the top of the view. [`Self::reveal_row`]'s shorter scroll would work
     /// from the rows' heights, and those are estimates with no room for a question once the listing has changed
@@ -1587,7 +1586,7 @@ fn draw_row(
         pin_drag, shared, weak, key, selected, row_active, window, cx,
     );
     let card = summary::SummaryCard::of(key, steps, window, cx);
-    let recovery = outcome::recovery(key, "session", window, cx);
+    let outcome = outcome::row_line(key, selected, window, cx);
     let collections = store.read(cx).collections();
     let Some(row) = collections.get::<SessionRow>(key) else {
         return div().into_any_element();
@@ -1606,7 +1605,7 @@ fn draw_row(
         focus,
         hover,
         weak,
-        recovery,
+        outcome,
         cx,
     )
 }
@@ -1794,6 +1793,22 @@ pub(crate) fn cancel_drag(window: &Window, cx: &mut App) {
 fn window_list(window: &Window, cx: &App) -> Option<Entity<SessionList>> {
     let main = MainView::for_window(window, cx)?;
     Some(main.read(cx).session_list().clone())
+}
+
+/// A focused row stays mounted after scrolling. Capture Enter and Space before
+/// an invisible answer or outcome button can act. The first press brings the
+/// control back into view so the user can decide whether to press it again.
+fn reveal_before_activation(key: String) -> impl Fn(&gpui::KeyDownEvent, &mut Window, &mut App) {
+    move |event, window, cx| {
+        if crate::components::activates_a_button(event)
+            && let Some(focused) = window.focused(cx)
+            && let Some(control) = focus::control_bounds(&focused, window, cx)
+            && let Some(list) = window_list(window, cx)
+            && list.update(cx, |list, cx| list.reveal_answer(&key, control, cx))
+        {
+            cx.stop_propagation();
+        }
+    }
 }
 
 /// Whether `window`'s sidebar draws `key`'s row, scrolled away or not. The session pane asks it while it draws, to know
