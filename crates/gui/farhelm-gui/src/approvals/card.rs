@@ -42,7 +42,7 @@ use crate::components::{
     more_mark, scroll_handle, scroll_stop_on_axis, units,
 };
 use crate::focus;
-use crate::host_text::{self, HostSentence, HostText};
+use crate::host_text::{self, HostSentence, HostText, Line};
 use crate::theme::{self, Palette, metrics};
 
 /// The card's widest: `min(660px, pane - 24px)` in the old layout script. The region applies the pane half.
@@ -431,12 +431,14 @@ fn from_line(card: &Card, state: &CardState, palette: &Palette) -> impl IntoElem
     let full = HostText::identity(from.id.as_str());
     let host_name = HostSentence::new(id("host-name"))
         .text("From host: ")
-        .host(&from.host)
+        .line(&Line::Sentence(from.host.clone()))
         .accessible_name();
     let host = StatusMark::new(
         id("host"),
         host_name,
-        HoverHelp::sentence(HostSentence::new(id("host-help")).host(&from.host)),
+        // Escaping even a short alias can push its distinguishing suffix past the
+        // eight-line limit for short help. Show the whole name on hover (R-3PVQA).
+        HoverHelp::paragraphs([from.host.clone().with_id(id("host-help"))]),
         Role::Label,
         "",
     )
@@ -444,10 +446,14 @@ fn from_line(card: &Card, state: &CardState, palette: &Palette) -> impl IntoElem
     .content(
         div()
             .font_weight(FontWeight::BOLD)
-            .child(host_text::element(&from.host)),
+            .child(from.host.clone().with_id(id("host-label")).label_element()),
     )
-    .described(false)
-    .truncate();
+    .described(false);
+    // The second host value means the recipe has a place or an exact name beside it. Two
+    // sandboxes can share everything up to the last few characters of that exact name.
+    // Leave room for “From” beside the host and let the title move to the next line.
+    let wrap_host = from.host.host_parts().nth(1).is_some();
+    let host = if wrap_host { host } else { host.truncate() };
     let title = match &from.title {
         Some(title) => StatusMark::new(
             id("title"),
@@ -481,7 +487,7 @@ fn from_line(card: &Card, state: &CardState, palette: &Palette) -> impl IntoElem
     let short = StatusMark::new(
         id("id"),
         name,
-        HoverHelp::sentence(HostSentence::new(id("id-help")).mono(&full)),
+        HoverHelp::paragraphs([HostSentence::new(id("id-help")).mono(&full)]),
         Role::Label,
         "",
     )
@@ -494,7 +500,7 @@ fn from_line(card: &Card, state: &CardState, palette: &Palette) -> impl IntoElem
     div()
         .flex()
         .flex_none()
-        .when(narrow, |line| line.flex_wrap())
+        .when(narrow || wrap_host, |line| line.flex_wrap())
         .items_center()
         .gap(px(6.))
         .min_w_0()
@@ -507,7 +513,13 @@ fn from_line(card: &Card, state: &CardState, palette: &Palette) -> impl IntoElem
         .child(
             div()
                 .min_w_0()
-                .max_w(gpui::relative(if narrow { 0.36 } else { 0.22 }))
+                .max_w(gpui::relative(if wrap_host {
+                    0.75
+                } else if narrow {
+                    0.36
+                } else {
+                    0.22
+                }))
                 .child(host),
         )
         .child("·")
@@ -518,7 +530,9 @@ fn from_line(card: &Card, state: &CardState, palette: &Palette) -> impl IntoElem
                 .flex()
                 .flex_1()
                 .min_w_0()
-                .when(narrow, |slot| slot.flex_basis(gpui::relative(0.42)))
+                .when(narrow || wrap_host, |slot| {
+                    slot.flex_basis(gpui::relative(0.42))
+                })
                 .when(from.title.is_some(), |slot| slot.child("“"))
                 .child(div().min_w_0().child(title))
                 .when(from.title.is_some(), |slot| slot.child("”")),
@@ -1037,7 +1051,7 @@ fn lead_note(card: &Card, lead: &LeadNote) -> AnyElement {
                         card.id
                     )))
                     .text(before)
-                    .host(host)
+                    .line(&Line::Sentence(host.clone()))
                     .text(after),
                 )
                 .into_any_element()
@@ -1169,28 +1183,30 @@ fn answer_button(card: &Card, answer: &Answer, busy: bool, on_answer: OnAnswer) 
     ));
     let help = match &answer.help {
         AnswerHelp::Words(words) => HoverHelp::tooltip(*words),
-        AnswerHelp::OwnHost(host) => HoverHelp::sentence(
-            HostSentence::new(SharedString::from(format!("{id}-help")))
+        // The host appears twice. Even one escaped alias can push the grant's
+        // exclusions past the eight lines of short help (R-VVCRW).
+        AnswerHelp::OwnHost(host) => {
+            HoverHelp::paragraphs([HostSentence::new(SharedString::from(format!("{id}-help")))
                 .text(OWN_HOST_HELP[0])
-                .host(host)
+                .line(&Line::Sentence(host.clone()))
                 .text(OWN_HOST_HELP[1])
-                .host(host)
-                .text(OWN_HOST_HELP[2]),
-        ),
+                .line(&Line::Sentence(host.clone()))
+                .text(OWN_HOST_HELP[2])])
+        }
     };
     let (label, sentence) = match &answer.label {
         AnswerLabel::Words(words) => (SharedString::from(*words), None),
         AnswerLabel::OnHostOnly(host) => {
             let sentence = HostSentence::new(SharedString::from(format!("{id}-label")))
                 .text(ON_HOST_ONLY.0)
-                .host(host)
+                .line(&Line::Sentence(host.clone()))
                 .text(ON_HOST_ONLY.1);
             (sentence.accessible_name(), Some(sentence))
         }
         AnswerLabel::FromHost(host) => {
             let sentence = HostSentence::new(SharedString::from(format!("{id}-label")))
                 .text(FROM_HOST)
-                .host(host);
+                .line(&Line::Sentence(host.clone()));
             (sentence.accessible_name(), Some(sentence))
         }
     };

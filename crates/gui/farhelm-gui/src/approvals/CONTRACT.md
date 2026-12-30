@@ -3,7 +3,7 @@ summary = "Agent approval cards: the card model and shell, the answers (includin
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/direct_agent","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-input-mapping"]
 wire_depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/ui_channel"]
 implements = ["agent-cli-approvals","agent-cli-environments","destructive-consent","open-url-and-tunnels","keyboard-focus","desktop-chrome-and-ui","agent-cli-launch","security","helm-connection","session-identity","agent-cli-core"]
-implements_rules = ["R-KFY26","R-D5TWK","R-NDD3T","R-AW509","R-A2A3P","R-ZXCRA","R-3N5WK","R-RSKP3","R-ZKTPS","R-6PA0Z"]
+implements_rules = ["R-KFY26","R-D5TWK","R-NDD3T","R-AW509","R-A2A3P","R-ZXCRA","R-3N5WK","R-RSKP3","R-ZKTPS","R-6PA0Z","R-9V9W1","R-G5AX6","R-3YMM2"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/approvals.rs"
@@ -19,8 +19,9 @@ GUI-side boundaries, mostly with the Add host dialog, which answers an agent's h
 
 ## Summary
 
-- R-B9RH8: Target and clone-source IDs show in full with Copy; every copy uses the raw reference, and escaped or
-  shortened display text is never copied or used as an action target; answers name the card's approval ID.
+- R-B9RH8: On the expanded card, target and clone-source IDs show in full with Copy. Every copy uses the raw reference,
+  and escaped or shortened display text is never copied or used as an action target; answers name the card's approval
+  ID.
 - R-PEB3G: An agent's host add is answered only through the ordinary Add host dialog, with the request's state in the
   approvals module; nothing else keeps a pending registry or installer for it.
 - R-3YG60: The Add host dialog's answers and the card's share the request's one operation key (first press wins) and the
@@ -38,9 +39,10 @@ GUI-side boundaries, mostly with the Add host dialog, which answers an agent's h
 
 ### R-B9RH8: Raw references, never display text
 
-Target and clone-source IDs stay in full in single-line identity facts with Copy. Every copy uses the raw reference,
-including characters shown as escapes. Escaped or shortened display text is never copied or used as an action target;
-answering the card uses its random approval ID.
+On the expanded card, target and clone-source IDs stay in full in single-line identity facts with Copy. A waiting header
+may name an untitled target by its shortened ID (R-8H1WV). It offers no Copy, and choosing it only opens the card. Every
+copy uses the raw reference, including characters shown as escapes. Escaped or shortened display text is never copied or
+used as an action target; answering the card uses its random approval ID.
 
 enforced_by: test:card_tests.rs::copy_id_copies_the_raw_full_reference,
 test:model_tests.rs::session_references_stay_raw_copyable_identities,

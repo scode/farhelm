@@ -85,8 +85,11 @@ inside a sandbox or container in agent-cli-environments.
 
 - R-PMH0P: While requests wait, one expanded card sits centered at the top of the main area, below an open session's
   tabs, clear of the sidebar and the terminal's prompt.
-- R-8H1WV: The oldest request opens first and the others are headers below it; a selected header stays expanded until
-  its request is answered or expires. The card shows how many wait and the shortcut that focuses it.
+- R-8H1WV: The oldest request opens first and the others are headers below it, each naming its action, its target if it
+  has one, the asking session and that session's host. Use quoted titles or, when absent, shortened bare IDs. Keep the
+  end of an environment host's exact name visible and give the whole values and complete entry-prefixed IDs in the
+  accessible name. A selected header stays expanded until its request is answered or expires. The card shows how many
+  wait and the shortcut that focuses it.
 - R-TV19V: Every card kind uses the same width and top anchor and one aligned list of labelled facts; labels may stack
   above values in a narrow pane.
 - R-NXJE0: On a card, identifiers stay on one line and scroll sideways, URLs and permission flags wrap in full, and long
@@ -94,13 +97,13 @@ inside a sandbox or container in agent-cli-environments.
   more there is.
 - R-J2DEK: The request region takes at most about three quarters of the main pane and the space below its anchor; the
   card's header and answer bar stay visible (short-viewport exception in R-AVDHZ).
-- R-ZGZWJ: Text boxes shrink to about two lines before the fact list scrolls. A line above the answers says about how
-  many lines remain below the visible part of the card, except when the region scrolls as a whole (R-AVDHZ). Stop cards
-  pin the live tab count or its unavailability directly above the answers and say whether Stop will close all open tabs
-  or refuse if any are open. When the region scrolls as a whole, each change in count, availability or freshness brings
-  the summary into view once without moving focus. Other requests scroll in their own list of about three headers below
-  the card. A late-answer notice stays above it. When an answer is refused, as much of the reason as fits comes into
-  view on the card.
+- R-ZGZWJ: Text boxes shrink to about two lines before the fact list scrolls. Every card reserves a line above the
+  answers. It says about how many lines remain below the visible part of the card and stays blank when nothing is hidden
+  or the region scrolls as a whole (R-AVDHZ). Stop cards pin the live tab count or its unavailability directly above the
+  answers and say whether Stop will close all open tabs or refuse if any are open. When the region scrolls as a whole,
+  each change in count, availability or freshness brings the summary into view once without moving focus. Other requests
+  scroll in their own short list below the card, about three one-line headers tall. A late-answer notice stays above it.
+  When an answer is refused, as much of the reason as fits comes into view on the card.
 - R-ZT5HP: Deny sits apart at the right of the answer bar, and the buttons wrap in narrow panes without scrolling out of
   reach.
 - R-AVDHZ: When session chrome leaves too little room, the region uses the whole viewport; when even that is too short,
@@ -114,7 +117,9 @@ inside a sandbox or container in agent-cli-environments.
 
 **What a card shows**
 
-- R-FAE6X: A card names the requesting session and its host, the action, and its target.
+- R-FAE6X: A card names the requesting session and its host, the action, and its target. While the registry lists a
+  requesting session's sandbox or container, the card gives both its environment label and its exact resource name or
+  alias.
 - R-PQBQ7: Launch and Restart cards use the agent's product name, including when a command declares the agent. If the
   request names a custom agent ID, show that ID and, while registered, the current display name as separate facts. A
   launch card shows target host, folder or previewed checkout, agent and its choices with its full start command and its
@@ -133,6 +138,7 @@ inside a sandbox or container in agent-cli-environments.
 - R-XERM0: Asking, target and clone-source session IDs stay distinct from titles and host names.
 - R-3PVQA: The From line shows the host, a quoted ellipsized title and the shortened bare ID; hover and the accessible
   name carry the complete entry-prefixed ID, spelled distinctly, and Copy ID copies the full raw reference (detail).
+  Keep the end of an environment's exact name visible and give the whole host on hover and in its accessible name.
 - R-AWCHE: Launch and restart cards show one Permissions row using the session list's classification; shell launch cards
   name the shell and have no such row.
 - R-BT402: The Permissions row shows a warning YOLO chip, the vendor's guarded mode name, Approve, Smart approve, Chat,
@@ -446,8 +452,9 @@ test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::session_cards_offer_th
 
 ### R-Q0PSB: The on-host button's wording and presence
 
-The button sits beside the fleet-wide Always allow and uses the requesting host's display name, escaped, as peer text.
-The explanation distinguishes this permission from the broader one even when a request would qualify for either.
+The button sits beside the fleet-wide Always allow and names the requesting host as the From line does (R-FAE6X),
+escaped, as peer text. The explanation distinguishes this permission from the broader one even when a request would
+qualify for either.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::session_cards_offer_the_own_host_grant_only_when_eligible,
@@ -481,10 +488,17 @@ test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::with_a_session_open_t
 ### R-8H1WV: Which request is expanded
 
 Selecting a header expands that request instead; after the selected request is answered or expires, the oldest remaining
-request opens. Requests from other hosts are among the headers. The shortcut is shown beside the waiting count, in this
-platform's form.
+request opens. Requests from other hosts are among the headers. Each waiting header shows the action, a short labelled
+target when the action has one, the asking session and its host. A session is named by its quoted title or, without one,
+by its shortened bare ID. The row may cut long values, keeping the end of an environment host's exact name visible. The
+header's accessible name carries them whole, including any complete entry-prefixed ID (R-9KBGZ). All of these values are
+labelled data (R-V4DS0). The shortcut is shown beside the waiting count, in this platform's form.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::waiting_targets_distinguish_every_kind_of_request,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::waiting_headers_distinguish_requesters_targets_and_sites,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::untitled_waiting_sessions_draw_short_ids_and_speak_full_references,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::waiting_headers_keep_the_end_of_each_environment_name_visible,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::the_oldest_request_opens_until_the_user_chooses_another_while_it_waits,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_open_card_shows_the_approval_shortcut,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_oldest_opens_and_a_chosen_header_stays_until_its_request_ends,
@@ -612,7 +626,18 @@ test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_taller_window_pause
 
 ### R-FAE6X: What every card names
 
+While the host registry lists it, a session-owned sandbox or container that asks reads `<recipe> sandbox (<exact>)` or
+`<recipe> container on <host> (<exact>)`. The exact name is the one the request carries, the alias the environment had
+when it asked or else its resource name (R-3YMM2). This covers the From line, the waiting header, the loopback note, and
+the Always allow buttons and their help. Fact rows keep the exact name or alias alone. Two environments can share a
+recipe.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::the_from_line_keeps_the_end_of_each_sandbox_name_visible,
+test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::the_from_tooltips_keep_the_end_of_escaped_aliases_and_ids,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::waiting_headers_keep_the_end_of_each_environment_name_visible,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::environment_requests_keep_their_exact_name_and_target_facts,
+test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::environment_names_reach_grants_help_and_loopback_warnings,
 test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::the_card_paints_its_badge_heading_count_from_line_facts_and_answers,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::every_kind_shows_exactly_the_old_cards_content
 
@@ -690,12 +715,14 @@ enforced_by: test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::session_r
 
 ### R-3PVQA: The From line
 
-The compact From line shows the host, isolated; the session title, quoted and ellipsized, with its text on hover (cut at
-eight lines; whole in the accessible name); and the start and end of the requester's bare ID, never splitting an escape
-spelling. Its hover and accessible name carry the complete entry-prefixed ID, with spaces, formatting characters and
-literal escape notation spelled distinctly. Copy ID copies that full raw reference.
+The compact From line shows the host as in R-FAE6X, isolated and whole on hover and in its accessible name. It keeps the
+end of an environment's exact name visible. It shows the session title, quoted and ellipsized, with its text on hover
+(cut at eight lines; whole in the accessible name); and the start and end of the requester's bare ID, never splitting an
+escape spelling. Its hover and accessible name carry the complete entry-prefixed ID, with spaces, formatting characters
+and literal escape notation spelled distinctly. Copy ID copies that full raw reference.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::the_from_line_keeps_the_end_of_each_sandbox_name_visible,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::the_from_line_keeps_its_parts_apart_and_the_full_reference_raw,
 test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::copy_id_copies_the_raw_full_reference,
 test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::a_requester_title_is_cut_to_one_line_in_a_narrow_card_with_the_whole_title_on_hover

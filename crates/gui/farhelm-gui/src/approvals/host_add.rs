@@ -89,7 +89,7 @@ impl AgentRequest {
         };
         Some(AgentRequest {
             id: approval.id.clone(),
-            from: Requester::of(&approval.host_name, &approval.session),
+            from: Requester::plain(&approval.host_name, &approval.session),
             destination: destination.clone(),
             alias: alias.clone().unwrap_or_default(),
             tailscale: *tailscale,
@@ -171,9 +171,12 @@ impl AgentRequest {
         facts(
             "add-host-agent-requester",
             [
-                ("From host", self.from.host.clone()),
-                ("From session", title.clone()),
-                ("From session ID", HostText::identity(self.from.id.as_str())),
+                ("From host", self.from.host.clone().label_element()),
+                ("From session", host_text::element(title)),
+                (
+                    "From session ID",
+                    host_text::element(&HostText::identity(self.from.id.as_str())),
+                ),
             ],
             cx,
         )
@@ -189,11 +192,17 @@ pub fn approved_fields(destination: &str, alias: &str, tailscale: bool, cx: &App
     facts(
         "add-host-agent-approved",
         [
-            ("Destination to add", HostText::from_host(destination)),
-            ("Alias to add", HostText::from_host(alias)),
+            (
+                "Destination to add",
+                host_text::element(&HostText::from_host(destination)),
+            ),
+            (
+                "Alias to add",
+                host_text::element(&HostText::from_host(alias)),
+            ),
             (
                 "Tailscale host",
-                HostText::from_host(if tailscale { "Yes" } else { "No" }),
+                host_text::element(&HostText::from_host(if tailscale { "Yes" } else { "No" })),
             ),
         ],
         cx,
@@ -215,7 +224,8 @@ fn answered(settled: &Settled, allow: bool) -> Answered {
 
 /// Labelled values as the old dialog's description lists drew them: each label on its line in the quiet ink, its value
 /// under it, indented as a browser indents a `dd`, in the ordinary ink and wrapping anywhere.
-fn facts<const N: usize>(id: &str, rows: [(&'static str, HostText); N], cx: &App) -> AnyElement {
+/// Callers supply the host sentence or individual host text already prepared for drawing.
+fn facts<const N: usize>(id: &str, rows: [(&'static str, gpui::Div); N], cx: &App) -> AnyElement {
     let palette = theme::palette(cx);
     div()
         .id(SharedString::from(id.to_owned()))
@@ -232,7 +242,7 @@ fn facts<const N: usize>(id: &str, rows: [(&'static str, HostText); N], cx: &App
                         .ml(px(DD_INDENT))
                         .min_w_0()
                         .text_color(theme::color(palette.fg_0))
-                        .child(host_text::element(&value)),
+                        .child(value),
                 )
         }))
         .into_any_element()

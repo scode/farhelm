@@ -17,7 +17,7 @@
 - [Launcher](#launcher) (32)
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (6)
-- [Requests and approvals](#requests-and-approvals) (3)
+- [Requests and approvals](#requests-and-approvals) (2)
 - [Sessions and window controls](#sessions-and-window-controls) (28)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (16)
@@ -463,10 +463,6 @@
 - [`approval-card-cannot-be-folded.md`](approval-card-cannot-be-folded.md) — An agent's approval card covers up to three
   quarters of the open session, or the dialog the user is typing in, and can't be folded or moved. To read why the agent
   asks, or to finish their own work, the user must answer first.
-
-- [`waiting-request-headers-look-identical.md`](waiting-request-headers-look-identical.md) — The list of other waiting
-  requests shows only the kind of action and the host. Three requests from one machine read word for word the same, and
-  the user must open each to learn which session asks and about what.
 
 - [`approval-card-cannot-open-asker.md`](approval-card-cannot-open-asker.md) — An approval card names the asking session
   as plain text that can't be clicked, the session list doesn't mark it, and its copied ID finds nothing in the quick

@@ -4208,9 +4208,6 @@ consequences.
 - [`trailing-form-submit-warning-summary.md`](trailing-form-submit-warning-summary.md) — The short specification permits
   a form where the escaped answer scrolls away and nothing by Submit tells the user to check it.
 
-- [`trailing-approval-overflow-space-summary.md`](trailing-approval-overflow-space-summary.md) — A layout following the
-  short rules can move the answer buttons back and forth when the card just fits without the warning line.
-
 - [`trailing-mixed-width-hidden-count.md`](trailing-mixed-width-hidden-count.md) — A long folder with both wide and
   narrow characters can have more or fewer characters left to read than the card and screen reader say.
 

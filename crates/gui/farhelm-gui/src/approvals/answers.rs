@@ -28,6 +28,7 @@ use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::approvals::{ApprovalAnswer, ApprovalAnswerRequest, StopFacts, StopGuard};
 use gpui::{App, Context, Entity, WeakEntity};
 
+use crate::host_text::HostSentence;
 use crate::notices::{self, Notice};
 use crate::operations::{Command, NotStarted, OpKey, Outcome, Settled, Work};
 use crate::ticker::{self, Deadline};
@@ -48,6 +49,7 @@ pub struct Arming {
     shown: Option<(Vec<String>, Option<String>)>,
     stop: Option<StopFacts>,
     custom_agent_name: Option<String>,
+    requesting_host: Option<HostSentence>,
     /// A click can span a pause, even two changes that cancel each other out. Its handler must belong
     /// to the latest pause even when the request id and the facts are back to their old values.
     revision: u64,
@@ -84,11 +86,11 @@ impl Arming {
         expanded: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.observe_card(waiting, expanded, None, None, cx);
+        self.observe_card(waiting, expanded, None, None, None, cx);
     }
 
     /// Pause on a change to the waiting IDs in order, the expanded ID, or the expanded card's Stop reading
-    /// or custom agent name. Either fact can change while the bar stays put (R-4VRJV). An empty list only
+    /// or displayed custom agent or host name. Any can change while the bar stays put (R-4VRJV). An empty list only
     /// disarms the buttons.
     ///
     /// Call it from the update that changed what is shown (a store change, a header chosen), never while drawing: a
@@ -99,12 +101,14 @@ impl Arming {
         expanded: Option<String>,
         stop: Option<StopFacts>,
         custom_agent_name: Option<String>,
+        requesting_host: Option<HostSentence>,
         cx: &mut Context<Self>,
     ) {
         let shown = (waiting, expanded);
         if self.shown.as_ref() == Some(&shown)
             && self.stop == stop
             && self.custom_agent_name == custom_agent_name
+            && self.requesting_host == requesting_host
         {
             return;
         }
@@ -112,6 +116,7 @@ impl Arming {
         self.shown = Some(shown);
         self.stop = stop;
         self.custom_agent_name = custom_agent_name;
+        self.requesting_host = requesting_host;
         if empty {
             // Nothing is shown, so nothing can be pressed: no pause runs and nothing redraws, so a window with no
             // request waiting sees no frame from the answer bar. The next request to show starts its pause, being a

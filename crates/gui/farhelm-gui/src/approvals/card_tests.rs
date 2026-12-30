@@ -31,10 +31,11 @@ use gpui::{
 
 use super::card::{CardState, NARROW_WIDTH, card};
 use super::model::{Card, Fact, TRUSTED_WORKSPACE, TunnelOffer, sentence_case};
-use super::model_tests::{catalog, facts};
+use super::model_tests::{catalog, environment_catalog, facts};
 use crate::host_text::HostText;
 use crate::host_text::tests::{painted_words, paints_isolated};
 use crate::layers;
+use crate::session_list::environment_tests::Provider;
 use crate::test_support::{self, frame};
 
 // ---- Fixtures -------------------------------------------------------------------------------------------------------
@@ -102,7 +103,7 @@ fn open(cx: &mut TestAppContext, drawn: Rc<RefCell<Drawn>>) -> &mut VisualTestCo
     open_with_catalog(cx, drawn, Collections::default())
 }
 
-/// Supply registrations separately because a waiting request carries only the ID.
+/// Supply host and custom agent registrations separately. Both can change while a request waits.
 fn open_with_catalog(
     cx: &mut TestAppContext,
     drawn: Rc<RefCell<Drawn>>,
@@ -676,6 +677,215 @@ fn host_names_on_the_card_are_escaped_host_text(cx: &mut TestAppContext) {
         painted(&nodes, "approval-req-1-from-host").contains(&escaped),
         "the From line paints the escaped host"
     );
+}
+
+/// Two instances of one recipe can differ only at the end of the host name. Neither the
+/// ordinary From slot nor its narrow version can afford to ellipsize that difference.
+#[test]
+fn the_from_line_keeps_the_end_of_each_sandbox_name_visible() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let drawn = Rc::new(RefCell::new(Drawn {
+            approval: launch("initial"),
+            width: 660.,
+            busy: false,
+            refusal: None,
+            pressed: Rc::default(),
+        }));
+        let cx = open_with_catalog(cx, drawn.clone(), environment_catalog(Provider::Sandbox));
+        let id = "approval-req-1-from-host";
+        for width in [660., 296.] {
+            for suffix in ["a12f", "b34c"] {
+                let exact = format!("farhelm-sess-abcd-1234567890{suffix}");
+                let mut request = launch(&exact);
+                request.host_id = 2;
+                drawn.borrow_mut().approval = request;
+                drawn.borrow_mut().width = width;
+                test_support::redraw(cx);
+                let nodes = frame(cx);
+                let card = node(&nodes, "approval-req-1-card").bounds;
+                assert_eq!(card.size.width, px(width));
+                let name = format!("dev sandbox ({exact})");
+                assert_eq!(
+                    test_support::label(cx, id),
+                    Some(format!("From host: {name}"))
+                );
+                let texts = texts_within(&nodes, id);
+                assert_eq!(texts.len(), 1);
+                let text = &texts[0];
+                assert_eq!(painted_words(&text.text), name);
+                assert!(paints_isolated(&text.text, &exact));
+                assert_eq!(text.bounds, text.visible_bounds);
+                assert!(text.bounds.left() >= card.left() && text.bounds.right() <= card.right());
+                if width < 300. {
+                    assert!(
+                        text.bounds.size.height > px(20.),
+                        "premise: narrow host wraps"
+                    );
+                }
+            }
+        }
+    });
+}
+
+/// A legal alias or session ID can expand beyond eight lines when escaped. Check what the tooltip
+/// paints, since its accessible name would still contain the suffix after a visual cut.
+#[test]
+fn the_from_tooltips_keep_the_end_of_escaped_aliases_and_ids() {
+    use crate::theme::metrics;
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let alias = format!("A{}Z", "\u{202e}".repeat(62));
+        let mut approval = launch(&alias);
+        approval.host_id = 2;
+        approval.session.id = reference(&format!("{}Z", "(".repeat(39)));
+        let expected_id = approval.session.id.replace('(', "<U+0028>");
+        let drawn = Rc::new(RefCell::new(Drawn {
+            approval,
+            width: 660.,
+            busy: false,
+            refusal: None,
+            pressed: Rc::default(),
+        }));
+        let cx = open_with_catalog(cx, drawn, environment_catalog(Provider::Sandbox));
+        for (id, expected) in [
+            (
+                "approval-req-1-from-host",
+                format!("dev sandbox (A{}Z)", "<U+202E>".repeat(62)),
+            ),
+            ("approval-req-1-from-id", expected_id),
+        ] {
+            let at = test_support::center(cx, id);
+            cx.simulate_mouse_move(at, None, Modifiers::none());
+            test_support::settle(cx);
+            test_support::advance(cx, layers::HOVER_DELAY);
+            let lines = texts_within(&frame(cx), &format!("{id}-help"));
+            let [text] = lines.as_slice() else {
+                panic!("expected one tooltip for {id}, got {lines:?}");
+            };
+            assert_eq!(painted_words(&text.text), expected);
+            let cap = metrics::TOOLTIP_LINE_HEIGHT * metrics::TOOLTIP_MAX_LINES as f32;
+            // The complete ID can fit in eight lines at paragraph width. Either
+            // dimension distinguishes that layout from clamped short help.
+            let wide_id = id == "approval-req-1-from-id"
+                && text.bounds.size.width > metrics::TOOLTIP_MAX_WIDTH;
+            assert!(wide_id || text.bounds.size.height > cap, "{text:?}");
+            assert!(text.visible_bounds.bottom() >= text.bounds.bottom() - px(0.5));
+        }
+    });
+}
+
+/// The permission's limits come after both copies of the requesting host. Check the painted
+/// height and clip as well as the words. Short help keeps the full string in the driver record
+/// even when the user can't see the end.
+#[test]
+fn the_own_host_grant_shows_its_limits_after_both_escaped_names() {
+    use crate::theme::metrics;
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut approval = launch(&format!("A{}Z", "\u{202e}".repeat(32)));
+        approval.host_id = 2;
+        let drawn = Rc::new(RefCell::new(Drawn {
+            approval,
+            width: 660.,
+            busy: false,
+            refusal: None,
+            pressed: Rc::default(),
+        }));
+        let cx = open_with_catalog(cx, drawn, environment_catalog(Provider::Container));
+        let id = "approval-req-1-answer-always-allow-own-host";
+        let at = test_support::center(cx, id);
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        test_support::settle(cx);
+        test_support::advance(cx, layers::HOVER_DELAY);
+
+        let lines = texts_within(&frame(cx), &format!("{id}-help"));
+        let [text] = lines.as_slice() else {
+            panic!("expected one grant tooltip, got {lines:?}");
+        };
+        let name = format!(
+            "dev container on Build machine (A{}Z)",
+            "<U+202E>".repeat(32)
+        );
+        assert_eq!(
+            painted_words(&text.text),
+            super::model::OWN_HOST_HELP.join(&name)
+        );
+        let cap = metrics::TOOLTIP_LINE_HEIGHT * metrics::TOOLTIP_MAX_LINES as f32;
+        assert!(text.bounds.size.height > cap, "{text:?}");
+        assert!(
+            text.visible_bounds.size.height >= text.bounds.size.height - px(0.5)
+                && text.visible_bounds.size.width >= text.bounds.size.width - px(0.5),
+            "{text:?}"
+        );
+    });
+}
+
+/// The grant and its help must name the same machine the user sees on the From line.
+/// A loopback card has no grants, so check its destination warning separately.
+#[gpui::test]
+fn environment_names_reach_grants_help_and_loopback_warnings(cx: &mut TestAppContext) {
+    for (provider, label) in [
+        (Provider::Sandbox, "dev sandbox"),
+        (Provider::Container, "dev container on Build machine"),
+    ] {
+        let mut approval = launch("original\u{202e}");
+        approval.host_id = 2;
+        let drawn = Rc::new(RefCell::new(Drawn {
+            approval,
+            width: 660.,
+            busy: false,
+            refusal: None,
+            pressed: Rc::default(),
+        }));
+        let cx = open_with_catalog(cx, drawn.clone(), environment_catalog(provider));
+        let name = format!("{label} (original<U+202E>)");
+        let nodes = frame(cx);
+        assert_eq!(
+            answer_names(&nodes),
+            [
+                "Allow".to_owned(),
+                format!("Always allow on {name} only"),
+                format!("Always allow from {name}"),
+                "Deny".to_owned()
+            ]
+        );
+        let own = "approval-req-1-answer-always-allow-own-host";
+        for id in [
+            "approval-req-1-from-host",
+            own,
+            "approval-req-1-answer-always-allow",
+        ] {
+            let text = painted(&nodes, id).join("");
+            assert!(painted_words(&text).contains(&name), "{text}");
+            assert!(paints_isolated(&text, "dev") && paints_isolated(&text, "original<U+202E>"));
+        }
+        let at = test_support::center(cx, own);
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        test_support::settle(cx);
+        test_support::advance(cx, layers::HOVER_DELAY);
+        let help = cx
+            .update(|window, cx| layers::shown_tooltip(window, cx))
+            .unwrap();
+        assert_eq!(help.text.matches(name.as_str()).count(), 2);
+        drawn.borrow_mut().approval.action = ApprovalAction::OpenUrl {
+            url: "https://localhost/".into(),
+            local_network: true,
+            preapproved: false,
+            tunnel_available: true,
+        };
+        test_support::redraw(cx);
+        let nodes = frame(cx);
+        let warning = "approval-req-1-loopback-note";
+        let painted = painted_as_words(&nodes, warning).join("");
+        assert!(
+            painted.contains(&format!("port 443 on {name}")),
+            "{painted}"
+        );
+        assert_eq!(
+            test_support::spoken(node(&nodes, warning)),
+            Some(painted.as_str())
+        );
+    }
 }
 
 /// A requester whose title the helm does not know still has its From line read sensibly: the old card's "title unknown"

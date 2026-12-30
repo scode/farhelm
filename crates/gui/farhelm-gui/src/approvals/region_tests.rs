@@ -47,6 +47,7 @@ use crate::host_text::tests::paints_isolated;
 use crate::layers::{self, Anchor};
 use crate::notices::{self, Notice};
 use crate::root;
+use crate::session_list::environment_tests::{Provider, connected, environment_host, push_host};
 use crate::test_support::{
     self, any_open, button, center, click, focused, focused_id, frame, keys, label, meta,
     one_command, press, release, settle, started,
@@ -274,7 +275,11 @@ fn open_with<'a>(
 ) -> (FakeHelm, &'a mut VisualTestContext, FocusHandle) {
     let (mut helm, _connection) = started(cx);
     // The client only applies later registration changes to a collection installed at connect.
-    helm.connect(vec![waiting(approvals), custom_agents(&[])]);
+    helm.connect(vec![
+        waiting(approvals),
+        custom_agents(&[]),
+        crate::hosts::tests::hosts(&[crate::hosts::tests::host(1, "local", connected())]),
+    ]);
     cx.run_until_parked();
     let terminal = cx.update(|cx| cx.focus_handle().tab_stop(true));
     let held = terminal.clone();
@@ -335,7 +340,7 @@ fn the_region_draws_only_while_a_request_waits(cx: &mut TestAppContext) {
 
 /// R-8H1WV: the oldest waiting request opens first; a selected header stays selected until that request is answered or
 /// expires, then the oldest remaining one opens; the others are listed below as headers. Specified: with a and b
-/// waiting, a opens and b is a header named for its action and host; choosing b opens it; a newer request c arriving
+/// waiting, a opens and b identifies its action, target, requester and host. Choosing b opens it. A newer request c arriving
 /// leaves b open; b ending opens a, the oldest.
 #[gpui::test]
 fn the_oldest_opens_and_a_chosen_header_stays_until_its_request_ends(cx: &mut TestAppContext) {
@@ -343,7 +348,9 @@ fn the_oldest_opens_and_a_chosen_header_stays_until_its_request_ends(cx: &mut Te
     assert_eq!(expanded(cx).as_deref(), Some("a"));
     assert_eq!(
         label(cx, "approval-b-waiting").as_deref(),
-        Some("Stop a session's shell and close its terminal tabs, from host other")
+        Some(
+            "Stop a session's shell and close its terminal tabs, Session ID: 7f8c2b1e-6d0e-4c51-9a8e-1e2f3a4b5c6d:target, From session ID: 7f8c2b1e-6d0e-4c51-9a8e-1e2f3a4b5c6d:asker, From host: other"
+        )
     );
     click(cx, "approval-b-waiting");
     assert_eq!(
@@ -536,6 +543,275 @@ fn a_custom_agent_rename_pauses_answers_without_moving_the_bar(cx: &mut TestAppC
     click(cx, allow);
     let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/a");
     assert_eq!(body, json!({"answer": "allow"}));
+}
+
+/// Two sessions can ask for the same action on one host, and one session can have
+/// several links pending. Check the painted fields as well as what a screen reader gets.
+#[gpui::test]
+fn waiting_headers_distinguish_requesters_targets_and_sites(cx: &mut TestAppContext) {
+    let rename = |id: &str, asker: &str, target: &str| {
+        let mut request = stop(id, "box\u{202e}");
+        request.session = session(&format!("asker-{id}"));
+        request.session.title = Some(format!("{asker} title"));
+        let mut subject = session(&format!("target-{id}"));
+        subject.title = Some(format!("{target} title"));
+        request.action = ApprovalAction::Rename {
+            target: subject,
+            title: "new".into(),
+        };
+        request
+    };
+    let (mut helm, cx, _) = open(
+        cx,
+        &[
+            stop("a", "box"),
+            rename("b", "one", "first"),
+            rename("c", "two\u{200b}", "אב\u{202e}"),
+        ],
+    );
+    for (id, asker, target) in [
+        ("b", "one title", "first title"),
+        ("c", "two<U+200B> title", "אב<U+202E> title"),
+    ] {
+        let button = format!("approval-{id}-waiting");
+        assert_eq!(
+            label(cx, &button),
+            Some(format!(
+                "Rename a session, Session: “{target}”, From session: “{asker}”, From host: box<U+202E>"
+            ))
+        );
+        let texts = texts_within(&frame(cx), &button);
+        for field in [asker, target, "box<U+202E>"] {
+            assert!(
+                texts.iter().any(|text| paints_isolated(&text.text, field)),
+                "{texts:?}"
+            );
+        }
+    }
+    let link = |id: &str, site: &str| {
+        let mut request = stop(id, "box");
+        request.session = session("one");
+        request.action = ApprovalAction::OpenUrl {
+            url: format!("https://{site}/page"),
+            local_network: false,
+            preapproved: false,
+            tunnel_available: false,
+        };
+        request
+    };
+    push(
+        &mut helm,
+        &[
+            stop("a", "box"),
+            link("d", "one.example"),
+            link("e", "two.example"),
+        ],
+        &["b", "c"],
+    );
+    settle(cx);
+    for (id, site) in [("d", "one.example"), ("e", "two.example")] {
+        let button = format!("approval-{id}-waiting");
+        assert_eq!(
+            label(cx, &button),
+            Some(format!(
+                "Open a link in your browser, Site: {site}, From session: “one title”, From host: box"
+            ))
+        );
+        assert!(
+            texts_within(&frame(cx), &button)
+                .iter()
+                .any(|text| paints_isolated(&text.text, site))
+        );
+    }
+}
+
+/// Compact IDs omit the entry and middle on screen only. Reusing the painted spelling
+/// for the button name would leave assistive technology without the full references.
+#[gpui::test]
+fn untitled_waiting_sessions_draw_short_ids_and_speak_full_references(cx: &mut TestAppContext) {
+    let mut request = stop("b", "box");
+    request.session.id.push_str("1234567890ending");
+    let ApprovalAction::Stop { target, .. } = &mut request.action else {
+        unreachable!()
+    };
+    target.id.push_str("1234567890last");
+    let expected = format!(
+        "Stop a session's shell and close its terminal tabs, Session ID: {}, From session ID: {}, From host: box",
+        target.id, request.session.id
+    );
+    let (_helm, cx, _) = open(cx, &[stop("a", "box"), request]);
+    let button = "approval-b-waiting";
+    assert_eq!(label(cx, button), Some(expected));
+    let texts = texts_within(&frame(cx), button);
+    for short in ["asker123…ding", "target12…last"] {
+        assert!(
+            texts.iter().any(|text| paints_isolated(&text.text, short)),
+            "{texts:?}"
+        );
+    }
+}
+
+/// A wrapped header can scroll within the waiting list. Even at its narrowest, the
+/// list must let the user read the suffix that distinguishes two instances of one recipe.
+#[test]
+fn waiting_headers_keep_the_end_of_each_environment_name_visible() {
+    for (provider, friendly, suffix) in [
+        (Provider::Sandbox, "dev sandbox", "a12f"),
+        (Provider::Sandbox, "dev sandbox", "b34c"),
+        (
+            Provider::Container,
+            "dev container on Build machine",
+            "c56d",
+        ),
+    ] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let exact = format!("farhelm-sess-abcd-1234567890{suffix}");
+            let mut request = stop("b", &exact);
+            request.host_id = 2;
+            let (mut helm, cx, _) = open(cx, &[stop("a", "box"), request]);
+            push_host(&mut helm, &environment_host(provider, connected()), cx);
+            let id = "approval-b-waiting";
+            for width in [960., 320.] {
+                cx.simulate_resize(size(px(width), px(900.)));
+                settle(cx);
+                let list = drawn_at(&frame(cx), "approval-waiting-list");
+                assert_eq!(list.size.width, px(if width > 660. { 660. } else { 296. }));
+                wheel(cx, list, px(5000.));
+                let name = format!("From host: {friendly} ({exact})");
+                assert!(label(cx, id).unwrap().ends_with(&name));
+                let nodes = frame(cx);
+                let text = texts_within(&nodes, id)
+                    .into_iter()
+                    .find(|text| paints_isolated(&text.text, &exact))
+                    .expect("exact name in its own isolate");
+                assert_eq!(crate::host_text::tests::painted_words(&text.text), name);
+                assert!(inside(list, text.bounds), "{text:?} in {list:?}");
+                assert!(inside(text.visible_bounds, text.bounds), "{text:?}");
+                if width < 660. {
+                    assert!(text.bounds.size.height > px(20.), "premise: the name wraps");
+                }
+            }
+        });
+    }
+}
+
+/// Tab alone can't reveal both ends of a header taller than the waiting list. From
+/// that header End must reveal the host suffix and Home the heading, even when the
+/// card itself can scroll off screen. Neither key should switch requests or move focus.
+#[test]
+fn home_and_end_scroll_a_tall_waiting_header_without_moving_the_card() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let exact = "farhelm-sess-abcd-1234567890c56d";
+        let mut request = stop("b", exact);
+        request.host_id = 2;
+        request.session.title = Some("Review the changes to the build pipeline".into());
+        let ApprovalAction::Stop { target, .. } = &mut request.action else {
+            unreachable!()
+        };
+        target.title = Some("Check the build on each supported platform".into());
+        let (mut helm, cx, _) = open(cx, &[stop("a", "box"), request]);
+        push_host(
+            &mut helm,
+            &environment_host(Provider::Container, connected()),
+            cx,
+        );
+        cx.simulate_resize(size(px(320.), px(240.)));
+        settle(cx);
+        let id = "approval-b-waiting";
+        tab_to(cx, id);
+        let before = frame(cx);
+        let list = drawn_at(&before, "approval-waiting-list");
+        let region = drawn_at(&before, "approval-region");
+        assert!(inside(region, list));
+        assert!(
+            drawn_at(&before, "approval-a-card").top() < region.top(),
+            "premise: Home on the outer region would move the card"
+        );
+        assert!(drawn_at(&before, id).size.height > list.size.height);
+        let host = |nodes: &[DriverNode]| {
+            texts_within(nodes, id)
+                .into_iter()
+                .find(|text| paints_isolated(&text.text, exact))
+                .expect("the exact name is part of the wrapped host sentence")
+        };
+        assert!(
+            host(&before).bounds.bottom() > list.bottom(),
+            "premise: Tab left the suffix below the fold"
+        );
+
+        keys(cx, "end");
+        let end = frame(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some(id));
+        assert_eq!(drawn_at(&end, "approval-waiting-list"), list);
+        let name = host(&end);
+        assert!(inside(list, name.bounds));
+        assert!(inside(name.visible_bounds, name.bounds), "{name:?}");
+        assert!(drawn_at(&end, id).top() < list.top());
+
+        keys(cx, "home");
+        let home = frame(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some(id));
+        assert_eq!(drawn_at(&home, "approval-waiting-list"), list);
+        let heading = texts_within(&home, id)
+            .into_iter()
+            .find(|text| text.text.starts_with("Stop a session"))
+            .expect("the action is back in view");
+        assert!(inside(list, heading.bounds));
+        assert!(
+            inside(heading.visible_bounds, heading.bounds),
+            "{heading:?}"
+        );
+        assert_eq!(expanded(cx).as_deref(), Some("a"));
+        assert!(helm.commands().is_empty());
+    });
+}
+
+/// Loading the host registry and later renaming a container's machine both change the
+/// consent text. Even a press held through a same-size rename must expire, whereas a
+/// repeat reading of that name must leave the rearmed buttons usable.
+#[gpui::test]
+fn a_requesting_host_rename_pauses_answers_without_moving_the_bar(cx: &mut TestAppContext) {
+    let mut request = stop("a", "original");
+    request.host_id = 2;
+    let (mut helm, cx, _) = open(cx, &[request]);
+    assert!(answers_presses(cx, STOP_ALLOW));
+    let mut host = environment_host(Provider::Container, connected());
+    push_host(&mut helm, &host, cx);
+    assert!(!answers_presses(cx, STOP_ALLOW));
+    test_support::advance(cx, ARM_DELAY);
+    test_support::show_next_frame(cx);
+    let from = "approval-a-from-host";
+    assert_eq!(
+        label(cx, from).as_deref(),
+        Some("From host: dev container on Build machine (original)")
+    );
+    assert!(answers_presses(cx, STOP_ALLOW));
+    let position = drawn_at(&frame(cx), STOP_ALLOW);
+    let left = gpui::MouseButton::Left;
+    cx.simulate_mouse_down(position.center(), left, Modifiers::none());
+    host.environment.as_mut().unwrap().place_name = Some("Other machine".into());
+    push_host(&mut helm, &host, cx);
+    assert_eq!(
+        label(cx, from).as_deref(),
+        Some("From host: dev container on Other machine (original)")
+    );
+    assert_eq!(drawn_at(&frame(cx), STOP_ALLOW), position);
+    test_support::advance(cx, Duration::from_millis(699));
+    assert!(!answers_presses(cx, STOP_ALLOW));
+    test_support::advance(cx, Duration::from_millis(1));
+    test_support::show_next_frame(cx);
+    assert!(answers_presses(cx, STOP_ALLOW));
+    cx.simulate_mouse_up(position.center(), left, Modifiers::none());
+    settle(cx);
+    assert!(helm.commands().is_empty(), "the previous press survived");
+    // Force another registry update. The exact name stays the one the request carried.
+    host.name = "different alias".into();
+    push_host(&mut helm, &host, cx);
+    assert_eq!(
+        label(cx, from).as_deref(),
+        Some("From host: dev container on Other machine (original)")
+    );
+    assert!(answers_presses(cx, STOP_ALLOW));
 }
 
 const STOP_SUMMARY: &str = "approval-a-stop-tab-summary";
@@ -1104,7 +1380,7 @@ fn wrapped_agent_launch(conversation: Option<&str>) -> SessionLaunch {
 /// One request of every kind the helm sends, each with the longest values its card shows (a deep folder, a long
 /// command, long wrapper words, a long conversation ID, a prompt of many lines, a long URL). None of these should
 /// push a card's header or answers out of the region. The ids name the kinds.
-fn every_kind() -> Vec<PendingApproval> {
+pub(super) fn every_kind() -> Vec<PendingApproval> {
     let folder = format!("/srv/{}", "nested-folder/".repeat(12));
     let conversation = format!("{}(<U+0020>)", "review-".repeat(15));
     let prompt = (1..=40)
@@ -4305,7 +4581,13 @@ fn a_waiting_launch_shows_that_it_sends_a_first_message_in_a_narrow_pane(cx: &mu
     let nodes = frame(cx);
     assert_eq!(
         label(cx, id).as_deref(),
-        Some(format!("{heading}, from host build-box").as_str())
+        Some(
+            format!(
+                "{heading}, Folder: /srv, From session ID: {}, From host: build-box",
+                queue[1].session.id
+            )
+            .as_str()
+        )
     );
     let header = drawn_at(&nodes, id);
     let texts = texts_within(&nodes, id);
