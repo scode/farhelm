@@ -22,6 +22,7 @@ use farhelm_proto::{
 };
 
 use crate::db::Db;
+use crate::store::{SessionPathEntry, TrashSession};
 use crate::working_copies::{self, AllocationState, WorkingCopyError, WorkingCopyRow};
 use rustix::fs::{AtFlags, Dir, Mode, OFlags};
 
@@ -78,7 +79,7 @@ pub(crate) fn journal_removal(conn: &rusqlite::Connection, id: &str) -> anyhow::
 pub(crate) fn resume_journaled(
     db: &Db,
     ids: &[String],
-    session_directories: &[PathBuf],
+    session_directories: &[SessionPathEntry],
 ) -> (Vec<String>, Vec<(String, anyhow::Error)>) {
     let mut queued = Vec::new();
     let mut failed = Vec::new();
@@ -567,11 +568,11 @@ pub(crate) fn list(db: &Db, measure_sizes: bool) -> anyhow::Result<CheckoutTrash
             listing.checkouts.push(listed_archive(&row, bytes));
             continue;
         }
-        if working_copies::member_count(&db.lock(), &row.id)? != 0 {
+        if let Some(message) = membership_refusal(db, &row.id)? {
             listing.issues.push(CheckoutTrashIssue {
                 id: row.id.clone(),
                 path: diagnostic_path(&row),
-                message: "left untouched: a session still references this retired checkout".into(),
+                message,
             });
             continue;
         }
@@ -630,7 +631,7 @@ fn listed_archive(row: &WorkingCopyRow, bytes: Option<u64>) -> ArchivedCheckout 
 fn delete(
     db: &Db,
     ids: &[String],
-    session_directories: &[PathBuf],
+    session_directories: &[SessionPathEntry],
 ) -> anyhow::Result<CheckoutTrashDeleted> {
     delete_with(db, ids, session_directories, &mut remove_archive)
 }
@@ -710,7 +711,7 @@ fn log_deletion(
 pub(crate) fn delete_timed(
     db: &Db,
     ids: &[String],
-    session_directories: &[PathBuf],
+    session_directories: &[SessionPathEntry],
     timing: DeleteTiming,
 ) -> anyhow::Result<RetiredBatch> {
     delete_with_timing(db, ids, session_directories, timing)
@@ -732,7 +733,7 @@ pub(crate) struct RetiredBatch {
 fn delete_with(
     db: &Db,
     ids: &[String],
-    session_directories: &[PathBuf],
+    session_directories: &[SessionPathEntry],
     remove: &mut impl FnMut(&OpenArchive, &mut RemovalCounts) -> anyhow::Result<()>,
 ) -> anyhow::Result<CheckoutTrashDeleted> {
     let mut batch = delete_timed(db, ids, session_directories, DeleteTiming::default())?;
@@ -757,7 +758,7 @@ fn delete_with(
 fn delete_with_timing(
     db: &Db,
     ids: &[String],
-    session_directories: &[PathBuf],
+    session_directories: &[SessionPathEntry],
     mut timing: DeleteTiming,
 ) -> anyhow::Result<RetiredBatch> {
     let read = Instant::now();
@@ -795,24 +796,18 @@ fn delete_with_timing(
                 checks = checked.elapsed();
                 return;
             };
-            let membership = working_copies::member_count(&db.lock(), id);
+            let membership = membership_refusal(db, id);
             checks = checked.elapsed();
-            if !matches!(membership, Ok(0)) {
-                status = if membership.is_err() {
-                    "failed"
-                } else {
-                    "refused"
-                };
-                let message = match membership {
-                    Ok(_) => {
-                        "left untouched: a session still references this retired checkout".into()
-                    }
-                    Err(error) => {
-                        format!(
-                            "folder left untouched: could not check session references: {error:#}"
-                        )
-                    }
-                };
+            let refusal = match membership {
+                Ok(message) => message,
+                Err(error) => {
+                    status = "failed";
+                    Some(format!(
+                        "folder left untouched: could not check session references: {error:#}"
+                    ))
+                }
+            };
+            if let Some(message) = refusal {
                 reply.issues.push(CheckoutTrashIssue {
                     id: id.clone(),
                     path: display_path(row),
@@ -910,7 +905,7 @@ fn delete_with_timing(
                     } else if forgotten {
                         format!("folder left untouched; Farhelm no longer tracks it: {error:#}")
                     } else {
-                        format!("folder left untouched: {error:#}")
+                        format!("Folder left untouched — {error:#}")
                     };
                     reply.issues.push(CheckoutTrashIssue {
                         id: id.clone(),
@@ -931,25 +926,78 @@ fn delete_with_timing(
     })
 }
 
+/// Name one blocker consistently across listing, Delete and recovery, even
+/// when SQLite returns the rows in a different order. A restored database can predate a
+/// Restart. Explain why a stopped session still counts without claiming to know
+/// whether a later launch is running.
+fn blocking_sessions_message<'a>(
+    mut sessions: impl Iterator<Item = &'a TrashSession>,
+) -> Option<String> {
+    let mut first = sessions.next()?;
+    let mut all_ended = first.ended;
+    let mut others = 0usize;
+    for session in sessions {
+        if session.id < first.id {
+            first = session;
+        }
+        all_ended &= session.ended;
+        others += 1;
+    }
+    let title = first.title.trim();
+    let title = if title.is_empty() { &first.id } else { title };
+    let reminder = if all_ended {
+        " Stopped sessions still need their folders."
+    } else {
+        ""
+    };
+    // The next sentence asks the user to delete a session. A bare prefix
+    // could be mistaken for another session's full title.
+    let subject = if title.chars().nth(120).is_some() {
+        format!("The session '{title:.119}…'")
+    } else {
+        format!("The session '{title}'")
+    };
+    Some(if others == 0 {
+        format!("{subject} still uses this folder.{reminder} Delete that session first.")
+    } else {
+        let plural = if others == 1 { "" } else { "s" };
+        format!(
+            "{subject} and {others} other session{plural} still use this folder.{reminder} Delete those sessions first."
+        )
+    })
+}
+
+/// Membership protects the checkout independently of the session's recorded cwd.
+fn membership_refusal(db: &Db, id: &str) -> anyhow::Result<Option<String>> {
+    let sessions = working_copies::member_sessions(&db.lock(), id)?;
+    Ok(blocking_sessions_message(sessions.iter()))
+}
+
 /// Retained stopped sessions protect their raw, canonical and pre-migration
 /// archive spellings. This runs under admission before the folder moves away.
 fn guard_session_paths(
     row: &WorkingCopyRow,
     archive: &OpenArchive,
-    session_directories: &[PathBuf],
+    session_directories: &[SessionPathEntry],
 ) -> anyhow::Result<()> {
     let current_path = fs::canonicalize(&archive.path).ok();
     let legacy_path = Path::new(&row.canonical_root)
         .join(working_copies::LEGACY_ARCHIVE_DIR_NAME)
         .join(archive.name.to_str()?);
-    if session_directories.iter().any(|cwd| {
-        cwd.starts_with(&archive.path)
-            || cwd.starts_with(&legacy_path)
-            || current_path
-                .as_ref()
-                .is_some_and(|current| cwd.starts_with(current))
-    }) {
-        bail!("a session uses this archive or a folder inside it");
+    let blockers = session_directories
+        .iter()
+        .filter(|entry| {
+            entry.paths.iter().any(|cwd| {
+                cwd.starts_with(&archive.path)
+                    || cwd.starts_with(&legacy_path)
+                    || current_path
+                        .as_ref()
+                        .is_some_and(|current| cwd.starts_with(current))
+            })
+        })
+        .map(|entry| &entry.session);
+    if let Some(message) = blocking_sessions_message(blockers) {
+        bail!(message);
     }
     Ok(())
 }
@@ -1020,7 +1068,7 @@ fn finish_retirement(
 /// caller for this run's memory; only explicit Retry or a later startup retries.
 pub(crate) fn resume_retirements(
     db: &Db,
-    session_directories: &[PathBuf],
+    session_directories: &[SessionPathEntry],
     failed: &mut impl FnMut(&str, &anyhow::Error),
 ) -> Vec<String> {
     let rows = match working_copies::all_working_copies(&db.lock()) {
@@ -1055,11 +1103,11 @@ pub(crate) fn resume_retirements(
 fn resume_retirement(
     db: &Db,
     row: &WorkingCopyRow,
-    session_directories: &[PathBuf],
+    session_directories: &[SessionPathEntry],
     rename_started: &mut bool,
 ) -> anyhow::Result<bool> {
-    if working_copies::member_count(&db.lock(), &row.id)? != 0 {
-        bail!("a session still references this retired checkout");
+    if let Some(message) = membership_refusal(db, &row.id)? {
+        bail!(message);
     }
     if let Some(archive) = open_archive(db, row, true)? {
         guard_session_paths(row, &archive, session_directories)?;
@@ -1110,8 +1158,8 @@ fn remove_retired_with(
         if row.allocation_state != AllocationState::Retired || !is_removing(&row) {
             bail!("checkout has not been retired for background removal");
         }
-        if working_copies::member_count(&db.lock(), id)? != 0 {
-            bail!("a session still references this retired checkout");
+        if let Some(message) = membership_refusal(db, id)? {
+            bail!(message);
         }
         if let Some(archive) = open_archive(db, &row, true)? {
             remove(&archive, &mut counts)?;
@@ -1289,6 +1337,79 @@ mod tests {
     use crate::store::SessionStore;
     use crate::working_copies::PlannedWorkingCopy;
     use std::os::unix::fs::symlink;
+
+    /// Supply only the original spelling to exercise the path guard without
+    /// help from canonicalization or a checkout membership.
+    fn retained(cwd: PathBuf) -> SessionPathEntry {
+        SessionPathEntry {
+            session: TrashSession {
+                id: "s1".into(),
+                title: "Recovery".into(),
+                ended: true,
+            },
+            paths: vec![cwd],
+        }
+    }
+
+    /// Listing and recovery can encounter the same blockers in either order.
+    /// Name the lowest ID either way. Even when every stored row has an exit,
+    /// explain the general rule without presenting a saved exit as live status.
+    #[farhelm_testtrace::test]
+    fn a_group_of_blockers_needs_an_exit_for_every_session() {
+        let first = TrashSession {
+            id: "a".into(),
+            title: "Repair".into(),
+            ended: true,
+        };
+        let second = TrashSession {
+            id: "b".into(),
+            title: "Other".into(),
+            ended: true,
+        };
+        let third = TrashSession {
+            id: "c".into(),
+            title: " ".into(),
+            ended: false,
+        };
+        assert_eq!(
+            blocking_sessions_message([&second, &first].into_iter()).unwrap(),
+            "The session 'Repair' and 1 other session still use this folder. Stopped sessions still need their folders. Delete those sessions first."
+        );
+        assert_eq!(
+            blocking_sessions_message([&first, &second, &third].into_iter()).unwrap(),
+            "The session 'Repair' and 2 other sessions still use this folder. Delete those sessions first."
+        );
+        assert_eq!(
+            blocking_sessions_message(std::iter::once(&third)).unwrap(),
+            "The session 'c' still uses this folder. Delete that session first."
+        );
+    }
+
+    /// Distinguish a complete title at the limit from a longer title with
+    /// the same prefix, counting characters even when each takes several bytes.
+    #[farhelm_testtrace::test]
+    fn only_a_shortened_blocker_title_ends_in_an_ellipsis() {
+        let mut session = TrashSession {
+            id: "a".into(),
+            title: "界".repeat(120),
+            ended: false,
+        };
+        assert_eq!(
+            blocking_sessions_message(std::iter::once(&session)).unwrap(),
+            format!(
+                "The session '{}' still uses this folder. Delete that session first.",
+                session.title
+            )
+        );
+        session.title.push_str(" (recovery)");
+        assert_eq!(
+            blocking_sessions_message(std::iter::once(&session)).unwrap(),
+            format!(
+                "The session '{}…' still uses this folder. Delete that session first.",
+                "界".repeat(119)
+            )
+        );
+    }
 
     /// Real allocation and archival establish ownership evidence; tests do not
     /// fabricate matching inode numbers or bypass the registry's lifecycle.
@@ -1559,13 +1680,17 @@ mod tests {
             );
             assert_eq!(fs::read(current.join("work")).unwrap(), b"uncommitted work");
             assert!(
-                resume_retirements(&fixture.db, &[current.join("retained")], &mut |_, _| {})
-                    .is_empty()
+                resume_retirements(
+                    &fixture.db,
+                    &[retained(current.join("retained"))],
+                    &mut |_, _| {}
+                )
+                .is_empty()
             );
             let retry = delete_timed(
                 &fixture.db,
                 std::slice::from_ref(&fixture.id),
-                &[current.join("retained")],
+                &[retained(current.join("retained"))],
                 DeleteTiming::default(),
             )
             .unwrap();
@@ -1578,7 +1703,7 @@ mod tests {
             assert!(
                 retry.reply.issues[0]
                     .message
-                    .contains("a session uses this archive")
+                    .contains("The session 'Recovery' still uses this folder. Stopped sessions still need their folders.")
             );
             assert_eq!(fs::read(current.join("work")).unwrap(), b"uncommitted work");
             assert!(
@@ -1850,13 +1975,18 @@ mod tests {
                 fixture.archive.clone()
             };
             fs::create_dir_all(&cwd).unwrap();
-            let deleted = delete(&fixture.db, std::slice::from_ref(&fixture.id), &[cwd]).unwrap();
+            let deleted = delete(
+                &fixture.db,
+                std::slice::from_ref(&fixture.id),
+                &[retained(cwd)],
+            )
+            .unwrap();
             assert!(deleted.removed.is_empty());
             assert_eq!(deleted.issues.len(), 1);
             assert!(
                 deleted.issues[0]
                     .message
-                    .contains("a session uses this archive")
+                    .contains("The session 'Recovery' still uses this folder. Stopped sessions still need their folders.")
             );
             let listing = list(&fixture.db, false).unwrap();
             assert_eq!(listing.checkouts.len(), 1);
@@ -1995,7 +2125,8 @@ mod tests {
 
     /// Retirement with a retained member is corrupt evidence, not permission
     /// to remove a folder. Refuse before mutation and keep both its record and
-    /// sentinel even when the caller supplies no session cwd paths.
+    /// sentinel. Even without a matching session row, name the member by ID
+    /// and make no claim about whether it stopped.
     #[farhelm_testtrace::test]
     async fn retained_membership_refuses_a_corrupt_retired_record() {
         let fixture = Fixture::new().await;
@@ -2010,7 +2141,9 @@ mod tests {
         let reply = delete(&fixture.db, std::slice::from_ref(&fixture.id), &[]).unwrap();
         assert!(reply.removed.is_empty());
         assert_eq!(reply.issues.len(), 1);
-        assert!(reply.issues[0].message.contains("still references"));
+        let expected = "The session 'retained' still uses this folder. Delete that session first.";
+        assert_eq!(listing.issues[0].message, expected);
+        assert_eq!(reply.issues[0].message, expected);
         assert_eq!(
             fs::read(fixture.archive.join("work")).unwrap(),
             b"uncommitted work"
@@ -2327,17 +2460,118 @@ mod tests {
         let fixture = Fixture::new().await;
         let nested = fixture.archive.join("recover");
         fs::create_dir(&nested).unwrap();
-        let reply = delete(&fixture.db, std::slice::from_ref(&fixture.id), &[nested]).unwrap();
+        let reply = delete(
+            &fixture.db,
+            std::slice::from_ref(&fixture.id),
+            &[retained(nested)],
+        )
+        .unwrap();
         assert!(reply.removed.is_empty());
         assert_eq!(reply.issues.len(), 1);
-        assert!(reply.issues[0].message.contains("a session uses"));
+        assert_eq!(
+            reply.issues[0].message,
+            "Folder left untouched — The session 'Recovery' still uses this folder. Stopped sessions still need their folders. Delete that session first."
+        );
         assert_eq!(
             fs::read(fixture.archive.join("work")).unwrap(),
             b"uncommitted work"
         );
         let neighbour = fixture.archive.with_extension("other");
-        let reply = delete(&fixture.db, std::slice::from_ref(&fixture.id), &[neighbour]).unwrap();
+        let reply = delete(
+            &fixture.db,
+            std::slice::from_ref(&fixture.id),
+            &[retained(neighbour)],
+        )
+        .unwrap();
         assert_eq!(reply.removed, vec![fixture.id]);
+    }
+
+    /// Populate the stored columns both guards rely on without registering
+    /// membership. A retained cwd alone must suffice to block removal.
+    async fn insert_recovery(
+        store: &SessionStore,
+        id: &str,
+        title: &str,
+        cwd: &Path,
+        canonical: Option<&Path>,
+        outcome: crate::store::LastOutcome,
+    ) {
+        store
+            .insert_session(
+                crate::store::StoredSession {
+                    tracking_skip: None,
+                    persistent_hook_setup: Default::default(),
+                    setup_persistent_hooks_on_create: false,
+                    id: id.into(),
+                    title: title.into(),
+                    created_at: 1,
+                    last_activity_at: 1,
+                    last_work_started_at: 0,
+                    creation_seq: 0,
+                    cwd: cwd.display().to_string(),
+                    launch: farhelm_proto::SessionLaunch::plain_command("exit 0"),
+                    terminal_address: String::new(),
+                    terminal_kind: crate::store::TerminalKind::Host,
+                    outcome,
+                    canonical_cwd: canonical.map(|path| path.display().to_string()),
+                    captured_conversation: None,
+                    generation: 0,
+                    launch_scoped: false,
+                    launch_hooked: false,
+                    handoff_marker_expected: false,
+                    launch_boot_ended: false,
+                    failed_before_host: false,
+                    conversation_source: None,
+                    capture_ownership_version: 0,
+                    omp_reporter_asset: None,
+                    omp_launch_program: None,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+    }
+
+    /// A stored error alone says nothing about a direct agent's liveness.
+    /// Both guards must name the session without calling it stopped, and a
+    /// match on both spellings must count only once.
+    #[farhelm_testtrace::test]
+    async fn an_error_does_not_prove_a_blocking_session_stopped() {
+        let fixture = Fixture::new().await;
+        let store = SessionStore {
+            conn: fixture.db.clone(),
+        };
+        insert_recovery(
+            &store,
+            "failed",
+            "  Rescue work  ",
+            &fixture.archive,
+            Some(&fixture.archive),
+            crate::store::LastOutcome::Error {
+                detail: "lost contact".into(),
+            },
+        )
+        .await;
+        let paths = crate::store::session_directory_entries(&fixture.db.lock()).unwrap();
+        assert_eq!(paths.len(), 1);
+        assert_eq!(
+            working_copies::member_count(&fixture.db.lock(), &fixture.id).unwrap(),
+            0
+        );
+        let reply = delete(&fixture.db, std::slice::from_ref(&fixture.id), &paths).unwrap();
+        let expected =
+            "The session 'Rescue work' still uses this folder. Delete that session first.";
+        assert!(reply.removed.is_empty());
+        assert!(reply.issues[0].message.contains(expected));
+        working_copies::add_member(&fixture.db.lock(), "failed", &fixture.id).unwrap();
+        assert_eq!(
+            list(&fixture.db, false).unwrap().issues[0].message,
+            expected
+        );
+        assert_eq!(
+            fs::read(fixture.archive.join("work")).unwrap(),
+            b"uncommitted work"
+        );
     }
 
     /// A stopped recovery session entered through a symlink still protects its
@@ -2361,53 +2595,37 @@ mod tests {
             ("recovery", alias.clone(), Some(recovery.clone())),
             ("unrelated", file_cwd.join("nested"), None),
         ] {
-            store
-                .insert_session(
-                    crate::store::StoredSession {
-                        tracking_skip: None,
-                        persistent_hook_setup: Default::default(),
-                        setup_persistent_hooks_on_create: false,
-                        id: id.into(),
-                        title: id.into(),
-                        created_at: 1,
-                        last_activity_at: 1,
-                        last_work_started_at: 0,
-                        creation_seq: 0,
-                        cwd: cwd.display().to_string(),
-                        launch: farhelm_proto::SessionLaunch::plain_command("exit 0"),
-                        terminal_address: String::new(),
-                        terminal_kind: crate::store::TerminalKind::Host,
-                        outcome: crate::store::LastOutcome::Exited {
-                            exit_code: Some(0),
-                            annotation: Some(farhelm_proto::STOP_ANNOTATION.into()),
-                        },
-                        canonical_cwd: canonical.map(|path| path.display().to_string()),
-                        captured_conversation: None,
-                        generation: 0,
-                        launch_scoped: false,
-                        launch_hooked: false,
-                        handoff_marker_expected: false,
-                        launch_boot_ended: false,
-                        failed_before_host: false,
-                        conversation_source: None,
-                        capture_ownership_version: 0,
-                        omp_reporter_asset: None,
-                        omp_launch_program: None,
-                    },
-                    None,
-                )
-                .await
-                .unwrap();
+            insert_recovery(
+                &store,
+                id,
+                id,
+                &cwd,
+                canonical.as_deref(),
+                crate::store::LastOutcome::Exited {
+                    exit_code: Some(0),
+                    annotation: Some(farhelm_proto::STOP_ANNOTATION.into()),
+                },
+            )
+            .await;
         }
         assert!(store.session("recovery").await.unwrap().is_some());
-        let paths = crate::store::session_directory_paths(&fixture.db.lock()).unwrap();
-        assert!(paths.contains(&alias));
-        assert!(paths.contains(&recovery));
-        assert!(paths.contains(&file_cwd.join("nested")));
+        let paths = crate::store::session_directory_entries(&fixture.db.lock()).unwrap();
+        let protected = paths
+            .iter()
+            .find(|entry| entry.session.id == "recovery")
+            .unwrap();
+        assert_eq!(protected.paths, [alias, recovery]);
+        assert!(
+            paths
+                .iter()
+                .any(|entry| entry.paths.contains(&file_cwd.join("nested")))
+        );
         let reply = delete(&fixture.db, std::slice::from_ref(&fixture.id), &paths).unwrap();
         assert!(reply.removed.is_empty());
         assert_eq!(reply.issues.len(), 1);
-        assert!(reply.issues[0].message.contains("a session uses"));
+        assert!(reply.issues[0].message.contains(
+            "The session 'recovery' still uses this folder. Stopped sessions still need their folders. Delete that session first."
+        ));
         assert_eq!(
             fs::read(fixture.archive.join("work")).unwrap(),
             b"uncommitted work"

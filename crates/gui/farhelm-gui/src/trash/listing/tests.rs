@@ -50,18 +50,19 @@ fn shown(id: i64, name: &str, listing: CheckoutTrashListing) -> HostSnapshot {
     }
 }
 
-/// Why this matters: an archive the host could not inspect or measure must never read as an exact zero, and repeated
-/// diagnostics describe one entry (the old `host_totals_qualify_unchecked_entries_and_partial_sizes`). Specified: two
-/// diagnostics of one record are one unchecked entry and make the size partial; a checkout with no size makes it
-/// partial; a fully measured listing is exact; sizes print in binary units to one decimal, bytes as they are.
+/// Only a measured checkout can contribute to a partial sum, even if the
+/// measurement was zero. Repeated diagnostics describe one unchecked entry
+/// and make the total incomplete even when there are no checkouts to count.
 #[test]
 fn totals_qualify_unchecked_entries_and_partial_sizes() {
     let cases = [
+        (vec![], vec![], "0 checkouts", "0 B"),
+        (vec![archive("a", Some(0))], vec![], "1 checkout", "0 B"),
         (
             vec![],
             vec![unchecked("u"), unchecked("u")],
             "0 checkouts · 1 unchecked entry",
-            "0 B measured · partial",
+            "Size unknown",
         ),
         (
             vec![archive("a", Some(4096))],
@@ -73,6 +74,12 @@ fn totals_qualify_unchecked_entries_and_partial_sizes() {
             vec![archive("a", None)],
             vec![],
             "1 checkout",
+            "Size unknown",
+        ),
+        (
+            vec![archive("a", Some(0)), archive("b", None)],
+            vec![],
+            "2 checkouts",
             "0 B measured · partial",
         ),
         (
@@ -91,7 +98,36 @@ fn totals_qualify_unchecked_entries_and_partial_sizes() {
         assert_eq!(found.count_label(), count);
         assert_eq!(space(found.bytes, found.partial), size);
     }
-    assert_eq!(space(512, false), "512 B");
+    assert_eq!(space(Some(512), false), "512 B");
+}
+
+/// An empty host beside an unread one contributes no measurement. A checkout
+/// measured at zero, though, counts toward the total even if another host fails.
+#[test]
+fn reachable_totals_distinguish_empty_hosts_from_measured_zero() {
+    let mut snapshot = Snapshot {
+        hosts_known: true,
+        hosts: vec![shown(1, "empty", CheckoutTrashListing::default())],
+        ..Snapshot::default()
+    };
+    assert_eq!(snapshot.total(), (None, false));
+    let mut other = shown(2, "remote", CheckoutTrashListing::default());
+    other.pending = true;
+    other.listing = None;
+    snapshot.hosts.push(other);
+    assert_eq!(snapshot.total(), (None, true));
+
+    snapshot.hosts[1].pending = false;
+    snapshot.hosts[1].listing = Some(Err(HostText::from_host("read failed")));
+    snapshot.hosts.push(shown(
+        3,
+        "measured",
+        CheckoutTrashListing {
+            checkouts: vec![archive("a", Some(0))],
+            ..CheckoutTrashListing::default()
+        },
+    ));
+    assert_eq!(snapshot.total(), (Some(0), true));
 }
 
 /// Why this matters: the folders to copy work out of must each be named once. Specified: the folders are the distinct
@@ -429,7 +465,7 @@ fn bulk_deletes_leave_out_what_is_already_being_removed() {
         Totals {
             count: 2,
             unchecked: 0,
-            bytes: 6,
+            bytes: Some(6),
             partial: false
         }
     );

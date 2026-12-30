@@ -5,11 +5,11 @@
 //! Here's the TLDR of its rules:
 //!
 //! - **What it shows.** Every registered host in the registry's order, with a section for each host that has
-//!   something to say: its archives (the host lists them newest first), each with its repository, archive time and
-//!   measured size; the folders to copy work out of before cleanup; what the host could not check; and the cleanup
-//!   outcomes kept for it. An unreachable host stays visible, dimmed, and offers nothing. Totals that miss a size, a
-//!   host still being read or an entry the host could not check say "measured · partial". Every value a host supplied
-//!   is drawn as host text.
+//!   something to say. Each checkout shows its repository, archive time and size or "Size unknown", newest first.
+//!   The card also shows where to copy work out of before cleanup, what the host could not check and the cleanup
+//!   outcomes kept for it. An unreachable host stays visible, dimmed, and offers nothing. Incomplete totals say
+//!   "Size unknown" until at least one checkout has a measurement, then "measured · partial". Every value a host
+//!   supplied is drawn as host text.
 //! - **Delete and Retry ask about one checkout in its host's card.** Focus starts on Cancel. Confirming leaves
 //!   Trash open. Opening requires a settled listing ([`HostSnapshot::entry_target`]). Confirming rechecks the
 //!   last listing, connection and operation guards even if another read has started. A capable host's accepted row
@@ -105,10 +105,10 @@ const HOST_GAP: f32 = 14.;
 const PAD: (f32, f32) = (10., 12.);
 /// The entry meta line's and the folder line's text, and the branch glyph's box.
 const SMALL: f32 = 11.;
-/// The width kept for a checkout's size beside its button, whether or not the size is known. It holds "1023.9 MiB", the
-/// longest size below a tebibyte, in the dialog's 12-pixel text. A longer one runs over the slot's left edge rather
+/// The width kept for a checkout's size beside its button. It holds "Size unknown"
+/// in the dialog's 12-pixel text. A longer size runs over the slot's left edge rather
 /// than taking room from the name, which could then wrap and move the rows below ([`layout`]).
-const SIZE_WIDTH: f32 = 72.;
+const SIZE_WIDTH: f32 = 80.;
 /// `.checkout-trash-host.unreachable`'s opacity.
 const UNREACHABLE: f32 = 0.65;
 
@@ -1135,7 +1135,7 @@ pub(super) fn entry_question(host: &HostSnapshot, target: Target) -> Option<Ques
     )
 }
 
-/// One archived checkout (`.checkout-trash-entry`) with its name, measured size and action on the
+/// One archived checkout (`.checkout-trash-entry`) with its name, size or "Size unknown" and action on the
 /// first line. Keep the failure visible while Retry awaits the host's answer. Below the action
 /// are the repository and archive time, then whether removal runs or why it failed
 /// and where the folder is on the host. Both times are to the minute in the viewer's local time.
@@ -1233,7 +1233,13 @@ fn entry(
                 .justify_end()
                 .w(px(SIZE_WIDTH))
                 .whitespace_nowrap()
-                .children(checkout.bytes.map(|bytes| listing::space(bytes, false))),
+                .when(checkout.bytes.is_none(), |slot| {
+                    slot.text_color(theme::color(palette.fg_1))
+                })
+                .child(line(
+                    format!("trash-entry-size-{key}"),
+                    listing::space(checkout.bytes, checkout.bytes.is_none()),
+                )),
         )
         .child(div().flex_none().child(action));
     let archived = match checkout.archived_at {

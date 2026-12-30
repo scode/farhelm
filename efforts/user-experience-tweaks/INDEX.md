@@ -4,7 +4,7 @@
 
 - [Agent commands](#agent-commands) (1)
 - [Agent setup and restart](#agent-setup-and-restart) (2)
-- [Checkouts and trash](#checkouts-and-trash) (4)
+- [Checkouts and trash](#checkouts-and-trash) (2)
 - [Containers and sandboxes](#containers-and-sandboxes) (6)
 - [Conversations and agent activity](#conversations-and-agent-activity) (11)
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
@@ -44,14 +44,6 @@
 - [`trash-rows-hide-session-and-path.md`](trash-rows-hide-session-and-path.md) — Trash tells users to copy files out on
   the host, but a row shows only a timestamped folder name, never the session or full path (`trash/dialog.rs:918`), and
   nothing can be copied, so they guess and retype.
-
-- [`trash-hides-unmeasured-checkout-sizes.md`](trash-hides-unmeasured-checkout-sizes.md) — A host measures all its trash
-  in 2 seconds and 100,000 files together (`checkout_trash.rs:31`), so large checkouts have no size, the row does not
-  say so, and a total can read '0 B measured'.
-
-- [`trash-refusal-omits-blocking-session.md`](trash-refusal-omits-blocking-session.md) — Trash answers 'a session uses
-  this archive or a folder inside it' (`checkout_trash.rs:833`) without naming the session or saying that a stopped one
-  counts, so the user has to search all their sessions.
 
 - [`direct-agent-clone-shows-only-starting.md`](direct-agent-clone-shows-only-starting.md) — When Antigravity (Farhelm)
   starts in a new checkout, the pane likely shows a fixed 'Starting' for the whole download

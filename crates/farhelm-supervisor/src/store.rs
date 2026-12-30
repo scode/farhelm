@@ -3548,29 +3548,57 @@ fn insert_session_row(
     })
 }
 
-/// Collect every retained session's directory spellings for destructive cleanup.
-/// Stopped rows matter because Restart reuses their cwd. Keep raw, admission-time
-/// canonical paths so a recovery session reached through a symlink is visible.
-/// Do not resolve unrelated session folders here: a hung remote mount must not
-/// retain the host-wide admission lock during trash deletion.
-/// The caller holds directory admission through this read and the later mutation.
-pub(crate) fn session_directory_paths(
-    conn: &Connection,
-) -> anyhow::Result<Vec<std::path::PathBuf>> {
-    let mut statement = conn.prepare("SELECT cwd, canonical_cwd FROM sessions")?;
-    let rows = statement.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-    })?;
-    let mut paths = Vec::new();
-    for row in rows {
-        let (cwd, canonical) = row?;
-        let raw = std::path::PathBuf::from(cwd);
-        paths.push(raw);
-        if let Some(canonical) = canonical {
-            paths.push(std::path::PathBuf::from(canonical));
-        }
+/// What Trash can say about a session from its stored row alone. A membership
+/// can outlive the row in a damaged registry, in which case only the ID is known.
+#[derive(Debug)]
+pub(crate) struct TrashSession {
+    pub id: String,
+    pub title: String,
+    pub ended: bool,
+}
+
+impl TrashSession {
+    /// Both queries read the saved outcome. Only an exit calls for the reminder about
+    /// stopped sessions. An error or an interruption can leave the program running,
+    /// and even an exit can belong to an older launch after a restore.
+    pub(crate) fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            title: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+            ended: row.get::<_, Option<String>>(2)?.as_deref() == Some("exited"),
+        })
     }
-    Ok(paths)
+}
+
+/// Keep both spellings together so matching both counts as one blocking session.
+#[derive(Debug)]
+pub(crate) struct SessionPathEntry {
+    pub session: TrashSession,
+    pub paths: Vec<std::path::PathBuf>,
+}
+
+/// Collect every retained session's directory spellings for destructive cleanup.
+/// Stopped rows matter because Restart reuses their cwd. Keep both the raw path
+/// and the canonical path recorded at admission so a recovery session reached
+/// through a symlink is visible. Resolving unrelated session folders here could
+/// let a hung remote mount hold up all directory admissions on the host.
+/// The caller holds directory admission through this read and the later mutation.
+pub(crate) fn session_directory_entries(
+    conn: &Connection,
+) -> anyhow::Result<Vec<SessionPathEntry>> {
+    let mut statement =
+        conn.prepare("SELECT id, title, outcome_state, cwd, canonical_cwd FROM sessions")?;
+    let rows = statement.query_map([], |row| {
+        let cwd: String = row.get(3)?;
+        let canonical: Option<String> = row.get(4)?;
+        let mut paths = vec![cwd.into()];
+        paths.extend(canonical.map(std::path::PathBuf::from));
+        Ok(SessionPathEntry {
+            session: TrashSession::from_row(row)?,
+            paths,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// The column list every session read shares, in the order

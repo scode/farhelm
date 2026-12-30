@@ -6769,7 +6769,7 @@ impl Supervisor {
             // closure keeps both alive even when the request is cancelled.
             let _retirement = remover.retiring();
             let reading = std::time::Instant::now();
-            let live = crate::store::session_directory_paths(&db.lock());
+            let live = crate::store::session_directory_entries(&db.lock());
             timing.session_paths = reading.elapsed();
             let live = live
                 .inspect_err(|_| crate::checkout_trash::log_delete_read_failure(&ids, &timing))?;

@@ -397,7 +397,7 @@ pub(super) fn recover(
     let owner = Arc::clone(sup);
     tokio::task::spawn_blocking(move || {
         let db = &owner.store.conn;
-        let paths = crate::store::session_directory_paths(&db.lock())?;
+        let paths = crate::store::session_directory_entries(&db.lock())?;
         Ok(crate::checkout_trash::resume_retirements(
             db,
             &paths,
