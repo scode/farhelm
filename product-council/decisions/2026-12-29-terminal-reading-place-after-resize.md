@@ -5,7 +5,7 @@
 - Asked by: landing monitor for terminal-input-and-scroll
 - Commit: 37de94b1a032bcec04e8b3fd0e19e1f9fbac30a6
 - Members: A claude-opus-5-6 high; B gpt-6.3-astra high; C gemini-4-neon high
-- Maintainer review: not reviewed
+- Maintainer review: agree (2026-12-29)
 
 ## The question
 
@@ -371,3 +371,9 @@ restarts don't justify keeping 400 lines of brittle heuristics. Against Member A
 same ID breaks after prior eviction and risks landing in unrelated output, so a clear should follow live output.
 
 Option: D Confidence: confident Limits: small
+
+## Maintainer review
+
+Yes. An agent and I got to the same solution after I discovered the block and discoverd the insanity around text
+matching heuristics. This is the right decision because bump protocol version is not a concern and should never have
+caused a work-around hacky solution, nor should the design have been constrained by plan queue constraints.
