@@ -4,8 +4,9 @@ Status: open
 
 When I return to a session, I want to see what the agent is doing, who needs me and how long I've been waiting. Start
 with Antigravity (ACP). Once the basic experience works there, add direct Codex support to the same surface. Keep the
-existing terminal modes available. Land [direct Claude](#direct-claude-design) before starting conversation history.
-Build history for Codex, Claude and Antigravity together. Child conversation history stays out of scope.
+existing terminal modes available. Once [direct Claude](#direct-claude-design) lands, plan
+[text selection](#select-text-in-the-transcript) next, ahead of conversation history. Build history for Codex, Claude
+and Antigravity together. Child conversation history stays out of scope.
 
 **[Keep the conversation when the live view fills up](#conversation-history-milestones).**
 
@@ -57,13 +58,40 @@ start of SQLite work. Keep the existing view limits and separate prompt recall p
 Antigravity actually returned, what was missing and how failures appeared. When saved history arrives, reconcile it with
 agent replay before displaying either twice.
 
+## Select text in the transcript
+
+**2026-12-29.** I tried to copy a few words of an agent's reply and got the whole paragraph. A drag in a Markdown table
+picks up the whole row too. Wait for the Claude Code changes to land before planning this. Then look at the shared
+transcript as it stands and plan prose and tables together for Antigravity, Codex and Claude Code.
+
+| Gesture                   | Expected result                                                                                                 |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Drag across a few words   | Highlight and copy exactly the characters between the two ends of the drag, in either direction.                |
+| Drag across wrapped lines | Keep the text continuous. Wrapping to fit the pane adds no line breaks to the copy.                             |
+| Drag between paragraphs   | Take the selected part of the first and last paragraphs and everything between them. Keep the paragraph breaks. |
+| Drag inside a table cell  | Select text just as in a paragraph.                                                                             |
+| Drag across cells         | Keep partial selections at the ends. Separate cells with tabs and rows with newlines. Omit layout padding.      |
+| Double-click a word       | Select the word.                                                                                                |
+| Triple-click              | Select the logical line or paragraph, even when it wraps.                                                       |
+| Release a drag            | Copy the selection to the system clipboard immediately. Keep it highlighted so Copy works again.                |
+| Choose Copy table         | Keep copying the complete table with its headings, regardless of the selection.                                 |
+
+The highlight and the paste should agree. Copy the displayed words without Markdown markers, hidden link destinations or
+reply ages. Preserve the [reply timestamp fix](https://github.com/scode/farhelm/pull/7299/changes). A normal click still
+follows the usual link rules. Dragging from, across or onto a link never opens it.
+
+Keep a selection on the same text as the pane resizes or the agent appends output. Check wide characters, combining
+marks, changes of style within a word and horizontally scrolled tables. If the selected text is replaced, never copy a
+stale selection. At planning time revisit the existing whole-row copy rules, including folded summaries, against the
+landed interface.
+
 ## Conversation history milestones
 
-**2026-12-28.** The maintainer chose SQLite on the supervisor. Wait for working direct Claude support to land. Then
-refresh the first milestone against the shared code for Codex, Claude and Antigravity and schedule only that milestone.
-Each milestone is a separate plan that leaves Farhelm working. After each landing, pause for review, ask what we learned
-and adjust the remaining outline with the maintainer. The estimates include tests and specification changes. Expect
-roughly 14–19 PRs through milestone 8. Later steps are provisional.
+**2026-12-28.** The maintainer chose SQLite on the supervisor. After the text selection work, refresh the first
+milestone against the shared code for Codex, Claude and Antigravity and schedule only that milestone. Each milestone is
+a separate plan that leaves Farhelm working. After each landing, pause for review, ask what we learned and adjust the
+remaining outline with the maintainer. The estimates include tests and specification changes. Expect roughly 14–19 PRs
+through milestone 8. Later steps are provisional.
 
 The [Claude host study](#investigation-for-claude-host-proof) tested a replacement client with the same live agent. It
 did not prove recovery after losing that agent or enable direct Claude. In scripted tests identical prompts had distinct
