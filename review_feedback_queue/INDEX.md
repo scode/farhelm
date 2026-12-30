@@ -6313,3 +6313,38 @@ consequences.
 
 - [`failed-stop-disabled-answer.md`](failed-stop-disabled-answer.md) — A failed Stop can leave a live chat unable to
   answer its permission request until reconnect
+
+- [`copy-table-missing-confirmation.md`](copy-table-missing-confirmation.md) — Direct-agent Copy table button writes the
+  clipboard without showing or announcing in-place "✓ Copied" confirmation (`direct_agent/view.rs`).
+
+- [`reopened-launch-keeps-hosts-open.md`](reopened-launch-keeps-hosts-open.md) — Succeeding a New or Clone launch
+  reopened from a notice banner while on Hosts opens the session without closing the Hosts panel (`R-9DXX9`,
+  `session_list/filters.rs`).
+
+- [`new-container-empty-recipe-focus-race.md`](new-container-empty-recipe-focus-race.md) — Same-frame compatible recipe
+  arrival and destination-preserving template apply in New container moves focus from the empty-recipe Recipes button to
+  search instead of Cancel (`R-9BKQW`, `launcher/view/recipe_build.rs`).
+
+- [`unterminated-stderr-dropped-on-open-pipe-exit.md`](unterminated-stderr-dropped-on-open-pipe-exit.md) — Direct-agent
+  `Core::on_exited` omits an unterminated pre-exit stderr line from the unexpected-exit notice when a descendant keeps
+  stderr open past exit (`direct_agent/runtime.rs`).
+
+- [`head-to-tail-preview-toggle-scroll-jump.md`](head-to-tail-preview-toggle-scroll-jump.md) — `ItemRows::body_survivor`
+  treats the trailing head-preview toggle as output line 13, jumping chat scroll up by up to 11 lines when an ACP agent
+  amends a 13–24 line completed command to failed/cancelled (`R-Q76YA`, `direct_agent/transcript.rs`).
+
+- [`agent-host-add-accepts-bare-port.md`](agent-host-add-accepts-bare-port.md) — Non-Tailscale
+  `farhelm agent host add user@host:2222` raises an approval card and returns `HostAddAccepted` before Add host's probe
+  rejects bare `host:port` (`R-X2H20`, `agent_requests.rs`).
+
+- [`ssh-security-key-pin-prompt-unrecognized.md`](ssh-security-key-pin-prompt-unrecognized.md) — SSH
+  `authentication_prompt` does not match security-key PIN prompts (`Enter PIN for ...`), losing the refused sign-in
+  outcome and retry notice (`ssh_sign_in.rs`).
+
+- [`podman-delete-cancel-step-prefix.md`](podman-delete-cancel-step-prefix.md) — Podman image build cancellation via
+  `lock_podman_use` during recipe deletion is still prefixed with the last build step instead of reporting bare
+  cancellation (`R-6ECXQ`, `environment/podman/build.rs`).
+
+- [`records-trim-log-reread-and-rollback.md`](records-trim-log-reread-and-rollback.md) — `xtask` records `trim_log`
+  re-reads `log.md` from disk instead of `head:path` and restores the pre-trim file on failed trim push without checking
+  whether `MAIN` moved (`xtask/src/records/clone.rs`).
