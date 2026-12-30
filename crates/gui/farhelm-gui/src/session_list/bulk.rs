@@ -926,6 +926,10 @@ pub(super) fn start_help(unavailable: Option<&'static str>) -> HoverHelp {
 pub(super) const REPLACE_WOULD_END: &str = "Not started — this session may still be running, and Replace would end it. \
                                             Use Replace from the session menu to confirm.";
 
+/// The disabled button points to the confirmation each session needs before Replace can end it.
+const MARKED_WOULD_END: &str = "Marked sessions may still be running, and Replace would end them. \
+    Use Replace from the session menu to confirm.";
+
 /// Why a bulk Restart/Replace did not send a row that changed while it waited for its turn on its host
 /// ([`Target::changed_since_press`]): what it would get now differs from what the bar or the question showed, so
 /// sending either would act on a state the user never saw. The app's own words, as for [`REPLACE_WOULD_END`].
@@ -937,15 +941,14 @@ pub(super) const CHANGED_WHILE_WAITING: &str =
 pub(super) const CHANGED_WHILE_ASKING: &str =
     "Not started — this session changed while the dialog was open. Try again.";
 
-/// The marked bar's Restart/Replace's hover help while no marked session it would act on can start from the bar
-/// ([`DrawnStart::unavailable`]), as Stop and Delete say why while they are drawn unavailable.
+/// A mix of host and running-session refusals gives no reason to suggest editing a launch.
 pub(super) const NONE_CAN_START: &str = "None of the marked sessions can be started from here. Either they may still \
                                          be running (confirm Replace individually) or their host isn't ready.";
 
-/// The disabled bar is the only place to explain a combination of refusals. The user can't press it to see
-/// which reason applies to each row.
-const MIXED_REFUSALS: &str = "None of the marked sessions can be started from here. Older or retired sessions need \
-    Replace with…, and others may still be running or be on a host that isn't ready.";
+/// Name the unsupported agent case explicitly. A row labelled "Retired container" only offers Delete.
+const MIXED_REFUSALS: &str = "None of the marked sessions can be started from here. Sessions from older versions \
+    of Farhelm, or with an agent it no longer supports, need Replace with…, and others may still be running or \
+    have a host that needs resuming or is being deleted.";
 
 /// The environment-state half of [`ENVIRONMENT_FROZEN`], kept as a macro so the line for a row that also needs Replace
 /// with ([`frozen_needs_edit`]) states the same state in the same words.
@@ -960,6 +963,10 @@ macro_rules! frozen_state {
 /// [`REPLACE_WOULD_END`]; an environment being deleted gives its own reason instead.
 pub(super) const ENVIRONMENT_FROZEN: &str =
     concat!(frozen_state!(), ". Resume it, then try again.");
+
+/// Before a press the button can point straight to Resume. No session has been skipped yet.
+const MARKED_FROZEN: &str =
+    "The host is suspended, stopped, or changing. Resume it, then try again.";
 
 /// The line for a row left out both because its environment is frozen and because it needs Replace with
 /// ([`CannotStart::NeedsEdit`]): a Cursor, old Grok or legacy session. Resuming the environment would not let a bulk
@@ -1062,18 +1069,32 @@ impl DrawnStart {
     }
 
     /// One eligible row is enough to run the batch. If none can run, show the specific explanation when all
-    /// rows share it. The disabled control can't be pressed to see the per-row refusals.
+    /// rows share it. The disabled control can't be pressed to see the per-row refusals. Keep looking
+    /// after two reasons differ, since a later row can still need Replace with… or enable the batch.
     pub(super) fn unavailable(&self) -> Option<&'static str> {
         let mut reason = None;
+        let mut mixed = false;
+        let mut needs_edit = false;
         for target in &self.targets {
             let why = match (target.environment_refusal, &target.target) {
                 (None, Ok(_)) => return None,
-                (None, Err(CannotStart::NeedsEdit(why))) => why,
-                (Some(_), _) | (None, Err(CannotStart::WouldEnd)) => NONE_CAN_START,
+                // Resuming won't fix a launch that needs editing. Deletion rules out both remedies.
+                (None | Some(ENVIRONMENT_FROZEN), Err(CannotStart::NeedsEdit(why))) => {
+                    needs_edit = true;
+                    *why
+                }
+                (Some(ENVIRONMENT_FROZEN), _) => MARKED_FROZEN,
+                (Some(deleting), _) => deleting,
+                (None, Err(CannotStart::WouldEnd)) => MARKED_WOULD_END,
             };
-            reason = Some(match reason {
-                Some(previous) if previous != why => MIXED_REFUSALS,
-                _ => why,
+            mixed |= reason.is_some_and(|previous| previous != why);
+            reason = Some(why);
+        }
+        if mixed {
+            return Some(if needs_edit {
+                MIXED_REFUSALS
+            } else {
+                NONE_CAN_START
             });
         }
         Some(reason.unwrap_or(NONE_CAN_START))

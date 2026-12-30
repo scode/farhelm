@@ -8,7 +8,8 @@ use farhelm_helm_client::{
 };
 use farhelm_proto::{
     HostStopAndSuspendOutcome, HostStopResult, HostStopSessionResult, HostSuspendOutcome,
-    ui_channel::{HelmMarker, HostView},
+    LifecycleDirection,
+    ui_channel::{HelmMarker, HostStateView, HostView},
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::json;
@@ -20,8 +21,10 @@ use super::{
     bulk_tests::skip_notices,
     environment::Verb,
     environment_tests::{
-        Provider, bash_session, connected, environment_host, idle, listing, push_host, suspended_at,
+        Provider, bash_session, changing, connected, environment_host, idle, listing, push_host,
+        suspended_at,
     },
+    host_rail::tests::unreachable,
     marking::COUNT_ID,
     marking_tests::{click_with, ctrl, open_list, stored},
     menu_tests::{drawn, ended, label_of, push, snapshot},
@@ -642,6 +645,47 @@ fn mixed_resume_skips_without_asking(cx: &mut TestAppContext) {
     assert!(label_of(cx, "session-outcome-d").is_none());
 }
 
+/// Resume has no question, so the row is the only place to tell a running host
+/// from one whose state Farhelm can't verify. Only the suspended host gets a request.
+#[gpui::test]
+fn resume_only_calls_a_connected_host_already_running(cx: &mut TestAppContext) {
+    for (state, skipped, why) in [
+        (connected(), idle("a"), "Already running."),
+        (
+            unreachable(),
+            idle("a").stale(),
+            Blocker::WrongVerb.reason(),
+        ),
+        (
+            changing(LifecycleDirection::Resuming),
+            idle("a").stale(),
+            "This sandbox is already resuming. Check its status in Hosts.",
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let mut registry = fleet();
+        registry[1] = environment_host(Provider::Sandbox, state);
+        registry[2] = environment_host(Provider::Container, suspended_at(1));
+        registry[2].id = 3;
+        let (mut fake, list, cx) = open(
+            &mut app,
+            &[(skipped, 0), (idle("b").host(3).stale(), 0)],
+            &registry,
+            false,
+            &PAIR,
+        );
+        begin(&list, Verb::Resume, cx);
+        let [post] = wave(&mut fake, Method::Post, ["/api/hosts/3/resume"]);
+        fake.reply(post.id, 200, None);
+        settle(cx);
+        assert_eq!(
+            outcome_line("a", cx),
+            Some(format!("Resume: skipped — {why}"))
+        );
+        assert!(stored(&list, "a", cx));
+    }
+}
+
 /// Resume starts on the suspended host alone. The skipped host still needs its recovery
 /// button and the reason for the previous failure alongside the explanation of the skip.
 #[gpui::test]
@@ -681,6 +725,58 @@ fn skipped_resume_keeps_the_suspend_remedy(cx: &mut TestAppContext) {
 }
 
 // The combined question and changes during an activity read.
+
+/// A stopped container has no frozen processes to pick up on Resume. Both
+/// suspension actions must distinguish it from a suspended container in the
+/// question and on the row that stays marked afterwards.
+#[gpui::test]
+fn suspend_skips_distinguish_stopped_and_suspended_containers(cx: &mut TestAppContext) {
+    for (verb, path) in [(Verb::Suspend, SUSPEND), (Verb::StopAndSuspend, STOP)] {
+        for (state, why) in [
+            (
+                HostStateView::Stopped { start_failed: None },
+                "Already stopped.",
+            ),
+            (suspended_at(1), "Already suspended."),
+        ] {
+            let mut app = cx.new_app();
+            let mut registry = fleet();
+            registry[2] = environment_host(Provider::Container, state);
+            registry[2].id = 3;
+            let (mut fake, list, cx) = open(
+                &mut app,
+                &[(idle("a"), 0), (idle("b").host(3).stale(), 0)],
+                &registry,
+                true,
+                &PAIR,
+            );
+            begin(&list, verb, cx);
+            let [read] = wave(&mut fake, Method::Get, [READ]);
+            answer(&mut fake, read, &[idle("a")], cx);
+            let skip = label_of(cx, "bulk-env-skip-b").expect("the question lists b");
+            assert!(skip.ends_with(why), "{skip}");
+            click(cx, "prompt-confirm");
+            let [post] = wave(&mut fake, Method::Post, [path]);
+            if verb == Verb::StopAndSuspend {
+                reply(
+                    &mut fake,
+                    post,
+                    &[("a", Ok(None))],
+                    HostSuspendOutcome::Suspended,
+                    cx,
+                );
+            } else {
+                fake.reply(post.id, 200, None);
+                settle(cx);
+            }
+            assert_eq!(
+                outcome_line("b", cx),
+                Some(format!("{}: skipped — {why}", verb.name()))
+            );
+            assert!(!stored(&list, "a", cx) && stored(&list, "b", cx));
+        }
+    }
+}
 
 /// Suspend rebuilds its own rows after checking host activity. New output on the open session must
 /// leave its row reading Idle while the automatic mark is pending. A refusal updates the question
@@ -813,7 +909,8 @@ fn one_question_includes_quiet_hosts_and_skips(cx: &mut TestAppContext) {
 }
 
 /// A host changing phase after the prompt opens drops out permanently. Bringing it back
-/// cannot expand consent or keep an otherwise empty question alive.
+/// cannot expand consent or keep an otherwise empty question alive. Neither the question
+/// nor the final row should tell the user a host that resumed is still suspended.
 #[gpui::test]
 fn a_question_narrows_and_closes_without_regaining_hosts(cx: &mut TestAppContext) {
     let mut registry = fleet();
@@ -830,7 +927,12 @@ fn a_question_narrows_and_closes_without_regaining_hosts(cx: &mut TestAppContext
     answer(&mut fake, a, &[session("a")], cx);
     answer(&mut fake, b, &[session("b").host(3)], cx);
     assert!(drawn(cx, "prompt-confirm"));
-    for (index, state) in [(1, suspended_at(0)), (1, connected()), (2, suspended_at(0))] {
+    let changed = "The host changed state. Try again.";
+    for (index, state, reason) in [
+        (1, suspended_at(0), Some("Already suspended.")),
+        (1, connected(), Some(changed)),
+        (2, suspended_at(0), None),
+    ] {
         registry[index].state = state;
         let entries = hosts(&registry);
         fake.push(farhelm_proto::ui_channel::CollectionChanges {
@@ -841,10 +943,14 @@ fn a_question_narrows_and_closes_without_regaining_hosts(cx: &mut TestAppContext
         });
         settle(cx);
         assert_eq!(drawn(cx, "prompt-confirm"), index == 1);
-        if index == 1 {
-            assert!(label_of(cx, "bulk-env-skip-a").is_some());
+        if let Some(reason) = reason {
+            assert!(label_of(cx, "bulk-env-skip-a").unwrap().contains(reason));
         }
     }
+    assert_eq!(
+        outcome_line("a", cx),
+        Some(format!("Suspend: skipped — {changed}"))
+    );
     assert_eq!(focused_id(cx), previous);
     assert!(commands(&mut fake).is_empty());
     assert!(stored(&list, "a", cx) && stored(&list, "b", cx));
@@ -1643,7 +1749,7 @@ fn outcome_line(key: &str, cx: &mut VisualTestContext) -> Option<String> {
 ///
 /// Specified: of three checked sessions, one is unmarked before Hosts opens and one has its host suspended while it is
 /// open. The check then answers. No question opens and nothing is sent. Back in the list, the first says nothing, the
-/// second gives its own reason, and the third says it was not started and is still marked.
+/// suspended session says it was already suspended, and the other says it was not started. Both stay marked.
 #[gpui::test]
 fn opening_hosts_during_the_check_says_it_was_not_started(cx: &mut TestAppContext) {
     let (mut fake, list, cx) = open(
@@ -1673,8 +1779,10 @@ fn opening_hosts_during_the_check_says_it_was_not_started(cx: &mut TestAppContex
         Some("Suspend: not started. Try again.")
     );
     assert_eq!(outcome_line("b", cx), None);
-    let line = outcome_line("c", cx).expect("c says why");
-    assert!(line.contains(Blocker::WrongVerb.reason()), "{line}");
+    assert_eq!(
+        outcome_line("c", cx).as_deref(),
+        Some("Suspend: skipped — Already suspended.")
+    );
     assert!(stored(&list, "a", cx) && stored(&list, "c", cx));
 }
 

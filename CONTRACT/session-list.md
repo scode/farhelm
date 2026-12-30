@@ -74,7 +74,7 @@ sessions-lifecycle, and the main pane in session-view.
 - R-6WZNJ: Bulk Pin applies only to unpinned marked rows, Unpin only to pinned ones, and Mark read/unread and
   Mute/Unmute only to rows whose own menus offer them.
 - R-EG5RF: Bulk metadata choices reuse the ordinary writes and row-local errors, and clear the marks once their eligible
-  writes are dispatched.
+  writes are dispatched. Marked **New group…** clears them only once creation succeeds (R-YF39B).
 - R-YRP81: Each bulk Stop, Delete or Restart/Replace batch sends one request at a time per host, hosts independently;
   concurrent batches each keep their own pace. Bulk Suspend, Resume and Stop and suspend send one request per host
   concurrently across hosts.
@@ -999,10 +999,12 @@ marked sessions). New groups go at the end of the group order. If a complete, un
 dialog opens or while it is open, that some of them are gone, the dialog says how many and Create leaves them out, also
 when a later list is filtered, cut or unreadable; if none is left, Create is unavailable. Only a complete, unfiltered
 list counts here, also for the open session: the exception that R-269TH makes for it belongs to the selection, not to
-this dialog. If a session is gone without that proof, the helm creates nothing and the dialog shows its refusal.
+this dialog. If a session is gone without that proof, the helm creates nothing and the dialog shows its refusal. When
+opened for marked sessions, **New group…** clears the marks only once creation succeeds, so a refusal keeps the marks
+for retry or cancellation.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::marked_new_group_sends_one_request_and_clears_marks_at_dispatch,
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::marked_new_group_keeps_marks_through_refusal_and_clears_them_on_success,
 test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::new_group_leaves_out_a_session_that_went_while_it_was_open,
 test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::new_group_is_unavailable_once_all_its_sessions_went,
 test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::a_filtered_or_cut_list_leaves_no_session_out_of_a_new_group,

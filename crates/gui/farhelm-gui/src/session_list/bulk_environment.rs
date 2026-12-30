@@ -10,7 +10,7 @@ mod dispatch;
 use farhelm_helm_client::Collections;
 use farhelm_proto::{
     HostStopSessionTarget, SessionStopRequest,
-    ui_channel::{HostView, SessionRow},
+    ui_channel::{HostStateView, HostView, SessionRow},
 };
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, EntityId, FontWeight, IntoElement,
@@ -76,12 +76,19 @@ struct Host {
     name: HostText,
     target: farhelm_proto::LaunchTarget,
     place_name: Option<String>,
-    phase: std::mem::Discriminant<farhelm_proto::ui_channel::HostStateView>,
+    phase: std::mem::Discriminant<HostStateView>,
     reading: bool,
 }
 
-/// Bulk Stop and suspend relies on the host registry for ownership, even for an offline row.
-/// Suspend and Resume can still use a retained registry entry. The activity check then asks.
+// These reasons describe the host right now. They expire if it becomes
+// eligible again, even though the question must still leave it out.
+const ALREADY_STOPPED: &str = "Already stopped.";
+const ALREADY_SUSPENDED: &str = "Already suspended.";
+const ALREADY_RUNNING: &str = "Already running.";
+
+/// The question and the skipped row show the same reason for leaving a host out.
+/// After a failed registry refresh, Stop and suspend needs current ownership details.
+/// A retained entry still allows Resume, or Suspend with an activity warning.
 fn eligible(
     verb: Verb,
     host: i64,
@@ -102,8 +109,17 @@ fn eligible(
     if let Some(reason) = environment::lifecycle_refusal(host, cx) {
         return Err(reason);
     }
-    if env.changing() || env.resumable() != (verb == Verb::Resume) {
-        return Err(Blocker::WrongVerb.reason());
+    if env.resumable() != (verb == Verb::Resume) {
+        // An unreachable host also has no Resume action. Only a connection
+        // tells us it is already running.
+        return Err(match verb {
+            Verb::Suspend | Verb::StopAndSuspend if env.stopped() => ALREADY_STOPPED,
+            Verb::Suspend | Verb::StopAndSuspend if env.suspended() => ALREADY_SUSPENDED,
+            Verb::Resume if matches!(view.state, HostStateView::Connected { .. }) => {
+                ALREADY_RUNNING
+            }
+            _ => Blocker::WrongVerb.reason(),
+        });
     }
     if verb == Verb::StopAndSuspend
         && let StopDisposition::Unresolved(why) = environment::stop_disposition(host, collections)
@@ -295,6 +311,9 @@ impl DrawnEnvAction {
                 Err(Blocker::Retired.reason())
             } else {
                 eligible(self.verb, original, collections, cx).and_then(|host| match exclusion {
+                    Some(ALREADY_STOPPED | ALREADY_SUSPENDED | ALREADY_RUNNING) => {
+                        Err("The host changed state. Try again.")
+                    }
                     Some(why) => Err(why),
                     None => Ok(host),
                 })
