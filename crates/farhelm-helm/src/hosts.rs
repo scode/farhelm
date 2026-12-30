@@ -2436,10 +2436,10 @@ pub(crate) struct AdoptReq {
 ///
 /// The user-decision half of R-NEN0F's never-silently-merge rule: the helm
 /// refuses to merge two installs on its own, and this is the explicit
-/// acknowledgment that performs the merge the user chose. Only meaningful
-/// for a host currently in `identity-mismatch`; anything else is a 409
-/// naming the phase it is actually in, because adopting a host that is not
-/// asking is a client bug rather than a no-op.
+/// acknowledgment that performs the merge the user chose. If the host no
+/// longer needs a decision, return 409. The client gets the current phase
+/// and any identities to compare from the host view, so the refusal can
+/// explain what changed without quoting those values (R-ZTSHZ).
 ///
 /// The body names the identity that was approved, and the check happens
 /// under the manager's own lock (see [`AdoptReq`] and
@@ -6054,11 +6054,10 @@ mod tests {
         );
     }
 
-    /// Adopting a host that is not asking for a decision is a client bug,
-    /// not a no-op: it must be refused with the phase the host is actually
-    /// in, so a UI that fired the wrong verb learns which one.
+    /// A stale Adopt on a connected host must tell the user the decision
+    /// is gone. The manager's internal phase name stays out of the dialog.
     #[farhelm_testtrace::test]
-    async fn adopting_a_host_that_is_not_mismatched_is_refused_naming_its_phase() {
+    async fn adopting_a_connected_host_is_refused_without_exposing_the_phase() {
         let harness = lone_local_helm().await;
         let local = rest_harness::local_id(&harness.store).await;
         let (status, _, text) = call(
@@ -6069,19 +6068,14 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::CONFLICT, "{text}");
-        assert!(
-            text.contains("connected"),
-            "the refusal must name the phase the host is really in: {text}"
-        );
+        assert_eq!(text, "This host no longer has a changed host ID to adopt.");
     }
 
-    /// Adopting must name the identity the user was SHOWN, and a host that
-    /// has since started reporting a different one refuses.
+    /// Only approval of the displayed identity can resolve the mismatch.
     ///
-    /// The REST half of the manager's own superseded-adoption check. PR 7's
-    /// UI builds against this body, so the contract — that an absent or
-    /// stale `reported` never silently adopts whatever is current — belongs
-    /// here as well as one layer down.
+    /// A stale approval can arrive after the host changes again. Leave the
+    /// decision open and explain the conflict without quoting either raw ID
+    /// in the dialog (R-ZTSHZ). Malformed requests cannot approve it either.
     #[farhelm_testtrace::test]
     async fn adopting_without_the_displayed_identity_is_refused() {
         let harness = lone_local_helm().await;
@@ -6114,10 +6108,15 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::CONFLICT, "{text}");
-        assert!(
-            text.contains("identity-after"),
-            "the refusal must name what the host reports now, so the client can re-ask: {text}"
+        assert_eq!(
+            text,
+            "This host now reports a different host ID than the one you approved, so nothing was adopted."
         );
+        assert!(matches!(
+            harness.manager.state(host),
+            Some(crate::manager::HostState::IdentityMismatch { recorded, reported })
+                if recorded == "identity-before" && reported == "identity-after"
+        ));
 
         // A body missing the field entirely is a decode failure, never a
         // silent "adopt whatever is current".

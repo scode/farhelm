@@ -10,7 +10,7 @@
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
-- [Host setup and connections](#host-setup-and-connections) (26)
+- [Host setup and connections](#host-setup-and-connections) (22)
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (3)
 - [Launch templates](#launch-templates) (1)
@@ -229,10 +229,6 @@
   command, any failure on the way reads only as a closed connection to "UNKNOWN port 65535"; the real reason, such as an
   expired cloud login, is discarded, though ssh in a terminal can show it.
 
-- [`add-known-machine-refused-by-number.md`](add-known-machine-refused-by-number.md) — Adding a machine that is already
-  in the list under another address answers 'host 3 already holds discovered identity "..."', which neither says that it
-  is the same machine nor names the host the user knows.
-
 - [`environment-sessions-show-internal-resource-name.md`](environment-sessions-show-internal-resource-name.md) — The
   unavailable-host card (`session_pane/unavailable.rs`, `Notice::of`), a waiting approval (`approvals/region.rs`) and
   the hover card (`session_list/summary.rs`) show an environment's internal resource name or alias instead of '\<recipe>
@@ -253,10 +249,6 @@
 - [`owner-shown-as-unknown-code.md`](owner-shown-as-unknown-code.md) — Before Take over, the user sees only that a host
   is managed by "helm ab12"; no window shows any Farhelm its own code, so the user cannot tell which of their computers
   has the host.
-
-- [`host-refusals-use-internal-numbers.md`](host-refusals-use-internal-numbers.md) — When Farhelm refuses Adopt, Retry
-  or Take over, the dialog says things like "host 7 already holds identity ...; host 2 cannot adopt it", with numbers
-  shown nowhere in the app, so the user cannot tell which host to fix.
 
 - [`dropped-connection-reason-only-logged.md`](dropped-connection-reason-only-logged.md) — If Farhelm drops a connected
   host, for example because the host took over 30 seconds to list its sessions, the reason is never shown; a host that
@@ -281,13 +273,6 @@
 - [`host-upload-shows-no-amount.md`](host-upload-shows-no-amount.md) — While Farhelm is copied to a slow host the row
   shows only the step and a clock; the helm knows how many bytes have arrived but does not show it, so slow and stuck
   look alike.
-
-- [`host-refusals-use-internal-words.md`](host-refusals-use-internal-words.md) — When something changes between a click
-  and the work, messages say 'probe again', 'ADD used it as-is' or 'changed since UPDATE planning', naming steps the app
-  has no control for.
-
-- [`host-refusals-number-hosts.md`](host-refusals-number-hosts.md) — Several host refusals say 'host 3' or show raw
-  values such as Some("..."), but the app lists hosts by name, so the user cannot tell which host is meant.
 
 - [`old-host-cleanup-names-no-command.md`](old-host-cleanup-names-no-command.md) — For a host too old to update, Farhelm
   tells the user to stop 'its Farhelm supervisor service' and delete files by hand, but gives neither the service's name

@@ -2761,7 +2761,7 @@ pub enum HostStoreError {
     )]
     ForgetChanged,
     /// A probe or setup dialed through a different SSH mode from the current row.
-    #[error("host {0} changed its Tailscale setting; probe it again")]
+    #[error("This host's Tailscale setting changed. Try again.")]
     SshModeChanged(HostId),
     #[error("the Tailscale setting is only available for SSH hosts")]
     SshModeManaged,
@@ -2849,7 +2849,7 @@ pub enum HostStoreError {
     AlreadyAdded(String),
     /// A call named a [`HostId`] no row currently holds — including one
     /// that once existed and was removed.
-    #[error("host {0} does not exist")]
+    #[error("This host is no longer in your list.")]
     HostNotFound(HostId),
     /// A call tried to retarget or remove the reserved local row through
     /// the ssh-host management API. The local row's DESTINATION and its
@@ -2879,68 +2879,69 @@ pub enum HostStoreError {
     /// Ordinary SSH discovery or planning cannot admit a sandbox whose
     /// initial setup has not passed its copied-supervisor check. Checked
     /// inside the convergence transaction, after any remote probe returns.
-    #[error("host {0} needs initial Tensorlake setup; run setup again from its host row")]
+    #[error("This host needs initial Tensorlake setup. Run setup again from its menu in Hosts.")]
     TensorlakeSetupRequired(HostId),
     /// [`HelmStore::remove_host_row`] was asked to forget an environment host
     /// without proof that its resource was deleted. Reaching this is a bug in
     /// the caller, not a user error: every user-facing removal of such a
     /// host deletes the sandbox first or records the user's choice to forget it
     /// (R-SQ5AE).
-    #[error(
-        "host {0} owns an environment; Farhelm removes it only after confirmed environment deletion"
-    )]
+    #[error("This host belongs to a sandbox or container. Delete that first.")]
     SandboxNotDeleted(HostId),
-    /// The stored identity no longer matches what a caller assumed it still
-    /// was. Two distinct callers hit this: [`HelmStore::adopt_identity`]'s
-    /// compare-and-swap, when `expected_old` no longer names the currently
-    /// stored value (someone else adopted, or first-contacted, first); and
-    /// [`HelmStore::replace_host_sessions`]'s identity-bound write, when the
-    /// identity a session-list refresh was produced under has since been
-    /// superseded — the case this exists to catch is a refresh that was
-    /// in flight when a user adopted a new identity, landing late enough to
-    /// otherwise repopulate the very cache the adoption just purged.
-    /// `actual` is `None` when nothing has ever been recorded for this
-    /// host (a caller with a non-empty `expected_old`/identity can only see
-    /// this if a mismatch existed already, since first contact is the only
-    /// way OUT of `None` and it never lands here).
-    #[error("host {host} identity is {actual:?}, not the expected {expected:?}")]
+    /// The caller's `expected` identity disagrees with the registry's `actual`
+    /// value. Adoption and cache writes can lose a race with a newer write,
+    /// but a probe can find a mismatch that predates the attempt. The refusal
+    /// can't say when the two diverged.
+    #[error(
+        "This host's ID doesn't match the one Farhelm has on record, so nothing was changed. \
+         Check this host in Hosts."
+    )]
     IdentityMismatch {
         host: HostId,
         expected: String,
         actual: Option<String>,
     },
-    /// [`HelmStore::adopt_identity`] would have claimed an identity another
-    /// row already holds — the `hosts_identity_claim` index's refusal,
-    /// resolved inside the adoption's own transaction so nothing was
-    /// written.
+    /// A probe or adoption would give this entry an identity another row
+    /// already holds. Leave the remedy to the duplicate state, which knows
+    /// which entries can be removed safely (R-JWFRY).
     ///
-    /// Reachable in practice, not merely in theory: a rival entry can
-    /// first-contact the very identity a user is being asked to adopt in
-    /// the window between the mismatch being displayed and the adopt
-    /// arriving, and it is the usual shape of a reinstalled host added again
-    /// while its old entry was already showing its prompt. The connection
-    /// manager answers this refusal by starting the entry's next attempt
-    /// (`ConnectionManager::adopt`), which [`HelmStore::record_first_contact`]
-    /// answers as a duplicate, because it checks the claim first.
-    #[error("host {owner} already holds identity {identity:?}; host {host} cannot adopt it")]
+    /// Another row can claim the identity while an adoption prompt is open,
+    /// e.g. when the user adds a reinstalled host again. Keep the collision
+    /// distinct so the manager can handle the stale prompt (R-K156Q).
+    #[error(
+        "This host reports the same host ID as {owner_label}, which is already in your list, \
+         so nothing was changed."
+    )]
     IdentityClaimed {
         host: HostId,
         identity: String,
         owner: HostId,
+        owner_label: String,
     },
-    /// A newly discovered destination claimed an identity another row
-    /// already holds. This is the insert-branch twin of
-    /// [`HostStoreError::IdentityClaimed`]; because registration failed
-    /// before a destination row existed, there is no honest host id to
-    /// include for the new destination.
-    #[error("host {owner} already holds discovered identity {identity:?}")]
-    IdentityClaimedBeforeRegistration { identity: String, owner: HostId },
+    /// Only the owner has a row when registration refuses a new destination.
+    /// Say what matched, since a cloned installation can report the same ID
+    /// on a different machine. Only an ordinary SSH owner can be retargeted.
+    #[error(
+        "The machine you are adding reports the same host ID as {owner_label}, which is already \
+         in your list. {}",
+        if owner_kind.destination_is_editable() {
+            "Use that host, or change its SSH destination in Host settings."
+        } else {
+            "Use that host instead."
+        }
+    )]
+    IdentityClaimedBeforeRegistration {
+        identity: String,
+        owner: HostId,
+        owner_label: String,
+        owner_kind: HostKind,
+    },
     /// The row no longer carries the connection-defining configuration the
     /// caller's attempt was made under (see [`DialedAs`]) — the user edited
     /// the destination while a handshake or an adoption decision was in
     /// flight, so the answer in hand describes a host this row no longer
     /// points at. Nothing was written.
-    #[error("host {host} has been reconfigured since this attempt was made")]
+    #[error("This host's settings changed while this action was in progress. Try again.")]
     StaleAttempt { host: HostId },
 }
 
@@ -3487,8 +3488,9 @@ pub enum FirstContactOutcome {
     /// produced by the same transaction that would have written, so two
     /// actors racing first contact on one fresh identity cannot both win.
     /// `owner` is the row that holds the claim, which is exactly what the
-    /// duplicate state must name.
-    Collision { owner: HostId },
+    /// duplicate state must name. Provisioning needs the label as it was
+    /// when the collision happened, even if the owner has since gone away.
+    Collision { owner: HostId, owner_label: String },
     /// The row's connection-defining configuration changed since this
     /// attempt was dialed (see [`DialedAs`]); nothing was written.
     ///
@@ -6842,6 +6844,44 @@ fn claimant_of(conn: &Connection, host: HostId, identity: &str) -> anyhow::Resul
     .context("looking up the current claimant of a host identity")
 }
 
+/// Name the owner in the transaction that found its claim. A later lookup
+/// could see a rename or removal. Only the unaliased local row needs a more
+/// explicit name here, since "this machine" could mean the one being added.
+fn identity_owner_label(
+    tx: &rusqlite::Transaction<'_>,
+    owner: HostId,
+) -> anyhow::Result<(String, HostKind)> {
+    let (kind, destination, alias, name, provider): KindAndBindingColumns = tx
+        .query_row(
+            "SELECT kind, destination, alias, tensorlake_sandbox, environment_provider \
+             FROM hosts WHERE id = ?1",
+            [owner],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .context("reading the name of the host that holds the identity")?;
+    let kind = HostKind::from_columns(&kind, name.as_deref(), provider.as_deref())?;
+    let label = if kind.is_reserved_local() && alias.is_none() {
+        "the computer Farhelm runs on".to_owned()
+    } else {
+        let display = host_display_name(
+            kind,
+            destination.as_deref(),
+            alias.as_deref(),
+            name.as_deref(),
+        );
+        format!("\"{display}\"")
+    };
+    Ok((label, kind))
+}
+
 /// Only a committed rename warrants a feed bump. The two name checks
 /// have different remedies in the editor (R-HQ281).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9521,6 +9561,7 @@ impl HelmStore {
                                 host,
                                 identity: identity.clone(),
                                 owner,
+                                owner_label: identity_owner_label(&tx, owner)?.0,
                             }));
                         }
                         // Changed remote paths select another supervisor, a
@@ -9562,10 +9603,13 @@ impl HelmStore {
                                 .optional()
                                 .context("checking the discovered identity claim")?;
                             if let Some(owner) = owner {
+                                let (owner_label, owner_kind) = identity_owner_label(&tx, owner)?;
                                 return Err(anyhow::Error::new(
                                     HostStoreError::IdentityClaimedBeforeRegistration {
                                         identity: identity.clone(),
                                         owner,
+                                        owner_label,
+                                        owner_kind,
                                     },
                                 ));
                             }
@@ -10959,7 +11003,10 @@ impl HelmStore {
                         match (claimant_of(&tx, host, &identity)?, current) {
                             (Some(owner), recorded) => {
                                 collision_record = recorded;
-                                FirstContactOutcome::Collision { owner }
+                                FirstContactOutcome::Collision {
+                                    owner,
+                                    owner_label: identity_owner_label(&tx, owner)?.0,
+                                }
                             }
                             (None, Some(recorded)) if recorded == identity => {
                                 FirstContactOutcome::Recorded
@@ -11225,6 +11272,7 @@ impl HelmStore {
                             host,
                             identity: new,
                             owner,
+                            owner_label: identity_owner_label(&tx, owner)?.0,
                         }));
                     }
                     // `cache_truncated` is reset with the cache it describes: the
@@ -23464,7 +23512,10 @@ mod tests {
             .expect("a collision is a value, not a storage failure");
         assert_eq!(
             outcome,
-            FirstContactOutcome::Collision { owner: first.id },
+            FirstContactOutcome::Collision {
+                owner: first.id,
+                owner_label: "\"first@host\"".into(),
+            },
             "the demoted row's next contact must be a duplicate naming the survivor"
         );
     }
@@ -27568,13 +27619,51 @@ mod tests {
         );
     }
 
-    /// Discovery of a NEW destination must report an existing identity claim
-    /// as a typed conflict even though no row exists yet to name as the
-    /// destination host.
+    /// A refusal can outlive the host it refers to. Keep internal row numbers
+    /// and optional identity values out of the text a user gets in that case.
+    #[farhelm_testtrace::test]
+    fn host_store_refusals_keep_internal_fields_out_of_display() {
+        use HostStoreError::*;
+        for (refusal, message) in [
+            (HostNotFound(42), "This host is no longer in your list."),
+            (
+                SshModeChanged(42),
+                "This host's Tailscale setting changed. Try again.",
+            ),
+            (
+                TensorlakeSetupRequired(42),
+                "This host needs initial Tensorlake setup. Run setup again from its menu in Hosts.",
+            ),
+            (
+                SandboxNotDeleted(42),
+                "This host belongs to a sandbox or container. Delete that first.",
+            ),
+            (
+                StaleAttempt { host: 42 },
+                "This host's settings changed while this action was in progress. Try again.",
+            ),
+            (
+                IdentityMismatch {
+                    host: 42,
+                    expected: "reported".into(),
+                    actual: None,
+                },
+                "This host's ID doesn't match the one Farhelm has on record, so nothing was changed. \
+                 Check this host in Hosts.",
+            ),
+        ] {
+            assert_eq!(refusal.to_string(), message);
+        }
+    }
+
+    /// A new destination has no row to name yet. Keep the existing owner's
+    /// identity in the typed conflict but show only its alias, since the
+    /// address may be private. An ordinary SSH owner can be retargeted.
     #[farhelm_testtrace::test]
     async fn register_probed_ssh_host_reports_an_identity_claim_before_registration() {
         let (_dir, store) = fresh_store().await;
         let owner = host_with_identity(&store, "identity-owner@host", "identity-owned").await;
+        assert!(store.update_alias(owner, Some("Work")).await.unwrap());
 
         let err = store
             .register_probed_ssh_host(
@@ -27589,16 +27678,110 @@ mod tests {
         assert!(
             matches!(
                 err.downcast_ref::<HostStoreError>(),
-                Some(HostStoreError::IdentityClaimedBeforeRegistration { identity, owner: actual_owner })
+                Some(HostStoreError::IdentityClaimedBeforeRegistration {
+                    identity, owner: actual_owner, owner_kind: HostKind::Ssh, ..
+                })
                     if identity == "identity-owned" && *actual_owner == owner
             ),
             "must preserve the claimed identity and its existing owner: {err:#}"
+        );
+        assert_eq!(
+            err.to_string(),
+            "The machine you are adding reports the same host ID as \"Work\", which is already \
+             in your list. Use that host, or change its SSH destination in Host settings."
         );
         assert_eq!(
             store.list_hosts().await.unwrap().len(),
             2,
             "the refused registration must not create a destination row"
         );
+    }
+
+    /// Neither the local machine nor a sandbox has an editable destination.
+    /// A local alias can even be spelled "this machine", so the choice of
+    /// label must depend on whether there is an alias, not on its text.
+    #[farhelm_testtrace::test]
+    async fn a_claim_by_a_local_or_sandbox_host_never_suggests_editing_ssh() {
+        let (_dir, store) = fresh_store().await;
+        let local = store.list_hosts().await.unwrap().remove(0);
+        assert!(local.kind.is_reserved_local() && local.alias.is_none());
+        let sandbox = store
+            .register_tensorlake_host(NewTensorlakeHost {
+                entry: NewHostEntry::default(),
+                ..sandbox_registration("builder")
+            })
+            .await
+            .unwrap();
+        for (owner, identity) in [(local.id, "local-id"), (sandbox, "sandbox-id")] {
+            assert_eq!(
+                store
+                    .record_first_contact(owner, &dialed_as(&store, owner).await, identity)
+                    .await
+                    .unwrap(),
+                FirstContactOutcome::Recorded
+            );
+        }
+        let check = async |identity: &str, label: &str, kind: HostKind| {
+            let err = store
+                .register_probed_ssh_host("new@host", None, None, Some(identity), None)
+                .await
+                .unwrap_err();
+            assert!(matches!(
+                err.downcast_ref::<HostStoreError>(),
+                Some(HostStoreError::IdentityClaimedBeforeRegistration { owner_kind, .. }) if *owner_kind == kind
+            ));
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "The machine you are adding reports the same host ID as {label}, which is \
+                     already in your list. Use that host instead."
+                )
+            );
+        };
+        check("local-id", "the computer Farhelm runs on", HostKind::Local).await;
+        check("sandbox-id", "\"builder\"", HostKind::Tensorlake).await;
+        assert!(
+            store
+                .update_alias(local.id, Some("this machine"))
+                .await
+                .unwrap()
+        );
+        check("local-id", "\"this machine\"", HostKind::Local).await;
+    }
+
+    /// A probe of an existing row can reach the local machine through SSH.
+    /// Name that owner without implying the local row can be removed.
+    #[farhelm_testtrace::test]
+    async fn a_probe_of_an_existing_host_names_the_unaliased_local_owner() {
+        let (_dir, store) = fresh_store().await;
+        let local = store.list_hosts().await.unwrap().remove(0);
+        assert!(local.kind.is_reserved_local() && local.alias.is_none());
+        assert_eq!(
+            store
+                .record_first_contact(local.id, &DialedAs::of(&local), "local-id")
+                .await
+                .unwrap(),
+            FirstContactOutcome::Recorded
+        );
+        let host = store
+            .add_ssh_host("existing@host", None, None)
+            .await
+            .unwrap();
+        assert_eq!(recorded_identity(&store, host).await, None);
+        let err = store
+            .register_probed_ssh_host("existing@host", None, None, Some("local-id"), None)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<HostStoreError>(),
+            Some(HostStoreError::IdentityClaimed { owner, .. }) if *owner == local.id
+        ));
+        assert_eq!(
+            err.to_string(),
+            "This host reports the same host ID as the computer Farhelm runs on, which is \
+             already in your list, so nothing was changed."
+        );
+        assert_eq!(recorded_identity(&store, host).await, None);
     }
 
     /// A discovery reply can outlive both a retarget and removal. The identity of the entry binds a reply to a
@@ -27656,9 +27839,8 @@ mod tests {
         );
     }
 
-    /// A probe that converges on an existing destination must label the
-    /// reported identity as the caller's expectation and the recorded
-    /// identity as the current value, including in the rendered error.
+    /// A probe preserves the roles of both IDs for callers. The user sees
+    /// neither raw value nor a claim that the host changed during the probe.
     #[farhelm_testtrace::test]
     async fn register_probed_ssh_host_reports_identity_mismatch_by_role() {
         let (_dir, store) = fresh_store().await;
@@ -27680,9 +27862,8 @@ mod tests {
         );
         assert_eq!(
             err.to_string(),
-            format!(
-                "host {host} identity is Some(\"identity-recorded\"), not the expected \"identity-reported\""
-            )
+            "This host's ID doesn't match the one Farhelm has on record, so nothing was changed. \
+             Check this host in Hosts."
         );
     }
 
@@ -28315,6 +28496,7 @@ mod tests {
 
         // An entry retargeted onto a machine another entry manages.
         let owner = host_with_identity(&store, "owner@host", "identity-owner").await;
+        assert!(store.update_alias(owner, Some("Office")).await.unwrap());
         let retargeted = host_with_identity(&store, "retargeted@host", "identity-other").await;
         assert_eq!(
             store
@@ -28325,7 +28507,10 @@ mod tests {
                 )
                 .await
                 .unwrap(),
-            FirstContactOutcome::Collision { owner },
+            FirstContactOutcome::Collision {
+                owner,
+                owner_label: "\"Office\"".into(),
+            },
         );
 
         // A reinstalled host re-added as a new entry while the old entry
@@ -28347,7 +28532,10 @@ mod tests {
                 .record_first_contact(old, &dialed_as(&store, old).await, "identity-after")
                 .await
                 .unwrap(),
-            FirstContactOutcome::Collision { owner: readded },
+            FirstContactOutcome::Collision {
+                owner: readded,
+                owner_label: "\"new@reinstalled\"".into(),
+            },
         );
 
         let hosts = store.list_hosts().await.unwrap();
@@ -28464,7 +28652,10 @@ mod tests {
             host_b
         };
         assert!(
-            outcomes.contains(&FirstContactOutcome::Collision { owner: winner }),
+            outcomes.iter().any(|outcome| matches!(
+                outcome,
+                FirstContactOutcome::Collision { owner, .. } if *owner == winner
+            )),
             "the loser must be told who won, not merely refused: {outcomes:?}"
         );
         let claimants = store_a
@@ -28498,6 +28689,7 @@ mod tests {
             .await
             .unwrap();
         let rival = host_with_identity(&store, "rival@host", "identity-reinstalled").await;
+        assert!(store.update_alias(rival, Some("Work")).await.unwrap());
 
         let err = store
             .adopt_identity(
@@ -28511,10 +28703,15 @@ mod tests {
         assert!(
             matches!(
                 err.downcast_ref::<HostStoreError>(),
-                Some(HostStoreError::IdentityClaimed { host, identity, owner })
+                Some(HostStoreError::IdentityClaimed { host, identity, owner, .. })
                     if *host == mismatched && identity == "identity-reinstalled" && *owner == rival
             ),
             "must name the rival that holds the claim: {err:#}"
+        );
+        assert_eq!(
+            err.to_string(),
+            "This host reports the same host ID as \"Work\", which is already in your list, \
+             so nothing was changed."
         );
         assert_eq!(
             recorded_identity(&store, mismatched).await.as_deref(),

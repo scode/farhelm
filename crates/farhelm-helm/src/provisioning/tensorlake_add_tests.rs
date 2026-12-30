@@ -12,6 +12,16 @@ use farhelm_proto::tensorlake::{
     recipes::{RecipeBase, RecipeSave},
 };
 
+/// Once an offer loses its host, point back to the actual recovery surface.
+/// The user has no "probe" action to repeat.
+#[farhelm_testtrace::test]
+fn stale_sandbox_setup_points_back_to_hosts() {
+    assert_eq!(
+        stale_host_refusal().to_string(),
+        "This Tensorlake host was removed or changed. Try again from Hosts."
+    );
+}
+
 /// Answer the exact one-use setup offer. No saved preference is required.
 fn answered(probe_id: String) -> AddRequest {
     AddRequest {

@@ -1859,20 +1859,19 @@ impl HostStatus {
 pub enum ManagerError {
     /// No actor is running for this id — the entry does not exist (or no
     /// longer does). A 404.
-    #[error("host {0} is not registered")]
+    #[error("This host is no longer in your list.")]
     NoSuchHost(HostId),
     /// Adoption asked of a host that is not awaiting an identity decision.
-    /// Carries the phase it IS in, which is what tells a client what to
-    /// offer instead.
-    #[error("host {host} is {phase}, not awaiting an identity decision; there is nothing to adopt")]
+    /// Keep the phase for typed callers. The internal phase name isn't a label in Hosts.
+    #[error("This host no longer has a changed host ID to adopt.")]
     NotAwaitingAdoption { host: HostId, phase: &'static str },
     /// The host is reporting a DIFFERENT identity than the one the user
     /// approved — a re-probe landed between the decision being displayed
     /// and this call arriving. Nothing was adopted; the caller re-renders
     /// and asks again about the identity now on offer.
+    /// Only Hosts can display both IDs with visible spaces (R-ZTSHZ).
     #[error(
-        "host {host} now reports identity {reported}, not the {approved} that was approved; \
-         nothing was adopted"
+        "This host now reports a different host ID than the one you approved, so nothing was adopted."
     )]
     AdoptionSuperseded {
         host: HostId,
@@ -1880,7 +1879,7 @@ pub enum ManagerError {
         reported: String,
     },
     /// The row changed between showing ownership and answering Take over.
-    #[error("host {0} is no longer awaiting this takeover; check its current state")]
+    #[error("This host is no longer waiting for that takeover. Check its current state in Hosts.")]
     TakeoverSuperseded(HostId),
 }
 
@@ -3993,7 +3992,9 @@ impl ConnectionManager {
             ) {
                 self.nudge_now(host, Retry::Internal, None).await?;
             }
-            return Err(error.context(format!("adopting host {host}'s new identity")));
+            // The store already describes the refusal. Adding the row number here also
+            // exposes it in the message shown in the adoption dialog.
+            return Err(error);
         }
         self.late_successes.forget_host(host);
         if let Some(places) = &places {
@@ -7308,7 +7309,7 @@ impl HostActor {
                 );
                 AttemptOutcome::Mismatch { recorded, reported }
             }
-            Ok((FirstContactOutcome::Collision { owner }, recorded)) => {
+            Ok((FirstContactOutcome::Collision { owner, .. }, recorded)) => {
                 warn!(
                     twin = owner,
                     identity = peer_text(&identity).as_str(),
@@ -8904,6 +8905,32 @@ mod tests {
     use std::{future::Future, pin::Pin};
     use tokio::io::{AsyncRead, AsyncWrite};
     use tokio::sync::broadcast;
+
+    /// These refusals can reach a dialog verbatim. The row number, phase and raw
+    /// identities belong to the typed error, where callers can handle them safely.
+    #[farhelm_testtrace::test]
+    fn stale_host_actions_keep_internal_details_out_of_the_message() {
+        let host = 12345;
+        for error in [
+            ManagerError::NoSuchHost(host),
+            ManagerError::NotAwaitingAdoption {
+                host,
+                phase: "owned-elsewhere",
+            },
+            ManagerError::AdoptionSuperseded {
+                host,
+                approved: "old-id".into(),
+                reported: "new-id".into(),
+            },
+            ManagerError::TakeoverSuperseded(host),
+        ] {
+            let message = error.to_string();
+            assert!(message.starts_with("This host "), "{message}");
+            for private in ["12345", "owned-elsewhere", "old-id", "new-id"] {
+                assert!(!message.contains(private), "{message}");
+            }
+        }
+    }
 
     /// Stable remote configuration for SSH evidence tests; all three dial
     /// coordinates are explicit so a remedy cannot accidentally use defaults.

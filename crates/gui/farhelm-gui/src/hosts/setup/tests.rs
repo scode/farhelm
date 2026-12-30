@@ -143,7 +143,7 @@ fn painted(cx: &mut VisualTestContext) -> String {
 }
 
 /// The helm's refusal of a plan it no longer holds.
-const USED: &str = "This plan is no longer valid or was already used. Start the check again.";
+const USED: &str = "This request expired or was already used. Start the action again.";
 
 /// The reference screens' plan (`host-add-setup-plan`): the setup of `dev@new-box` the old app showed, now seven
 /// steps with their paths and explanations, for the screenshot golden.

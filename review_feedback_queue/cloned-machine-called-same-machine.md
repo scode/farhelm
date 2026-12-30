@@ -4,11 +4,11 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 
 ## TLDR
 
-A user clones a virtual machine that is already in their host list and wants to use both. Adding the copy is refused
-because another host already holds its ID, or an entry that reaches the copy turns red and says that its address "points
-to the same machine" as the original. That is false. The advice is to remove the original, which is a working host, or
-to change the address, which is already right. Update is refused for the same reason. Nothing says that a copied disk is
-the likely cause or how to give the copy its own ID.
+A user clones a virtual machine that is already in their host list and wants to use both. Add now explains that the host
+IDs match. An existing entry that reaches the copy still says that its address "points to the same machine" as the
+original. That is false. The advice is to remove the original, which is a working host, or to change the address, which
+is already right. Update is refused for the same reason. Nothing says that a copied disk is the likely cause or how to
+give the copy its own ID.
 
 ## Details
 
@@ -16,10 +16,9 @@ Suggested bucket: `other`. The dead end is complete, but cloning a machine that 
 
 `ensure_host_identity` (`crates/farhelm-supervisor/src/store.rs:6794`) returns a stored ID and creates one only when
 none is stored, so a copied state folder keeps it. The sentence is at
-`crates/gui/farhelm-gui/src/hosts/identity/phase.rs:586-598`, the advice at 724-732, and the refusal in Add host is
-`IdentityClaimedBeforeRegistration` (`crates/farhelm-helm/src/store.rs`, about 2729). Farhelm empties this state for its
-own sandbox snapshots, but no guidance for ordinary SSH hosts was found in the contracts or on the website. Reading the
-code, the way out is to stop Farhelm on the copy, delete its data folder there and start it again.
+`crates/gui/farhelm-gui/src/hosts/identity/phase.rs:586-598` and the advice at 724-732. Farhelm empties this state for
+its own sandbox snapshots, but no guidance for ordinary SSH hosts was found in the contracts or on the website. Reading
+the code, the way out is to stop Farhelm on the copy, delete its data folder there and start it again.
 
 Fix: say what is known, "This address answers with the same Farhelm ID as <original>", add a sentence for a copied
 machine with the steps, and describe the case on the website's hosts page.

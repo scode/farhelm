@@ -401,6 +401,12 @@ fn refused(message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(ProvisioningRequestError::Refused(message.into()))
 }
 
+/// A setup confirmation only authorizes the sandbox that was shown.
+/// Start again from Hosts so a replacement gets its own confirmation.
+fn stale_host_refusal() -> anyhow::Error {
+    refused("This Tensorlake host was removed or changed. Try again from Hosts.")
+}
+
 impl ProvisioningService {
     /// Validate and retain a free, local-only outer plan. A rerun preserves
     /// the row's sandbox and size, while reading its recipe's current settings.
@@ -1248,7 +1254,7 @@ impl ProvisioningService {
                         && row.session_owned == (plan.scope.ownership == CreationOwnership::Session)
                 })
             })
-            .ok_or_else(|| refused("this Tensorlake host was removed or changed; probe again"))?;
+            .ok_or_else(stale_host_refusal)?;
         if let Some(reason) = self.tensorlake_setup_refusal(&row, plan.host.is_some()) {
             return Err(refused(reason));
         }

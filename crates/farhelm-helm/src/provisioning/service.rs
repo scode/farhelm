@@ -666,10 +666,21 @@ fn unverified_identity_remedy(recorded: &str) -> String {
     )
 }
 
+/// The running supervisor and the installed binary can each rule out an
+/// Update after confirmation. Keep this local explanation out of host stderr.
+fn changed_update_target(refusal: String) -> BackendFailure {
+    BackendFailure::new(
+        format!(
+            "This host changed before Update could run, so Farhelm didn't update it: {refusal}"
+        ),
+        "",
+    )
+}
+
 /// UPDATE cannot use a completed hello without reestablishing the recorded identity.
 fn update_identity_unverified(recorded: &str) -> String {
     format!(
-        "UPDATE requires a verified identity. The supervisor {}",
+        "Farhelm can't update this host until its host ID is verified. The supervisor {}",
         unverified_identity_remedy(recorded)
     )
 }
@@ -1366,7 +1377,7 @@ impl ProvisioningService {
             && row.tailscale != requested_mode
         {
             return Err(ProvisioningRequestError::Refused(
-                "Change the Tailscale mode for this host in Host settings, then probe it again."
+                "Change the Tailscale setting for this host in Host settings, then try again."
                     .into(),
             )
             .into());
@@ -1745,11 +1756,12 @@ impl ProvisioningService {
                                 actual: Some(recorded),
                             }));
                         }
-                        FirstContactOutcome::Collision { owner } => {
+                        FirstContactOutcome::Collision { owner, owner_label } => {
                             return Err(anyhow::Error::new(HostStoreError::IdentityClaimed {
                                 host: row.id,
                                 identity,
                                 owner,
+                                owner_label,
                             }));
                         }
                         FirstContactOutcome::StaleAttempt { .. } => {
@@ -3969,15 +3981,7 @@ impl ProvisioningService {
                                 dial_state_dir.as_deref(),
                             )
                         }) {
-                            // This is the helm's own refusal and a complete
-                            // sentence, so it needs no second half (see
-                            // `BackendFailure::own` for a reason that does).
-                            return Err(BackendFailure::new(
-                                format!(
-                                    "the host changed since UPDATE planning and this helm must not update it: {refusal}"
-                                ),
-                                "",
-                            ));
+                            return Err(changed_update_target(refusal));
                         }
                         if let Some(refusal) = identity_refusal {
                             return Err(BackendFailure::new(refusal, ""));
@@ -4017,14 +4021,7 @@ impl ProvisioningService {
                                     )
                                 })
                         {
-                            // Keep the helm's refusal out of the host-stderr
-                            // slot, which would misattribute and quote it.
-                            return Err(BackendFailure::new(
-                                format!(
-                                    "the host changed since UPDATE planning and this helm must not update it: {refusal}"
-                                ),
-                                "",
-                            ));
+                            return Err(changed_update_target(refusal));
                         }
                         (
                             None,

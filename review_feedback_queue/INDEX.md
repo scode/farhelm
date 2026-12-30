@@ -1836,9 +1836,8 @@ consequences.
   ("Reconnect to this host now") reuses the dead SSH connection and times out for up to about a minute, although a fresh
   connection would work at once.
 
-- [`cloned-machine-called-same-machine.md`](cloned-machine-called-same-machine.md) — If a machine that already ran
-  Farhelm is cloned, the copy carries the same Farhelm ID; Farhelm says that both addresses are one machine and offers
-  only remedies that leave one of the two unusable.
+- [`cloned-machine-called-same-machine.md`](cloned-machine-called-same-machine.md) — Hosts describes two entries with a
+  shared ID as one machine. People who cloned a disk need a way to keep both machines usable.
 
 - [`retry-on-suspended-host-promises-reconnect.md`](retry-on-suspended-host-promises-reconnect.md) — On a suspended
   sandbox or container the first item in the host menu is Retry, "Reconnect to this host now"; it only checks again,

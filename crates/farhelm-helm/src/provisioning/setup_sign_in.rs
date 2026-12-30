@@ -516,9 +516,7 @@ impl SetupSignIn {
                         || row.destination != entry.stored
                         || row.ssh_access() != Some(route.access)
                     {
-                        anyhow::bail!(
-                            "The SSH connection settings changed. Start the check again."
-                        );
+                        anyhow::bail!("{}", super::http::ProvisioningRequestError::SshRouteChanged);
                     }
                     Some(guard)
                 } else {
