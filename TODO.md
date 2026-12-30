@@ -81,6 +81,11 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Select text in agent conversations.** Let me drag over a few words in a reply or Markdown table and paste just those
+  words. Support word and line selection and keep Copy table. Follow
+  [Select text in the transcript](efforts/direct-agent-experience.md#select-text-in-the-transcript). Effort:
+  `efforts/direct-agent-experience.md`. Plan: `plans/queue/transcript-text-selection.md`.
+
 - **Recover Antigravity history on Restart.** When Farhelm has no transcript to carry, ask Antigravity to replay the
   saved conversation if it can. Keep ordinary restarts fast. Follow
   [Restart after losing the transcript](efforts/direct-agent-experience.md#restart-after-losing-the-transcript). Effort:
