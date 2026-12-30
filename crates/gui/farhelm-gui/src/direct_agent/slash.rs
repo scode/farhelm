@@ -42,7 +42,8 @@
 //! not its header, into view, so in a list long enough to scroll, a highlight that wraps to `/model` or moves up into
 //! the agent's first row leaves that section's header just above the view. The row's own mark and pill still say
 //! whose it is. Scrolling to the header instead would need to know the direction of travel, and could not, in a menu
-//! capped to one row's height, leave the row itself wholly in view, which Enter on the default requires.
+//! capped to one row's height, leave even a single-line row wholly in view. An oversized default agent
+//! command needs its top edge in view for Enter, so the mark and pill sit beside the first line.
 //!
 //! ## Where it is drawn
 //!
@@ -51,7 +52,7 @@
 //! from the activity line down to the editor, the ask bar between them included, opened on
 //! [`Anchor::capped_to_room_above`] with [`MENU_MIN_ROOM`] as the least room: the layer manager lays the menu out at
 //! prepaint against the anchor's bounds in the frame being drawn, no taller than the room above it, and draws it not at
-//! all where one row does not fit (R-JARBF). The view only asks
+//! all where one compact row does not fit (R-JARBF). The view only asks
 //! ([`Slash::lacks_room`]) when a key arrives. An edit, a request for choices or Enter over a fragment can
 //! open the menu. The view catches Tab as `actions::FocusNext` on its way down.
 //!
@@ -111,7 +112,7 @@ const MENU_LABEL: &str = "Commands";
 
 /// How wide the menu is drawn, in pixels: a computed width rather than one taken from its content, so up to
 /// [`farhelm_proto::direct_agent::DIRECT_AGENT_MAX_LIST`] rows never make layout shape each label to size the list
-/// (R-MH2DV, R-44AXK). Long rows are cut at the edge.
+/// (R-MH2DV, R-44AXK).
 const MENU_WIDTH: f32 = 460.;
 
 /// The menu's height cap, foot included: the launcher's floating lists' 260 pixels. Lower still where the room
@@ -127,7 +128,7 @@ const MENU_MAX_HEIGHT: f32 = 260.;
 /// drawn one. Only Escape dismisses a pick the user hasn't written into the draft.
 pub(crate) const MENU_MIN_ROOM: f32 = 44.;
 
-/// Reserve this much outside the scroller only when a whole row will still fit (R-51AQN).
+/// Reserve this much outside the scroller only when a single-line row still fits (R-51AQN).
 pub(super) const MENU_FOOT_HEIGHT: f32 = 24.;
 
 /// The list's padding and the gap between rows, the launcher's floating lists'.
@@ -137,7 +138,7 @@ const ROW_GAP: f32 = 2.;
 /// Permission choices can span several lines. Count the detail lines at the same pitch we draw them.
 const PERMISSION_LINE: Pixels = px(17.);
 
-/// The width a row's text is cut to: the menu's, less the surface's and a compact row's borders and padding and the
+/// The width for a row's text: the menu's, less the surface's and a compact row's borders and padding and the
 /// list's padding.
 const TEXT_WIDTH: f32 = MENU_WIDTH - 2. * (1. + MENU_PAD + 1. + 7.);
 
@@ -147,9 +148,9 @@ const PART_GAP: f32 = 7.;
 
 /// The slot a command row keeps for its origin pill at its right, whatever the words before it: wide enough for the
 /// longest harness name the pill can hold ("Antigravity (Farhelm)") in the pill's small type. A slot of its own, rather
-/// than the pill taking what the words leave, is what keeps the pill visible when a long description is cut: the
-/// words are cut at their own computed width ([`COMMAND_TEXT_WIDTH`]) and can never push it out (R-44AXK). The slot
-/// clips what does not fit, so a harness with a longer product name needs a wider slot; a test measures every
+/// than the pill taking what the words leave, keeps it visible whether a long description wraps or gets cut
+/// within [`COMMAND_TEXT_WIDTH`] (R-44AXK). The slot clips what does not fit, so a harness with a
+/// longer product name needs a wider slot. A test measures every
 /// harness's name against it. The longest pill measures 125 px on Linux; the few pixels over that are slack for
 /// another platform's text shaping, and every one of them is taken from the words.
 pub(crate) const ORIGIN_WIDTH: f32 = 128.;
@@ -161,7 +162,7 @@ pub(crate) const PILL_WEIGHT: FontWeight = FontWeight::MEDIUM;
 pub(crate) const PILL_PAD_X: f32 = 6.;
 pub(crate) const PILL_BORDER: f32 = 1.;
 
-/// The width a command row's words are cut to: [`TEXT_WIDTH`] less the mark, the origin slot and the gaps between.
+/// The width for a command row's words: [`TEXT_WIDTH`] less the mark, the origin slot and the gaps between.
 const COMMAND_TEXT_WIDTH: f32 = TEXT_WIDTH - MARK_WIDTH - ORIGIN_WIDTH - 2. * PART_GAP;
 
 /// The word on the pill that marks a value command's current choice.
@@ -2287,6 +2288,8 @@ struct MenuFrames {
 #[derive(Clone, PartialEq)]
 struct Frame {
     rows: Rc<Shown>,
+    /// Unscrolled positions in entry order, excluding section headings.
+    row_bounds: Vec<Option<Bounds<Pixels>>>,
     in_view: Vec<SharedString>,
     offset: Pixels,
     viewport: Bounds<Pixels>,
@@ -2314,19 +2317,21 @@ impl Frame {
                         && bounds.size.height > viewport.size.height
                         && top < viewport.bottom()))
         };
+        let row_bounds: Vec<_> = rows
+            .children
+            .iter()
+            .map(|child| scroll.bounds_for_item(*child))
+            .collect();
         let in_view = rows
             .entries
             .iter()
-            .zip(&rows.children)
-            .filter(|(entry, child)| {
-                scroll
-                    .bounds_for_item(**child)
-                    .is_some_and(|b| whole(entry, b))
-            })
+            .zip(&row_bounds)
+            .filter(|(entry, bounds)| bounds.is_some_and(|b| whole(entry, b)))
             .map(|(entry, _)| row_id(entry))
             .collect();
         Self {
             rows,
+            row_bounds,
             in_view,
             offset,
             viewport,
@@ -2334,10 +2339,12 @@ impl Frame {
         }
     }
 
-    /// Arrows move only the highlight. They leave the click targets in place.
+    /// Moving the highlight matters to a click only if it moves the targets. Two long commands can
+    /// trade heights without changing either the viewport or the scroll offset.
     fn places_rows_like(&self, other: &Frame) -> bool {
         self.rows.draft == other.rows.draft
             && self.rows.entries == other.rows.entries
+            && self.row_bounds == other.row_bounds
             && self.offset == other.offset
             && self.viewport == other.viewport
     }
@@ -2561,7 +2568,7 @@ impl Render for SlashMenu {
                 children.push(heading(origin, agent, palette));
             }
             let selected = Some(index) == shown.highlighted.map(Highlight::index);
-            let option = || {
+            let option = |selected| {
                 row(
                     entry.clone(),
                     selected,
@@ -2574,7 +2581,8 @@ impl Render for SlashMenu {
             // Enter and clicks require a permission disclosure in full, even on a restoring /clear.
             // Size each such row in isolation at the list's inner width. Its wrapping is independent
             // of the foot, and checking every disclosure keeps the viewport steady as the highlight moves.
-            // One ordinary option gives us the pitch for all the single-line commands and choices.
+            // Measure an ordinary option unselected. The highlight can wrap even the first command.
+            // Letting that change the compact pitch would toggle the foot as the user arrows around.
             let disclosure = permission || matches!(entry, Entry::Restore(_));
             if can_reserve_foot && (disclosure || compact_pitch.is_none()) {
                 let borders = px(2.);
@@ -2582,7 +2590,7 @@ impl Render for SlashMenu {
                 let height = div()
                     .w(width)
                     .text_size(metrics::TEXT_MD)
-                    .child(option())
+                    .child(option(disclosure && selected))
                     .into_any_element()
                     .layout_as_root(
                         gpui::size(
@@ -2605,7 +2613,7 @@ impl Render for SlashMenu {
                     compact_pitch = Some(height + px(ROW_GAP));
                 }
             }
-            children.push(option().into_any_element());
+            children.push(option(selected).into_any_element());
         }
         // Keep the note inside the scrollable list so even the shortest popover still has room for a row.
         // It follows all the options, leaving their child indexes and the keyboard walk unchanged.
@@ -2793,9 +2801,9 @@ fn row_pill(
         .child(name)
 }
 
-/// One row: the command or choice as a host sentence (the agent's parts escaped, R-67S0N) cut at the menu's computed
-/// width, named by that sentence, with hover help saying what a click does (a choice's help also names the choice
-/// whole, which the cut may hide). Choice marks follow the words in their own pills, out of reach of the cut.
+/// The highlighted agent command wraps within its column so a keyboard user can read the description.
+/// Other agent commands get one line. Hover help gives the whole escaped sentence (R-67S0N) for either,
+/// and names choices in full too. Choice marks follow the words in their own pills, out of reach of the cut.
 /// A command row also shows whose it is
 /// ([`Origin`]): its mark before the words, its pill in a slot of its own after them, and its accessible name opening
 /// with the same name ("Farhelm command: /clear — …"), the app's words put before the sentence and never into it
@@ -2845,10 +2853,15 @@ fn row(
                 Some(description) => words.text(" — ").host(description),
                 None => words,
             };
-            (
-                words,
-                HoverHelp::tooltip("Send this command to the agent as a prompt"),
-            )
+            // A long description can run past the bottom of the tooltip. Keep the action at the top.
+            let help = HoverHelp::paragraphs([
+                HostSentence::new(SharedString::from(format!("{id}-action")))
+                    .text("Send this command to the agent as a prompt"),
+                words
+                    .clone()
+                    .with_id(SharedString::from(format!("{id}-help"))),
+            ]);
+            (words, help)
         }
         Entry::Choice {
             command,
@@ -2902,18 +2915,24 @@ fn row(
         match origin {
             Some(origin) => {
                 let (icon, ink) = agent.mark(origin, selected, palette);
+                let wraps = selected && matches!(entry, Entry::Agent { .. });
+                let column = div().flex_none().w(command_width);
+                let column = if wraps {
+                    column
+                        .line_clamp(metrics::TOOLTIP_MAX_LINES)
+                        .text_ellipsis()
+                } else if matches!(entry, Entry::Restore(_)) {
+                    column
+                } else {
+                    column.truncate()
+                };
                 div()
                     .flex()
                     .items_center()
+                    .when(wraps, |row| row.items_start())
                     .gap(px(PART_GAP))
                     .child(command_glyph(icon, ink))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(command_width)
-                            .when(!matches!(entry, Entry::Restore(_)), |el| el.truncate())
-                            .child(words.named_by_parent()),
-                    )
+                    .child(column.child(words.named_by_parent()))
                     .child(pill_slot(
                         ORIGIN_WIDTH,
                         row_pill(origin_pill_id(&id), agent.name(origin), selected, palette),
@@ -2946,9 +2965,8 @@ fn row(
         })
 }
 
-/// A slot `width` wide at a row's right holding `pill` against its right edge. The slot's width is fixed so the words
-/// before it can be cut at a computed width (R-44AXK) that never reaches the pill, and it clips a pill wider than
-/// itself rather than growing; the tests measure each pill's words against their slot.
+/// Keep the pill at the right edge while the words before it wrap or truncate in their own column
+/// (R-44AXK). The slot clips a wider pill, so tests measure each pill's words against its slot.
 fn pill_slot(width: f32, pill: impl IntoElement) -> impl IntoElement {
     div()
         .flex_none()

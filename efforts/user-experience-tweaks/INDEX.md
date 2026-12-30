@@ -16,7 +16,7 @@
 - [Launch templates](#launch-templates) (1)
 - [Launcher](#launcher) (32)
 - [Notifications and feedback](#notifications-and-feedback) (1)
-- [Prompts and forms](#prompts-and-forms) (9)
+- [Prompts and forms](#prompts-and-forms) (8)
 - [Requests and approvals](#requests-and-approvals) (3)
 - [Sessions and window controls](#sessions-and-window-controls) (28)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
@@ -441,10 +441,6 @@
 - [`failed-attachment-talks-of-paths.md`](failed-attachment-talks-of-paths.md) — In an Antigravity (Farhelm) prompt, a
   failed upload ends with "not uploaded, and no path was inserted", though files there are attached and never inserted
   as paths.
-
-- [`agent-command-descriptions-unreadable.md`](agent-command-descriptions-unreadable.md) — The slash menu cuts an agent
-  command's name and description to about 40 characters, and hovering shows only "Send this command to the agent as a
-  prompt", so users can't read what the command does.
 
 - [`permission-mode-shown-not-changeable.md`](permission-mode-shown-not-changeable.md) — An Antigravity (Farhelm)
   session shows Permissions beside Model and Effort, but unlike those it has no command to change it, and nothing says

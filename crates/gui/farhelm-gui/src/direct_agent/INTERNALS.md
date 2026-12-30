@@ -97,20 +97,24 @@ links are found and followed.
   command or Enter on a matching fragment after dismissal without Escape. Enter on typed bare `/model` or `/effort`,
   trailing spaces included, requests choices even after Escape. Keep the draft and explain missing choices, a waiting
   blocking form or too little room (history and presentation limits in detail). Freeze rows except one late batch of
-  agent commands. Keep origin marks, headers, pills and accessible prefixes. Highlight the pick, nothing if absent. With
-  no pick, prefer exact match, current choice or first row. One check covers Enter, Tab and clicks (visibility, 400 ms
-  and early keys in detail). Refuse withdrawn rows. The menu delays forms (R-YC4WY). Escape cancels dictation first.
-  Built-ins never queue. Show host-accepted selections on the strip. Freeze separate current and selection marks in the
-  menu, including their accessible names. Explain an idle pick's lifetime in both choice menus and the strip's
-  accessible description (phase conditions in detail). Outside composition, plain Page Up and Page Down from the editor
-  scroll an overflowing choice menu with a note without moving the highlight. An unverified pair never settles a setting
-  on reconnect. Clicks and `/clear` require the conversation shown uncovered. `/clear` keeps chips. For live permissions
-  require a fresh activation of a fully visible, unchanged offer. Where the foot fits with one whole row, it shows the
-  key hint under R-P8XKC and how many lines remain out of view below. Refuse clears and setting submissions locally
-  while a blocking form waits (R-P8XKC). While a model or effort change is unanswered, also show this viewer's escaped
-  input refusal beside the editor without attribution unless a permission answer is in flight. If the setting wait ends
-  without the requested value while scrolled up and no refusal shows, warn of uncertainty and point to the bottom. Keep
-  the reader's place and clear either copy on reconnect.
+  agent commands. Keep origin marks, headers, pills and accessible prefixes. Agent command hover help explains the
+  action first, then shows the escaped name and description as far as the window's height allows. Wrap the highlighted
+  agent command to at most eight lines and keep the others on one. A highlight that moves rows changes click placement.
+  Highlight the pick, nothing if absent. With no pick, prefer exact match, current choice or first row. One check covers
+  Enter, Tab and clicks (visibility, 400 ms and early keys in detail). Refuse withdrawn rows. The menu delays forms
+  (R-YC4WY). Escape cancels dictation first. Built-ins never queue. Show host-accepted selections on the strip. Freeze
+  separate current and selection marks in the menu, including their accessible names. Explain an idle pick's lifetime in
+  both choice menus and the strip's accessible description (phase conditions in detail). Outside composition, plain Page
+  Up and Page Down from the editor scroll an overflowing choice menu with a note without moving the highlight. An
+  unverified pair never settles a setting on reconnect. Clicks and `/clear` require the conversation shown uncovered.
+  `/clear` keeps chips. For live permissions require a fresh activation of a fully visible, unchanged offer. Where the
+  foot fits with a row, show the key hint under R-P8XKC and how many lines remain out of view below. Count agent
+  commands at one line and permission disclosures in full. Omit the foot if a permission choice or a restoring `/clear`
+  fits in full only without it. Refuse clears and setting submissions locally while a blocking form waits (R-P8XKC).
+  While a model or effort change is unanswered, also show this viewer's escaped input refusal beside the editor without
+  attribution unless a permission answer is in flight. If the setting wait ends without the requested value while
+  scrolled up and no refusal shows, warn of uncertainty and point to the bottom. Keep the reader's place and clear
+  either copy on reconnect.
 
 **Keys, attachments, drafts and copy**
 
@@ -908,7 +912,8 @@ filling anything. Otherwise fill in the command and open its choices. During a h
 choices. Carry the gesture's mark (R-35JH4).
 
 Cap the never-focus popover (R-RWZ0K, R-9B0KF) above activity, request and editor together (R-JARBF, R-N40W8). Shift+Tab
-reaches the transcript without closing. Clicking refocuses the editor (R-7Q1B1, R-J71VR). Hover only shades (R-9GM3R).
+reaches the transcript without closing. Clicking refocuses the editor (R-7Q1B1, R-J71VR). Hover shades a row without
+moving the highlight (R-9GM3R).
 
 Freeze commands, choices, order, current marks and selection marks per opening. Append late commands once to an empty
 agent section. Keep the highlight. Typing filters. During composition keep prior rows but run nothing. If nothing
@@ -923,6 +928,14 @@ the whole note even where only one row fits. Shift+Page Up and Shift+Page Down s
 Compute width for up to 512 entries (R-44AXK). Use R-48XTJ's marks (Terminal and “Agent” until listed) in highlighted
 ink when selected, otherwise harness colors for agents (R-AVK7G, R-KZ1EX). Headers never highlight. Choices omit origin
 labels.
+
+Give each agent command paragraph hover help (R-VVCRW, R-95RYK). Say what clicking does first so even a very long
+description leaves that visible. Then show the full command and its description, if any, both escaped and clipped only
+by the window's height (R-AVV1M).
+
+Wrap the highlighted agent command within the command text column up to `TOOLTIP_MAX_LINES` (eight lines). Keep the
+other agent commands on one line. In both cases cut excess text with an ellipsis and keep the origin pill whole
+(R-QHC43). Moving the highlight can move the rows, which counts as a change of placement for clicks.
 
 Enter, Tab and clicks share one check (R-G9KB0, R-TS3VJ, R-YT23K).
 
@@ -952,7 +965,10 @@ highlight or tab to it.
 
 Below the scrolling rows, a menu's fixed foot holds its key hint (R-P8XKC) and how many lines are out of view below. The
 count goes down as the user scrolls and is gone at the end. Leave the foot out where the room above the anchor can't
-hold it and one whole row. It changes neither `child_indexes` nor `MENU_MIN_ROOM`.
+hold it and one row. Measure agent commands at one line and permission disclosures in full, regardless of the highlight.
+A wrapped agent command taller than the room left follows the oversized-row exception. Leave the foot out if a
+permission choice or a restoring `/clear` fits in full only without it. The foot changes neither `child_indexes` nor
+`MENU_MIN_ROOM`.
 
 Built-ins never queue. Require a live connection and ready agent. Otherwise explain and keep the draft. Turns allow
 setting changes. Clicks and Farhelm's `/clear` require this connection's conversation shown without reconnect card or
@@ -985,6 +1001,11 @@ test:tests/action_notes.rs::refusal_text_survives_the_rebuilt_transcript,
 test:tests/action_notes.rs::a_refusal_may_answer_a_permission,
 test:tests/slash_menu.rs::a_permission_refusal_survives_a_new_run,
 test:tests/slash_menu.rs::the_menu_foot_leaves_room_for_a_whole_row,
+test:tests/slash_menu.rs::agent_command_help_names_the_action_before_the_escaped_command,
+test:tests/slash_menu.rs::only_the_highlighted_agent_command_wraps,
+test:tests/slash_menu.rs::a_click_waits_for_the_wrapped_highlight_to_be_shown,
+test:tests/slash_menu.rs::the_bottom_command_scrolls_into_view_as_it_wraps,
+test:tests/slash_menu.rs::an_oversized_agent_command_runs_on_the_first_enter,
 test:tests/slash_menu.rs::the_menu_counts_down_to_the_last_line,
 test:tests.rs::ime_upload_commit_edits_the_returned_word,
 test:tests.rs::ime_upload_remount_drops_the_changed_command_pick,
