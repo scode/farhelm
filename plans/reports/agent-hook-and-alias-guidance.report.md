@@ -61,3 +61,27 @@ Astra reviewed each draft at medium effort. The review caught missing screenshot
 wrapper runs and whether it expands placeholders. The three-part spec review led to local corrections to summaries and a
 comment. Gemini 4 Neon reviewed the whole stack at high effort. Both wording suggestions were applied, clarifying who
 asks next time and matching the reminder switch and error.
+
+### Landing
+
+This plan landed alone. Since the drafts were based, Settings started showing the helm's reason when a save fails. I
+resolved the conflict so the error names conversation tracking reminders and still shows that reason. The new Settings
+search and template feedback share controls with this change. The setup question still waits for saves and keeps the
+deletion warning visible. Changes to notifications and dictation affected separate controls.
+
+The independent interaction review and all three parts of the spec review passed after that repair. Gemini 4 Neon
+reviewed the wording again. I kept “before the program starts” because the post-clone command already runs in the
+session's terminal.
+
+The SSH worker was unreachable. On x86_64 Linux boats, `cargo nextest run --locked -p farhelm-gui --lib -E …` passed all
+1,985 selected launcher, Settings, template dispatch and reminder tests (b2eee1e1-5d53-4e02-b44e-4f725f8ff12e).
+`python3 scripts/check-gui-goldens.py` matched all 892 pictures (deefcf71-5fa4-46d7-b3fd-8ae12d1acad4).
+
+Ran `git diff --check`, `cargo fmt --check`, `dprint check …`, `python3 -B scripts/spec-for check`,
+`python3 scripts/check-agents-md.py`, `python3 -B scripts/todo-picker.py check`,
+`python3 releasing/check-changelog.py format` and `python -B scripts/check-test-sleeps.py`. All passed. Spec and
+instruction checks printed warnings.
+
+Reused the Clippy comparison on a4cecf1e, 509a9ae6 and 5edab350 for the decision above. The only change to the patch was
+a string literal in the reminder error. The comparison establishes the origin of those five diagnostics, not a passing
+strict lint run. Skipped wider and Mac suites because no platform or launch mechanism changed.
