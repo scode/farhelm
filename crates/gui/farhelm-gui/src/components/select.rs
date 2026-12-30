@@ -17,9 +17,9 @@
 //!   ([`crate::notices_bell::window_cap`], as the session row's menu is) and scrolls what does not fit, keeping the
 //!   focused option in view ([`focus::scroll_region`]): the layer manager only shifts a popover back inside the content
 //!   area, which it can do only for one no taller than the area, and a select with many options (ntfy quiet hours' 24
-//!   hours) would otherwise run past the window's bottom. Opening it moves focus to the chosen option (to the first
-//!   available one when the chosen one cannot be chosen), scrolled into view; Up and Down walk the options that can be
-//!   chosen, as in every menu, and the pointer moves the same highlight; Enter, Space or a click chooses and closes;
+//!   hours) would otherwise run past the window's bottom. The opening highlight defaults to the chosen option
+//!   (or the first available one). The panel handles arrows and Home/End (R-D7J94). Typing can open the list
+//!   on a match or move the same highlight in an open list (R-PNDBS). Enter, Space or a click chooses and closes.
 //!   Escape, a press outside or a press on the closed control closes without choosing. Closing returns focus to the
 //!   closed control. GPUI Kit's `Select` is banned (it draws its own overlay), so this is the component layer's own.
 //! - **Keys on the closed control** are WebKit's on macOS, where the old app shipped: Space, Up and Down open the list
@@ -33,8 +33,8 @@
 //! - **Focus** follows the pop-up rule ([`focus::OnPress::Focus`]): a press on it focuses it on every platform, and Tab
 //!   reaches it even on macOS with Keyboard navigation off, where Tab skips ordinary buttons (R-HHRNV).
 //!   With the button rule it would drop out of Tab's order there.
-//! - **No state of its own** but whether its list is open: its owner says which value is chosen and hears each choice
-//!   ([`Select::on_choose`]), as with the checkbox, so a refused change can put the old value back by drawing it. A
+//! - **The owner holds the value** and hears each choice. The typed prefix lives only as long as the open list
+//!   does. As with the checkbox, the owner can refuse a change from [`Select::on_choose`] by drawing the old value. A
 //!   choice of the option already chosen closes the list and tells the owner nothing, as a native select fired no
 //!   change for it. A control for which a repeat choice means something, such as a retry or a confirmation, uses
 //!   [`Select::on_pick`].
@@ -55,7 +55,6 @@
 //! orchestrator chose "exactly" for the launcher's floating lists on 2026-11-14). The arrow keys wrap from the last
 //! option to the first, as in every menu here; the native menu stopped at the ends. The old "Choose a recipe"
 //! placeholder was also a disabled first entry of the list; here a placeholder shows in the closed control only.
-//! Typing a letter to jump to an option is not built.
 //!
 //! An option's label is the app's own words ([`SelectOption::new`]) or a sentence that holds a host's value
 //! ([`SelectOption::sentence`]): a recipe's label can be right-to-left text, which drawn as part of a plain string would
@@ -66,12 +65,12 @@ use std::rc::Rc;
 
 use gpui::{
     App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle, InteractiveElement,
-    IntoElement, Keystroke, Modifiers, ParentElement, Render, RenderOnce, Role, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
+    IntoElement, KeyDownEvent, Keystroke, Modifiers, ParentElement, Render, RenderOnce, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px, svg,
 };
 
-use super::{Handler, HoverHelp, MainAction, MenuItem};
+use super::{Handler, HoverHelp, MainAction, MenuItem, Typeahead, typeahead_char};
 use crate::assets::Icon;
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, Line};
@@ -85,6 +84,9 @@ const MIN_HEIGHT: f32 = 36.;
 
 /// What a choice does with the chosen option's value.
 type OnChoose = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
+
+/// The options as of the opening gesture, before the list takes focus.
+type RefreshOptions = Rc<dyn Fn(&mut App) -> Vec<SelectOption>>;
 
 /// One option of a [`Select`]: the value its owner stores, the words shown for it, and its hover help.
 #[derive(Clone)]
@@ -184,7 +186,7 @@ pub struct Select {
     on_choose: Option<OnChoose>,
     include_reselection: bool,
     on_enter: Option<MainAction>,
-    before_open: Option<MainAction>,
+    before_open: Option<RefreshOptions>,
     focus: Option<FocusHandle>,
     look: SelectLook,
 }
@@ -227,11 +229,12 @@ impl Select {
         }
     }
 
-    /// Refresh a changing list (e.g. attached microphones) on either keyboard or pointer open.
-    /// The list picks its initial focus from the previous frame's choices. The owner's
-    /// next draw updates the open list before it paints. Handles follow values, so use
-    /// `retained()` to keep the focus target if the chosen device disappeared.
-    pub(crate) fn before_open(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+    /// Return the same options the owner will draw after refreshing (e.g. attached microphones).
+    /// Waiting for that draw would match the opening keystroke against the old list.
+    pub(crate) fn before_open(
+        mut self,
+        handler: impl Fn(&mut App) -> Vec<SelectOption> + 'static,
+    ) -> Self {
         self.before_open = Some(Rc::new(handler));
         self
     }
@@ -318,46 +321,27 @@ impl Select {
         self.focus = Some(handle.clone());
         self
     }
-
-    /// The options the list shows: the retained value first when there is one (see [`Select::retained`]), then the
-    /// options.
-    fn entries(&self) -> Vec<SelectOption> {
-        let retained = match (&self.chosen, &self.retained) {
-            (Some(chosen), Some((label, help)))
-                if !self.options.iter().any(|option| &option.value == chosen) =>
-            {
-                Some(SelectOption::new(
-                    chosen.clone(),
-                    label.clone(),
-                    help.clone(),
-                ))
-            }
-            _ => None,
-        };
-        retained
-            .into_iter()
-            .chain(self.options.iter().cloned())
-            .collect()
-    }
 }
 
 /// What a key pressed on the closed control does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ClosedKey {
+enum ClosedKey<'a> {
     /// Open the list.
     Open,
+    /// Open with this character already part of the list's search.
+    Typeahead(&'a str),
     /// Not the select's: the key goes on to whatever holds the control.
     PassOn,
 }
 
-/// The closed control's own keys, in one place (see the module docs): Space, Up and Down open the list, as WebKit's
-/// select did on macOS, and so do Alt+Down and Alt+Up. Everything else goes on, Enter included: WebKit submitted the
-/// form on a closed select's Return. When the owner gave its main action, the choice controls' shared Enter rule
+/// Typing opens the list and seeds its search even on a miss. Space, Up, Down, Alt+Down and Alt+Up open it
+/// without a search. Everything else goes on, Enter included. WebKit submitted the form on a closed select's
+/// Return. When the owner gave its main action, the choice controls' shared Enter rule
 /// ([`super::enter_choice`]) takes Enter before these keys are asked. A held key opens nothing, so a repeat that
 /// arrives after the list closed does not reopen it. These are key listeners, and GPUI dispatches key bindings first: a
 /// binding for `up` or `down` in a context around the select (only the menu context binds them today) would take the
 /// arrows before they reach it.
-fn closed_key(keystroke: &Keystroke, held: bool) -> ClosedKey {
+fn closed_key(keystroke: &Keystroke, held: bool) -> ClosedKey<'_> {
     if held {
         return ClosedKey::PassOn;
     }
@@ -365,7 +349,7 @@ fn closed_key(keystroke: &Keystroke, held: bool) -> ClosedKey {
     match keystroke.key.as_str() {
         "space" if plain => ClosedKey::Open,
         "up" | "down" if plain || keystroke.modifiers == Modifiers::alt() => ClosedKey::Open,
-        _ => ClosedKey::PassOn,
+        _ => typeahead_char(keystroke).map_or(ClosedKey::PassOn, ClosedKey::Typeahead),
     }
 }
 
@@ -380,8 +364,8 @@ struct SelectState {
     closed_by_press: bool,
 }
 
-/// What the list shows and does, as the closed control last drew it: refreshed on every frame while the list is open,
-/// so an option that becomes unavailable, or a value chosen elsewhere, shows in the open list too.
+/// The owner supplies the list's options on each draw and can refresh them on open
+/// so the first key sees the same options as the first frame.
 #[derive(Clone)]
 struct Choices {
     /// The select's id, which the options' element ids start with.
@@ -395,6 +379,19 @@ struct Choices {
 }
 
 impl Choices {
+    /// The chosen value can disappear or come back between drawing the control and opening
+    /// its list. Apply [`Select::retained`] to each snapshot independently.
+    fn retain_chosen(&mut self, retained: Option<&(SharedString, HoverHelp)>) {
+        if let (Some(chosen), Some((label, help))) = (&self.chosen, retained)
+            && self.entry(chosen).is_none()
+        {
+            self.entries.insert(
+                0,
+                SelectOption::new(chosen.clone(), label.clone(), help.clone()),
+            );
+        }
+    }
+
     /// The entry whose value is `value`, if any.
     fn entry(&self, value: &SharedString) -> Option<&SelectOption> {
         self.entries.iter().find(|entry| &entry.value == value)
@@ -423,14 +420,15 @@ impl RenderOnce for Select {
             |_, _| SelectState::default(),
         );
         let enabled = !self.disabled;
-        let choices = Choices {
+        let mut choices = Choices {
             id: self.id.clone(),
             label: self.label.clone(),
-            entries: self.entries(),
+            entries: self.options,
             chosen: self.chosen.clone(),
             on_choose: self.on_choose.clone(),
             include_reselection: self.include_reselection,
         };
+        choices.retain_chosen(self.retained.as_ref());
 
         // The list follows what its owner draws now. Written without a notify: the list is drawn later in this same
         // frame, in the overlay, so it reads the fresh copy without asking for another frame.
@@ -548,7 +546,8 @@ impl RenderOnce for Select {
         }
 
         let opening = Rc::new(Opening {
-            before_open: self.before_open.clone(),
+            before_open: self.before_open,
+            retained: self.retained,
             state,
             anchor: anchor.clone(),
             choices,
@@ -564,10 +563,13 @@ impl RenderOnce for Select {
                 if super::enter_choice(event, on_enter.as_ref(), |_, _| {}, window, cx) {
                     return;
                 }
-                if closed_key(&event.keystroke, event.is_held) == ClosedKey::Open {
-                    cx.stop_propagation();
-                    on_key.open(window, cx);
-                }
+                let initial = match closed_key(&event.keystroke, event.is_held) {
+                    ClosedKey::Open => None,
+                    ClosedKey::Typeahead(letter) => Some(letter),
+                    ClosedKey::PassOn => return,
+                };
+                cx.stop_propagation();
+                on_key.open(initial, window, cx);
             })
             .on_any_mouse_down(move |_, window, cx| on_press.press(window, cx));
         // A pointer click opens the list (a press already closed an open one). GPUI's keyboard "click" (the release
@@ -579,7 +581,8 @@ impl RenderOnce for Select {
 
 /// Everything the closed control needs to open its list: its state, its anchor and what the list shows.
 struct Opening {
-    before_open: Option<MainAction>,
+    before_open: Option<RefreshOptions>,
+    retained: Option<(SharedString, HoverHelp)>,
     state: Entity<SelectState>,
     anchor: Anchor,
     choices: Choices,
@@ -615,23 +618,29 @@ impl Opening {
             .state
             .update(cx, |state, _| std::mem::take(&mut state.closed_by_press));
         if !closed_by_press {
-            self.open(window, cx);
+            self.open(None, window, cx);
         }
     }
 
-    /// Open the list below the control, focus on the chosen option, unless it is open already or there is nothing to
-    /// list.
-    fn open(&self, window: &mut Window, cx: &mut App) {
+    /// All opening gestures run the same refresh. A typed character belongs to the new list,
+    /// even on a miss, so the next key extends the same prefix (R-G9FHQ).
+    fn open(&self, initial_letter: Option<&str>, window: &mut Window, cx: &mut App) {
         if self.open_layer(window, cx).is_some() {
             return;
         }
         let mark = Mark::take(cx);
+        let mut choices = self.choices.clone();
         if let Some(refresh) = &self.before_open {
-            refresh(window, cx);
+            choices.entries = refresh(cx);
+            choices.retain_chosen(self.retained.as_ref());
         }
-        let list = cx.new(|cx| SelectList::new(self.choices.clone(), cx));
+        let list = cx.new(|cx| SelectList::new(choices, cx));
         // A select with no options opens nothing, as there is nowhere for focus to go.
-        let Some(start) = list.read(cx).start() else {
+        let Some(start) = list.update(cx, |list, cx| {
+            initial_letter
+                .and_then(|letter| list.match_letter(letter, None, cx))
+                .or_else(|| list.start())
+        }) else {
             return;
         };
         let container = cx.focus_handle();
@@ -662,9 +671,10 @@ struct SelectList {
     /// The panel's scroll position, kept across frames so a list capped at the content area stays where the wheel or
     /// a keyboard move scrolled it.
     scroll: ScrollHandle,
-    /// The opening highlight and its focus generation. An early arrow away and back
-    /// can return to this row before the first reveal (R-P2EH0).
+    /// The actual opening highlight and its focus generation.
+    /// An early arrow away and back can return to this row before the first reveal (R-P2EH0).
     reveal_target: Option<(FocusHandle, u64)>,
+    typeahead: Typeahead,
 }
 
 impl SelectList {
@@ -680,11 +690,12 @@ impl SelectList {
             layer: None,
             scroll: ScrollHandle::new(),
             reveal_target: None,
+            typeahead: Typeahead::default(),
         }
     }
 
-    /// Where focus starts: the chosen option, or the first that can be chosen when the chosen one cannot (or nothing
-    /// is chosen), or the first of all when none can. `None` only for a list of no options.
+    /// Without a match, prefer the chosen option if available. Otherwise start on the first available
+    /// option, or the first row if none can be chosen. Only an empty list has no starting point.
     fn start(&self) -> Option<FocusHandle> {
         let available = |entry: &&SelectOption| entry.unavailable.is_none();
         let chosen = self
@@ -699,6 +710,54 @@ impl SelectList {
         entry
             .and_then(|entry| self.handles.get(&entry.value))
             .map(|handle| handle.clone().tab_stop(true))
+    }
+
+    /// Match what the user sees, including escaped host text (R-3K9DF). The underlying value
+    /// still keys the handle, and only an explicit pick sends it to the owner.
+    fn match_letter(
+        &mut self,
+        letter: &str,
+        current: Option<usize>,
+        cx: &App,
+    ) -> Option<FocusHandle> {
+        let names: Vec<_> = self
+            .choices
+            .entries
+            .iter()
+            .map(|entry| {
+                entry
+                    .unavailable
+                    .is_none()
+                    .then(|| entry.label.accessible_text())
+            })
+            .collect();
+        let index = self
+            .typeahead
+            .advance(letter, crate::ticker::wall_now(cx), current, &names)?;
+        let entry = &self.choices.entries[index];
+        self.handles
+            .get(&entry.value)
+            .map(|handle| handle.clone().tab_stop(true))
+    }
+
+    /// Cycle relative to the current highlight, which the pointer or arrows may have moved
+    /// since the last character. A miss leaves that highlight alone.
+    fn type_ahead(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(letter) = typeahead_char(&event.keystroke) else {
+            return;
+        };
+        cx.stop_propagation();
+        if event.is_held {
+            return;
+        }
+        let current = self.choices.entries.iter().position(|entry| {
+            self.handles
+                .get(&entry.value)
+                .is_some_and(|handle| handle.is_focused(window))
+        });
+        if let Some(target) = self.match_letter(letter, current, cx) {
+            focus::jump_to_menu_item(&target, window, cx);
+        }
     }
 }
 
@@ -756,6 +815,7 @@ impl Render for SelectList {
         // module docs). The items keep their full height: none is a scroll container, so the flex column does not
         // shrink them below their content.
         let panel = layers::panel(cx)
+            .on_key_down(cx.listener(Self::type_ahead))
             .id(ElementId::Name(format!("{id}-list").into()))
             .debug_selector(move || format!("{id}-list"))
             .role(Role::MenuListPopup)
@@ -797,28 +857,38 @@ fn choose(list: &WeakEntity<SelectList>, value: &SharedString, window: &mut Wind
 mod key_tests {
     use super::*;
 
-    /// Why this matters: the closed control's keys are the native pop-up's, and Enter in particular must reach the
-    /// dialog around the select rather than open it, or the launcher's Enter could never run Launch from a select.
-    /// Specified: Space, Up, Down, Alt+Down and Alt+Up open the list; Enter, Escape, a letter, a modified Space or Down,
-    /// and any held key go on.
+    /// Typing opens with a prefix and the regular opening gestures start without one.
+    /// Keep shortcuts, held keys and Enter out of both paths so the dialog can handle Enter.
     #[test]
     fn the_closed_control_opens_on_space_and_the_arrows_and_passes_enter_on() {
-        let key =
-            |chord: &'static str, held: bool| closed_key(&Keystroke::parse(chord).unwrap(), held);
+        let key = |chord: &'static str| Keystroke::parse(chord).unwrap().with_simulated_ime();
         for chord in ["space", "up", "down", "alt-down", "alt-up"] {
-            assert_eq!(key(chord, false), ClosedKey::Open, "{chord} opens");
+            assert_eq!(
+                closed_key(&key(chord), false),
+                ClosedKey::Open,
+                "{chord} opens"
+            );
         }
         for chord in [
             "enter",
             "escape",
-            "a",
+            "ctrl-a->a",
+            "alt-a->a",
+            "cmd-a->a",
+            "fn-a->a",
             "shift-space",
             "ctrl-down",
             "shift-down",
             "tab",
         ] {
-            assert_eq!(key(chord, false), ClosedKey::PassOn, "{chord} goes on");
+            assert_eq!(
+                closed_key(&key(chord), false),
+                ClosedKey::PassOn,
+                "{chord} goes on"
+            );
         }
-        assert_eq!(key("down", true), ClosedKey::PassOn, "a held key goes on");
+        assert_eq!(closed_key(&key("down"), true), ClosedKey::PassOn);
+        assert_eq!(closed_key(&key("A"), false), ClosedKey::Typeahead("A"));
+        assert_eq!(closed_key(&key("a"), true), ClosedKey::PassOn);
     }
 }

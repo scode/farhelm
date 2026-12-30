@@ -5,13 +5,13 @@
 //!
 //! - **Closed**, the button shows the chosen host's mark, its name, and its phase in parentheses while it is not
 //!   connected. Enter on it presses the main action, under the choice controls' Enter rule; a click, Space or an arrow
-//!   opens the list.
+//!   opens the list, as does typing a name prefix.
 //! - **Open**, the list shows every host in registry order (hosts owned by an environment only when already chosen),
 //!   then the offered new environments. Unavailable hosts still show their phase and can be taken. The list is the
 //!   layer manager's non-focusing popover: focus and every key stay on the
-//!   button. Up and Down move the highlight (stopping at the ends), Home and End jump, a typed letter jumps to the next
-//!   host whose name starts with what was typed in the last second (the same letter again cycles among them), Enter or
-//!   Space picks the highlighted host, and a click picks the one clicked. Escape, a press outside and focus leaving the
+//!   button. Up and Down move the highlight (stopping at the ends), Home and End jump, and typing tries a longer
+//!   name prefix before cycling on a repeated key (R-VEBV5). Enter or Space picks the highlighted host
+//!   subject to R-G9KB0 and R-P2EH0. A click picks the one clicked. Escape, a press outside and focus leaving the
 //!   button close it without a choice.
 //! - **Held** (Restart with and Replace with keep the source's host), the row shows the host as text, wrapped so that
 //!   its phase is never cut off. Hover help repeats the name.
@@ -26,8 +26,6 @@
 //!
 //! [`LaunchDraft::choose_registered_host`]: crate::launcher::draft::LaunchDraft::choose_registered_host
 
-use std::time::{Duration, SystemTime};
-
 use farhelm_proto::ui_channel::HostView;
 use farhelm_proto::{LaunchTarget, ProviderKind};
 use gpui::{
@@ -39,7 +37,8 @@ use gpui::{
 use super::Launcher;
 use crate::assets::Icon;
 use crate::components::{
-    Button, HoverHelp, OptionRow, Role, Tier, option_heading, with_hover_help,
+    Button, HoverHelp, OptionRow, Role, Tier, Typeahead, option_heading, typeahead_char,
+    with_hover_help,
 };
 use crate::environment_ui::{LaunchAvailability, ProviderUi};
 use crate::focus::{self, Mark};
@@ -52,9 +51,6 @@ use crate::theme::{self, metrics};
 
 /// The menu can be wide enough to name a longer host without widening the address field's Host segment.
 const PICKER_MIN_WIDTH: f32 = 168.;
-/// How long typed letters keep adding to one name prefix before the next letter starts a new one (the old picker's
-/// one second).
-const TYPEAHEAD: Duration = Duration::from_secs(1);
 /// Leave room for the two group headings and both environment offers with three existing hosts. Longer menus scroll.
 const LIST_MAX_HEIGHT: f32 = 280.;
 /// The list's widest, the old `max-width: 30em` at 14-pixel text; a longer host name wraps in its row.
@@ -72,9 +68,13 @@ pub(super) struct HostPicker {
     layer: Option<LayerId>,
     /// The highlighted choice's identity. New hosts and account replies can change the rows while the list is open.
     active: Option<HostChoiceId>,
-    /// What was typed for typeahead, lower-cased, and when its last letter came (the ticker's wall clock, which tests
-    /// control).
-    typed: Option<(String, SystemTime)>,
+    typeahead: Typeahead,
+    /// The button gets the keys, but only the open list knows where it drew the highlight.
+    rows: Option<WeakEntity<HostRows>>,
+    /// Even a move to the same host needs a fresh reveal if the user scrolled it away.
+    highlighted_at: Option<Mark>,
+    /// Only an arrow selection gets the Enter exception in R-P2EH0.
+    by_arrow: bool,
     /// Where the button is drawn, for the list to open under it; refreshed every frame.
     anchor: Option<Anchor>,
     /// Why the opening did not keep its source's host, said under the row until the user picks a host
@@ -110,13 +110,38 @@ impl HostChoice {
     /// Match a menu row by its name. Phase, description and qualification do not affect typeahead.
     fn typeahead_name(&self) -> String {
         match self {
-            Self::Existing(host) => display_name(host).raw().to_lowercase(),
-            Self::New(target) => ProviderUi(target.provider()).segment().to_lowercase(),
+            Self::Existing(host) => display_name(host).raw().to_owned(),
+            Self::New(target) => ProviderUi(target.provider()).segment().to_owned(),
         }
     }
 }
 
 impl Launcher {
+    /// Check the row that the list drew, including its group headings in the child index.
+    /// A second key can arrive before the list has drawn the new highlight (R-G9FHQ).
+    /// In that case the old row's position says nothing about the new selection.
+    fn host_choice_clipped(&self, enter: bool, window: &Window, cx: &App) -> bool {
+        if enter && self.host_picker.by_arrow {
+            return false;
+        }
+        let Some(rows) = self.host_picker.rows.as_ref().and_then(WeakEntity::upgrade) else {
+            return false;
+        };
+        let rows = rows.read(cx);
+        let Some((index, mark)) = rows.scrolled_to else {
+            return false;
+        };
+        if mark != self.host_picker.highlighted_at {
+            return false;
+        }
+        let scroll = &rows.scroll;
+        scroll.bounds_for_item(index).is_some_and(|bounds| {
+            // GPUI records child bounds before applying the pixel-snapped scroll offset.
+            let row = bounds + window.pixel_snap_point(scroll.offset());
+            row.intersect(&scroll.bounds()).is_empty()
+        })
+    }
+
     /// The hosts the list offers, in the registry's order: every host but those a disposable environment owns, unless
     /// that one is chosen already (the old list's rule: an environment's host is not a place to start an unrelated
     /// session), then the new environments. Nothing before the hosts arrive: New sandbox needs no host, so it would
@@ -193,6 +218,9 @@ impl Launcher {
                     return;
                 }
                 if open {
+                    if self.host_choice_clipped(key == "enter", window, cx) {
+                        return;
+                    }
                     if let Some(id) = self.host_picker.active {
                         self.pick_host_choice(id, window, cx);
                     }
@@ -219,32 +247,33 @@ impl Launcher {
                     }
                     _ => self.opening_highlight(&choices),
                 };
-                self.host_picker.typed = None;
+                self.host_picker.typeahead.clear();
                 if open {
                     self.host_picker.active = active;
+                    self.host_picker.highlighted_at = Some(Mark::take(cx));
+                    // An arrow that just opens the list or restores a lost highlight
+                    // lands on the default. It hasn't picked a row.
+                    self.host_picker.by_arrow = index.is_some() && matches!(key, "up" | "down");
                 } else {
                     self.open_host_list(active, window, cx);
                 }
             }
             _ => {
-                let Some(letter) = event
-                    .keystroke
-                    .key_char
-                    .as_deref()
-                    .filter(|text| text.chars().count() == 1)
-                else {
+                let Some(letter) = typeahead_char(&event.keystroke) else {
                     return;
                 };
                 cx.stop_propagation();
+                if event.is_held {
+                    return;
+                }
                 self.type_ahead(letter, &choices, open, window, cx);
             }
         }
         cx.notify();
     }
 
-    /// A typed letter: extend the prefix typed within the last second (or start over), and highlight the next host
-    /// whose name starts with it; the same letter again cycles among the hosts starting with it (old
-    /// `typeahead_query`). Opens the list.
+    /// Try the longer prefix before cycling (R-DB88V). Even unavailable hosts can be picked here,
+    /// so every row participates. Keep the result by identity in case a registry update reorders it.
     fn type_ahead(
         &mut self,
         letter: &str,
@@ -253,51 +282,28 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let now = crate::ticker::wall_now(cx);
-        let letter = letter.to_lowercase();
         if !open {
             // A closed list has no browsing highlight: start from the chosen host, so an unmatched prefix cannot
             // revive an old one.
             self.host_picker.active = self.opening_highlight(choices);
-            self.host_picker.typed = None;
+            self.host_picker.typeahead.clear();
         }
-        let previous = self
-            .host_picker
-            .typed
-            .take()
-            .filter(|(_, at)| now.duration_since(*at).unwrap_or_default() <= TYPEAHEAD)
-            .map(|(prefix, _)| prefix)
-            .unwrap_or_default();
-        let repeated = !previous.is_empty() && previous == letter;
-        let names: Vec<_> = choices.iter().map(HostChoice::typeahead_name).collect();
-        let longest = names.iter().map(String::len).max().unwrap_or(0);
-        let query = if repeated {
-            letter
-        } else {
-            format!("{previous}{letter}")
-        };
-        let start = if repeated {
-            choices
-                .iter()
-                .position(|choice| Some(choice.id()) == self.host_picker.active)
-                .map_or(0, |index| index + 1)
-        } else {
-            0
-        };
-        if let Some(found) = (0..names.len())
-            .map(|offset| (start + offset) % names.len())
-            .find(|&index| names[index].starts_with(&query))
+        let current = choices
+            .iter()
+            .position(|choice| Some(choice.id()) == self.host_picker.active);
+        let names: Vec<_> = choices
+            .iter()
+            .map(|choice| Some(choice.typeahead_name()))
+            .collect();
+        if let Some(found) =
+            self.host_picker
+                .typeahead
+                .advance(letter, crate::ticker::wall_now(cx), current, &names)
         {
             self.host_picker.active = Some(choices[found].id());
+            self.host_picker.highlighted_at = Some(Mark::take(cx));
+            self.host_picker.by_arrow = false;
         }
-        // A prefix longer than every name matches nothing, so the highlight stays put, but only what fits a name is
-        // kept for the next letter (the old picker's bound on its stored prefix).
-        let kept = if query.len() <= longest {
-            query
-        } else {
-            previous
-        };
-        self.host_picker.typed = Some((kept, now));
         if !open {
             self.open_host_list(self.host_picker.active, window, cx);
         }
@@ -345,8 +351,13 @@ impl Launcher {
             return;
         };
         self.host_picker.active = active;
+        // Escape and outside presses can remove the layer before close_host_list runs.
+        // No opening inherits an arrow selection from a previous browse.
+        self.host_picker.by_arrow = false;
+        self.host_picker.highlighted_at = Some(Mark::take(cx));
         let launcher = cx.weak_entity();
         let rows = cx.new(|cx| HostRows::new(launcher, cx));
+        self.host_picker.rows = Some(rows.downgrade());
         let container = cx.focus_handle();
         let mark = Mark::take(cx);
         self.host_picker.layer = layers::open_popover(
@@ -364,7 +375,8 @@ impl Launcher {
         {
             layers::close(layer, window, cx);
         }
-        self.host_picker.typed = None;
+        self.host_picker.typeahead.clear();
+        self.host_picker.rows = None;
     }
 
     /// A click on the button: open the list, or close an open one. Opening also moves focus to the button, because the
@@ -549,8 +561,8 @@ fn environment_mark(provider: ProviderUi, ink: theme::Token) -> impl IntoElement
 pub(super) struct HostRows {
     launcher: WeakEntity<Launcher>,
     scroll: ScrollHandle,
-    /// The row last scrolled into view; the list scrolls only when the highlight moves.
-    scrolled_to: Option<usize>,
+    /// Reveal a new position or a fresh match once. Ordinary redraws must leave wheel scrolling alone.
+    scrolled_to: Option<(usize, Option<Mark>)>,
     _redraw: Option<gpui::Subscription>,
 }
 
@@ -632,7 +644,7 @@ impl Render for HostRows {
             let selected = Some(choice.id()) == active;
             if selected {
                 // The scroll handle counts the two headings among its children. The keyboard never chooses them.
-                scroll_to = Some(rows.len());
+                scroll_to = Some((rows.len(), launcher_ref.host_picker.highlighted_at));
             }
             rows.push(
                 self.choice_row(choice, selected, account, palette)
@@ -641,7 +653,7 @@ impl Render for HostRows {
             );
         }
         if self.scrolled_to != scroll_to {
-            if let Some(index) = scroll_to {
+            if let Some((index, _)) = scroll_to {
                 self.scroll.scroll_to_item(index);
             }
             self.scrolled_to = scroll_to;

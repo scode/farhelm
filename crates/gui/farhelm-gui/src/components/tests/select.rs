@@ -405,6 +405,215 @@ fn tab_reaches_a_select_where_it_reaches_only_text_fields_and_pop_ups(cx: &mut T
     );
 }
 
+/// A quiet-hours list tall enough to scroll. Values omit the leading zero, so matching
+/// "08" by value instead of by the visible label fails.
+fn typeahead_hours<'a>(
+    cx: &'a mut TestAppContext,
+    chosen: &'static str,
+) -> (&'a mut VisualTestContext, Picker) {
+    let picker = Picker::new(Some(chosen));
+    let drawn = picker.share();
+    let cx = open(cx, move |_, _| {
+        let heard = drawn.heard.clone();
+        let chosen = drawn.chosen.clone();
+        let help = || HoverHelp::tooltip("An hour");
+        div()
+            .w(px(320.))
+            .child(
+                Select::new("hours", "Hour", help(), Role::ComboBox)
+                    .options((0..24).map(|hour| {
+                        SelectOption::new(hour.to_string(), format!("{hour:02}:00"), help())
+                    }))
+                    .chosen(drawn.chosen.borrow().clone().unwrap())
+                    .on_choose(move |value, _, _| {
+                        chosen.replace(Some(value.clone()));
+                        heard.borrow_mut().push(value.clone());
+                    }),
+            )
+            .into_any_element()
+    });
+    cx.simulate_resize(gpui::size(px(720.), px(400.)));
+    redraw(cx);
+    keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("hours"));
+    (cx, picker)
+}
+
+/// The second digit can arrive before the opening frame is presented (R-G9FHQ).
+/// Both digits must reach the same search, and only Space should report a change.
+#[gpui::test]
+fn closed_typeahead_keeps_both_digits_before_the_next_frame(cx: &mut TestAppContext) {
+    let (cx, picker) = typeahead_hours(cx, "22");
+    // No yield or presentation between the keys. GPUI can draw internally for key dispatch.
+    cx.update(|window, cx| {
+        for key in ["0", "8"] {
+            assert!(window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx));
+        }
+    });
+    crate::test_support::settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("hours-option-8"));
+    assert!(picker.heard.borrow().is_empty());
+    stroke(cx, "space", false);
+    assert_eq!(focused_id(cx).as_deref(), Some("hours"));
+    assert_eq!(*picker.heard.borrow(), ["8"]);
+
+    keys(cx, "space");
+    assert_eq!(focused_id(cx).as_deref(), Some("hours-option-8"));
+    keys(cx, "0 0");
+    assert_eq!(focused_id(cx).as_deref(), Some("hours-option-0"));
+    assert_eq!(*picker.heard.borrow(), ["8"]);
+    stroke(cx, "enter", false);
+    assert_eq!(focused_id(cx).as_deref(), Some("hours"));
+    assert_eq!(*picker.heard.borrow(), ["8", "0"]);
+}
+
+/// A layer's start has no bounds at open. Its first render needs to reveal the typed match,
+/// even if the saved choice is at the opposite end. Escape must leave that saved choice intact.
+#[gpui::test]
+fn opening_by_typeahead_reveals_the_match_and_escape_cancels(cx: &mut TestAppContext) {
+    let (cx, picker) = typeahead_hours(cx, "0");
+    keys(cx, "2");
+    assert_eq!(focused_id(cx).as_deref(), Some("hours-option-20"));
+    let list = bounds(cx, "hours-list");
+    let row = bounds(cx, "hours-option-20");
+    assert!(bounds(cx, "hours-option-0").bottom() <= list.top());
+    assert!(
+        row.top() >= list.top() + px(1.) && row.bottom() <= list.bottom() - px(1.),
+        "{row:?} in {list:?}"
+    );
+    keys(cx, "escape");
+    assert_eq!(focused_id(cx).as_deref(), Some("hours"));
+    assert!(picker.heard.borrow().is_empty());
+    keys(cx, "space");
+    assert_eq!(focused_id(cx).as_deref(), Some("hours-option-0"));
+}
+
+/// A late match needs a draw to scroll into view. Space can arrive before that draw and must
+/// still choose the match, even though its first recorded position is below the list.
+#[gpui::test]
+fn space_can_choose_a_typed_hour_before_the_opening_reveal(cx: &mut TestAppContext) {
+    let (cx, picker) = typeahead_hours(cx, "0");
+    cx.update(|window, cx| {
+        for key in ["2", "space"] {
+            assert!(window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx));
+        }
+    });
+    crate::test_support::settle(cx);
+    assert_eq!(*picker.heard.borrow(), ["20"]);
+    assert_eq!(focused_id(cx).as_deref(), Some("hours"));
+}
+
+/// Wheel away from the highlighted hour without moving the pointer. Both the highlight
+/// and its disappearance must have reached the screen before testing a fresh key press.
+fn scroll_hour_out_of_view(cx: &mut VisualTestContext, id: &'static str) {
+    assert_eq!(focused_id(cx).as_deref(), Some(id));
+    let list = bounds(cx, "hours-list");
+    let row = bounds(cx, id);
+    assert!(
+        row.top() >= list.top() && row.bottom() <= list.bottom(),
+        "{row:?} in {list:?}"
+    );
+    crate::test_support::show_next_frame(cx);
+    let position = cx.update(|window, _| window.mouse_position());
+    assert!(list.contains(&position), "{position:?} in {list:?}");
+    cx.simulate_event(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(2000.))),
+        ..Default::default()
+    });
+    crate::test_support::show_next_frame(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some(id));
+    let row = bounds(cx, id);
+    assert!(
+        row.top() >= list.bottom(),
+        "{row:?} still visible in {list:?}"
+    );
+}
+
+/// The ordinary menu walk can reach an hour that was off screen. Once it has been
+/// shown and scrolled away again, Space must leave the saved hour alone.
+#[gpui::test]
+fn space_ignores_the_last_hour_scrolled_away_after_end(cx: &mut TestAppContext) {
+    let (cx, picker) = typeahead_hours(cx, "0");
+    keys(cx, "space");
+    let at = bounds(cx, "hours-list").center();
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    keys(cx, "end");
+    scroll_hour_out_of_view(cx, "hours-option-23");
+    stroke(cx, "space", false);
+    assert!(picker.heard.borrow().is_empty());
+    assert_eq!(focused_id(cx).as_deref(), Some("hours-option-23"));
+}
+
+/// Typing can open a list or move within one. In either case Space must leave a match
+/// scrolled out of view alone. Returning to that same hour with the arrows makes Enter
+/// an explicit choice even if the user scrolls it away again (R-P2EH0).
+#[gpui::test]
+fn a_typed_hour_scrolled_away_needs_a_fresh_selection(cx: &mut TestAppContext) {
+    let (cx, picker) = typeahead_hours(cx, "0");
+    keys(cx, "space");
+    let at = bounds(cx, "hours-list").center();
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    for open_by_typing in [false, true] {
+        if open_by_typing {
+            keys(cx, "escape");
+            assert_eq!(focused_id(cx).as_deref(), Some("hours"));
+        }
+        keys(cx, "2");
+        scroll_hour_out_of_view(cx, "hours-option-20");
+        stroke(cx, "space", false);
+        assert!(picker.heard.borrow().is_empty());
+        assert_eq!(focused_id(cx).as_deref(), Some("hours-option-20"));
+    }
+    keys(cx, "up");
+    assert_eq!(focused_id(cx).as_deref(), Some("hours-option-19"));
+    keys(cx, "down");
+    scroll_hour_out_of_view(cx, "hours-option-20");
+    stroke(cx, "enter", false);
+    assert_eq!(*picker.heard.borrow(), ["20"]);
+}
+
+/// Case and a disabled row shouldn't block finding an available label. Repeated keys cycle
+/// past Max to the added host sentence, and only the explicit pick sends its value.
+#[gpui::test]
+fn typeahead_cycles_over_available_labels_only(cx: &mut TestAppContext) {
+    let (cx, picker, _) = open_picker(cx, Some("low"), |select| {
+        select.options([SelectOption::sentence(
+            "extra",
+            HostSentence::new("extra-label").host(&HostText::from_host("More")),
+            HoverHelp::tooltip("Another option"),
+        )])
+    });
+    keys(cx, "tab tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("effort"));
+    keys(cx, "m");
+    assert_eq!(focused_id(cx).as_deref(), Some("effort-option-medium"));
+    press(cx, "m->m", true);
+    assert_eq!(focused_id(cx).as_deref(), Some("effort-option-medium"));
+    keys(cx, "M");
+    assert_eq!(focused_id(cx).as_deref(), Some("effort-option-extra"));
+    assert!(picker.heard.borrow().is_empty());
+    keys(cx, "enter");
+    assert_eq!(*picker.heard.borrow(), ["extra"]);
+}
+
+/// Opening on a miss falls back to the chosen row. A fast follow-up stays part of the missed
+/// prefix instead of jumping to an unrelated option. The same key after a pause starts over.
+#[gpui::test]
+fn unmatched_typeahead_stays_put_until_the_pause(cx: &mut TestAppContext) {
+    let (cx, picker, _) = open_picker(cx, Some("medium"), plain);
+    keys(cx, "tab tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("effort"));
+    keys(cx, "x");
+    assert_eq!(focused_id(cx).as_deref(), Some("effort-option-medium"));
+    keys(cx, "h");
+    assert_eq!(focused_id(cx).as_deref(), Some("effort-option-medium"));
+    crate::test_support::advance(cx, std::time::Duration::from_millis(1001));
+    keys(cx, "h");
+    assert_eq!(focused_id(cx).as_deref(), Some("effort-option-high"));
+    assert!(picker.heard.borrow().is_empty());
+}
+
 /// The test select with a retained value's label.
 fn retaining(select: Select) -> Select {
     select.retained(

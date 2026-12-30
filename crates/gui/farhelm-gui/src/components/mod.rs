@@ -70,6 +70,7 @@ mod tab_strip;
 mod text_input;
 mod transition;
 pub(crate) mod tunnel;
+mod typeahead;
 mod warn_badge;
 
 #[cfg(test)]
@@ -131,6 +132,7 @@ pub(crate) use transition::recording_transition;
 pub use transition::{ENTRANCE, entrance};
 pub(crate) use transition::{cue_progress, setting_entrance};
 pub use transition::{outline_fade, slide_down};
+pub(crate) use typeahead::{Typeahead, typeahead_char};
 pub(crate) use warn_badge::warn_badge;
 
 use std::cell::Cell;

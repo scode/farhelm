@@ -304,12 +304,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Downloads folder on local save failures, and name the port and host on failed tunnel opens without helm jargon.
     Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/terminal-links-and-chrome-polish.md`.
 
-- - **Support Home, End, and type-ahead navigation in menus and dropdowns**: Make unmodified Home and End work
-    consistently across all standard open menus and choice dropdowns (keeping End on the last tab row rather than its
-    Close button in the all-tabs list and keeping explanation scrolling in prompt setting menus), and let keyboard users
-    jump to choice dropdown options by typing their leading characters. Effort: `efforts/user-experience-tweaks.md`.
-    Plan: `plans/queue/shared-menu-keyboard-nav.md`.
-
 - - **Distinguish waiting approval headers and show friendly environment names.** Include the asking session and a short
     labelled target alongside the action and host on collapsed waiting approval headers (with complete session IDs in
     accessible text), and name session-owned sandboxes and containers with their friendly environment labels on hover

@@ -77,6 +77,26 @@ impl Controls {
         cx.notify();
     }
 
+    /// The opening keystroke and the next draw both use the last query. System Default
+    /// stays available even when the query failed.
+    fn device_options(&self) -> Vec<SelectOption> {
+        let devices = self.devices.as_deref().unwrap_or_default();
+        let default = devices.iter().find(|d| d.default).map(|d| &d.name);
+        let mut options = vec![SelectOption::sentence(
+            "",
+            overlay::system_default_sentence("voice-default", default),
+            HoverHelp::tooltip("Follow your Mac's current microphone"),
+        )];
+        options.extend(devices.iter().map(|device| {
+            SelectOption::sentence(
+                device.uid.clone(),
+                HostSentence::new("voice-device").host(&device.name),
+                HoverHelp::tooltip("Use this microphone"),
+            )
+        }));
+        options
+    }
+
     /// Never clear another mode's slot, including one armed after a UI reset.
     pub(super) fn disarm(&mut self, cx: &mut App) {
         if self.capture.take().is_some() {
@@ -269,20 +289,6 @@ impl SettingsDialog {
         } else {
             prefs.and_then(|p| p.voice_input_device_uid.as_deref())
         };
-        let devices = controls.devices.as_deref().unwrap_or_default();
-        let default = devices.iter().find(|d| d.default).map(|d| &d.name);
-        let mut options = vec![SelectOption::sentence(
-            "",
-            overlay::system_default_sentence("voice-default", default),
-            HoverHelp::tooltip("Follow your Mac's current microphone"),
-        )];
-        options.extend(devices.iter().map(|device| {
-            SelectOption::sentence(
-                device.uid.clone(),
-                HostSentence::new("voice-device").host(&device.name),
-                HoverHelp::tooltip("Use this microphone"),
-            )
-        }));
         let refresh = cx.weak_entity();
         let choose = cx.weak_entity();
         let picker = Select::new(
@@ -292,17 +298,20 @@ impl SettingsDialog {
             Role::ComboBox,
         )
         .focus(&controls.device_focus)
-        .options(options)
+        .options(controls.device_options())
         .chosen(uid.unwrap_or_default().to_owned())
         .retained(
             "Saved microphone unavailable",
             HoverHelp::tooltip("Reconnect it or choose another microphone"),
         )
-        .before_open(move |_, cx| {
-            let _ = refresh.update(cx, |d, cx| {
-                d.voice.disarm(cx);
-                d.voice.refresh(cx);
-            });
+        .before_open(move |cx| {
+            refresh
+                .update(cx, |d, cx| {
+                    d.voice.disarm(cx);
+                    d.voice.refresh(cx);
+                    d.voice.device_options()
+                })
+                .unwrap_or_default()
         })
         .on_pick(move |value, _, cx| {
             let uid = (!value.is_empty()).then(|| value.to_string());

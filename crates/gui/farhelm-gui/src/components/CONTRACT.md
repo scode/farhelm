@@ -79,6 +79,9 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 
 **The component layer**
 
+- R-DB88V: Choice dropdowns (`Select`) and the launcher's host picker share one prefix matcher
+  (`components::Typeahead`). Each caller decides which options can match and whether anything besides the pause restarts
+  the typed text (R-PNDBS, R-VEBV5).
 - R-NJES0: Component constructors require a label, hover help and an accessibility role.
 - R-XWXS5: A constructor's visible description counts as its hover help.
 - R-XY93X: Danger-tier buttons, danger menu items, Discard buttons that throw away a kept recording or unsaved edits,
@@ -314,6 +317,17 @@ confirmation's "Set up host · <name>"). The title draws it through the escaping
 name is the sentence's accessible text.
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_title_that_names_a_host_value_is_drawn_and_named_escaped
+
+### R-DB88V: Shared prefix matching
+
+enforced_by: test:crates/gui/farhelm-gui/src/components/typeahead.rs::repeated_whole_keys_cycle_when_the_prefix_fails,
+test:crates/gui/farhelm-gui/src/components/typeahead.rs::cycling_after_a_doubled_prefix_keeps_one_key,
+test:crates/gui/farhelm-gui/src/components/typeahead.rs::the_longest_candidate_bounds_the_prefix,
+test:crates/gui/farhelm-gui/src/components/tests/select.rs::typeahead_cycles_over_available_labels_only,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::typeahead_finds_a_host_and_escape_cancels,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::host_typeahead_prefers_a_doubled_prefix,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::host_typeahead_cycles_when_no_name_starts_with_both_letters,
+review
 
 ### R-NJES0: Every control is labelled, helped and roled
 

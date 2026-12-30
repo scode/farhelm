@@ -12,7 +12,7 @@
 - [Files and attachments](#files-and-attachments) (3)
 - [Host setup and connections](#host-setup-and-connections) (26)
 - [Installation and updates](#installation-and-updates) (3)
-- [Keyboard and accessibility](#keyboard-and-accessibility) (5)
+- [Keyboard and accessibility](#keyboard-and-accessibility) (4)
 - [Launch templates](#launch-templates) (8)
 - [Launcher](#launcher) (32)
 - [Notifications and feedback](#notifications-and-feedback) (1)
@@ -377,10 +377,6 @@
 - [`template-editor-ignores-enter.md`](template-editor-ignores-enter.md) — Pressing Enter in a template's Name or
   another one-line field does nothing, although it saves in Rename and in Save as template, so a keyboard user has to
   tab past every field and suggestion to reach Save.
-
-- [`some-menus-ignore-home-and-end.md`](some-menus-ignore-home-and-end.md) — Home and End jump to the first and last
-  entry in session menus but do nothing in host, Help and template shortcut menus or in any dropdown. Dropdowns also
-  ignore typed letters, so choosing an hour takes up to a dozen presses.
 
 - [`too-new-host-help-hover-only.md`](too-new-host-help-hover-only.md) — A connected host marked "Too new" explains the
   word and the remedy, updating Farhelm on this machine, only when the mouse rests on it. A keyboard user can reach
