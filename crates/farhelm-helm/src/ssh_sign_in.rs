@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::askpass::{self, Answer, QuestionLease, Questions};
 use crate::diagnostic::CommandFailure;
 use crate::ssh::{self, SharedConnection, SshAccess};
-use crate::transport::{SshExit, SshObservation, SshSnapshot};
+use crate::transport::{ProcessRoute, SshExit, SshObservation, SshSnapshot};
 
 const QUESTION_LIFETIME: Duration = Duration::from_secs(120);
 /// A stopped client can leave a proxy holding stderr. Settle an immediate diagnostic without waiting on that proxy.
@@ -65,6 +65,20 @@ pub(crate) struct BeforeQuestion {
     pub(crate) snapshot: SshSnapshot,
     /// A timed-out child was stopped by the helm. Its exit cannot diagnose a remote refusal.
     pub(crate) timed_out: bool,
+    /// Tailscale's report at preparation time can lag the SSH attempt (R-B9B3D).
+    pub(crate) tailscale_offline: bool,
+}
+
+impl BeforeQuestion {
+    pub(crate) const OFFLINE_HINT: &str = "Tailscale reports the host as offline.";
+
+    /// SSH may have answered despite the report. Give its own error first.
+    pub(crate) fn append_offline_hint(&self, reason: &mut String) {
+        if self.tailscale_offline {
+            reason.push_str(farhelm_proto::text::sentence_gap(reason));
+            reason.push_str(Self::OFFLINE_HINT);
+        }
+    }
 }
 
 /// The identity of one proposed interactive SSH process. Setup planning allocates it before returning pending,
@@ -330,9 +344,12 @@ impl SignIn {
         }
         let child = command
             .spawn()
-            .context("starting SSH sign-in")
             .map_err(|error| launch_failure(&command, "SSH sign-in", error))?;
-        let mut process = InteractiveChild::new(child);
+        let tailscale_offline = match access.as_ref() {
+            SshAccess::Tailscale(peer) => peer.peer_online == Some(false),
+            SshAccess::UserConfig | SshAccess::Tensorlake(_) => false,
+        };
+        let mut process = InteractiveChild::new(child, tailscale_offline);
         let result = process
             .run(
                 listener,
@@ -471,12 +488,15 @@ fn attach(error: anyhow::Error, detail: CommandFailure) -> anyhow::Error {
     }
 }
 
-/// A spawn error has no exit status or child output. Preserve the local
-/// cause, including the underlying OS error when the caller added context.
-fn launch_failure(command: &Command, step: &str, error: anyhow::Error) -> anyhow::Error {
-    let evidence =
-        command_failure(command, step, false, None, &[], &[]).with_cause(&format!("{error:#}"));
-    attach(error, evidence)
+/// The master check, configuration lookup and interactive login all spawn SSH directly.
+fn launch_failure(command: &Command, step: &str, error: std::io::Error) -> anyhow::Error {
+    ProcessRoute::DirectSsh
+        .launch_failure(
+            command_failure(command, step, false, None, &[], &[]),
+            &error,
+            format!("{step}: {error}"),
+        )
+        .into()
 }
 
 /// Capture only the invocation itself. In particular the environment holds
@@ -524,7 +544,7 @@ async fn check_master(
     let step = "Checking the shared SSH connection";
     let mut child = command
         .spawn()
-        .map_err(|error| launch_failure(&command, step, error.into()))?;
+        .map_err(|error| launch_failure(&command, step, error))?;
     let mut output = SignInOutput::new(&mut child);
     let result = timeout_at(deadline, child.wait())
         .await
@@ -546,8 +566,8 @@ async fn check_master(
     }
 }
 
-/// Read the control path from the config in full, separately from diagnostics.
-/// Even a failed or partial dump can contain credentials in e.g. ProxyCommand.
+/// Parse the control path separately from the failure report (R-H3RQE).
+/// A partial dump can already contain credentials in ProxyCommand.
 async fn control_path(
     program: &Path,
     args: &[String],
@@ -558,7 +578,7 @@ async fn control_path(
     let step = "Reading the shared SSH socket path";
     let mut child = command
         .spawn()
-        .map_err(|error| launch_failure(&command, step, error.into()))?;
+        .map_err(|error| launch_failure(&command, step, error))?;
     let mut stdout = child
         .stdout
         .take()
@@ -579,7 +599,7 @@ async fn control_path(
         exit = Some(status);
         anyhow::ensure!(
             status.success(),
-            "could not read the shared SSH socket path"
+            "SSH could not read its configuration. Check ~/.ssh/config."
         );
         let words = std::str::from_utf8(&config).context("SSH configuration is not UTF-8")?;
         let path = words
@@ -939,6 +959,7 @@ async fn notice_reply(notice: &mut Option<QuestionLease<'_>>) -> Option<Answer> 
 /// first could turn a cancelled prompt into an empty authenticator response.
 struct InteractiveChild {
     child: Child,
+    tailscale_offline: bool,
     helper: Option<UnixStream>,
     output: SignInOutput,
     /// Once SSH asks, a failure freezes retries even after the user answers.
@@ -950,9 +971,10 @@ struct InteractiveChild {
 }
 
 impl InteractiveChild {
-    fn new(mut child: Child) -> Self {
+    fn new(mut child: Child, tailscale_offline: bool) -> Self {
         let output = SignInOutput::new(&mut child);
         Self {
+            tailscale_offline,
             output,
             asked: false,
             before_auth_answer: None,
@@ -1128,6 +1150,7 @@ impl InteractiveChild {
             BeforeQuestion {
                 snapshot: stderr,
                 timed_out: false,
+                tailscale_offline: self.tailscale_offline,
             }
             .into()
         }
@@ -1142,6 +1165,7 @@ impl InteractiveChild {
             BeforeQuestion {
                 snapshot: self.output.stderr.snapshot(),
                 timed_out: true,
+                tailscale_offline: self.tailscale_offline,
             }
             .into()
         }

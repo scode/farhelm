@@ -351,18 +351,15 @@ impl HostsPanel {
                 status::settle_notices(cx);
             }));
         }
-        // A retry after a restored sign-in wait has no previous diagnostic. Keep the user's choice
-        // through that attempt too, so a failure appears as soon as the helm reports it.
+        // A successful list can clear a loss between draws. Retire the choice on the push
+        // so a later failure can't reopen it, even if the words are the same.
         runs.failure_target = runs.failure_target.and_then(|mut target| {
             let store = session::current_store(cx)?;
             let host = store
                 .read(cx)
                 .collections()
                 .get::<HostView>(&HostView::key(target.id))?;
-            target.failure = target.failure.filter(|incarnation| {
-                host.incarnation == *incarnation
-                    && !matches!(host.state, HostStateView::Connected { .. })
-            });
+            target.failure = target.failure.and_then(|choice| choice.follow(host));
             target.warning &= status::persisted_warning(host).is_some();
             (target.details || target.failure.is_some() || target.warning).then_some(target)
         });
@@ -656,8 +653,10 @@ impl Render for HostsPanel {
                     .enumerate()
                     .map(|(index, host)| {
                         let target = target.filter(|target| target.id == host.id);
-                        let chosen =
-                            target.is_some_and(|target| target.failure == Some(host.incarnation));
+                        let chosen = target
+                            .and_then(|target| target.failure)
+                            .and_then(|choice| choice.follow(host))
+                            .is_some();
                         let warning_chosen = target.is_some_and(|target| target.warning);
                         let details_chosen = target.is_some_and(|target| target.details);
                         if (chosen || warning_chosen || details_chosen) && reveal.is_some() {
@@ -1366,14 +1365,56 @@ fn add_button(focus: &FocusHandle) -> AnyElement {
     .into_any_element()
 }
 
-/// The attention list opens details for one visit, until the next reveal or switch change. The failure belongs to one connection,
-/// whereas the warning belongs to the installation and survives reconnects.
+/// The attention list opens details for one visit. The warning belongs to the installation
+/// and can outlive both the connection and its last failure.
 #[derive(Clone, Copy)]
 struct Disclosure {
     id: i64,
     details: bool,
-    failure: Option<u64>,
+    failure: Option<FailureChoice>,
     warning: bool,
+}
+
+/// Opening a loss while reconnecting chooses both the current retries
+/// (R-QSNZS) and the loss that can outlive them (R-FNM4N). Each expires
+/// independently. A retry can replace the loss, or a hello can end the
+/// retries while the loss is still current.
+#[derive(Clone, Copy)]
+struct FailureChoice {
+    retry: Option<u64>,
+    loss: Option<u64>,
+}
+
+impl FailureChoice {
+    /// Keep only the user's choice. The displayed and copied evidence comes
+    /// from the current row (R-H800G).
+    fn loss(host: &HostView) -> Option<u64> {
+        host.connection_failure.as_ref()?.loss_incarnation
+    }
+
+    /// A restored Sign in wait has no diagnostic yet. Open the next attempt's
+    /// evidence too, even if the helm has nothing to show until it fails.
+    fn open(host: &HostView) -> Option<Self> {
+        if host.connection_failure.is_none() && host.state != HostStateView::SignInNeeded {
+            return None;
+        }
+        Self {
+            retry: Some(host.incarnation),
+            loss: Self::loss(host),
+        }
+        .follow(host)
+    }
+
+    /// A hello followed by Retry can fit between two pushes. The row can be
+    /// Connecting both times, with a new incarnation and the same loss.
+    fn follow(self, host: &HostView) -> Option<Self> {
+        let retry = self.retry.filter(|&incarnation| {
+            incarnation == host.incarnation
+                && !matches!(host.state, HostStateView::Connected { .. })
+        });
+        let loss = self.loss.filter(|&loss| Self::loss(host) == Some(loss));
+        (retry.is_some() || loss.is_some()).then_some(Self { retry, loss })
+    }
 }
 
 /// A press about a host without a failure must not expose a later error,
@@ -1384,8 +1425,7 @@ fn failure_target(id: i64, details: bool, cx: &App) -> Option<Disclosure> {
         .read(cx)
         .collections()
         .get::<HostView>(&HostView::key(id))?;
-    let failure = (host.connection_failure.is_some() || host.state == HostStateView::SignInNeeded)
-        .then_some(host.incarnation);
+    let failure = FailureChoice::open(host);
     let warning = status::persisted_warning(host).is_some();
     (details || failure.is_some() || warning).then_some(Disclosure {
         details,

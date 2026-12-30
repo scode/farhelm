@@ -1665,6 +1665,7 @@ fn the_local_reopen_instruction_precedes_the_copyable_connection_failure() {
             detail: detail.clone(),
             sign_in: None,
             sign_in_outcome: None,
+            loss_incarnation: None,
         });
         let (_fake, _, cx) = open_panel_in_column(cx, vec![hosts(&[down])]);
         let before = frame(cx);
@@ -2193,6 +2194,7 @@ fn revealing_a_failure_keeps_the_setup_folded(cx: &mut TestAppContext) {
         detail: "ssh: connection closed".into(),
         sign_in: None,
         sign_in_outcome: None,
+        loss_incarnation: None,
     });
     let running = setup_run(
         RunStatus::Running,
@@ -2266,6 +2268,7 @@ fn attention_explains_a_restored_sign_in_wait(cx: &mut TestAppContext) {
         detail: "SSH sign-in · Exit status: 255".into(),
         sign_in: None,
         sign_in_outcome: None,
+        loss_incarnation: None,
     });
     push(&mut fake, hosts(&listed), cx);
     let nodes = frame(cx);
@@ -2416,6 +2419,7 @@ fn attention_reveals_and_copies_only_the_chosen_hosts_connection_failure() {
                 detail: "ssh: closed\u{202e}".into(),
                 sign_in: None,
                 sign_in_outcome: None,
+                loss_incarnation: None,
             });
             push(&mut fake, hosts(&listed), cx);
             assert_eq!(label(&frame(cx), "host-failure-40"), "ssh: closed<U+202E>");
@@ -2428,6 +2432,195 @@ fn attention_reveals_and_copies_only_the_chosen_hosts_connection_failure() {
             assert!(node(&frame(cx), "host-failure-40").is_none());
         });
     }
+}
+
+/// Two Connecting pushes can straddle a hello followed by Retry or a hello
+/// followed by another drop. Only the first still carries the loss we opened.
+/// Even if we missed the hello, its new incarnation ends the retry choice.
+#[test]
+fn attention_follows_only_the_same_loss_across_an_unseen_hello() {
+    let reason = "The connection to the host closed";
+    let mut row = host(2, "ssh", connecting(0, Some(reason)));
+    row.incarnation = 2;
+    let mut failure = farhelm_proto::ui_channel::ConnectionFailure {
+        detail: format!("Maintaining the host connection\n{reason}"),
+        sign_in: None,
+        sign_in_outcome: None,
+        loss_incarnation: Some(1),
+    };
+    row.connection_failure = Some(failure.clone());
+    let choice = super::FailureChoice::open(&row).unwrap();
+    row.incarnation = 4;
+    row.state = connecting(0, None);
+    let retained = choice.follow(&row).expect("the same loss survived Retry");
+    row.connection_failure = Some(tailscale_failure());
+    assert!(choice.follow(&row).is_none());
+    assert!(retained.follow(&row).is_none());
+    row.state = connecting(0, Some(reason));
+    failure.loss_incarnation = Some(3);
+    row.connection_failure = Some(failure);
+    assert!(choice.follow(&row).is_none());
+}
+
+/// A setup warning gives the reconnecting host an attention row even
+/// before it has exhausted its retries.
+fn reconnecting_with_warning() -> Vec<HostView> {
+    use farhelm_proto::ui_channel::ConnectionFailure;
+    let mut listed = reference_hosts();
+    let row = &mut listed[1];
+    let reason = "The connection to the host closed";
+    row.state = connecting(0, Some(reason));
+    row.connection_failure = Some(ConnectionFailure {
+        detail: format!("Maintaining the host connection\n{reason}"),
+        sign_in: None,
+        sign_in_outcome: None,
+        loss_incarnation: Some(row.incarnation),
+    });
+    row.incarnation += 1;
+    row.provisioning_warning = Some(farhelm_proto::provisioning::ProvisioningWarning {
+        operation: ProvisioningOperation::Add,
+        warnings: vec!["Check the service".into()],
+        dismissed: false,
+    });
+    listed
+}
+
+/// Before a successful hello the retry's failure replaces the loss in
+/// place. Both the visible words and Copy must follow that replacement
+/// and disappear if we miss a hello and see those same words again.
+#[gpui::test]
+fn attention_copies_the_retry_failure_that_replaced_a_loss(cx: &mut TestAppContext) {
+    let (mut fake, cx) = main_with_runs(cx, &[]);
+    let mut listed = reconnecting_with_warning();
+    push(&mut fake, hosts(&listed), cx);
+    assert!(test_support::drawn(cx, "host-attention-details-2"));
+    test_support::click(cx, "host-attention-details-2");
+    test_support::settle(cx);
+    assert!(!details_switch(&frame(cx)));
+    assert_eq!(
+        label(&frame(cx), "host-failure-2"),
+        "Maintaining the host connection\nThe connection to the host closed"
+    );
+
+    listed[1].state = connecting(1, Some("SSH failed"));
+    listed[1].connection_failure = Some(farhelm_proto::ui_channel::ConnectionFailure {
+        detail: "ssh: closed\u{202e}".into(),
+        sign_in: None,
+        sign_in_outcome: None,
+        loss_incarnation: None,
+    });
+    push(&mut fake, hosts(&listed), cx);
+    let shown = label(&frame(cx), "host-failure-2");
+    assert_eq!(shown, "ssh: closed<U+202E>");
+    test_support::click(cx, "host-copy-failure-2");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some(shown)
+    );
+
+    listed[1].incarnation += 2;
+    push(&mut fake, hosts(&listed), cx);
+    let nodes = frame(cx);
+    assert!(node(&nodes, "host-warning-2").is_some());
+    assert!(node(&nodes, "host-failure-2").is_none());
+    assert!(node(&nodes, "host-copy-failure-2").is_none());
+}
+
+/// Opening the loss before or after hello must keep it copyable through
+/// a failed list, without opening the next SSH failure just because the
+/// warning is still on screen.
+#[gpui::test]
+fn attention_keeps_only_the_retained_loss_open_across_reconnect(cx: &mut TestAppContext) {
+    use farhelm_proto::ui_channel::ConnectionFailure;
+    let (mut fake, cx) = main_with_runs(cx, &[]);
+    let mut listed = reconnecting_with_warning();
+    let loss = "Maintaining the host connection\nThe connection to the host closed";
+    push(&mut fake, hosts(&listed), cx);
+    assert!(test_support::drawn(cx, "host-attention-details-2"));
+    test_support::click(cx, "host-attention-details-2");
+    test_support::settle(cx);
+    let check_loss = |cx: &mut VisualTestContext| {
+        let nodes = frame(cx);
+        assert!(!details_switch(&nodes));
+        assert!(node(&nodes, "host-warning-2").is_some());
+        assert_eq!(label(&nodes, "host-failure-2"), loss);
+        assert!(node(&nodes, "host-copy-failure-2").is_some());
+    };
+    check_loss(cx);
+    listed[1].incarnation += 1;
+    listed[1].state = connected();
+    let HostStateView::Connected { refresh, .. } = &mut listed[1].state else {
+        unreachable!()
+    };
+    *refresh = RefreshView::Pending;
+    push(&mut fake, hosts(&listed), cx);
+    check_loss(cx);
+
+    // Retry can disconnect again before the first list succeeds. A replacement
+    // failure must end this choice even without an intervening clear.
+    let pending = listed[1].clone();
+    listed[1].incarnation += 1;
+    listed[1].state = connecting(0, None);
+    push(&mut fake, hosts(&listed), cx);
+    check_loss(cx);
+    let ssh = ConnectionFailure {
+        detail: "Another SSH exchange".into(),
+        sign_in: None,
+        sign_in_outcome: None,
+        loss_incarnation: None,
+    };
+    listed[1].state = HostStateView::SignInNeeded;
+    listed[1].connection_failure = Some(ssh.clone());
+    push(&mut fake, hosts(&listed), cx);
+    assert!(node(&frame(cx), "host-copy-failure-2").is_none());
+
+    // Start another visit while the first list is pending. An unrelated push
+    // must not end the disclosure just because the host now reads Connected.
+    listed[1] = pending;
+    listed[1].incarnation += 4;
+    listed[1]
+        .connection_failure
+        .as_mut()
+        .unwrap()
+        .loss_incarnation = Some(listed[1].incarnation - 2);
+    push(&mut fake, hosts(&listed), cx);
+    assert!(node(&frame(cx), "host-failure-2").is_none());
+    test_support::click(cx, "hosts-panel-toggle");
+    test_support::settle(cx);
+    assert!(test_support::drawn(cx, "host-attention-details-2"));
+    test_support::click(cx, "host-attention-details-2");
+    test_support::settle(cx);
+    listed[0].state = connecting(1, None);
+    push(&mut fake, hosts(&listed), cx);
+    check_loss(cx);
+    let HostStateView::Connected { refresh, .. } = &mut listed[1].state else {
+        unreachable!()
+    };
+    *refresh = RefreshView::Failed {
+        error: "list refused".into(),
+    };
+    push(&mut fake, hosts(&listed), cx);
+    check_loss(cx);
+    test_support::click(cx, "host-copy-failure-2");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(loss)
+    );
+
+    listed[1].state = connected();
+    listed[1].connection_failure = None;
+    push(&mut fake, hosts(&listed), cx);
+    assert!(node(&frame(cx), "host-copy-failure-2").is_none());
+    listed[1].incarnation += 1;
+    listed[1].state = HostStateView::SignInNeeded;
+    listed[1].connection_failure = Some(ssh);
+    push(&mut fake, hosts(&listed), cx);
+    let nodes = frame(cx);
+    assert!(node(&nodes, "host-warning-2").is_some());
+    assert!(node(&nodes, "host-failure-2").is_none());
+    assert!(node(&nodes, "host-copy-failure-2").is_none());
 }
 
 /// A host refused for its newer protocol says why on hover, quoting the version it reported. That version is whatever the

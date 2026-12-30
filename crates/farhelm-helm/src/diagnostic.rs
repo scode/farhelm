@@ -288,6 +288,7 @@ impl CommandFailure {
             detail: self.detail,
             sign_in: None,
             sign_in_outcome: None,
+            loss_incarnation: None,
         }
     }
 
@@ -308,6 +309,7 @@ impl CommandFailure {
             detail: self.detail,
             sign_in: Some(card),
             sign_in_outcome: self.sign_in_outcome,
+            loss_incarnation: None,
         }
     }
 }

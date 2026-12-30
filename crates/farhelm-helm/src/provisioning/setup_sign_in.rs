@@ -757,7 +757,9 @@ fn log_reason(error: &anyhow::Error) -> String {
     if truncated {
         tail.push_str(" [truncated]");
     }
-    BackendFailure::new(summary, tail).rendered()
+    let mut reason = BackendFailure::new(summary, tail).rendered();
+    failure.append_offline_hint(&mut reason);
+    reason
 }
 
 /// Setup can appear outside Hosts. Use the same bounded, escaped text as
@@ -768,7 +770,7 @@ fn gui_reason(error: &anyhow::Error) -> String {
         .downcast_ref::<CommandFailure>()
         .and_then(|failure| failure.clone().into_sign_in_view().sign_in)
         .map(|text| text.replace('\n', " · "));
-    match (classification(error), card) {
+    let mut reason = match (classification(error), card) {
         (Some(_), Some(card)) if error.is::<SignInNeeded>() => {
             format!("SSH sign-in stopped before the host was connected ({card}). Try again.")
         }
@@ -785,7 +787,11 @@ fn gui_reason(error: &anyhow::Error) -> String {
         (Some(summary), None) => summary.to_owned(),
         (None, Some(card)) => card,
         (None, None) => display_line(&format!("{error:#}")),
+    };
+    if let Some(failure) = error.downcast_ref::<BeforeQuestion>() {
+        failure.append_offline_hint(&mut reason);
     }
+    reason
 }
 
 pub(crate) async fn list(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
@@ -813,6 +819,52 @@ pub(crate) async fn cancel(
 mod tests {
     use super::*;
 
+    /// An offline report can be stale enough for SSH to answer. Both the setup dialog
+    /// and the automatic update log need that answer first, even on a timeout.
+    #[farhelm_testtrace::test]
+    fn setup_keeps_ssh_evidence_ahead_of_the_offline_hint() {
+        let stderr = b"Permission denied\n";
+        let observation = crate::transport::SshObservation::new();
+        observation.observe_chunk(stderr);
+        let hint = "Tailscale reports the host as offline.";
+        for timed_out in [false, true] {
+            for tailscale_offline in [false, true] {
+                let error = anyhow::Error::new(BeforeQuestion {
+                    snapshot: observation.snapshot(),
+                    timed_out,
+                    tailscale_offline,
+                })
+                .context(CommandFailure::new(
+                    if timed_out {
+                        "SSH sign-in timed out"
+                    } else {
+                        "SSH sign-in"
+                    },
+                    true,
+                    std::ffi::OsStr::new("ssh"),
+                    &[],
+                    None,
+                    stderr,
+                    &[],
+                ));
+                for reason in [gui_reason(&error), log_reason(&error)] {
+                    assert!(reason.contains("Permission denied"), "{reason}");
+                    assert_eq!(
+                        reason.matches("SSH sign-in timed out").count(),
+                        usize::from(timed_out),
+                        "{reason}"
+                    );
+                    assert_eq!(
+                        reason.matches(hint).count(),
+                        usize::from(tailscale_offline),
+                        "{reason}"
+                    );
+                    assert_eq!(reason.ends_with(hint), tailscale_offline, "{reason}");
+                }
+            }
+        }
+    }
+
     /// Setup puts the sign-in evidence inside one sentence. A timeout
     /// already supplies its own explanation, even after a line of stderr.
     /// Neither form may disclose the command from behind an alias.
@@ -832,6 +884,7 @@ mod tests {
         let timed_out = anyhow::Error::new(BeforeQuestion {
             snapshot: Default::default(),
             timed_out: true,
+            tailscale_offline: false,
         })
         .context(evidence("SSH sign-in timed out"));
         assert_eq!(

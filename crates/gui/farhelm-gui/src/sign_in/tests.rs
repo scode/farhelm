@@ -818,6 +818,7 @@ fn last_attempt(app: &mut MainWindow, state: HostStateView, outcome: Option<Sign
         detail: "SSH sign-in\nCommand: ssh private.invalid".into(),
         sign_in: Some("SSH sign-in".into()),
         sign_in_outcome: outcome,
+        loss_incarnation: None,
     });
     let state = hosts(&[
         host(1, "local", connected()),

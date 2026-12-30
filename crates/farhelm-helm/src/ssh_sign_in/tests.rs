@@ -33,7 +33,7 @@ async fn cancellation_kills_the_owned_process_and_revokes_the_question() {
         child.try_wait().unwrap().is_none(),
         "the counterpart must be alive when the prompt is installed"
     );
-    let mut process = InteractiveChild::new(child);
+    let mut process = InteractiveChild::new(child, false);
     let questions = Questions::default();
     let events = Arc::new(crate::feed::FleetEvents::new());
     let mut changed = events.subscribe();
@@ -96,8 +96,8 @@ async fn cancellation_kills_the_owned_process_and_revokes_the_question() {
     );
 }
 
-/// A silent SSH peer reaches the ordinary dial deadline. A local kill must not masquerade as SSH's exit status
-/// or put the host in the state that requires the user to sign in again.
+/// A silent SSH peer reaches the ordinary dial deadline. Keep Tailscale's
+/// offline report, but neither count our kill as SSH's exit nor freeze retries.
 #[farhelm_testtrace::test]
 async fn a_silent_peer_expires_without_a_sign_in_question() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
@@ -114,7 +114,7 @@ async fn a_silent_peer_expires_without_a_sign_in_question() {
         child.try_wait().unwrap().is_none(),
         "premise: the child is live"
     );
-    let mut process = InteractiveChild::new(child);
+    let mut process = InteractiveChild::new(child, true);
     let questions = Questions::default();
     let error = process
         .run(
@@ -131,6 +131,7 @@ async fn a_silent_peer_expires_without_a_sign_in_question() {
         .downcast_ref::<BeforeQuestion>()
         .expect("ordinary dial failure");
     assert!(failure.timed_out);
+    assert!(failure.tailscale_offline);
     assert!(failure.snapshot.exit.is_none());
     assert!(questions.list().is_empty());
     let cleanup = process.cancel().await;
@@ -865,6 +866,71 @@ async fn an_early_exit_keeps_one_public_error_and_marks_the_cut_stream() {
     assert!(detail.contains("stderr [truncated]"));
 }
 
+/// Tailscale can report an answering peer as offline. All three reports
+/// must reach SSH, using the same pin and master, and only an explicit
+/// false should add a hint to the login failure.
+#[farhelm_testtrace::test]
+async fn tailscale_online_status_never_stops_sign_in_or_changes_the_peer() {
+    use crate::ssh::tailscale::TailscaleSshAccess;
+
+    let stand_in = StandIn::new("early");
+    let root = stand_in.dir.path();
+    // Leave room for OpenSSH's temporary master suffix even on macOS.
+    let runtime = tempfile::Builder::new()
+        .prefix("")
+        .tempdir_in("/tmp")
+        .unwrap();
+    // The key store creates a directory named "tailscale" under this same root.
+    let program = root.join("tailscale-cli");
+    let mut original = None;
+    for online in [None, Some(true), Some(false)] {
+        let mut peer = serde_json::json!({
+            "HostName": "fixture", "DNSName": "fixture.invalid.",
+            "TailscaleIPs": ["100.100.12.34"], "SSH_HostKeys": ["ssh-ed25519 AAAA"]
+        });
+        if let Some(value) = online {
+            peer["Online"] = value.into();
+        }
+        let status =
+            serde_json::json!({"TUN":true,"BackendState":"Running","Peer":{"fixture":peer}});
+        std::fs::write(&program, format!("#!/bin/sh\nprintf '%s' '{status}'\n")).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let peer =
+            TailscaleSshAccess::prepare_with(&program, root, runtime.path(), "fixture.invalid")
+                .await
+                .unwrap();
+        assert_eq!(peer.peer_online, online);
+        let first = original.get_or_insert_with(|| peer.clone());
+        assert!(first.same_peer(&peer));
+        let access = SshAccess::Tailscale(peer);
+        let socket = access
+            .control_socket(root, SharedConnection::Supervisor)
+            .unwrap();
+        assert_eq!(
+            Some(socket),
+            SshAccess::Tailscale(first.clone()).control_socket(root, SharedConnection::Supervisor)
+        );
+        let error = stand_in
+            .relay
+            .establish(
+                &root.join("ssh"),
+                "fixture.invalid",
+                SignInAccess::Prepared(&access),
+                &Attempt::for_sessions(17, false),
+                TEST_WAIT,
+                &mut |_| panic!("unexpected question"),
+            )
+            .await
+            .unwrap_err();
+        let failure = error.downcast_ref::<BeforeQuestion>().unwrap();
+        assert_eq!(
+            failure.snapshot.stderr_tail.last().unwrap().bytes,
+            b"before the question"
+        );
+        assert_eq!(failure.tailscale_offline, online == Some(false));
+    }
+}
+
 /// An unsuccessful config lookup can include wrapper prose or a partial
 /// configuration. A missing control path never makes the latter safe to copy,
 /// and lowercase wrapper text on either side of the dump is still evidence.
@@ -895,7 +961,10 @@ async fn configuration_is_not_an_ssh_error_excerpt() {
     assert!(diagnostic.contains("stderr [truncated]"));
     assert!(!diagnostic.contains('\x1b'));
     assert!(!diagnostic.contains("private-config"));
-    assert!(!format!("{failure:#}").contains("keyword"));
+    assert_eq!(
+        format!("{failure:#}"),
+        "SSH could not read its configuration. Check ~/.ssh/config."
+    );
     for mode in ["config", "wrapper", "mixed", "capitalized"] {
         let error = sign_in_fixture(mode, Attempt::for_sessions(17, false))
             .await

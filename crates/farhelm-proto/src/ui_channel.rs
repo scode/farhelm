@@ -1152,6 +1152,11 @@ pub struct ConnectionFailure {
     /// then and whenever SSH didn't give us enough evidence (R-K0SBY).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in_outcome: Option<SignInOutcome>,
+    /// For a lost connection, its incarnation at the time it was lost.
+    /// Several reconnects can carry that one loss (R-FNM4N), and two
+    /// different losses can have identical display text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loss_incarnation: Option<u64>,
 }
 
 impl std::fmt::Debug for ConnectionFailure {
@@ -2067,6 +2072,7 @@ mod tests {
             detail: "private-ssh-error".into(),
             sign_in: Some("private-ssh-error".into()),
             sign_in_outcome: Some(SignInOutcome::Rejected),
+            loss_incarnation: None,
         };
         let value = serde_json::json!({ "connection_failure": failure });
         assert_eq!(value["connection_failure"]["sign_in_outcome"], "rejected");

@@ -648,6 +648,7 @@ impl Registry {
                     detail: format!("{failure}\nConnecting to the supervisor · SSH started: no"),
                     sign_in: None,
                     sign_in_outcome: None,
+                    loss_incarnation: None,
                 });
                 row
             }
@@ -1262,6 +1263,7 @@ fn connection_updates_keep_rerun_and_remove_actionable(cx: &mut TestAppContext) 
                 detail: "connection refused".into(),
                 sign_in: None,
                 sign_in_outcome: None,
+                loss_incarnation: None,
             });
             row.incarnation += 1;
             row.trash_epoch += 1;

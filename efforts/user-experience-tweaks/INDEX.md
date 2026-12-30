@@ -10,7 +10,7 @@
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
-- [Host setup and connections](#host-setup-and-connections) (19)
+- [Host setup and connections](#host-setup-and-connections) (16)
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (3)
 - [Launch templates](#launch-templates) (1)
@@ -239,21 +239,9 @@
   is managed by "helm ab12"; no window shows any Farhelm its own code, so the user cannot tell which of their computers
   has the host.
 
-- [`dropped-connection-reason-only-logged.md`](dropped-connection-reason-only-logged.md) — If Farhelm drops a connected
-  host, for example because the host took over 30 seconds to list its sessions, the reason is never shown; a host that
-  keeps dropping just alternates between Connected and Connecting.
-
 - [`long-account-name-message-misleads.md`](long-account-name-message-misleads.md) — On a Mac whose account name has 18
   or more characters, every failed connection to a host starts with "The SSH socket needs 104 bytes ... and the limit is
   103", which hides the real cause and offers no way out.
-
-- [`offline-tailscale-machine-not-named.md`](offline-tailscale-machine-not-named.md) — When a Tailscale host is asleep,
-  Farhelm looks it up in Tailscale, waits 20 seconds and reports a failed SSH sign-in, although Tailscale's own answer
-  can say that the machine is offline.
-
-- [`broken-ssh-setup-reported-as-internals.md`](broken-ssh-setup-reported-as-internals.md) — A typo in ~/.ssh/config
-  makes hosts unreachable with "could not read the shared SSH socket path", and a missing ssh program gives only "No
-  such file or directory (os error 2)"; neither names the SSH config or ssh.
 
 - [`reboot-guide-omits-remote-macs.md`](reboot-guide-omits-remote-macs.md) — The website's "After a reboot" section
   covers remote Linux hosts and the user's own Mac but not remote Macs, the one kind that stays down until the user
