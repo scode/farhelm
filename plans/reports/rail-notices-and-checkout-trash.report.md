@@ -84,3 +84,41 @@ environment leaves no paths to copy from it. The shared Copy path control now li
 
 The wording review led to clearer update advice for older hosts and a distinct “Folder left untouched” label before a
 refusal. I kept “Raised” on timestamps as the plan specifies.
+
+### Landing
+
+The switcher and session card plan landed first. Both plans touched Delete and Replace. The first changed how the
+confirmation describes a command. This one retains the session title for the warning in case cleanup fails. The two
+changes leave the confirmation rules intact.
+
+Main also gained the Hosts panel and terminal changes and test fixes. The terminal's file actions and the new Copy path
+buttons in cleanup warnings use the same clipboard, but each copies only what you selected. The changes to how hosts
+with matching names appear in filters don't change which host owns a checkout.
+
+One correction to the report above. An exit in a restored database can belong to a previous launch. If Farhelm can't
+reach the newer one, it can't say the session is stopped. The warning now names the session and explains that stopped
+sessions still need their folders when all the saved records show exits. It makes no claim about what's running now. The
+deletion checks are unchanged.
+
+Independent readers compared both plans with main. Five reviewers checked this stack against the specifications. One
+found the stale exit case. Three reviewers checked the correction and the wording review cleared the message. I also
+corrected the running count of session issues after both plans removed entries.
+
+I reused the executor's `cargo nextest run --locked` coverage for protocol and cleanup at `fce9ee9c`
+(`6d0b67bd-ef64-4f1f-a033-29f8c6c74184`) and the agent CLI and relay cases at `c883e397`
+(`4b2fc79a-3524-46aa-adbe-12f103584f91`). The data sent with cleanup warnings didn't change in landing. I reused the
+`python3 scripts/check-gui-goldens.py` comparison at `a9ad3ba5` (`99e4d797-0f36-4b5f-a963-7e1e3cbec695`) for the notice
+scenes. The other changes affect different scenes and the revised refusal isn't pictured.
+
+For both plans I ran `git diff --check`, `cargo fmt --all -- --check`, `dprint check` on changed Markdown,
+`python3 -B scripts/spec-for check`, `python -B scripts/check-test-sleeps.py`, `python3 scripts/check-agents-md.py`,
+`python3 -B scripts/todo-picker.py check` and `python3 releasing/check-changelog.py format`. I joined wrapped lines in
+the release drafts. I skipped another strict Clippy run because of the existing protocol warning and the full workspace
+tests because the changes overlap in the session list and host controls.
+
+The first combined build ended with exit 143 before testing (`451ca1db`, run `70411148-ecc8-407f-b7bf-d743c6b03433`). I
+couldn't establish why. After the corrections, I used one build job on Linux. The recorder ran
+`cargo nextest run --locked -p farhelm-gui -p farhelm-supervisor --lib -E 'test(/^session_pane::/) | test(/^session_list::/) | test(/^hosts::/) | test(/^notices::/) | test(/^launcher::search::/) | test(trash) | test(waiting) | test(switcher) | test(delete_notice)'`
+at `93206710` (run `011c1b54-ae1f-4a28-9eb5-01b78976cf63`). All 2,690 selected tests passed with no runtime skips. The
+static checks passed at `d94fdb5e`, which differs only by removing a rule reference from a comment. The instruction
+checker flagged two unrelated references and the specification checker reported existing warnings.
