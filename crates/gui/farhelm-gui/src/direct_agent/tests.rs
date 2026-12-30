@@ -1554,7 +1554,7 @@ fn a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one(cx: &mut TestA
 /// holding it back here would lose it with the app (R-ATSYP).
 ///
 /// Spec: with turn 1 running, the metadata flag set, a permission request pending and the editor focused, a submitted
-/// prompt goes out at once, guessed bound for the queue. The supervisor's update listing it shows it held; once the
+/// prompt goes out at once, guessed bound for the queue. Its row explains the permission wait. Once the
 /// request is resolved and the supervisor sends it on, the app sends nothing more and holds nothing.
 #[gpui::test]
 fn a_pending_permission_request_holds_a_mid_turn_prompt(cx: &mut TestAppContext) {
@@ -1567,11 +1567,16 @@ fn a_pending_permission_request_holds_a_mid_turn_prompt(cx: &mut TestAppContext)
     h.choose();
     assert_mid_turn_premise(&mut h, Some(1), true);
     h.submit("after the answer");
+    let wait = format!("direct-agent-wait-{}", h.id_of("after the answer"));
     assert_eq!(h.sent(), [send_prompt("after the answer")]);
     assert_eq!(h.read(|view, _| view.bound_for_queue()), [true]);
     h.send_ours(queue_updated(&["after the answer"], 1));
     assert_eq!(h.held(), ["after the answer"]);
     assert!(h.in_flight().is_empty());
+    assert_eq!(
+        test_support::label(h.cx, &wait).as_deref(),
+        Some(PERMISSION_WAIT)
+    );
     h.send(resolved("r1", "o-once"));
     h.fake().output(queue_updated(&[], 1));
     h.send_ours(user_prompt("after the answer"));
@@ -1584,7 +1589,8 @@ fn a_pending_permission_request_holds_a_mid_turn_prompt(cx: &mut TestAppContext)
 /// app must still send it rather than keep it.
 ///
 /// Spec: with no turn running, the metadata flag set, a permission request pending and the editor focused, a submitted
-/// prompt goes out at once, guessed bound for the queue, and the supervisor's update listing it shows it held.
+/// prompt goes out at once, guessed bound for the queue. Answering retires the explanation even before
+/// the host removes the message from its queue.
 #[gpui::test]
 fn a_pending_permission_request_holds_a_prompt_with_no_turn_running(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -1596,15 +1602,27 @@ fn a_pending_permission_request_holds_a_prompt_with_no_turn_running(cx: &mut Tes
     h.choose();
     assert_mid_turn_premise(&mut h, None, true);
     h.submit("after the answer");
+    let wait = format!("direct-agent-wait-{}", h.id_of("after the answer"));
     assert_eq!(h.sent(), [send_prompt("after the answer")]);
     assert_eq!(h.read(|view, _| view.bound_for_queue()), [true]);
     h.send_ours(queue_updated(&["after the answer"], 1));
     assert_eq!(h.held(), ["after the answer"]);
     assert!(h.in_flight().is_empty());
+    assert_eq!(
+        test_support::label(h.cx, &wait).as_deref(),
+        Some(PERMISSION_WAIT)
+    );
+    h.send(resolved("r1", "o-once"));
+    assert_eq!(h.held(), ["after the answer"]);
+    assert_eq!(h.exposed(&wait), None);
 }
+
+/// A queued prompt can explain the immediate obstacle without promising delivery on answer.
+const PERMISSION_WAIT: &str = "Waiting for your answer to the permission request";
 
 /// A permission request from a child occupies the bar while the main agent remains free to accept
 /// a start or a steer. Only an explicit Queue should count against the waiting prompt budget here.
+/// If the host briefly lists the start or steer, the row must give no wait reason.
 #[gpui::test]
 fn a_child_permission_leaves_the_main_agent_available(cx: &mut TestAppContext) {
     for turn in [None, Some(1)] {
@@ -1625,6 +1643,7 @@ fn a_child_permission_leaves_the_main_agent_available(cx: &mut TestAppContext) {
         assert!(h.editor_focused());
         assert!(h.read(|view, _| view.transcript().ask() == Some(&child)));
         h.submit("continue");
+        let wait = format!("direct-agent-wait-{}", h.id_of("continue"));
         assert!(matches!(
             h.sent().as_slice(),
             [(DirectAgentInput::SendPrompt { steer_turn, intent: PromptIntent::Default, .. }, true)]
@@ -1648,6 +1667,9 @@ fn a_child_permission_leaves_the_main_agent_available(cx: &mut TestAppContext) {
             ));
             assert_eq!(h.read(|view, _| view.bound_for_queue()), [false, true]);
         }
+        h.send_ours(queue_updated(&["continue"], 1));
+        assert_eq!(h.held(), ["continue"]);
+        assert_eq!(h.exposed(&wait), None);
     }
 }
 
@@ -12967,20 +12989,23 @@ fn a_closed_surfaces_chips_are_hidden_while_it_is_inert(cx: &mut TestAppContext)
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/f0.txt"]);
 }
 
-/// Why: keeping a closed surface's chips on screen must not reopen the door R-1S9PD closes: a run that takes no prompt
-/// refuses new files before upload, in the closed line's words, whatever chips the draft already holds.
-///
-/// Spec: with a kept draft holding one chip and a view made again on a failed run, a dropped file uploads nothing, the
-/// chip stays the only one and stays drawn, and the refusal says the failed line's words.
+/// Setup can fail on `/clear` even though the agent started successfully. Keep the draft's chip visible
+/// and refuse a new drop before upload, with words that also make sense after a conversation change.
 #[gpui::test]
 fn a_closed_surface_with_chips_still_refuses_a_new_file(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    h.remount_with_chips("draft", 1);
-    h.attach(in_phase(
-        DirectAgentPhase::Failed,
-        snapshot(Vec::new(), None, Vec::new()),
-    ));
-    h.choose();
+    h.live_draft("", 1);
+    h.submit("/clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    let DirectAgentOutput::Snapshot(mut next) = snapshot(Vec::new(), None, Vec::new()) else {
+        unreachable!()
+    };
+    next.conversation = 1;
+    next.phase = DirectAgentPhase::Failed;
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(DirectAgentOutput::Snapshot(next));
+    assert!(h.paints(FAILED_TEXT));
     assert!(h.read(|view, _| view.is_live()), "the premise: still live");
     assert!(
         h.has_element(FIRST_CHIP_ID),
@@ -12990,7 +13015,8 @@ fn a_closed_surface_with_chips_still_refuses_a_new_file(cx: &mut TestAppContext)
     h.assert_uploads_done();
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/f0.txt"]);
     assert!(h.has_element(FIRST_CHIP_ID));
-    h.assert_attachment_note(FAILED_TEXT);
+    h.assert_attachment_note("Nothing attached. The agent couldn't start taking prompts.");
+    assert!(h.paints(FAILED_TEXT));
 }
 
 // ---- Attachments ---------------------------------------------------------------------------------------------------
@@ -18921,14 +18947,8 @@ fn submitting_leaves_outstanding_uploads_for_the_next_draft(cx: &mut TestAppCont
     h.send_chips("second", vec!["/srv/up/Cargo.toml".into()]);
 }
 
-/// Why: a run that failed (or lost its session, or ended) takes no prompt, yet its attachment usually stays live, so a
-/// review found that a file dropped on the transcript still uploaded to the session's host and became a chip on a
-/// draft the user could no longer see or clear. The surface refuses it instead, in the closed line's words. Chips the
-/// draft already holds are now drawn beside that line (R-1S9PD), but a new file is still refused, since the run takes
-/// no prompt it could ride (`a_closed_surface_with_chips_still_refuses_a_new_file`).
-///
-/// Spec: with the attachment live and the agent's start failed (the editor replaced by the failed line), a dropped file
-/// uploads nothing, makes no chip, and the failed line's words show a second time, as the refusal.
+/// A live stream can outlast the agent. After a failed start or an exit, a drop must start no
+/// upload and explain what happened to the file separately from the status that replaced the editor.
 #[gpui::test]
 fn a_file_dropped_on_a_closed_surface_is_refused(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -18938,19 +18958,12 @@ fn a_file_dropped_on_a_closed_surface_is_refused(cx: &mut TestAppContext) {
     ));
     h.choose();
     assert!(h.read(|view, _| view.is_live()), "the premise: still live");
-    let shown = |h: &mut Harness| {
-        h.painted()
-            .0
-            .iter()
-            .filter(|text| *text == FAILED_TEXT)
-            .count()
-    };
-    assert_eq!(shown(&mut h), 1, "the premise: the failed line");
+    assert!(h.paints(FAILED_TEXT));
     h.drop_file(&real_file());
     h.assert_uploads_done();
     assert!(h.read(|view, _| view.chips().is_empty()));
-    assert_eq!(shown(&mut h), 2, "the refusal says why");
-    h.assert_attachment_note(FAILED_TEXT);
+    h.assert_attachment_note("Nothing attached. The agent couldn't start taking prompts.");
+    assert!(h.paints(FAILED_TEXT));
 
     // A later live snapshot brings the editor back. The old refusal would contradict it.
     h.fake().drop_proven_link();
@@ -18958,6 +18971,96 @@ fn a_file_dropped_on_a_closed_surface_is_refused(cx: &mut TestAppContext) {
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     assert!(h.has_element(COMPOSER_ID));
     assert!(!h.has_element(ATTACHMENT_NOTE_ID));
+    h.send(DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    });
+    assert!(h.paints(ENDED_TEXT));
+    h.drop_file(&real_file());
+    h.assert_uploads_done();
+    assert!(h.read(|view, _| view.chips().is_empty()));
+    h.assert_attachment_note("Nothing attached. The agent is no longer running.");
+    assert!(h.paints(ENDED_TEXT));
+}
+
+/// The shortcut in a size refusal must be the one this platform actually binds.
+fn too_long_refusal(kib: usize) -> String {
+    let shortcut = crate::actions::PASTE_VIA_FILE_UPLOAD_SHORTCUT_NAME;
+    format!("Exceeded 60 KiB (~{kib} KiB). Cut and paste as a file ({shortcut}).")
+}
+
+/// Even one encoded byte over must read as more than 60 KiB. Check the actual two-line
+/// warning at minimum width, since a label can keep the shortcut even if painting clips it.
+/// Editing afterwards leaves the warning about that attempt and the original chip intact.
+#[test]
+fn a_prompt_one_byte_over_the_limit_keeps_the_draft_and_shows_the_file_shortcut() {
+    use farhelm_proto::direct_agent::{DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentError};
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        // Include a real send's UUID width and chip in the overhead. ASCII x adds one byte
+        // to the encoded message, so the draft itself still fits under the wire limit.
+        let input = |text: String| DirectAgentInput::SendPrompt {
+            intent: PromptIntent::Default,
+            steer_turn: None,
+            text,
+            attachments: vec!["/srv/up/f0.txt".into()],
+            recordings: Vec::new(),
+            prompt_id: uuid::Uuid::nil().to_string(),
+        };
+        let overhead = input(String::new()).encode().unwrap().len();
+        let long = "x".repeat(DIRECT_AGENT_MAX_PROMPT_MESSAGE + 1 - overhead);
+        assert!(matches!(
+            input(long.clone()).encode(),
+            Err(DirectAgentError::TooLarge { len, max }) if len == max + 1
+        ));
+        let mut h = harness(cx);
+        let chips = h.live_draft(&long, 1);
+        assert_eq!(chips, ["/srv/up/f0.txt"]);
+        h.minimum_pane();
+        assert!(h.editor_focused());
+        keys(h.cx, "enter");
+        assert!(h.sent().is_empty());
+        assert_eq!(h.draft_text(), long);
+        assert_eq!(h.read(|view, _| view.chips()), chips);
+        let words = too_long_refusal(61);
+        check_warning(
+            &test_support::frame(h.cx),
+            super::view::REFUSAL_ROW_ID,
+            REFUSAL_ID,
+            &words,
+            &words,
+        );
+
+        keys(h.cx, "ctrl-c");
+        h.type_in("short");
+        assert_eq!(h.draft_text(), "short");
+        assert_eq!(h.read(|view, _| view.chips()), chips);
+        // The warning stays at control size but its gutter grows with terminal text.
+        h.cx.update(|_, cx| text_size::step(30, cx));
+        h.present();
+        check_warning(
+            &test_support::frame(h.cx),
+            super::view::REFUSAL_ROW_ID,
+            REFUSAL_ID,
+            &words,
+            &words,
+        );
+
+        // A pasted log can need five digits. Wrapping its size onto the second line
+        // used to push the shortcut past the two-line cutoff at this zoom.
+        h.view.update(h.cx, |view, cx| {
+            view.show_size_refusal(10 * 1024 * 1024 + 1, DIRECT_AGENT_MAX_PROMPT_MESSAGE, cx);
+        });
+        h.present();
+        let large = too_long_refusal(10241);
+        check_warning(
+            &test_support::frame(h.cx),
+            super::view::REFUSAL_ROW_ID,
+            REFUSAL_ID,
+            &large,
+            &large,
+        );
+    });
 }
 
 /// The stream limits the attachment count independently of the prompt's length. Reporting the wrong
@@ -18981,13 +19084,7 @@ fn a_file_past_the_bound_is_refused_by_the_count(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, _| view.chips()), over);
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("look"));
     h.assert_attachment_note("At most 32 files per prompt. Remove extra files.");
-    let (_, labels) = h.painted();
-    assert!(
-        labels
-            .iter()
-            .all(|label| label != super::view::TOO_LONG_TEXT),
-        "{labels:?}"
-    );
+    assert!(!h.has_element(REFUSAL_ID), "only the file count applies");
 
     h.drop_file(&real_file());
     h.assert_uploads_done();
@@ -27440,7 +27537,7 @@ fn the_note_and_a_long_refusal_both_fit_beside_the_editor_and_outlast_a_setting_
 /// then down, Enter shows the not-connected refusal instead, again with the note.
 #[gpui::test]
 fn the_editors_refusals_show_beside_the_note_about_a_prompt_put_back(cx: &mut TestAppContext) {
-    use super::view::{NOT_CONNECTED_TEXT, TOO_LONG_TEXT};
+    use super::view::NOT_CONNECTED_TEXT;
 
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
@@ -27474,8 +27571,8 @@ fn the_editors_refusals_show_beside_the_note_about_a_prompt_put_back(cx: &mut Te
     keys(h.cx, "enter");
     assert!(h.sent().is_empty());
     assert_eq!(
-        test_support::label(h.cx, REFUSAL_ID).as_deref(),
-        Some(TOO_LONG_TEXT)
+        test_support::label(h.cx, REFUSAL_ID),
+        Some(too_long_refusal(71))
     );
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
@@ -37104,8 +37201,8 @@ fn a_closed_surface_shows_both_the_recovered_prompt_and_the_file_refusal() {
             &nodes,
             ATTACHMENT_NOTE_ROW_ID,
             ATTACHMENT_NOTE_ID,
-            LOST_RESTART_TEXT,
-            LOST_RESTART_TEXT,
+            "Nothing attached. Connection to the agent was lost.",
+            "Nothing attached. Connection to the agent was lost.",
         );
         let closed = test_support::bounds(h.cx, ENDED_ID);
         assert!(dropped.bottom() <= refused.top() || refused.bottom() <= dropped.top());

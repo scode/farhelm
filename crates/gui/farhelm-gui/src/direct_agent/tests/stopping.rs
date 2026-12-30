@@ -809,7 +809,10 @@ fn a_queued_message_keeps_its_reason_across_reconnect_but_not_its_stop_clock(
     assert_eq!(test_support::label(h.cx, wait).as_deref(), Some(words));
     h.send(Event::PermissionRequested(three_way_ask("r1", None)));
     assert_eq!(h.held(), ["next"]);
-    assert_eq!(h.exposed(wait), None);
+    assert_eq!(
+        test_support::label(h.cx, wait).as_deref(),
+        Some(PERMISSION_WAIT)
+    );
     h.send(withdrawn());
     assert_eq!(test_support::label(h.cx, wait).as_deref(), Some(words));
     h.send(turn_one_done());
@@ -825,6 +828,45 @@ fn a_queued_message_keeps_its_reason_across_reconnect_but_not_its_stop_clock(
     assert!(h.says().starts_with("Working"));
     assert!(!h.paints(words));
     assert!(h.sent().is_empty(), "no replay or new stop");
+}
+
+/// A viewer can reattach without having seen the sends. The snapshot alone must explain
+/// the wait under each message, then leave only the turn wait once the request is answered.
+#[gpui::test]
+fn a_permission_wait_follows_the_main_agents_request_across_reattach(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let waiting = || {
+        holding(
+            snapshot(Vec::new(), turn_one(), vec![three_way_ask("r1", None)]),
+            &["next", "last"],
+        )
+    };
+    h.attach(waiting());
+    h.choose();
+    assert_eq!(h.held(), ["next", "last"]);
+    assert!(h.paints(PERMISSION_WAIT));
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(waiting());
+    assert_eq!(h.held(), ["next", "last"]);
+    assert_eq!(
+        h.read(|view, _| view.transcript().meta().mid_turn_behavior),
+        MidTurnBehavior::Wait
+    );
+    let rows = ["direct-agent-wait-1", "direct-agent-wait-2"];
+    for id in rows {
+        assert_eq!(
+            test_support::label(h.cx, id).as_deref(),
+            Some(PERMISSION_WAIT)
+        );
+    }
+    h.send(resolved("r1", "o-once"));
+    for id in rows {
+        assert_eq!(
+            test_support::label(h.cx, id).as_deref(),
+            Some("Waiting for the turn to end")
+        );
+    }
 }
 
 /// Lost output takes away elapsed time, not the turn boundary. A blocking form

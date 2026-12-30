@@ -134,15 +134,16 @@ links are found and followed.
   answers. Offer only actions the form accepts.
 - R-1S9PD: Each draft has 32 attachment slots shared across chips and in-flight uploads, including uploads started
   before the user left and came back. Refuse over-budget offers whole before upload, keep refusals beside prompt notes,
-  send only finished chips' paths, and refuse new offers on closed surfaces while their draft's chips (file uploads
-  admitted before closure that finish after it included; a dictated recording waits instead, R-27FD6) stay visible and
-  removable beside the closed line unless inert (detail). A history walk keeps each upload and its slot with its
-  receiving draft, even if that draft moves into history, except that a voice upload whose owning draft is still in
-  history when it finishes makes no chip there and stays on the saved-recording bar instead (R-27FD6). While Replace
-  holds a live editor read-only (R-DEXZZ), visibly refuse new drops, file and image pastes and Paste via file upload
-  before upload. Keep the draft's chips, including ordinary files that finish meanwhile, visible and unavailable for
-  removal but keyboard-reachable. If a recording finishes uploading, keep it locally (R-27FD6). When removal is
-  possible, only the × removes a chip. Hovering its name shows the whole escaped name.
+  and send only finished chips' paths. On closed surfaces refuse new offers before upload and say nothing was attached
+  and why. The draft's chips (file uploads admitted before closure that finish after it included; a dictated recording
+  waits instead, R-27FD6) stay visible and removable beside the closed line unless inert (detail). A history walk keeps
+  each upload and its slot with its receiving draft, even if that draft moves into history, except that a voice upload
+  whose owning draft is still in history when it finishes makes no chip there and stays on the saved-recording bar
+  instead (R-27FD6). While Replace holds a live editor read-only (R-DEXZZ), visibly refuse new drops, file and image
+  pastes and Paste via file upload before upload. Keep the draft's chips, including ordinary files that finish
+  meanwhile, visible and unavailable for removal but keyboard-reachable. If a recording finishes uploading, keep it
+  locally (R-27FD6). When removal is possible, only the × removes a chip. Hovering its name shows the whole escaped
+  name.
 - R-F8PMQ: The editor's draft, chips and recordings are kept per UI session and session key, with what the draft is
   (R-51AQN), and a view made again opens on them with the caret visible at the draft's end, including after Restart. On
   exit keep the draft text available to copy under the same session key. A history walk skips entries with neither
@@ -1363,13 +1364,13 @@ makes exactly one chip, even if a new view opens at the same time.
 
 An ordinary paste in the editor offers files and images before the editor takes text. A drop and Paste via file upload
 use the same admission rule, including text offered as a file. An agent still starting can take files. Once the agent
-ends, fails to start or loses its session, refuse new offers before upload with the closed line's words. Keep the line
-itself. The draft's chips stay drawn beside it, removable: those the draft held when the surface closed, and those of
-uploads for that draft admitted before it closed that finish after, which would otherwise sit on the host and on the
-kept draft with nothing on screen (R-EDBS2). A dictated recording that finishes then makes no chip. It stays at its
-session for a new Send (R-27FD6). Removing a chip there drops it from the kept draft as it does with the editor drawn
-(R-F8PMQ). While the surface is inert no chip is drawn (R-WHJ9X, R-CZFGC, R-40VYY); the draft keeps them for when it is
-not.
+ends, fails to start or loses its session, refuse new offers before upload by saying nothing was attached and why the
+agent is closed. Keep the closed line itself. The draft's chips stay drawn beside it, removable: those the draft held
+when the surface closed, and those of uploads for that draft admitted before it closed that finish after, which would
+otherwise sit on the host and on the kept draft with nothing on screen (R-EDBS2). A dictated recording that finishes
+then makes no chip. It stays at its session for a new Send (R-27FD6). Removing a chip there drops it from the kept draft
+as it does with the editor drawn (R-F8PMQ). While the surface is inert no chip is drawn (R-WHJ9X, R-CZFGC, R-40VYY); the
+draft keeps them for when it is not.
 
 The 32 slots are the prompt's path bound (R-MQ6EB). Count each admitted item once, from admission through any wait,
 directory check and transfer until its chip takes the slot or it fails visibly. No other offer can take that slot in the
