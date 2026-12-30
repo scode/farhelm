@@ -60,3 +60,29 @@ regression tests and passed re-review. Three reviewers checked the complete stac
 summaries locally to match the reviewed save, download and recovery behavior. The wording review at `ac35ac46` caught a
 promise that commands would return after uninstall and clarified which machine's operating system determines the
 recovery command. I applied both corrections and verified the wording and screenshots through `30635c1c`.
+
+### Landing
+
+This was the only plan in the round. Since it started, main added recipe names to session cards, approvals and
+confirmations. I kept those names alongside this plan’s longer names for hosts that would otherwise look alike. I
+combined the comments and test imports for both changes and reconciled the TODO and issue lists. Eight reports remain
+under Host setup and connections. The ninth in the executor’s count was resolved by the environment naming work.
+
+The independent interaction review also checked the session list, settings, prompt, checkout and supervisor changes and
+the docs refresh. It found no conflicting behavior. All three parts of the independent spec review passed at `c3f6ad8b`.
+I corrected the release draft locally at `b3dfa2e0` and verified it against the panel and hover card. Opening Hosts
+alone leaves an update folded. To see how much has uploaded, turn on Details or hover over the progress indicator. The
+interaction reviewer checked that correction as well.
+
+The SSH test worker remained unreachable. On an x86_64 Linux Boat sandbox, all 1,022 selected tests passed with
+`cargo nextest run --locked -p farhelm-gui --lib -E 'test(hosts::) | test(session_list::attention::) | test(session_list::filters::) | test(environment) | test(unavailable)'`
+for Hosts, attention, filters, environments and unavailable sessions (run `03807178`, same tree as `b3dfa2e0`). All
+eight groups passed `python3 scripts/check-gui-goldens.py` (run `5f1adf0f` at `8143e14a`, before the release draft
+correction). Neither run had runtime skips.
+
+I reused the provisioning coverage from the executor’s targeted nextest runs at `c99f7b11` (`01fd31c7`) and `cd62cc35`
+(`f39a150b`). The rebase left the upload, confirmation and recovery paths unchanged. The remaining overlap was in the
+GUI, so I skipped the full workspace suite. No in-app wording changed at landing.
+
+The diff, Rust and Markdown formatting, test delay, TODO and changelog checks passed. The instruction and spec checks
+passed with warnings, including two older plans pointing to a missing heading.
