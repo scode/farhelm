@@ -764,7 +764,10 @@ fn choice_words_before_a_harness_say_to_choose_one() {
 /// (or a failure as pending), misleads (old `empty_search_messages_cover_labels_and_loading`).
 #[test]
 fn empty_results_say_why_and_warn_only_on_a_miss() {
-    let draft = Draft::agent(Some(LaunchHarness::Codex));
+    let draft = Draft {
+        templates: with_templates(&["deploy"]).templates,
+        ..Draft::agent(Some(LaunchHarness::Codex))
+    };
     let cases = [
         (
             "   ",
@@ -2216,6 +2219,25 @@ fn template_rows_sit_between_harnesses_and_models_in_the_old_words() {
         row.help(None, "h", &collections).accessible_name().as_ref(),
         "Apply this template's settings"
     );
+}
+
+/// Changing the search cannot help when there are no templates. Both a bare prefix and a name should explain
+/// that in ordinary text, without the warning color of an unmatched query (R-PZ31S).
+#[test]
+fn an_empty_template_catalog_is_not_a_search_miss() {
+    let draft = with_templates(&[]);
+    for query in ["tl:", "tl:nope"] {
+        let results = draft.search(query);
+        assert!(results.rows.is_empty());
+        assert_eq!(
+            results.message,
+            Some(Message {
+                text: "No templates yet",
+                warning: false
+            }),
+            "{query}"
+        );
+    }
 }
 
 /// R-PZ31S: for a template list that cannot be read, "the reason shows in the results area". Saying "No template

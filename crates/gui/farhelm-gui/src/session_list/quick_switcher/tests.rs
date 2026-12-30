@@ -15,8 +15,8 @@
 //! New opening with the template applied. The last ones pin the host mark a session row draws, over a registry with a
 //! host that chose its own mark ([`marked_hosts`]).
 //!
-//! Only the test that the empty switcher's words fit depends on glyph widths, and it asks for the real text system
-//! itself. For the others the simulated platform's fake one is enough: the scroll test needs only the rows' heights,
+//! The tests of the empty switcher's hints and path truncation use real glyph widths. For the others the
+//! simulated platform's fake text system is enough: the scroll test needs only the rows' heights,
 //! which come from the line height.
 
 use std::cell::Cell;
@@ -900,6 +900,37 @@ fn a_reply_is_listed_in_ranking_order_and_a_cut_reply_says_so(cx: &mut TestAppCo
             .iter()
             .any(|line| line == CAP_NOTICE)
     );
+}
+
+/// A different query cannot help with an empty fleet. Only a complete reply proves that, even when the switcher's
+/// own unfiltered read returns no rows (R-WWYEG, R-JM7BE).
+#[gpui::test]
+fn only_a_complete_empty_reply_says_no_sessions_yet(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, vec![listing(&[], &[]), preferences(&[], None)]);
+    for truncated in [false, true] {
+        let read = main.open_switcher();
+        main.answer(read, &[], truncated);
+        assert!(field_focused(main.cx));
+        for query in ["", "build"] {
+            set_query(main.cx, query);
+            let expected = if truncated {
+                "No sessions match"
+            } else {
+                "No sessions yet"
+            };
+            assert_eq!(
+                test_support::label(main.cx, "quick-switcher-empty").as_deref(),
+                Some(expected)
+            );
+            let words = painted(&frame(main.cx));
+            assert_eq!(words.iter().any(|line| line == CAP_NOTICE), truncated);
+            assert_eq!(
+                words.iter().any(|line| line == "No sessions yet"),
+                !truncated
+            );
+        }
+        keys(main.cx, "escape");
+    }
 }
 
 /// A capture must hide the scratch folders in the switcher's own helm reply. Each named row draws and matches its
@@ -2398,6 +2429,7 @@ fn a_tl_query_lists_templates_in_the_helms_order_without_waiting_for_the_read(
         test_support::label(main.cx, "quick-switcher-templates-empty").as_deref(),
         Some("No templates match")
     );
+    assert!(node(&frame(main.cx), "quick-switcher-open-templates").is_none());
     keys(main.cx, "enter");
     assert!(
         switcher_drawn(main.cx) && !launcher_drawn(main.cx),
@@ -2956,6 +2988,49 @@ fn marked_hosts() -> CollectionState {
         local(),
         remote(3, "deploy@builder-east.example.invalid").mark("rocket", "teal"),
     ])
+}
+
+/// Two checkouts can differ only in their last component. Exercise the marked text in a real layout, since
+/// clipping the right edge would hide the very folder the user searched for (R-KBCWJ).
+#[test]
+fn a_long_folder_keeps_its_matching_tail() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut main = open_main(cx, fleet());
+        let read = main.open_switcher();
+        let path = format!("/home/dev/{}checkout", "shared/".repeat(30));
+        main.answer(read, &[session("a").cwd(&path)], false);
+        assert!(field_focused(main.cx));
+        type_query(main.cx, "checkout");
+        let nodes = frame(main.cx);
+        let texts = texts_within(&nodes, "quick-switcher-row-a");
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.text.starts_with('…') && text.text.ends_with("/checkout"))
+        );
+    });
+}
+
+/// Hover recovers the destination even when home is abbreviated. Neither the host nor the folder can hide
+/// characters or change the reading direction of the surrounding words (R-KBCWJ, R-07RYQ).
+#[gpui::test]
+fn row_help_gives_the_escaped_host_and_full_folder(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, fleet());
+    let read = main.open_switcher();
+    let row = session("a")
+        .host_name("build\u{202e}box")
+        .cwd("/home/dev/work\nrepo");
+    main.answer(read, &[row], false);
+    assert_eq!(drawn_rows(&frame(main.cx)), ["a"]);
+    let help = hover_help(main.cx, "quick-switcher-row-a").expect("the row has hover help");
+    for detail in [
+        "Agent: ",
+        "Host: build<U+202E>box",
+        "Folder: /home/dev/work<U+000A>repo",
+        "Open this session",
+    ] {
+        assert!(help.contains(detail), "{detail:?} missing from {help:?}");
+    }
 }
 
 /// The old `host-picker.spec.ts` case: the switcher shows where each session runs with its host's chosen mark, the same

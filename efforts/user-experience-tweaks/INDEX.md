@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (5)
 - [Requests and approvals](#requests-and-approvals) (2)
-- [Sessions and window controls](#sessions-and-window-controls) (22)
+- [Sessions and window controls](#sessions-and-window-controls) (19)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (8)
 - [Tunnels](#tunnels) (1)
@@ -386,9 +386,6 @@
   promises a bell when a session waits, and the Waiting filter says 'No waiting sessions', but for Grok, OMP, Goose, Pi
   and custom agents Farhelm cannot tell; only the ntfy form says so.
 
-- [`title-double-click-ignores-mac-setting.md`](title-double-click-ignores-mac-setting.md) — A Mac user who set title
-  bar double-clicks to minimize or do nothing still gets Farhelm's window zoomed.
-
 - [`shortcut-list-omits-paste-and-scroll.md`](shortcut-list-omits-paste-and-scroll.md) — The in-app shortcut list omits
   the only keys that scroll a terminal's history, and on Linux ordinary paste too, without saying the list is
   incomplete, so users conclude they do not exist.
@@ -425,17 +422,9 @@
   sessions, the notice says older ones aren't accessible in Farhelm and offers only Send feedback. It never says that
   deleting listed sessions brings the older ones back.
 
-- [`empty-switcher-blames-the-search.md`](empty-switcher-blames-the-search.md) — On a new installation the template list
-  says 'No templates match' and the quick switcher 'No sessions match' although nothing was typed. The template list
-  does not say what a template is or where to create one.
-
 - [`switcher-does-not-mark-open-session.md`](switcher-does-not-mark-open-session.md) — The quick switcher lists the open
   session like any other and often has it selected first, so opening the switcher and pressing Enter returns the user to
   where they already are, with no sign of it.
-
-- [`switcher-cuts-folder-at-its-end.md`](switcher-cuts-folder-at-its-end.md) — Long folders in the quick switcher lose
-  their last part, the project name that tells similar sessions apart, and hovering does not show the path. The sidebar
-  cuts the same path at its start.
 
 - [`narrow-window-clips-session-toolbar.md`](narrow-window-clips-session-toolbar.md) — At the smallest window size
   Farhelm allows, the right end of an open session's toolbar, Delete first, is cut off, and with a tunnel open the

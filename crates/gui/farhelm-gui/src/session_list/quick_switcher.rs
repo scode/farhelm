@@ -18,7 +18,7 @@
 //!   switcher of its own, and its read's reply holds it only weakly, so a reply that arrives after its switcher closed
 //!   reaches nobody, and never a switcher opened since. The read is a plain command, not an operation: nothing waits
 //!   on it but this dialog. Until it answers the switcher says "Loading sessions…" and Enter picks nothing; a refusal
-//!   says "Couldn't load sessions:" and the helm's words.
+//!   says "Couldn't load sessions:" and the helm's words. Only a complete, empty reply says "No sessions yet".
 //! - **Matching.** Every word has to match somewhere in the session (R-Z5PDW). A colon adds the row's
 //!   `host:folder` as a searchable value, so pasting the destination works too. Plain words search the folder
 //!   as shown. Searching the hidden home prefix as well would make "home" find almost every session on Linux.
@@ -31,10 +31,10 @@
 //!   the host mark, status and age, keeping long paths away from the marks. The host mark comes from the registry as
 //!   drawn because the session read carries only the host's id and name. The label of a session's own sandbox or
 //!   container comes from there too. An unplaced host keeps its name and leaves the
-//!   mark slot empty. Hover help carries the agent's name, ended details and full activity stamp, keeping the rows a
-//!   uniform height.
+//!   mark slot empty. Long paths keep the folder at the end. Hover help gives the host and full path alongside the
+//!   agent's name, ended details and full activity stamp (R-KBCWJ).
 //! - **Choosing.** The first match is selected after every edit; Up and Down move the selection, stopping at both
-//!   ends, and scroll it into view. Focus stays in the search field the whole time: the rows are not focusable
+//!   ends, and scroll it into view. Browsing results keeps focus in the search field. The rows are not focusable
 //!   ([`OptionRow`]), and the field hands Up and Down over rather than moving its caret ([`TextInput::on_vertical`]).
 //!   If a session disappears, keep its place for the arrows but leave Enter with no target (R-4F4BY).
 //!   Hover only paints. Enter picks the selected row and a click picks the clicked one.
@@ -72,8 +72,8 @@
 //!   card into the templates section: "Templates" for the heading, the templates whose names hold the rest of the
 //!   query in the helm's order ([`template_rows::rows`], the launcher's own template search) in place of the
 //!   sessions, and no New or Quick launch row. Each row draws the mark, name and summary. No match says
-//!   "No templates match", and a template collection
-//!   the helm cannot read says "Couldn't load templates:" and the helm's words in place of the rows. The templates are
+//!   "No templates match". An empty catalog says "No templates yet" and offers **Open Templates** (R-WWYEG).
+//!   A failed read says "Couldn't load templates:" and the helm's words in place of the rows. The templates are
 //!   pushed state, read from the store on every frame, so they need no read of their own: the section works while
 //!   the session read is loading or after it failed (R-08XQZ: "After a failed session read, the switcher's New row and
 //!   template search remain usable"). For the same reason the rows can change while the user looks at them, so the
@@ -117,7 +117,7 @@
 //!   ([`QuickSwitcher::chosen`]). A pick closes the list, then quick launches the chosen name through
 //!   [`template_rows::launch_from_list`]: it starts unseen, or opens New with the template applied when it needs more
 //!   choices, or with a refusal when no template has that name any more (R-CD1K3: "a name gone from the catalog shows a
-//!   preparation error in New"), even when the list then says "No templates match". With nothing chosen, Enter does
+//!   preparation error in New"), even when the catalog is now empty. With nothing chosen, Enter in the field does
 //!   nothing.
 //!
 //! The shared frame supplies the field and Close in its control header and the key strip in its footer. The top
@@ -144,9 +144,9 @@ use super::selection;
 use super::status::{self, Badge};
 use crate::assets::Icon;
 use crate::components::{
-    DialogFrame, HoverHelp, OptionRow, Role, TextInput, TextInputEvent, TextInputState, Vertical,
-    chips_and_words, command_field, command_glyph, command_heading_with_count, command_icon_tile,
-    command_row_content, key_chip,
+    Button, DialogFrame, HoverHelp, OptionRow, Role, TextInput, TextInputEvent, TextInputState,
+    Tier as ButtonTier, Vertical, chips_and_words, command_field, command_glyph,
+    command_heading_with_count, command_icon_tile, command_row_content, key_chip,
 };
 use crate::focus::{Mark, ReturnTo};
 use crate::host_text::{self, HostSentence, HostText};
@@ -1246,13 +1246,7 @@ impl Render for QuickSwitcher {
                     Vec::new(),
                 ),
                 (Some(Ok(templates)), _) => {
-                    let empty = templates.is_empty().then(|| {
-                        announced(
-                            "quick-switcher-templates-empty",
-                            Role::Status,
-                            "No templates match",
-                        )
-                    });
+                    let empty = templates.is_empty().then(|| empty_templates(cx));
                     let rows = templates
                         .iter()
                         .enumerate()
@@ -1291,7 +1285,13 @@ impl Render for QuickSwitcher {
                 ),
                 (None, Read::Loaded(list)) => {
                     let empty = matches.is_empty().then(|| {
-                        announced("quick-switcher-empty", Role::Status, "No sessions match")
+                        // Even an empty reply can be cut at a host's listing cap (R-JM7BE).
+                        let message = if list.sessions.is_empty() && !list.truncated {
+                            "No sessions yet"
+                        } else {
+                            "No sessions match"
+                        };
+                        announced("quick-switcher-empty", Role::Status, message)
                     });
                     // The host marks, and whether a host is the local one, come from the registry as the store holds
                     // it when the frame is drawn, as the templates do. The switcher's read says neither.
@@ -1546,6 +1546,39 @@ fn pinned_row(row: OptionRow, palette: &Palette) -> AnyElement {
         .border_t_1()
         .border_color(theme::color(palette.border_dim))
         .child(row)
+        .into_any_element()
+}
+
+/// Both template searches filter the pushed catalog locally. Only an empty catalog calls for a link to create
+/// a template. Keep it outside the options so Enter in the field can never select it (R-MVFNJ).
+fn empty_templates(cx: &Context<QuickSwitcher>) -> AnyElement {
+    let id = "quick-switcher-templates-empty";
+    if !template_rows::rows("", cx).is_ok_and(|all| all.is_empty()) {
+        return announced(id, Role::Status, "No templates match");
+    }
+    let weak = cx.weak_entity();
+    let open = Button::new(
+        "quick-switcher-open-templates",
+        "Open Templates",
+        HoverHelp::tooltip("Open the Templates dialog to create one"),
+        Role::Button,
+    )
+    .tier(ButtonTier::Link)
+    .on_click(move |_, window, cx| {
+        let _ = weak.update(cx, |switcher, cx| {
+            // Restore the switcher's opener first so Templates returns there too (R-DK175).
+            switcher.close(window, cx);
+            templates::dialog::open(ReturnTo::Opener, None, &Mark::take(cx), window, cx);
+        });
+    });
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(BODY_GAP)
+        .child(announced(id, Role::Status, "No templates yet"))
+        .child(open)
         .into_any_element()
 }
 
@@ -1941,8 +1974,11 @@ fn result_row(
         .child(":")
         .child(
             marked(&HostText::from_host(values.folder), marks.folder)
+                .flex_1()
                 .min_w_0()
-                .truncate(),
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_start(),
         );
 
     let (agent, ink) = row_marks::agent_mark(row, selected, palette);
@@ -2023,7 +2059,8 @@ fn result_row(
         .child(contents)
 }
 
-/// The row's marks have text equivalents in hover help. Preserve host text isolation for names and failure details.
+/// Give the destination in full even when the row folds home into ~ or cuts the path to fit (R-KBCWJ).
+/// Each host value needs its own direction isolate, including in the tooltip.
 fn result_help(
     row: &SessionRow,
     collections: Option<&farhelm_helm_client::Collections>,
@@ -2037,6 +2074,15 @@ fn result_help(
         AgentName::Registered(name) | AgentName::Program(name) => agent.host(&name),
     };
     let mut details = vec![agent];
+    if let Some(host) = environment::host_sentence("quick-switcher-host-help", row, collections) {
+        // A container's recipe and place can read in different directions.
+        details.push(host.prepend_text("Host: "));
+    }
+    details.push(
+        HostSentence::new("quick-switcher-folder-help")
+            .text("Folder: ")
+            .host(&HostText::from_host(row.info.cwd.as_str())),
+    );
     match badge {
         Some(Badge::Live(live)) => {
             details.push(HostSentence::new("quick-switcher-status-help").text(live.word()))

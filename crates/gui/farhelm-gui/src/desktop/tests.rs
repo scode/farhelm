@@ -1227,7 +1227,7 @@ fn presses_on_empty_band_background_drag_and_controls_and_text_keep_theirs(
     );
 }
 
-/// R-N25GD: "a single click without movement never zooms", and a click is not a drag either: the window's move starts
+/// R-N25GD: "a single click without movement never acts", and a click is not a drag either: the window's move starts
 /// only once the pointer moves with the button held, so a plain click on empty band background decides nothing that
 /// runs. Starting the move on the press itself was what kept AppKit from ever counting a double-click there (the move
 /// took the release). The click still counts as the first click of a pair: a double-click made of two motionless

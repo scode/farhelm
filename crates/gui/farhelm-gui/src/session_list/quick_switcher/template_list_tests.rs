@@ -406,6 +406,45 @@ fn an_exact_name_is_started_over_an_earlier_match_until_the_arrows_move(cx: &mut
     assert!(terminal_focused(main.cx), "focus stayed in a's terminal");
 }
 
+/// An empty catalog offers a way to create the first template in both searches. The link must never take Enter
+/// from the search field, and opening Templates through it must preserve the original terminal as the opener.
+#[gpui::test]
+fn an_empty_catalog_offers_open_templates_without_taking_enter(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, fleet());
+    main.terminal_live();
+    push_templates(&mut main, &[], &["redeploy", "deploy", "partial"]);
+    for chord in [CHORD, actions::QUICK_SWITCHER_CHORD] {
+        assert!(terminal_focused(main.cx));
+        keys(main.cx, chord);
+        assert!(field_focused(main.cx));
+        if chord == actions::QUICK_SWITCHER_CHORD {
+            set_query(main.cx, "tl:deploy");
+        }
+        assert_eq!(drawn_templates(main.cx), (Vec::new(), None));
+        assert_eq!(
+            label(main.cx, "quick-switcher-templates-empty").as_deref(),
+            Some("No templates yet")
+        );
+        let link = "quick-switcher-open-templates";
+        assert_eq!(label(main.cx, link).as_deref(), Some("Open Templates"));
+        assert!(field_focused(main.cx));
+        keys(main.cx, "enter");
+        assert!(switcher_drawn(main.cx) && field_focused(main.cx));
+        assert_eq!(
+            hover_help(main.cx, link).as_deref(),
+            Some("Open the Templates dialog to create one")
+        );
+        click(main.cx, link);
+        assert!(!switcher_drawn(main.cx));
+        assert_eq!(
+            test_support::focused_id(main.cx).as_deref(),
+            Some("templates-new")
+        );
+        keys(main.cx, "escape");
+        assert!(!any_open(main.cx) && terminal_focused(main.cx));
+    }
+}
+
 /// The old spec's third case, its first half: "An empty result must leave Enter inert; Escape still returns to the
 /// terminal", and R-3Q5QY's switcher rule that a press outside closes it the same way. Starting whatever happened to be
 /// first would launch a template the user did not ask for. Specified: from a's focused terminal, `zzz` says "No
@@ -424,6 +463,7 @@ fn with_no_match_enter_does_nothing_and_escape_or_a_press_outside_closes(cx: &mu
         label(main.cx, "quick-switcher-templates-empty").as_deref(),
         Some("No templates match")
     );
+    assert!(node(&frame(main.cx), "quick-switcher-open-templates").is_none());
     keys(main.cx, "enter");
     assert!(switcher_drawn(main.cx), "Enter left the list open");
     assert!(creates(&mut main).is_empty(), "and launched nothing");
