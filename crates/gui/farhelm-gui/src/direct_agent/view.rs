@@ -7916,9 +7916,16 @@ impl DirectAgentView {
         }
     }
 
-    /// A recording needs an attachment slot. Say so before the user dictates into a full prompt, and on a kept
-    /// recording's disabled Send.
+    /// Check the destination and attachment limit for both new and kept audio.
+    /// A free slot alone only tells us we could attach a file.
     fn voice_slot(&self, cx: &App) -> Result<(), Refusal> {
+        let store = session::current_store(cx).ok_or(Refusal::Disconnected)?;
+        let row = store
+            .read(cx)
+            .collections()
+            .get::<SessionRow>(&self.target.session)
+            .ok_or(Refusal::Disconnected)?;
+        Refusal::check_agent(row.info.agent_kind)?;
         if self.free_attachment_slots(true, cx) == 0 {
             return Err(Refusal::Full);
         }

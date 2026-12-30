@@ -6261,6 +6261,48 @@ mod voice {
         assert!(fleet.cx.update(|_, cx| recordings::waiting(cx).is_empty()));
     }
 
+    /// After the original session disappears, Send must be visibly disabled for Claude.
+    /// Refusing only on click would still invite the user to send a recording that can't be used.
+    #[gpui::test]
+    fn voice_recording_is_not_offered_to_direct_claude(cx: &mut TestAppContext) {
+        let (cx, _view, _mic, _agent, mut helm, mut transfers) = live_chat(cx);
+        cx.update(|_, cx| {
+            let (id, _) = recordings::six_seconds("gone", "Listen.", cx);
+            recordings::keep(id, Stopped::Switched, cx);
+        });
+        settle(cx);
+        let send_disabled = |cx: &mut VisualTestContext| {
+            frame(cx)
+                .iter()
+                .find(|node| {
+                    node.role == Some(gpui::Role::Button)
+                        && node
+                            .element_id
+                            .as_deref()
+                            .is_some_and(|id| id.starts_with("voice-notice-send-"))
+                })
+                .expect("Send on the missing session's recording")
+                .disabled
+        };
+        assert!(!send_disabled(cx), "the open ACP agent accepts dictation");
+
+        // Vary the listed kind in place to isolate the notice's destination check.
+        // Use a legacy row until the new launch selection can be decoded.
+        let claude = session("a")
+            .agent_kind("claude-direct")
+            .launch(serde_json::json!({
+                "kind": "legacy", "invocation": "claude", "agent_kind": "claude-direct"
+            }));
+        helm.push(change(listing_meta(&["a"], 1, false), &[claude], &[]));
+        settle(cx);
+        assert!(cx.update(|_, cx| controller::main_tab_open("a", cx)));
+        assert!(cx.update(|_, cx| controller::open_agent(cx).is_none()));
+        assert!(send_disabled(cx));
+        press_notice(cx, "send");
+        assert!(transfers.take().is_empty());
+        assert_eq!(kept_notices(cx).len(), 1);
+    }
+
     /// The recovery card can stand beside shell tabs, and then the session's
     /// last known status may still say "running" (R-3J7J9, R-S4T8H). There is
     /// no agent to send to, so the notice must say how to get one instead of

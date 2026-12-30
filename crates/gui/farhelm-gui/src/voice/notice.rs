@@ -270,7 +270,7 @@ pub(crate) fn banner(kept: &KeptRecording, words: HostSentence) -> Banner {
                 button(
                     "send",
                     SEND_TO_OPEN,
-                    "Open a session with a running agent first",
+                    "Open a session with a running agent that accepts dictation",
                 )
                 .disabled(true),
             )

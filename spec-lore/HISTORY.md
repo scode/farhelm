@@ -56,6 +56,8 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-27FD6, R-6VHWT, R-3J7J9) The `claude-conversation` plan defers dictation for Claude (Farhelm). Users can
+  still attach host paths. Farhelm explains the limitation before they start recording.
 - 2026-12-28 (R-P2FZ3, R-MG4R6) The `claude-conversation` plan limits reasoning in the Agent tab to summaries Claude
   supplies. Child progress goes in the existing pinned rows. A child can report progress before Farhelm knows its
   assignment.
