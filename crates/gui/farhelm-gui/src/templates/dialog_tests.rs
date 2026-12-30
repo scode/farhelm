@@ -1603,21 +1603,16 @@ fn the_key_menu_follows_its_button_through_what_the_helm_pushes(cx: &mut TestApp
     }
 }
 
-/// The key menu names its key button, but R-60DWB closes a menu back to where focus was before it opened, which is the
-/// button only where the click that opened it focused it. Under macOS's click rule a press inside the dialog leaves
-/// focus with the dialog rather than on the button, so that is where Escape puts it. Specified: with clicks not
-/// focusing controls, as on macOS, the key button opens the menu without holding focus, and Escape closes only the menu
-/// and puts focus on the dialog's own container, where the press left it; with clicks focusing controls, as on Linux,
-/// Escape closes only the menu and puts focus on the button.
+/// The key button is only the return target if its press took focus (R-DK175). Escape returns to
+/// New template under the macOS click rule and to the button under Linux's.
 #[gpui::test]
 fn escape_from_the_key_menu_returns_focus_where_it_was(cx: &mut TestAppContext) {
     let (_helm, cx) = open_header(cx, &templates(), None);
     cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
     click(cx, "templates-button");
-    assert_ne!(
+    assert_eq!(
         test_support::focused_id(cx).as_deref(),
-        Some("template-key-my-codex"),
-        "the premise: the key button does not hold focus before the click"
+        Some("templates-new")
     );
     for click_focuses in [false, true] {
         cx.update(|_, cx| focus::set_click_focuses_controls(click_focuses, cx));
@@ -1632,15 +1627,62 @@ fn escape_from_the_key_menu_returns_focus_where_it_was(cx: &mut TestAppContext) 
                 Some("template-key-my-codex")
             );
         } else {
-            let dialog = cx
-                .update(|window, cx| crate::layers::top_container(window, cx))
-                .expect("the dialog is the top layer");
-            assert!(
-                test_support::focused(cx, &dialog),
-                "back on the dialog's container, where the press that opened the menu left focus"
+            assert_eq!(
+                test_support::focused_id(cx).as_deref(),
+                Some("templates-new")
             );
         }
     }
+}
+
+/// At minimum height the last shortcut starts below the fold. Both arrow navigation and opening
+/// with that key already assigned must show it whole. The latter gets no focus move after layout.
+#[test]
+fn the_key_menu_reveals_zero_in_a_short_window() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx) = open_header(cx, &templates(), None);
+        cx.simulate_resize(size(px(720.), px(560.)));
+        settle(cx);
+        click(cx, "templates-button");
+        let cap = cx.update(|window, _| crate::notices_bell::window_cap(window));
+        for bound in [false, true] {
+            if bound {
+                push_keys(&mut helm, &[("0", "my-codex")], cx);
+            }
+            click(cx, "template-key-my-codex");
+            settle(cx);
+            let panel = test_support::bounds(cx, "templates-key-menu");
+            assert!(
+                panel.size.height <= cap && panel.bottom() <= px(560.),
+                "{panel:?}, cap {cap:?}"
+            );
+            if !bound {
+                assert_eq!(
+                    test_support::focused_id(cx).as_deref(),
+                    Some("templates-key-none")
+                );
+                let zero = test_support::bounds(cx, "templates-key-0-item");
+                assert!(
+                    zero.bottom() > panel.bottom(),
+                    "the premise: {zero:?} in {panel:?}"
+                );
+                for _ in super::shortcuts::KEYS {
+                    keys(cx, "down");
+                }
+            }
+            assert_eq!(
+                test_support::focused_id(cx).as_deref(),
+                Some("templates-key-0-item")
+            );
+            let zero = test_support::bounds(cx, "templates-key-0-item");
+            assert!(
+                zero.top() >= panel.top() && zero.bottom() <= panel.bottom(),
+                "bound={bound}: {zero:?} in {panel:?}"
+            );
+            keys(cx, "escape");
+            assert!(!any_open_menu(cx));
+        }
+    });
 }
 
 // ---- The number keys' digits, with the real text system -------------------------------------------------------------

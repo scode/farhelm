@@ -2028,8 +2028,7 @@ fn open_launcher(cx: &mut TestAppContext) -> (&mut VisualTestContext, OpenLaunch
     open_launcher_with(cx, true)
 }
 
-/// [`open_launcher`], with `keeps_focus_on_empty_click` as the dialog's empty-space rule: `false` is the rule of the
-/// Templates and Trash dialogs, where a press on the dialog's empty space focuses the dialog itself.
+/// [`open_launcher`] with a choice of empty-space rule (R-K8WN2). With `false` the dialog takes focus, as Trash does.
 fn open_launcher_with(
     cx: &mut TestAppContext,
     keeps_focus_on_empty_click: bool,
@@ -2545,11 +2544,9 @@ fn an_inline_question_on_the_page_takes_and_returns_focus(cx: &mut TestAppContex
 }
 
 /// Why this matters: on macOS a click focuses no button, so the press on an inline question's answer falls through to
-/// the owning dialog's empty-space rule, and in a dialog that takes focus on an empty-space press (Templates, Trash)
-/// focus is on the dialog itself by the time the answer runs. The question used to return focus only from an answer
-/// that held it, so a pointer answer there left focus on the dialog: the Templates leave question's Keep editing did
-/// not return to the name field, which R-DK175 asks for, and the Trash dialog's own test reached its Cancel by keyboard
-/// to get around the same loss. The Linux suite never saw it, since a Linux click focuses the answer first. The dialog
+/// the owning dialog's empty-space rule. In Trash, for example, focus is on the dialog itself by the time the
+/// answer runs. The question used to return focus only from an answer that held it, so a pointer answer there
+/// left focus on the dialog. The Linux suite never saw it, since a Linux click focuses the answer first. The dialog
 /// whose empty space takes focus is the case the fix is for; the one whose empty space keeps it is a regression guard.
 ///
 /// Specified, under the macOS click rule, in a dialog whose empty-space press focuses the dialog and in one where it
@@ -2648,7 +2645,7 @@ fn a_pointer_answer_returns_focus_under_the_macos_click_rule(
 }
 
 /// [`a_pointer_answer_returns_focus_under_the_macos_click_rule`] in a dialog whose empty-space press focuses the
-/// dialog, as the Templates and Trash dialogs' does: the case that left focus on the dialog.
+/// dialog, as in Trash. This is the case that left focus on the dialog.
 #[gpui::test]
 fn a_pointer_answer_returns_focus_on_a_mac_where_empty_space_focuses_the_dialog(
     cx: &mut TestAppContext,

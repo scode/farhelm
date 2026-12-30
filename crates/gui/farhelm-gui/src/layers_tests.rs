@@ -92,10 +92,8 @@ fn the_page_behind_a_dialog_takes_no_clicks_and_empty_space_keeps_focus(cx: &mut
     );
 }
 
-/// A dialog R-K8WN2 does not list as keeping focus on an empty-space click (Rename, say) moves focus to the dialog
-/// itself on such a click, as a click on a web dialog's background did, and Enter then presses its main action
-/// (R-JM7S7, label text counts as empty space even when selectable). The rule is per
-/// dialog: the test above covers a dialog that keeps focus, this one a dialog that does not.
+/// The empty-click rule is per dialog. Without R-K8WN2, clicking a label must focus the dialog itself
+/// so a following Enter can press its main action (R-JM7S7).
 #[gpui::test]
 fn a_dialog_without_the_rule_takes_focus_on_an_empty_space_click(cx: &mut TestAppContext) {
     let cx = open(cx, |_, _| div().into_any_element());
@@ -154,9 +152,8 @@ fn a_dialog_without_the_rule_takes_focus_on_an_empty_space_click(cx: &mut TestAp
 }
 
 /// Why this matters: an editor whose save is in flight must not be dismissed, or the draft and the helm's refusal are
-/// lost (the Rename editor: while a save is in flight, Escape does nothing). The editor's own view sees Escape only
-/// while focus is inside it, not while the dialog itself holds focus after a click on its empty space, so the hook
-/// belongs to the layer manager, which handles Escape there.
+/// lost. The editor's own view misses Escape when the container holds focus, so the layer manager has
+/// to check the dismissal hook there too.
 ///
 /// Specification: while a dialog's dismissal hook answers Stay, Escape leaves it open and focus where it was, both from
 /// a control inside it and from the dialog itself holding focus, and the layer manager reports Escape as taken, so it

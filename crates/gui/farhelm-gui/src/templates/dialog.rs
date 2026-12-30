@@ -25,8 +25,7 @@
 //!   ([`Editor::needs_leave_confirmation`]). Keep editing or Escape returns focus to where it was before the question
 //!   opened when that was inside the editor (Escape from Model, a Linux click on Duplicate, or a macOS click on any
 //!   button while in Model), and to the name field when it was outside (a Linux click on another row, New or Close),
-//!   R-W310D and R-1AB5B. A macOS press on a button falls through to the dialog, which takes focus itself, so for such
-//!   a click "before" means before the press ([`focus::focus_as_the_press_began`]). Discard goes where the user was
+//!   R-W310D and R-1AB5B. Under R-K8WN2 a macOS button press leaves the opener focused. Discard goes where the user was
 //!   heading. Save saves, and goes there only once the save has succeeded; a refused save stays with its
 //!   reason in the status line. The veil keeps the editor and the departure fixed while the question is open.
 //! - **Deleting.** Delete takes effect at once. Its editor goes, focus moves to "+ New template", and a pinned notice
@@ -376,7 +375,7 @@ fn open_dialog(
             subject: None,
             // The dialog has no one main action: Enter on the dialog itself does nothing, as in the old app.
             main_action: None,
-            keeps_focus_on_empty_click: false,
+            keeps_focus_on_empty_click: true,
             returns_to,
             // Asked on Escape and the header Close ([`TemplatesDialog::dismissal`]).
             on_dismiss: Some(Rc::new({
@@ -659,10 +658,6 @@ impl TemplatesDialog {
         .line("Farhelm can’t save this template as it is, so there’s no Undo.")
         .starts_on_cancel()
         .keeps_focus_on_empty_click();
-        let question = match Self::focus_before_question(window, cx) {
-            Some(held) if !held.is_focused(window) => question.returns_to(held),
-            _ => question,
-        };
         let weak = cx.weak_entity();
         let asked = prompt::ask_fallible(
             question,
@@ -737,7 +732,7 @@ impl TemplatesDialog {
                 ),
                 Outcome::Done(_) | Outcome::Accepted(_) => {
                     // Attempt settlement is deferred. Uncover Templates now so the ordinary
-                    // Delete focus move can run even when the opener was the dialog itself.
+                    // Delete focus move can run before the opener disappears with the editor.
                     if let Some(layer) = self.layer {
                         layers::return_instead_to(layer, &self.new_focus, window, cx);
                     }
@@ -815,24 +810,10 @@ impl TemplatesDialog {
         false
     }
 
-    /// A macOS click can fall through the button and focus the dialog. Recover the control
-    /// the user was in before that press so dismissing the question returns them there.
-    fn focus_before_question(window: &Window, cx: &App) -> Option<FocusHandle> {
-        let focused = window.focused(cx);
-        if layers::top_container(window, cx)
-            .is_some_and(|container| focused.as_ref() == Some(&container))
-        {
-            focus::focus_as_the_press_began(cx).or(focused)
-        } else {
-            focused
-        }
-    }
-
     /// Ask once for the editor that was open at the departure press. Its name field identifies that editor even
     /// for a new template. Keep editing and Escape return focus to the editor control that held it before the question
-    /// opened (before the press, for a macOS click that left focus on the dialog), and otherwise to the name field
-    /// (R-W310D's exception to R-DK175, R-1AB5B), which the question names without focusing it first, since focusing
-    /// it would scroll the editor.
+    /// opened. For an opener outside the editor, name the fallback (Name, R-W310D and R-1AB5B)
+    /// without focusing it first, since focusing it would scroll the editor.
     fn ask_leave(&mut self, departure: Departure, window: &mut Window, cx: &mut Context<Self>) {
         if self.question_open(window, cx) {
             return;
@@ -844,10 +825,10 @@ impl TemplatesDialog {
         else {
             return;
         };
-        let inside = Self::focus_before_question(window, cx).filter(|held| {
+        let inside = window.focused(cx).is_some_and(|held| {
             self.editor
                 .as_ref()
-                .is_some_and(|editor| editor.contains(held, window))
+                .is_some_and(|editor| editor.contains(&held, window))
         });
         let mark = Mark::take(cx);
         let answer = |label: &'static str, help: &'static str, tier| {
@@ -859,13 +840,10 @@ impl TemplatesDialog {
             answer("Save", "Save these changes, then continue", Tier::Primary),
             (departure, name.clone()),
         );
-        // Inside and still focused (Escape, a Linux press on Duplicate): the opener is that control. Inside but no
-        // longer focused (a macOS click): the question names it, since its opener is now the dialog. Outside: the name
-        // field.
-        let question = match inside {
-            Some(held) if held.is_focused(window) => question,
-            Some(held) => question.returns_to(held),
-            None => question.returns_to(name),
+        let question = if inside {
+            question
+        } else {
+            question.returns_to(name)
         };
         let question = question
             .cancel_answer(answer(

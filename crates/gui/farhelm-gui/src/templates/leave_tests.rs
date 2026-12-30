@@ -298,12 +298,8 @@ fn an_edit_back_to_the_stored_template_leaves_without_asking(cx: &mut TestAppCon
     assert!(helm.commands().is_empty());
 }
 
-/// Why this matters: on macOS a click focuses no button, so the press on Keep editing falls through to the Templates
-/// dialog, whose empty-space press focuses the dialog itself, and the question once closed with focus left there
-/// instead of in the name field. [`every_departure_from_an_unsaved_draft_asks_first`] runs the harness's Linux click
-/// rule, where the click focuses Keep editing first, so it never saw this. Specified, under the macOS click rule: with
-/// an unsaved draft and focus in the name field, the leave question asked by a click on another row, focus on Save, a
-/// click on Keep editing closes the question, puts focus back in the name field and sends nothing.
+/// On macOS neither another row nor Keep editing takes focus on click. Even when Save held focus in
+/// the question, a pointer cancellation must return to Name where the user was typing and send nothing.
 #[gpui::test]
 fn keep_editing_by_pointer_returns_to_the_name_field_on_a_mac(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
@@ -335,14 +331,8 @@ fn keep_editing_by_pointer_returns_to_the_name_field_on_a_mac(cx: &mut TestAppCo
 /// Why this matters: R-W310D and R-1AB5B: Keep editing and Escape return focus to where it was before the question
 /// opened when that was inside the editor, and fall back to the name field only when focus had left the editor
 /// (R-DK175's exception). Sending a user typing in Model back to the name field, as the question once always did, makes
-/// them find their place again. On macOS that has to hold for a click too: a press on a button focuses nothing there
-/// and falls through to the dialog, which takes focus itself (the Templates dialog is not one R-K8WN2 lists), so
-/// judging by the focus the question finds would send every Mac click to Name. Specified, with an unsaved draft and
-/// focus in its Model field each time: Escape asks and a second Escape (Keep editing) leaves focus in Model; under
-/// macOS's click rule a click on another row, on Duplicate and on the header Close each ask and Keep editing leaves
-/// focus in Model; under Linux's a click on another row moves focus to the row, so Keep editing focuses the name field;
-/// and under macOS's, a press on the editor's empty space (which leaves focus on the dialog) followed by Escape asks
-/// with focus outside the editor, so Keep editing focuses the name field. Nothing is sent.
+/// them find their place again. Escape, a macOS button press and a click beside the field all leave Model
+/// as the opener (R-K8WN2). A Linux click on another row takes focus outside, exercising the Name fallback.
 #[gpui::test]
 fn keep_editing_returns_focus_inside_the_editor_where_it_was(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
@@ -385,7 +375,7 @@ fn keep_editing_returns_focus_inside_the_editor_where_it_was(cx: &mut TestAppCon
                 click(cx, "templates-fields-hint");
                 keys(cx, "escape");
             },
-            false,
+            true,
         ),
     ];
     for (index, (click_focuses, depart, back_to_model)) in cases.into_iter().enumerate() {
@@ -529,7 +519,10 @@ fn a_card_warning_skips_delete_in_an_edited_template(cx: &mut TestAppContext) {
     open_unsaved(&mut helm, cx);
     focus_delete(cx, "Delete", true);
     crate::layers_tests::cancel_card_warning(cx);
-    assert!(name_focused(cx));
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("templates-editor-title")
+    );
     keys(cx, "enter");
     assert!(helm.commands().is_empty());
     assert_eq!(draft(cx).fields.model, Some(Some("gpt-6-luna".into())));
@@ -1489,7 +1482,8 @@ fn detaching_a_focused_footer_requires_a_fresh_delete(cx: &mut TestAppContext) {
 
 /// The old dialog had one status line, which every save cleared; an Undo refusal must not linger in the pinned messages as if
 /// it answered a later, unrelated save. Specified: with `codex-deep` deleted and its name taken again, Undo's refusal
-/// shows while `webbuilder` is open; an edit and a successful save of `webbuilder` clear it.
+/// shows while `webbuilder` is open. Enter in the clean editor must leave the refusal alone. An edit
+/// and a successful save of `webbuilder` clear it.
 #[gpui::test]
 fn a_later_save_clears_an_undo_refusal(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
@@ -1503,6 +1497,12 @@ fn a_later_save_clears_an_undo_refusal(cx: &mut TestAppContext) {
         "the premise: Undo was refused"
     );
     click(cx, "templates-command");
+    assert!(test_support::focus_in(cx, "templates-command"));
+    assert!(!painted(cx).contains("Unsaved changes"));
+    keys(cx, "enter");
+    assert!(helm.commands().is_empty());
+    assert!(test_support::focus_in(cx, "templates-command"));
+    assert!(painted(cx).contains("Can't restore"));
     cx.simulate_input("x");
     settle(cx);
     click(cx, "templates-save");

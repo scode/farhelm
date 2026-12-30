@@ -452,10 +452,9 @@ fn model_and_folder_refusals_keep_hidden_text_out_of_the_message(cx: &mut TestAp
     assert_eq!(body, json!({"kind":"agent", "effort":null}));
 }
 
-/// The core of R-1RSBF: "Template saving is explicit; Save is greyed and inert with no unsaved changes and keeps focus
-/// after saving", and R-MFVYP: editor "writes are serialized". Specified: a clean Save sends nothing; after an edit (a
-/// model suggestion) Save writes the whole template once; while it is in flight a second press sends nothing and focus
-/// stays on Save; once the helm has stored it, the draft is clean and Save, still focused, is inert again.
+/// R-1RSBF covers both Save and a fresh Enter in an editable one-line field. Exercise the button here,
+/// including the busy interval (R-MFVYP). A clean Save sends nothing. After a model pick, Save writes
+/// the whole template once and keeps focus. A second press does nothing during the write or after success.
 #[gpui::test]
 fn save_writes_the_whole_template_once_and_keeps_focus(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
@@ -504,6 +503,73 @@ fn save_writes_the_whole_template_once_and_keeps_focus(cx: &mut TestAppContext) 
     );
     click(cx, "templates-save");
     assert!(helm.commands().is_empty(), "Save is inert again");
+}
+
+/// Enter in Name must take the same atomic rename path as Save. Model uses an ordinary save. Both must
+/// keep the typing focus through the reply, and neither a repeat nor a second press mid-write may send again.
+#[gpui::test]
+fn fresh_enter_saves_name_and_model_without_moving_focus(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_editor(&mut helm, "template-open-codex-deep", cx);
+    assert!(name_focused(cx));
+    retype(cx, "codex-deeper");
+    assert!(painted(cx).contains("Unsaved changes"));
+    test_support::press(cx, "enter", true);
+    test_support::release(cx, "enter");
+    assert!(helm.commands().is_empty());
+    assert!(name_focused(cx));
+    keys(cx, "enter");
+    settle(cx);
+    let (id, body) = one(&mut helm, Method::Post, "/api/template-rename");
+    let mut list = renamed();
+    assert_eq!(
+        body,
+        json!({"from":"codex-deep", "to":"codex-deeper", "fields":list[0].fields})
+    );
+    assert!(name_focused(cx));
+    keys(cx, "enter");
+    assert!(helm.commands().is_empty());
+    push_replacement(&mut helm, "codex-deep", &list, cx);
+    helm.reply(id, 200, None);
+    settle(cx);
+    assert!(name_focused(cx));
+    assert!(!painted(cx).contains("Unsaved changes"));
+
+    let model = super::editor::Text::Field(super::fields::Field::Model);
+    focus_input(cx, "templates-model", model);
+    retype(cx, "gpt-6-luna");
+    assert!(input_focused(cx, model));
+    keys(cx, "enter");
+    settle(cx);
+    let (id, body) = one(&mut helm, Method::Put, "/api/templates/codex-deeper");
+    list[0].fields.model = Some(Some("gpt-6-luna".into()));
+    assert_eq!(body, json!(list[0].fields));
+    assert!(input_focused(cx, model));
+    push(&mut helm, &list, Availability::Available, cx);
+    helm.reply(id, 200, None);
+    settle(cx);
+    assert!(input_focused(cx, model));
+    assert!(!painted(cx).contains("Unsaved changes"));
+}
+
+/// A misplaced click must leave the insertion point alone (R-K8WN2). Type in the middle so a field
+/// refocused at the end would fail too. On macOS an Add field click also leaves the caret in Name.
+#[gpui::test]
+fn clicks_beside_a_template_field_keep_its_caret(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_editor(&mut helm, "templates-new", cx);
+    assert!(name_focused(cx));
+    keys(cx, "a d left");
+    click(cx, "templates-fields-hint");
+    assert!(name_focused(cx));
+    keys(cx, "b");
+    assert_eq!(draft(cx).name, "abd");
+    cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
+    click(cx, "templates-add");
+    assert!(drawn(cx, "templates-add-menu"));
+    assert!(name_focused(cx));
+    keys(cx, "c");
+    assert_eq!(draft(cx).name, "abcd");
 }
 
 /// R-ZMCGP and R-9VCZC: a save the helm refuses "is reported and the editor keeps the draft", so the user can correct
@@ -632,7 +698,7 @@ fn a_new_name_is_refused_while_the_templates_are_unavailable(cx: &mut TestAppCon
 
 // ---- Fields ----------------------------------------------------------------------------------------------------------
 
-/// Removing an edited row loses its text immediately. The name field must take a fresh Enter
+/// Removing an edited row loses its text immediately. The heading must take a fresh Enter
 /// harmlessly on both paths back from an approval card. Deliberate removal still works.
 #[gpui::test]
 fn a_card_keeps_a_typed_template_field(cx: &mut TestAppContext) {
@@ -659,7 +725,10 @@ fn a_card_keeps_a_typed_template_field(cx: &mut TestAppContext) {
         } else {
             keys(cx, "escape");
         }
-        assert!(name_focused(cx));
+        assert_eq!(
+            test_support::focused_id(cx).as_deref(),
+            Some("templates-editor-title")
+        );
         keys(cx, "enter");
         assert_eq!(input_text(cx, model), "my-model");
         assert!(helm.commands().is_empty());
@@ -1297,7 +1366,10 @@ fn a_card_keeps_unparsed_template_text(cx: &mut TestAppContext) {
         } else {
             keys(cx, "escape");
         }
-        assert!(name_focused(cx));
+        assert_eq!(
+            test_support::focused_id(cx).as_deref(),
+            Some("templates-editor-title")
+        );
         keys(cx, "enter");
         assert_eq!(flags_text(cx), spelling);
         assert!(helm.commands().is_empty());
@@ -2714,6 +2786,16 @@ fn an_escaped_field_keeps_its_raw_value_until_replaced(cx: &mut TestAppContext) 
     );
     click(cx, "templates-add");
     click(cx, "templates-add-effort");
+    // A dirty, savable draft distinguishes an inert Enter in a read-only field from a refused save.
+    assert!(painted(cx).contains("Unsaved changes"));
+    focus_input(
+        cx,
+        "templates-model",
+        super::editor::Text::Field(super::fields::Field::Model),
+    );
+    keys(cx, "enter");
+    settle(cx);
+    assert!(helm.commands().is_empty());
     click(cx, "templates-save");
     let sent = helm.commands();
     assert_eq!(sent.len(), 1, "one save: {sent:?}");

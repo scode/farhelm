@@ -12,8 +12,8 @@
 - [Files and attachments](#files-and-attachments) (3)
 - [Host setup and connections](#host-setup-and-connections) (26)
 - [Installation and updates](#installation-and-updates) (3)
-- [Keyboard and accessibility](#keyboard-and-accessibility) (4)
-- [Launch templates](#launch-templates) (5)
+- [Keyboard and accessibility](#keyboard-and-accessibility) (3)
+- [Launch templates](#launch-templates) (3)
 - [Launcher](#launcher) (32)
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (11)
@@ -345,21 +345,11 @@
   section in Settings stays on its button and has to tab past every section below it, 22 presses from Appearance, to
   reach the page's first control. No key leads into the page.
 
-- [`template-editor-ignores-enter.md`](template-editor-ignores-enter.md) — Pressing Enter in a template's Name or
-  another one-line field does nothing, although it saves in Rename and in Save as template, so a keyboard user has to
-  tab past every field and suggestion to reach Save.
-
 - [`too-new-host-help-hover-only.md`](too-new-host-help-hover-only.md) — A connected host marked "Too new" explains the
   word and the remedy, updating Farhelm on this machine, only when the mouse rests on it. A keyboard user can reach
   neither, and the host's details do not say it.
 
 ## Launch templates
-
-- [`template-click-beside-field-loses-caret.md`](template-click-beside-field-loses-caret.md) — In the Templates and
-  Rename dialogs, clicking empty space takes the caret out of the field, and what the user types next goes nowhere.
-
-- [`template-number-key-menu-cut-off.md`](template-number-key-menu-cut-off.md) — In a short window, the menu that gives
-  a template a number shortcut runs off the bottom; it does not scroll, so its last numbers cannot be seen or clicked.
 
 - [`template-row-shows-bare-digit-key.md`](template-row-shows-bare-digit-key.md) — In New's side list, a template with
   the shortcut Cmd+1 (Ctrl+Shift+1 on Linux) shows a key cap reading only `1`; pressing 1 there types into the search
