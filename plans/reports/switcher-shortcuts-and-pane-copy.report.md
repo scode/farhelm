@@ -82,3 +82,39 @@ Gemini 4 Neon reviewed all three drafts together at high effort. I applied all n
 that Replace runs the same command again and that duplicate host remedies are in Hosts. I verified the wording and the
 six changed Settings screenshots locally against the reviewed behavior. Only screenshot references changed after the
 last test run.
+
+### Landing
+
+The Hosts panel changes on main let you tell two hosts with the same short name apart. I kept that distinction in the
+empty Waiting list alongside the explanation of which agents report waiting. When a host deletion fails, the session
+card now tells you to look for Retry in that host's menu in Hosts. The wording review cleared the combined instruction.
+
+The other plan in this round adds session names and paths to cleanup warnings. It uses the session you confirmed, even
+if a filter later hides the row. The changes to how Delete and Replace describe plain commands leave that choice alone.
+Main's terminal changes and test updates didn't change the switcher's keyboard handling.
+
+Independent readers compared the two plans with main. Three reviewers checked this stack against the specifications. I
+aligned the summary with the existing requirement to bring the right host into view and focus its menu button, and
+replaced comments about what Stop, Restart and Replace guarantee with pointers to the rules. I checked those changes
+locally, along with a correction to a test that expected the old Update instructions in Hosts. The review also caught a
+count that was one too high after both sides removed items from the same list.
+
+I reused the executor's switcher and desktop selection with `cargo nextest run --locked -p farhelm-gui --lib` at
+`19518a3c` (`dea0dee2-49cb-400d-8b7c-0db7f086f3a9`) for the unchanged title bar handling. Linux still can't exercise the
+native macOS setting. I reused the combined screenshots at `8be20921` (`3a7ca9f5-22a7-4a1a-b7fc-8883ab4b496e`) and the
+Settings update at `31fccf2e` (`e622764f-141d-4e9b-86d1-d277b9a3b695`) from
+`python3 scripts/check-gui-goldens.py --jobs 16 --update`. The empty list scene has no matching host names and the host
+scenes don't show a failed deletion.
+
+For both plans I ran `git diff --check`, `cargo fmt --all -- --check`, `dprint check` on changed Markdown,
+`python3 -B scripts/spec-for check`, `python -B scripts/check-test-sleeps.py`, `python3 scripts/check-agents-md.py`,
+`python3 -B scripts/todo-picker.py check` and `python3 releasing/check-changelog.py format`. I joined wrapped lines in
+the release drafts. I skipped another strict Clippy run because of the existing protocol warning and the full workspace
+tests because the changes overlap in the session list and host controls.
+
+The first combined build ended with exit 143 before testing (`451ca1db`, run `70411148-ecc8-407f-b7bf-d743c6b03433`). I
+couldn't establish why. After the corrections, I used one build job on Linux. The recorder ran
+`cargo nextest run --locked -p farhelm-gui -p farhelm-supervisor --lib -E 'test(/^session_pane::/) | test(/^session_list::/) | test(/^hosts::/) | test(/^notices::/) | test(/^launcher::search::/) | test(trash) | test(waiting) | test(switcher) | test(delete_notice)'`
+at `93206710` (run `011c1b54-ae1f-4a28-9eb5-01b78976cf63`). All 2,690 selected tests passed with no runtime skips. The
+static checks passed at `d94fdb5e`, which differs only by removing a rule reference from a comment. The instruction
+checker flagged two unrelated references and the specification checker reported existing warnings.
