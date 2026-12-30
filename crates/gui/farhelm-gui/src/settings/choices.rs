@@ -24,7 +24,7 @@ use gpui::{
 };
 use serde::de::DeserializeOwned;
 
-use super::{Refused, configured};
+use super::{Refused, configured, ntfy};
 use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, IconButton, Select, SelectOption, Tier};
 use crate::drafts::Draft;
@@ -488,7 +488,9 @@ impl Choice {
     }
 
     /// The help under the switch, which for the two host switches explains the behavior the shown value gives
-    /// (R-Y3802: "Each switch explains the current behavior"). A sound uses its tooltip as its description.
+    /// (R-Y3802: "Each switch explains the current behavior"). A sound uses its tooltip as its description,
+    /// except that Session waiting draws [`ntfy::waiting_sound_help`]. Settings search still indexes the
+    /// static text so the agent names don't become search terms (R-JTDBW).
     pub(super) fn help(self, on: bool) -> &'static str {
         match self {
             Choice::ShowHookSetupHint(_) => self.tooltip(),
@@ -890,8 +892,12 @@ pub(super) fn group(
         .square(px(24.))
         .on_click(move |_, _, cx| crate::sounds::play(sound, cx))
     });
-    let row =
-        super::card::switch_with_preview(choice.id(), toggle, choice.help(shown), preview, cx);
+    let description: SharedString = if choice == Choice::SoundWaiting {
+        ntfy::waiting_sound_help().into()
+    } else {
+        choice.help(shown).into()
+    };
+    let row = super::card::switch_with_preview(choice.id(), toggle, description, preview, cx);
     let failure = switch.draft.refusal().map(|reason| {
         let sent = *switch.draft.value();
         let id = choice.error_id();

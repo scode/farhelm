@@ -1441,6 +1441,14 @@ impl Render for SessionList {
             .w(host_rail::expansion::width(expanded))
             .h_full()
             .child(crate::layers::beside_edge("rail-help-edge", window, cx));
+        // Like the Delete notice, the empty answer needs its scroll handle before we borrow the store.
+        let empty_scroll =
+            window.use_keyed_state("filter-empty-scroll", cx, |_, _| ScrollHandle::new());
+        // The empty answer belongs to the same answered query and order as the rows (R-3E27M).
+        // A pending filter change still shows the previous answer at its previous position.
+        if reset_scroll {
+            empty_scroll.read(cx).set_offset(gpui::Point::default());
+        }
         let collections = store.read(cx).collections();
         let palette = theme::palette(cx);
         // One reading sizes both the pinned footer and the space left for it by the scrolling rail.
@@ -1541,7 +1549,7 @@ impl Render for SessionList {
 
         let empty = filters::empty(meta, served_count, choice.answered());
         let body: AnyElement = if let Some(empty) = empty {
-            filters::empty_state(collections, empty, &weak, palette).into_any_element()
+            filters::empty_state(collections, empty, &weak, palette, empty_scroll.read(cx))
         } else if empty_fleet(collections) {
             status_line("No sessions").into_any_element()
         } else {

@@ -53,6 +53,8 @@
 //!   locked as for a save, as the old one was, so a Save cannot overtake it. It moves no focus and opens nothing.
 //!
 //! The Sounds card above this form has four switches. Each writes its own preference immediately.
+//! The waiting sound and the Waiting filter share this form's explanation of which prompts Farhelm
+//! detects. Neither needs the form to be loaded or ntfy to be enabled.
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::ntfy::{
@@ -328,9 +330,10 @@ fn topic_in_server_url(server: &str, topic: &str) -> bool {
         })
 }
 
-/// Describe the waiting switch from each built-in agent's [`WaitingAlertSupport`]. A separate list here could
-/// miss an agent whose screen reader or protocol has learned to report a new kind of prompt.
-pub(super) fn waiting_agents() -> String {
+/// The bell, ntfy and the Waiting filter all see the same detected prompts. Derive the names from
+/// [`WaitingAlertSupport`] so a new screen reader or protocol capability changes all three together.
+/// Each caller explains blocked reports separately since ntfy gives them their own switch.
+fn waiting_coverage(lead: &str) -> String {
     let named = |support: WaitingAlertSupport| -> Vec<&'static str> {
         LaunchHarness::BUILT_INS
             .iter()
@@ -342,7 +345,7 @@ pub(super) fn waiting_agents() -> String {
     let questions = named(WaitingAlertSupport::QuestionsAndApprovals);
     if !questions.is_empty() {
         words.push(format!(
-            "Covers questions and approvals in {}.",
+            "{lead} questions and approvals in {}.",
             and_list(&questions)
         ));
     }
@@ -353,12 +356,34 @@ pub(super) fn waiting_agents() -> String {
             and_list(&trust)
         ));
     }
-    words.push(
-        "Farhelm can't tell automatically when other agents are waiting. If any agent reports that it's \
-         blocked, its session shows as waiting. The \"Agent is blocked\" switch below controls alerts for those reports."
-            .to_owned(),
-    );
     words.join(" ")
+}
+
+/// Only detected waits use this ntfy switch. A blocked report can still change the session's status.
+pub(super) fn waiting_agents() -> String {
+    format!(
+        "{} Farhelm can't tell automatically when other agents are waiting. If any agent reports that it's \
+         blocked, its session shows as waiting. The \"Agent is blocked\" switch below controls alerts for those reports.",
+        waiting_coverage("Covers")
+    )
+}
+
+/// A blocked report counts as waiting for the bell regardless of the ntfy settings.
+pub(super) fn waiting_sound_help() -> String {
+    format!(
+        "{}. {} The bell also rings when any agent reports that it's blocked. \
+         For other agents, that's the only way it rings.",
+        choices::Choice::SoundWaiting.tooltip(),
+        waiting_coverage("Farhelm automatically detects")
+    )
+}
+
+/// An empty Waiting list can't tell the user whether an agent has an undetected prompt.
+pub(crate) fn waiting_filter_note() -> String {
+    format!(
+        "{} Other agents appear here only when they report that they're blocked.",
+        waiting_coverage("Farhelm automatically detects")
+    )
 }
 
 /// Only the lower-case prompt names are searchable. Including the generated agent list could put
@@ -1666,6 +1691,10 @@ mod tests {
         assert_eq!(form.save().token, None);
     }
 
+    /// The prompt list all three surfaces should show, independent of their wording for blocked reports.
+    const DETECTED_PROMPTS: &str = "questions and approvals in Codex, Codex (Farhelm), Claude Code, Muse Code and Antigravity (Farhelm). \
+                                   In Antigravity, only folder-trust prompts.";
+
     /// Pin the switch's exact wording so adding a built-in or changing its coverage requires a deliberate
     /// review of what Settings promises. Both Codex agents, Claude Code, Muse Code and Antigravity (Farhelm) appear in
     /// `LaunchHarness::BUILT_INS` order for questions and approvals. Only the terminal version of Antigravity
@@ -1675,11 +1704,27 @@ mod tests {
     fn the_waiting_switch_names_the_agents_whose_waits_are_read() {
         assert_eq!(
             waiting_agents(),
-            "Covers questions and approvals in Codex, Codex (Farhelm), Claude Code, Muse Code and Antigravity (Farhelm). \
-             In Antigravity, only folder-trust prompts. Farhelm can't tell automatically when other agents \
+            format!(
+                "Covers {DETECTED_PROMPTS} Farhelm can't tell automatically when other agents \
              are waiting. If any agent reports that it's blocked, its session shows as waiting. \
              The \"Agent is blocked\" switch below controls alerts for those reports."
+            )
         );
+    }
+
+    /// The filter and bell should agree about detected prompts even when ntfy is off. Neither should
+    /// suggest that enabling the blocked alert is necessary to see or hear a blocked session.
+    #[test]
+    fn the_filter_and_bell_explain_waits_without_ntfy() {
+        for text in [waiting_sound_help(), waiting_filter_note()] {
+            assert!(text.contains(DETECTED_PROMPTS), "{text}");
+            assert!(!text.contains("Agent is blocked"), "{text}");
+        }
+        assert!(
+            waiting_filter_note()
+                .ends_with("Other agents appear here only when they report that they're blocked.")
+        );
+        assert!(waiting_sound_help().ends_with("For other agents, that's the only way it rings."));
     }
 
     /// Today's built-ins cover both kinds of prompt, so searching the full catalog alone wouldn't catch

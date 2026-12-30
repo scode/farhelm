@@ -1,8 +1,8 @@
-//! The recovery card stands in for the open session's agent terminal when its agent was interrupted or that terminal
+//! The recovery card stands in for the open session's main terminal when its program was interrupted or that terminal
 //! is missing (R-S4T8H). Both cases use the same lifecycle controls, with an explanation specific to the row.
 //!
-//! R-2DFP2, R-3XDE5. Restart resumes a conversation. Replace starts a fresh one. When Farhelm can't copy the saved
-//! launch, Replace with lets the user edit it first. Ported from the old app's `.interrupted-card` (`session_view.rs`
+//! The card explains which recovery actions the row offers (R-2DFP2, R-3XDE5).
+//! Ported from the old app's `.interrupted-card` (`session_view.rs`
 //! and `app.css` at the reference commit).
 //! Here's the TLDR of the rules:
 //!
@@ -305,6 +305,9 @@ fn text(row: &SessionRow, edited: Availability) -> HostSentence {
     let lead = match row.info.status {
         SessionStatus::Interrupted if row.info.launch.is_shell() => {
             "A host reboot or a Farhelm update ended this session's shell"
+        }
+        SessionStatus::Interrupted if session_list::stop::is_plain_command(row) => {
+            "A host reboot or a Farhelm update ended this session's command"
         }
         SessionStatus::Interrupted if restart::offered(row) => {
             "A host reboot or a Farhelm update ended this session's agent. Restart it when you're ready"

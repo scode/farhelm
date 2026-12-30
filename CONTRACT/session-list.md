@@ -150,7 +150,9 @@ sessions-lifecycle, and the main pane in session-view.
 - R-19DWA: Removing the host chip chooses All exactly as the rail does, without changing status, sort or the open
   session.
 - R-S7722: An empty filtered list names its filters (e.g. "No waiting sessions on [host mark] devbox.") using the host's
-  mark and short name (full display name when another listed host shares that short name).
+  mark and short name (full display name when another listed host shares that short name). Under Waiting, a complete
+  listing also names the built-in agents whose waits Farhelm detects automatically and says that other agents appear
+  only when they report being blocked.
 - R-P9JZX: Link-style **Show all hosts** and **Show all statuses** clear each applicable filter; when that removes the
   focused control, focus goes to the rail's All.
 - R-5XCGX: While a new filter loads, the empty message describes the result still on screen while the chip and segments
@@ -859,11 +861,16 @@ enforced_by: review
 
 Examples: "No sessions on [host mark] devbox.", "No waiting sessions on [host mark] devbox." or "No waiting sessions."
 Use the same mark and name as the host's chip (R-57D90), including for aliases, Local and removed hosts. This means the
-full display name when another listed host shares the short name.
+full display name when another listed host shares the short name. Under Waiting, a quiet note below the sentence names
+the built-in agents whose waits Farhelm detects automatically and says that others appear here only when they report
+being blocked. A truncated listing keeps only its own message (R-W4RZH).
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::a_colliding_host_expands_the_chip_and_empty_sentence,
 test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::every_empty_answer_names_its_filters_with_a_link_per_filter,
-test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::a_colliding_host_expands_the_chip_and_empty_sentence
+test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::each_link_clears_its_own_filter_and_focuses_all,
+test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::a_cut_empty_answer_says_only_what_could_be_read,
+test:crates/gui/farhelm-gui/src/settings/ntfy.rs::the_filter_and_bell_explain_waits_without_ntfy
 
 ### R-P9JZX: Clearing a filter from the empty list
 
@@ -1367,6 +1374,7 @@ order. Reset the scroll position before revealing a focused YOLO answer (R-1QBY8
 the scroll position.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/hold.rs::a_different_list_ends_the_hold,
+test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::tab_reveals_the_clear_links_below_the_waiting_note,
 test:crates/gui/farhelm-gui/src/session_list/list_tests.rs::a_different_query_starts_at_the_top_even_with_identical_rows,
 test:crates/gui/farhelm-gui/src/session_list/list_tests.rs::a_change_to_the_listing_keeps_the_scroll_position,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_late_filter_reply_keeps_the_focused_answer_in_view,

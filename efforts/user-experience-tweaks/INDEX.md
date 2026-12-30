@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (5)
 - [Requests and approvals](#requests-and-approvals) (2)
-- [Sessions and window controls](#sessions-and-window-controls) (19)
+- [Sessions and window controls](#sessions-and-window-controls) (17)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (8)
 - [Tunnels](#tunnels) (1)
@@ -382,10 +382,6 @@
 
 ## Sessions and window controls
 
-- [`waiting-limits-named-only-under-ntfy.md`](waiting-limits-named-only-under-ntfy.md) — The Session waiting sound
-  promises a bell when a session waits, and the Waiting filter says 'No waiting sessions', but for Grok, OMP, Goose, Pi
-  and custom agents Farhelm cannot tell; only the ntfy form says so.
-
 - [`shortcut-list-omits-paste-and-scroll.md`](shortcut-list-omits-paste-and-scroll.md) — The in-app shortcut list omits
   the only keys that scroll a terminal's history, and on Linux ordinary paste too, without saying the list is
   incomplete, so users conclude they do not exist.
@@ -397,10 +393,6 @@
 - [`row-menu-lacks-restart.md`](row-menu-lacks-restart.md) — The row menu of an ended or interrupted session offers
   Clone, Replace with, Replace, Stop and Delete but no Restart, so a user who wants the conversation back is led to
   Replace, which discards it.
-
-- [`command-sessions-called-agents.md`](command-sessions-called-agents.md) — For a session that runs a plain command
-  such as a dev server, Stop, Replace and Restart speak of "the agent" and of discarding a conversation, neither of
-  which exists.
 
 - [`skipped-sessions-get-red-lines.md`](skipped-sessions-get-red-lines.md) — Pressing Resume or Suspend on a mixed
   selection leaves a red "skipped" line on every marked session that doesn't run in a sandbox or container, and the line

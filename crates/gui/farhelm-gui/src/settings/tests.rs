@@ -3347,6 +3347,22 @@ const SOUNDS: [Choice; 4] = [
     Choice::SoundSshSignIn,
 ];
 
+/// The waiting sound has a short tooltip for search. The paragraph under the switch must still explain
+/// the limits of automatic detection and blocked reports even with ntfy off.
+#[gpui::test]
+fn the_waiting_sound_shows_detection_limits_and_blocked_reports(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_ntfy(&mut helm, cx, ntfy("https://ntfy.sh", "", "default", false));
+    let id = "settings-sound-waiting-help";
+    into_view(cx, id);
+    let help = label(cx, id).expect("the bell's description is readable");
+    assert_eq!(help, ntfy::waiting_sound_help());
+    assert!(help.starts_with(Choice::SoundWaiting.tooltip()));
+    assert!(help.contains("In Antigravity, only folder-trust prompts."));
+    assert!(help.contains("when any agent reports that it's blocked"));
+    assert!(!help.contains("Agent is blocked"));
+}
+
 /// A missed Play click used to change which sounds the user heard from then on. Each button plays its own sound
 /// once. Neither the space around it nor selecting the explanation should preview or save a sound.
 #[gpui::test]

@@ -438,6 +438,30 @@ fn waiting_search_finds_the_supported_prompts() {
     }
 }
 
+/// The bell names agents in its visible help, but indexing that list would put Notifications ahead of
+/// Agents. Prompt synonyms belong to the ntfy switch alone.
+#[test]
+fn the_waiting_sound_indexes_only_its_static_help() {
+    let entries = catalog(Platform::Linux);
+    let sound = entries
+        .iter()
+        .find(|entry| entry.id == "settings-sound-waiting")
+        .unwrap();
+    assert!(sound.matches(&[fold("bell")]));
+    for query in [
+        "codex",
+        "claude",
+        "muse",
+        "antigravity",
+        "folder-trust",
+        "prompts",
+        "approvals",
+        "questions",
+    ] {
+        assert!(!sound.matches(&[fold(query)]), "{query:?}");
+    }
+}
+
 /// A substring of "prompts" would add the waiting switch to OMP searches. Restrict only the prompt
 /// terms to word starts, including the start of either half of "folder-trust". Substrings of "push"
 /// and "phone" must still work on the same switch.

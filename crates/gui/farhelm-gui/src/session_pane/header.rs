@@ -283,7 +283,7 @@ fn restart_help(sentence: HostSentence, unavailable: bool) -> HoverHelp {
 
 /// The hover help of `action` on `row`, as listed and drawn now, with Skip session confirmations as `skipped`. Delete
 /// names the platform's Delete shortcut, and drops "asks to confirm" only when the question is skipped: some sessions'
-/// Deletes ask even then ([`delete::always_asks`], R-CR7XB). Restart explains why it cannot resume the conversation
+/// Deletes ask even then ([`delete::always_asks`], R-CR7XB). Restart explains why it cannot resume the session
 /// ([`restart::hover_help`]) or warns which jobs it can stop when it does ([`restart::with_job_warning`]).
 fn hover_help(
     action: Action,
@@ -1581,6 +1581,7 @@ impl Render for CaretMenu {
             return panel;
         };
         let shell = row.info.launch.is_shell();
+        let command = stop::is_plain_command(&row);
         let (plain, edited) = self.split.choices(&availability);
         let setting = self.split.setting(&self.key, edited, cx);
         let plain_description = match (plain.blocker(), self.split) {
@@ -1588,10 +1589,7 @@ impl Render for CaretMenu {
                 Line::from(restart::menu_description(&row, edited))
             }
             (Some(blocker), _) => blocker.reason().into(),
-            (None, Split::Replace) if shell => "Start a fresh shell with the same settings".into(),
-            (None, Split::Replace) => {
-                "Swap this session for a fresh conversation with the same settings".into()
-            }
+            (None, Split::Replace) => replace::menu_help(&row).into(),
         };
         // The launcher owns the explanation for a registration or command that can't resume.
         // Only build the host sentence when the shared decision picked that reason.
@@ -1631,6 +1629,7 @@ impl Render for CaretMenu {
             match self.split {
                 Split::Restart => "Resume a conversation in this session",
                 Split::Replace if shell => "Start a fresh shell",
+                Split::Replace if command => "Start a fresh session",
                 Split::Replace => "Start a fresh conversation",
             }
         };

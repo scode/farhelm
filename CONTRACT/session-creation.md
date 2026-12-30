@@ -35,7 +35,9 @@ The spec also calls an agent type a harness, after the vendor program behind it.
   declared agent type gets generic treatment.
 - R-PAZRA: Custom agent arguments, a directory placeholder in the wrapper, or a separately written resume command need a
   command launch, not an agent launch.
-- R-6PA0Z: Wording that also applies to Bash or Zsh names the shell or uses a program-neutral term.
+- R-6PA0Z: Wording that also applies to Bash or Zsh names the shell or uses a program-neutral term. For commands without
+  a declared agent type, desktop Stop, Delete, Replace and Restart wording and the interrupted card name the command or
+  use neutral terms and mention no conversation (scope and exceptions in detail).
 - R-DMGBE: Farhelm composes and stores the run and resume commands at create and Restart with; Replace and agent clone
   copy them, while Clone and Replace with compose anew.
 
@@ -292,7 +294,20 @@ enforced_by: review
 
 Such wording does not call a shell an agent or harness.
 
-enforced_by: review
+For a command launch with no declared agent type, the desktop app's own Stop, Delete, Replace and Restart wording on the
+session row, its menu, the header and the interrupted card names the command or uses a program-neutral term. The same
+applies to the card's account of what ended. None of these call the program an agent or mention a conversation. Approval
+cards say "the main program" (R-C5WEG). Warnings worded for every session keep their words, including the
+background-jobs sentence (R-A4QZ1) and Delete's override warnings when Farhelm can't verify what is running (R-HTBMC).
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/stop.rs::stop_names_the_command_only_without_a_declaration,
+test:crates/gui/farhelm-gui/src/session_list/delete.rs::delete_names_the_command_only_without_a_declaration,
+test:crates/gui/farhelm-gui/src/session_list/replace.rs::replace_warns_about_a_conversation_only_for_a_declared_agent,
+test:crates/gui/farhelm-gui/src/session_list/restart.rs::command_restart_help_distinguishes_an_undeclared_command_from_opencode,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::command_menu_descriptions_follow_the_declaration,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::command_header_follows_the_declaration_through_delete,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::interrupted_command_card_follows_the_declaration,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::stop_and_delete_cards_describe_the_target_program, review
 
 ### R-DMGBE: Composed commands are stored
 

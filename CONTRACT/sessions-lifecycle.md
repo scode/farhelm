@@ -63,9 +63,10 @@ the environments-sandbox-sessions and environments-containers parts.
 
 - R-B6ZV0: Stop ends the agent, shell or command with its whole process tree, then closes the session's terminal tabs;
   the session and its main terminal view remain.
-- R-94YRK: Unless session confirmations are skipped, Stop and Stop and suspend ask before stopping a working agent
-  (R-ZHVGQ) or a live shell, even without tabs, and before closing tabs. Explain that running work can end and count the
-  tabs. If the program exited, name the remaining tabs. Ask once per batch.
+- R-94YRK: Unless session confirmations are skipped, Stop and Stop and suspend ask before stopping a working agent or
+  command (R-ZHVGQ) or a live shell, even without tabs, and before closing tabs. Use "shell" for Bash or Zsh and
+  "command" for a command launch with no declared agent type. Explain that running work can end and count the tabs. If
+  the program exited, name the remaining tabs. Ask once per batch.
 - R-PHXYW: Stop tries to close every tab even if one fails. The reply says if open tabs could not be checked and names
   failed tabs as the user sees them (mixed versions in detail), with the reasons and advice of R-W9PAV. The client shows
   that notice, or, if a plain Stop in the app had already timed out, the rail's notices bell does.
@@ -360,9 +361,10 @@ test:crates/farhelm/tests/e2e/terminal_tabs.rs::stopping_the_agent_closes_a_host
 
 On a Mac, bringing the window forward over Stop never presses it (R-RXA7R), even when Stop would ask no question.
 
-Ask before stopping a working agent, a live shell or open terminal tabs. Use Restart's definition of work (R-ZHVGQ),
-including confirmed background work while Waiting. Go by the agent's own status even if a blocked mark shows Waiting. A
-live Bash or Zsh shell warrants a question regardless of activity. Use "shell" instead of "agent" for it.
+Ask before stopping a working agent or command, a live shell or open terminal tabs. Use Restart's definition of work
+(R-ZHVGQ), including confirmed background work while Waiting. Go by the agent's own status even if a blocked mark shows
+Waiting. A live Bash or Zsh shell warrants a question regardless of activity. Use "shell" instead of "agent" for it, and
+"command" for a command launch with no declared agent type.
 
 Explain that stopping can end running work. Count the terminal tabs the action will close. When the main program has
 already exited, name the remaining tabs instead. Stop and suspend includes this warning in its question (R-N0VYH). One
