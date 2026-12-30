@@ -1114,7 +1114,7 @@ fn try_now_shares_retry_availability(cx: &mut TestAppContext) {
             None,
             "Already trying to connect to this host",
         ),
-        (None, true, None, crate::hosts::HOST_WORK_PENDING),
+        (None, true, None, "Available when the update finishes"),
         (
             None,
             false,
@@ -1168,10 +1168,20 @@ fn try_now_shares_retry_availability(cx: &mut TestAppContext) {
                 .find(|node| node.element_id.as_deref() == Some(id))
                 .expect(id);
             assert!(node.disabled, "{id} should wait: {reason}");
-            assert_eq!(
-                label_of(main.cx, id),
-                Some(crate::components::unavailable_name(name, reason))
-            );
+            // A launch keeps the open menu in place. Only host work replaces
+            // Retry's description, so only then can the name omit the reason.
+            if id == "host-menu-retry" && reason != crate::session_list::menu::LAUNCH_PENDING {
+                assert_eq!(label_of(main.cx, id).as_deref(), Some(name));
+                assert_eq!(
+                    test_support::spoken_description(main.cx, name).as_deref(),
+                    Some(reason)
+                );
+            } else {
+                assert_eq!(
+                    label_of(main.cx, id),
+                    Some(crate::components::unavailable_name(name, reason))
+                );
+            }
             assert_eq!(hover_help(main.cx, id).as_deref(), Some(reason));
             test_support::click(main.cx, id);
             assert!(main.helm.commands().is_empty());

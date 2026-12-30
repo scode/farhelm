@@ -359,6 +359,31 @@ pub(crate) struct Offers {
 }
 
 impl Offers {
+    /// Name the work that holds the host's commands, including Try now on the session card.
+    /// Settings waits for exactly that work (`in_flight` or `run_active`). Only some of it
+    /// has a name in the progress display, e.g. a save has no provisioning step.
+    pub(super) fn busy_reason(&self, host: &HostView, cx: &gpui::App) -> Option<&'static str> {
+        use super::status::{Activity, live};
+        if self.settings_enabled {
+            return None;
+        }
+        let key = HostView::key(host.id);
+        let store = crate::session::current_store(cx);
+        let progress = store
+            .as_ref()
+            .and_then(|store| store.read(cx).collections().get(&key));
+        let work = crate::session::current_operations(cx).and_then(|ops| {
+            ops.read(cx)
+                .in_flight(&crate::operations::OpKey::host(&key))
+        });
+        Some(match live(progress, work).map(|live| live.activity) {
+            Some(Activity::Setup) => "Available when setup finishes",
+            Some(Activity::Update) => "Available when the update finishes",
+            Some(Activity::Uninstall) => "Unavailable while uninstalling",
+            None => super::HOST_WORK_PENDING,
+        })
+    }
+
     /// Both Try now and Retry wait for the same work. The retry request itself settles as
     /// soon as the helm starts dialing, so the operation key alone can't protect the attempt.
     /// Keep an existing reason when a launch starts elsewhere (R-X9EF2).
@@ -366,7 +391,8 @@ impl Offers {
         if host.retry_probe == Some(RetryProbe::Running) {
             Some("Already trying to connect to this host")
         } else if self.retry != Some(true) {
-            Some(super::HOST_WORK_PENDING)
+            self.busy_reason(host, cx)
+                .or(Some(super::HOST_WORK_PENDING))
         } else {
             super::launch_in_flight(cx).then_some(crate::session_list::menu::LAUNCH_PENDING)
         }

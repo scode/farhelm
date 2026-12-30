@@ -58,11 +58,13 @@ these rules add to.
 
 - R-G409B: In host settings, saving an untouched alias or destination closes its editor without writing.
 - R-VJ0D4: Checkouts, Credentials and Tunnels keep drafts for the dialog's lifetime, mark unsaved sections (Connection
-  too) and offer pinned Discard and Save for the shown draft only. They save under the host key. Every save in the
-  dialog holds close while it is out; a close that waits for a switch or an icon choice goes on by itself once that is
-  saved (detail). Dismissal asks once about all unsaved sections including Connection (Escape exception and Discard
-  guards in detail). Credentials and Tunnels follow pushes only for untouched drafts and freeze saves on identity
-  change. Distinguish saving from delivery or live status, and warn about shared-host access (R-WTKZZ, R-35CEX).
+  too) and offer pinned Discard and Save for the shown draft only. They save under the host key. Each save holds close
+  and its **Save** reads **Saving…** (Destination keeps **Save** while waiting for SSH sign-in). While a close is held,
+  the footer shows and politely announces **Waiting for the save to finish…**. Only a switch or icon choice remembers
+  the close and continues it on success unless later input cancelled it (detail). Dismissal asks once about all unsaved
+  sections including Connection (Escape exception and Discard guards in detail). Credentials and Tunnels follow pushes
+  only for untouched drafts and freeze saves on identity change. Distinguish saving from delivery or live status, and
+  warn about shared-host access (R-WTKZZ, R-35CEX).
 
 ## Rules
 
@@ -241,7 +243,14 @@ on the Checkouts card heading while the host has a folder of its own, keeping th
 **Save** runs as `Work::Save` under `OpKey::host` and draws busy, not disabled, while it is out. While it runs, both of
 the dialog's close controls and Escape leave Host settings open: they go through the same dismissal hook as Escape
 (R-KB711, R-DBKX9) instead of removing the layer directly; the folder's save out, and a Destination or Alias save out,
-hold them the same way. A Destination save that waits for its SSH sign-in is unsaved, not a save that is out: a close
+hold them the same way. Each **Save** reads **Saving…** while its save is out. Destination keeps **Save** while it waits
+for SSH sign-in.
+
+When a save holds a close, the footer shows and politely announces **Waiting for the save to finish…**. The message
+stays until the save no longer holds the close or the user cancels a remembered close. Only a switch or icon choice
+remembers the close. For other saves the dialog stays open after the save.
+
+While Destination waits for SSH sign-in, the typed address is still unsaved. Its save is no longer in progress. A close
 asks as for any typed address. Discarding, cancelling the field or editing the address ends the sign-in, so only the
 address the sign-in was for is ever saved. If the sign-in succeeds while the close question is open, the repeated save
 waits for the answer: Keep editing sends it, and Discard drops it. With none of these saves out, Escape while a
@@ -296,6 +305,7 @@ test:settings/tests.rs::a_refused_tailscale_change_keeps_a_waiting_close_open_on
 test:settings/tests.rs::a_refused_switch_keeps_the_typing_in_an_open_destination,
 test:settings/tests.rs::a_refusal_below_the_fold_is_scrolled_into_view_when_it_stops_a_close,
 test:settings/tests.rs::input_after_a_waiting_close_cancels_it,
+test:settings/tests.rs::selecting_permission_help_cancels_a_waiting_close_without_toggling,
 test:settings/tests.rs::escape_closes_an_open_field_while_a_switch_saves,
 test:settings/tests.rs::a_waiting_close_asks_about_unsaved_choices_once_the_switch_is_saved,
 test:settings/tests.rs::a_switch_pressed_under_the_question_takes_the_question_away,
