@@ -1,8 +1,8 @@
 //! A session's plain Replace as the session list runs it: the question, the precondition the request carries, what the
 //! row shows while it waits, and where the user ends up once the replacement exists.
 //!
-//! R-FHFW5: Replace creates a new session (new id, fresh conversation, same host, directory,
-//! title and launch) and then deletes the source. Ported from the old app's `replace_consequence` and `delete_guard`
+//! See R-FHFW5 and R-QK6P5 for what the Replace question can promise.
+//! Ported from the old app's `replace_consequence` and `delete_guard`
 //! (`status.rs`), the row's Replace question (`list/row.rs`), `do_replace` (`list/view.rs`) and `LaunchProgress`
 //! (`launch_progress.rs`) at the reference commit. Here's the TLDR of the rules:
 //!
@@ -93,6 +93,8 @@ pub(crate) fn lock_state(key: &str, cx: &App) -> Option<ReplaceLock> {
 pub(crate) fn menu_help(row: &SessionRow) -> &'static str {
     if row.info.launch.is_shell() {
         "Start a fresh shell with the same settings"
+    } else if super::stop::is_plain_command(row) {
+        "Start the command over with the same settings"
     } else {
         "Swap this session for a fresh conversation with the same settings"
     }
@@ -103,26 +105,30 @@ const SUCCESSOR: &str = "a fresh session with the same folder and settings takes
 
 // ---- What a Replace of a row asks and sends --------------------------------------------------------------------------
 
-/// What happens to the source's agent, by its status, under the old app's no-guessing rule: a live status says the agent
+/// What happens to the source's program, by its status. A live status says the program
 /// is killed, an unknown one only that it may be, and an ended one claims no kill. A directly integrated agent's Error
 /// counts as live until the listing shows its agent ended ([`super::stop::shows_agent_ended`]). Then name only the
-/// failure, since cleanup can still be unconfirmed (R-CF6Z6). For terminal agents and shells, the launch failed
-/// but the program may have run (R-NDD3T). Always warn about losing the conversation. Even a session whose
-/// latest launch failed may have an earlier run's conversation to resume.
-fn replaced_program(row: &SessionRow) -> &'static str {
-    if row.info.launch.is_shell() {
+/// failure, since cleanup can still be unconfirmed (R-CF6Z6). For a terminal, Error means the launch failed
+/// but the program may have run (R-NDD3T). Warn about losing an agent's conversation even after a failed
+/// launch, since the session may still be able to resume an earlier conversation. Farhelm tracks none
+/// for shells or plain commands.
+fn replaced_program(row: &SessionRow) -> String {
+    if row.info.launch.is_shell() || super::stop::is_plain_command(row) {
+        let program = super::stop::program_word(row);
         return match row.info.status {
             SessionStatus::Running | SessionStatus::Waiting | SessionStatus::Idle => {
-                "still running — replacing stops the shell"
+                format!("still running — replacing stops the {program}")
             }
             SessionStatus::Unknown => {
-                "status unknown — replacing stops the shell if it is still running"
+                format!("status unknown — replacing stops the {program} if it is still running")
             }
             SessionStatus::Exited { .. } => {
-                "the shell exited, but replacing can stop background jobs"
+                format!("the {program} exited, but replacing can stop background jobs")
             }
-            SessionStatus::Interrupted => "a host reboot or a Farhelm update ended the shell",
-            SessionStatus::Error { .. } => "the shell's launch failed",
+            SessionStatus::Interrupted => {
+                format!("a host reboot or a Farhelm update ended the {program}")
+            }
+            SessionStatus::Error { .. } => format!("the {program}'s launch failed"),
         };
     }
     match row.info.status {
@@ -151,10 +157,10 @@ fn replaced_program(row: &SessionRow) -> &'static str {
         SessionStatus::Error { .. } => {
             "the agent's launch failed, but replacing still discards any conversation the session could resume"
         }
-    }
+    }.to_owned()
 }
 
-/// The question's consequence for `row`: its open tabs, its agent, then what takes its place, in the shape Delete's
+/// The question's consequence for `row`: its open tabs, its main program, then what takes its place, in the shape Delete's
 /// consequence has.
 pub(crate) fn consequence(row: &SessionRow) -> String {
     delete::with_tabs(
@@ -688,6 +694,37 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+    use crate::session_list::lifecycle_tests::opencode_command;
+
+    /// Even if the executable happens to be an agent, Replace knows only that it will rerun the
+    /// command. A declared agent still gets its warning about losing the conversation.
+    #[test]
+    fn replace_warns_about_a_conversation_only_for_a_declared_agent() {
+        for status in [
+            json!({"state":"running"}),
+            json!({"state":"unknown"}),
+            json!({"state":"exited", "exit_code":0}),
+            json!({"state":"interrupted"}),
+            json!({"state":"error", "detail":"launch failed"}),
+        ] {
+            let row = opencode_command(false).status(status.clone()).row();
+            for words in [
+                menu_help(&row),
+                &consequence(&row),
+                bulk_consequence(&row).text().as_ref(),
+            ] {
+                assert!(
+                    words.contains("command")
+                        && !words.contains("agent")
+                        && !words.contains("conversation"),
+                    "{words}"
+                );
+            }
+            let declared = opencode_command(true).status(status).row();
+            assert!(consequence(&declared).contains("conversation"));
+            assert!(menu_help(&declared).contains("fresh conversation"));
+        }
+    }
 
     /// The consequence is the old `replace_consequence`: the tab clause in Delete's shape, the agent clause by status,
     /// and the clause saying what takes the source's place, which is what tells this question from Delete's.

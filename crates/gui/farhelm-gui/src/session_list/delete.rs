@@ -91,15 +91,14 @@ pub(super) fn guard(row: &SessionRow) -> DeleteGuard {
     DeleteGuard::for_session(&row.info)
 }
 
-/// The question names what Delete will do to the session's terminal tabs and its agent or shell. The three live
+/// The question names what Delete will do to the session's terminal tabs and its main program. The three live
 /// statuses share one wording because Delete kills the whole process tree in each case. Unknown status says the program
 /// may still be running, and so does an Error that can leave a directly integrated agent running
 /// ([`super::stop::may_run_after_error`]) until the listing shows that agent ended ([`super::stop::shows_agent_ended`]).
 /// Then say only that it failed. The guard can count an agent as ended even when cleanup is unconfirmed (R-CF6Z6).
-/// For terminal agents and shells, name the failed launch. The program may have run before creation failed (R-NDD3T).
+/// For terminal launches, name the failed launch. The program may have run before creation failed (R-NDD3T).
 fn deleted_program(row: &SessionRow) -> String {
     use farhelm_proto::SessionStatus;
-    // A shell session runs a shell where others run an agent; Stop and Replace name it the same way.
     let program = super::stop::program_word(row);
     match &row.info.status {
         SessionStatus::Running | SessionStatus::Waiting | SessionStatus::Idle => {
@@ -798,6 +797,7 @@ pub(crate) fn in_flight(key: &str, cx: &App) -> Option<&'static str> {
         DeleteGuard::Unconditional | DeleteGuard::NoTabs | DeleteGuard::FailedRun { .. } => {
             match row {
                 Some(row) if row.info.launch.is_shell() => "Stopping shell…",
+                Some(row) if super::stop::is_plain_command(row) => "Stopping command…",
                 Some(_) => "Stopping agent…",
                 None => "Stopping…",
             }
@@ -811,8 +811,21 @@ pub(crate) fn in_flight(key: &str, cx: &App) -> Option<&'static str> {
 mod tests {
     use super::*;
     use crate::session_list::availability::Availability;
+    use crate::session_list::lifecycle_tests::opencode_command;
     use crate::session_list::tests::session;
     use serde_json::json;
+
+    /// The single question and a row in a batch must agree about what Delete kills, even when a
+    /// declared agent uses the same generic status reader as a plain command.
+    #[test]
+    fn delete_names_the_command_only_without_a_declaration() {
+        for (declared, program) in [(false, "command"), (true, "agent")] {
+            let row = opencode_command(declared).row();
+            let words = format!("Still running — deleting kills the {program}");
+            assert_eq!(consequence(&row), format!("{words}:"));
+            assert_eq!(bulk_consequence(&row).text().as_ref(), format!("{words}."));
+        }
+    }
 
     /// Delete's question must agree with the session row about what is running. A running, unknown or failed Bash
     /// session names the shell in the consequence. A running agent session still names the agent.

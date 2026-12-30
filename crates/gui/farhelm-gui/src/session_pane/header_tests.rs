@@ -42,7 +42,7 @@ use crate::session_list::SessionList;
 use crate::session_list::host_rail::tests::panel_shown;
 use crate::session_list::lifecycle_tests::{
     Consent, ReplaceFrom, consented, drawn_inside, node_bounds, nothing_alive_guard_survives,
-    refuse_for_yolo, replace,
+    opencode_command, refuse_for_yolo, replace,
 };
 use crate::session_list::menu_tests::{any_layer, drawn, ended, entry, label_of, lit};
 use crate::session_list::outcome::{self, PROGRESS_SHOWS_AFTER};
@@ -450,6 +450,58 @@ const STOP_HELP: &str = "Stop the agent and close its terminal tabs\n\n\
     This action can stop background jobs even after the agent or shell exits.\n\n\
     If a tmux server first started in a session or one of its tabs, stopping that session \
     can end the server and work you started in it from another login.";
+
+/// A plain command's header must agree with its row even in the Replace menu and while Delete is
+/// pending. Only the shared cleanup warning mentions agents. A declaration keeps the agent wording.
+#[gpui::test]
+fn command_header_follows_the_declaration_through_delete(cx: &mut TestAppContext) {
+    for (declared, program, fresh, replace_help) in [
+        (
+            false,
+            "command",
+            "session",
+            "Start the command over with the same settings",
+        ),
+        (
+            true,
+            "agent",
+            "conversation",
+            "Swap this session for a fresh conversation with the same settings",
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let row = entry(&opencode_command(declared), 0);
+        let (mut fake, cx) = open_main(&mut app, snapshot_of(vec![row], false));
+        pending(&mut fake);
+        assert_eq!(
+            hover(cx, "session-header-stop"),
+            Some(STOP_HELP.replacen("agent", program, 1))
+        );
+        assert_eq!(
+            hover(cx, "session-header-replace"),
+            Some(crate::session_list::menu_tests::with_cleanup_warning(
+                replace_help
+            ))
+        );
+        test_support::click(cx, REPLACE_CARET);
+        let words = texts(cx);
+        assert!(
+            words.contains(&format!("Start a fresh {fresh}")),
+            "{words:?}"
+        );
+        assert!(words.iter().any(|line| line == replace_help), "{words:?}");
+        test_support::keys(cx, "escape");
+        test_support::click(cx, "session-header-delete");
+        assert!(drawn(cx, "prompt"));
+        test_support::click(cx, "prompt-confirm");
+        assert_eq!(pending(&mut fake).len(), 1);
+        assert_eq!(
+            label_of(cx, "session-header-delete-progress-a"),
+            Some(format!("Stopping {program}…"))
+        );
+        app.quit();
+    }
+}
 
 /// The header's tooltips tell a mouse user what each control does, and which jobs Stop, Restart, Replace and Delete can
 /// end, before the click; Delete's names the platform's shortcut and drops "asks to confirm" when Skip session confirmations is

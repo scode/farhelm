@@ -132,8 +132,8 @@ review
 From the moment a Delete is committed until the supervisor's answer arrives, the client that started it shows it
 prominently, as an expected wait rather than an error:
 
-- the row shows a spinner and what is happening in place of its title: stopping the agent or shell; stopping its
-  terminal tabs when only those are alive; or deleting if both have ended;
+- the row shows a spinner and replaces its title with the current step. It says it is stopping the agent, shell or
+  command, stopping its terminal tabs when only those are alive, or deleting if both have ended.
 - the open session's header shows the same in place of its actions;
 - a scrim over its terminal says it again.
 

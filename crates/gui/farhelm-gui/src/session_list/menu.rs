@@ -1477,6 +1477,8 @@ impl RowMenu {
             replace::menu_help(row),
             if row.info.launch.is_shell() {
                 "Fresh shell, same settings"
+            } else if stop::is_plain_command(row) {
+                "Run the command again with the same settings"
             } else {
                 "Fresh conversation, same settings"
             },
@@ -1491,6 +1493,8 @@ impl RowMenu {
             environment.map_or(
                 if row.info.launch.is_shell() {
                     "Ends the shell and its processes, and closes terminal tabs"
+                } else if stop::is_plain_command(row) {
+                    "Ends the command and its processes, and closes terminal tabs"
                 } else {
                     "Ends the agent and its processes, and closes terminal tabs"
                 },

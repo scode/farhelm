@@ -201,6 +201,31 @@ fn an_interrupted_session_opens_on_its_card_with_no_terminal(cx: &mut TestAppCon
     assert_eq!(focused_id(main.cx).as_deref(), Some(CARD));
 }
 
+/// Losing a terminal tells us nothing about what a plain command ran. Its card should explain
+/// both the interruption and how to start over, reserving agent advice for a declared agent.
+#[gpui::test]
+fn interrupted_command_card_follows_the_declaration(cx: &mut TestAppContext) {
+    use crate::session_list::lifecycle_tests::opencode_command;
+    for (declared, program) in [(false, "command"), (true, "agent")] {
+        let mut app = cx.new_app();
+        let row = opencode_command(declared).status(json!({"state":"interrupted"}));
+        let main = open_main(&mut app, snapshot(&[(row, 0)], false));
+        assert!(!drawn(main.cx, "session-card-restart"));
+        assert!(drawn(main.cx, "session-card-replace"));
+        let words = label_of(main.cx, CARD).unwrap();
+        assert!(
+            words.starts_with(&format!(
+                "A host reboot or a Farhelm update ended this session's {program}."
+            )),
+            "{words}"
+        );
+        assert_eq!(words.contains("agent"), declared, "{words}");
+        assert_eq!(words.contains("conversation"), declared, "{words}");
+        assert!(words.contains("Replace starts"), "{words}");
+        app.quit();
+    }
+}
+
 /// An interruption explains the lost terminal. Keep that separate from the known launch
 /// decision that prevents automatic resumption. The card must still point to a named conversation before Replace.
 #[gpui::test]

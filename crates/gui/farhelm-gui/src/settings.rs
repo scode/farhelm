@@ -98,6 +98,7 @@ pub(crate) use link::Link;
 /// The credential catalog read, picker and endpoint draft shared by the recipe editor and Host settings' Credentials.
 pub(crate) mod named_credentials;
 mod ntfy;
+pub(crate) use ntfy::waiting_filter_note;
 #[cfg(test)]
 mod recipe_credential_tests;
 #[cfg(test)]

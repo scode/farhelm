@@ -43,6 +43,24 @@ use crate::{layers, session, test_support};
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
+/// A command can run OpenCode with or without declaring it. Both launches have the same generic integration
+/// and Restart offer, so only the declaration tells the desktop whether to use agent wording.
+pub(crate) fn opencode_command(declared: bool) -> Fixture {
+    let command = if declared {
+        "opencode {farhelm_args}"
+    } else {
+        "opencode"
+    };
+    session("a")
+        .launch(json!({
+            "kind": "command", "command": command, "yolo": false,
+            "agent": declared.then_some(farhelm_proto::LaunchHarness::OpenCode), "resume": null
+        }))
+        .invocation(command)
+        .agent_kind("generic")
+        .restart_offer("no_conversation_reporting")
+}
+
 /// Whether `command` is a Stop or a Replace.
 fn is_lifecycle(command: &FakeCommand) -> bool {
     command.method == Method::Post
@@ -250,6 +268,36 @@ fn an_idle_stop_refused_by_the_host_does_not_prompt_again(cx: &mut TestAppContex
         Some("Stop: the agent is working")
     );
     assert!(pending(&mut fake).is_empty());
+}
+
+/// The row menu describes the session before a click can end it. Naming the program by its executable
+/// would wrongly promise a fresh conversation for the plain command.
+#[gpui::test]
+fn command_menu_descriptions_follow_the_declaration(cx: &mut TestAppContext) {
+    for (declared, program, description) in [
+        (
+            false,
+            "command",
+            "Run the command again with the same settings",
+        ),
+        (true, "agent", "Fresh conversation, same settings"),
+    ] {
+        let mut app = cx.new_app();
+        let (_fake, cx) = open_main(
+            &mut app,
+            snapshot(&[(opencode_command(declared), 0)], false),
+        );
+        test_support::click(cx, "session-menu-a");
+        let words = texts(cx);
+        assert!(words.iter().any(|line| line == description), "{words:?}");
+        assert!(
+            words.contains(&format!(
+                "Ends the {program} and its processes, and closes terminal tabs"
+            )),
+            "{words:?}"
+        );
+        app.quit();
+    }
 }
 
 /// A quiet shell can still have background jobs. Choosing Cancel must leave them running.

@@ -1,8 +1,8 @@
 //! A session's Stop as the session list runs it: whether to ask, what the question says, the preconditions the request
 //! carries, and what the row shows while it runs and once it has settled.
 //!
-//! R-B6ZV0: Stop ends the agent and its whole process tree, then closes the session's terminal
-//! tabs; the session stays, its agent terminal still viewable. Ported from the old app's `stop_consequence`
+//! See R-B6ZV0 for the effects the Stop question has to explain.
+//! Ported from the old app's `stop_consequence`
 //! (`status.rs`), the row's Stop question and `.stop-progress` (`list/row.rs`), and `stop_session` (`api.rs`) at the
 //! reference commit. Here's the TLDR of the rules:
 //!
@@ -86,6 +86,8 @@ fn cleanup_paragraphs(words: impl Into<SharedString>) -> [HostSentence; 2] {
 pub(super) fn menu_help(row: &SessionRow) -> &'static str {
     if row.info.launch.is_shell() {
         "End the shell and its processes, and close terminal tabs"
+    } else if is_plain_command(row) {
+        "End the command and its processes, and close terminal tabs"
     } else {
         "End the agent and its processes, and close terminal tabs"
     }
@@ -150,6 +152,8 @@ pub(super) fn work_warning(row: &SessionRow) -> Option<&'static str> {
     work_at_risk(row).then(|| {
         if row.info.launch.is_shell() {
             "Stopping ends any work running in the shell."
+        } else if is_plain_command(row) {
+            "Stopping ends the command and any running work."
         } else {
             "Stopping ends the agent's current work."
         }
@@ -161,11 +165,19 @@ pub(crate) fn asks(row: &SessionRow, skipped: bool) -> bool {
     !skipped && (work_at_risk(row) || !row.info.tabs.is_empty())
 }
 
-/// Name what Stop ends in the user's session. The existing agent wording
-/// stays with other session types.
+/// Only the launch declaration tells us to call a command an agent. The program name and the generic
+/// integration can be identical with or without that declaration. Legacy launches have no declaration either.
+pub(crate) fn is_plain_command(row: &SessionRow) -> bool {
+    row.info.launch.is_undeclared_command()
+}
+
+/// Stop, Delete and Replace name the same program (R-94YRK, R-6PA0Z). Plain commands use "command".
+/// A command declaring a built-in or custom agent keeps the agent wording, as do legacy launches.
 pub(crate) fn program_word(row: &SessionRow) -> &'static str {
     if row.info.launch.is_shell() {
         "shell"
+    } else if is_plain_command(row) {
+        "command"
     } else {
         "agent"
     }
@@ -214,8 +226,11 @@ pub(super) fn bulk_consequence(row: &SessionRow) -> BulkStatement {
         farhelm_proto::SessionStatus::Unknown => {
             format!("The {program} may still be running. Stopping ends it and its processes")
         }
+        _ if row.info.reports_work() && is_plain_command(row) => {
+            "The command is running. Stopping ends it and its processes".to_owned()
+        }
         _ if row.info.reports_work() && !row.info.launch.is_shell() => {
-            "The agent is working. Stopping ends the agent and its processes".to_owned()
+            format!("The {program} is working. Stopping ends the {program} and its processes")
         }
         _ => format!("Stopping ends the {program} and its processes"),
     };
@@ -570,6 +585,50 @@ pub(crate) fn in_flight(key: &str, cx: &App) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session_list::{lifecycle_tests::opencode_command, tests::session};
+
+    /// A plain command and an undeclared legacy launch both lack an agent type. Only the command
+    /// loses agent wording. The declaration also counts for agents outside the built-in catalog.
+    #[test]
+    fn stop_names_the_command_only_without_a_declaration() {
+        let custom = session("a")
+            .launch(json!({
+                "kind": "command", "command": "acme-code {farhelm_args}", "yolo": true,
+                "agent": "custom", "custom_agent": "acme-code", "resume": null
+            }))
+            .agent_kind("custom")
+            .restart_offer("no_resume_command");
+        for (fixture, program) in [
+            (opencode_command(false), "command"),
+            (opencode_command(true), "agent"),
+            (custom, "agent"),
+            (session("a").legacy_claude(true), "agent"),
+        ] {
+            let row = fixture.row();
+            assert!(asks(&row, false));
+            assert_eq!(consequence(&row), format!("Stop the {program}?"));
+            assert_eq!(
+                work_warning(&row).unwrap(),
+                if program == "command" {
+                    "Stopping ends the command and any running work."
+                } else {
+                    "Stopping ends the agent's current work."
+                }
+            );
+            assert_eq!(
+                menu_help(&row),
+                format!("End the {program} and its processes, and close terminal tabs")
+            );
+            assert_eq!(
+                bulk_consequence(&row).text().as_ref(),
+                if program == "command" {
+                    "The command is running. Stopping ends it and its processes."
+                } else {
+                    "The agent is working. Stopping ends the agent and its processes."
+                }
+            );
+        }
+    }
 
     /// Both the single question and the bulk statement name the same losses. An ended agent must
     /// never be claimed as stopped, even when the user is about to lose all of its terminal tabs.

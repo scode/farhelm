@@ -287,7 +287,8 @@ fn a_colliding_host_expands_the_chip_and_empty_sentence(cx: &mut TestAppContext)
 /// names, Show all hosts before Show all statuses; this is the old app's full table of complete empty answers. The
 /// empty fleet's own "No sessions" (All and All) is `an_empty_fleet_says_so_in_the_list_and_the_pane`'s. Specified, for
 /// each status and host chosen in turn and answered with an empty, complete listing: the sentence's accessible text and
-/// the links drawn, left to right; and the links' hover help.
+/// the links drawn, left to right, and the links' hover help. Only Waiting explains detection limits,
+/// with or without a host filter, so an empty answer doesn't imply that every agent's prompts are detected.
 #[gpui::test]
 fn every_empty_answer_names_its_filters_with_a_link_per_filter(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot());
@@ -343,11 +344,21 @@ fn every_empty_answer_names_its_filters_with_a_link_per_filter(cx: &mut TestAppC
         click(cx, status);
         answer_empty(&mut fake, cx, gone);
         gone = &[];
-        assert_eq!(
-            label(&frame(cx), "filter-empty"),
-            sentence,
-            "{host} {status}"
-        );
+        let nodes = frame(cx);
+        assert_eq!(label(&nodes, "filter-empty"), sentence, "{host} {status}");
+        let note = node(&nodes, "filter-waiting-note");
+        if status == "session-status-Waiting" {
+            let note = note.expect("Waiting explains which agents can appear");
+            assert_eq!(note.role, Some(Role::Label));
+            assert_eq!(
+                test_support::spoken(note),
+                Some(crate::settings::waiting_filter_note().as_str())
+            );
+            assert!(note.bounds.top() >= node(&nodes, "filter-empty").unwrap().bounds.bottom());
+            assert!(note.bounds.bottom() <= node(&nodes, drawn[0]).unwrap().bounds.top());
+        } else {
+            assert!(note.is_none(), "{host} {status}");
+        }
         assert_eq!(links(cx), drawn, "{host} {status}");
     }
     assert_eq!(
@@ -360,10 +371,54 @@ fn every_empty_answer_names_its_filters_with_a_link_per_filter(cx: &mut TestAppC
     );
 }
 
+/// A wrapped Waiting explanation can consume the space left below host warnings. Constrain the window
+/// instead of depending on a particular set of warnings, and check that Tab reveals both clear links.
+/// Changing the list order must bring the explanation back into view even with no rows (R-3E27M).
+#[test]
+fn tab_reveals_the_clear_links_below_the_waiting_note() {
+    use gpui::{px, size};
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut fake, cx) = open_main(cx, snapshot());
+        answer_everything(&mut fake);
+        click(cx, "host-rail-host-3");
+        click(cx, "session-status-Waiting");
+        answer_empty(&mut fake, cx, &["b"]);
+        cx.simulate_resize(size(px(900.), px(300.)));
+        test_support::settle(cx);
+        let body = test_support::bounds(cx, "filter-empty-body");
+        let last = "filter-show-all-statuses";
+        assert!(
+            node(&frame(cx), last).is_none_or(|link| link.bounds.bottom() > body.bottom()),
+            "the premise: the links need scrolling"
+        );
+        for (tabs, id) in [("tab tab", "filter-show-all-hosts"), ("tab", last)] {
+            keys(cx, tabs);
+            test_support::settle(cx);
+            assert_eq!(focused_id(cx).as_deref(), Some(id));
+            let link = test_support::bounds(cx, id);
+            assert!(
+                link.top() >= body.top() && link.bottom() <= body.bottom(),
+                "{id}: {link:?} in {body:?}"
+            );
+        }
+        // Leave the scrolling region so focus doesn't request another reveal of the last link.
+        keys(cx, "shift-tab shift-tab");
+        test_support::settle(cx);
+        assert!(node(&frame(cx), "filter-empty").is_none_or(|n| n.bounds.top() < body.top()));
+        crate::session_list::order::tests::stored_order(&mut fake, Some("title"), cx);
+        test_support::settle(cx);
+        let nodes = frame(cx);
+        assert_eq!(
+            node(&nodes, "filter-empty").unwrap().bounds.top(),
+            test_support::bounds(cx, "filter-empty-body").top()
+        );
+    });
+}
+
 /// Each link clears only its own filter (the old status spec: Show all statuses keeps the host, Show all hosts keeps
 /// the status), and both take away the control the user just used, so focus moves to the rail's All (R-P9JZX); the
-/// sentence keeps describing the answered query until the helm answers the new one. Specified (each body also naming
-/// the open session a): with host 3 and Waiting answered empty, Show all statuses sends `{"host": 3}`, leaves focus on
+/// sentence and its waiting note keep describing the answered query until the helm answers the new one.
+/// With host 3 and Waiting answered empty, Show all statuses sends `{"host": 3}` (also naming open session a), leaves focus on
 /// All, checks All at once and keeps "No waiting sessions on <host 3>." until its empty answer, which reads "No
 /// sessions on <host 3>."; with Waiting chosen again and answered empty, Enter on Show all hosts (reached by Tab from
 /// Waiting, past the chip) sends `{"status": "waiting"}`, leaves focus on All, takes the chip away, and its empty
@@ -395,6 +450,7 @@ fn each_link_clears_its_own_filter_and_focuses_all(cx: &mut TestAppContext) {
         format!("No waiting sessions on {HOST_3}."),
         "the sentence names the answered query until the reply"
     );
+    assert!(node(&nodes, "filter-waiting-note").is_some());
     fake.push(change(filtered(&[], 2, 0), &[], &[]));
     fake.reply(held.id, 204, None);
     cx.run_until_parked();
@@ -402,6 +458,7 @@ fn each_link_clears_its_own_filter_and_focuses_all(cx: &mut TestAppContext) {
         label(&frame(cx), "filter-empty"),
         format!("No sessions on {HOST_3}.")
     );
+    assert!(node(&frame(cx), "filter-waiting-note").is_none());
 
     click(cx, "session-status-Waiting");
     answer_empty(&mut fake, cx, &[]);
@@ -426,7 +483,7 @@ fn each_link_clears_its_own_filter_and_focuses_all(cx: &mut TestAppContext) {
 /// R-W4RZH: "a truncated listing keeps its qualified no-match message": a listing the helm's cap cut was not read to
 /// the end, so it cannot claim that no session matches. Specified: Waiting answered with a cut, empty listing (0 of 2
 /// matched, truncated) shows the sentence "No matches found in the loaded sessions (the full list couldn't be loaded)."
-/// and no link, beside the count line's own warning.
+/// and no link or waiting note, beside the count line's own warning.
 #[gpui::test]
 fn a_cut_empty_answer_says_only_what_could_be_read(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot());
@@ -447,6 +504,7 @@ fn a_cut_empty_answer_says_only_what_could_be_read(cx: &mut TestAppContext) {
         "No matches found in the loaded sessions (the full list couldn't be loaded)."
     );
     assert_eq!(links(cx), Vec::<&str>::new());
+    assert!(node(&frame(cx), "filter-waiting-note").is_none());
     let texts = painted(&frame(cx));
     assert!(
         texts

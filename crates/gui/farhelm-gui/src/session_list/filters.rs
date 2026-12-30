@@ -737,9 +737,11 @@ pub(crate) fn empty(meta: &CollectionMeta, shown: usize, answered: Query) -> Opt
     })
 }
 
-/// Give assistive technology a single label for the empty answer. Name the answered host as its chip would
-/// and offer one link per filter, Show all hosts first. A cut answer has no links since the helm hasn't said
-/// what the filters left out.
+/// Expose the empty answer's primary sentence as one label even when it contains a host mark.
+/// A complete answer's sentence is its status's lead, " on " and the answered host's mark and
+/// name as on the host chip when a host was asked for, and a period. The Waiting note follows the answered query too, so it
+/// stays with that sentence while a filter change is in flight. The links below clear the host and status filters
+/// respectively. A cut answer makes no claim about what the filters left out and has neither note nor links.
 ///
 /// The host's name is its own text element, kept together with the period that ends the sentence. A long name wraps
 /// within its own element: the words before it and its mark stay on its first line, and the period sits on its last,
@@ -749,7 +751,8 @@ pub(crate) fn empty_state(
     empty: Empty,
     list: &WeakEntity<SessionList>,
     palette: &Palette,
-) -> impl IntoElement {
+    scroll: &gpui::ScrollHandle,
+) -> AnyElement {
     let sentence = div()
         .id("filter-empty")
         .role(Role::Label)
@@ -763,7 +766,8 @@ pub(crate) fn empty_state(
             return div()
                 .flex()
                 .flex_col()
-                .child(sentence.aria_label(CUT_SENTENCE).child(CUT_SENTENCE));
+                .child(sentence.aria_label(CUT_SENTENCE).child(CUT_SENTENCE))
+                .into_any_element();
         }
         Empty::Filtered(query) => query,
     };
@@ -817,6 +821,18 @@ pub(crate) fn empty_state(
                 )
         }
     };
+    let waiting_note = (query.status == Status::Waiting).then(|| {
+        let note = crate::settings::waiting_filter_note();
+        div()
+            .id("filter-waiting-note")
+            .role(Role::Label)
+            .aria_label(note.clone())
+            .px(metrics::LIST_STATUS_PAD)
+            .pb(px(8.))
+            .text_size(metrics::TEXT_SM)
+            .text_color(theme::color(palette.fg_1))
+            .child(note)
+    });
     let show_all_hosts = query.host.map(|_| {
         Button::new(
             "filter-show-all-hosts",
@@ -837,16 +853,35 @@ pub(crate) fn empty_state(
         .tier(Tier::Link)
         .on_click(clear_from(list, Dimension::Status))
     });
-    div().flex().flex_col().child(sentence).child(
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap_y(px(EMPTY_ACTIONS_GAP.0))
-            .gap_x(px(EMPTY_ACTIONS_GAP.1))
-            .px(metrics::LIST_STATUS_PAD)
-            .pb(metrics::LIST_STATUS_PAD)
-            .children(show_all_hosts)
-            .children(show_all_statuses),
+    let answer = div()
+        .flex()
+        .flex_col()
+        .child(sentence)
+        .children(waiting_note)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap_y(px(EMPTY_ACTIONS_GAP.0))
+                .gap_x(px(EMPTY_ACTIONS_GAP.1))
+                .px(metrics::LIST_STATUS_PAD)
+                .pb(metrics::LIST_STATUS_PAD)
+                .children(show_all_hosts)
+                .children(show_all_statuses),
+        );
+    // The attention panel can leave less space than the wrapped Waiting explanation needs.
+    // Keep both links reachable by Tab and let the user scroll back to the explanation.
+    let region = div()
+        .id("filter-empty-body")
+        .debug_selector(|| "filter-empty-body".into())
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(answer);
+    crate::focus::scroll_region(
+        crate::components::scroll_from_controls(region, scroll),
+        scroll,
     )
+    .into_any_element()
 }

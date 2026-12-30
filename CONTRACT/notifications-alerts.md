@@ -87,8 +87,9 @@ agent-integration part; the notice bell is in the notifications-notices part.
 
 - R-WDN9G: **ntfy alerts** has an off-by-default **Enable ntfy alerts**, an on-by-default waiting switch and an
   off-by-default **Agent is blocked** switch.
-- R-GY219: The waiting switch says which agents it covers, worded from what Farhelm can read on each built-in agent's
-  screen or learn from a directly integrated agent's protocol.
+- R-GY219: The Session waiting sound and the ntfy waiting switch say which agents they cover, worded from what Farhelm
+  can read on each built-in agent's screen or learn from a directly integrated agent's protocol. Each also says what
+  happens when any agent reports that it is blocked.
 - R-0FQV5: Beyond R-8XZ82, **Grace period** offers Off, 5 s, 10 s, 30 s, 1 min and 2 min (default 10 s), plus any value
   up to 10 minutes saved some other way.
 - R-8BSR6: Blocked agents and ntfy alerts are one form with one Save: server URL (default `https://ntfy.sh`), topic,
@@ -413,12 +414,16 @@ agent sends with `farhelm agent notify`.
 
 enforced_by: test:crates/farhelm-proto/src/ntfy.rs::a_missing_waiting_switch_reads_as_on, review
 
-### R-GY219: The waiting switch names what it covers
+### R-GY219: The waiting controls name what they cover
 
 The wording comes from what Farhelm can read on each built-in agent's screen, or learn from a directly integrated
-agent's protocol: questions and approvals for some, only the folder-trust question for others, none for the rest.
+agent's protocol: questions and approvals for some, only the folder-trust question for others, none for the rest. Both
+controls name the same agents. Any agent's report that it is blocked also rings the sound (R-ZXCRA). Its ntfy alert
+follows the separate **Agent is blocked** switch (R-0880Z). Each control's help says which applies.
 
-enforced_by: test:crates/gui/farhelm-gui/src/settings/ntfy.rs::the_waiting_switch_names_the_agents_whose_waits_are_read
+enforced_by: test:crates/gui/farhelm-gui/src/settings/ntfy.rs::the_waiting_switch_names_the_agents_whose_waits_are_read,
+test:crates/gui/farhelm-gui/src/settings/ntfy.rs::the_filter_and_bell_explain_waits_without_ntfy,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::the_waiting_sound_shows_detection_limits_and_blocked_reports
 
 ### R-0FQV5: The Grace period choices
 
