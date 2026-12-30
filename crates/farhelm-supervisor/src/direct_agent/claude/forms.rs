@@ -32,18 +32,13 @@ pub(super) fn question(input: &BTreeMap<String, Json>, id: &str) -> Option<Quest
             || !(2..=4).contains(&choices.len())
             || credential_prompt(question)
             || credential_prompt(header)
-            || fields
-                .iter()
-                .any(|f| f.description.as_deref().map(str::trim) == Some(question.trim()))
         {
             return None;
         }
         let mut options: Vec<QuestionOption> = Vec::new();
         for (j, choice) in choices.iter().enumerate() {
             let label = text(&choice["label"])?;
-            if choice.as_object()?.len() != 2
-                || options.iter().any(|o| o.label.trim() == label.trim())
-            {
+            if choice.as_object()?.len() != 2 {
                 return None;
             }
             options.push(QuestionOption {
@@ -80,16 +75,50 @@ pub(super) fn question(input: &BTreeMap<String, Json>, id: &str) -> Option<Quest
         tool_call: None,
         requested_at_ms: None,
     };
-    (question_bytes(&form) <= DIRECT_AGENT_MAX_PENDING_QUESTION_BYTES).then_some(form)
+    (question_bytes(&form) <= DIRECT_AGENT_MAX_PENDING_QUESTION_BYTES && supported(&form))
+        .then_some(form)
+}
+
+/// Check the shape needed to map an answer back to Claude. Adoption
+/// must keep working if a later build rewords the message or changes
+/// which questions it considers likely to ask for credentials.
+pub(super) fn supported(form: &QuestionRequest) -> bool {
+    let mut keys = std::collections::HashSet::new();
+    form.blocking
+        && form.submit_only
+        && !form.consequential
+        && form.title.is_none()
+        && form.description.is_none()
+        && (1..=4).contains(&form.fields.len())
+        && form.fields.iter().enumerate().all(|(i, field)| {
+            let Some(key) = &field.description else {
+                return false;
+            };
+            let QuestionFieldKind::Choice {
+                options,
+                other: true,
+                default: None,
+            } = &field.kind
+            else {
+                return false;
+            };
+            let mut labels = std::collections::HashSet::new();
+            field.required
+                && field.id == format!("field-{i}")
+                && !key.trim().is_empty()
+                && keys.insert(key.trim())
+                && (2..=4).contains(&options.len())
+                && options.iter().enumerate().all(|(j, o)| {
+                    o.id == format!("option-{j}")
+                        && labels.insert(o.label.trim())
+                        && o.description.as_ref().is_some_and(|s| !s.trim().is_empty())
+                })
+        })
 }
 
 /// Translate answers to a form built by `question`. Claude needs exact
 /// strings. The transcript needs the same answers in display order,
 /// including whether the user chose a label or typed it themselves.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "pending Claude question tracking")
-)]
 pub(super) fn answer(
     form: &QuestionRequest,
     content: &[QuestionAnswer],

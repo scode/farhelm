@@ -1310,9 +1310,231 @@ pub(crate) mod tests {
         }
     }
 
+    /// Keep whitespace on both sides of the SDK mapping so changes
+    /// to the viewer's choice handles can't silently trim either.
+    fn root_question(n: u64) -> Value {
+        let mut ask = root_write(n);
+        ask["name"] = json!("AskUserQuestion");
+        ask["input"] = json!({"questions":[{"header":"Style","question":" Which? ","multiSelect":false,
+            "options":[{"label":"A","description":"First"},{"label":" B ","description":"Second"}]}]});
+        ask
+    }
+
+    /// The unanswered form and, later, its assigned reply have to
+    /// survive adoption independently. No approval or second viewer
+    /// may answer the same callback after a successful submission.
+    #[farhelm_testtrace::test]
+    fn adoption_preserves_claude_question() {
+        use agent_host::protocol::InputOutcome;
+        use farhelm_proto::direct_agent::{
+            DirectAgentOutput::Snapshot, QuestionAction, QuestionAnswer, QuestionValue,
+        };
+        let (mut core, start, bytes) = assigned_launch();
+        let end = start + bytes.len() as u64;
+        core.mark_sent(start);
+        core.acknowledged(end, InputOutcome::Written);
+        let ask = root_question(3);
+        checkpoint::tests::stdout(&mut core, format!("{ask}\n").as_bytes(), 30);
+        let Snapshot(before) = core.snapshot() else {
+            panic!("expected snapshot")
+        };
+        assert!(before.pending_permissions.is_empty());
+        let [form] = before.pending_questions.as_slice() else {
+            panic!("expected a form")
+        };
+        assert!(form.tool_call.is_some() && form.blocking);
+        let saved = checkpoint::decode(&checkpoint::encode(core.checkpoint_body())).unwrap();
+        let mut wrong = saved.clone();
+        wrong.driver["tools"]["open"][0]["name"] = json!("Write");
+        let mut mismatched = Query::restore(wrong.driver.clone()).unwrap();
+        assert!(mismatched.restore_prompts(&mut wrong).is_err());
+        // A previous supervisor can have used different wording
+        // and a narrower credential heuristic for the same shape.
+        let mut older = saved.clone();
+        let request = &mut older.driver["requests"]["forms"][0]["request"];
+        request["message"] = json!("Input requested");
+        request["fields"][0]["title"] = json!("Password");
+        Query::restore(older.driver.clone())
+            .unwrap()
+            .restore_prompts(&mut older)
+            .unwrap();
+        let driver = Query::restore(saved.driver.clone()).unwrap();
+        let mut next =
+            Core::restore(saved, core.offset(), Box::new(driver), PROTOCOL_CLAUDE).unwrap();
+        let Snapshot(after) = next.snapshot() else {
+            panic!("expected snapshot")
+        };
+        assert_eq!(after.pending_questions, before.pending_questions);
+        let submit = |option: &str| Input::RespondQuestion {
+            request_id: form.request_id.clone(),
+            submission_id: uuid::Uuid::new_v4().to_string(),
+            action: QuestionAction::Submit,
+            content: vec![QuestionAnswer {
+                field: form.fields[0].id.clone(),
+                value: QuestionValue::Choice {
+                    option: option.into(),
+                },
+            }],
+        };
+        assert!(next.on_input(approve(&form.request_id), 31).is_err());
+        assert!(next.on_input(submit("unknown"), 32).is_err());
+        next.on_input(submit("option-1"), 33).unwrap();
+        assert!(next.on_input(submit("option-0"), 34).is_err());
+        let Snapshot(answered) = next.snapshot() else {
+            panic!("expected snapshot")
+        };
+        assert!(answered.pending_questions.is_empty());
+        assert!(answered.transcript.iter().any(|event| matches!(event,
+            farhelm_proto::direct_agent::DirectAgentOutput::QuestionResolved {
+                request_id, outcome: farhelm_proto::direct_agent::QuestionOutcome::Answered { .. }, ..
+            } if request_id == &form.request_id)));
+        assert!(next.assign(end));
+        let (position, bytes) = next.next_unsent().unwrap();
+        assert_eq!(position, end);
+        assert_eq!(
+            wire::saved_line(&bytes),
+            Some(json!({"v":1,"op":"reply","id":ask["id"],
+            "action":"answer","answers":{" Which? ":" B "}}))
+        );
+        check_assigned(next, position, bytes, DriverPhase::Ready);
+    }
+
+    /// Only the built-in root callback can publish a question.
+    /// Two individually valid forms can overflow the snapshot, and
+    /// one waiting form leaves only seven slots for other decisions.
+    #[farhelm_testtrace::test]
+    fn claude_question_admission_limits() {
+        use farhelm_proto::direct_agent::{DirectAgentOutput as Event, QuestionOutcome};
+        let (plan, mut q) = start(Some("first".into()));
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        q.on_prompt_written("launch", None);
+        for (id, key, value) in [
+            (1, "agentID", json!("kid")),
+            (2, "mcpServer", json!({"name":"server","source":"user"})),
+            (3, "defaultToNo", json!(true)),
+        ] {
+            let mut ask = root_question(id);
+            ask[key] = value;
+            let denied = step(&mut q, &plan, ask.clone());
+            assert_eq!(
+                wire::saved_line(&denied.outbound[0].bytes),
+                Some(json!({"v":1,"op":"reply","id":ask["id"],"action":"deny"}))
+            );
+            assert!(q.requests.is_empty());
+        }
+        let mut large = root_question(4);
+        large["autoModeUnchecked"] = json!(true);
+        large["input"]["questions"][0]["question"] = json!("x".repeat(32768));
+        let mut another = root_question(5);
+        another["input"] = large["input"].clone();
+        another["toolUseID"] = json!("second");
+        assert!(step(&mut q, &plan, large).outbound.is_empty());
+        let forms = q.view().pending_questions;
+        assert_eq!(forms.len(), 1);
+        let denied = step(&mut q, &plan, another);
+        assert_eq!(
+            wire::saved_line(&denied.outbound[0].bytes).unwrap()["action"],
+            "deny"
+        );
+        assert_eq!(q.view().pending_questions, forms);
+        for n in 6..=12 {
+            assert!(step(&mut q, &plan, child_write(n)).outbound.is_empty());
+        }
+        assert_eq!(q.open_work().waiting, 8);
+        let denied = step(&mut q, &plan, child_write(13));
+        assert_eq!(
+            wire::saved_line(&denied.outbound[0].bytes).unwrap()["action"],
+            "deny"
+        );
+        assert_eq!(q.view().pending_permissions.len(), 7);
+        let mut out = Effects::observed(40);
+        q.on_gap(&[], &plan, 40, &mut out);
+        assert!(q.requests.is_empty());
+        assert!(out.events.iter().any(|e| {
+            matches!(e, Event::QuestionResolved {
+                request_id, outcome: QuestionOutcome::Withdrawn, ..
+            } if request_id == &forms[0].request_id)
+        }));
+    }
+
+    /// A callback cancellation already settled the SDK promise.
+    /// Stopping the turn or finishing the linked tool instead must
+    /// send a denial to settle it.
+    #[farhelm_testtrace::test]
+    fn claude_question_withdrawal() {
+        use farhelm_proto::direct_agent::{DirectAgentOutput as Event, QuestionOutcome};
+        let (plan, mut q) = start(Some("first".into()));
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        q.on_prompt_written("launch", None);
+        for case in ["withdraw", "finish", "stop"] {
+            let mut q = restore(&q);
+            let ask = root_question(1);
+            let opened = step(&mut q, &plan, ask.clone());
+            let [Event::QuestionRequested(form)] = opened.events.as_slice() else {
+                panic!("expected question")
+            };
+            let out = if case == "withdraw" {
+                step(&mut q, &plan, json!({"type":"withdraw","id":ask["id"]}))
+            } else if case == "finish" {
+                // A tool result can retire the question while its
+                // turn is still open and other tools can still run.
+                let session = q.session.clone();
+                step(
+                    &mut q,
+                    &plan,
+                    json!({"type":"event","event":{"type":"assistant",
+                    "uuid":"ask","session_id":session,"blocks":[{"type":"tool_use","id":"same","name":"AskUserQuestion"}]}}),
+                );
+                assert_eq!(q.view().pending_questions.len(), 1);
+                step(
+                    &mut q,
+                    &plan,
+                    json!({"type":"event","event":{"type":"user",
+                    "session_id":session,"blocks":[{"type":"tool_result","tool_use_id":"same","is_error":true}]}}),
+                )
+            } else {
+                let mut out = Effects::observed(40);
+                q.input(
+                    Input::Stop {
+                        target: StopTarget::Turn { turn: 1 },
+                    },
+                    40,
+                    &mut out,
+                )
+                .unwrap();
+                out
+            };
+            assert!(out.events.iter().any(|event| matches!(event, Event::QuestionResolved {
+                request_id, outcome: QuestionOutcome::Withdrawn, .. } if request_id == &form.request_id)));
+            assert!(q.view().pending_questions.is_empty());
+            let replies: Vec<_> = out
+                .outbound
+                .iter()
+                .filter_map(|w| wire::saved_line(&w.bytes))
+                .filter(|line| line["op"] == "reply")
+                .collect();
+            if case == "withdraw" {
+                assert!(out.outbound.is_empty());
+            } else {
+                assert_eq!(
+                    replies,
+                    [json!({"v":1,"op":"reply","id":ask["id"],"action":"deny"})]
+                );
+            }
+        }
+    }
+
     /// An assigned form reply can outlive its callback receipt, but
-    /// an unassigned one can't. Exercise the restore boundary with a
-    /// synthetic intent while the live driver still declines forms.
+    /// an unassigned one can't. Use a synthetic intent to isolate
+    /// malformed writes from the rest of a valid checkpoint.
     #[farhelm_testtrace::test]
     fn adoption_checks_question_writes() {
         let (mut core, start, prompt) = assigned_launch();

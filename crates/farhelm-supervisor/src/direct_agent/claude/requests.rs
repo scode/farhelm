@@ -10,8 +10,9 @@ use super::{
     Command, Decision, Effects, INVALID, NoticeKind, OutboundKind, Query, Setup, setup, valid,
 };
 use farhelm_proto::direct_agent::{
-    DirectAgentOutput as Event, PermissionOption, PermissionOptionKind, PermissionOutcome,
-    PermissionRequest, ToolBody,
+    DIRECT_AGENT_MAX_PENDING_QUESTION_BYTES, DirectAgentOutput as Event, PermissionOption,
+    PermissionOptionKind, PermissionOutcome, PermissionRequest, QuestionAnswer, QuestionOutcome,
+    QuestionRequest, ToolBody, question_bytes,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -35,12 +36,37 @@ struct Wait {
     request: PermissionRequest,
 }
 
+/// Only root questions have a viewer. Keep their exact answer keys
+/// even when the transcript no longer contains the opening event.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Form {
+    callback: String,
+    sdk: String,
+    request: QuestionRequest,
+}
+
+impl Form {
+    /// History keeps submitted answers. Withdrawals carry no field values.
+    fn resolve(self, outcome: QuestionOutcome, out: &mut Effects) {
+        out.event(Event::QuestionResolved {
+            request_id: self.request.request_id,
+            message: self.request.message,
+            tool_call: self.request.tool_call,
+            outcome,
+            resolved_at_ms: out.event_time,
+        });
+    }
+}
+
 /// After Allow the choice is final, but Claude can still abort the
 /// callback or change the input. Keep just enough to report that race.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Requests {
     pending: Vec<Wait>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    forms: Vec<Form>,
     grants: Vec<String>,
     /// Callback UUIDs of form answers awaiting a receipt. The adapter
     /// reports "allow" for approvals and form answers alike, so the
@@ -50,15 +76,24 @@ pub(super) struct Requests {
 }
 
 impl Requests {
+    /// Callback addresses must be unique across both kinds of wait.
+    fn pending_callback(&self, id: &str) -> bool {
+        self.pending.iter().any(|w| w.callback == id) || self.forms.iter().any(|w| w.callback == id)
+    }
+
+    /// The SDK can recycle a request ID once we submit a reply,
+    /// even while its callback UUID still awaits a receipt.
+    fn pending_sdk(&self, id: &str) -> bool {
+        self.pending.iter().any(|w| w.sdk == id) || self.forms.iter().any(|w| w.sdk == id)
+    }
+
     /// Until the runtime assigns a position, the adapter cannot have
     /// acknowledged this write. After assignment its receipt may
     /// already have retired the callback, even while the write remains
     /// in the supervisor's journal.
     pub(super) fn permits_answer_replay(&self, id: &str, assigned: bool) -> bool {
         self.answers.iter().any(|c| c == id)
-            || (assigned
-                && !self.grants.iter().any(|c| c == id)
-                && !self.pending.iter().any(|w| w.callback == id))
+            || (assigned && !self.grants.iter().any(|c| c == id) && !self.pending_callback(id))
     }
 
     /// Eviction would reset the run number under a pending request.
@@ -77,11 +112,15 @@ impl Requests {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.pending.is_empty() && self.grants.is_empty() && self.answers.is_empty()
+        self.len() == 0 && self.grants.is_empty() && self.answers.is_empty()
     }
 
     pub(super) fn len(&self) -> usize {
-        self.pending.len()
+        self.pending.len() + self.forms.len()
+    }
+
+    pub(super) fn questions(&self) -> Vec<QuestionRequest> {
+        self.forms.iter().map(|w| w.request.clone()).collect()
     }
 
     pub(super) fn snapshot(&self) -> Vec<PermissionRequest> {
@@ -91,7 +130,13 @@ impl Requests {
     /// Reserve room for a receipt for every choice still offered.
     /// Answering must work even when the pending list is full.
     fn fit(&mut self) -> bool {
-        self.pending.len() + self.grants.len() + self.answers.len() <= MAX_PENDING_PERMISSIONS
+        self.len() + self.grants.len() + self.answers.len() <= MAX_PENDING_PERMISSIONS
+            && self
+                .forms
+                .iter()
+                .map(|w| question_bytes(&w.request))
+                .sum::<usize>()
+                <= DIRECT_AGENT_MAX_PENDING_QUESTION_BYTES
             && fit_permission_times(
                 self.pending
                     .iter_mut()
@@ -114,6 +159,21 @@ impl Requests {
         {
             return Err(INVALID);
         }
+        for w in &self.forms {
+            if !setup::valid_uuid(&w.callback)
+                || !callbacks.insert(&w.callback)
+                || !valid(&w.sdk)
+                || !sdk.insert(&w.sdk)
+                || w.request.request_id != handle(run, &w.callback)
+                || w.request.tool_call.is_none()
+                || !super::forms::supported(&w.request)
+                || Event::QuestionRequested(w.request.clone())
+                    .validate()
+                    .is_err()
+            {
+                return Err(INVALID);
+            }
+        }
         for w in &self.pending {
             if !setup::valid_uuid(&w.callback)
                 || !callbacks.insert(&w.callback)
@@ -132,6 +192,33 @@ impl Requests {
                 return Err(INVALID);
             }
         }
+        Ok(())
+    }
+
+    /// A refusal leaves the form actionable. On success the journal
+    /// receives the answer in the same step that retires the form.
+    pub(super) fn submit(
+        &mut self,
+        id: &str,
+        content: &[QuestionAnswer],
+        out: &mut Effects,
+    ) -> Result<(), String> {
+        let i = self
+            .forms
+            .iter()
+            .position(|w| w.request.request_id == id)
+            .ok_or("This question is no longer waiting for an answer.")?;
+        let wait = &self.forms[i];
+        let (answers, outcome) = super::forms::answer(&wait.request, content)?;
+        Command::Reply {
+            id: &wait.callback,
+            decision: Decision::Answer { answers: &answers },
+        }
+        .send(out, OutboundKind::QuestionResponse)
+        .map_err(|_| INVALID)?;
+        let wait = self.forms.remove(i);
+        self.answers.push(wait.callback.clone());
+        wait.resolve(outcome, out);
         Ok(())
     }
 
@@ -176,6 +263,12 @@ impl Requests {
     /// The adapter already settled an aborted callback. A grant in
     /// transit will get its own negative receipt.
     pub(super) fn withdraw(&mut self, id: &str, tasks: &Tasks, out: &mut Effects) {
+        if let Some(i) = self.forms.iter().position(|w| w.callback == id) {
+            self.forms
+                .remove(i)
+                .resolve(QuestionOutcome::Withdrawn, out);
+            return;
+        }
         if let Some(i) = self.pending.iter().position(|w| w.callback == id) {
             let before = tasks.project(self);
             resolve(self.pending.remove(i).request.request_id, None, out);
@@ -192,7 +285,7 @@ impl Requests {
         behavior: Option<&str>,
         out: &mut Effects,
     ) -> Result<(), &'static str> {
-        if !setup::valid_uuid(id) || self.pending.iter().any(|w| w.callback == id) {
+        if !setup::valid_uuid(id) || self.pending_callback(id) {
             return Err(INVALID);
         }
         let grant = self.grants.iter().position(|c| c == id);
@@ -228,6 +321,9 @@ impl Requests {
     /// only the kind of write it lost, so we can't tell which reply
     /// to exclude from the warning about missing receipts.
     pub(super) fn end(&mut self, out: &mut Effects) {
+        for w in self.forms.drain(..) {
+            w.resolve(QuestionOutcome::Withdrawn, out);
+        }
         for w in self.pending.drain(..) {
             resolve(w.request.request_id, None, out);
         }
@@ -653,7 +749,7 @@ fn refusal(action: Option<Request>, id: &str, cwd: &str) -> &'static str {
         } else if super::forms::question(&request.input, id).is_none() {
             "Farhelm declined an unsupported Claude question or a possible request for credentials."
         } else {
-            "Farhelm can't send answers to Claude yet and declined the question."
+            "Farhelm declined a Claude question it couldn't accept."
         }
     } else if request.permission(id, cwd).is_none() {
         "Farhelm declined a Claude request that was too large to show in full."
@@ -672,6 +768,13 @@ impl Query {
     /// On adoption, reject a dangling approval even if the request
     /// and the tool table each passed their own format checks.
     pub(super) fn validate_links(&self) -> Result<(), &'static str> {
+        if self.requests.forms.iter().any(|w| {
+            !w.request.tool_call.as_deref().is_some_and(|id| {
+                self.turns.accepts_approvals() && self.tools.is_question(self.run_tag, id)
+            })
+        }) {
+            return Err(INVALID);
+        }
         if self.requests.pending.iter().any(|w| {
             w.request
                 .tool_call
@@ -689,6 +792,19 @@ impl Query {
     pub(super) fn retire_requests(&mut self, out: &mut Effects) {
         if self.turns.active().is_none() {
             self.tools.forget_unstarted();
+        }
+        for i in (0..self.requests.forms.len()).rev() {
+            if self.requests.forms[i]
+                .request
+                .tool_call
+                .as_deref()
+                .is_some_and(|id| self.current_call(id))
+            {
+                continue;
+            }
+            let wait = self.requests.forms.remove(i);
+            deny(&wait.callback, out).expect("a validated callback UUID fits a denial");
+            wait.resolve(QuestionOutcome::Withdrawn, out);
         }
         for i in (0..self.requests.pending.len()).rev() {
             let Some(id) = self.requests.pending[i].request.tool_call.as_deref() else {
@@ -715,7 +831,7 @@ impl Query {
         out: &mut Effects,
     ) -> Result<(), &'static str> {
         if !setup::valid_uuid(&callback)
-            || self.requests.pending.iter().any(|w| w.callback == callback)
+            || self.requests.pending_callback(&callback)
             || self.requests.grants.contains(&callback)
             || self.requests.answers.contains(&callback)
         {
@@ -728,15 +844,13 @@ impl Query {
             && matches!(self.setup, Setup::Ready { .. })
             && let Some(action) = parsed.as_ref()
         {
-            if self
-                .requests
-                .pending
-                .iter()
-                .any(|w| w.sdk == action.request_id)
-            {
+            if self.requests.pending_sdk(&action.request_id) {
                 return Err(INVALID);
             }
-            if !action.default_to_no && action.supported_action() {
+            let question = action.name == "AskUserQuestion"
+                && action.agent.is_none()
+                && action.mcp_server.is_none();
+            if !action.default_to_no && (question || action.supported_action()) {
                 if action.agent.is_none() && !self.turns.accepts_approvals() {
                     // A callback racing Escape gets the same quiet
                     // denial as one already waiting when Escape won.
@@ -748,6 +862,41 @@ impl Query {
                         "Farhelm declined a Claude request because it couldn't confirm an active turn.",
                         out,
                     );
+                }
+                if question {
+                    let Some(mut request) = super::forms::question(&action.input, &id) else {
+                        return decline(&callback, refusal(parsed, &id, cwd), out);
+                    };
+                    let Some(link) =
+                        self.tools
+                            .approval_id(self.run_tag, &action.tool, &action.name)
+                    else {
+                        return decline(
+                            &callback,
+                            "Farhelm couldn't match this question to a Claude tool call.",
+                            out,
+                        );
+                    };
+                    request.tool_call = Some(link);
+                    request.requested_at_ms = out.event_time;
+                    self.requests.forms.push(Form {
+                        callback: callback.clone(),
+                        sdk: action.request_id.clone(),
+                        request,
+                    });
+                    if !self.requests.fit() {
+                        self.requests.forms.pop();
+                        return decline(
+                            &callback,
+                            "Farhelm declined a Claude question because it was too large or too many requests are pending.",
+                            out,
+                        );
+                    }
+                    self.tools
+                        .commit_approval(self.run_tag, &action.tool, &action.name, out)?;
+                    let wait = self.requests.forms.last().expect("just inserted");
+                    out.event(Event::QuestionRequested(wait.request.clone()));
+                    return Ok(());
                 }
                 let sdk = action.request_id.clone();
                 let agent = action.agent.clone();
@@ -1441,7 +1590,6 @@ Input: {"file_path":"日本語.txt"}"#
         assert_eq!(options[0].label, " A ");
         assert_eq!(options[1].description.as_deref(), Some("Second"));
         Event::QuestionRequested(form).validate().unwrap();
-        assert!(super::refusal(Some(request), "handle", "/work").contains("can't send answers"));
         ask["agentID"] = json!("kid");
         let child = parse(ask).unwrap();
         assert!(!child.supported_action());

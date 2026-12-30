@@ -228,7 +228,7 @@ impl DirectAgentDriver for Query {
             phase: self.phase(),
             turn: self.turns.active(),
             pending_permissions: self.requests.snapshot(),
-            pending_questions: vec![],
+            pending_questions: self.requests.questions(),
             meta: Default::default(),
             plan: vec![],
             subagents: self.tasks.project(&self.requests),

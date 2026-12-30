@@ -6,7 +6,7 @@ use super::super::{driver::LaunchPlan, prompts::PromptQueue};
 use super::{Effects, Query, QueuedPrompt};
 use farhelm_proto::direct_agent::{
     DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput as Input, DirectAgentOutput as Event,
-    IfWaiting, StopTarget,
+    IfWaiting, QuestionAction, StopTarget, question_response_fits,
 };
 
 impl Query {
@@ -71,9 +71,21 @@ impl Query {
             Input::SetMode { .. } | Input::SetConfigOption { .. } => {
                 Err("Use Restart with… to change Claude's launch settings.".into())
             }
-            Input::NewConversation | Input::RespondQuestion { .. } => {
-                Err("Claude isn't accepting that input.".into())
+            Input::RespondQuestion {
+                request_id,
+                submission_id,
+                action,
+                content,
+            } => {
+                if action != QuestionAction::Submit {
+                    return Err("Claude only accepts submitted answers to this question.".into());
+                }
+                if !question_response_fits(&request_id, &submission_id, &content) {
+                    return Err("The answers are too large to send.".into());
+                }
+                self.requests.submit(&request_id, &content, out)
             }
+            Input::NewConversation => Err("Claude isn't accepting that input.".into()),
         }
     }
 
