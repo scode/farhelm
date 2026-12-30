@@ -50,8 +50,9 @@ consent for permanent deletion is in the destructive-consent part.
   hosts.
 - R-QVWQ1: The Trash dialog groups archives newest first by host, showing repository, archive time, bounded disk usage
   and the directory to copy work out of.
-- R-DNR1S: Unreachable hosts stay visible in Trash but cannot be checked or deleted; unknown sizes make totals
-  explicitly partial.
+- R-DNR1S: Unreachable hosts stay visible in Trash but cannot be checked or deleted; unmeasured rows say "Size unknown",
+  and unknown sizes make totals say "Size unknown" when nothing was measured or explicitly partial when some sizes were
+  measured.
 - R-ADFJ2: Per-host and global trash delete ask once in place, naming hosts, count and size and warning of lost work;
   the question leaves out checkouts already being removed when it opens, and neither is available when nothing else is
   listed; global skips unreachable hosts and waits for every reachable one.

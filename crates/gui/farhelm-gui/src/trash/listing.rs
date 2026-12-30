@@ -135,7 +135,9 @@ fn deletable(listing: &CheckoutTrashListing) -> impl Iterator<Item = &ArchivedCh
 pub(crate) struct Totals {
     pub count: usize,
     pub unchecked: usize,
-    pub bytes: u64,
+    /// `None` if no checkout was measured. An empty host contributes
+    /// no measurement to a combined total, even though its own total reads "0 B".
+    pub bytes: Option<u64>,
     pub partial: bool,
 }
 
@@ -171,14 +173,17 @@ fn totals_of<'a>(
         bytes: checkouts
             .clone()
             .filter_map(|entry| entry.bytes)
-            .fold(0, u64::saturating_add),
+            .reduce(u64::saturating_add),
         partial: !issues.is_empty() || checkouts.clone().any(|entry| entry.bytes.is_none()),
     }
 }
 
-/// Allocated space for people: "46.0 MiB", or "4.0 KiB measured · partial" when part of it could not be measured, so
-/// a partial sum never reads as the whole.
-pub(crate) fn space(bytes: u64, partial: bool) -> String {
+/// Only an empty, fully checked listing can report zero without a measurement.
+/// A measured zero is useful even when other checkouts still have no size.
+pub(crate) fn space(bytes: Option<u64>, partial: bool) -> String {
+    let Some(bytes) = bytes else {
+        return if partial { "Size unknown" } else { "0 B" }.to_owned();
+    };
     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut value = bytes as f64;
     let mut unit = 0;
@@ -274,8 +279,8 @@ pub(crate) fn confirmation_text(batches: &[Batch]) -> ConfirmationText {
     let unchecked: usize = batches.iter().map(|batch| batch.totals.unchecked).sum();
     let bytes = batches
         .iter()
-        .map(|batch| batch.totals.bytes)
-        .fold(0, u64::saturating_add);
+        .filter_map(|batch| batch.totals.bytes)
+        .reduce(u64::saturating_add);
     let partial = unchecked > 0 || batches.iter().any(|batch| batch.totals.partial);
     // The hosts in their registry order, each once, joined as the old band joined them.
     let names = |which: fn(&Totals) -> usize, mut sentence: HostSentence| {
@@ -291,13 +296,18 @@ pub(crate) fn confirmation_text(batches: &[Batch]) -> ConfirmationText {
     let mut lines = Vec::new();
     let mut help = Vec::new();
     if count > 0 {
+        // The question includes at least one checkout, so missing measurements
+        // always mean an unknown size here.
+        let size = match bytes {
+            Some(_) => space(bytes, partial),
+            None => "size unknown".to_owned(),
+        };
         lines.push(
             names(
                 |totals| totals.count,
                 HostSentence::new("trash-confirm-checkouts").text(format!(
-                    "Delete {count} trashed {} ({}) on ",
-                    checkouts(count),
-                    space(bytes, partial)
+                    "Delete {count} trashed {} ({size}) on ",
+                    checkouts(count)
                 )),
             )
             .text("?"),
@@ -815,14 +825,14 @@ impl Snapshot {
         })
     }
 
-    /// The known bytes on reachable hosts, and whether that sum is partial: a host still being read, failed, or with an
-    /// unknown size, or the registry itself unknown.
-    pub(crate) fn total(&self) -> (u64, bool) {
+    /// The sum of measurements on reachable hosts, absent if none reported a size.
+    /// A pending or failed read, a missing size or an unknown registry makes it partial.
+    pub(crate) fn total(&self) -> (Option<u64>, bool) {
         let bytes = self
             .reachable()
             .filter_map(HostSnapshot::listed)
-            .map(|listing| totals(listing).bytes)
-            .fold(0, u64::saturating_add);
+            .filter_map(|listing| totals(listing).bytes)
+            .reduce(u64::saturating_add);
         let partial = !self.hosts_known
             || self.reachable().any(|host| {
                 host.pending || host.listed().is_none_or(|listing| totals(listing).partial)

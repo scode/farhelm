@@ -195,14 +195,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   internal supervisor jargon. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/launcher-validation-errors.md`.
 
-- - **Improve rail notice context, retry progress, and Checkout Trash diagnostics.** Add recovery remedies and
-    hidden-running-session wording to host and fleet session-limit notices, show live "Retrying…" progress (mirrored in
-    Checkout Trash) and specific unavailable reasons on Trash Retry now, add ticking relative ages with full local
-    timestamps and session context to rail notices, show host and session context plus Copy path for left-behind folders
-    in the Delete notice band and rail bell, label unmeasured Trash checkouts and totals "Size unknown" instead of blank
-    or "0 B measured · partial", and name blocking sessions when Trash refuses to delete a folder. Effort:
-    `efforts/user-experience-tweaks.md`. Plan: `plans/queue/rail-notices-and-checkout-trash.md`.
-
 - - **Launcher search matching, dropdown focus, and app-switch list preservation.** Reopen focused Folder and Repository
     dropdowns on click (and Repository on Up/Down), keep open launcher search results and dropdown lists intact across
     app switches, explain missing controls in empty search messages, match displayed words and `~/` paths under

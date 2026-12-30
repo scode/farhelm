@@ -814,7 +814,7 @@ consequences.
   notifications panel shows an earlier failure in red under a resolved entry (`rail_notices.rs`, `Actions::of`).
 
 - [`trash-reading-shown-as-failed-check.md`](trash-reading-shown-as-failed-check.md) — Trash opened before a host's
-  first answer says "0 checkouts · 0 B measured" in its header (`trash/dialog.rs`, `render`) and not that hosts are
+  first answer says "0 checkouts · Size unknown" in its header (`trash/dialog.rs`, `render`) and not that hosts are
   still being checked, so it reads as empty.
 
 - [`wheel-dead-on-disconnected-terminal.md`](wheel-dead-on-disconnected-terminal.md) — `AttachedTerminal::press`

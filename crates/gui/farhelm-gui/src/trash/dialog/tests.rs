@@ -209,7 +209,7 @@ fn a_remote_alias_matching_the_local_label_keeps_delete_targets_distinct(cx: &mu
 }
 
 /// Why this matters: the dialog is where the user decides what to copy out before cleanup, so each archive must name
-/// its repository, archive time, size and folder, totals that miss a size must say they are partial, and an unreachable
+/// its repository, archive time, size and folder, mixed measurements must say they are partial, and an unreachable
 /// host must stay visible without offering anything (R-QVWQ1, R-DNR1S). Specified: the local host's card names it as
 /// the registry does, counts two checkouts with a partial size, and shows checkout `a`'s name, repository, archive time
 /// (to the minute in the viewer's local time, the app's zone pinned eight hours west of UTC here) and the folder it is
@@ -233,6 +233,8 @@ fn each_host_card_shows_its_archives_and_an_unreachable_host_offers_nothing(
         "1 checkout · 46.0 MiB"
     );
     assert_eq!(label(&nodes, "trash-entry-name-1-a"), "a-20261113T174055Z");
+    assert_eq!(label(&nodes, "trash-entry-size-1-a"), "4.0 KiB");
+    assert_eq!(label(&nodes, "trash-entry-size-1-b"), "Size unknown");
     assert_eq!(label(&nodes, "trash-entry-repository-1-a"), "acme/web");
     assert_eq!(
         label(&nodes, "trash-entry-archived-1-a"),
@@ -1391,13 +1393,43 @@ fn a_reread_that_moves_rows_pauses_the_deletes(cx: &mut TestAppContext) {
     paused("a card that goes", cx);
 }
 
+/// An empty second host must not turn the one checkout's missing measurement
+/// into a zero in either the dialog summary or the permanent deletion question.
+#[gpui::test]
+fn an_unmeasured_checkout_keeps_its_unknown_size_through_confirmation(cx: &mut TestAppContext) {
+    let (mut helm, _, cx) = opened(cx);
+    push_hosts(&mut helm, &[epoch(local(), 1), epoch(remote(), 1), down()]);
+    test_support::settle(cx);
+    answer_reads(&mut helm, |host| match host {
+        1 => listing(&[checkout("a", None)], false),
+        _ => listing(&[], false),
+    });
+    test_support::advance(cx, SETTLE);
+    let nodes = frame(cx);
+    assert_eq!(label(&nodes, "trash-entry-size-1-a"), "Size unknown");
+    assert_eq!(
+        label(&nodes, "trash-host-totals-1"),
+        "1 checkout · Size unknown"
+    );
+    assert!(painted(
+        &nodes,
+        "1 checkout · Size unknown on reachable hosts"
+    ));
+    assert!(pressable(&nodes, "trash-delete-all"));
+    test_support::click(cx, "trash-delete-all");
+    assert_eq!(
+        label(&frame(cx), "trash-confirm-checkouts"),
+        "Delete 1 trashed checkout (size unknown) on Local (this machine)?"
+    );
+}
+
 /// Why this matters: sizes and totals change with almost every re-read of a host freeing space, and the settle pause
 /// leaves them out, so they must not move a row whatever they say (R-3N7MJ), or a click could delete the wrong folder.
 /// A name beside its size, or beside the totals, wraps where the room left for it ends, so names of many lengths are
-/// drawn: a size that took room from the name would give some of them one more line. Specified, with the local host's
-/// name wrapping and one checkout for each name length, some without a size: every entry and the host below keep
-/// their position when the host is read again and when the answer has other sizes, long, short and missing; and that
-/// answer starts no pause.
+/// drawn: a size that took room from the name would give some of them one more line. With the local host's name
+/// wrapping and one checkout for each name length, "Size unknown" fits the size slot on one line. Every entry and
+/// the host below keep their position when the host is read again and when the answer has other sizes, long, short
+/// and missing. That answer starts no pause.
 ///
 /// Where a name wraps depends on real glyph widths, so this runs on the real text system (R-VE9DD).
 #[test]
@@ -1444,6 +1476,17 @@ fn sizes_and_totals_move_no_row_beside_names_that_wrap() {
             None => panic!("{id} was not drawn"),
         };
         let one_line = height("trash-host-name-2");
+        let unknown = nodes
+            .iter()
+            .flat_map(|node| &node.texts)
+            .find(|line| line.text.as_ref() == "Size unknown")
+            .expect("an unmeasured checkout shows its size on one line");
+        assert!(
+            unknown.bounds.size.width <= px(super::SIZE_WIDTH),
+            "Size unknown needs {:?} in the {} px slot",
+            unknown.bounds.size.width,
+            super::SIZE_WIDTH
+        );
         assert!(
             height("trash-host-name-1") > one_line,
             "the premise: the host's name wraps"

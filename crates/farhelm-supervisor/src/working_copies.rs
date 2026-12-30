@@ -69,7 +69,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 
-use crate::store::now_unix;
+use crate::store::{TrashSession, now_unix};
 use rusqlite::Connection;
 use thiserror::Error;
 
@@ -1010,6 +1010,22 @@ pub fn member_count(conn: &Connection, working_copy_id: &str) -> Result<i64> {
         |row| row.get(0),
     )?;
     Ok(count)
+}
+
+/// Trash must refuse every membership that `member_count` would count.
+/// Keep orphan memberships in the result so a missing session row can
+/// never authorize deletion.
+pub(crate) fn member_sessions(
+    conn: &Connection,
+    working_copy_id: &str,
+) -> Result<Vec<TrashSession>> {
+    let mut statement = conn.prepare(
+        "SELECT m.session_id, s.title, s.outcome_state
+         FROM working_copy_members m LEFT JOIN sessions s ON s.id = m.session_id
+         WHERE m.working_copy_id = ?1",
+    )?;
+    let rows = statement.query_map([working_copy_id], TrashSession::from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Every registry row, in insertion order. Startup reconciliation uses it

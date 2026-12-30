@@ -1275,7 +1275,7 @@ impl Supervisor {
                     }
                     let db = self.store.conn.clone();
                     let resumed = tokio::task::spawn_blocking(move || {
-                        let live = crate::store::session_directory_paths(&db.lock())?;
+                        let live = crate::store::session_directory_entries(&db.lock())?;
                         anyhow::Ok(crate::checkout_trash::resume_journaled(&db, &ids, &live))
                     })
                     .await
@@ -4506,7 +4506,7 @@ mod tests {
                     "ALTER TABLE sessions RENAME COLUMN canonical_cwd TO hidden_cwd",
                 )
                 .unwrap();
-                let error = crate::store::session_directory_paths(&conn).unwrap_err();
+                let error = crate::store::session_directory_entries(&conn).unwrap_err();
                 assert!(format!("{error:#}").contains("canonical_cwd"), "{error:#}");
             })
             .await;
@@ -4565,8 +4565,8 @@ mod tests {
             .join(&row.name);
         assert!(archive.join("file.txt").is_file());
         seeded_session(&sup, "s-b", archive.to_str().unwrap()).await;
-        let paths = crate::store::session_directory_paths(&sup.store.conn.lock()).unwrap();
-        assert!(paths.contains(&archive));
+        let paths = crate::store::session_directory_entries(&sup.store.conn.lock()).unwrap();
+        assert!(paths.iter().any(|entry| entry.paths.contains(&archive)));
         // No worker runs in this fixture. An erroneously accepted Retry
         // would wait forever for the worker to pick up the checkout.
         let retry = tokio::time::timeout(
@@ -4581,7 +4581,7 @@ mod tests {
         assert!(
             retry.issues[0]
                 .message
-                .contains("a session uses this archive")
+                .contains("The session 's-b' still uses this folder. Delete that session first.")
         );
         let second = sup.list_checkout_trash(false).await.unwrap();
         assert!(second.issues.is_empty() && !second.removing, "{second:?}");

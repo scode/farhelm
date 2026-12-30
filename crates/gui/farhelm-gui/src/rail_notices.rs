@@ -1007,7 +1007,7 @@ fn entry(
     };
     let title = HostSentence::new(format!("{ENTRY_ID_PREFIX}{id}-title")).line(&host);
     let size = match bytes {
-        Some(bytes) => format!(" · {} last measured", listing::space(*bytes, false)),
+        Some(bytes) => format!(" · {} last measured", listing::space(Some(*bytes), false)),
         None => " · size unknown".to_owned(),
     };
     let reason_ink = if notice.resolved {

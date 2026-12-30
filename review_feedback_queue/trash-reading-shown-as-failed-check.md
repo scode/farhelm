@@ -5,8 +5,8 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 ## TLDR
 
 Open Trash right after the app starts, while hosts are still answering for the first time. Its header says "0 checkouts
-· 0 B measured · partial on reachable hosts". Nothing there says that the trash is still being checked, so a user
-looking for a deleted session's work reads that it is empty.
+· Size unknown on reachable hosts". Nothing there says that the trash is still being checked, so a user looking for a
+deleted session's work reads that it is empty.
 
 ## Details
 
