@@ -6,7 +6,7 @@
 - [Agent setup and restart](#agent-setup-and-restart) (5)
 - [Checkouts and trash](#checkouts-and-trash) (6)
 - [Containers and sandboxes](#containers-and-sandboxes) (16)
-- [Conversations and agent activity](#conversations-and-agent-activity) (20)
+- [Conversations and agent activity](#conversations-and-agent-activity) (19)
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
@@ -16,7 +16,7 @@
 - [Launch templates](#launch-templates) (8)
 - [Launcher](#launcher) (32)
 - [Notifications and feedback](#notifications-and-feedback) (1)
-- [Prompts and forms](#prompts-and-forms) (14)
+- [Prompts and forms](#prompts-and-forms) (13)
 - [Requests and approvals](#requests-and-approvals) (4)
 - [Sessions and window controls](#sessions-and-window-controls) (37)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
@@ -205,10 +205,6 @@
 
 - [`thought-preview-blank-or-raw.md`](thought-preview-blank-or-raw.md) — A folded thought that begins with a blank line
   shows as an empty `thinking: `, and one that begins with a Markdown title shows its raw asterisks.
-
-- [`protocol-jargon-notices-in-conversation.md`](protocol-jargon-notices-in-conversation.md) — Messages Farhelm can't
-  read appear in an agent's conversation in protocol terms, such as `unhandled agent_message_chunk content`, once per
-  run, so the user can't tell whether part of the answer is missing.
 
 - [`empty-tool-drawer-says-nothing.md`](empty-tool-drawer-says-nothing.md) — Opening a tool call that has no output, or
   whose output is an image, only flips its arrow, so the user can't tell an empty result from a broken click or from
@@ -587,10 +583,6 @@
 - [`form-text-cannot-be-copied.md`](form-text-cannot-be-copied.md) — While an agent's question waits, none of its text
   can be selected or copied, so an address, path or command it asks about has to be retyped before the user can look it
   up.
-
-- [`cancelled-permission-notice-names-nothing.md`](cancelled-permission-notice-names-nothing.md) — When Farhelm cancels
-  an agent's permission request by itself, for example for a very large change, the warning names neither the file or
-  command nor a way to get the work done, and asking again ends the same way.
 
 - [`form-text-reopens-with-caret-first.md`](form-text-reopens-with-caret-first.md) — Returning to a half-written answer
   in an agent's question form (Edit, Back, or Answer after Minimize) puts the caret at its start, so what the user types

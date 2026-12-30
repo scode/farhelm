@@ -1442,9 +1442,8 @@ fn an_agent_that_cannot_continue_a_conversation_reports_none_for_capture() {
 /// Specified: message and thought chunks become deltas; a tool call with a
 /// diff and its completion become started and finished events; a plan
 /// replaces the plan; commands and mode updates update the session meta;
-/// an unknown update kind is one info notice, shown once, whose text is
-/// `unhandled <kind>` with no mark of its own (the viewer draws the notice
-/// mark). Usage replaces metadata, session info adds nothing, and neither
+/// unknown updates share one info notice, without protocol names.
+/// Usage replaces metadata, session info adds nothing, and neither
 /// takes a slot in the bounded record of unhandled kinds.
 #[test]
 fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
@@ -1577,18 +1576,208 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
     let unhandled: Vec<_> = agent
         .notices()
         .into_iter()
-        .filter(|(_, text)| text.contains("unhandled brand_new_thing"))
+        .filter(|(_, text)| text == UNKNOWN_UPDATE)
         .collect();
     assert_eq!(unhandled.len(), 1, "shown once");
     assert_eq!(unhandled[0].0, NoticeKind::Info);
-    assert_eq!(unhandled[0].1, "unhandled brand_new_thing");
-    // Even without a notice, remembering a routine update here would
-    // spend a slot a later, genuinely unknown kind needs for its notice.
+    // Routine updates must leave the bounded diagnostic slots for
+    // genuinely unknown kinds.
     assert_eq!(
         agent.driver.state.unhandled,
         vec!["brand_new_thing".to_string()],
         "only the unknown kind is remembered, once"
     );
+}
+
+const UNKNOWN_UPDATE: &str = "The agent sent an update that this version of Farhelm doesn't show.";
+
+/// A second image is a second gap in the reply. Mark each omission
+/// where it occurs, including thought blocks, without spending any
+/// of the record for unknown updates.
+#[test]
+fn each_non_text_reply_or_thought_leaves_a_notice_in_place() {
+    let mut agent = idle(plan());
+    for (role, content, description) in [
+        ("agent_message_chunk", "image", "an image"),
+        ("agent_message_chunk", "image", "an image"),
+        ("agent_thought_chunk", "audio", "audio"),
+        ("agent_message_chunk", "resource", "a resource"),
+        ("agent_thought_chunk", "resource_link", "a resource"),
+        ("agent_message_chunk", "other", "content"),
+    ] {
+        let from = agent.events.len();
+        agent.update(json!({"sessionUpdate":role, "content":{"type":content}}));
+        assert_eq!(
+            events_since(&agent, from),
+            [DirectAgentOutput::Notice {
+                kind: NoticeKind::Info,
+                text: format!("The agent sent {description} that Farhelm can't show."),
+            }]
+        );
+    }
+    assert!(agent.driver.state.unhandled.is_empty());
+}
+
+/// A replay can mix text and attachments. Never invent a prompt for
+/// an attachment, and don't repeat the notice when the agent sends it
+/// again after the conversation opens.
+#[test]
+fn non_text_user_chunks_share_one_notice_across_load_and_live_updates() {
+    let mut agent = Agent::new(continuing(false));
+    agent.begin();
+    agent.answer(
+        "initialize",
+        json!({"agentCapabilities":{"loadSession":true}}),
+    );
+    agent.expect_request("session/load");
+    let chunk = update_in(
+        "c-42",
+        json!({"sessionUpdate":"user_message_chunk","content":{"type":"image"}}),
+    );
+    let from = agent.events.len();
+    agent.line(chunk.clone());
+    assert_eq!(
+        events_since(&agent, from),
+        [DirectAgentOutput::Notice {
+            kind: NoticeKind::Info,
+            text: "Part of an earlier message can't be shown here.".to_string(),
+        }]
+    );
+    agent.answer("session/load", json!({}));
+    assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
+    let from = agent.events.len();
+    agent.line(chunk);
+    assert!(events_since(&agent, from).is_empty());
+}
+
+/// Restoring a checkpoint that remembers old content omissions must
+/// leave the compatibility notice available. Subsequent kinds still
+/// need distinct diagnostics even though the user sees one notice.
+#[farhelm_testtrace::test]
+fn legacy_content_keys_leave_one_notice_for_unknown_updates() {
+    let mut agent = idle(plan());
+    let mut saved = agent.driver.save();
+    saved["unhandled"] = json!(["agent_message_chunk content", "agent_thought_chunk content"]);
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("legacy content keys");
+    assert_eq!(agent.driver.state.unhandled.len(), 2);
+    let capture = farhelm_testtrace::current_capture().unwrap();
+    let before = capture.snapshot().unwrap().events().len();
+    let from = agent.events.len();
+    agent.update(json!({"sessionUpdate":"brand_new_thing"}));
+    assert_eq!(
+        events_since(&agent, from),
+        [DirectAgentOutput::Notice {
+            kind: NoticeKind::Info,
+            text: UNKNOWN_UPDATE.to_string(),
+        }]
+    );
+    agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("after first notice");
+    let from = agent.events.len();
+    agent.update(json!({"sessionUpdate":"brand_new_thing"}));
+    agent.update(json!({"sessionUpdate":"other-2"}));
+    agent.line(json!({"jsonrpc":"2.0", "method":"session/foo","params":{"text":"private"}}));
+    assert!(events_since(&agent, from).is_empty());
+    let logs = capture.snapshot().unwrap();
+    let events = &logs.events()[before..];
+    assert_eq!(events.len(), 3);
+    for (event, kind) in events
+        .iter()
+        .zip(["brand_new_thing", "other-2", "session/foo"])
+    {
+        assert_eq!(event.fields.len(), 2);
+        assert_eq!(event.fields["kind"], kind);
+        assert_eq!(event.fields["message"], "Unhandled ACP update");
+    }
+}
+
+/// Unknown updates can fill an older checkpoint before the first loss of
+/// tool state. Both missing explanations must still appear exactly once.
+#[test]
+fn a_full_diagnostic_list_leaves_room_for_distinct_notices() {
+    let mut agent = idle(plan());
+    for i in 0..MAX_UNHANDLED_KINDS {
+        agent.update(json!({"sessionUpdate":format!("unknown_{i}")}));
+    }
+    let before = agent.notices().len();
+    for _ in 0..2 {
+        agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("full checkpoint");
+        agent.update(json!({"sessionUpdate":"user_message_chunk","content":{"type":"image"}}));
+        agent.update(json!({"sessionUpdate":"tool_call"}));
+        agent.update(json!({"sessionUpdate":"tool_call_update"}));
+        agent.update(json!({"sessionUpdate":"unknown_0"}));
+        assert_eq!(agent.driver.state.unhandled.len(), MAX_UNHANDLED_KINDS);
+    }
+    let notes = agent.notices();
+    assert_eq!(notes.len(), before + 2);
+    assert!(notes[before].1.contains("earlier message"));
+    assert!(notes[before + 1].1.contains("tool activity"));
+}
+
+/// Bad choices prevent a prompt from opening. The warning can still
+/// identify the action from its running call when the request omits it.
+#[test]
+fn an_early_refusal_names_the_running_action() {
+    let mut agent = idle(plan());
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"t","title":"Edit README","status":"in_progress"}));
+    let mut request = ask("bad", json!({"toolCallId":"t"}));
+    request["params"]["options"] = json!([]);
+    agent.line(request);
+    assert!(answered_cancelled(&agent, "bad"));
+    assert!(
+        warnings(&agent)
+            .last()
+            .unwrap()
+            .contains("for \"Edit README\"")
+    );
+}
+
+/// A wire update can spell an old checkpoint key. It gets the ordinary
+/// compatibility notice and cannot suppress either dedicated explanation.
+#[test]
+fn unknown_update_names_cannot_spend_private_notices() {
+    let mut agent = idle(plan());
+    let before = agent.notices().len();
+    for name in [
+        "agent_message_chunk content",
+        "tool_call without a readable ID",
+        "user_message_chunk content",
+    ] {
+        agent.update(json!({"sessionUpdate":name}));
+    }
+    let notes = agent.notices();
+    assert_eq!(
+        &notes[before..],
+        &[(NoticeKind::Info, UNKNOWN_UPDATE.to_string())]
+    );
+    agent.update(json!({"sessionUpdate":"tool_call"}));
+    agent.update(json!({"sessionUpdate":"user_message_chunk","content":{"type":"image"}}));
+    let notes = agent.notices();
+    assert!(notes[before + 1].1.contains("tool activity"));
+    assert!(notes[before + 2].1.contains("earlier message"));
+}
+
+/// The protocol permits arbitrary strings here. Keep the known local
+/// diagnostics distinct without copying free text into the log.
+#[test]
+fn unhandled_log_labels_only_admit_short_identifiers() {
+    for (kind, label) in [
+        ("tool_call without a readable ID", "tool_call_without_id"),
+        (
+            "tool_call_update without a readable ID",
+            "tool_call_update_without_id",
+        ),
+        ("user_message_chunk content", "user_message_chunk_content"),
+        ("notification session/foo", "session/foo"),
+        ("notification ", "unknown"),
+        ("notification user_message_chunk content", "unknown"),
+        ("private words", "unknown"),
+        ("/tmp/path", "unknown"),
+        ("音", "unknown"),
+        ("x\ny", "unknown"),
+        (&"x".repeat(65), "unknown"),
+    ] {
+        assert_eq!(unhandled_log_label(kind), label, "{kind:?}");
+    }
 }
 
 /// A window is a snapshot, so either count can decrease. A partial or
@@ -1767,7 +1956,7 @@ fn invalid_saved_context_leaves_the_rest_of_metadata_alone() {
 ///
 /// Specified: a `user_message_chunk` while a `session/load` is out becomes
 /// a `UserPrompt` with its text; after the load finished, one becomes no
-/// `UserPrompt` but a single `unhandled user_message_chunk` info notice,
+/// `UserPrompt` but a single compatibility notice,
 /// shown once however many arrive; a chunk in a session opened fresh is
 /// handled the same way.
 #[test]
@@ -1790,7 +1979,7 @@ fn a_user_message_chunk_is_a_prompt_only_while_a_load_replays() {
         agent
             .notices()
             .into_iter()
-            .filter(|(_, text)| text.contains("user_message_chunk"))
+            .filter(|(_, text)| text == UNKNOWN_UPDATE)
             .collect()
     };
 
@@ -1811,7 +2000,7 @@ fn a_user_message_chunk_is_a_prompt_only_while_a_load_replays() {
     assert_eq!(prompts(&load), ["earlier"], "no prompt after the load");
     assert_eq!(
         unhandled(&load),
-        [(NoticeKind::Info, "unhandled user_message_chunk".to_string())]
+        [(NoticeKind::Info, UNKNOWN_UPDATE.to_string())]
     );
 
     let mut fresh = Agent::new(plan());
@@ -1821,7 +2010,7 @@ fn a_user_message_chunk_is_a_prompt_only_while_a_load_replays() {
     assert!(prompts(&fresh).is_empty(), "{:?}", fresh.events);
     assert_eq!(
         unhandled(&fresh),
-        [(NoticeKind::Info, "unhandled user_message_chunk".to_string())]
+        [(NoticeKind::Info, UNKNOWN_UPDATE.to_string())]
     );
 }
 
@@ -3205,7 +3394,7 @@ fn requests_with_unbounded_ids_are_refused() {
         agent
             .notices()
             .iter()
-            .any(|(_, text)| text.contains("too long; the request was cancelled")),
+            .any(|(_, text)| text == "Farhelm refused a request: the agent asked for permission with a choice whose id or kind is too long."),
         "{:?}",
         agent.notices()
     );
@@ -4884,7 +5073,9 @@ fn a_request_with_choices_that_cannot_all_be_shown_whole_is_cancelled() {
             agent.notices(),
             [(
                 NoticeKind::Warning,
-                format!("the agent asked for permission {why}; the request was cancelled")
+                format!(
+                    "Farhelm refused a request for \"Run it\": the agent asked for permission {why}."
+                )
             )]
         );
     }
@@ -5023,7 +5214,8 @@ fn pending_permission_requests_have_a_byte_budget() {
             .notices()
             .iter()
             .any(|(kind, text)| *kind == NoticeKind::Warning
-                && text.contains("the request was cancelled")),
+                && text.starts_with("Farhelm refused a request:")
+                && text.ends_with("Ask the agent for smaller changes.")),
         "{:?}",
         agent.notices()
     );
@@ -5094,13 +5286,9 @@ fn exact_approval_content_takes_precedence_over_all_pending_times() {
     assert_eq!(restored.view().pending_permissions, expected);
 }
 
-/// Why: a launch can print to stdout before the agent speaks (a login
-/// shell's banner), and an agent may log a stray line; neither may end the
-/// session, and neither may flood the transcript.
-///
-/// Specified: non-protocol lines become a few warning notices and are
-/// otherwise ignored; requests the client does not serve get JSON-RPC
-/// "method not found".
+/// A wrapper's banner disappears when startup finishes. Even a long
+/// banner must leave room for later warnings. Stray output stays
+/// bounded and doesn't stop the driver refusing unsupported requests.
 #[test]
 fn noise_is_noticed_a_few_times_and_unknown_requests_are_refused() {
     let mut agent = Agent::new(plan());
@@ -5108,9 +5296,27 @@ fn noise_is_noticed_a_few_times_and_unknown_requests_are_refused() {
     for _ in 0..10 {
         agent.raw(b"Welcome to the shell");
     }
-    assert_eq!(agent.notices().len(), NOISE_NOTICES as usize);
+    assert_eq!(
+        agent.notices(),
+        vec![
+            (NoticeKind::CheckoutPrep, "Welcome to the shell".to_string());
+            NOISE_NOTICES as usize
+        ]
+    );
     agent.answer("initialize", json!({ "agentCapabilities": {} }));
     agent.answer("session/new", json!({ "sessionId": "s1" }));
+    assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
+    for _ in 0..=NOISE_NOTICES {
+        agent.raw(b"stray line");
+    }
+    assert_eq!(noise_notices(&agent), NOISE_NOTICES as usize);
+    assert_eq!(
+        agent.notices().last(),
+        Some(&(
+            NoticeKind::Warning,
+            "Ignored unexpected output from the agent: stray line".to_string()
+        ))
+    );
     agent.line(json!({ "jsonrpc": "2.0", "id": 5, "method": "fs/read_text_file", "params": {} }));
     assert_eq!(
         agent.sent.last().expect("refusal")["error"]["code"],
@@ -5132,7 +5338,9 @@ fn noise_notices(agent: &Agent) -> usize {
         .notices()
         .iter()
         .filter(|(kind, text)| {
-            *kind == NoticeKind::Warning && text.contains("not a protocol message")
+            *kind == NoticeKind::Warning
+                && (text.starts_with("Ignored unexpected output from the agent: ")
+                    || text == "Ignored an unreadable line of output from the agent.")
         })
         .count()
 }
@@ -10489,7 +10697,7 @@ fn a_request_whose_action_cannot_be_shown_whole_is_cancelled() {
                 .notices()
                 .iter()
                 .any(|(kind, text)| *kind == NoticeKind::Warning
-                    && text.contains("the request was cancelled")),
+                    && text.starts_with("Farhelm refused a request")),
             "{what}: {:?}",
             agent.notices()
         );
@@ -12721,15 +12929,20 @@ fn after_a_gap_only_a_call_started_since_can_be_asked_about() {
         ("whole", whole),
     ] {
         let warned = warnings(&agent).len();
+        let action = call["title"]
+            .as_str()
+            .map(|title| format!(" for \"{title}\""))
+            .unwrap_or_default();
         agent.line(ask(id, call));
         assert!(answered_cancelled(&agent, id), "{id}");
         let warnings = warnings(&agent);
         assert_eq!(
             &warnings[warned..],
-            [
-                "the agent asked for permission after some of its output may have been lost, so \
-                 Farhelm cannot tell exactly what the request would allow; the request was cancelled"
-            ],
+            [format!(
+                "Farhelm refused a request{action}: the agent asked for permission \
+                 after some of its output may have been lost, so Farhelm cannot tell exactly what \
+                 the request would allow. {LOSS_REMEDY}"
+            )],
             "{id}"
         );
     }
@@ -13096,12 +13309,19 @@ fn each_kind_of_loss_is_named_in_the_warning() {
         assert!(answered_cancelled(&agent, loss));
         assert_eq!(
             warnings(&agent).last().expect("a warning"),
-            &format!("the agent asked for permission {cause}; the request was cancelled")
+            &format!(
+                "Farhelm refused a request: the agent asked for permission {cause}. {LOSS_REMEDY}"
+            )
         );
     }
     saved["tool_state_lost"] = json!("solar_flare");
     assert!(AcpDriver::restore(&ADAPTER, saved).is_err());
 }
+
+/// An interrupt alone cannot restore the missing tool state. Check this
+/// advice both on the live connection and after adopting a checkpoint.
+const LOSS_REMEDY: &str = "Farhelm will keep refusing requests like this until the agent finishes \
+    a turn (stopping it may not be enough) or you use /clear. Let the turn finish, then ask again.";
 
 /// What the warning says of a request cancelled because Farhelm had to ignore
 /// a message that may have been about its call: one dropped for its length, or
@@ -13977,20 +14197,17 @@ fn only_a_brace_line_that_opens_like_a_message_is_a_damaged_one() {
 /// either (R-GB1W8).
 ///
 /// Specified: starts and updates without a readable ID, repeated with every
-/// kind of missing ID, draw and change no tool call and remember none. Each
-/// of the two kinds of message shows one info notice. The same goes for
+/// kind of missing ID, draw and change no tool call and remember none.
+/// Starts and updates share one info notice. The same goes for
 /// messages a `session/load` replays. An empty ID is one the agent gave: such
 /// a call still shows, and its update reaches it.
 #[test]
 fn a_tool_message_without_an_id_shows_one_notice() {
-    let notices = [
-        "unhandled tool_call without a readable ID",
-        "unhandled tool_call_update without a readable ID",
-    ]
-    .map(|text| DirectAgentOutput::Notice {
+    let notices = [DirectAgentOutput::Notice {
         kind: NoticeKind::Info,
-        text: text.to_string(),
-    });
+        text: "The agent reported tool activity that Farhelm couldn't match to a tool call."
+            .to_string(),
+    }];
     for loading in [false, true] {
         let mut agent = if loading {
             let mut agent = Agent::new(continuing(false));
@@ -14129,7 +14346,7 @@ fn output_that_is_not_json_keeps_requests_working() {
         since.last(),
         Some(&DirectAgentOutput::Notice {
             kind: NoticeKind::Info,
-            text: "unhandled message".to_string(),
+            text: UNKNOWN_UPDATE.to_string(),
         })
     );
 
