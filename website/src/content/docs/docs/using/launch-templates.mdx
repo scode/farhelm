@@ -76,9 +76,10 @@ Click **+ New template** to start from a blank editor, or pick any template in t
   **fixed name** if you want Farhelm to insist on the exact name and report a conflict instead. In a regular folder, the
   name is always used as written.
 
-Changes are only saved when you click **Save** (there is no autosave); leaving with unsaved changes asks whether to keep
-editing, discard, or save. **Duplicate** opens an unsaved copy (`<name>-copy`). **Delete** removes the template
-immediately and gives you about ten seconds to undo it before you close the dialog.
+Changes are saved when you click **Save** or press `Enter` in a one-line text field (`Enter` in **Initial prompt**
+inserts a line break; there is no autosave). Leaving with unsaved changes asks whether to keep editing, discard, or
+save. **Duplicate** opens an unsaved copy (`<name>-copy`). **Delete** removes the template immediately and gives you
+about ten seconds to undo it before you close the dialog.
 
 A template that targets a local, remote, or container host stays tied to that specific machine's Farhelm setup — if you
 later replace that host with a different machine, applying the template warns that the host field no longer matches
@@ -147,9 +148,10 @@ switcher `Cmd+K` opens ordinary **New**, using your open session's host and rece
 
 ### Naming after a quick launch
 
-By default, when a direct launch starts a session without showing the launcher, Farhelm opens a brief naming prompt over
-the new session while the agent starts in the background. Type a new name and press `Enter`, or press `Enter` or
-`Escape` right away to keep the generated name and go straight into the terminal.
+By default, when a direct launch starts a session without showing the launcher, Farhelm opens the **Name new session**
+dialog over the new session while the agent starts in the background. Type a new name and press `Enter`, or press
+`Enter` or `Escape` right away to keep the generated name and go straight into the terminal — closing the dialog leaves
+the session running.
 
 To skip this prompt altogether, turn off **Name sessions on quick launch** under **Sessions** in
 [Settings](/docs/using/settings/).

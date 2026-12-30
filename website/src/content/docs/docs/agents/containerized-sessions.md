@@ -60,10 +60,10 @@ Container sessions share the same recipe catalog under **Settings → Recipes** 
 Ubuntu packages, agent credentials, optional GitHub token, and outbound tunnels:
 
 - **Base image:** choose **Managed Ubuntu** (which works for both Tensorlake sandboxes and containers) or a custom
-  **container image** with a login user (containers only). A custom base must run systemd as init, allow passwordless
-  `sudo`, be Ubuntu or Debian with `apt`, and include `bash`, `curl`, and `git`. You cannot use an image Farhelm built
-  (or one built on top of one) as a base, Tensorlake image and snapshot bases cannot run in containers, and
-  container-only recipes do not ask for a sandbox size.
+  **container image** with a login user (containers only). A custom base must already contain the configured **Container
+  login user**, run systemd as init, allow passwordless `sudo`, be Ubuntu or Debian with `apt`, and include `bash`,
+  `curl`, and `git`. You cannot use an image Farhelm built (or one built on top of one) as a base, Tensorlake image and
+  snapshot bases cannot run in containers, and container-only recipes do not ask for a sandbox size.
 - **Credentials and tunnels:** any [named credentials](/docs/using/tensorlake-sandboxes/#save-named-credentials) and
   [outbound tunnels](/docs/using/tensorlake-sandboxes/#tunnels-to-your-side) selected in the recipe are delivered when
   each container connects, never baked into the built image.
@@ -71,14 +71,17 @@ Ubuntu packages, agent credentials, optional GitHub token, and outbound tunnels:
 Farhelm keeps built images per recipe and container host. Unlike Tensorlake (where you build a snapshot manually first),
 launching a container session for a recipe builds any missing image on that container host automatically during the
 first launch. **Settings → Recipes** lists your Tensorlake account and each eligible container host separately under
-each recipe so you can see where the recipe is ready, what is blocking it, and where cleanup is pending. Farhelm's
-prepared supervisor layer on top of the built software image refreshes automatically after 24 hours or after a Farhelm
-version change; editing a recipe's base image or packages does not auto-rebuild on launch — while the updated base can
-still run in a container, **Settings → Recipes** and the session launcher warn that the recipe changed since the image
-was built, and new containers keep using the old image until you click **Rebuild** for that host (switching a recipe to
-a Tensorlake-only base immediately marks it incompatible in **New container** instead). If a Podman check or build
-fails, Farhelm shows the command's error output and exit status, and the previous working image stays in use. Superseded
-images Farhelm built are cleaned up once no container uses them; your own base images are never deleted.
+each recipe so you can see where the recipe is ready, when each container host's software image was built and which
+Claude Code and Codex versions were recorded then, what is blocking it, and where cleanup is pending. Farhelm's prepared
+supervisor layer on top of the built software image refreshes automatically after 24 hours or after a Farhelm version
+change, leaving the installed agents alone; click **Rebuild** for that host to update Claude Code, Codex, and the
+recipe's packages. Editing a recipe's base image or packages does not auto-rebuild on launch — while the updated base
+can still run in a container, **Settings → Recipes** and the session launcher warn that the recipe changed since the
+image was built, and new containers keep using the old image until you click **Rebuild** for that host (switching a
+recipe to a Tensorlake-only base immediately marks it incompatible in **New container** instead). If a Podman check,
+build, or preparation step fails, Farhelm names the step that failed beside the error output, and the previous working
+image stays in use. Superseded images Farhelm built are cleaned up once no container uses them; your own base images are
+never deleted.
 
 ## Starting a container session
 
@@ -144,12 +147,15 @@ Because a container has its own running processes and filesystem, stopping, susp
   whole-container delete with a warning that everything inside (including unlisted sessions) will be destroyed (if the
   container reconnects while that prompt is open, Farhelm replaces it with a fresh per-session confirmation). Late
   whole-container delete failures on an unsealed container report in **Notifications** in the navigation rail. You can
-  also remove the whole container directly from **Hosts** with **Delete container**.
+  also remove the whole container directly from **Hosts** with **Delete container** (which lists known sessions on the
+  container before you confirm).
 
 If a container launch is interrupted or a cleanup fails, Farhelm leaves the container discoverable rather than deleting
 anything silently. Failed deletions show **Delete failed** with the reason and **Details** in the sidebar attention
-list, and you can open **Settings → Containers** (**Containers not on this helm**, which lists any hosts it did not ask
-under **Not checked**) or **Hosts** to delete leftovers explicitly.
+list, and you can open **Settings → Containers** (**Containers not on this helm**, where each leftover row — and its
+**Delete** confirmation — shows the container host, recipe, purpose, last known state, and creation time, with a
+tailored prompt for temporary image helpers that hold no sessions or checkouts, and any hosts not asked listed under
+**Not checked**) or **Hosts** to delete leftovers explicitly.
 
 ## Proxies and containment
 

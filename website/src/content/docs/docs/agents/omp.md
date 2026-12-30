@@ -37,7 +37,8 @@ resolved from the session's folder, and `~` is not expanded.
 
 Before resuming, Farhelm checks that the recorded session file still exists and still matches the conversation. If the
 file was moved, deleted, compressed to `.jsonl.gz`, or stored outside a regular session file, Farhelm withdraws
-**Restart** rather than silently starting a fresh conversation.
+**Restart** (and notifies you if the file is missing) rather than silently starting a fresh conversation. A temporary
+error reading the file refuses only that attempt and keeps **Restart** available so you can try again.
 
 ## Status detection
 
@@ -54,7 +55,9 @@ state for OMP, so approval prompts in **Guarded** or **Approve** mode show as **
   declare OMP on a [custom command](/docs/agents/custom-commands/), make sure the command accepts the flags Farhelm
   inserts at `{farhelm_args}`.
 - **Farhelm upgrades**: If a Farhelm update changes OMP's bundled tracking extension, already-running OMP sessions lose
-  conversation tracking (and show a session-tracking notification) until you start a fresh session with **Replace** or a
-  new launch.
+  conversation tracking and show a session-tracking notification. Use **Restart** to restore tracking with the current
+  extension and resume the last saved conversation (or **Replace with…** to start fresh when no saved conversation can
+  resume). If the extension file on disk differs from what the current Farhelm build installs, the notification names
+  the file to remove first so Farhelm can reinstall it.
 - **Moving session files**: OMP can move a session file without emitting an event. If OMP exits right after moving a
   file, the saved path can go stale and **Restart** will be unavailable for that session.

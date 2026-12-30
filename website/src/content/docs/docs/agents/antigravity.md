@@ -63,10 +63,11 @@ same folder or open a conversation explicitly by ID.
 
 To turn on Restart support, do either of the following:
 
-- Choose **Set up and launch** when the session launcher offers it on an Antigravity launch. Choosing **Launch without**
-  keeps the offer for next time; **Don't ask again** dismisses it across Farhelm.
+- Choose **Set up and launch** when the session launcher offers it on an Antigravity launch (in **Replace with…**, the
+  choices read **Set up and replace** and **Replace without**). Choosing **Launch without** keeps the offer for next
+  time; **Don't ask again** dismisses it across Farhelm.
 - Open **Settings → Agents → Antigravity** (or click the link in the hint bar above a running Antigravity session) and
-  turn on **Set up conversation hooks on all hosts at launch**.
+  turn on **Set up conversation tracking hooks on all hosts at launch**.
 
 When this setting is on, Farhelm writes `plugin.json` and `hooks.json` under `~/.gemini/config/plugins/farhelm/` before
 each Antigravity launch on every host. Keep two things in mind:
@@ -139,8 +140,10 @@ Here is what works differently from standard Antigravity:
   permission answers (then `Up`/`Down` and `Enter`, `Space` on a focused button, or `y`/`a`/`n`/`1`–`9`), or press
   `Option+1`, `Option+2`, and so on directly from the editor after a brief 0.4-second safety delay. While any Farhelm
   [approval dialog](/docs/using/approve-agent-requests/) is waiting, chat permission requests are dimmed and held back
-  (`Answer the approval above first`) until you answer it. If an option is partly out of view, the first press scrolls
-  to it and a second press sends your answer.
+  (`Answer the approval above first`) until you answer it. You can click **Copy** beside a waiting permission request to
+  copy the full exact request text (warning on hover if hidden characters are present, and working even while answers
+  are held back). If an option is partly out of view, the first press scrolls to it and a second press sends your
+  answer.
 - **Question forms**: When Antigravity asks a structured question (multiple-choice or write-in), a form opens in place
   of the prompt editor and marks the session **waiting**. Step through questions with **Next** / **Back**, check your
   choices on **Review answers** before clicking **Submit** (or **Submit answers**), or choose **Decline** or **Cancel
@@ -154,14 +157,15 @@ Here is what works differently from standard Antigravity:
   Antigravity's replies. Replies render styled monospace markdown including block quotes, italics,
   [Markdown web-link labels](/docs/using/work-in-a-session/#markdown-links-in-replies) (hover to preview the full
   address before clicking, click early to reveal the URL inline without opening, or right-click for **Copy link** and
-  open actions), and pipe tables drawn as aligned columns (wide tables scroll sideways on their own, column headers stay
-  pinned while scrolling down, and **Copy table** copies tab-separated cells). Long paths in replies, attachments, and
-  folded tool titles shorten in the middle so the file name stays visible; clicking a shortened path shows the full path
-  before you can download it. Web links and host file paths work just like in a terminal, including `Cmd`-click
-  localhost tunneling on remote hosts (see [Work in a session](/docs/using/work-in-a-session/)). Pasting or dropping
-  files and screenshots — or pressing `Cmd+Shift+V` to upload clipboard text as a file — attaches them as removable
-  chips on your next prompt, and sent voice prompts fold to show the recording name and duration (open one to view the
-  dictation instruction and full path; anything you typed or edited stays visible).
+  open actions), and pipe tables drawn as aligned columns (wide tables pan sideways on their own — including with
+  clickable side arrows — column headers stay pinned while scrolling down, and **Copy table** copies tab-separated
+  cells). Long paths in replies, attachments, and folded tool titles shorten in the middle so the file name stays
+  visible; clicking a shortened path shows the full path before you can download it. Web links and host file paths work
+  just like in a terminal, including `Cmd`-click localhost tunneling on remote hosts (see
+  [Work in a session](/docs/using/work-in-a-session/)). Pasting or dropping files and screenshots — or pressing
+  `Cmd+Shift+V` to upload clipboard text as a file — attaches them as removable chips on your next prompt, and sent
+  voice prompts fold to show the recording name and duration (open one to view the dictation instruction and full path;
+  anything you typed or edited stays visible).
 - **Slash commands**: Type `/` at the start of a single-line prompt to open the command menu above the activity line.
   **Farhelm**'s built-in commands appear first — `/model`, `/effort`, `/permission` (see
   [Switching permissions mid-session](#switching-permissions-mid-session) below), and `/clear` (starts a fresh
@@ -181,12 +185,13 @@ Here is what works differently from standard Antigravity:
   and `Ctrl+C` does not stop the turn (**Stop turn** stops it immediately). While a live permission change is in flight,
   new prompts are refused before queueing (keeping your draft and attachments intact) until it finishes. Prompts sent
   while the agent is still starting, stopping a turn, or waiting on a permission question wait in a queue on the
-  session's host (showing when they are waiting for a stopped turn to finish, and showing pending progress if taking one
-  back takes more than a second), surviving session switches, app restarts, disconnects, and Farhelm restarts on the
-  host. Pressing `Esc` works even with a draft or attachments in the editor (keeping your draft intact) and steps
-  through putting away an open question form, taking back the newest queued prompt, stopping the open turn, refusing a
-  permission request between turns, or cancelling an unanswered setting change or `/clear` (pressing `Esc` or `Ctrl+C`
-  while disconnected explains that it did not stop the agent and will not retry on reconnect).
+  session's host (showing when they are waiting for your answer to a permission request or for a stopped turn to finish,
+  and showing pending progress if taking one back takes more than a second), surviving session switches, app restarts,
+  disconnects, and Farhelm restarts on the host. Pressing `Esc` works even with a draft or attachments in the editor
+  (keeping your draft intact) and steps through putting away an open question form, taking back the newest queued
+  prompt, stopping the open turn, refusing a permission request between turns, or cancelling an unanswered setting
+  change or `/clear` (pressing `Esc` or `Ctrl+C` while disconnected explains that it did not stop the agent and will not
+  retry on reconnect).
 - **Shell tabs alongside it**: Additional tabs you open in the session are regular shell terminals in the same folder,
   independent of the Antigravity (Farhelm) transcript.
 
@@ -194,35 +199,44 @@ The agent runs on the session's host, so active turns and pending permission pro
 restarting Farhelm on the host (see [What survives what](/docs/how-it-works/what-survives-what/)). The host keeps the
 transcript in memory up to a fixed limit — very long sessions can trim older output and show a notice where lines were
 dropped, and the transcript does not survive a host reboot. When the agent exits or is stopped, the transcript stays
-viewable and a status line replaces the prompt editor.
+viewable and a status line replaces the prompt editor (an unexpected crash appends the agent's last error output just
+before the exit). While **Replace** is running or waiting on a YOLO confirmation, the prompt editor stays visible and
+read-only so you can still select and copy your draft (with a **Cancel** button beside it during YOLO confirmation to
+resume editing).
 
 ### Transcript layout and timing
 
-- **Activity line and settings strip**: Short conversations sit right above the prompt until they fill the pane. One
-  activity line pinned above the prompt editor appears while the agent is busy or waiting, showing `Sending`, the latest
-  unfinished tool call (with its own elapsed time after 5 seconds and `(+N more)` when several are open), `Thinking`,
-  `Working`, plan progress, and elapsed turn time, or `Not connected` when the connection stops and will not return on
-  its own. When a ready agent is idle and nothing waits, the activity line disappears — there is no `Ready` line. A
-  spinner moves while a prompt is sending or a turn runs (standing still under reduced motion or when the window is
-  unfocused), and a steady amber `Waiting for your answer` (or question form status) takes its place whenever a
-  permission request or question form waits. Along the top edge of the prompt editor sits the prompt strip, leading with
-  **Antigravity** followed by **Model**, **Effort**, and **Permissions** — joined to your draft by a line that turns
-  green once ready, with a green block caret while the editor has focus. Hover over **Model**, **Effort**, or
-  **Permissions** to preview and click choices (or press `Tab`, `Left`/`Right`, and `Enter`) without disturbing your
-  draft. When Antigravity reports context usage and space allows, that strip also shows a `Context 42%` gauge (dim below
-  75%, amber at 75%+, red at 90%+) with exact token counts on hover.
+- **Activity line and settings strip**: Short conversations sit right above the prompt until they fill the pane; once a
+  conversation overflows, a scrollbar and a **↓ Latest** button (counting new lines while scrolled up) let you navigate,
+  and dragging a selection holds the text in place even while new output arrives. One activity line pinned above the
+  prompt editor appears while the agent is busy or waiting, showing `Sending`, the latest unfinished tool call (with its
+  own elapsed time after 5 seconds and `(+N more)` when several are open), `Thinking`, `Working`, plan progress, and
+  elapsed turn time, or `Not connected` when the connection stops and will not return on its own. When a ready agent is
+  idle and nothing waits, the activity line disappears — there is no `Ready` line. A spinner moves while a prompt is
+  sending or a turn runs (standing still under reduced motion or when the window is unfocused), and a steady amber
+  `Waiting for your answer` (or question form status) takes its place whenever a permission request or question form
+  waits. Along the top edge of the prompt editor sits the prompt strip, leading with **Antigravity** followed by
+  **Model**, **Effort**, and **Permissions** — joined to your draft by a line that turns green once ready, with a green
+  block caret while the editor has focus. Hover over **Model**, **Effort**, or **Permissions** to preview and click
+  choices (or press `Tab`, `Left`/`Right`, and `Enter`) without disturbing your draft. When Antigravity reports context
+  usage and space allows, that strip also shows a `Context 42%` gauge (dim below 75%, amber at 75%+, red at 90%+) with
+  exact token counts on hover.
 - **Folded work groups and expandable previews**: All uninterrupted thoughts and tool calls of every kind between a
   prompt and reply fold into one initially closed work-group row — indented from the left edge along with its expanded
   details so replies stay easy to scan (showing live counts such as `13 reads · 2 commands · 1 failed`, and settling to
   a compact duration such as `Worked for 48s` or `Turn 1m 03s` when the turn ends normally). Inside an open work group,
   consecutive successful reads and searches fold together, and only failed, cancelled, or rejected calls start open —
   completed commands fold marked `exit unknown` because Antigravity does not report an exit status. Open tool, edit, and
-  thought drawers show a 12-line preview with a `… N more lines` toggle to expand or fold the full retained body.
+  thought drawers show a 12-line preview (`… N more lines` to expand or fold the full retained body), except running,
+  failed, and cancelled commands, which show their last 12 lines first with `… N earlier lines` above. Farhelm strips
+  terminal color and cursor codes and collapses progress rewrites in startup notices, error output, and command output,
+  while leaving permission requests raw.
 - **Reply ages and elapsed durations**: Completed replies show how long ago they arrived (hover for the exact local
-  time). Finished turn durations appear on the settled work-group row (plain replies with no work show no turn duration,
-  and overtaken turns omit turn duration); activity-line turn and tool times use compact units (`1m 5s`, `38s`), while
-  open tool drawers and permission waits use `m:ss` or `h:mm:ss`. Times are left blank when Farhelm lacks live
-  observations, such as replies loaded from earlier conversations or across output gaps.
+  time; ages are left out when you copy a reply). Finished turn durations appear on the settled work-group row (plain
+  replies with no work show no turn duration, and overtaken turns omit turn duration); activity-line turn and tool times
+  use compact units (`1m 5s`, `38s`), while open tool drawers and permission waits use `m:ss` or `h:mm:ss`. Times are
+  left blank when Farhelm lacks live observations, such as replies loaded from earlier conversations or across output
+  gaps.
 - **Prompt history, undelivered recall, and uploads**: Walking prompt history with `Up` recalls each prompt together
   with its attached files and voice recordings (even prompts sent with only files; missing files are named so you can
   attach them again), while `Down` returns the draft, attachments, cursor, and selection you set aside (or saves an

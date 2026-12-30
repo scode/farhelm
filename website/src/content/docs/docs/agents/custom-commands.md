@@ -19,10 +19,12 @@ on the **Agent** tab, see [Custom agents](/docs/agents/custom-agents/).
 The **Command** tab has four controls:
 
 - **Agent command** — the command line Farhelm runs through non-login, non-interactive `bash -c` inside the session's
-  working folder. Your login shell's environment and `PATH` are loaded first, so bare commands like `claude` or `codex`
-  work the same way they do in a terminal. Bash features — `~`, environment variables, globs, pipes, redirections,
-  compound commands — keep their normal Bash meaning. If you need the session's working folder as an argument, write
-  `{cwd}` as its own unquoted word; Farhelm substitutes the folder path single-quoted.
+  working folder. Your login shell's environment and `PATH` are loaded first, so bare programs on `PATH` like `claude`
+  or `codex` work the same way they do in a terminal — however, login-shell aliases and unexported shell functions are
+  not available (put programs on `PATH` or load functions inside the command itself). Bash features — `~`, environment
+  variables, globs, pipes, redirections, compound commands — keep their normal Bash meaning. If you need the session's
+  working folder as an argument, write `{cwd}` as its own unquoted word; Farhelm substitutes the folder path
+  single-quoted.
 - **Runs in YOLO mode** (**Yes (YOLO)** or **No**) — Farhelm never parses your command line to guess what permissions it
   grants. You tell Farhelm whether the command bypasses safety checks (human approval, classifier or AI review, or
   sandboxing). Choosing **Yes (YOLO)** marks the session YOLO and triggers the host's

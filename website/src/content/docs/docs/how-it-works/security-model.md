@@ -46,10 +46,10 @@ And downloading a file from a session's terminal: the helm can read any file the
 host, and files saved on your Mac are marked as downloaded (the macOS quarantine mark, like browser downloads, so macOS
 warns before opening downloaded programs or scripts; saves fail if the drive cannot store that mark). `Cmd`-click also
 opens the saved copy in its default app for Markdown, text and JSON files and common image types by default.
-[**File types to open with Cmd-click**](/docs/using/session-list/#terminal-links) in Settings → Terminal can allow any
-file type you add, including one that may run code in its default app, and warns beside each type Farhelm does not
-recognize as safe. An opened HTML-like page can run browser scripts and send requests to services on your computer,
-including localhost on other ports. Plain clicks only download; check the disclosed host and path first
+[**File types to open with Cmd-click**](/docs/using/settings/#terminal) in Settings → Terminal can allow any file type
+you add, including one that may run code in its default app, and warns beside each type Farhelm does not recognize as
+safe. An opened HTML-like page can run browser scripts and send requests to services on your computer, including
+localhost on other ports. Plain clicks only download; check the disclosed host and path first
 ([Work in a session](/docs/using/work-in-a-session/#copy-paste-and-links)). And opening links: with your approval, or a
 host's link permission, an agent on that host can make your browser open a web address, and the local-network permission
 lets it reach addresses on your own machine and network without asking. Farhelm's optional localhost tunnels also let
@@ -64,17 +64,21 @@ It will also cover [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity
 [Codex (Farhelm)](/docs/agents/codex/#codex-farhelm) sessions. A terminal shows what its program prints, but the
 transcript of such a session is Farhelm's own drawing of what the agent sent, so Farhelm shows invisible and
 direction-changing characters in it as visible escapes (while keeping real emoji intact), as it does for other text from
-your hosts, in the agent's replies, changes, question forms, and approval requests; a copy holds what was drawn. Farhelm
-offers those agents no terminal and no file reading or writing through the protocol: the agent runs commands and edits
-files with its own tools under your account on the host, as it would in a terminal, and Farhelm adds no access of its
-own. For **Codex (Farhelm)**, Farhelm never sends a Codex API endpoint, refuses command approvals, and warns that with
-automatic folder trust off Codex itself can still save trust for a new project before the first message. Mid-session
-permission changes require live consent to the shown offer without changing launch settings (switching modes in
-**Antigravity (Farhelm)** never removes a YOLO launch bypass, and `/clear` restores launch permissions), the session
-list shows a green shield only with current verified evidence of checks (falling back to amber with a hover reason
-whenever Farhelm cannot verify current permissions, including while disconnected), and Markdown web links whose label
-differs from their destination open from the label only after the full address is disclosed on hover or in the label's
-menu.
+your hosts, in the agent's replies, changes, question forms, and approval requests (for startup notices, error output,
+and non-approval command output — never permission requests — the host first removes standard terminal color, cursor,
+and erase codes and collapses overwritten progress updates, leaving other control and invisible characters escaped in
+the app). Selecting and copying from the transcript copies the displayed escaped text, whereas **Copy** on a waiting
+permission request copies the agent's original raw text — including any hidden characters — and warns on hover when
+hidden characters are present. Farhelm offers those agents no terminal and no file reading or writing through the
+protocol: the agent runs commands and edits files with its own tools under your account on the host, as it would in a
+terminal, and Farhelm adds no access of its own. For **Codex (Farhelm)**, Farhelm never sends a Codex API endpoint,
+refuses command approvals, and warns that with automatic folder trust off Codex itself can still save trust for a new
+project before the first message. Mid-session permission changes require live consent to the shown offer without
+changing launch settings (switching modes in **Antigravity (Farhelm)** never removes a YOLO launch bypass, and `/clear`
+restores launch permissions), the session list shows a green shield only with current verified evidence of checks
+(falling back to amber with a hover reason whenever Farhelm cannot verify current permissions, including while
+disconnected), and Markdown web links whose label differs from their destination open from the label only after the full
+address is disclosed on hover or in the label's menu.
 
 It will also cover Tensorlake's API, which the helm calls over HTTPS with your saved API key (including automatic status
 checks, idle auto-suspension for registered sandboxes, and checking which recorded sandboxes and snapshots a replacement

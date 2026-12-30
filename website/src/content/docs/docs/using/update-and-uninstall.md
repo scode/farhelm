@@ -44,7 +44,8 @@ You can check for and install a newer stable release on demand from any of these
 - Open your Mac's host menu in **Hosts** (or right-click your Mac's icon in the navigation rail) and select **Update**.
 
 Progress (**Checking…**, **Installing…**) and the outcome (**Up to date** or **Check failed**, with the reason on hover)
-appear beside the version number in the sidebar.
+appear beside the version number in the sidebar and under **Version** in **Settings → App**, where the latest result
+stays visible without closing Settings.
 
 You can also update by hand in a terminal by re-running the [install script](/docs/get-started/install/) (set
 `FARHELM_VERSION` if you want a specific release or prerelease). Updating while Farhelm is running is safe: the app
@@ -65,8 +66,9 @@ than `v0.39.0` is refused before anything changes.
   latest release.
 - **From releases older than v0.23.0** (or if you prefer not to step through `v0.39.0`): Stop your local sessions, quit
   Farhelm, run `farhelm uninstall` (your data stays on disk), and reinstall with the
-  [install script](/docs/get-started/install/). Remove any remote host older than `v0.39.0` from **Hosts** and add it
-  again.
+  [install script](/docs/get-started/install/). For any remote host older than `v0.39.0`, follow the manual recovery
+  steps in Update's refusal (stop the old service and remove Farhelm's installation folder on that host), then remove
+  the host from **Hosts** and add it again.
 
 ## Turn automatic updates off
 
@@ -98,9 +100,10 @@ what it will do without making changes, or `--yes` to skip the confirmation prom
 Uninstalling keeps your persistent user data on disk — session history, host list, settings, credentials, and logs — and
 prints the existing data folder path(s) (`~/.local/state/farhelm` and/or `$XDG_STATE_HOME/farhelm`) when it finishes so
 you can delete them yourself if you want a clean slate. It also leaves your project folders, managed checkouts (without
-printing their paths), installed agents, any Grok or Antigravity hook files Farhelm set up (naming those found in
-standard locations with how to remove them), and everything on your remote hosts (sessions on remote hosts keep
-running).
+printing their paths, along with any hidden `.farhelm-spares` folders holding cached repository copies inside your
+checkout folders, which you can delete by hand), installed agents, any Grok or Antigravity hook files Farhelm set up
+(naming those found in standard locations with how to remove them), and everything on your remote hosts (sessions on
+remote hosts keep running).
 
 For the full uninstall guide, manual cleanup paths, and removing Farhelm from remote hosts, see
 [Uninstall Farhelm](/docs/get-started/uninstall/).

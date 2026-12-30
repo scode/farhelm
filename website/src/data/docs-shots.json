@@ -1,16 +1,16 @@
 {
   "_comment": "Written by scripts/publish-docs-shots.sh; never edit by hand. See docs/docs-shots/SPEC.md.",
   "base": "https://raw.githubusercontent.com/scode/farhelm",
-  "captured_at": "2026-12-29T08:36:37Z",
-  "captured_from": "ab7d0d0f0a96f8c8e74fc1e464a3fb495c0511c5",
-  "commit": "17dd189207529328267d1c8ae102ecbdd883caa9",
+  "captured_at": "2026-12-30T10:30:44Z",
+  "captured_from": "34876c215313b06a51a4b73bcb7304268d5145fb",
+  "commit": "1fe09184164490dbabdec624d0873a65e41bcf20",
   "shots": {
     "add-a-remote-host/add-button": {
       "height": 678,
       "width": 752
     },
     "add-a-remote-host/add-dialog": {
-      "height": 1475,
+      "height": 1699,
       "width": 1760
     },
     "add-a-remote-host/connected-host": {
@@ -26,7 +26,7 @@
       "width": 1860
     },
     "first-session/statuses": {
-      "height": 839,
+      "height": 780,
       "width": 1368
     },
     "first-session/this-machine": {
@@ -58,7 +58,7 @@
       "width": 616
     },
     "manage-hosts/app-settings": {
-      "height": 2021,
+      "height": 1925,
       "width": 1819
     },
     "manage-hosts/details": {
@@ -498,11 +498,11 @@
       "width": 1496
     },
     "session-list/row-menu": {
-      "height": 1350,
+      "height": 1349,
       "width": 1866
     },
     "session-list/statuses": {
-      "height": 860,
+      "height": 959,
       "width": 1368
     },
     "session-list/trash-button": {
@@ -575,7 +575,7 @@
     },
     "work-in-a-session/header": {
       "height": 302,
-      "width": 1444
+      "width": 1458
     },
     "work-in-a-session/tabs": {
       "height": 348,

@@ -21,7 +21,7 @@ Starting a session is one step — you never need to register a project first, a
   alt="The session launcher footer showing Cancel, Reset choices, Save as template, and the highlighted Launch button."
 />
 
-As soon as you launch, the session launcher hides so you can keep working while the session starts. If startup takes more than a couple of seconds — for example, while waking a suspended host or cloning a repository — a small status pill appears at the bottom of the window. If you waited without clicking or typing elsewhere, Farhelm opens the new session as soon as it is ready; if you moved on to other work, it adds the session to the sidebar without pulling you away and briefly shows **Started “name”**.
+As soon as you launch, the session launcher hides so you can keep working while the session starts. If startup takes more than a couple of seconds — for example, while waking a suspended host or cloning a repository — a small status pill appears at the bottom of the window. If you waited without clicking or typing elsewhere, Farhelm opens the new session as soon as it is ready (clearing only the sidebar filters hiding it); if you moved on to other work, it adds the session to the sidebar without pulling you away and briefly shows **Started “name”** (adding **(hidden by current filter)** if a sidebar filter hides its row).
 
 ## Choose where it runs
 
@@ -54,7 +54,7 @@ Leave **Model** blank to use the agent's own default. Earlier model versions sit
   alt="The Effort and Permissions rows in the session launcher."
 />
 
-Most agents default to **Guarded**, while Pi, OpenCode, and Goose default to **YOLO**. See [Agents — Permission modes](/docs/agents/#permission-modes) for what each mode means per agent. Farhelm remembers your last explicit permission choice across launches, except when it was an agent's default — so launching a default-YOLO agent will not silently switch your next Claude or Codex session to YOLO. If switching agents — or picking an agent or model via search from the **Command** tab — drops an unsupported mode and lands on a less restricted one, a red banner appears across the top of the launcher with an **Undo** button.
+Most agents default to **Guarded**, while Pi, OpenCode, and Goose default to **YOLO**. See [Agents — Permission modes](/docs/agents/#permission-modes) for what each mode means per agent. Farhelm remembers your last explicit permission choice across launches, except when it was an agent's default — so launching a default-YOLO agent will not silently switch your next Claude or Codex session to YOLO. If switching agents — or picking an agent or model via search from the **Command** tab — drops an unsupported mode and lands on a less restricted one, a red banner appears across the top of the launcher with an **Undo** button, and Farhelm waits for a fresh `Enter` or **Launch** click after the new mode appears. On the **Agent** tab, whenever launching would use **YOLO** or **Custom** permissions, a red **Permissions: YOLO** or **Permissions: Custom** label stays visible in the footer beside **Cancel** even as the form scrolls.
 
 **Custom** replaces Farhelm's permission flags with your own literal command-line flags (split into words without shell expansion). Because Farhelm does not inspect what those flags allow, every **Custom** launch counts as YOLO.
 
@@ -108,7 +108,7 @@ Beside the form, the session launcher lists up to three recent agent setups alon
   alt="The Recent setups list beside the session launcher form, with callouts for keyboard navigation and clicking a setup."
 />
 
-Clicking a setup fills the form so you can adjust any field before launching, or save it with **Save as template**. **Reset choices** clears the form back to your defaults. If a recent setup targeted a managed checkout, picking it creates a fresh clone of that repository rather than reopening the old folder. Only successful launches you started yourself in the launcher update recent setups and remembered defaults.
+Clicking a setup fills the form while keeping the other recent setups visible so you can compare them, and lets you adjust any field before launching or save it with **Save as template**. **Reset choices** clears the form back to your defaults. If a recent setup targeted a managed checkout, picking it creates a fresh clone of that repository rather than reopening the old folder. Only successful launches you started yourself in the launcher update recent setups and remembered defaults.
 
 ### Pick options from the search box
 
