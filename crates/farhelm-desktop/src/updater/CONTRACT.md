@@ -1,6 +1,6 @@
 +++
 summary = "The Mac app's self-updater: /latest probe, advisories, schedule, signed install handoff, readout state, upgrade highlights."
-depends = ["crates/farhelm-helm","crates/farhelm-supervisor/src/installation","crates/gui/farhelm-gui/src/desktop"]
+depends = ["crates/farhelm-helm","crates/farhelm-proto","crates/farhelm-supervisor/src/installation","crates/gui/farhelm-gui/src/desktop"]
 wire_depends = ["packaging/installer"]
 implements = ["app-updates","install-local","durability-and-upgrades","security"]
 

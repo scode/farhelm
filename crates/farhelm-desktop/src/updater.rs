@@ -707,11 +707,14 @@ fn activity_readout(state: &UpdaterState) -> farhelm_gui::update_readout::Readou
         Activity::Failed(reason) if ready => {
             format!(
                 "The update check failed: {}. {ready_text}",
-                reason.trim_end_matches('.')
+                farhelm_proto::text::escaped(reason.trim_end_matches('.'))
             )
         }
         Activity::Failed(reason) => {
-            format!("The update check failed: {}.", reason.trim_end_matches('.'))
+            format!(
+                "The update check failed: {}.",
+                farhelm_proto::text::escaped(reason.trim_end_matches('.'))
+            )
         }
         Activity::RestartFailed if state.withdrawn_wait().is_some() => {
             "Farhelm did not restart into the withdrawn update.".to_string()
@@ -1231,9 +1234,7 @@ impl Engine {
             Ok(latest) => latest,
             Err(error) => {
                 tracing::info!("updater: checking for the latest release failed: {error:#}");
-                return CheckResult::ProbeFailed(
-                    "couldn't check get.farhelm.io for the latest release".to_string(),
-                );
+                return CheckResult::ProbeFailed(probe_failure_message(&error));
             }
         };
         {
@@ -1384,6 +1385,12 @@ fn install_failure_message(latest: &str, error: Option<&anyhow::Error>) -> Strin
             "",
         ),
     };
+    bounded_failure(&message, suffix)
+}
+
+/// Reserve room for the next step even if a long system error consumes
+/// the rest of the hover. Count characters so truncation preserves UTF-8.
+fn bounded_failure(message: &str, suffix: &str) -> String {
     let budget = 512 - suffix.chars().count();
     let mut characters = message
         .chars()
@@ -1428,6 +1435,112 @@ impl Engine {
 
 // ===== The real probe and installer ========================================
 
+/// Keep release-test diagnostics in the log without identifying the
+/// override to the user or attributing its failure to the network.
+#[derive(Debug)]
+struct InvalidLatestOverride;
+
+impl std::fmt::Display for InvalidLatestOverride {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "invalid {LATEST_OVERRIDE_ENV} override")
+    }
+}
+
+/// Optional metadata treats 404 as absence. Required metadata promotes
+/// it to an error, retaining the historical log wording in both cases.
+#[derive(Debug)]
+struct HttpStatusError {
+    url: String,
+    status: reqwest::StatusCode,
+}
+
+impl std::fmt::Display for HttpStatusError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "fetching {}: HTTP ", self.url)?;
+        if self.status == reqwest::StatusCode::NOT_FOUND {
+            f.write_str("404")
+        } else {
+            self.status.fmt(f)
+        }
+    }
+}
+
+impl std::error::Error for HttpStatusError {}
+
+/// Keep transport causes such as a DNS or TLS error, excluding the
+/// request context and any URL attached to a nested reqwest error.
+fn transport_cause(error: &reqwest::Error) -> String {
+    let mut parts = Vec::new();
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(cause) = current {
+        let mut text = cause.to_string();
+        if let Some(url) = cause
+            .downcast_ref::<reqwest::Error>()
+            .and_then(reqwest::Error::url)
+            && let Some(stripped) = text.strip_suffix(&format!(" for url ({url})"))
+        {
+            text.truncate(stripped.len());
+        }
+        parts.push(text);
+        current = cause.source();
+    }
+    parts.join(": ")
+}
+
+/// The full diagnostic can contain the requested URL or a rejected
+/// redirect target. Only selected causes belong in Settings and hover help.
+fn probe_failure_message(error: &anyhow::Error) -> String {
+    const INTRO: &str = "couldn't check get.farhelm.io for the latest release";
+    if error.is::<InvalidLatestOverride>() {
+        return INTRO.into();
+    }
+    if let Some(http) = error.downcast_ref::<HttpStatusError>() {
+        let hint = match http.status {
+            reqwest::StatusCode::FORBIDDEN => "A proxy or firewall may be blocking it",
+            reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED => "Check your proxy settings",
+            _ => "Try again later",
+        };
+        return format!(
+            "{INTRO}. The server returned HTTP {}. {hint}",
+            http.status.as_u16()
+        );
+    }
+    let local = |cause: &str| {
+        bounded_failure(
+            &format!("{INTRO} (Farhelm couldn't start the request: {cause}"),
+            "; try again later)",
+        )
+    };
+    // A request may itself have an I/O source. Only a failure outside
+    // reqwest indicates the local worker could not start the request.
+    if let Some(request) = error.downcast_ref::<reqwest::Error>() {
+        if request.is_redirect() {
+            return format!(
+                "{INTRO} (the request was redirected somewhere Farhelm can't use; a network sign-in page or proxy may be in the way, so check your internet connection or proxy)"
+            );
+        }
+        if request.is_timeout() {
+            return format!(
+                "{INTRO}. The request timed out. Check your internet connection or proxy"
+            );
+        }
+        if request.is_builder() {
+            return local(&transport_cause(request));
+        }
+        return bounded_failure(
+            &format!(
+                "{INTRO} ({}",
+                transport_cause(request).trim_end_matches('.')
+            ),
+            "). Check your internet connection or proxy",
+        );
+    }
+    if let Some(cause) = error.downcast_ref::<std::io::Error>() {
+        return local(&cause.to_string());
+    }
+    format!("{INTRO} (Farhelm got no usable answer; try again later)")
+}
+
 /// Select the captured release-test override or the ordinary site probe.
 ///
 /// A present value is authoritative even when malformed or empty: every check fails
@@ -1440,8 +1553,7 @@ fn probe_with_latest_override(value: Option<OsString>, site_probe: Box<ProbeFn>)
     match value {
         None => site_probe,
         Some(value) => Box::new(move || {
-            latest_from_site(value.as_encoded_bytes())
-                .with_context(|| format!("invalid {LATEST_OVERRIDE_ENV} override"))
+            latest_from_site(value.as_encoded_bytes()).context(InvalidLatestOverride)
         }),
     }
 }
@@ -1732,7 +1844,19 @@ fn spawn_installer(
 /// from elsewhere; integrity never rests on where it came from, since every
 /// byte this updater acts on is checked against the signature first.
 fn fetch_capped(url: &str, cap: usize, timeout: Duration) -> anyhow::Result<Vec<u8>> {
-    fetch_optional_capped(url, cap, timeout)?.with_context(|| format!("fetching {url}: HTTP 404"))
+    required_body(url, fetch_optional_capped(url, cap, timeout)?)
+}
+
+/// Only a 404 yields no body. Required downloads must carry that status
+/// through to the readout even though optional downloads accept absence.
+fn required_body(url: &str, body: Option<Vec<u8>>) -> anyhow::Result<Vec<u8>> {
+    body.ok_or_else(|| {
+        HttpStatusError {
+            url: url.to_owned(),
+            status: reqwest::StatusCode::NOT_FOUND,
+        }
+        .into()
+    })
 }
 
 /// Only HTTP 404 means absent. A truncated body, other status, transport error
@@ -1788,22 +1912,24 @@ async fn fetch_with_client(
         .get(url)
         .send()
         .await
+        .map_err(reqwest::Error::without_url)
         .with_context(|| format!("fetching {url}"))?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    anyhow::ensure!(
-        response.status().is_success(),
-        "fetching {url}: HTTP {}",
-        response.status()
-    );
-    let mut response = response
-        .error_for_status()
-        .with_context(|| format!("fetching {url}"))?;
+    if !response.status().is_success() {
+        return Err(HttpStatusError {
+            url: url.to_owned(),
+            status: response.status(),
+        }
+        .into());
+    }
+    let mut response = response;
     let mut bytes = Vec::new();
     while let Some(chunk) = response
         .chunk()
         .await
+        .map_err(reqwest::Error::without_url)
         .with_context(|| format!("fetching {url}"))?
     {
         if chunk.len() > cap.saturating_sub(bytes.len()) {
@@ -2322,9 +2448,14 @@ mod tests {
                 Box::new(|| panic!("a present override must not reach the site")),
             );
             for _ in 0..2 {
+                let error = probe().unwrap_err();
                 assert!(
-                    format!("{:#}", probe().unwrap_err()).contains(LATEST_OVERRIDE_ENV),
+                    format!("{error:#}").contains(LATEST_OVERRIDE_ENV),
                     "{value:?}"
+                );
+                assert_eq!(
+                    probe_failure_message(&error),
+                    "couldn't check get.farhelm.io for the latest release"
                 );
             }
         }
@@ -3709,6 +3840,63 @@ mod tests {
         assert_eq!(message.chars().count(), 512);
         assert!(message.ends_with("… (see the app log for details)"));
         assert!(!message.chars().any(|ch| ch.is_whitespace() && ch != ' '));
+    }
+
+    /// Local startup failures must not blame the server. A long system
+    /// message must still leave room for the recovery step.
+    #[farhelm_testtrace::test]
+    fn local_probe_failure_reserves_space_for_retry_advice() {
+        let error = anyhow::Error::new(std::io::Error::other(format!(
+            "runtime failed\n{}",
+            "界".repeat(600)
+        )))
+        .context("starting the updater's runtime");
+        let text = probe_failure_message(&error);
+        assert!(text.contains("Farhelm couldn't start the request: runtime failed 界"));
+        assert_eq!(text.chars().count(), 512);
+        assert!(text.ends_with("…; try again later)"));
+    }
+
+    /// Unrecognized failures can come from a captive portal or from local
+    /// code. Neither the reply nor internal diagnostic context is UI copy.
+    #[farhelm_testtrace::test]
+    fn an_unusable_answer_does_not_echo_the_response() {
+        for error in [
+            latest_from_site(b"<html>private</html>").unwrap_err(),
+            latest_from_site(b"v1.0.0-rc.1").unwrap_err(),
+            anyhow::anyhow!("other internal failure"),
+        ] {
+            assert_eq!(
+                probe_failure_message(&error),
+                "couldn't check get.farhelm.io for the latest release (Farhelm got no usable answer; try again later)"
+            );
+        }
+    }
+
+    /// The sidebar consumes plain tooltip text, whereas Settings escapes
+    /// the original activity itself. Escaping both would show escape codes
+    /// for the angle brackets, including when a restart is pending.
+    #[farhelm_testtrace::test]
+    fn external_probe_text_is_escaped_only_at_the_hover_boundary() {
+        for version in [None, Some("1.2.0")] {
+            let failure = Activity::Failed("network\u{202e}failure".into());
+            let shown = activity_readout(&state(version, failure.clone()));
+            assert!(shown.tooltip.contains("network<U+202E>failure"));
+            assert_eq!(shown.activity, failure);
+        }
+    }
+
+    /// Required downloads keep the old 404 log text even though optional
+    /// downloads treat the same response as absent.
+    #[farhelm_testtrace::test]
+    fn a_missing_latest_release_has_a_status_without_a_url() {
+        let error = required_body("https://example.invalid/private", None).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "fetching https://example.invalid/private: HTTP 404"
+        );
+        let message = probe_failure_message(&error);
+        assert!(message.contains("HTTP 404") && !message.contains("private"));
     }
 
     /// Only actual automatic probe failures start the clock. Exact elapsed

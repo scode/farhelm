@@ -319,12 +319,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Downloads folder on local save failures, and name the port and host on failed tunnel opens without helm jargon.
     Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/terminal-links-and-chrome-polish.md`.
 
-- **Uninstall retained-spares note, clearer Mac installer outcomes/failures, and update-check failure causes:** Mention
-  hidden .farhelm-spares checkout folders in local and remote uninstall output without deleting them, distinguish
-  same-version Mac reinstalls from real updates, make failed Mac installer runs say honestly whether Farhelm still opens
-  and what to fix next, and include the concrete cause and next step when a desktop update check fails. Effort:
-  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/uninstall-and-updater-diagnostics.md`.
-
 - - **Support Home, End, and type-ahead navigation in menus and dropdowns**: Make unmodified Home and End work
     consistently across all standard open menus and choice dropdowns (keeping End on the last tab row rather than its
     Close button in the all-tabs list and keeping explanation scrolling in prompt setting menus), and let keyboard users
