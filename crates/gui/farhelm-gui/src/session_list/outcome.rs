@@ -63,7 +63,7 @@ use super::row_marks::HelpPlace;
 use super::{environment, menu};
 use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, IconButton, Tier, spinner_icon};
-use crate::host_text::HostSentence;
+use crate::host_text::{HostSentence, Line};
 use crate::operations::{Failure, OpKey, ReplyBound, Tone, Work};
 use crate::theme::{self, metrics};
 use crate::{session, ticker};
@@ -518,7 +518,7 @@ fn sentence(id: SharedString, line: &Failure) -> HostSentence {
         let ended = line.message.raw().trim_end().ends_with(['.', '!', '?']);
         sentence = sentence
             .text(if ended { " " } else { ". " })
-            .host(host)
+            .line(&Line::Sentence(host.clone()))
             .text(" will now start YOLO sessions without asking.");
     }
     sentence

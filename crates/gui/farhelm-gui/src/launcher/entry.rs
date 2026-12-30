@@ -56,7 +56,7 @@ use super::launch;
 use super::view::yolo_question::{self, GuardedAction, replace_owner};
 use super::view::{Launcher, Note, Shown, open, open_noted};
 use crate::focus::Mark;
-use crate::host_text::{HostSentence, HostText, Line};
+use crate::host_text::{HostSentence, Line};
 use crate::hosts::offers::HostKind;
 use crate::prompt;
 use crate::session_list::restart;
@@ -630,11 +630,11 @@ pub(crate) struct ReplaceActions {
 /// refusal's `HelmMarker::YoloConfirmation`), for its caller to draw inline at the row, in the session header, or on
 /// the interrupted card (R-1QBY8 says which).
 ///
-/// `host` is the source's host and `host_name` its name as the rest of the app shows it
-/// (`hosts::identity::display_name`), `launch` its stored launch (which says why it is YOLO), and `mark` the mark taken
-/// when the user answered Replace: the question takes focus, on Cancel, only if the user has not moved on since
-/// (R-V6G9Y: "a plain Replace's question, which arrives after its reply, takes focus only if the user has not moved on
-/// since answering Replace"). A saved YOLO launch can offer a guarded replacement when its agent supports Guarded.
+/// `host` identifies the source host. `host_name` is the name to freeze in the question, including the exact name or
+/// alias alongside the label for a session-owned environment. `launch` explains why the stored launch counts as YOLO.
+/// The caller captures `mark` when the user confirms Replace. The question takes focus on Cancel only if the user
+/// has not moved on since (R-V6G9Y). A saved YOLO launch can offer a guarded replacement when its agent supports
+/// Guarded.
 ///
 /// `actions` are the caller's ([`ReplaceActions`]). A failed host write sends nothing and keeps the question up with
 /// the reason. `send` is handed the mark of the answer's press, which the caller combines with its own operation's
@@ -650,7 +650,7 @@ pub(crate) struct ReplaceActions {
 /// drop it with the UI session.
 pub(crate) fn ask_yolo_for_replace(
     host: i64,
-    host_name: HostText,
+    host_name: HostSentence,
     launch: &SessionLaunch,
     mark: &Mark,
     actions: ReplaceActions,

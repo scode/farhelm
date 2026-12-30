@@ -3306,6 +3306,66 @@ fn hide_b(fake: &mut FakeHelm, cx: &mut VisualTestContext) {
     assert!(!drawn(cx, "session-row-b"), "the premise: b is hidden");
 }
 
+/// A retired containerized session keeps its original host label even when filtered out.
+/// The registry alone can't tell it apart from the other session that uses a live environment.
+#[gpui::test]
+fn a_hidden_retired_session_keeps_its_original_host_label(cx: &mut TestAppContext) {
+    let mut host = environment_host(Provider::Container, connected());
+    let (mut fake, cx) = open_environment(
+        cx,
+        &[
+            (session("a"), 0),
+            (retired("b").host_name("original-host"), 0),
+        ],
+        false,
+        &host,
+    );
+    toggle(cx, &["session-row-a", "session-row-b"]);
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    assert_eq!(
+        label_of(cx, "bulk-target-host-b").as_deref(),
+        Some("original-host")
+    );
+    hide_b(&mut fake, cx);
+    host.name = "renamed-container".into();
+    host.alias = Some(host.name.clone());
+    push_host(&mut fake, &host, cx);
+    assert_eq!(
+        label_of(cx, "bulk-target-host-a").as_deref(),
+        Some("dev container on Build machine (renamed-container)")
+    );
+    assert_eq!(
+        label_of(cx, "bulk-target-host-b").as_deref(),
+        Some("original-host")
+    );
+    assert!(sent_deletes(&mut fake).is_empty());
+}
+
+/// One Delete still covers both sessions after a filter hides b. A registry-only rename
+/// must leave the two rows naming the same sandbox before the user confirms.
+#[gpui::test]
+fn a_shared_delete_follows_the_alias_for_a_hidden_session(cx: &mut TestAppContext) {
+    let (_fake, _sent, cx) = confirm_shared_delete(cx, |fake, cx| {
+        hide_b(fake, cx);
+        let before = label_of(cx, "bulk-target-host-b").expect("the question retains b");
+        assert!(before.starts_with("dev sandbox ("), "{before}");
+        let mut host = environment_host(Provider::Sandbox, suspended_at(0));
+        host.name = "renamed-sandbox".into();
+        host.alias = Some(host.name.clone());
+        push_host(fake, &host, cx);
+        for key in ["a", "b"] {
+            assert_eq!(
+                label_of(cx, &format!("bulk-target-host-{key}")).as_deref(),
+                Some("dev sandbox (renamed-sandbox)"),
+                "{key}"
+            );
+        }
+        assert!(sent_deletes(fake).is_empty());
+    });
+    assert!(skip_notices(cx).is_empty());
+}
+
 /// Why this matters: the whole sandbox goes with one Delete, b included, so a notice that b was skipped would be false.
 /// If that Delete is refused, b's row must say so like a's, once it is back (R-G7ACS, R-87FAP).
 ///
@@ -3699,6 +3759,50 @@ fn bulk_stop_keeps_a_slow_delete_on_an_excluded_session(cx: &mut TestAppContext)
         Some(format!(
             "{SLOW_DELETE} · Bulk Stop skips sessions that require Stop and suspend."
         ))
+    );
+    assert!(lifecycle(fake.commands()).0.is_empty());
+}
+
+/// Sandboxes from the same recipe have the same sidebar label. Delete must also identify
+/// the exact sandbox whose files may be lost.
+#[gpui::test]
+fn bulk_delete_names_the_recipe_and_the_exact_sandbox(cx: &mut TestAppContext) {
+    let mut host = environment_host(Provider::Sandbox, connected());
+    host.name = "farhelm-sess-test-a12f".into();
+    host.environment.as_mut().unwrap().name = host.name.clone();
+    let (mut fake, cx) =
+        open_environment(cx, &[(ended("a").host_name(&host.name), 0)], false, &host);
+    toggle(cx, &["session-row-a"]);
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    assert_eq!(
+        label_of(cx, "bulk-target-host-a").as_deref(),
+        Some("dev sandbox (farhelm-sess-test-a12f)")
+    );
+    assert!(sent_deletes(&mut fake).is_empty());
+}
+
+/// Renaming the machine that runs a container changes only the friendly part. With no
+/// session push, the open Stop question must still reword in place and keep the alias.
+#[gpui::test]
+fn bulk_stop_follows_the_containers_machine_name(cx: &mut TestAppContext) {
+    let mut host = environment_host(Provider::Container, connected());
+    host.name = "my-container".into();
+    host.alias = Some(host.name.clone());
+    let (mut fake, cx) =
+        open_environment(cx, &[(idle("a").host_name(&host.name), 1)], false, &host);
+    toggle(cx, &["session-row-a"]);
+    test_support::click(cx, STOP_ID);
+    test_support::settle(cx);
+    assert_eq!(
+        label_of(cx, "bulk-target-host-a").as_deref(),
+        Some("dev container on Build machine (my-container)")
+    );
+    host.environment.as_mut().unwrap().place_name = Some("New machine".into());
+    push_host(&mut fake, &host, cx);
+    assert_eq!(
+        label_of(cx, "bulk-target-host-a").as_deref(),
+        Some("dev container on New machine (my-container)")
     );
     assert!(lifecycle(fake.commands()).0.is_empty());
 }

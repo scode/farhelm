@@ -491,6 +491,8 @@ freezing until Resume (including known unmarked sessions on quiet hosts), activi
 caveats. List skips separately with reasons and retained marks.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_delete_names_the_recipe_and_the_exact_sandbox,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_stop_follows_the_containers_machine_name,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::bulk_restart_replace_counts_only_the_sessions_at_risk,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::bulk_replace_pins_a_late_tab_below_the_fold,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_delete_tracks_hidden_programs_and_tabs,

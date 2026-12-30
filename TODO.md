@@ -259,14 +259,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Downloads folder on local save failures, and name the port and host on failed tunnel opens without helm jargon.
     Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/terminal-links-and-chrome-polish.md`.
 
-- - **Distinguish waiting approval headers and show friendly environment names.** Include the asking session and a short
-    labelled target alongside the action and host on collapsed waiting approval headers (with complete session IDs in
-    accessible text), and name session-owned sandboxes and containers with their friendly environment labels on hover
-    cards and unavailable-host card explanations — and alongside their exact resource name or alias on approval
-    requesting hosts (restarting the 700 ms answer pause if the displayed host label changes), bulk confirmations,
-    Replace/Replace with/Restart with skip-permissions questions, and Notifications. Effort:
-    `efforts/user-experience-tweaks.md`. Plan: `plans/queue/approval-waiting-headers.md`.
-
 ## Linux support
 
 - **Tunnels from remote sessions on Linux.** The desktop app opens Cmd/Ctrl-click tunnels (and approval cards' Tunnel

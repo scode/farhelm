@@ -94,7 +94,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::focus::{self, Mark};
-use crate::host_text::HostText;
+use crate::host_text::{HostSentence, HostText};
 
 /// The kinds of work that can be in flight on a key. Exhaustive on purpose: each new kind decides here whether it is
 /// supersedable, so shared code never has to guess.
@@ -1066,10 +1066,10 @@ pub struct Failure {
     /// The hosts a refused recipe Delete listed, when no editor was left to list them. They stay a list, not words in
     /// [`Failure::message`], so the view can isolate each name and use the one Hosts shows. Empty for all other work.
     pub(crate) recipe_users: Vec<RecipeHost>,
-    /// The host that Replace's permanent YOLO answer had set to start YOLO sessions without asking before its Replace
+    /// The name from the question whose permanent YOLO answer saved the host setting before Replace
     /// was refused or failed. The line then says so at its end, since the setting holds although nothing was replaced
     /// (R-Y0FQK). `None` for all other work.
-    pub(crate) yolo_allowed_on: Option<HostText>,
+    pub(crate) yolo_allowed_on: Option<HostSentence>,
     /// A lingering mismatch can outlive the warning itself. The next
     /// finished check after this one retires the mismatch on both surfaces.
     pub(crate) lingering_mismatch_at: Option<u64>,
@@ -1691,7 +1691,7 @@ impl Operations {
     pub(crate) fn note_yolo_allowed(
         &mut self,
         key: &OpKey,
-        host: HostText,
+        host: HostSentence,
         cx: &mut Context<Operations>,
     ) {
         if let Some(line) = self.failures.get_mut(key) {

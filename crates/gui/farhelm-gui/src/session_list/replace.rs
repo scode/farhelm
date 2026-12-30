@@ -272,9 +272,9 @@ pub(super) enum YoloAnswer {
     AsShown {
         /// The launch the question showed, which is all this answer covers. The helm refuses any other.
         launch: Box<SessionLaunch>,
-        /// The host's name, if the permanent answer has just set it to start YOLO sessions without asking. If the
+        /// The host's name, including any environment label, if the permanent answer saved the setting. If the
         /// Replace then fails, the session says that this setting changed all the same ([`say_yolo_allowed`]).
-        yolo_allowed_on: Option<HostText>,
+        yolo_allowed_on: Option<HostSentence>,
     },
     /// Start this guarded copy of the source instead.
     Guarded(Box<CreateSessionBody>),
@@ -519,7 +519,7 @@ fn send_as(
 }
 
 /// The host whose setting `answer` changed before its Replace was sent, if it did.
-fn yolo_allowed_on(answer: Option<&YoloAnswer>) -> Option<HostText> {
+fn yolo_allowed_on(answer: Option<&YoloAnswer>) -> Option<HostSentence> {
     match answer {
         Some(YoloAnswer::AsShown {
             yolo_allowed_on, ..
@@ -531,7 +531,7 @@ fn yolo_allowed_on(answer: Option<&YoloAnswer>) -> Option<HostText> {
 /// End `key`'s line, which has just said why its Replace started nothing or failed, with the news that `host` now
 /// starts YOLO sessions without asking: the permanent answer saved that first, and the user might otherwise take the
 /// whole answer for undone (R-Y0FQK, R-WCVME). Nothing for an answer that changed no setting.
-pub(super) fn say_yolo_allowed(key: &str, host: Option<HostText>, cx: &mut App) {
+pub(super) fn say_yolo_allowed(key: &str, host: Option<HostSentence>, cx: &mut App) {
     let Some((host, operations)) = host.zip(session::current_operations(cx)) else {
         return;
     };

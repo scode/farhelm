@@ -2276,8 +2276,7 @@ fn a_yolo_refused_replace_asks_the_launchers_question_in_its_row(cx: &mut TestAp
     assert!(fake.commands().is_empty(), "nothing more was sent");
 }
 
-/// The launcher's YOLO question for a Replace (`launcher::entry::ask_yolo_for_replace`) has the sidebar pass the
-/// source's host and its name as the rest of the app shows it (`hosts::identity::display_name`): the question names the
+/// The launcher's YOLO question for a Replace (`launcher::entry::ask_yolo_for_replace`) names the
 /// machine an agent would act on unchecked, so a wrong or generic name would leave the user unable to tell which host
 /// they are agreeing for. The registry and the row both name this host buildbox.
 /// Specified: the question's line about asking names the row's host, `buildbox`, not "this host".
@@ -2289,6 +2288,60 @@ fn the_question_names_the_sources_host(cx: &mut TestAppContext) {
         label_of(cx, "yolo-asks").as_deref(),
         Some("buildbox asks before every YOLO launch. Nothing has been started.")
     );
+}
+
+/// Two environments can share a recipe. Plain Replace must identify the particular one both when asking for
+/// permission and when reporting a setting that took effect even though the replacement failed.
+#[gpui::test]
+fn replace_names_the_environment_in_the_yolo_question_and_saved_setting(cx: &mut TestAppContext) {
+    use super::environment_tests::{Provider, connected, environment_host, registry};
+
+    for (provider, expected) in [
+        (Provider::Sandbox, "dev sandbox (owned-environment)"),
+        (
+            Provider::Container,
+            "dev container on Build machine (owned-environment)",
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let mut host = environment_host(provider, connected());
+        host.name = "owned-environment".into();
+        let mut state = super::menu_tests::snapshot(&[(session("a"), 0)], false);
+        state.push(registry(&host));
+        let (mut fake, cx) = open_main(&mut app, state);
+        pending(&mut fake);
+        choose(cx, "session-menu-a", "session-menu-replace");
+        test_support::click(cx, "prompt-confirm");
+        let [(id, path, _)] = &pending(&mut fake)[..] else {
+            panic!("expected one Replace");
+        };
+        assert!(path.ends_with("/replace"));
+        refuse_for_yolo(&mut fake, cx, *id);
+        assert_eq!(
+            label_of(cx, "yolo-asks"),
+            Some(format!(
+                "{expected} asks before every YOLO launch. Nothing has been started."
+            ))
+        );
+        test_support::click(cx, PERMANENT_REPLACE_ANSWER);
+        let [write] = &fake.commands()[..] else {
+            panic!("expected one host setting write");
+        };
+        assert_eq!(write.path, "/api/hosts/2/yolo-without-asking");
+        fake.reply(write.id, 200, Some(json!({})));
+        test_support::settle(cx);
+        let [(retry, _, _)] = pending(&mut fake)[..] else {
+            panic!("expected one retry after saving");
+        };
+        fake.reply(retry, 409, Some(json!("Refused.")));
+        test_support::settle(cx);
+        assert_eq!(
+            label_of(cx, "session-outcome-a"),
+            Some(format!(
+                "Replace: Refused. {expected} will now start YOLO sessions without asking."
+            ))
+        );
+    }
 }
 
 /// R-1QBY8: the GUI "retries with the override only when the user confirms", and the retry is the same Replace (the
