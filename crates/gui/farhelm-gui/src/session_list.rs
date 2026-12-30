@@ -49,7 +49,8 @@
 //! scroll. Rows in view are laid out afresh on every frame, so a pushed change that changes a row's height shows at
 //! once.
 //!
-//! Keyboard focus across virtualized rows:
+//! Opening a session elsewhere can bring its row into view without moving keyboard focus
+//! ([`SessionList::reveal_selection`]). The list handles focus across virtualized rows separately:
 //!
 //! - **A focused row stays drawn.** Each row's item carries a focus handle the list owns, one that never takes focus
 //!   itself but contains whichever of the row's controls holds it, and every row's handle is registered with the list
@@ -449,6 +450,11 @@ pub struct SessionList {
 /// What the list keeps for one UI session.
 #[derive(Default)]
 struct Current {
+    /// Row activations record the selection themselves. Every other change of key is an opening the
+    /// list may have to scroll to, even if its row hasn't arrived yet.
+    last_selected: Option<String>,
+    /// The one opening still waiting for a visible, settled list. A later selection supersedes it.
+    reveal_selected: Option<String>,
     /// Two distinct queries can return the same keys. Remember which list owns the scroll position until UI reset.
     last_list: Option<hold::ListId>,
     /// What the open session's automatic seen mark last acted on. It starts over with the UI session, so after a reset
@@ -534,7 +540,13 @@ impl SessionList {
     /// only after the update that made the list, and settles again from the state as it is then, which unless
     /// something changed in between finds nothing to do.
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let selection = cx.observe_global::<LocalState>(|list, cx| {
+        let selection = cx.observe_global::<LocalState>(|list: &mut Self, cx| {
+            let current = list.current.current(cx);
+            let selected = local_state::selected(cx);
+            if current.last_selected != selected {
+                current.last_selected = selected.clone();
+                current.reveal_selected = selected.filter(|_| !current.hold.is_held());
+            }
             cx.notify();
             list.settle(cx);
         });
@@ -625,6 +637,10 @@ impl SessionList {
         if current.operations.is_none()
             && let Some(operations) = session::current_operations(cx)
         {
+            // First settle of this UI session, before any automatic pick. A selection carried through
+            // a reset (R-TQH4R) is already open, so the next LocalState notification must leave it alone.
+            current.last_selected = selected.clone();
+            current.reveal_selected = None;
             current.operations = Some(cx.observe(&operations, |list, _, cx| list.settle(cx)));
         }
         let serves_named = selected
@@ -741,9 +757,10 @@ impl SessionList {
     /// Bring the list state into step with `keys`, the listed sessions in order, at the top of a frame.
     ///
     /// A push keeps the row index and offset through a rebuild. A different answered query or stored order resets
-    /// both before focus can reveal a row, even if the keys need no rebuild. Unmeasured rows get an estimated height,
-    /// [`ROW_HEIGHT_HINT`]; a row's real height replaces its estimate once it is drawn. On a frame that did not give
-    /// estimates, focus moving into a row then scrolls its neighbors into view ([`Self::reveal_focused`]).
+    /// both before an opening or focus move can reveal a row, even if the keys need no rebuild. Unmeasured rows get
+    /// an estimated height, [`ROW_HEIGHT_HINT`]. A row's real height replaces its estimate once it is drawn. Once the
+    /// estimates are in place, [`Self::reveal_selection`] can find the open session or the header that represents it
+    /// in `headers`. Keyboard focus gets the last word ([`Self::reveal_focused`]).
     ///
     /// NOTE: The list drops every row's estimate itself the first time it lays out and whenever its width changes (its
     /// cached heights are for the old width), and a row without an estimate counts as zero pixels, which would leave the
@@ -758,6 +775,7 @@ impl SessionList {
         &mut self,
         keys: Option<Vec<String>>,
         reset_scroll: bool,
+        headers: &HashMap<String, groups::Header>,
         window: &Window,
         cx: &mut App,
     ) -> bool {
@@ -814,7 +832,62 @@ impl SessionList {
             // focus move would scroll rows that are fully visible. The frame the caller asks for judges it instead.
             return true;
         }
+        self.reveal_selection(headers, window, cx);
         self.reveal_focused(window, cx)
+    }
+
+    /// Reveal a new selection once, after the scroll reset for a changed filter. The wider listing
+    /// can arrive a frame before the query reply (R-6XCCZ), so even finding the row isn't enough.
+    /// Once the reply arrives, an absent row gets no later chance to move the list.
+    fn reveal_selection(
+        &mut self,
+        headers: &HashMap<String, groups::Header>,
+        window: &Window,
+        cx: &App,
+    ) {
+        let current = self.current.current(cx);
+        if current.hosts_shown || current.reveal_selected.is_none() {
+            return;
+        }
+        // A question in the session pane can have a listed row too. Only an answer inside the list
+        // competes for this viewport (R-1QBY8).
+        if self.entries.iter().any(|(key, row)| {
+            row.container.contains_focused(window, cx)
+                && replace_yolo::question_holds_focus(key, window, cx)
+        }) {
+            current.reveal_selected = None;
+            return;
+        }
+        if current.filters.listing_view().is_none() {
+            return;
+        }
+        let Some(key) = current.reveal_selected.take() else {
+            return;
+        };
+        let index = self
+            .entries
+            .iter()
+            .position(|(listed, _)| listed == &key)
+            .or_else(|| {
+                // A sibling can keep the header visible when the helm carries the open session
+                // outside the query (R-4J40Y). Keep its stripe and title, but only reveal the
+                // header if collapse alone hid the row. This opening is spent either way.
+                let store = session::current_store(cx)?;
+                let meta = store.read(cx).collections().meta(Collection::Sessions)?;
+                if !meta.order.contains(&key) {
+                    return None;
+                }
+                self.entries.iter().position(|(listed, _)| {
+                    headers
+                        .get(listed)
+                        .is_some_and(|header| header.open_member.is_some())
+                })
+            });
+        if let Some(ix) = index
+            && !self.row_fully_in_view(ix)
+        {
+            self.scroll_to_row(ix);
+        }
     }
 
     /// Once per focus move the keyboard made, if focus is now inside a row: scroll a neighbor that is not fully in view
@@ -910,6 +983,23 @@ impl SessionList {
             .is_some_and(|row| row.top() >= view.top() && row.bottom() <= view.bottom())
     }
 
+    /// Take the shorter scroll for a clipped row. Even a measured row far away can have estimates
+    /// between it and the viewport, so anchor the scroll on that row directly (as in `reveal_open_button`).
+    fn scroll_to_row(&self, ix: usize) {
+        if self
+            .rows
+            .bounds_for_item(ix)
+            .is_some_and(|row| row.intersects(&self.rows.viewport_bounds()))
+        {
+            self.rows.scroll_to_reveal_item(ix);
+        } else {
+            self.rows.scroll_to(ListOffset {
+                item_ix: ix,
+                offset_in_item: px(0.),
+            });
+        }
+    }
+
     /// Scroll the row of a plain Replace's YOLO question that took focus wholly into view, once per frame while
     /// [`replace_yolo::take_reveal`] names one, and ask for the next frame: R-1QBY8 has that question "scrolled into
     /// view", and its focus is lost if the row is not drawn in the next frame. Run before the rows are laid out, so the
@@ -925,7 +1015,6 @@ impl SessionList {
     /// one. A scroll that relies on the estimates can stop short of a far row, which is then not drawn, so a row
     /// without a measured height goes to the top of the view, where no height above it matters. That can move a row
     /// that would have been in view anyway, which is accepted: the estimates cannot tell, and losing focus is worse.
-    /// A measured row takes the shorter scroll, though rows between it and the view can still be estimates then.
     ///
     /// A row that is taller than the view with its question under it shows its foot, where the answers are. The list's
     /// own reveal does not see to that: it leaves the topmost row at its top, which is where the first frame may have
@@ -957,11 +1046,7 @@ impl SessionList {
                 Some(row) if row.size.height > view.size.height => {
                     self.rows.scroll_by(row.bottom() - view.bottom());
                 }
-                Some(_) => self.rows.scroll_to_reveal_item(ix),
-                None => self.rows.scroll_to(ListOffset {
-                    item_ix: ix,
-                    offset_in_item: px(0.),
-                }),
+                _ => self.scroll_to_row(ix),
             }
         }
         // Request the next pass after layout (R-6A4K7) so even an idle window
@@ -1127,7 +1212,7 @@ impl Render for SessionList {
             self.spinner = None;
             self.clock = None;
             if !self.entries.is_empty() {
-                self.sync_rows(Some(Vec::new()), false, window, cx);
+                self.sync_rows(Some(Vec::new()), false, &HashMap::new(), window, cx);
             }
             return body_row.child(list);
         };
@@ -1311,7 +1396,7 @@ impl Render for SessionList {
                 let _ = list.update(cx, Self::resample_sweep_after_layout);
             });
         }
-        if self.sync_rows(keys, reset_scroll, window, cx) {
+        if self.sync_rows(keys, reset_scroll, &headers, window, cx) {
             // A notify made while drawing is dropped, and an idle window may not draw again by itself (R-6A4K7).
             window.defer(cx, |window, _| window.refresh());
         }

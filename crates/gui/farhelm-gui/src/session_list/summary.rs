@@ -1,21 +1,16 @@
 //! A session row's hover summary card: the facts the row abbreviates or leaves out, on one card beside the sidebar.
 //!
-//! R-Q8MNT: "The card names the title, status, agent, host, checkout when managed, directory, start and last-activity
-//! times, and what a click does", and R-G2PSX: "The summary card opens from the title or any unmarked part of the open
-//! button, in either density and on keyboard focus". Ported from the old app's `list/summary_card.rs` and the
-//! stylesheet's `.session-summary*` rules at the reference commit, row for row and label for label. Here's the TLDR of
-//! what it shows:
+//! See R-Q8MNT for the contents and R-G2PSX for where the card opens. The layout comes from the old app's
+//! `list/summary_card.rs` and the stylesheet's `.session-summary*` rules.
 //!
-//! - **A header**: the title, bold and cut at eight lines, with the status beside it (a live status's mark and word,
-//!   or an ended status's word alone, `Exited` without its code, since the card is no place for a long failure message
-//!   to crowd out the title), and under them the agent line: the agent, its stored permission and the choices it set
+//! - **The header** keeps the title and the short status side by side. Only a live status has a mark.
+//!   The agent line underneath names the agent, its stored permission and the choices it set
 //!   explicitly (`Codex · Guarded · Model: gpt-6 · Effort: High`), or a command's program. Direct agents add permission
 //!   evidence as a separate field. A terminal's status line can add `, YOLO observed` ([`agent_line`]). A stale
 //!   row's status is grey and still, as on its row.
-//! - **The facts**, each under its label and only when the session has it ([`Fact`]): Host (the host's mark in its own
-//!   color, never the selected row's inverse ink, and the helm's full name for it), Checkout (the repository and the
-//!   checkout's folder), Directory (the full path, unabbreviated: R-SEM24 says an abbreviation is never the only place
-//!   a value is recorded, and this is where the row's `~` form is recorded in full), Started and Last active (the
+//! - **The facts** ([`Fact`]) start with what the short status leaves out (Details) and why a status might be
+//!   out of date (Host state). Then come Host (the mark in its own color and the helm's full name for the host),
+//!   Checkout (the repository and the checkout's folder), Folder (the full path, R-SEM24), Started and Last active (the
 //!   relative age and the stamp), each stamp in the viewer's local time ([`crate::local_time`]).
 //! - **A footer**: "Click to open" and "⋯ For actions".
 //!
@@ -51,10 +46,11 @@ use gpui::{
 };
 
 use super::age;
+use super::environment::{self, Environment};
 use super::menu;
 use super::row::Steps;
 use super::row_marks::{self, HostMark};
-use super::status::{self, Ended, Live};
+use super::status::{self, CauseWords, Ended, EndedWords, Live};
 use crate::assets;
 use crate::host_text::{self, HostSentence, HostText};
 use crate::hosts::identity;
@@ -90,8 +86,7 @@ const HOST_MARK_SIZE: Pixels = px(12.);
 
 // ---- What the card shows --------------------------------------------------------------------------------------------
 
-/// A session's status as the card names it: the short word, without an exit code or a host's details (the old
-/// `StatusBadge::label`), and for a live status its mark.
+/// The short status beside the title. Exit codes and failures have their own space in [`Fact::Details`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CardStatus {
     Live(Live),
@@ -121,6 +116,10 @@ impl CardStatus {
 /// One of the card's labelled facts, in the order the card lists them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Fact {
+    /// The row's exit wording or just the host's failure message. The header already says Error.
+    Details(EndedWords),
+    /// The host explanation, including the recovery advice from the row's mark.
+    HostState(SharedString),
     /// Where the session runs: the host's mark when the registry can place the host, and the helm's full name for it
     /// when the helm sent one (`Local (this machine)` for the local host under the registry's own name). At least one
     /// of the two is there, or the card has no Host fact.
@@ -139,9 +138,11 @@ pub(crate) enum Fact {
 }
 
 impl Fact {
-    /// The fact's label, the old card's word for word.
+    /// The label in the card's left column.
     pub(crate) const fn label(&self) -> &'static str {
         match self {
+            Fact::Details(_) => "Details",
+            Fact::HostState(_) => "Host state",
             Fact::Host { .. } => "Host",
             Fact::Checkout { .. } => "Checkout",
             Fact::Directory(_) => "Folder",
@@ -153,8 +154,15 @@ impl Fact {
     /// The fact's value as one sentence under `id`, host values escaped: what the card draws beside the label (after
     /// the host's mark, for Host), and, through its accessible name, what a test reads.
     pub(crate) fn value(&self, id: SharedString) -> HostSentence {
-        let sentence = HostSentence::new(id);
+        let sentence = HostSentence::new(id.clone());
         match self {
+            Fact::Details(EndedWords {
+                kind: Ended::Error,
+                host: Some(detail),
+                ..
+            }) => sentence.host(detail),
+            Fact::Details(ended) => ended.sentence(id),
+            Fact::HostState(words) => sentence.text(words.clone()),
             Fact::Host { name, .. } => match name {
                 Some(name) => sentence.host(name),
                 None => sentence,
@@ -166,13 +174,31 @@ impl Fact {
     }
 }
 
+/// Use the compact clock's explanation unless the row has a Suspended badge in its place.
+/// Stopped containers still need the clock's words since their processes won't resume.
+fn host_state(row: &SessionRow, collections: &Collections) -> Option<SharedString> {
+    let env = Environment::of(row, collections);
+    let deleting = env.and_then(Environment::deleting);
+    if deleting.is_none() && env.is_some_and(Environment::suspended) {
+        return Some(environment::SUSPENDED_HELP.into());
+    }
+    let CauseWords { name, help } =
+        CauseWords::of(status::stale_cause(row, collections), deleting)?;
+    // A stale cause already leads its help. Deletion help explains the consequence without the short label.
+    Some(if help.starts_with(name) {
+        help
+    } else {
+        format!("{name} — {help}").into()
+    })
+}
+
 /// Everything a session's card shows (see the module docs), decided from its row, the registry and the clock.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Summary {
     pub(crate) title: HostText,
     /// `None` for a status nobody classified, which the card leaves out as the row does.
     pub(crate) status: Option<CardStatus>,
-    /// Whether the session's status is only last-known (its host is not connected).
+    /// Whether the status is only last-known, including while a reconnected host refreshes its listing.
     pub(crate) stale: bool,
     /// A row's mute wording in this viewer's clock, beside its real status.
     muted: Option<String>,
@@ -193,10 +219,27 @@ impl Summary {
         zone: Zone,
         pending: Option<i64>,
     ) -> Summary {
-        let status = status::live_with(row, pending)
-            .map(CardStatus::Live)
-            .or_else(|| status::ended_words(row, false).map(|ended| CardStatus::Ended(ended.kind)));
         let mut facts = Vec::new();
+        let status = if let Some(live) = status::live_with(row, pending) {
+            Some(CardStatus::Live(live))
+        } else if let Some(ended) = status::ended_words(row, true) {
+            let kind = ended.kind;
+            // Even an unknown code adds information. A plain interruption adds none.
+            if kind == Ended::Exited
+                || ended
+                    .host
+                    .as_ref()
+                    .is_some_and(|detail| !detail.raw().is_empty())
+            {
+                facts.push(Fact::Details(ended));
+            }
+            Some(CardStatus::Ended(kind))
+        } else {
+            None
+        };
+        if let Some(words) = host_state(row, collections) {
+            facts.push(Fact::HostState(words));
+        }
         let mark = HostMark::of(row, collections, None);
         let name = identity::row_host_name(row, Some(collections));
         if mark.is_some() || name.is_some() {
@@ -493,7 +536,9 @@ fn fact_row(fact: &Fact, id: SharedString, palette: &Palette) -> impl IntoElemen
         Fact::Started(_) | Fact::LastActive(_) => {
             cell.font_family(assets::TERMINAL_FONT).child(value)
         }
-        Fact::Checkout { .. } => cell.child(value),
+        // Leave room for the host state and folder even when the failure runs to many lines.
+        Fact::Details(_) => cell.line_clamp(4).child(value),
+        Fact::HostState(_) | Fact::Checkout { .. } => cell.child(value),
     };
     div()
         .id(id)

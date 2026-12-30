@@ -2209,10 +2209,7 @@ pub enum ListSort {
     /// predates `last_work_started_at` (or that has no observed burst)
     /// sorts by its creation time rather than piling up at the epoch.
     Activity,
-    /// Lowercased title ascending, then the creation-order tail. The
-    /// collation is Rust's `str::to_lowercase` compared as code points —
-    /// case-insensitive across Unicode, otherwise ordinal, and deliberately
-    /// neither locale-aware nor SQLite's ASCII-only `NOCASE`.
+    /// Title ascending (R-S8RR8), then the creation-order tail.
     Title,
 }
 

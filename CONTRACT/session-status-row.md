@@ -40,8 +40,10 @@ part; each harness's own status reading is in its harness part.
 - R-2XVX8: Session-row hovers sit just right of the sidebar, centred on the target with a notch and accent ring; without
   room, or where they would cover an open menu, anchored question or pop-up panel, they fall back to above or below, and
   stay hidden only while that would cover an open one too (details in detail).
-- R-Q8MNT: The summary card names title, status, agent, host, managed checkout, directory, start and last-activity times
-  and the click action, and may clip in a short window (accepted gap in detail).
+- R-Q8MNT: The summary card names title, status, ended details (when an exited or failed session has any beyond its
+  status word), agent, host, managed checkout, directory, start and last-activity times and the click action. It
+  explains stale status, suspension or deletion and points to Hosts if deletion failed. It cuts long ended details short
+  and may clip in a short window (accepted gap in detail).
 - R-XJB4D: The card's agent line keeps the stored launch facts and adds "YOLO observed" on observed evidence (a
   status-line reading, or a directly integrated agent's protocol evidence, R-X3YRS); the actions-menu header shows only
   the stored launch. Keep accepted choices, possible bypass and unknown access distinct.
@@ -299,12 +301,19 @@ test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::sidebar_help_leaves_
 ### R-Q8MNT: What the summary card names
 
 The card names the title, status, agent, host, checkout when managed, directory, start and last-activity times, and what
-a click does. Meaningful marks keep their own hover text. The session view provides these details in full, except the
-start time, which only the summary card shows.
+a click does. For a session that exited or failed it adds the exit code (or that it is unknown), the stop annotation or
+the failure, cut after a few lines. The row has the full wording (R-FPF2W). While the session's environment is suspended
+or being deleted, or its deletion failed, the card says so, and after a failed deletion it points to Hosts (R-4S0RT).
+Otherwise, if the session's status is only last-known, the card gives the cause. Meaningful marks keep their own hover
+text. The session view provides these details in full, except the start time and that an exit code is unknown.
 
 Accepted gap: the summary may clip very long values or whole rows in a short window.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::the_card_distinguishes_a_missing_exit_code_from_an_interruption,
+test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::a_stale_cards_host_state_is_independent_of_its_status,
+test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::the_card_distinguishes_suspension_stop_and_deletion,
+test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::a_compact_card_on_focus_shows_the_failure_and_host_state,
 test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::a_running_sessions_card_names_its_agent_host_folder_and_times,
 test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::a_managed_checkouts_card_names_the_repository_and_the_checkouts_folder,
 test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::an_exited_sessions_card_says_exited_and_names_its_commands_program

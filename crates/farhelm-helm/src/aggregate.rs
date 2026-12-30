@@ -62,11 +62,10 @@
 //! Hosts go on reporting their sessions in whatever order they like: the
 //! sort is a property of this merged view and of nothing underneath it.
 //!
-//! The title order compares `str::to_lowercase` of the whole title:
-//! Unicode's locale-independent full lowercase mapping, case-insensitive
-//! and otherwise ordinal, deliberately not locale-aware (an ICU dependency
-//! and a per-user setting this product does not have) and deliberately not
-//! SQLite's ASCII-only `NOCASE`.
+//! Title order lowercases each whole title once with `str::to_lowercase`.
+//! `NaturalKey` compares the result by code point except where both
+//! titles have ASCII digits. There it compares the numbers, so the names
+//! Farhelm gives unnamed checkouts sort as `repo-9`, `repo-10` (R-S8RR8).
 //!
 //! ## Filtering, and why it happens HERE
 //!
@@ -103,6 +102,7 @@ use crate::manager::{ConnectionManager, HostSnapshot};
 use crate::store::{self, HelmStore, HostId, HostKind};
 use farhelm_proto::notices::LateAction;
 use farhelm_proto::{LIST_SESSIONS_CAP, SessionInfo, SessionStatus};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
@@ -334,6 +334,59 @@ fn activity_order_key(row: &SessionRow) -> i64 {
     }
 }
 
+/// A lowercased title whose numbers compare equal regardless of padding.
+/// Even a trailing `02` ties with `2`, leaving the creation tail to decide.
+/// Deriving `PartialEq` would make those same keys unequal.
+struct NaturalKey(String);
+
+/// Take the leading ASCII digit run and return just its significant digits.
+/// Comparing length first makes lexical order work for numbers of any
+/// size. Every spelling of zero gives the empty slice.
+fn take_number<'a>(title: &mut &'a str) -> &'a str {
+    let len = title.bytes().take_while(u8::is_ascii_digit).count();
+    let (digits, rest) = title.split_at(len);
+    *title = rest;
+    digits.trim_start_matches('0')
+}
+
+impl Ord for NaturalKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let (mut left, mut right) = (self.0.as_str(), other.0.as_str());
+        loop {
+            let order = match (left.chars().next(), right.chars().next()) {
+                (Some(a), Some(b)) if a.is_ascii_digit() && b.is_ascii_digit() => {
+                    let a = take_number(&mut left);
+                    let b = take_number(&mut right);
+                    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+                }
+                (Some(a), Some(b)) => {
+                    left = &left[a.len_utf8()..];
+                    right = &right[b.len_utf8()..];
+                    a.cmp(&b)
+                }
+                (a, b) => return a.cmp(&b),
+            };
+            if order != Ordering::Equal {
+                return order;
+            }
+        }
+    }
+}
+
+impl PartialOrd for NaturalKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for NaturalKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for NaturalKey {}
+
 /// Sort `rows` into `sort`'s order, in place.
 ///
 /// One function for all three orders so the tail is shared by
@@ -361,11 +414,13 @@ pub(crate) fn sort_rows(rows: &mut [SessionRow], sort: store::ListSort) {
                 .then_with(|| creation_tail(a).cmp(&creation_tail(b)))
         }),
         store::ListSort::Title => rows.sort_by_cached_key(|row| {
+            // The cached key has to own the id while the rows move.
+            let (created, id, host) = creation_tail(row);
             (
-                row.info.title.to_lowercase(),
-                std::cmp::Reverse(row.info.created_at),
-                row.info.id.clone(),
-                row.host,
+                NaturalKey(row.info.title.to_lowercase()),
+                created,
+                id.to_owned(),
+                host,
             )
         }),
     }
@@ -750,6 +805,63 @@ mod tests {
             "the title order is case-insensitive (Apple precedes banana, İ folds), and titles \
              that differ only by case tie and break by creation time"
         );
+    }
+
+    /// Numbered checkouts should stay in sequence past nine. Padding must
+    /// leave later differences, including another number, free to decide.
+    /// Give the later titles newer timestamps so a premature tie fails too.
+    #[farhelm_testtrace::test]
+    fn title_order_compares_ascii_digit_runs_by_value() {
+        let cases: &[&[&str]] = &[
+            &[
+                "repo-1", "repo-2", "repo-3", "repo-4", "repo-5", "repo-6", "repo-7", "repo-8",
+                "repo-9", "repo-10", "repo-11", "repo-12", "repo1",
+            ],
+            &["repo-02-a", "repo-2-b"],
+            &["repo-2-a", "repo-02-b"],
+            &["É0-2", "é000-10"],
+            // Fullwidth digits still sort by code point.
+            &["repo-１０", "repo-２"],
+            &[
+                "repo-9999999999999999999999999999999999999999",
+                "repo-10000000000000000000000000000000000000000",
+                "repo-10000000000000000000000000000000000000001",
+            ],
+        ];
+        for &expected in cases {
+            let mut rows: Vec<_> = expected
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, title)| row(title, i as i64, 1))
+                .collect();
+            sort_rows(&mut rows, store::ListSort::Title);
+            assert_eq!(ids(&rows), expected);
+        }
+    }
+
+    /// Neither spelling gets priority when only leading zeros differ.
+    /// Both must reach the same creation tail, down to the host when two
+    /// hosts list the same session id at the same time.
+    #[farhelm_testtrace::test]
+    fn title_order_breaks_numeric_ties_by_creation_then_id_then_host() {
+        for (a, b) in [("repo-02", "repo-2"), ("repo-2", "repo-02")] {
+            let mut rows = [
+                row("0", 1, 1),
+                row("b", 2, 1),
+                row("a", 2, 2),
+                row("a", 2, 1),
+            ];
+            for (row, title) in rows.iter_mut().zip([a, b, a, b]) {
+                row.info.title = title.to_owned();
+            }
+            sort_rows(&mut rows, store::ListSort::Title);
+            assert_eq!(
+                rows.each_ref()
+                    .map(|r| (r.info.id.as_str(), r.host, r.info.created_at)),
+                [("a", 1, 2), ("a", 2, 2), ("b", 1, 2), ("0", 1, 1)]
+            );
+        }
     }
 
     /// The held key and the inactive group are independent parts of the
