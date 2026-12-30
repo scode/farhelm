@@ -122,7 +122,7 @@ pub(crate) struct TrashDialog {
     delete_all: FocusHandle,
     /// Each host's "Delete all on" button, by registry id, kept while the host's card is drawn.
     host_deletes: HashMap<i64, FocusHandle>,
-    /// Each entry's Delete, Retry or Removing… button, by registry id and checkout id, kept while the entry is drawn.
+    /// Each entry's action button, by registry id and checkout id, kept through label changes while the entry is drawn.
     /// Held here rather than by the button itself so drawing can tell which entry [`TrashDialog::return_focus`] names.
     entry_deletes: HashMap<(i64, String), FocusHandle>,
     /// The question asked last while it is open. Dropped as the dialog draws once the question has closed or its subject
@@ -477,12 +477,15 @@ fn layout(snapshot: &Snapshot, question: Option<Option<i64>>) -> u64 {
         (listing::selection_size(listing) > listing::MAX_SELECTION).hash(&mut hasher);
         listing.checkouts.len().hash(&mut hasher);
         for checkout in &listing.checkouts {
+            // The wider Retrying… label can rewrap the name. One host can finish while
+            // another keeps delete_in_flight true.
             (
                 &checkout.id,
                 &checkout.name,
                 &checkout.repository,
                 checkout.archived_at,
                 checkout.removing,
+                host.in_flight_ids.contains(&checkout.id),
                 checkout
                     .stuck
                     .as_ref()
@@ -1132,8 +1135,9 @@ pub(super) fn entry_question(host: &HostSnapshot, target: Target) -> Option<Ques
     )
 }
 
-/// One archived checkout (`.checkout-trash-entry`): its name, measured size and own Delete, Retry or Removing… on the
-/// first line; the repository and archive time under it; then whether removal runs or why it failed
+/// One archived checkout (`.checkout-trash-entry`) with its name, measured size and action on the
+/// first line. Keep the failure visible while Retry awaits the host's answer. Below the action
+/// are the repository and archive time, then whether removal runs or why it failed
 /// and where the folder is on the host. Both times are to the minute in the viewer's local time.
 ///
 /// A press counts only once the button has been presented available (R-G9KB0).
@@ -1164,6 +1168,12 @@ fn entry(
             "Removing…",
             named("Removing ", ""),
             "Removing: the host is freeing this folder's space",
+        )
+    } else if checkout.stuck.is_some() && host.in_flight_ids.contains(&checkout.id) {
+        (
+            "Retrying…",
+            named("Retrying cleanup of ", ""),
+            listing::RETRYING_HELP,
         )
     } else if checkout.stuck.is_some() {
         (

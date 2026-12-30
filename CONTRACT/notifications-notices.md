@@ -111,8 +111,10 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 - R-T8NVH: Trash cleanup notices report trashed checkouts whose background cleanup failed, naming host and checkout,
   space when known, a reason, the folder's current path when unresolved and known (R-20W3N), and retry on restart.
 - R-8P5AM: **Retry now** asks the same question as a Trash row's Retry (R-HVZFM), then makes one cleanup attempt through
-  existing checks; unavailable without a current connected listing showing that checkout stuck, or while a guarded
-  operation blocks it.
+  existing checks. With the host registry available and the host connected, it shows progress while this window awaits
+  the answer to a delete of that checkout or the host's current listing shows it being removed. Otherwise it explains
+  why retry is unavailable when there is no current connected listing showing that checkout stuck or a guarded operation
+  blocks it.
 - R-J7ZH8: **Open Trash** opens the existing Trash dialog, even while host management is visible or sessions are marked;
   closing it returns focus as R-DK175 says (the rail bell if it held focus).
 - R-B0B63: A trash cleanup notice keeps its identity and read state while the failure recurs; it never re-alerts just
@@ -134,7 +136,9 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 - R-K6E7G: One app-wide notice appears when the unfiltered merged fleet holds more than 500 sessions and the list shows
   only 500; it can coexist with host notices.
 - R-B3WX3: Session ceiling notices explain the limit and offer **Send feedback**, which opens the feedback dialog and
-  returns focus as R-DK175 says when closed (the bell if it held focus).
+  returns focus as R-DK175 says when closed (the bell if it held focus). While unresolved, both suggest deleting
+  sessions no longer needed. The unresolved host notice warns that older sessions may be hidden even while running. The
+  unresolved fleet notice also suggests choosing one host or, for sessions that have not ended, a status.
 - R-C3EGT: A ceiling notice resolves when its list fits again; a retained notice that reopens keeps identity and read
   state; one cleared while resolved is raised anew.
 - R-FG2Z5: An older supervisor that does not identify its installation counts toward the merged fleet, but its own cut
@@ -525,6 +529,8 @@ enforced_by: review
 ### R-8P5AM: Retry now
 
 enforced_by: test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::retry_now_follows_the_trashs_guards,
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::retry_help_explains_each_trash_guard,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::only_the_stuck_checkout_being_retried_shows_progress,
 test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::retry_needs_a_capable_listing_showing_the_checkout_stuck
 
 ### R-J7ZH8: Open Trash

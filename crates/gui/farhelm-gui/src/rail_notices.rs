@@ -33,8 +33,8 @@
 //!   shows (R-0GZCQ: a failed clear surfaces like any other operation). The helm pushes the change before it answers.
 //! - **The trash cleanup notice reads the live Trash listing.** Copy path stays in the panel.
 //!   Retry now closes the panel and asks the Trash row's Retry question ([`TrashButton::ask_retry`], R-8P5AM).
-//!   Confirming makes one attempt through the dialog's own command and guards. Retry now is unavailable when they refuse
-//!   ([`listing::Snapshot::retry_target`]). Refusals naming a folder follow the live path (R-20W3N). Open Trash
+//!   Confirming makes one attempt through the dialog's own command and guards. Progress and unavailable reasons
+//!   come from [`listing::Snapshot::retry_state`]. Refusals naming a folder follow the live path (R-20W3N). Open Trash
 //!   closes the panel and opens the Trash dialog through its entry point ([`TrashButton::open`]) naming the bell, so
 //!   closing it returns focus to where it was before the panel opened (R-J7ZH8, R-DK175): the bell only if it held
 //!   focus then.
@@ -71,6 +71,7 @@ use crate::local_time::{self, Zone};
 use crate::notices_bell::{entries_stop, entry_frame, hairline, list_panel};
 use crate::session_list::host_rail::expansion::Expansion;
 use crate::theme::{self, Palette, Token};
+use crate::trash::listing::{RETRYING_HELP, RetryState};
 use crate::trash::{TrashButton, listing};
 use crate::{operations, session};
 
@@ -659,20 +660,20 @@ impl Render for NoticesPanel {
 struct Actions {
     /// A resolved notice is history, even if the host lists the same checkout again.
     path: Option<HostText>,
-    /// Retry now would go ahead ([`listing::Snapshot::retry_target`]).
-    retry: bool,
+    /// The last failure can outlive the attempt it describes. Only the live state tells us about a retry.
+    retry: RetryState,
     /// The refusal the Trash keeps for this checkout, from its last delete or retry, if any.
     refused: Option<HostText>,
 }
 
 impl Actions {
-    /// The actions of `notice` with the Trash as `trash` shows it this frame; with no Trash (the window is going away)
-    /// nothing is offered.
+    /// Use the same snapshot for progress, the path and any refusal that repeats it.
+    /// A resolved notice never borrows progress from a later attempt on the same checkout.
     fn of(notice: &Notice, checkout_id: &str, trash: Option<&listing::Snapshot>) -> Actions {
         let Some((trash, host)) = trash.zip(notice.host) else {
             return Actions {
                 path: None,
-                retry: false,
+                retry: RetryState::Unavailable,
                 refused: None,
             };
         };
@@ -696,7 +697,11 @@ impl Actions {
             .map(|kept| kept.message.clone());
         Actions {
             path,
-            retry: !notice.resolved && trash.retry_target(host, checkout_id).is_some(),
+            retry: if notice.resolved {
+                RetryState::Unavailable
+            } else {
+                trash.retry_state(host, checkout_id)
+            },
             refused,
         }
     }
@@ -824,9 +829,9 @@ fn trash_reason(reason: &str) -> &str {
 /// Draw one record and the actions appropriate to its condition. A trash cleanup notice (`.rail-notice`) shows the host
 /// and what happened, the checkout's repository and last measured size, the reason in red (greyed with the rest once
 /// resolved) and when it last failed (to the minute, in the viewer's local time). An unresolved notice adds
-/// the current path when known, the promise of a retry at the host's supervisor restart and Retry now
-/// beside Open Trash. Session limits and historical login
-/// PATH notices offer Send feedback. Only a session problem passes a title for the optional session line in
+/// the current path when known. Progress describes the live attempt, while the saved failure
+/// stays visible until the helm updates the notice. Session limits and historical login PATH notices
+/// offer Send feedback. Only a session problem passes a title for the optional session line in
 /// `late_entry` (R-068V0). A failed agent environment launch names its recipe and destination.
 /// Host-specific titles use the current registry label or "Unknown host" while it is missing.
 #[allow(
@@ -904,6 +909,7 @@ fn entry(
         }
     };
     let actions = Actions::of(notice, checkout_id, trash_snapshot);
+    let name = HostText::from_host(name.as_str());
     let id = notice.id;
     let quiet = |line: gpui::Div| {
         line.text_size(px(SMALL_TEXT))
@@ -938,33 +944,63 @@ fn entry(
         .child(
             HostSentence::new(format!("{ENTRY_ID_PREFIX}{id}-name"))
                 .text("Farhelm could not finish removing ")
-                .host(&HostText::from_host(name.as_str()))
+                .host(&name)
                 .text("."),
         )
-        .child(quiet(div()).child(
-            HostSentence::new(format!("{ENTRY_ID_PREFIX}{id}-checkout"))
-                .host(&HostText::from_host(repository.as_str()))
-                .text(size),
-        ))
+        .child(
+            quiet(div()).child(
+                HostSentence::new(format!("{ENTRY_ID_PREFIX}{id}-checkout"))
+                    .host(&HostText::from_host(repository.as_str()))
+                    .text(size),
+            ),
+        )
         .child(
             div()
                 .text_color(theme::color(reason_ink))
-                .child(host_text::element(&HostText::from_host(trash_reason(reason.as_str())))),
+                .child(host_text::element(&HostText::from_host(trash_reason(
+                    reason.as_str(),
+                )))),
         )
         .children(actions.path.as_ref().map(|path| {
-            crate::trash::dialog::folder_path(format!("{ENTRY_ID_PREFIX}{id}"), path, HoverHelp::beside_menu)
-        }))
-        .child(quiet(div()).child(
-            HostSentence::new(format!("{ENTRY_ID_PREFIX}{id}-time"))
-                .text("Last failed ")
-                .mono(&HostText::from_host(local_time::minute(*at, zone))),
-        ))
-        .when(!notice.resolved, |content| {
-            content.child(
-                "Farhelm tries again when this host\u{2019}s supervisor restarts. You can also retry now.",
+            crate::trash::dialog::folder_path(
+                format!("{ENTRY_ID_PREFIX}{id}"),
+                path,
+                HoverHelp::beside_menu,
             )
+        }))
+        .child(
+            quiet(div()).child(
+                HostSentence::new(format!("{ENTRY_ID_PREFIX}{id}-time"))
+                    .text("Last failed ")
+                    .mono(&HostText::from_host(local_time::minute(*at, zone))),
+            ),
+        )
+        .when(!notice.resolved, |content| {
+            let advice = if matches!(actions.retry, RetryState::Ready(_)) {
+                "Farhelm tries again when this host’s supervisor restarts. You can also retry now."
+            } else {
+                "Farhelm tries again when this host’s supervisor restarts."
+            };
+            content
+                .child(HostSentence::new(format!("{ENTRY_ID_PREFIX}{id}-advice")).text(advice))
+                .when(matches!(actions.retry, RetryState::Retrying), |content| {
+                    content.child(
+                        div().font_weight(FontWeight::SEMIBOLD).child(
+                            HostSentence::new(format!("{ENTRY_ID_PREFIX}{id}-progress"))
+                                .text("Retrying…"),
+                        ),
+                    )
+                })
         })
-        .child(actions_row(notice, checkout_id, &actions, button, bell, trash))
+        .child(actions_row(
+            notice,
+            checkout_id,
+            &name,
+            &actions,
+            button,
+            bell,
+            trash,
+        ))
         .children(actions.refused.map(|refused| {
             div()
                 .text_color(theme::color(palette.danger_strong))
@@ -1023,8 +1059,8 @@ fn announcement_entry(
     )
 }
 
-/// Explain which list was cut and take the user to the regular feedback
-/// dialog. Closing the panel also uses its usual read mark and return target.
+/// Suggest filters only for the merged list. By the time they apply,
+/// older sessions from a host over its own limit are already missing (R-DS2K6).
 fn session_limit_entry(
     notice: &Notice,
     host: &Line,
@@ -1042,7 +1078,9 @@ fn session_limit_entry(
             )
         } else {
             format!(
-                "This host has more than {LIST_SESSIONS_CAP} sessions. Only the newest {LIST_SESSIONS_CAP} are shown — older ones aren't accessible in Farhelm."
+                "This host has more than {LIST_SESSIONS_CAP} sessions. Farhelm shows only the newest \
+                 {LIST_SESSIONS_CAP} by creation time. Older sessions may be hidden even if they’re still running. \
+                 Delete sessions you no longer need on this host to see older ones again."
             )
         }
     } else {
@@ -1050,13 +1088,17 @@ fn session_limit_entry(
         if notice.resolved {
             format!("Farhelm showed only {LIST_SESSIONS_CAP} sessions across all hosts.")
         } else {
-            format!("Farhelm shows only {LIST_SESSIONS_CAP} sessions across all hosts.")
+            format!(
+                "Farhelm shows only {LIST_SESSIONS_CAP} sessions across all hosts in the full list. \
+                 Choose one host to see sessions the full list may leave out. For sessions that haven’t ended, \
+                 you can also choose Running, Waiting, or Idle. Delete sessions you no longer need to free up room."
+            )
         }
     };
     feedback_notice_entry(
         notice,
         title,
-        detail,
+        HostSentence::new(format!("{ENTRY_ID_PREFIX}{id}-detail")).text(detail),
         "Farhelm is built for tens of sessions. Send feedback if you need this many or think a bug caused it.",
         button,
         bell,
@@ -1112,10 +1154,32 @@ fn feedback_notice_entry(
     )
 }
 
+/// Explain the guard that actually blocked Retry now. In particular, a failed read
+/// can be a failure to read the host list itself, before checking this host.
+fn retry_help(state: &RetryState) -> &'static str {
+    match state {
+        RetryState::Ready(_) => "Try deleting this checkout’s files again (asks to confirm)",
+        RetryState::Retrying => RETRYING_HELP,
+        RetryState::Checking => "Farhelm is checking Trash.",
+        RetryState::Disconnected => "This host isn’t connected.",
+        RetryState::ReadFailed => "Farhelm couldn’t check Trash. Open Trash for details.",
+        RetryState::HostNeedsUpdate => {
+            "Update Farhelm on this host to retry from here. Open Trash to review its entries."
+        }
+        RetryState::TooManyCheckouts => {
+            "This host has too many entries in Trash for Farhelm to clean up."
+        }
+        RetryState::Unavailable => "Trash no longer lists this checkout as needing a retry.",
+        RetryState::BusyOtherCleanup => "Another Trash cleanup is in progress.",
+        RetryState::HostBusy => "Another operation on this host is blocking cleanup.",
+    }
+}
+
 /// The two actions that close the panel for a dialog. Copy path stays with the path itself.
 fn actions_row(
     notice: &Notice,
     checkout_id: &str,
+    name: &HostText,
     actions: &Actions,
     button: &WeakEntity<NoticesButton>,
     bell: &FocusHandle,
@@ -1124,19 +1188,23 @@ fn actions_row(
     let (host, checkout) = (notice.host, checkout_id.to_owned());
     let (retry_button, retry_trash) = (button.clone(), trash.clone());
     let retry = host.filter(|_| !notice.resolved).map(|host| {
+        let retrying = matches!(actions.retry, RetryState::Retrying);
         Button::new(
             format!("{RETRY_ID_PREFIX}{}", notice.id),
-            "Retry now",
-            HoverHelp::tooltip(if actions.retry {
-                "Try deleting this checkout's files again"
-            } else {
-                "Can't retry right now — the host must be connected with no other cleanup running"
-            })
-            .beside_menu(),
+            if retrying { "Retrying…" } else { "Retry now" },
+            HoverHelp::tooltip(retry_help(&actions.retry)).beside_menu(),
             Role::Button,
         )
         .tier(Tier::Neutral)
-        .disabled(!actions.retry)
+        .when(retrying, |button| {
+            button.accessible_name(
+                HostSentence::new(format!("{RETRY_ID_PREFIX}{}-label", notice.id))
+                    .text("Retrying cleanup of ")
+                    .host(name)
+                    .accessible_name(),
+            )
+        })
+        .disabled(!matches!(actions.retry, RetryState::Ready(_)))
         .on_click(move |_, window, cx| {
             // Taken in the handler, after the focus coordinator counted this press or key.
             let mark = Mark::take(cx);

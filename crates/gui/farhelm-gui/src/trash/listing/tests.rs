@@ -43,6 +43,7 @@ fn shown(id: i64, name: &str, listing: CheckoutTrashListing) -> HostSnapshot {
         pending: false,
         removing: false,
         deleting: false,
+        in_flight_ids: HashSet::new(),
         notice_error: None,
         notices: Vec::new(),
         busy: false,
@@ -154,12 +155,9 @@ fn an_entry_delete_selects_one_listed_checkout_only_under_the_hosts_guards() {
     assert_eq!(over.entry_target("a"), None, "over the batch limit");
 }
 
-/// Why this matters: the rail notices panel's Retry now asks the host for another attempt on a checkout whose cleanup
-/// failed, and R-8P5AM makes it "unavailable without a current connected listing showing that checkout stuck"; a
-/// Retry of a checkout the listing does not show stuck could remove one the user never saw fail. Specified: a capable
-/// listing (`reports_retired`) showing the checkout stuck selects it as an entry's Delete would; the same checkout not
-/// stuck, a listing that does not report retained removals, and the entry's own guards (a host being read) select
-/// nothing.
+/// A notice can outlive a failure, and a recheck can overlap removal. Retry now must
+/// explain which guard applies and show progress only for the checkout being retried.
+/// Only a current, capable listing showing it stuck can supply the row's own target.
 #[test]
 fn retry_needs_a_capable_listing_showing_the_checkout_stuck() {
     let mut stuck = archive("a", None);
@@ -167,27 +165,166 @@ fn retry_needs_a_capable_listing_showing_the_checkout_stuck() {
         reason: "Permission denied".into(),
         at: 1_794_591_900,
     });
-    let listing = |checkout: ArchivedCheckout, capable: bool| CheckoutTrashListing {
-        checkouts: vec![checkout],
-        reports_retired: capable,
-        ..CheckoutTrashListing::default()
+    let host = shown(
+        2,
+        "build-box",
+        CheckoutTrashListing {
+            checkouts: vec![stuck, archive("b", None)],
+            reports_retired: true,
+            ..Default::default()
+        },
+    );
+    let Some(target) = host.entry_target("a") else {
+        panic!("the stuck checkout must be eligible in Trash");
     };
-    let host = shown(2, "build-box", listing(stuck.clone(), true));
-    assert_eq!(host.retry_target("a"), host.entry_target("a"));
-    assert!(host.retry_target("a").is_some());
-    assert_eq!(
-        shown(2, "build-box", listing(archive("a", None), true)).retry_target("a"),
-        None,
-        "not stuck"
-    );
-    assert_eq!(
-        shown(2, "build-box", listing(stuck, false)).retry_target("a"),
-        None,
-        "no retained removal records"
-    );
-    let mut reading = host.clone();
-    reading.pending = true;
-    assert_eq!(reading.retry_target("a"), None, "a read is out");
+    let ready = Snapshot {
+        hosts_known: true,
+        hosts: vec![host],
+        ..Default::default()
+    };
+    // Each case starts with the same eligible row, so unrelated guards cannot
+    // account for a refusal. Some cases deliberately exercise two guards at once.
+    type Case = (&'static str, fn(&mut Snapshot), RetryState);
+    let cases: &[Case] = &[
+        ("ready", |_| {}, RetryState::Ready(target.clone())),
+        (
+            "host removing another checkout",
+            |s| {
+                s.hosts[0].removing = true;
+                let listing = retry_listing(s);
+                listing.removing = true;
+                listing.checkouts[1].removing = true;
+            },
+            RetryState::Ready(target),
+        ),
+        (
+            "unread registry",
+            |s| s.hosts_known = false,
+            RetryState::Checking,
+        ),
+        (
+            "failed registry",
+            |s| {
+                s.hosts_known = false;
+                s.hosts_error = Some(HostText::from_host("registry unavailable"));
+            },
+            RetryState::ReadFailed,
+        ),
+        (
+            "removed host",
+            |s| s.hosts.clear(),
+            RetryState::Disconnected,
+        ),
+        (
+            "disconnected",
+            |s| {
+                let host = &mut s.hosts[0];
+                host.connected = false;
+                host.pending = true;
+                host.listing = None;
+            },
+            RetryState::Disconnected,
+        ),
+        (
+            "awaiting delete reply",
+            |s| {
+                s.delete_in_flight = true;
+                let host = &mut s.hosts[0];
+                host.deleting = true;
+                host.pending = true;
+                host.in_flight_ids.insert("a".into());
+            },
+            RetryState::Retrying,
+        ),
+        (
+            "rechecking removal",
+            |s| {
+                let host = &mut s.hosts[0];
+                host.pending = true;
+                host.removing = true;
+                let listing = retry_listing(s);
+                listing.removing = true;
+                listing.checkouts[0].stuck = None;
+                listing.checkouts[0].removing = true;
+            },
+            RetryState::Retrying,
+        ),
+        (
+            "reading host",
+            |s| s.hosts[0].pending = true,
+            RetryState::Checking,
+        ),
+        (
+            "no answer",
+            |s| s.hosts[0].listing = None,
+            RetryState::ReadFailed,
+        ),
+        (
+            "failed host read",
+            |s| {
+                s.hosts[0].listing = Some(Err(HostText::from_host("read failed")));
+            },
+            RetryState::ReadFailed,
+        ),
+        (
+            "older host",
+            |s| {
+                retry_listing(s).reports_retired = false;
+            },
+            RetryState::HostNeedsUpdate,
+        ),
+        (
+            "over limit",
+            |s| {
+                retry_listing(s).issues = (0..MAX_SELECTION)
+                    .map(|i| unchecked(&i.to_string()))
+                    .collect();
+            },
+            RetryState::TooManyCheckouts,
+        ),
+        (
+            "gone",
+            |s| retry_listing(s).checkouts.clear(),
+            RetryState::Unavailable,
+        ),
+        (
+            "no longer stuck",
+            |s| retry_listing(s).checkouts[0].stuck = None,
+            RetryState::Unavailable,
+        ),
+        (
+            "another checkout",
+            |s| {
+                s.delete_in_flight = true;
+                s.hosts[0].deleting = true;
+                s.hosts[0].in_flight_ids.insert("b".into());
+            },
+            RetryState::BusyOtherCleanup,
+        ),
+        (
+            "host operation",
+            |s| s.hosts[0].busy = true,
+            RetryState::HostBusy,
+        ),
+    ];
+    for (case, change, expected) in cases {
+        let mut snapshot = ready.clone();
+        change(&mut snapshot);
+        assert_eq!(&snapshot.retry_state(2, "a"), expected, "{case}");
+        let target = match expected {
+            RetryState::Ready(target) => Some(target.clone()),
+            _ => None,
+        };
+        assert_eq!(snapshot.retry_target(2, "a"), target, "{case}");
+    }
+}
+
+/// Give one case its own copy of the listing shared with the eligible snapshot.
+fn retry_listing(snapshot: &mut Snapshot) -> &mut CheckoutTrashListing {
+    let Some(Ok(listing)) = &mut snapshot.hosts[0].listing else {
+        panic!("expected a successful Trash listing");
+    };
+    Rc::make_mut(listing)
 }
 
 /// Why this matters: the bulk deletes freeze exactly what the user is shown, and Delete all must neither wait on a

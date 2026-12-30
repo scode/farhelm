@@ -953,6 +953,60 @@ fn a_failed_removal_offers_retry_through_the_same_delete(cx: &mut TestAppContext
     assert_eq!(body["ids"], json!(["a"]));
 }
 
+/// Both buttons have to wait, but only the checkout sent to the host is retrying.
+/// Keep its failure visible until the host answers. A refusal restores Retry even
+/// though the listing still reports the same failure.
+#[gpui::test]
+fn only_the_stuck_checkout_being_retried_shows_progress(cx: &mut TestAppContext) {
+    let (mut helm, _, cx) = open_button(cx, vec![crate::hosts::tests::hosts(&[local()])]);
+    let stuck = ["a", "b"].map(|id| {
+        let mut row = checkout(id, None);
+        row["stuck"] = json!({ "reason": "Permission denied", "at": 1_794_591_715_i64 });
+        row
+    });
+    answer_reads(&mut helm, |_| listing(&stuck, false));
+    test_support::click(cx, BUTTON_ID);
+    answer_reads(&mut helm, |_| listing(&stuck, false));
+    test_support::advance(cx, SETTLE);
+    let retry = "trash-entry-delete-1-a";
+    let other = "trash-entry-delete-1-b";
+    let nodes = frame(cx);
+    assert!(pressable(&nodes, retry) && pressable(&nodes, other));
+    test_support::click(cx, retry);
+    test_support::click(cx, "prompt-confirm");
+    let (id, body) = one_delete(&mut helm);
+    assert_eq!(body["ids"], json!(["a"]));
+
+    test_support::advance(cx, SETTLE);
+    let nodes = frame(cx);
+    assert!(!pressable(&nodes, retry) && !pressable(&nodes, other));
+    assert!(painted(&nodes, "Retrying…"));
+    assert_eq!(
+        label(&nodes, retry),
+        "Retrying cleanup of a-20261113T174055Z"
+    );
+    assert_eq!(label(&nodes, other), "Retry cleanup of b-20261113T174055Z");
+    assert_eq!(
+        label(&nodes, "trash-entry-stuck-reason-1-a"),
+        "Permission denied"
+    );
+    let at = test_support::center(cx, retry);
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    test_support::click(cx, retry);
+    let help = cx.update(|window, cx| crate::layers::shown_tooltip(window, cx));
+    assert_eq!(help.unwrap().text.as_ref(), rules::RETRYING_HELP);
+    assert!(take(&mut helm).is_empty());
+
+    helm.reply(id, 503, Some(json!("host unavailable")));
+    test_support::settle(cx);
+    answer_reads(&mut helm, |_| listing(&stuck, false));
+    test_support::advance(cx, SETTLE);
+    let nodes = frame(cx);
+    assert!(pressable(&nodes, retry));
+    assert_eq!(label(&nodes, retry), "Retry cleanup of a-20261113T174055Z");
+    assert!(painted(&nodes, "Retry") && !painted(&nodes, "Retrying…"));
+}
+
 /// A failed removal can leave a hidden folder whose name differs from the row's. Show the
 /// escaped path but copy its original spelling. Copying leaves focus in place and must neither
 /// shift the next row nor start the pause that protects its Delete when rows move.
@@ -1427,8 +1481,8 @@ fn sizes_and_totals_move_no_row_beside_names_that_wrap() {
 /// between the rows that is left out lets a press land on the wrong row. This covers what no re-read can show alone
 /// in the dialog (a kept notice changes only with a delete, which pauses by itself) and every other word there is.
 /// The fingerprint covers the registry's error, a host's name, an entry's name, repository or archive time,
-/// its removal starting, a stuck folder's path, an issue's path, a kept notice's path, words or doubt, the note
-/// about the notices panel and the paragraph of a host over the bulk limit. It ignores pending reads, sizes,
+/// its removal starting, a stuck folder's path and retry progress, an issue's path, a kept notice's path, words or
+/// doubt, the note about the notices panel and the paragraph of a host over the bulk limit. It ignores pending reads, sizes,
 /// whether the host reports removal and an unread host turning out to hold nothing beside a kept notice.
 #[test]
 fn the_fingerprint_covers_everything_drawn_but_sizes_and_reads() {
@@ -1455,6 +1509,7 @@ fn the_fingerprint_covers_everything_drawn_but_sizes_and_reads() {
         pending: false,
         removing: false,
         deleting: false,
+        in_flight_ids: Default::default(),
         notice_error: None,
         notices: vec![notice],
         busy: false,
@@ -1470,7 +1525,7 @@ fn the_fingerprint_covers_everything_drawn_but_sizes_and_reads() {
             hosts_known: true,
             hosts_error: error.map(HostText::from_host),
             hosts: vec![host.clone()],
-            delete_in_flight: false,
+            delete_in_flight: host.deleting,
         };
         layout(&snapshot, None)
     };
@@ -1515,6 +1570,16 @@ fn the_fingerprint_covers_everything_drawn_but_sizes_and_reads() {
     let previous = of(&stuck, None);
     listed(&mut stuck).checkouts[0].path.push('x');
     assert_ne!(of(&stuck, None), previous, "stuck folder path");
+
+    // Only a listed checkout can change a button's width. A delete of the diagnostic
+    // ID alone leaves the layout unchanged even though it holds the same operation key.
+    stuck.deleting = true;
+    let idle_label = of(&stuck, None);
+    stuck.in_flight_ids.insert("u".into());
+    assert_eq!(of(&stuck, None), idle_label, "no button for a diagnostic");
+    stuck.in_flight_ids.clear();
+    stuck.in_flight_ids.insert("a".into());
+    assert_ne!(of(&stuck, None), idle_label, "Retry changes to Retrying…");
 
     // The same number of issues, drawn alike: only the paragraph that a host over the bulk limit gets is new.
     let mut full = host.clone();

@@ -228,6 +228,25 @@ pub(crate) struct Target {
     pub ids: Vec<String>,
 }
 
+/// Only Ready can open a Retry question. The notice also needs to distinguish work on
+/// this checkout from another cleanup that happens to keep its button disabled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RetryState {
+    Checking,
+    ReadFailed,
+    Disconnected,
+    Retrying,
+    HostNeedsUpdate,
+    TooManyCheckouts,
+    Unavailable,
+    BusyOtherCleanup,
+    HostBusy,
+    Ready(Target),
+}
+
+/// Both the notice and the Trash row can show the same outstanding request.
+pub(crate) const RETRYING_HELP: &str = "Retrying cleanup for this checkout.";
+
 /// One host's share of a confirmed delete, frozen when its question opens: what is sent ([`Target`]), and what the
 /// question says about it (the host's name and the totals of what is sent). A listing that changes while the question
 /// is up changes neither.
@@ -444,17 +463,60 @@ impl Snapshot {
             .map(|entry| HostText::from_host(entry.path.as_str()))
     }
 
-    /// The checkout `id` on `host` as the notices panel's Retry now would clean it now, or `None` while it may not: the
-    /// registry is read, no trash delete of this window's is in flight (one at a time, as for every entry's Delete),
-    /// and the host's listing shows the checkout stuck under its guards ([`HostSnapshot::retry_target`]).
-    pub(crate) fn retry_target(&self, host: i64, id: &str) -> Option<Target> {
-        if !self.hosts_known || self.delete_in_flight {
-            return None;
+    /// What Retry now can do for this notice, using the same listing as the Trash row.
+    /// A notice can stay unresolved long after a checkout stops being eligible for Retry.
+    pub(crate) fn retry_state(&self, host: i64, id: &str) -> RetryState {
+        if !self.hosts_known {
+            return if self.hosts_error.is_some() {
+                RetryState::ReadFailed
+            } else {
+                RetryState::Checking
+            };
         }
-        self.hosts
-            .iter()
-            .find(|shown| shown.id == host)
-            .and_then(|shown| shown.retry_target(id))
+        // A disconnected host has no listing, so it too can have pending set.
+        let Some(host) = self.reachable().find(|shown| shown.id == host) else {
+            return RetryState::Disconnected;
+        };
+        let listing = host.listed();
+        let checkout = listing.and_then(|list| list.checkouts.iter().find(|entry| entry.id == id));
+        // Keep showing progress through the periodic rechecks (R-63DS4). Before the host
+        // accepts the request the last listing can still show the original failure.
+        if host.in_flight_ids.contains(id) || checkout.is_some_and(|entry| entry.removing) {
+            return RetryState::Retrying;
+        }
+        if host.pending {
+            return RetryState::Checking;
+        }
+        let Some(listing) = listing else {
+            return RetryState::ReadFailed;
+        };
+        if !listing.reports_retired {
+            return RetryState::HostNeedsUpdate;
+        }
+        // The row decides eligibility. A target already proves the listing fits, so
+        // count distinct IDs here only when explaining a refusal.
+        let target = host.entry_target(id);
+        if target.is_none() && selection_size(listing) > MAX_SELECTION {
+            return RetryState::TooManyCheckouts;
+        }
+        if checkout.is_none_or(|entry| entry.stuck.is_none()) {
+            return RetryState::Unavailable;
+        }
+        if self.delete_in_flight {
+            return RetryState::BusyOtherCleanup;
+        }
+        if host.busy {
+            return RetryState::HostBusy;
+        }
+        target.map_or(RetryState::Unavailable, RetryState::Ready)
+    }
+
+    /// Recheck the same guards at the press that determined the notice's button and help.
+    pub(crate) fn retry_target(&self, host: i64, id: &str) -> Option<Target> {
+        match self.retry_state(host, id) {
+            RetryState::Ready(target) => Some(target),
+            _ => None,
+        }
     }
 
     /// Whether nothing `targets` name is left in any trash, so a question about them has lost its subject (R-2805S).
@@ -510,6 +572,9 @@ pub(crate) struct HostSnapshot {
     /// several hosts at once and its replies arrive one by one, so a single "the host being deleted on" would leave out
     /// all but one of them.
     pub deleting: bool,
+    /// The IDs sent to this host until its own reply arrives. Other hosts from the same
+    /// Delete all can still be outstanding when this set is empty.
+    pub in_flight_ids: HashSet<String>,
     pub notice_error: Option<HostText>,
     pub notices: Vec<Notice>,
     /// Other work holds the host's own key (its removal, say): the operation guard bulk cleanup shares.
@@ -550,20 +615,6 @@ impl HostSnapshot {
             incarnation: self.incarnation,
             ids: vec![checkout.id.clone()],
         })
-    }
-
-    /// The checkout `id` as the notices panel's Retry now would clean it now, or `None` while it may not (the old
-    /// `retry_target`): the listing comes from a host that reports retained removal records, the checkout is listed with
-    /// a failed cleanup (`stuck`), and the entry's own guards allow it ([`HostSnapshot::entry_target`]). R-8P5AM:
-    /// Retry now is "unavailable without a current connected listing showing that checkout stuck".
-    pub(crate) fn retry_target(&self, id: &str) -> Option<Target> {
-        let listing = self.listed()?;
-        let stuck = listing.reports_retired
-            && listing
-                .checkouts
-                .iter()
-                .any(|entry| entry.id == id && entry.stuck.is_some());
-        if stuck { self.entry_target(id) } else { None }
     }
 
     /// This host's share of a confirmed delete now, or `None` while its guards refuse (the old `target`): connected,
