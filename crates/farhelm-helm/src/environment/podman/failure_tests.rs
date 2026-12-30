@@ -123,6 +123,12 @@ struct State {
     absent_run: Option<(String, AbsentRun)>,
     fail_absence: bool,
     fail_image_absence: bool,
+    /// Damage an unrelated row after resolving the command's route. This
+    /// lets the command fail before cleanup tries to name its host.
+    corrupt_on_image_lookup: Option<HostId>,
+    /// A container can match several ancestors. The ordinary fake only
+    /// knows its immediate image, so allow explicit listings per ancestor.
+    ancestor_listings: HashMap<String, String>,
     hold_image_absence: bool,
     proxy: Option<BTreeMap<String, String>>,
     calls: Vec<Vec<String>>,
@@ -520,6 +526,21 @@ impl Commands {
                     state.fail_image_absence || (state.cleanup_fails && state.failed.is_some())
                 };
                 if refusing {
+                    let corrupt = self.state.lock().unwrap().corrupt_on_image_lookup.take();
+                    if let Some(host) = corrupt {
+                        assert_eq!(
+                            self.store
+                                .connection_for_test()
+                                .lock()
+                                .execute(
+                                    "UPDATE hosts SET entry_uuid = 'broken' WHERE id = ?1",
+                                    [host],
+                                )
+                                .unwrap(),
+                            1
+                        );
+                        assert!(self.store.list_hosts().await.is_err());
+                    }
                     return Ok(failure("image-absence-unanswered"));
                 }
                 Ok(output(if self.image(last).is_some() { 0 } else { 1 }, ""))
@@ -918,6 +939,8 @@ impl Commands {
                 Ok(output(0, &ids.join("\n")))
             }
             ("ps", _) => {
+                assert!(args.iter().any(|arg| arg == "--no-trunc"));
+                assert!(args.ends_with(&["--format".into(), "{{.ID}} {{.Names}}".into()]));
                 let ancestor = args
                     .iter()
                     .find_map(|arg| arg.strip_prefix("ancestor="))
@@ -926,14 +949,15 @@ impl Commands {
                     .image(ancestor)
                     .map(|image| image.id)
                     .unwrap_or_else(|| ancestor.into());
-                let users: Vec<_> = self
-                    .state
-                    .lock()
-                    .unwrap()
+                let state = self.state.lock().unwrap();
+                if let Some(listing) = state.ancestor_listings.get(&ancestor) {
+                    return Ok(output(0, listing));
+                }
+                let users: Vec<_> = state
                     .containers
                     .values()
                     .filter(|item| same_image(&item.image, &ancestor))
-                    .map(|item| item.id.clone())
+                    .map(|item| format!("{} {}", item.id, item.name))
                     .collect();
                 Ok(output(0, &users.join("\n")))
             }
@@ -2315,8 +2339,160 @@ async fn recipe_delete_drops_failure_only_state_for_a_removed_host() {
     );
 }
 
+/// Exercise the provider's own refusal, before the route combines it
+/// with any unfinished Tensorlake cleanup.
+async fn clean_recipe_images(f: &Fixture, name: &str) -> anyhow::Result<()> {
+    let builds = &f.provider.0.builds;
+    let guard = builds
+        .begin_delete(name, builds.import_generation(), f.harness.manager.events())
+        .unwrap();
+    f.provider.clean_images(name, &guard).await
+}
+
+/// Both images can be ancestors of one container. A rename between
+/// queries must not count it twice or use up another slot in the list.
+/// A container with no name still gets a slot, under its full ID.
+#[farhelm_testtrace::test]
+async fn recipe_delete_names_blocking_containers_once() {
+    let f = Fixture::new().await;
+    drop(f.prepare(&Progress::default()).await.unwrap());
+    assert!(
+        f.store
+            .update_alias(f.place, Some("Workshop"))
+            .await
+            .unwrap()
+    );
+    let before = f.recipe_state().await;
+    let images = [before.image.unwrap().id, before.prepared.unwrap().id];
+    assert_ne!(images[0], images[1]);
+    let [first, second] = images.each_ref().map(|id| f.commands.image(id).unwrap().id);
+    let unnamed = "b".repeat(64);
+    let shared = "a".repeat(64);
+    f.commands.state.lock().unwrap().ancestor_listings = HashMap::from([
+        (first, format!("{shared} worker\n{unnamed} \n")),
+        (
+            second,
+            format!(
+                "{shared} renamed\n{:064x} db\n{:064x} web\n{:064x} cache\n{:064x} sixth\n{:064x} seventh\n",
+                3, 4, 5, 6, 7
+            ),
+        ),
+    ]);
+    let reason = clean_recipe_images(&f, "dev")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(reason.starts_with("container host Workshop: "), "{reason}");
+    let users = format!("worker, {unnamed}, db, web, cache and 2 more");
+    assert!(reason.contains(&users), "{reason}");
+    assert!(!reason.contains("renamed"), "{reason}");
+    assert!(!reason.contains("place.example"), "{reason}");
+    assert!(
+        !reason.contains("sixth") && !reason.contains("seventh"),
+        "{reason}"
+    );
+    assert_eq!(f.recipe_state().await.retired_images, images);
+}
+
+/// A stale ownership record still requires cleanup. No host number
+/// can help the user find an entry that no longer exists.
+#[farhelm_testtrace::test]
+async fn recipe_delete_reports_a_removed_container_host() {
+    let f = Fixture::new().await;
+    let place = f.place;
+    f.store.remove_ssh_host(place).await.unwrap();
+    assert!(
+        f.store
+            .list_hosts()
+            .await
+            .unwrap()
+            .iter()
+            .all(|row| row.id != place)
+    );
+    f.store
+        .update_tensorlake_recipe_state("dev", move |_, state| {
+            state
+                .podman
+                .entry(place)
+                .or_default()
+                .retired_images
+                .push("a".repeat(64));
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(f.recipe_state().await.needs_cleanup());
+    let reason = clean_recipe_images(&f, "dev")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(reason.starts_with("a removed container host: "), "{reason}");
+    assert!(f.recipe_state().await.needs_cleanup());
+}
+
+/// Failure reporting must preserve Podman's reason if the registry
+/// becomes unreadable. A later cleanup with only a diagnostic to drop
+/// has no need for a route or host name and must still succeed.
+#[farhelm_testtrace::test]
+async fn recipe_cleanup_survives_an_unreadable_host_list() {
+    let f = Fixture::new().await;
+    let other = f
+        .store
+        .add_ssh_host("other.example", None, None)
+        .await
+        .unwrap();
+    f.provider
+        .edit("dev", f.place, |state| {
+            state.retired_images.push("a".repeat(64))
+        })
+        .await
+        .unwrap();
+    {
+        let mut model = f.commands.state.lock().unwrap();
+        model.fail_image_absence = true;
+        model.corrupt_on_image_lookup = Some(other);
+    }
+    let reason = clean_recipe_images(&f, "dev")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(reason.starts_with("a container host: "), "{reason}");
+    assert!(reason.contains("image-absence-unanswered"), "{reason}");
+    assert!(f.recipe_state().await.needs_cleanup());
+
+    // A separate recipe keeps the failed cleanup's ownership intact.
+    crate::environment::recipes::tests_support::create(&f.store, "other").await;
+    let place = f.place;
+    f.store
+        .update_tensorlake_recipe_state("other", move |_, state| {
+            state.podman.entry(place).or_default().last_failure = Some("old failure".into());
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let saved = f
+        .store
+        .tensorlake_recipe_state("other")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!saved.podman[&place].needs_cleanup());
+    assert!(f.store.list_hosts().await.is_err());
+    clean_recipe_images(&f, "other").await.unwrap();
+    assert!(
+        f.store
+            .tensorlake_recipe_state("other")
+            .await
+            .unwrap()
+            .unwrap()
+            .podman
+            .is_empty()
+    );
+}
+
 /// The first refusal (no account key) must not hide a second failed
-/// cleanup. An absent capture still needs consent on retry. Once confirmed,
+/// cleanup or expose the address behind its alias. An absent capture
+/// still needs consent on retry. Once confirmed,
 /// that cleanup must succeed independently of the missing account key. While the
 /// container host fails, the choice to forget the snapshot changes nothing.
 #[farhelm_testtrace::test]
@@ -2326,6 +2502,12 @@ async fn recipe_delete_names_each_failed_provider() {
     use farhelm_proto::http::{RECIPE_CAPTURE_CONFIRMATION_HEADER, TENSORLAKE_FORGET_HEADER};
 
     let f = Fixture::new().await;
+    assert!(
+        f.store
+            .update_alias(f.place, Some("Workshop"))
+            .await
+            .unwrap()
+    );
     let tag = format!(
         "localhost/farhelm-{}-software:interrupted",
         f.provider.tag().await.unwrap()
@@ -2408,6 +2590,9 @@ async fn recipe_delete_names_each_failed_provider() {
         text.contains("API key") && text.contains("image-absence-unanswered"),
         "{text}"
     );
+    assert!(text.contains("container host Workshop: "), "{text}");
+    assert!(!text.contains("place.example"), "{text}");
+    assert!(!text.contains(&format!("container host {place}")), "{text}");
     assert_eq!(
         f.store
             .tensorlake_recipe_row("dev")
