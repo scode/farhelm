@@ -521,8 +521,8 @@ function taskFields(e) {
 /** A hook can deny a tool without a live permission event. Keep an
  * explicit empty list distinct from missing evidence. Bound the frame
  * by keeping recent calls, but preserve whether an earlier refusal
- * lacked a safety check. Never copy tool_input (commands, file contents)
- * or shorten an ID, which could name another call. */
+ * lacked a safety check. Omit private inputs and call IDs. Without an
+ * agent ID, a child's call can be mistaken for the root's. */
 function denialFields(denials) {
   if (!Array.isArray(denials)) return {};
   const cut = Math.max(0, denials.length - 256);
@@ -536,7 +536,6 @@ function denialFields(denials) {
   const permission_denials = denials.slice(cut).map((denial) => {
     const reason = denial?.auto_mode_unchecked;
     return {
-      tool_use_id: resultId(denial?.tool_use_id),
       auto_mode_unchecked: reason === undefined || ["no_check_in_session", "no_verdict", "nobody_to_ask"].includes(reason)
         ? reason
         : "unknown",

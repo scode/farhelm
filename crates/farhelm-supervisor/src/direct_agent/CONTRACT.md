@@ -718,7 +718,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   post-gap read, and ignored `rawInput` and `_meta` in detail). Omit optional times before refusing an otherwise
   admissible request for size. On Claude (Farhelm) require the session folder, origin, exact tool and whole input to fit
   together. Allow only the exact live call once. Withdraw on abort, lost output or exit. Deny incomplete or oversized
-  requests and fail on ambiguous SDK request IDs (supported actions and receipts in detail).
+  requests and fail on ambiguous SDK request IDs (supported actions and receipts in detail). Report tool denials from
+  Claude's result and explain missing safety verdicts.
 
 **The protocol**
 
@@ -1658,6 +1659,10 @@ denies it alone. Checkpoint the choice with the reply (R-650Q4). Withdraw on cal
 or exit. Warn if the adapter declines an approval or the exchange ends without confirming it. Receipt doesn't mean the
 tool ran.
 
+A hook can refuse a tool before Farhelm sees a request. Use the result's denial list for the summary. It doesn't
+identify the requesting agent, so don't link a denial to a call by tool ID alone. Preserve evidence of a missing safety
+verdict even when the list is cut. A successful reply can carry an error for that reason.
+
 **Codex (Farhelm).** Keep one table of pending server requests per run, forms included (R-FW5K0). A second request with
 an outstanding server ID makes a reply ambiguous, even from another thread or for an unsupported method. Fail the
 exchange without answering it. Give each request a fresh local handle even if Codex reuses an ID after settlement.
@@ -1877,9 +1882,12 @@ test:claude/mod.rs::retiring_root_approval_preserves_child, test:claude/mod.rs::
 test:claude/mod.rs::root_request_cannot_replace_a_call, test:claude/mod.rs::adoption_checks_root_approval,
 test:claude/mod.rs::child_approval_budget_and_gap, test:claude/mod.rs::adoption_preserves_the_assigned_approval,
 test:runtime/tests.rs::claude_journal_overflow_retires_saved_requests,
-test:claude/mod.rs::approval_receipt_releases_one_slot, test:claude/mod.rs::child_write_requires_the_complete_action,
-test:claude/requests.rs::ask_rule_keeps_its_own_origin, test:claude-v1.test.mjs::ask rule context stays separate from
-the tool input, test:codex/recovery.rs::descending_pages_stop_at_the_open_turn_and_merge_by_both_ids,
+test:claude/turns.rs::unchecked_refusals_explain_result_errors,
+test:claude/turns.rs::denial_results_preserve_terminal_cause, test:claude-v1.test.mjs::result denials keep safety
+outcomes without call IDs or inputs, test:claude/mod.rs::approval_receipt_releases_one_slot,
+test:claude/mod.rs::child_write_requires_the_complete_action, test:claude/requests.rs::ask_rule_keeps_its_own_origin,
+test:claude-v1.test.mjs::ask rule context stays separate from the tool input,
+test:codex/recovery.rs::descending_pages_stop_at_the_open_turn_and_merge_by_both_ids,
 test:codex/recovery.rs::live_snapshots_win_except_for_a_withdrawal,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::execute_drawers_keep_the_approval_raw,
 test:codex/recovery.rs::only_a_completed_command_gets_an_orphan_finish,
