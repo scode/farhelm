@@ -35,8 +35,8 @@
 //!   by ID and removes the cached discovery row, so finishing cleanup cannot bring that row back during the outage.
 //! - **Delete always asks** inline under the list. The question names the sandbox, repeats its origin and last known
 //!   state, warns about possible use elsewhere and starts on Cancel (R-AGMPB). The answer acts on the row as it was
-//!   asked about. While a Delete is out, Refresh and every Delete are
-//!   unavailable. A row whose cleanup failed offers Retry cleanup, which asks the same question; a running cleanup shows
+//!   asked about. While a Delete is out, Refresh and every Delete are unavailable. Only the confirmed row says
+//!   Deleting…. A row whose cleanup failed offers Retry cleanup, which asks the same question. A running cleanup shows
 //!   Cleaning up…. Both come from the helm's list, so they survive closing Settings. A refused Delete shows the helm's
 //!   words under the list, and the helm's answer at its bound (the cleanup carries on) is such a refusal; either way the
 //!   list is read again, which shows how the cleanup stands, unless the key changed meanwhile ("A key change retires
@@ -141,8 +141,8 @@ pub(super) struct Sandboxes {
     question: Option<Inline<OrphanSandbox>>,
     /// The sandbox the last question asked about, whose failed cleanup's line the question replaces while it is open.
     asked: Option<String>,
-    /// Whether a Delete is out.
-    deleting: bool,
+    /// The sandbox whose Delete or Retry cleanup is out. The list stays busy even if a read drops that row.
+    deleting: Option<String>,
     /// Why the last Delete did not finish, until a later read shows its sandbox gone
     /// ([`Sandboxes::settle_delete_failure`]), the next Delete is asked or the key changes.
     delete_failure: Option<DeleteFailure>,
@@ -177,7 +177,7 @@ impl Sandboxes {
             sandboxed: None,
             question: None,
             asked: None,
-            deleting: false,
+            deleting: None,
             delete_failure: None,
             refresh_focus: choices::RefreshFocus::new(surface, cx),
             _account: observing,
@@ -354,7 +354,7 @@ impl Sandboxes {
     /// Refresh: read again. Does nothing while a read or a Delete is out, when Refresh is busy. Refresh is drawn only
     /// with a key saved, so that needs no check here.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.checking || self.deleting {
+        if self.checking || self.deleting.is_some() {
             return;
         }
         self.read(cx);
@@ -369,7 +369,7 @@ impl Sandboxes {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.deleting || row.cleanup == Some(OrphanCleanup::Running) {
+        if self.deleting.is_some() || row.cleanup == Some(OrphanCleanup::Running) {
             return;
         }
         self.delete_failure = None;
@@ -444,7 +444,7 @@ impl Sandboxes {
     /// the Delete's busy state.
     fn delete(&mut self, row: OrphanSandbox, cx: &mut Context<Self>) {
         self.asked = None;
-        if self.deleting {
+        if self.deleting.is_some() {
             return;
         }
         let id = row.id;
@@ -462,6 +462,7 @@ impl Sandboxes {
         };
         let list = cx.weak_entity();
         let key = self.key;
+        let target = id.clone();
         let sent = crate::operations::send_unordered(
             Method::Delete,
             path,
@@ -470,7 +471,7 @@ impl Sandboxes {
             cx,
             move |answer, cx| {
                 let _ = list.update(cx, |list, cx| {
-                    list.deleting = false;
+                    list.deleting = None;
                     let mut refused = None;
                     if list.key == key {
                         match answer {
@@ -497,7 +498,7 @@ impl Sandboxes {
                 });
             },
         );
-        self.deleting = sent;
+        self.deleting = sent.then_some(target);
         cx.notify();
     }
 
@@ -506,7 +507,7 @@ impl Sandboxes {
     /// question is not dismissed unanswered and a Delete still out is not closed over. An ordinary close does not wait
     /// for this (R-NR1D5).
     pub(super) fn delete_active(&self, cx: &App) -> bool {
-        self.deleting
+        self.deleting.is_some()
             || self
                 .question
                 .as_ref()
@@ -532,7 +533,7 @@ impl Sandboxes {
     }
 
     /// One row: the sandbox's name, its state with "from another helm" and its creation time (in `zone`, the viewer's),
-    /// a failed cleanup's reason, and Delete, Retry cleanup or Cleaning up….
+    /// a failed cleanup's reason, and the action or progress for this sandbox.
     fn row(&self, row: &OrphanSandbox, zone: Zone, cx: &Context<Self>) -> Div {
         let palette = theme::palette(cx);
         let id = format!("tensorlake-sandbox-{}", row.id);
@@ -573,6 +574,14 @@ impl Sandboxes {
                 "Delete this sandbox and its snapshots (asks to confirm)",
             ),
         };
+        // A fleet change can report cleanup running before Delete answers. That row already has
+        // the helm's progress and must give up focus to Refresh.
+        let running = row.cleanup == Some(OrphanCleanup::Running);
+        let (label, help) = if !running && self.deleting.as_deref() == Some(row.id.as_str()) {
+            ("Deleting…", "Deleting this sandbox and its snapshots")
+        } else {
+            (label, help)
+        };
         let weak = cx.weak_entity();
         let asked = row.clone();
         let delete = Button::new(
@@ -584,8 +593,8 @@ impl Sandboxes {
         .tier(Tier::Neutral)
         // Busy, not disabled, while a Delete is out, so the Delete that was confirmed gets focus back from the question
         // and keeps it (R-7P3DR); only a running cleanup offers nothing to press.
-        .busy(self.deleting)
-        .disabled(row.cleanup == Some(OrphanCleanup::Running))
+        .busy(self.deleting.is_some())
+        .disabled(running)
         .on_click(move |_, window, cx| {
             let mark = Mark::take(cx);
             let asked = asked.clone();
@@ -653,7 +662,7 @@ impl Render for Sandboxes {
             .compact()
             .focus(&self.refresh_focus.refresh)
             // Busy, not disabled, so a Refresh pressed by keyboard keeps focus while its read is out.
-            .busy(self.deleting || self.checking)
+            .busy(self.deleting.is_some() || self.checking)
             .on_click(move |_, _, cx| {
                 let _ = weak.update(cx, |list, cx| list.refresh(cx));
             })

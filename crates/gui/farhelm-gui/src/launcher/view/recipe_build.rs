@@ -125,9 +125,9 @@ impl Launcher {
         &self,
         recipe: &RecipeView,
         place: Option<&RecipePlaceView>,
-        cx: &App,
+        zone: local_time::Zone,
     ) -> Option<SnapshotBuild> {
-        let build = SnapshotBuild::new(recipe, place, &self.build_account(), local_time::zone(cx));
+        let build = SnapshotBuild::new(recipe, place, &self.build_account(), zone);
         build.missing().then_some(build)
     }
 
@@ -148,16 +148,27 @@ impl Launcher {
     }
 
     /// The builds on offer now, by recipe. None before the first push of the places, when nothing is known about any.
-    fn missing_builds(&self, cx: &App) -> Vec<(String, SnapshotBuild)> {
+    ///
+    /// Only a draw can refresh the platform zone (R-Z8AEY). Defer that read so ordinary host launches skip it.
+    fn missing_builds(
+        &self,
+        cx: &App,
+        zone: impl FnOnce(&App) -> local_time::Zone,
+    ) -> Vec<(String, SnapshotBuild)> {
         let recipes = match settings::recipe_places(cx) {
             RecipePlaces::Unknown => Vec::new(),
             RecipePlaces::Unreadable(..) | RecipePlaces::Listed(_) => self.recipes_to_build(cx),
         };
+        if recipes.is_empty() {
+            return Vec::new();
+        }
+        // Two failures in the same draw must agree on the zone even if a refresh comes due between rows (R-Y3VKS).
+        let zone = zone(cx);
         recipes
             .into_iter()
             .filter_map(|recipe| {
                 let place = settings::snapshot_place(&recipe.name, cx);
-                let build = self.missing_build(&recipe, place.as_ref(), cx)?;
+                let build = self.missing_build(&recipe, place.as_ref(), zone)?;
                 Some((recipe.name, build))
             })
             .collect()
@@ -175,7 +186,8 @@ impl Launcher {
         if self.recipe_builds.drawn.is_empty() || self.build_notice().is_none() {
             return;
         }
-        let offered = self.missing_builds(cx);
+        // Focus recovery uses only the names. The formatted times are discarded.
+        let offered = self.missing_builds(cx, |_| local_time::Zone::UTC);
         let before = self.recipe_builds.drawn.len();
         self.recipe_builds
             .drawn
@@ -254,7 +266,8 @@ impl Launcher {
             return;
         };
         let place = settings::snapshot_place(name, cx);
-        if let Some(build) = self.missing_build(&recipe, place.as_ref(), cx) {
+        // The press checks eligibility and discards the status text (R-Z8AEY).
+        if let Some(build) = self.missing_build(&recipe, place.as_ref(), local_time::Zone::UTC) {
             build.start(shown_missing, cx);
         }
         cx.notify();
@@ -274,7 +287,7 @@ impl Launcher {
             RecipePlaces::Unreadable(reason, _) => Some(reason),
             RecipePlaces::Unknown | RecipePlaces::Listed(_) => None,
         };
-        let builds = self.missing_builds(cx);
+        let builds = self.missing_builds(cx, local_time::zone);
         self.recipe_builds.drawn = builds.iter().map(|(name, _)| name.clone()).collect();
         let running = builds.iter().any(|(_, build)| build.building());
         let pulses = running && ticker::is_active(window, cx);

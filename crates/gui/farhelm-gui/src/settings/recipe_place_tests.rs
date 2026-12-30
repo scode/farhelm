@@ -83,7 +83,7 @@ fn prepared_status_keeps_readiness_last_checked_and_ages_display_only() {
         (Some(7300), "2 h ago"),
         (Some(86_500), "24 h ago"),
         (Some(86_501), "24 h ago"),
-        (None, "1969-12-31 19:01"),
+        (None, "at 1969-12-31 19:01"),
     ] {
         assert_eq!(
             prepared(&recipe, now),
@@ -262,10 +262,37 @@ fn prepared_status_explains_each_helm_stale_reason() {
     }
 }
 
+/// A failed replacement can sit above an older snapshot indefinitely. Age the failure on the shared clock,
+/// using its own local time if the clock can't tell us how long ago it happened.
+#[test]
+fn preparation_failure_ages_and_falls_back_to_local_time() {
+    let mut recipe = prepared_recipe();
+    recipe.preparation = PrepareView::Failed {
+        step: PrepareStep::Installing,
+        message: "no space".into(),
+        at: 200,
+    };
+    assert!(shows_age(&recipe, &details(&recipe)));
+    for (now, when) in [
+        (Some(240), "40 s ago"),
+        (Some(270), "1 min ago"),
+        (None, "at 1969-12-31 19:03"),
+    ] {
+        let (_, words, running) = prepared(&recipe, now);
+        assert!(!running);
+        assert!(
+            words.starts_with(&format!(
+                "Preparation failed {when} while installing Farhelm"
+            )),
+            "{words}"
+        );
+    }
+}
+
 /// A retained snapshot must not hide replacement work that runs or failed. Specified (the old
 /// `prepared_status_reports_all_phases_and_lazy_recovery`): each of the five phases shows as "Preparing for new hosts
 /// and sessions: <phase> (step n of 5)" with its elapsed time (never negative, left out without a clock), and is the
-/// running line. Only a live wait for a sandbox gets a busy note. Each failed phase is an error naming it with
+/// running line. Only a live wait for a sandbox gets a busy note. Each failure names its age and phase with
 /// the reason and the retry explanation. An interrupted preparation warns with the same explanation.
 #[test]
 fn prepared_status_reports_all_phases_and_lazy_recovery() {
@@ -319,7 +346,7 @@ fn prepared_status_reports_all_phases_and_lazy_recovery() {
             (
                 Tone::Error,
                 format!(
-                    "Preparation failed while {label} (step {} of 5): gateway refused. The next new host or session \
+                    "Preparation failed 1 s ago while {label} (step {} of 5): gateway refused. The next new host or session \
                      tries again.",
                     index + 1
                 ),

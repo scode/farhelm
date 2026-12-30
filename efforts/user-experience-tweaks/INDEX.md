@@ -5,7 +5,7 @@
 - [Agent commands](#agent-commands) (1)
 - [Agent setup and restart](#agent-setup-and-restart) (5)
 - [Checkouts and trash](#checkouts-and-trash) (6)
-- [Containers and sandboxes](#containers-and-sandboxes) (11)
+- [Containers and sandboxes](#containers-and-sandboxes) (7)
 - [Conversations and agent activity](#conversations-and-agent-activity) (11)
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
@@ -83,14 +83,6 @@
   waiting for the user to sign in, Settings, Containers and the launcher show a connection error from the Podman check
   and do not mention the sign-in.
 
-- [`leftover-delete-shows-no-progress.md`](leftover-delete-shows-no-progress.md) — After the user confirms Delete on a
-  leftover container, the question closes and the row stays unchanged for up to 20 seconds with every button greyed out
-  and no word that a deletion is running.
-
-- [`leftover-refresh-gives-no-sign.md`](leftover-refresh-gives-no-sign.md) — Pressing Refresh in Settings, Containers
-  leaves the old leftover list, 'None found' or an old error unchanged while it is read again, and the button stands
-  beside a different heading.
-
 - [`new-container-missing-without-reason.md`](new-container-missing-without-reason.md) — When no host passes its Podman
   check, or none has answered since Farhelm started, the Host menu leaves out New container and nothing says why, though
   the reason is known.
@@ -110,14 +102,6 @@
 - [`tensorlake-setup-omits-tl-instructions.md`](tensorlake-setup-omits-tl-instructions.md) — Setting up Tensorlake
   requires a command from its separate `tl` tool, but neither Settings nor the docs link to it or say how to install it
   and sign in (`settings/tensorlake_ssh_key.rs:75`).
-
-- [`old-preparation-failure-shows-no-time.md`](old-preparation-failure-shows-no-time.md) — A recipe's red 'Preparation
-  failed' line gives no time and stays until the next new host or session, so an old failure looks like a current one
-  (`settings/recipes/prepared.rs:104`).
-
-- [`leftover-sandbox-delete-shows-no-progress.md`](leftover-sandbox-delete-shows-no-progress.md) — After the user
-  confirms Delete on a leftover sandbox, the row still reads as before and buttons only turn unavailable, for up to 20
-  seconds (`settings/tensorlake_sandboxes.rs:413`).
 
 - [`snapshot-build-end-not-announced.md`](snapshot-build-end-not-announced.md) — When a snapshot build that takes many
   minutes finishes or fails, nothing outside the recipe screens says so, so an early failure can go unnoticed until the

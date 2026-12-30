@@ -180,7 +180,10 @@ credentials in the environments-credentials part.
   sent after it no longer has the container and does not name the container's host as not asked (other ends in detail).
   When a refresh or a finished Delete drops the container whose Delete has focus, or a host's **Keep sessions running**
   button disappears while holding focus (or either would get focus back when a dialog or Delete question closes), focus
-  goes to Refresh.
+  goes to the Refresh beside **Container hosts**. Each read of the leftover list shows Checking…. If every host was
+  asked and the list is empty, it shows "None found · checked HH:MM" in the viewer's local time. The small Refresh
+  beside the list heading does the same as the one beside **Container hosts**. While a confirmed Delete is out, its
+  row's busy button shows Deleting….
 - R-TV9YX: The leftovers list asks at once every container host whose latest Podman check since Farhelm started found it
   working, or that a container, recipe image or helper on record refers to (R-DNXMR covers the rest); a listing waiting
   over 20 seconds names the hosts that did not answer, and a Delete waiting that long says its host did not answer and
@@ -821,8 +824,11 @@ enforced_by: review
 
 **Settings → Containers** shows cached probe results per host and a refreshable **Containers not on this helm** list
 with confirmed Delete and retryable failure, following the sandbox-leftovers pattern, also for where focus goes when a
-refresh or a finished Delete drops a container (R-F17SX). Focus also goes to Refresh when a host's focused **Keep
-sessions running** button disappears (R-8A4M7).
+refresh or a finished Delete drops a container (R-F17SX). That focus goes to the Refresh beside **Container hosts**, as
+it does when a host's focused **Keep sessions running** button disappears (R-8A4M7). Each read of the leftover list
+shows Checking…. If every host was asked and the list is empty, it shows "None found · checked HH:MM" in the viewer's
+local time. The small Refresh beside the list heading does the same as the one beside **Container hosts**. While a
+confirmed Delete is out, its row's busy button shows Deleting….
 
 Each listed container shows the name of its container host, its recipe when labelled, what it was for in plain words
 (session container, image build helper, image preparation helper, or container), its last known state and its creation
@@ -842,6 +848,8 @@ next Delete is asked, or when Settings closes. Hosts keeps its own reason and Re
 The sandbox counterpart, in Settings → Tensorlake, is in the environments-recipes part.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::both_refresh_buttons_check_again_and_show_the_local_time,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_delete_marks_only_the_confirmed_container_on_its_host,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_leftover_delete_repeats_the_rows_escaped_details_and_keeps_them,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::only_rowless_helpers_with_matching_names_omit_the_unpushed_work_warning,
 test:crates/farhelm-helm/src/environment/podman/tests.rs::a_leftover_keeps_its_inspected_recipe_state_and_creation_time,

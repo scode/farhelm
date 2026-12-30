@@ -35,8 +35,7 @@ use crate::test_support::{
 
 // ---- A row's words, from its view alone ---------------------------------------------------------------------------
 
-/// [`recipes::snapshot_status`] with times in UTC: only the built line's time depends on the viewer's zone, and the
-/// tests that pin another zone say so.
+/// [`recipes::snapshot_status`] with build and failure times in UTC unless the test pins another zone.
 fn snapshot_status(view: &RecipeView) -> SnapshotStatus {
     recipes::snapshot_status(view, &details(view), view.cleanup_pending, Zone::UTC)
 }
@@ -201,11 +200,33 @@ fn container_bases_explain_their_provider_and_offer_no_tensorlake_build() {
     );
 }
 
+/// A failed rebuild leaves the previous snapshot in place. Settings and New sandbox must date the failure
+/// separately from that snapshot, in the same local zone, even across midnight.
+#[test]
+fn snapshot_failure_shows_the_local_minute() {
+    let recipe = managed(
+        Some(built(&["ripgrep", "git"])),
+        BuildView::Failed {
+            step: BuildStep::Packages,
+            message: "no space".into(),
+            at: 1_793_750_400,
+        },
+    );
+    let status = recipes::snapshot_status(
+        &recipe,
+        &details(&recipe),
+        recipe.cleanup_pending,
+        Zone::fixed(-5 * 3_600),
+    );
+    let failure = "Snapshot build failed at 2026-11-03 19:00 while installing packages (step 5 of 9): no space";
+    assert_eq!(line_texts(&status)[1], (Tone::Error, failure.into()));
+}
+
 /// This is the whole status vocabulary of the list, settled with the user in the old app: each state must offer
 /// exactly the build the helm accepts, and say what the user would otherwise have to find out from a bill. Specified
 /// (the old `snapshot_status_follows_the_build_state`): with no snapshot, "No snapshot yet" and Build; built, when (to
 /// the minute, in the viewer's local time, with no zone named) and with which agents, and Rebuild; a running build
-/// keeps the built line, adds its step as "step n of 9", pulses, and offers nothing; a failed one names its step and
+/// keeps the built line, adds its step as "step n of 9", pulses, and offers nothing; a failed one names its time, step and
 /// the reason, with Retry; an interrupted one offers Retry; changed packages (in any order counts as unchanged) and a
 /// smaller disk warn, and pending cleanup adds a muted line; image and snapshot bases offer the same build as managed
 /// Ubuntu.
@@ -274,7 +295,7 @@ fn snapshot_status_follows_the_build_state() {
         (
             vec![(
                 Tone::Error,
-                "Snapshot build failed while installing packages (step 5 of 9): E: Unable to locate package nope"
+                "Snapshot build failed at 1970-01-01 00:00 while installing packages (step 5 of 9): E: Unable to locate package nope"
                     .into()
             )],
             Some(BuildAction::Retry)
