@@ -781,6 +781,211 @@ impl Harness<'_> {
     }
 }
 
+/// The action has to precede the agent's words, since the description alone can fill the window.
+/// Hovering either row discloses its complete escaped text, even if the menu cuts it short.
+#[test]
+fn agent_command_help_names_the_action_before_the_escaped_command() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut meta = commands(&["read"]);
+        let body = "Compare the plans. ".repeat(150);
+        meta.commands.push(command(
+            "review",
+            Some(&format!("{body}end\u{200b}\u{202e}")),
+        ));
+        h.open_menu(meta, "/re");
+        let action = "Send this command to the agent as a prompt";
+        assert_eq!(
+            h.hover_help(&agent_row("read")),
+            format!("{action}\n\n/read")
+        );
+        assert_eq!(
+            h.hover_help(&agent_row("review")),
+            format!("{action}\n\n/review — {body}end<U+200B><U+202E>")
+        );
+        let detail = h.only_line("direct-agent-slash-command-review-help");
+        assert!(detail.text.contains("end<U+200B><U+202E>"));
+        assert!(
+            detail.bounds.size.height
+                > crate::theme::metrics::TOOLTIP_LINE_HEIGHT
+                    * crate::theme::metrics::TOOLTIP_MAX_LINES as f32
+        );
+        let first = h.only_line("direct-agent-slash-command-review-action");
+        assert_eq!(first.text, action);
+        assert_eq!(first.visible_bounds, first.bounds);
+        assert!(first.bounds.bottom() <= detail.bounds.top());
+    });
+}
+
+/// Both descriptions exceed the eight-line cap. Even the shorter command name leaves enough
+/// text to exercise the full height of the highlighted row.
+fn long_commands() -> SessionMeta {
+    let description = "Review each change against the plan. ".repeat(90);
+    SessionMeta {
+        commands: ["read", "review"]
+            .map(|name| command(name, Some(&description)))
+            .into(),
+        ..SessionMeta::default()
+    }
+}
+
+/// A keyboard user gets eight lines on the highlight while other rows stay compact. Measure
+/// the row itself as well as the text so a clipped but still oversized row can't pass.
+#[test]
+fn only_the_highlighted_agent_command_wraps() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.open_menu(long_commands(), "/re");
+        for (current, other) in [("read", "review"), ("review", "read")] {
+            let row = agent_row(current);
+            assert_eq!(
+                h.read(|v, _| v.presented_highlight("/re")),
+                Some(row.clone())
+            );
+            let tall = h.element_bounds(&row);
+            let short = h.element_bounds(&agent_row(other));
+            let nodes = test_support::frame(h.cx);
+            let words = |id: &str| {
+                crate::session_list::tests::texts_within(&nodes, id)
+                    .into_iter()
+                    .find(|line| line.text.starts_with('/'))
+                    .unwrap()
+            };
+            let single = words(&agent_row(other));
+            let wrapped = words(&row);
+            let cap = single.bounds.size.height * crate::theme::metrics::TOOLTIP_MAX_LINES as f32;
+            assert_eq!(wrapped.bounds.size.height, cap);
+            assert!(wrapped.text.ends_with('…'));
+            let extra = cap - single.bounds.size.height;
+            assert!(
+                (tall.size.height - short.size.height - extra).abs() <= px(1.),
+                "{tall:?} vs {short:?}"
+            );
+            if current == "read" {
+                assert!(h.editor_focused());
+                keys(h.cx, "down");
+                h.present();
+            }
+        }
+    });
+}
+
+/// Down can put the second command under the first one's center without moving the menu.
+/// The same click must do nothing before presentation and send the second command afterwards.
+#[test]
+fn a_click_waits_for_the_wrapped_highlight_to_be_shown() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        // Keep both commands fully visible in both layouts. A scroll would reject the click
+        // independently of the change in the rows' bounds. Equal-width names keep the line count equal.
+        let description = "Review each change against the plan. ".repeat(4);
+        let mut meta = commands(&["read1", "read2"]);
+        for entry in &mut meta.commands {
+            entry.description = Some(description.clone());
+        }
+        h.open_menu(meta, "/re");
+        h.menu_stands_still();
+        let before = h.element_bounds(slash::MENU_ID);
+        let at = h.element_bounds(&agent_row("read1")).center();
+        assert!(before.contains(&at));
+        assert_eq!(h.read(|v, _| v.presented_in_view("/re")).unwrap().len(), 2);
+        assert!(h.editor_focused());
+        h.cx.simulate_keystrokes("down");
+        settle(h.cx);
+        assert_eq!(h.element_bounds(slash::MENU_ID), before);
+        assert!(h.element_bounds(&agent_row("read2")).contains(&at));
+        assert_eq!(h.read(|v, _| v.drawn_in_view("/re")).unwrap().len(), 2);
+        assert_eq!(
+            h.read(|v, _| v.presented_highlight("/re")),
+            Some(agent_row("read1"))
+        );
+        h.cx.simulate_click(at, Modifiers::none());
+        settle(h.cx);
+        assert!(h.sent().is_empty());
+        assert_eq!(h.draft_text(), "/re");
+        h.present();
+        assert_eq!(
+            h.read(|v, _| v.presented_highlight("/re")),
+            Some(agent_row("read2"))
+        );
+        h.cx.simulate_click(at, Modifiers::none());
+        settle(h.cx);
+        assert_eq!(h.sent(), [send_prompt("/read2")]);
+    });
+}
+
+/// A row that fit near the bottom as a single line can overflow when Down highlights it.
+/// The scroller must reveal the newly laid-out row, including its last line.
+#[test]
+fn the_bottom_command_scrolls_into_view_as_it_wraps() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut meta = commands(&["r1", "r2", "r3", "r4"]);
+        meta.commands
+            .push(command("review", Some(&"Review the plan. ".repeat(40))));
+        h.open_menu(meta, "/r");
+        assert!(h.editor_focused());
+        keys(h.cx, "down down down");
+        h.present();
+        assert_eq!(
+            h.read(|v, _| v.presented_highlight("/r")),
+            Some(agent_row("r4"))
+        );
+        let id = agent_row("review");
+        let before = h.element_bounds(&id);
+        let initial = h.element_bounds(slash::MENU_ID);
+        assert!(before.top() >= initial.top() && before.bottom() <= initial.bottom());
+        keys(h.cx, "down");
+        h.present();
+        let row = h.element_bounds(&id);
+        let list = h.element_bounds(slash::MENU_ID);
+        assert!(before.size.height < row.size.height);
+        // The popover itself grows upward. Only a change relative to its top proves scrolling.
+        assert!(before.top() - initial.top() + row.size.height > list.size.height);
+        assert!(
+            row.top() >= list.top() && row.bottom() <= list.bottom(),
+            "{row:?} in {list:?}"
+        );
+        assert_eq!(h.read(|v, _| v.presented_highlight("/r")), Some(id));
+    });
+}
+
+/// A wrapped default taller than the viewport has to be usable on the first Enter. Exercise
+/// the top-edge exception without an arrow pick, which would run even a wholly offscreen row.
+#[test]
+fn an_oversized_agent_command_runs_on_the_first_enter() {
+    for foot in [false, true] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.open_menu(long_commands(), "/");
+            let below = below_menu(&mut h);
+            let room = slash::MENU_MIN_ROOM + if foot { slash::MENU_FOOT_HEIGHT } else { 0. };
+            h.resize(below + room);
+            assert!(h.editor_focused());
+            h.type_in("re");
+            h.present();
+            assert_eq!(menu_room(&mut h), room);
+            assert_eq!(h.has_element(MENU_HINT_ID), foot);
+            let list = h.element_bounds(slash::MENU_ID);
+            let id = agent_row("read");
+            assert_eq!(
+                h.read(|v, _| v.presented_highlight("/re")),
+                Some(id.clone())
+            );
+            let row = h.element_bounds(&id);
+            assert!(row.size.height > list.size.height);
+            assert!(
+                (row.top() - list.top()).abs() <= px(0.5),
+                "{row:?} in {list:?}"
+            );
+            let pill = h.only_line(&slash::origin_pill_id(&id));
+            assert_eq!(pill.visible_bounds, pill.bounds);
+            keys(h.cx, "enter");
+            assert_eq!(h.sent(), [send_prompt("/read")]);
+        });
+    }
+}
+
 /// Settings can change independently of what the user is aiming at. Keep the choices, order,
 /// current marker and highlight until the user edits. Filter that same list on the edit.
 #[gpui::test]

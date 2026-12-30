@@ -29905,9 +29905,8 @@ fn a_typed_clear_runs_farhelms_clear_whatever_the_agent_advertises(cx: &mut Test
 /// write one to look like a built-in, so it keeps a slot of its own (R-QHC43, R-44AXK). Truncation is a matter of
 /// text layout, hence the real text system (R-VE9DD).
 ///
-/// Spec: with the agent advertising `review` with a description far longer than the menu is wide, `/re` lists its row,
-/// whose words are cut with an ellipsis inside the row, and whose pill draws the agent's name whole, inside the row,
-/// to the right of the words and not clipped.
+/// Spec: the description ends in an ellipsis on one line until Down highlights the row. The pill stays
+/// whole to the right of the words even when the description wraps.
 #[test]
 fn a_long_description_never_cuts_the_origin_pill() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -29915,35 +29914,54 @@ fn a_long_description_never_cuts_the_origin_pill() {
         let mut meta = settings();
         let description =
             "Review the working tree against the plan and report every finding ".repeat(6);
+        meta.commands.push(command("read", None));
         meta.commands
             .push(command("review", Some(description.trim_end())));
         h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
         h.choose();
         h.type_in("/re");
-        assert_eq!(h.menu_rows().len(), 1, "the premise: one row listed");
+        assert_eq!(h.menu_rows().len(), 2);
+        h.present();
         let id = "direct-agent-slash-command-review";
-        let pill = h.only_line(&super::slash::origin_pill_id(id));
-        let nodes = test_support::frame(h.cx);
-        let words: Vec<_> = crate::session_list::tests::texts_within(&nodes, id)
-            .into_iter()
-            .filter(|line| line.text != pill.text)
-            .collect();
-        let [words] = words.as_slice() else {
-            panic!("expected one line of words, got {words:?}");
-        };
-        let row = test_support::bounds(h.cx, id);
-        // The drawn line holds the host sentence's direction isolates around the agent's parts.
-        assert!(
-            words.text.contains("review") && words.text.ends_with('…'),
-            "the premise: the words are cut: {words:?}"
-        );
-        assert_eq!(pill.text, agent_name());
-        assert!(
-            pill.bounds.left() >= words.bounds.right()
-                && pill.bounds.right() <= row.right()
-                && pill.visible_bounds.size.width + px(0.5) >= pill.bounds.size.width,
-            "the pill is whole, inside the row, after the words: {pill:?} {words:?} in {row:?}"
-        );
+        let compact = h.element_bounds(&agent_row("read")).size.height;
+        for selected in [false, true] {
+            if selected {
+                assert!(h.editor_focused());
+                keys(h.cx, "down");
+                h.present();
+            }
+            assert_eq!(
+                h.read(|v, _| v.presented_highlight("/re")),
+                Some(agent_row(if selected { "review" } else { "read" }))
+            );
+            let pill = h.only_line(&super::slash::origin_pill_id(id));
+            let nodes = test_support::frame(h.cx);
+            let words: Vec<_> = crate::session_list::tests::texts_within(&nodes, id)
+                .into_iter()
+                .filter(|line| line.text != pill.text)
+                .collect();
+            let [words] = words.as_slice() else {
+                panic!("expected one command sentence, got {words:?}");
+            };
+            let row = test_support::bounds(h.cx, id);
+            if selected {
+                assert!(row.size.height > compact);
+            } else {
+                assert_eq!(row.size.height, compact);
+            }
+            // The drawn line holds the host sentence's direction isolates around the agent's parts.
+            assert!(
+                words.text.contains("review") && (selected || words.text.ends_with('…')),
+                "expected review, truncated when unselected: {words:?}"
+            );
+            assert_eq!(pill.text, agent_name());
+            assert!(
+                pill.bounds.left() >= words.bounds.right()
+                    && pill.bounds.right() <= row.right()
+                    && pill.visible_bounds.size.width + px(0.5) >= pill.bounds.size.width,
+                "the pill is whole, inside the row, after the words: {pill:?} {words:?} in {row:?}"
+            );
+        }
     });
 }
 
