@@ -784,7 +784,7 @@ pub(crate) fn kept_bar(
 pub(crate) enum Picker {
     /// The compact opener in the session details bar.
     Details,
-    /// The chip on a live recording's pill, with the name saved when the input opened.
+    /// The chip names the expected input until the recorder reports which one it opened.
     Recording { label: Line, on_dark: bool },
     /// The button on a kept recording's bar. No input is open, so it names none. `refused` says why the agent can't
     /// take the recording. When choosing a microphone would continue this recording ([`Stopped::microphone`]),
@@ -867,22 +867,58 @@ impl RenderOnce for Picker {
     }
 }
 
-/// Settings and the microphone menus keep UIDs out of the display text. A name can
-/// contain invisible characters or be shared by several devices.
-pub(crate) fn devices(cx: &App) -> Result<Vec<(String, HostText)>, String> {
+/// Keep the UID for selection. A name can contain invisible characters
+/// or be shared by several devices, including the current default.
+pub(crate) struct ListedDevice {
+    pub uid: String,
+    pub name: HostText,
+    pub default: bool,
+}
+
+/// Each picker gets the default and the devices it can pin in one query.
+pub(crate) fn devices(cx: &App) -> Result<Vec<ListedDevice>, String> {
     let recorder = super::recorder(cx).ok_or("Voice dictation is unavailable.")?;
     Ok(recorder
         .devices()?
         .into_iter()
-        .map(|device| (device.uid, HostText::from_host(device.name)))
+        .map(|device| ListedDevice {
+            uid: device.uid,
+            name: HostText::from_host(device.name),
+            default: device.default,
+        })
         .collect())
+}
+
+/// In a picker the choice comes first. The name only describes where
+/// System Default points as of this query.
+pub(crate) fn system_default_sentence(
+    id: &'static str,
+    default: Option<&HostText>,
+) -> HostSentence {
+    let label = HostSentence::new(id).text("System Default");
+    match default {
+        Some(name) if !name.raw().is_empty() => label.text(" (").host(name).text(")"),
+        _ => label,
+    }
+}
+
+/// Lead with the device name so the narrow chip can truncate the suffix
+/// and still tell the user which microphone is recording.
+pub(crate) fn pill_default_label(default: Option<&HostText>) -> Line {
+    match default {
+        Some(name) if !name.raw().is_empty() => HostSentence::new("voice-mic")
+            .host(name)
+            .text(" (System Default)")
+            .into(),
+        _ => "System Default".into(),
+    }
 }
 
 /// Each open snapshots the available inputs. The current selection still
 /// follows the helm while this list is open, including a pending save.
 struct Menu {
     continues: Option<RecordingId>,
-    items: Vec<(Option<String>, Option<HostSentence>, FocusHandle)>,
+    items: Vec<(Option<String>, HostSentence, FocusHandle)>,
     layer: Option<LayerId>,
     scroll: ScrollHandle,
 }
@@ -909,14 +945,17 @@ fn open_menu(
 ) -> Option<LayerId> {
     let mark = Mark::take(cx);
     let first = cx.focus_handle().tab_stop(true);
-    let mut items = vec![(None, None, first.clone())];
-    match devices(cx) {
-        Ok(devices) => items.extend(devices.into_iter().map(|(uid, name)| {
-            let name = HostSentence::new("voice-device").host(&name);
-            (Some(uid), Some(name), cx.focus_handle().tab_stop(true))
-        })),
-        Err(reason) => picker_error("Only System Default is available here.", reason, cx),
-    }
+    let devices = devices(cx).unwrap_or_else(|reason| {
+        picker_error("Only System Default is available here.", reason, cx);
+        Vec::new()
+    });
+    let default = devices.iter().find(|d| d.default).map(|d| &d.name);
+    let label = system_default_sentence("voice-default", default);
+    let mut items = vec![(None, label, first.clone())];
+    items.extend(devices.into_iter().map(|device| {
+        let name = HostSentence::new("voice-device").host(&device.name);
+        (Some(device.uid), name, cx.focus_handle().tab_stop(true))
+    }));
     let menu = cx.new(|_| Menu {
         continues,
         items,
@@ -945,17 +984,14 @@ impl Render for Menu {
                 |uid| format!("voice-device-{uid}"),
             );
             let uid = uid.clone();
-            let label = name
-                .clone()
-                .map_or_else(|| "System Default".into(), Line::from);
             MenuItem::choice(
                 id,
-                label.accessible_text(),
-                HoverHelp::line(label),
+                name.accessible_name(),
+                HoverHelp::sentence(name.clone()),
                 Role::MenuListOption,
                 uid == selected,
             )
-            .when_some(name.clone(), MenuItem::drawn_label)
+            .drawn_label(name.clone())
             .focus(handle)
             .on_click(move |_, window, cx| {
                 if let Some(layer) = layer {

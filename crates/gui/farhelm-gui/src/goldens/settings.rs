@@ -1134,8 +1134,8 @@ pub(super) fn settings_credential_editor_setup(
     );
 }
 
-/// A working microphone list with the saved input missing. A failed enumeration
-/// would add an unrelated error under the picker.
+/// A working microphone list with the saved input missing. Even with a known
+/// system default, the picker must still report the missing pin.
 struct VoiceInputs;
 
 impl crate::voice::VoiceRecorder for VoiceInputs {
@@ -1143,6 +1143,7 @@ impl crate::voice::VoiceRecorder for VoiceInputs {
         Ok(vec![crate::voice::InputDevice {
             uid: "usb".into(),
             name: "Studio USB Microphone".into(),
+            default: true,
         }])
     }
 

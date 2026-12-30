@@ -22,12 +22,13 @@ connection for dictation.
   Release all modifiers and press anew. With none held the first deliberate press works immediately.
 - R-AM5N4: Rebind in Settings to a side-specific modifier, modifier chord or F5–F12, excluding fixed shortcuts. Escape
   cancels rebinding without closing Settings. Keyboard shortcuts shows the current binding on macOS.
-- R-PPJJJ: Choose the system default or pin a microphone from the recording pill, session bar or Settings. Switching
-  works live. Report a missing input without falling back, and offer the other microphones there for as long as the
-  message stays (R-EF4P7). When a microphone fails, disconnects or can't be replaced, keep what was recorded (R-3J7J9).
-  Choosing a microphone from the kept recording's bar then continues it hands-free. Settings and the session bar only
-  save the choice and switch an already-live recording. An attempt to open one ends after ten minutes with an error and
-  keeps earlier audio (R-2P4J5).
+- R-PPJJJ: Choose the system default or pin a microphone from the recording pill, session bar or Settings. The menu and
+  Settings name the current default when known. The pill names the input it opened (R-EF4P7). Switching works live.
+  Report a missing input without falling back, and offer the other microphones there for as long as the message stays
+  (R-EF4P7). When a microphone fails, disconnects or can't be replaced, keep what was recorded (R-3J7J9). Choosing a
+  microphone from the kept recording's bar then continues it hands-free. Settings and the session bar only save the
+  choice and switch an already-live recording. An attempt to open one ends after ten minutes with an error and keeps
+  earlier audio (R-2P4J5).
 - R-CTAZT: You can edit or reset the preamble. The configuration bundle carries the shortcut and preamble and leaves the
   microphone choice local. Apply the same validation on import, including the 2,000-character ASCII allowlist.
 - R-EF4P7: Only the first real audio buffer turns amber Opening microphone into green Listening. Show elapsed time
@@ -156,10 +157,11 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::voice_reservations_cover_fixed
 
 ### R-PPJJJ: Choosing an input
 
-System Default follows the current macOS input. Choosing a particular microphone pins its CoreAudio UID. Query inputs
-afresh on opening Voice in Settings, opening a picker and starting capture. Escape device names for display (R-07RYQ).
-The recording pill's device chip, the compact button in the session details bar and Settings share the choice. A change
-during capture switches microphones without restarting the app. Omit the resting button on Linux.
+System Default follows the current macOS input. The menu and Settings show the name from their last query beside System
+Default, or just System Default if the name is unknown. Choosing a particular microphone pins its CoreAudio UID. Query
+inputs afresh on opening Voice in Settings, opening a picker and starting capture. Escape device names for display
+(R-07RYQ). The recording pill's device chip, the compact button in the session details bar and Settings share the
+choice. A change during capture switches microphones without restarting the app. Omit the resting button on Linux.
 
 If the pinned device is missing or disconnects, report it in the recording pill and offer System Default and the other
 connected microphones right there. A microphone list opened there never closes because its message timed out. R-EF4P7
@@ -170,6 +172,8 @@ session details bar only save the choice and switch an already-live recording. E
 ten-minute limit. If it expires, keep the earlier audio and report the error (R-2P4J5).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_error_outlasts_the_picker,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_menu_refreshes_the_default_without_relabelling_the_recording,
+test:crates/gui/farhelm-gui/src/settings/voice_tests.rs::system_default_follows_the_last_input_query,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_switch_keeps_the_audio_and_the_limit,
 test:crates/gui/farhelm-gui/src/settings/voice_tests.rs::opening_the_list_refreshes_inputs_and_a_refusal_restores_the_pin,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_switches_the_live_microphone_after_save,
@@ -228,12 +232,17 @@ announcing readiness again.
 In a terminal, pulse an inset amber glow inside any host frame, then show steady green. Float the interactive pill at
 bottom center inside the pane, below dialogs, menus and link disclosures. Neither the grid nor the PTY changes size. In
 a directly integrated agent show the status above the composer in normal flow. Show the input and elapsed seconds, plus
-Send and Cancel in hands-free mode. Show the RMS level only while the window is active and motion isn't reduced. Leave
-out the track and fill otherwise without moving the controls, since an empty bar looks like a dead microphone. A kept
-recording takes the same place with its own controls (R-3J7J9), without taking focus. Use the shared one-second clock
-for elapsed time. Animate only in active windows, at most ten times a second, and stay static under reduced motion.
+Send and Cancel in hands-free mode. For System Default, show the name of the input the recording opened ahead of “System
+Default” on the chip. Keep that name even if the Mac's default changes later. The chip can cut a long name short. Show
+it in full in hover help and the accessible name. If the input name is unknown, show just System Default. Show the RMS
+level only while the window is active and motion isn't reduced. Leave out the track and fill otherwise without moving
+the controls, since an empty bar looks like a dead microphone. A kept recording takes the same place with its own
+controls (R-3J7J9), without taking focus. Use the shared one-second clock for elapsed time. Animate only in active
+windows, at most ten times a second, and stay static under reduced motion.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_meter_leaves_the_buttons_in_place,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_names_the_bound_default,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_forgets_an_unconfirmed_default,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::voice_dismiss_does_not_follow_a_replacement,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_dismiss_spares_the_terminal,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_error_outlasts_the_picker,

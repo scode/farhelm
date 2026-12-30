@@ -533,6 +533,11 @@ mod mac {
 
     /// Read a fresh snapshot for each picker. Names remain raw here (R-07RYQ).
     fn devices() -> Result<Vec<InputDevice>, String> {
+        // A missing default leaves every connected input available to pin.
+        // Only opening System Default in resolve requires this read to succeed.
+        let default = property(SYSTEM, b"dIn ", b"glob")
+            .ok()
+            .and_then(|ids| ids.first().copied());
         let mut inputs = Vec::new();
         for id in property(SYSTEM, b"dev#", b"glob")? {
             // One driver may fail a query, or the device may be gone by
@@ -540,7 +545,11 @@ mod mac {
             if has_input(id).unwrap_or(false)
                 && let (Ok(uid), Ok(name)) = (text(id, b"uid "), text(id, b"lnam"))
             {
-                inputs.push(InputDevice { uid, name });
+                inputs.push(InputDevice {
+                    uid,
+                    name,
+                    default: default == Some(id),
+                });
             }
         }
         Ok(inputs)
@@ -799,11 +808,17 @@ mod mac {
         if stopping(control) {
             return Ok(());
         }
+        let system_default = uid.is_none();
         let (id, uid) = resolve(uid)?;
         if stopping(control) {
             return Ok(());
         }
         let mut queue = Queue::open(&uid, events)?;
+        // The default may have changed during the permission prompt. Name
+        // the device this queue bound, even if macOS has moved on again.
+        if system_default {
+            let _ = events.try_send(VoiceEvent::Bound(text(id, b"lnam").ok()));
+        }
         if stopping(control) {
             return Ok(());
         }

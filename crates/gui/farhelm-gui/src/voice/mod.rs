@@ -31,6 +31,8 @@ pub const MAX_SAMPLES: usize = SAMPLE_RATE as usize * 60 * 10;
 pub struct InputDevice {
     pub uid: String,
     pub name: String,
+    /// The system default at enumeration time. If unknown, no input is marked.
+    pub default: bool,
 }
 
 /// Cancelling a capture drops its receiver immediately. The user still
@@ -41,7 +43,7 @@ pub struct VoiceEvents {
 }
 
 impl VoiceEvents {
-    /// Ready and the terminal event belong only to this capture.
+    /// Even a late binding or readiness report belongs only to this capture.
     pub fn try_send(
         &self,
         event: VoiceEvent,
@@ -78,6 +80,10 @@ pub fn events(cx: &App) -> (VoiceEvents, async_channel::Receiver<VoiceEvent>) {
 /// Only a nonempty audio buffer makes a microphone ready. An open request
 /// can fail or be stopped before that happens.
 pub enum VoiceEvent {
+    /// The raw name of the input opened for System Default. None clears
+    /// the provisional name if the recorder couldn't read the bound one.
+    /// This says nothing about whether any audio has arrived.
+    Bound(Option<String>),
     Ready,
     /// Audio since the last delivery, about every 100 ms while recording.
     /// A microphone failure preserves these. Quit or a crash can lose what isn't saved yet.
@@ -108,7 +114,8 @@ pub trait VoiceRecorder {
     /// Enumerate current inputs on demand so newly connected devices appear.
     fn devices(&self) -> Result<Vec<InputDevice>, String>;
 
-    /// None follows the system default. A missing pinned UID must fail.
+    /// None follows the system default. Report [VoiceEvent::Bound] when
+    /// opening that input succeeds. A missing pinned UID must fail.
     /// `remaining` is the prompt's sample budget after any earlier devices.
     /// Success means opening has started. Wait for [VoiceEvent::Ready] before
     /// telling the user to speak.

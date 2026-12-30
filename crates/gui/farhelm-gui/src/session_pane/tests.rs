@@ -2995,6 +2995,9 @@ mod voice {
         starts: RefCell<Vec<Start>>,
         /// What macOS calls the one device, or "USB".
         name: Cell<Option<&'static str>>,
+        /// A missing default still leaves the USB microphone available to pin.
+        default: Cell<bool>,
+        list_error: Cell<bool>,
     }
 
     struct Start {
@@ -3013,9 +3016,13 @@ mod voice {
 
     impl VoiceRecorder for Mic {
         fn devices(&self) -> Result<Vec<InputDevice>, String> {
+            if self.list_error.get() {
+                return Err("Can't list microphones.".into());
+            }
             Ok(vec![InputDevice {
                 uid: "usb".into(),
                 name: self.name.get().unwrap_or("USB").into(),
+                default: self.default.get(),
             }])
         }
         fn start(
@@ -3182,6 +3189,164 @@ mod voice {
             assert!(test_support::drawn(fleet.cx, "voice-level"));
             assert_eq!(buttons(fleet.cx), positions);
         }
+    }
+
+    /// Permission can take long enough for the default to change. Name the
+    /// input we opened first on the narrow chip and in full on hover and
+    /// for assistive technology. Binding alone doesn't mean we have audio.
+    #[test]
+    fn voice_pill_names_the_bound_default() {
+        use crate::host_text::tests::paints_isolated;
+        use crate::session_list::tests::texts_within;
+        use crate::test_support::label;
+
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let (mut fleet, mic, _transfers) = live(cx);
+            mic.default.set(true);
+            hands_free_opening(&mut fleet);
+            assert_eq!(mic.starts.borrow()[0].uid, None);
+            assert_eq!(
+                label(fleet.cx, "voice-input").as_deref(),
+                Some("Microphone: USB (System Default)")
+            );
+            mic.starts.borrow()[0]
+                .events
+                .try_send(VoiceEvent::Bound(Some(
+                    "Desk\u{202e} studio microphone".into(),
+                )))
+                .unwrap();
+            settle(fleet.cx);
+            assert_eq!(
+                label(fleet.cx, "voice-readiness").as_deref(),
+                Some("Opening microphone…")
+            );
+            let expected = "Microphone: Desk<U+202E> studio microphone (System Default)";
+            assert_eq!(label(fleet.cx, "voice-input").as_deref(), Some(expected));
+            // Truncation can cut the closing isolate off the driver's text.
+            // Check which end survived here and the full isolation in the tooltip.
+            let chip = texts_within(&frame(fleet.cx), "voice-input-name");
+            assert!(
+                chip.iter()
+                    .any(|line| line.text.contains("Desk") && line.text.ends_with('…')),
+                "{chip:?}"
+            );
+            ready(&mut fleet, &mic, 0);
+            assert_eq!(
+                hover_help(fleet.cx, "voice-input").as_deref(),
+                Some(expected)
+            );
+            assert!(
+                texts_within(&frame(fleet.cx), "voice-mic")
+                    .iter()
+                    .any(|line| paints_isolated(&line.text, "Desk<U+202E> studio microphone"))
+            );
+        });
+    }
+
+    /// Cancel can beat the event task even after the backend has reported
+    /// the bound name. The next stream must keep its own provisional name
+    /// until its own reply, and clear it if that lookup failed.
+    #[gpui::test]
+    fn voice_pill_forgets_an_unconfirmed_default(cx: &mut TestAppContext) {
+        use crate::test_support::label;
+
+        let (mut fleet, mic, _transfers) = live(cx);
+        hands_free_opening(&mut fleet);
+        assert_eq!(
+            label(fleet.cx, "voice-input").as_deref(),
+            Some("Microphone: System Default")
+        );
+        fleet.cx.update(|window, cx| {
+            mic.starts.borrow()[0]
+                .events
+                .try_send(VoiceEvent::Bound(Some("Cancelled".into())))
+                .unwrap();
+            controller::cancel(cx);
+            mic.default.set(true);
+            assert!(controller::press(window, cx));
+            controller::release(window, cx);
+        });
+        settle(fleet.cx);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert_eq!(mic.starts.borrow()[1].uid, None);
+        assert_eq!(
+            label(fleet.cx, "voice-input").as_deref(),
+            Some("Microphone: USB (System Default)")
+        );
+        mic.starts.borrow()[1]
+            .events
+            .try_send(VoiceEvent::Bound(None))
+            .unwrap();
+        settle(fleet.cx);
+        assert_eq!(
+            label(fleet.cx, "voice-input").as_deref(),
+            Some("Microphone: System Default")
+        );
+        assert_eq!(
+            label(fleet.cx, "voice-readiness").as_deref(),
+            Some("Opening microphone…")
+        );
+    }
+
+    /// The menu previews a new choice. A change in macOS should reach
+    /// the next menu without changing the identity of an open stream.
+    #[gpui::test]
+    fn voice_menu_refreshes_the_default_without_relabelling_the_recording(cx: &mut TestAppContext) {
+        use crate::host_text::tests::paints_isolated;
+        use crate::session_list::tests::texts_within;
+        use crate::test_support::label;
+
+        let (mut fleet, mic, _transfers) = live(cx);
+        hands_free_opening(&mut fleet);
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Bound(Some("Desk".into())))
+            .unwrap();
+        ready(&mut fleet, &mic, 0);
+        click(fleet.cx, "voice-input");
+        assert_eq!(
+            label(fleet.cx, "voice-default").as_deref(),
+            Some("System Default")
+        );
+        assert_eq!(label(fleet.cx, "voice-device-usb").as_deref(), Some("USB"));
+        keys(fleet.cx, "escape");
+
+        mic.default.set(true);
+        mic.name.set(Some("Air\u{202e}"));
+        click(fleet.cx, "voice-input");
+        assert_eq!(
+            label(fleet.cx, "voice-default").as_deref(),
+            Some("System Default (Air<U+202E>)")
+        );
+        assert!(
+            texts_within(&frame(fleet.cx), "voice-default")
+                .iter()
+                .any(|line| paints_isolated(&line.text, "Air<U+202E>"))
+        );
+        assert_eq!(
+            label(fleet.cx, "voice-device-usb").as_deref(),
+            Some("Air<U+202E>")
+        );
+        keys(fleet.cx, "escape");
+
+        mic.list_error.set(true);
+        click(fleet.cx, "voice-input");
+        assert_eq!(
+            label(fleet.cx, "voice-default").as_deref(),
+            Some("System Default")
+        );
+        assert!(label(fleet.cx, "voice-device-usb").is_none());
+        assert!(
+            test_support::notice_words(fleet.cx)
+                .unwrap()
+                .contains("Can't list microphones.")
+        );
+        keys(fleet.cx, "escape");
+        assert_eq!(
+            label(fleet.cx, "voice-input").as_deref(),
+            Some("Microphone: Desk (System Default)")
+        );
+        assert_eq!(mic.starts.borrow().len(), 1);
     }
 
     /// The pill must announce real readiness without resizing the PTY.
