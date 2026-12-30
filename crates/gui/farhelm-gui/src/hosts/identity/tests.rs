@@ -1,12 +1,16 @@
-//! Tests of a host's identity mark, as pure functions: each color's tint, each shape's bundled drawing, and the local
-//! wording of a name the helm sent with a session, and a sandbox's or container's short name. The display name is pinned
+//! Pure tests of host marks and names cover each color's tint, each shape's bundled drawing, the local wording
+//! of a name the helm sent with a session, and short and full environment labels. The display name is pinned
 //! through the rail's identity rule, in the rail's tests (`session_list/host_rail/tests.rs`), the phase words in
 //! `identity/phase/tests.rs`, and the times the phase details give in `local_time_tests.rs` and the phase tests.
 
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
 use farhelm_proto::ui_channel::HostView;
 
-use super::{attention_name, display_name, named, row_name, short_name, tint};
+use super::{
+    attention_name, display_name, environment_with_exact, full_name, named, row_name, short_name,
+    tint,
+};
+use crate::host_text::HostText;
 use crate::hosts::tests::{connected, host};
 use crate::session_list::environment_tests::{Provider, environment_host};
 use crate::{assets, theme};
@@ -99,6 +103,77 @@ fn environment_row_labels_preserve_aliases_and_exact_registry_names() {
         host.name = "Builder".into();
         assert_eq!(row_name(&host).accessible_name().as_ref(), "Builder");
         assert_eq!(attention_name(&host).accessible_name().as_ref(), "Builder");
+    }
+}
+
+/// A standalone sandbox has a recipe too. Only a session-owned host
+/// gets a compound label, and the local host keeps its familiar spelling.
+#[test]
+fn ordinary_targets_keep_their_display_name() {
+    let mut standalone = listed_environment(Provider::Sandbox);
+    standalone.is_session_owned = false;
+    for (host, expected) in [
+        (host(1, "local", connected()), "Local (this machine)"),
+        (host(3, "ssh", connected()), "dev@build-box.invalid"),
+        (standalone, "farhelm-sess-dev-a12f"),
+    ] {
+        assert!(environment_with_exact("target", &host, &display_name(&host)).is_none());
+        assert_eq!(
+            full_name("target", &host).accessible_name().as_ref(),
+            expected
+        );
+    }
+}
+
+/// A recipe can identify several launches. Keep the whole resource name
+/// or alias alongside it, even if the container's place is unavailable.
+#[test]
+fn environment_targets_keep_the_exact_name_beside_the_recipe() {
+    for (provider, label) in [
+        (Provider::Sandbox, "dev sandbox"),
+        (Provider::Container, "dev container on Build machine"),
+    ] {
+        let mut host = listed_environment(provider);
+        assert_eq!(
+            full_name("target", &host).accessible_name().as_ref(),
+            format!("{label} (farhelm-sess-dev-a12f)")
+        );
+        host.alias = Some("Builder".into());
+        host.name = "Builder".into();
+        assert_eq!(
+            full_name("target", &host).accessible_name().as_ref(),
+            format!("{label} (Builder)")
+        );
+        let blank = HostText::from_host(" \t ");
+        let line = environment_with_exact("target", &host, &blank).unwrap();
+        assert_eq!(line.accessible_name().as_ref(), label);
+    }
+    let mut host = listed_environment(Provider::Container);
+    host.environment.as_mut().unwrap().place_name = None;
+    assert_eq!(
+        full_name("target", &host).accessible_name().as_ref(),
+        "dev container on an unavailable host (farhelm-sess-dev-a12f)"
+    );
+}
+
+/// The request's own alias can differ from the registry's. Neither it
+/// nor the place or recipe can reorder the surrounding words or brackets.
+#[test]
+fn environment_targets_isolate_the_requested_name_recipe_and_place() {
+    use crate::host_text::tests::{painted_words, paints_isolated};
+    let mut host = listed_environment(Provider::Container);
+    let env = host.environment.as_mut().unwrap();
+    let farhelm_proto::LaunchTarget::Environment { recipe, .. } = &mut env.target;
+    *recipe = "שלום\u{202e}".into();
+    env.place_name = Some("אבג\u{2069}".into());
+    let exact = HostText::from_host("בדיקה\u{202d}");
+    let line = environment_with_exact("target", &host, &exact).unwrap();
+    let expected = "שלום<U+202E> container on אבג<U+2069> (בדיקה<U+202D>)";
+    assert_eq!(line.accessible_name().as_ref(), expected);
+    let drawn = line.drawn_text();
+    assert_eq!(painted_words(&drawn), expected);
+    for value in ["שלום<U+202E>", "אבג<U+2069>", "בדיקה<U+202D>"] {
+        assert!(paints_isolated(&drawn, value), "{drawn:?}");
     }
 }
 

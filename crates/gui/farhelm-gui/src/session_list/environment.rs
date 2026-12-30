@@ -83,7 +83,7 @@ use farhelm_proto::ui_channel::{
     HelmMarker, HostStateView, HostView, RefreshView, SessionList, SessionRow,
 };
 use farhelm_proto::{EnvironmentHostView, SessionOwnedStop, SessionStopRequest};
-use gpui::{AnyWindowHandle, App, BorrowAppContext as _, Global, Window};
+use gpui::{AnyWindowHandle, App, BorrowAppContext as _, ElementId, Global, Window};
 use serde_json::json;
 
 use super::availability::SessionAction;
@@ -91,9 +91,9 @@ use super::bulk_environment::work;
 use super::status::HostLookup;
 use super::{bulk, menu, outcome};
 use crate::components::{HoverHelp, Tier};
-use crate::environment_ui::{ProviderUi, StopTarget, target_label};
-use crate::host_text::HostText;
-use crate::hosts::identity::{phase, row_host_name};
+use crate::environment_ui::{ProviderUi, StopTarget, target_label, target_sentence};
+use crate::host_text::{HostSentence, HostText};
+use crate::hosts::identity::{full_name, phase, row_host_name};
 use crate::hosts::offers::{HostKind, lifecycle_change, lifecycle_changing};
 use crate::launcher::launch::host_lifecycle_refusal;
 use crate::operations::{self, Command, NotStarted, OpKey, Outcome, Settled, Work};
@@ -336,6 +336,49 @@ pub(super) fn host_name(row: &SessionRow, collections: Option<&Collections>) -> 
     match collections.and_then(|collections| Environment::of(row, collections)) {
         Some(environment) => Some(HostText::from_host(environment.label())),
         None => row_host_name(row, collections),
+    }
+}
+
+/// Session metadata uses the sidebar label. Keep the recipe and place
+/// separate so each gets its own direction isolate inside a longer sentence.
+/// Until the registry arrives, the row's own name is all we have.
+pub(crate) fn host_sentence(
+    id: impl Into<ElementId>,
+    row: &SessionRow,
+    collections: Option<&Collections>,
+) -> Option<HostSentence> {
+    let line = HostSentence::new(id);
+    if let Some(env) = collections.and_then(|c| Environment::of(row, c)) {
+        return Some(target_sentence(
+            line,
+            &env.described.target,
+            env.described.place_name.as_deref(),
+        ));
+    }
+    row_host_name(row, collections).map(|name| line.host(&name))
+}
+
+/// A confirmation needs the environment's current alias or resource name too.
+/// Use a stable per-row id when comparing successive versions of the question.
+/// Check membership through [`Environment::of`] so retired containers keep
+/// the row's host name even if the registry describes an environment.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Used by bulk confirmations later in the stack")
+)]
+pub(crate) fn host_sentence_with_exact(
+    id: impl Into<ElementId>,
+    row: &SessionRow,
+    collections: &Collections,
+    fallback: &'static str,
+) -> HostSentence {
+    if let Some(env) = Environment::of(row, collections) {
+        return full_name(id, env.host);
+    }
+    let line = HostSentence::new(id);
+    match row_host_name(row, Some(collections)) {
+        Some(name) => line.host(&name),
+        None => line.text(fallback),
     }
 }
 

@@ -282,8 +282,13 @@ review
 
 ### R-G5AX6: How a container session is named
 
-enforced_by: test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_machines_mark_is_named_by_its_provider,
-review
+The hover summary card uses this label too. Where the unavailable-host card's own explanation names the host, it uses
+this label. The helm's version-mismatch advice (R-SD8RV) and the troubleshooting line keep the exact resource name or
+alias where they name the host.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::environment_summary_matches_the_sidebar,
+test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::unavailable_environment_names_the_recipe_and_troubleshoots_the_exact_host,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_machines_mark_is_named_by_its_provider, review
 
 ### R-YKTFS: What is not supported
 

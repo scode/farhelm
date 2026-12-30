@@ -9,7 +9,7 @@
 //!   evidence as a separate field. A terminal's status line can add `, YOLO observed` ([`agent_line`]). A stale
 //!   row's status is grey and still, as on its row.
 //! - **The facts** ([`Fact`]) start with what the short status leaves out (Details) and why a status might be
-//!   out of date (Host state). Then come Host (the mark in its own color and the helm's full name for the host),
+//!   out of date (Host state). Then come Host (the mark in its own color and the environment label or full host name),
 //!   Checkout (the repository and the checkout's folder), Folder (the full path, R-SEM24), Started and Last active (the
 //!   relative age and the stamp), each stamp in the viewer's local time ([`crate::local_time`]).
 //! - **A footer**: "Click to open" and "⋯ For actions".
@@ -52,7 +52,7 @@ use super::row::Steps;
 use super::row_marks::{self, HostMark};
 use super::status::{self, CauseWords, Ended, EndedWords, Live};
 use crate::assets;
-use crate::host_text::{self, HostSentence, HostText};
+use crate::host_text::{self, HostSentence, HostText, Line};
 use crate::hosts::identity;
 use crate::launcher::draft::harness_label;
 use crate::launcher::recents::explicit_before_permissions;
@@ -120,12 +120,12 @@ pub(crate) enum Fact {
     Details(EndedWords),
     /// The host explanation, including the recovery advice from the row's mark.
     HostState(SharedString),
-    /// Where the session runs: the host's mark when the registry can place the host, and the helm's full name for it
-    /// when the helm sent one (`Local (this machine)` for the local host under the registry's own name). At least one
-    /// of the two is there, or the card has no Host fact.
+    /// A session's own environment keeps the row's recipe label. Other hosts use their
+    /// full display name here. The mark and name can arrive separately, so either
+    /// suffices for a Host fact.
     Host {
         mark: Option<HostMark>,
-        name: Option<HostText>,
+        name: Option<HostSentence>,
     },
     /// The managed checkout: its repository (`owner/name`) and its folder's name.
     Checkout { repo: HostText, folder: HostText },
@@ -164,7 +164,7 @@ impl Fact {
             Fact::Details(ended) => ended.sentence(id),
             Fact::HostState(words) => sentence.text(words.clone()),
             Fact::Host { name, .. } => match name {
-                Some(name) => sentence.host(name),
+                Some(name) => sentence.line(&Line::Sentence(name.clone())),
                 None => sentence,
             },
             Fact::Checkout { repo, folder } => sentence.host(repo).text(" · ").mono(folder),
@@ -241,7 +241,11 @@ impl Summary {
             facts.push(Fact::HostState(words));
         }
         let mark = HostMark::of(row, collections, None);
-        let name = identity::row_host_name(row, Some(collections));
+        let name = environment::host_sentence(
+            SharedString::from(format!("{SUMMARY_ID_PREFIX}{key}-host")),
+            row,
+            Some(collections),
+        );
         if mark.is_some() || name.is_some() {
             facts.push(Fact::Host { mark, name });
         }
