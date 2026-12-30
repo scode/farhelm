@@ -13,7 +13,7 @@
 - [Host setup and connections](#host-setup-and-connections) (26)
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (4)
-- [Launch templates](#launch-templates) (8)
+- [Launch templates](#launch-templates) (5)
 - [Launcher](#launcher) (32)
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (11)
@@ -354,16 +354,6 @@
   neither, and the host's details do not say it.
 
 ## Launch templates
-
-- [`template-model-suggestions-missing-unexplained.md`](template-model-suggestions-missing-unexplained.md) — The
-  template editor's Model field can show no suggestions, because the list failed to load or no agent is chosen, while
-  its help says to pick from them.
-
-- [`template-host-list-omits-hosts-silently.md`](template-host-list-omits-hosts-silently.md) — A host that was never
-  reached, or whose identity changed, is missing from the template editor's Host list with nothing saying why.
-
-- [`add-field-menu-opens-empty.md`](add-field-menu-opens-empty.md) — In a template set to Don't switch that already has
-  a host, destination and name, "+ Add field" opens an empty box with no explanation.
 
 - [`template-click-beside-field-loses-caret.md`](template-click-beside-field-loses-caret.md) — In the Templates and
   Rename dialogs, clicking empty space takes the caret out of the field, and what the user types next goes nowhere.

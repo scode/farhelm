@@ -251,6 +251,45 @@ fn row_names(cx: &mut VisualTestContext) -> Vec<String> {
 
 // ---- Opening and the list -------------------------------------------------------------------------------------------
 
+/// A read attempted without a UI session has no callback to release Retry. Keep the dialog entity
+/// across a reset just for this test (the reset closes its layer) to exercise that unsent path and
+/// verify that the same dialog can send another request once connected.
+#[gpui::test]
+fn an_unsent_catalog_read_leaves_retry_available(cx: &mut TestAppContext) {
+    use super::dialog::TemplatesDialog;
+    use super::editor_tests::one;
+    use farhelm_helm_client::Method;
+
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    click(cx, "templates-button");
+    click(cx, "template-open-my-codex");
+    let (read, _) = one(&mut helm, Method::Get, "/api/launch-catalog");
+    helm.reply(read, 500, Some(serde_json::json!("catalog unavailable")));
+    settle(cx);
+    assert!(test_support::label(cx, "templates-model-catalog-error").is_some());
+    let dialog = cx.update(|_, cx| crate::layers::last_opened::<TemplatesDialog>(cx).unwrap());
+    helm.break_channel();
+    settle(cx);
+    cx.update(|_, cx| {
+        assert!(crate::session::current_store(cx).is_none());
+        dialog.update(cx, TemplatesDialog::retry_catalog);
+    });
+    assert!(helm.commands().is_empty());
+    helm.connect(vec![
+        templates_state(&templates(), Availability::Available),
+        preferences_state(None),
+    ]);
+    settle(cx);
+    cx.update(|_, cx| {
+        assert!(crate::session::current_store(cx).is_some());
+        dialog.update(cx, TemplatesDialog::retry_catalog);
+    });
+    settle(cx);
+    let (read, _) = one(&mut helm, Method::Get, "/api/launch-catalog");
+    helm.reply(read, 200, Some(serde_json::json!([])));
+    settle(cx);
+}
+
 /// R-7TM3J: "a list of names and summaries beside the selected template's editor". The Templates button opens one
 /// dialog titled Templates whose list shows every template in the helm's order, each name over its summary, with the
 /// count under the list. The full summary is available as an accessible label even when the painted line is shortened.

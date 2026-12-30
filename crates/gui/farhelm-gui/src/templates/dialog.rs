@@ -198,9 +198,10 @@ pub struct TemplatesDialog {
     /// The catalog for model suggestions, effort choices and checks of both fields. Read when the first
     /// editor opens, as nothing before needs it.
     catalog: Option<Vec<LaunchCatalogModel>>,
-    /// Whether the catalog read was sent, so it is sent once per dialog. A failed read is not retried: without a
-    /// catalog the editor skips the checks that depend on it and suggests no model.
-    catalog_requested: bool,
+    /// Only a sent read has a reply to wait for. A reset closes the dialog.
+    catalog_loading: bool,
+    /// Keep the last error through a retry so the focused Retry button stays mounted.
+    catalog_error: Option<HostText>,
     /// Until the veil draws, another press can still reach the editor behind either question.
     editor_question: Option<(LayerId, FocusHandle)>,
     /// Only a confirmed permanent deletion reports its result to a waiting question.
@@ -356,7 +357,8 @@ fn open_dialog(
         new_focus: new_focus.clone(),
         editor: None,
         catalog: None,
-        catalog_requested: false,
+        catalog_loading: false,
+        catalog_error: None,
         editor_question: None,
         deleting: None,
         leaving: None,
@@ -1101,23 +1103,35 @@ impl TemplatesDialog {
         cx.notify();
     }
 
-    /// Read the catalog once per dialog for suggestions and validation. The helm doesn't push this list,
-    /// so a failed read leaves the editor without it until the next dialog.
+    /// Opening another editor shares this dialog's read, including any failure. Only Retry repeats it.
     fn read_catalog(&mut self, cx: &mut Context<Self>) {
-        if self.catalog_requested {
+        if self.catalog.is_some() || self.catalog_error.is_some() || self.catalog_loading {
             return;
         }
-        self.catalog_requested = true;
+        self.retry_catalog(cx);
+    }
+
+    /// Suggestions can arrive while the user edits. Allow only one outstanding read so an older reply
+    /// can never replace a newer one, even on two presses before the next draw.
+    pub(super) fn retry_catalog(&mut self, cx: &mut Context<Self>) {
+        if self.catalog_loading || self.catalog.is_some() {
+            return;
+        }
         let weak = cx.weak_entity();
-        read_model_catalog(cx, move |answer, cx| {
-            let Ok(catalog) = answer else {
-                return;
-            };
+        self.catalog_loading = read_model_catalog(cx, move |answer, cx| {
             let _ = weak.update(cx, |dialog, cx| {
-                dialog.catalog = Some(catalog);
+                dialog.catalog_loading = false;
+                match answer {
+                    Ok(catalog) => {
+                        dialog.catalog = Some(catalog);
+                        dialog.catalog_error = None;
+                    }
+                    Err(error) => dialog.catalog_error = Some(error),
+                }
                 cx.notify();
             });
         });
+        cx.notify();
     }
 
     /// One row of the list (`li` of `.templates-list`): the bolt, the number-key button, and the template's name over
@@ -1719,7 +1733,11 @@ impl Render for TemplatesDialog {
             Some(editor) => editor.render(
                 departure,
                 &bindings,
-                self.catalog.as_deref(),
+                super::editor::CatalogView {
+                    models: self.catalog.as_deref(),
+                    error: self.catalog_error.as_ref(),
+                    loading: self.catalog_loading,
+                },
                 &weak,
                 window,
                 cx,

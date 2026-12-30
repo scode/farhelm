@@ -146,6 +146,13 @@ pub(super) struct DepartureState {
     pub(super) discards: bool,
 }
 
+/// One draw's view of the dialog's catalog. A retry can be loading with the previous error still visible.
+pub(super) struct CatalogView<'a> {
+    pub(super) models: Option<&'a [LaunchCatalogModel]>,
+    pub(super) error: Option<&'a HostText>,
+    pub(super) loading: bool,
+}
+
 /// One text input and the subscription that mirrors its edits into the draft; dropping it drops both.
 struct Input {
     state: TextInputState,
@@ -1231,7 +1238,7 @@ impl Editor {
         &mut self,
         departure: DepartureState,
         bindings: &Bindings,
-        catalog: Option<&[LaunchCatalogModel]>,
+        catalog: CatalogView<'_>,
         weak: &WeakEntity<TemplatesDialog>,
         window: &mut Window,
         cx: &mut Context<TemplatesDialog>,
@@ -1283,8 +1290,10 @@ impl Editor {
             // Preserve the read status alongside retained choices so the popup can explain an empty list.
             recipes: recipes.as_ref().unwrap_or(&Recipes::Loading),
             flags: &flags,
-            catalog,
-            issues: check_template_save_values(&self.draft.fields, catalog),
+            catalog: catalog.models,
+            catalog_error: catalog.error,
+            catalog_loading: catalog.loading,
+            issues: check_template_save_values(&self.draft.fields, catalog.models),
         };
         let fields = &self.draft.fields;
 
@@ -1466,7 +1475,8 @@ impl Editor {
     }
 
     /// "+ Add field" and, while it is open, its menu (`.templates-add-menu`): every field the template's switch and
-    /// agent type offer and it does not set yet, two to a line, in the editor's order.
+    /// agent type offer and it does not set yet, two to a line, in the editor's order. Explain how to
+    /// get more choices under Don't switch, even if a location or name is still available.
     fn add_area(&self, busy: bool, drawn: &DrawnEditor, palette: &Palette) -> impl IntoElement {
         let toggle = Button::new(
             "templates-add",
@@ -1522,6 +1532,21 @@ impl Editor {
                     .child(div().flex_1().min_w_0().child(second)),
             );
         }
+        let hint = if self.draft.fields.kind.is_none() {
+            Some(rows::hint(
+                "templates-add-switch-hint",
+                "To add agent or command fields, choose Agent or Command above.",
+                palette,
+            ))
+        } else if offered.is_empty() {
+            Some(rows::hint(
+                "templates-add-empty",
+                "All available fields are already added.",
+                palette,
+            ))
+        } else {
+            None
+        };
         area.child(
             div()
                 .id("templates-add-menu")
@@ -1536,7 +1561,8 @@ impl Editor {
                 .border_1()
                 .border_color(theme::color(palette.border_dialog))
                 .bg(theme::color(palette.bg_1))
-                .children(lines),
+                .children(lines)
+                .children(hint),
         )
     }
 
@@ -1930,6 +1956,24 @@ impl DrawnEditor {
             name: editor.name_focus(cx),
         }
     }
+
+    /// The catalog belongs to the dialog, but a Retry press still belongs to the editor that drew it.
+    /// Check the same identity for dialog actions as for edits.
+    fn with_dialog(
+        &self,
+        cx: &mut App,
+        act: impl FnOnce(&mut TemplatesDialog, &mut Context<TemplatesDialog>),
+    ) {
+        let _ = self.dialog.update(cx, |dialog, cx| {
+            if self
+                .name
+                .as_ref()
+                .is_some_and(|name| dialog.is_open_editor(name, cx))
+            {
+                act(dialog, cx);
+            }
+        });
+    }
 }
 
 /// A click handler that runs `act` on the drawn editor, if the dialog still has it open.
@@ -1949,14 +1993,7 @@ pub(super) fn with_editor(
     cx: &mut App,
     act: impl FnOnce(&mut Editor, &mut Window, &mut Context<TemplatesDialog>),
 ) {
-    let _ = drawn.dialog.update(cx, |dialog, cx| {
-        if !drawn
-            .name
-            .as_ref()
-            .is_some_and(|name| dialog.is_open_editor(name, cx))
-        {
-            return;
-        }
+    drawn.with_dialog(cx, |dialog, cx| {
         if let Some(editor) = dialog.editor.as_mut() {
             act(editor, window, cx);
         }

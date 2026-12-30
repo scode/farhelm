@@ -14,11 +14,12 @@
 //! - **The list** is a menu of the layer manager's, below the control and exactly as wide ([`Anchor::matching_width`]),
 //!   drawn with the shared menu items ([`MenuItem::choice`]); the chosen option carries a tick, as the platform's
 //!   pop-up menu marked it. It is never taller than the window's content area allows
-//!   ([`crate::notices_bell::window_cap`], as the session row's menu is) and scrolls what does not fit, keeping the
-//!   focused option in view ([`focus::scroll_region`]): the layer manager only shifts a popover back inside the content
-//!   area, which it can do only for one no taller than the area, and a select with many options (ntfy quiet hours' 24
-//!   hours) would otherwise run past the window's bottom. The opening highlight defaults to the chosen option
-//!   (or the first available one). The panel handles arrows and Home/End (R-D7J94). Typing can open the list
+//!   ([`crate::notices_bell::window_cap`], as the session row's menu is) and reveals each keyboard destination
+//!   ([`focus::scroll_region`]). The layer manager can shift a popover but cannot shrink it, so without the cap
+//!   a long list like ntfy's 24 quiet hours can run past the window's bottom. The opening highlight defaults to
+//!   the chosen option if available, then the first available option, then the first row if none can be chosen.
+//!   The panel handles arrows and Home/End (R-D7J94). Page Up and Page Down
+//!   scroll without moving the highlight, so even a run of unavailable options can be read. Typing can open the list
 //!   on a match or move the same highlight in an open list (R-PNDBS). Enter, Space or a click chooses and closes.
 //!   Escape, a press outside or a press on the closed control closes without choosing. Closing returns focus to the
 //!   closed control. GPUI Kit's `Select` is banned (it draws its own overlay), so this is the component layer's own.
@@ -763,11 +764,8 @@ impl SelectList {
 
 impl Render for SelectList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Bring where focus starts into view, once. The focus module scrolls nothing to a layer's start, which has no
-        // position before its first frame, so the list asks for it after its first frame is drawn: a deferred call
-        // runs once this frame is on screen, where the option and the panel have recorded where they are, and
-        // `reveal_control` scrolls by the least distance that shows the option whole with the focus module's margin,
-        // asking for the frame that shows it. The first frame shows the list from its top.
+        // The opening option has no position until the first layout. A page key can force that
+        // layout before the deferred reveal runs, so both paths share one pending reveal.
         if let Some((start, generation)) = self.reveal_target.take() {
             focus::reveal_menu_start(start, generation, window, cx);
         }
@@ -814,7 +812,17 @@ impl Render for SelectList {
         // Capped so the layer manager, which only shifts a popover, can keep all of it inside the content area (the
         // module docs). The items keep their full height: none is a scroll container, so the flex column does not
         // shrink them below their content.
+        let scroll = self.scroll.clone();
         let panel = layers::panel(cx)
+            .on_key_down(move |event, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "pageup" | "pagedown")
+                    && !event.keystroke.modifiers.modified()
+                    && scroll.max_offset().y > px(0.)
+                {
+                    focus::finish_menu_open(true, window, cx);
+                    super::apply_scroll_key(event, &scroll, gpui::Axis::Vertical, window, cx);
+                }
+            })
             .on_key_down(cx.listener(Self::type_ahead))
             .id(ElementId::Name(format!("{id}-list").into()))
             .debug_selector(move || format!("{id}-list"))
