@@ -53,8 +53,8 @@ pub(super) enum Wheel {
 pub(super) struct Pans {
     offsets: HashMap<TableId, Pixels>,
     burst: Option<Burst>,
-    /// The table a key last panned, and when. It is not a burst, which would take a wheel event right after it for more
-    /// of the same.
+    /// The last table panned by a key or an arrow click, and when. Neither starts a burst,
+    /// so the next wheel event can scroll the transcript.
     stepped: Option<(TableId, Instant)>,
 }
 
@@ -94,7 +94,7 @@ impl Pans {
         self.burst = None;
     }
 
-    /// A key panned `table`.
+    /// Hold the column widths briefly after a key or arrow click pans `table`.
     pub(super) fn stepped(&mut self, table: TableId, now: Instant) {
         self.stepped = Some((table, now));
     }

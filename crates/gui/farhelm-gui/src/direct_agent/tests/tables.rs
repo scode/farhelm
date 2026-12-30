@@ -10,6 +10,7 @@ use super::super::grid::{MEASURED_ROWS, WEIGHED_TABLES};
 use super::super::tally::Stage;
 use super::super::transcript::RowText;
 use super::*;
+use crate::components::{CONFIRMATION, COPIED};
 
 /// The lines of a table too wide for [`PANE`], with `rows` rows below its heading.
 fn wide(rows: usize) -> String {
@@ -475,6 +476,94 @@ fn an_arrows_help_comes_back_after_a_pan_to_the_end(cx: &mut TestAppContext) {
     assert_eq!(help(&mut h).as_deref(), Some(RIGHT));
 }
 
+/// The right arrow shares a corner with the transcript scrollbar and, when the rail
+/// is pinned, the jump button. Even the last pixel of the arrow must pan the table.
+/// Both arrows move three quarters of the visible width and leave the draft focused.
+#[gpui::test]
+fn table_arrows_pan_without_taking_focus(cx: &mut TestAppContext) {
+    const RIGHT: &str = "More columns to the right";
+    const LEFT: &str = "More columns to the left";
+    for rows in [2, 60] {
+        let mut h = harness(cx);
+        h.pane_width(400.);
+        h.attach(snapshot(
+            vec![reply(&wide(rows)), notice(&"after\n".repeat(80))],
+            None,
+            Vec::new(),
+        ));
+        h.choose();
+        h.wheel(100_000.);
+        settle(h.cx);
+        let scroll = h.scroll();
+        assert!(scroll.1 > px(0.) && scroll.0 == px(0.));
+        assert_eq!(h.pill().as_deref(), Some("↓ Latest"));
+        assert!(h.editor_focused());
+        let start = h.place("Title 0").left();
+        assert!(h.named(LEFT).is_none());
+        let right = h.named(RIGHT).expect("the table overflows");
+        assert_eq!(right.role, Some(crate::components::Role::Button));
+        let arrow = right.bounds;
+        assert!(h.in_view(arrow));
+        let track = h.place("Transcript history");
+        assert!(
+            (track.left() - arrow.right()).abs() <= px(1.),
+            "the full-width table's arrow {arrow:?} abuts the track {track:?}"
+        );
+        let last_row = h.place(&format!("Title 0: cell{}x0", rows - 1));
+        assert_eq!(
+            last_row.bottom() > arrow.bottom(),
+            rows == 60,
+            "pinned rail"
+        );
+        let at = gpui::point(arrow.right() - px(1.), arrow.center().y);
+        h.rest_on(at);
+        h.click_at(at);
+        let left = h
+            .named(LEFT)
+            .unwrap_or_else(|| panic!("click at {at:?} did not pan the {rows}-row table"));
+        assert_eq!(left.role, Some(crate::components::Role::Button));
+        let step = (arrow.right() - left.bounds.left()) * 0.75;
+        assert!((start - h.place("Title 0").left() - step).abs() <= px(2.));
+        assert_eq!(h.scroll(), scroll);
+        assert!(h.editor_focused());
+        h.rest_on(left.bounds.center());
+        h.click_at(left.bounds.center());
+        assert_eq!(h.place("Title 0").left(), start);
+        assert!(h.named(LEFT).is_none());
+        assert_eq!(h.scroll(), scroll);
+        assert!(h.editor_focused());
+    }
+}
+
+/// A form can leave too little room to put Latest above the pinned scrollbar.
+/// The button must stay on screen without taking clicks meant for the right arrow.
+#[gpui::test]
+fn latest_and_the_table_arrow_share_a_short_transcript(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.pane_width(400.);
+    h.attach(snapshot(
+        vec![reply(&wide(60)), notice("after")],
+        None,
+        Vec::new(),
+    ));
+    let label = super::super::view::TRANSCRIPT_STOP_LABEL;
+    let height = h.place(label).size.height;
+    h.resize(PANE.1 - f32::from(height) + 32.);
+    h.wheel(400.);
+    settle(h.cx);
+    let pane = h.place(label);
+    assert!((pane.size.height - px(32.)).abs() <= px(1.));
+    let arrow = h.place("More columns to the right");
+    let jump = h.place("↓ Latest");
+    assert!(pane.contains(&arrow.center()) && pane.contains(&jump.center()));
+    assert!(!jump.intersects(&arrow));
+    h.click_at(arrow.center());
+    assert!(h.named("More columns to the left").is_some());
+    h.click_at(jump.center());
+    let (offset, max) = h.scroll();
+    assert_eq!(offset, -max);
+}
+
 /// Why this matters: a pan is something a reader does while reading up in the transcript. If it counted as reaching the
 /// bottom, the next output would throw them there.
 ///
@@ -805,6 +894,54 @@ fn copy_table_copies_what_every_cell_shows(cx: &mut TestAppContext) {
     h.assert_table_copy("A\tB\tC\n1\t\tx\n2<U+0009>b\n| 3 | 4 | 5 | 6 |\nname\tp | q\t");
 }
 
+/// Two tables can contain the same text. The reader needs to know which button
+/// they pressed, and it must stay under the pointer for a second click.
+/// Both the painted and accessible names change for 1.5 seconds from the last copy.
+#[gpui::test]
+fn copy_table_confirms_only_the_table_copied(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let table = "| A | B |\n|---|---|\n| one | two |";
+    h.attach(snapshot(
+        vec![
+            reply(&format!("{table}\n\nbetween\n\n{table}")),
+            notice("after"),
+        ],
+        None,
+        Vec::new(),
+    ));
+    let copies = h.each("Copy table");
+    assert_eq!(copies.len(), 2);
+    assert!(copies.iter().all(|button| h.in_view(*button)));
+    let headings = h.each("A");
+    assert_eq!(headings.len(), 2);
+    // Match each button by its original bounds so shrinking or swapping labels fails too.
+    let check = |h: &mut Harness<'_>, confirming: bool| {
+        let expected = if confirming { COPIED } else { "Copy table" };
+        let nodes = test_support::frame(h.cx);
+        for (bounds, label) in [(copies[0], expected), (copies[1], "Copy table")] {
+            let button = nodes
+                .iter()
+                .find(|node| node.bounds == bounds && node.label.as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("expected {label} at {bounds:?}"));
+            let id = button.element_id.as_deref().expect("copy button id");
+            let painted = crate::session_list::tests::texts_within(&nodes, id);
+            assert!(painted.iter().any(|line| line.text == label), "{label}");
+        }
+        assert_eq!(h.each("A"), headings);
+    };
+    check(&mut h, false);
+    h.rest_on(copies[0].center());
+    h.click_at(copies[0].center());
+    assert_eq!(h.clipboard().as_deref(), Some("A\tB\none\ttwo"));
+    check(&mut h, true);
+    advance(h.cx, Duration::from_secs(1));
+    h.click_at(copies[0].center());
+    advance(h.cx, Duration::from_secs(1));
+    check(&mut h, true);
+    advance(h.cx, CONFIRMATION - Duration::from_secs(1));
+    check(&mut h, false);
+}
+
 /// Why this matters: selecting rows is how everything else in the transcript is copied, and a panned table shows only
 /// some of what a row holds.
 ///
@@ -839,7 +976,13 @@ impl Harness<'_> {
     /// Copy through the button to include any addresses the view has revealed. Check the write
     /// count too, since two successive copies can have the same contents.
     fn assert_table_copy(&mut self, expected: &str) {
-        let button = self.place("Copy table").center();
+        // A second copy can precede the end of the first confirmation.
+        let button = self
+            .named("Copy table")
+            .or_else(|| self.named(COPIED))
+            .expect("copy button")
+            .bounds
+            .center();
         let writes = self
             .cx
             .update(|_, cx| crate::components::clipboard_writes(cx));
@@ -2875,11 +3018,12 @@ fn a_press_is_not_for_the_same_link_in_another_row(cx: &mut TestAppContext) {
 /// nothing there, and the same rows must go on working while they are on screen (R-NFHM0).
 ///
 /// Specified: in a transcript without a single link, no probe is made, and a drag over a line of prose, a click on a
-/// call, a drag of a wide table's scrollbar and a click on Copy table each do their work. Sent to the last frame right
-/// after a shell tab hid the transcript, the same events select, open, pan and copy nothing, also once it is back.
+/// call, a drag of a wide table's scrollbar and clicks on its arrow and Copy table each do their work. Sent to the last
+/// frame right after a shell tab hid the transcript, the same events select, open, pan and copy nothing. The table
+/// buttons also ignore clicks after the transcript goes inert. Neither case may leave a copy confirmation behind.
 #[gpui::test]
 fn rows_without_links_work_until_they_are_hidden(cx: &mut TestAppContext) {
-    /// What the four gestures can change: the rows drawn, the selection, how far the table is panned, the clipboard.
+    /// What the gestures can change: the rows drawn, the selection, how far the table is panned, the clipboard.
     fn state(h: &mut Harness) -> (usize, bool, gpui::Pixels, Option<String>) {
         (
             h.rows().len(),
@@ -2909,7 +3053,7 @@ fn rows_without_links_work_until_they_are_hidden(cx: &mut TestAppContext) {
         rows[call].drawer.as_ref().unwrap(),
     );
     // The drag over prose is last, since what it selects would keep a click from opening the call.
-    for gesture in ["call", "scrollbar", "Copy table", "prose"] {
+    for gesture in ["call", "scrollbar", "arrow", "Copy table", "prose"] {
         let (from, to) = match gesture {
             "prose" => {
                 let row = h.place("plain words");
@@ -2928,6 +3072,10 @@ fn rows_without_links_work_until_they_are_hidden(cx: &mut TestAppContext) {
                 let from = gpui::point(bar.left() + px(20.), bar.center().y);
                 (from, from + gpui::point(px(30.), px(0.)))
             }
+            "arrow" => {
+                let at = h.place("More columns to the right").center();
+                (at, at)
+            }
             _ => {
                 let at = h.place("Copy table").center();
                 (at, at)
@@ -2935,11 +3083,16 @@ fn rows_without_links_work_until_they_are_hidden(cx: &mut TestAppContext) {
         };
         let before = state(&mut h);
         assert!(!before.1, "the premise: nothing is selected");
-        for hidden in [true, false] {
+        for surface in ["hidden", "inert", "live"] {
+            if surface == "inert" && !matches!(gesture, "arrow" | "Copy table") {
+                continue;
+            }
             let view = h.view.clone();
             h.cx.update(|window, cx| {
-                if hidden {
+                if surface == "hidden" {
                     view.update(cx, |view, cx| view.tab_hidden(cx));
+                } else if surface == "inert" {
+                    view.update(cx, |view, cx| view.set_inert(true, cx));
                 }
                 let [down, up] = test_support::click_at(from);
                 let moved = gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
@@ -2952,15 +3105,21 @@ fn rows_without_links_work_until_they_are_hidden(cx: &mut TestAppContext) {
                     window.dispatch_event(moved, cx);
                 }
                 window.dispatch_event(up, cx);
+                if surface == "inert" {
+                    view.update(cx, |view, cx| view.set_inert(false, cx));
+                }
             });
             // Drawing again is coming back to it.
             h.present();
             let after = state(&mut h);
             assert_eq!(
                 after == before,
-                hidden,
-                "{gesture}, hidden {hidden}: {after:?}"
+                surface != "live",
+                "{gesture}, {surface}: {after:?}"
             );
+            if gesture == "Copy table" {
+                assert_eq!(h.named(COPIED).is_some(), surface == "live", "{surface}");
+            }
         }
     }
 }

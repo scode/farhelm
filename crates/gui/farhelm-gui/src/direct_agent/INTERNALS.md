@@ -78,16 +78,17 @@ links are found and followed.
   detail). Transcript, permission details, the upload strip, the missing-file reminder (R-A70GF), the escaped copy of a
   draft (R-67S0N) and a closed surface's read-only draft (R-F8PMQ) each have a named scroll stop; Shift+Tab from the
   editor reaches the transcript (even with the slash menu open), passing the button to the newest rows when shown where
-  buttons are stops. The transcript's scrollbar takes no focus. Shift+PageUp/PageDown scroll from the editor. Fold rows,
-  group headers, body toggles, link labels, shortened paths and the surface handle are not tab stops. Overflowing
-  answers scroll from their buttons even while busy. Only fully visible, presented options can answer. The controls of a
-  reply table in view, and a focused one until focus leaves it, come before the transcript in forward Tab order and hand
-  focus back to it when they disappear, and a table's stop splits its axes (R-2ZY9Q). An open form (R-YC4WY) is one more
-  named stop that scrolls, with its steps, text field and buttons as ordinary stops. Page Up, Page Down, Home and End
-  scroll the upload strip from Copy and Dismiss (R-4QMTF). Queue adds one stop after the editor and answers during a
-  steerable turn. A consequential review opens with focus in its scrolling body. While Replace's inline YOLO
-  confirmation waits, its status row's Cancel button adds one stop in the prompt area before the draft's attachment
-  chips and read-only editor (or after an open form when a form stands in the editor's place, R-DEXZZ).
+  buttons are stops. The transcript's scrollbar and a wide table's side arrows take no focus. Shift+PageUp/PageDown
+  scroll from the editor. Fold rows, group headers, body toggles, link labels, shortened paths and the surface handle
+  are not tab stops. Overflowing answers scroll from their buttons even while busy. Only fully visible, presented
+  options can answer. The controls of a reply table in view, and a focused one until focus leaves it, come before the
+  transcript in forward Tab order and hand focus back to it when they disappear, and a table's stop splits its axes
+  (R-2ZY9Q). An open form (R-YC4WY) is one more named stop that scrolls, with its steps, text field and buttons as
+  ordinary stops. Page Up, Page Down, Home and End scroll the upload strip from Copy and Dismiss (R-4QMTF). Queue adds
+  one stop after the editor and answers during a steerable turn. A consequential review opens with focus in its
+  scrolling body. While Replace's inline YOLO confirmation waits, its status row's Cancel button adds one stop in the
+  prompt area before the draft's attachment chips and read-only editor (or after an open form when a form stands in the
+  editor's place, R-DEXZZ).
 
 **The slash-command menu**
 
@@ -169,10 +170,12 @@ links are found and followed.
   header's whole summary), stats and visible times other than a reply's age via tracked clipboard write (on a Mac from
   anywhere in the surface, unless a drawn, focused editor has its own selection). Drop selection on rebuild, fold, going
   inert, or edits up to the last selected row, except a new summary on a work-group header above it (detail). Use
-  R-Z6HX9's table spelling across all cells, including offscreen ones. Selection keeps the same stats and times. Copy
-  table writes the complete retained table including headings without metadata through the same tracked writer. Neither
-  reflow nor an append below the selection changes it. A settled form's row (R-YC4WY) copies as any other, and an open
-  form's text field has its own selection. A waiting permission request's Copy takes its raw text instead (R-N40W8).
+  R-Z6HX9's table spelling across all cells, including offscreen ones. Selection keeps the same stats and times. Neither
+  reflow nor an append below the selection changes it. Copy table writes the complete retained table including headings
+  without metadata through the same tracked writer, and its button says `✓ Copied` for 1.5 seconds without changing
+  width. Ignore clicks on vanished tables or hidden or inert surfaces. A settled form's row (R-YC4WY) copies as any
+  other, and an open form's text field has its own selection. A waiting permission request's Copy takes its raw text
+  instead (R-N40W8).
 
 **Links**
 
@@ -810,7 +813,8 @@ From the editor, Shift+PageUp and Shift+PageDown scroll the transcript as they s
 keyboard user can read back without leaving the prompt. Drawer folds, work-group headers, the exploration group headers
 inside them, the `… N more lines` and `… N earlier lines` expansion and collapse controls and the lines a link label or
 shortened path opens are click-only, with hover help. Making each a tab stop could put hundreds of stops between the
-editor and the rest of the window. The transcript's scrollbar takes no focus either (R-0X2W3).
+editor and the rest of the window. The transcript's scrollbar and the arrows at a wide table's ends take no focus either
+(R-0X2W3).
 
 The scrolling part of an open form (R-YC4WY) is a stop named "Question" or "Review answers". Its options are not stops
 of their own: the arrows move among them, as in a list, so a long list isn't a long walk. Its steps, text field, `Edit`
@@ -823,6 +827,7 @@ Submit stays reachable by Tab. The pinned subagent rows introduce no new tab sto
 
 enforced_by: test:tests/draft_kind.rs::an_ended_draft_scrolls_and_copies_the_original_text,
 test:tests/bottom.rs::activating_latest_returns_focus_to_the_editor,
+test:tests/tables.rs::table_arrows_pan_without_taking_focus,
 test:tests/bottom.rs::transcript_scrollbar_tracks_user_scrolling_without_taking_focus,
 test:tests.rs::permission_copy_stays_beside_the_scrolling_details,
 test:tests.rs::permission_copy_returns_focus_when_the_request_changes,
@@ -1606,8 +1611,11 @@ draw so a copy between ticks matches the display. Omit the gutter, disclosure ma
 Write with `components::write_clipboard`, which counts the write (R-1JGRX).
 
 Use R-Z6HX9's table spelling across all cells, including offscreen ones, with `shown_text` giving each explicit cell.
-Selection keeps the same stats and times. Copy table writes the complete retained table including headings without
-metadata through the same tracked writer. Neither reflow nor an append below the selection changes it.
+Selection keeps the same stats and times. Neither reflow nor an append below the selection changes it.
+
+Copy table writes the complete retained table including headings without metadata through the same tracked writer, and
+each click that copies the table confirms locally on its button as `✓ Copied` for 1.5 seconds. The button keeps its
+width. A click on a table that is gone, or on an inert or hidden surface, writes nothing and says nothing.
 
 On a Mac, the Edit menu's Copy and Cmd+C copy them from anywhere in the surface (R-C65ZF, R-KJ5VF). Either copies the
 editor's own text selection instead while the editor is drawn, holds focus and has text selected. A selection Kit kept
@@ -1619,6 +1627,8 @@ editor's. A waiting permission request can't be selected as rows either. Its Cop
 same tracked writer, an exception to copying what is drawn (R-N40W8).
 
 enforced_by: test:tests.rs::a_table_at_the_start_of_a_reply_copies_without_its_age,
+test:tests/tables.rs::copy_table_confirms_only_the_table_copied,
+test:tests/tables.rs::rows_without_links_work_until_they_are_hidden,
 test:tests.rs::permission_copy_preserves_raw_diff_and_patch_text,
 test:tests.rs::permission_copy_warns_for_hidden_request_text,
 test:tests/questions.rs::an_opened_row_shows_all_that_was_asked_and_sent,

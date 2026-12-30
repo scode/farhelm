@@ -6313,9 +6313,6 @@ consequences.
 - [`failed-stop-disabled-answer.md`](failed-stop-disabled-answer.md) — A failed Stop can leave a live chat unable to
   answer its permission request until reconnect
 
-- [`copy-table-missing-confirmation.md`](copy-table-missing-confirmation.md) — Direct-agent Copy table button writes the
-  clipboard without showing or announcing in-place "✓ Copied" confirmation (`direct_agent/view.rs`).
-
 - [`reopened-launch-keeps-hosts-open.md`](reopened-launch-keeps-hosts-open.md) — Succeeding a New or Clone launch
   reopened from a notice banner while on Hosts opens the session without closing the Hosts panel (`R-9DXX9`,
   `session_list/filters.rs`).

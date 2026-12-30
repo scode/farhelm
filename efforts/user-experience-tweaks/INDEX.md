@@ -6,7 +6,7 @@
 - [Agent setup and restart](#agent-setup-and-restart) (5)
 - [Checkouts and trash](#checkouts-and-trash) (6)
 - [Containers and sandboxes](#containers-and-sandboxes) (16)
-- [Conversations and agent activity](#conversations-and-agent-activity) (17)
+- [Conversations and agent activity](#conversations-and-agent-activity) (15)
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
@@ -173,15 +173,9 @@
   Antigravity question in their own words, the line kept in the conversation names the question `Other`, so later nobody
   can tell what was asked without opening it.
 
-- [`copy-table-gives-no-confirmation.md`](copy-table-gives-no-confirmation.md) — Clicking Copy table under a table in an
-  agent's reply changes nothing on screen, so the user cannot tell whether it was copied without pasting it somewhere.
-
 - [`revealed-link-address-not-clickable.md`](revealed-link-address-not-clickable.md) — A named link to a `file://`
   address, or to a path with a line and column, looks like any link, but clicking it only reveals text that cannot be
   clicked either, with no reason given.
-
-- [`table-arrows-ignore-clicks.md`](table-arrows-ignore-clicks.md) — The arrows at the ends of a wide reply table's
-  scrollbar look like scroll buttons and explain themselves on hover, but clicking them does nothing.
 
 - [`conversation-cannot-be-searched.md`](conversation-cannot-be-searched.md) — Ctrl+F or Cmd+F does nothing in a
   directly integrated agent's conversation and nothing else searches it, so finding an earlier command or answer means

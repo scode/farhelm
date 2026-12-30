@@ -91,7 +91,7 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-1A6DV: Options driven by their owning field (`OptionRow`) never take focus.
 - R-EC8PY: Launcher and quick switcher option rows keep focus on their field as the selection moves.
 - R-0X2W3: A pointer control whose action its owner offers by keyboard may take no focus (today `MarkToggle`,
-  `Scrollbar` and prompt setting previews).
+  `Scrollbar`, a wide reply table's side arrows and prompt setting previews).
 - R-KNSJK: A region with nothing focusable gets its named tab stop from the component layer's one scroll stop. An
   approval card adds that stop only when its body overflows and the whole region doesn't scroll. Dialogs and approval
   cards keep a focused body stop until focus leaves it. If the whole approval region starts scrolling, the stop's keys
@@ -416,14 +416,17 @@ test:crates/gui/farhelm-gui/src/components/tests/option_row.rs::an_option_row_ac
 ### R-0X2W3: Pointer controls the owner covers by keyboard
 
 A second exception: a pointer control whose action its owner offers by keyboard may take no focus. A prompt setting
-preview offers every action through its keyboard menu. Two other controls use it: `MarkToggle`, a session row's status
-dot that marks it read or unread, which the row's menu item does by keyboard, and `Scrollbar`, whose owner offers
-keyboard scrolling through the terminal's Shift+PageUp/PageDown, the same keys and the Transcript stop in a direct
-agent's chat, or a reply table's Left and Right.
+preview offers every action through its keyboard menu. The same exception covers three other controls.
+
+- `MarkToggle`, a session row's status dot that marks it read or unread, which the row's menu item does by keyboard.
+- `Scrollbar`, whose owner offers keyboard scrolling through the terminal's Shift+PageUp/PageDown, the same keys and the
+  Transcript stop in a direct agent's chat, or a reply table's Left and Right.
+- The arrows at that table's ends, which do what its Left and Right do.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/mark_toggle.rs::a_mark_toggle_takes_its_click_from_the_control_around_it_and_no_focus,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::transcript_scrollbar_tracks_user_scrolling_without_taking_focus,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::table_arrows_pan_without_taking_focus,
 test:crates/gui/farhelm-gui/src/components/tests/scrollbar.rs::a_press_on_the_track_jumps_there_and_a_drag_follows_the_pointer,
 review
 

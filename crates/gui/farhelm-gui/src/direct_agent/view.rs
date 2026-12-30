@@ -470,7 +470,7 @@ use super::columns::{PADDING, SLACK};
 use super::geometry::{
     Cadence, Clocks, Geometry, Look, Piece, Reach, Room, RowIdentity, ends_prompt,
 };
-use super::grid::{Face, Grid, PINNED, RAIL, TableBlock, Tables};
+use super::grid::{Face, Grid, JumpButton, PINNED, RAIL, TableBlock, Tables};
 use super::links::{self, LinkTarget, RowLinks, TranscriptLinks};
 use super::pan::{TableId, Wheel};
 use super::slash::{self, DraftKind, Entry, Run, Shown, Slash, Target};
@@ -483,10 +483,10 @@ use super::transcript::{
 use crate::actions::{self, THIS_PLATFORM};
 use crate::assets::TERMINAL_FONT;
 use crate::components::{
-    Button, HoverHelp, PasteTarget, Ring, Role, SCROLLBAR_WIDTH, Scrollbar, ScrollbarEvent,
-    ScrollbarLines, Spinner, StatusMark, TextInput, TextInputEvent, TextInputState, Tier, Vertical,
-    activate_on_click, scroll_from_controls, scroll_handle, scroll_page_beside, scroll_stop,
-    scroll_stop_on, split_scroll_stop_on, with_hover_help, write_clipboard,
+    Button, COPIED, CopyFeedback, HoverHelp, PasteTarget, Ring, Role, SCROLLBAR_WIDTH, Scrollbar,
+    ScrollbarEvent, ScrollbarLines, Spinner, StatusMark, TextInput, TextInputEvent, TextInputState,
+    Tier, Vertical, activate_on_click, scroll_from_controls, scroll_handle, scroll_page_beside,
+    scroll_stop, scroll_stop_on, split_scroll_stop_on, with_hover_help, write_clipboard,
 };
 use crate::desktop::linux_title_bar;
 use crate::drafts::{self, Kept, PromptDraft};
@@ -10728,10 +10728,18 @@ impl DirectAgentView {
                                     .child(rows),
                             )
                             .when(grid.complete && !self.inert, |tools| {
+                                let feedback = grid.copy_feedback.clone();
+                                // Reserve the other label in both states. The accessible name
+                                // follows the displayed label, even when the two differ in width.
+                                let (label, reserve) = if feedback.read(cx).confirming() {
+                                    (COPIED, "Copy table")
+                                } else {
+                                    ("Copy table", COPIED)
+                                };
                                 tools.child(
                                     Button::new(
                                         format!("{id}-copy"),
-                                        "Copy table",
+                                        label,
                                         HoverHelp::tooltip(
                                             "Copy every row, with tabs between the columns",
                                         ),
@@ -10740,11 +10748,12 @@ impl DirectAgentView {
                                     .tier(Tier::Ghost)
                                     .on_dark(true)
                                     .compact()
+                                    .reserve_label(reserve)
                                     // The whole table determines reach, even when only its last row is visible.
                                     .focus(&grid.copy.clone().tab_stop(false))
                                     .on_click(cx.listener(
                                         move |view, _: &gpui::ClickEvent, _, cx| {
-                                            view.copy_table(table, cx)
+                                            view.copy_table(table, &feedback, cx)
                                         },
                                     )),
                                 )
@@ -10913,39 +10922,72 @@ impl DirectAgentView {
         if self.inert {
             return rail.into_any_element();
         }
-        let mut arrow = |side: &str, glyph: &'static str, more: bool, help: &'static str| {
-            let arrow = div()
-                .id(ElementId::Name(format!("{id}-{side}").into()))
-                .flex_none()
-                .w(cell * 2.)
-                .text_center()
-                .text_color(tone_color(Tone::Dim));
-            let arrow = if more {
-                arrow.role(Role::Label).aria_label(help).child(glyph)
-            } else {
-                arrow
+        let table = grid.id;
+        let step = grid.view * 0.75;
+        let mut arrow =
+            |side: &str, glyph: &'static str, more: bool, help: &'static str, by: Pixels| {
+                let arrow = div()
+                    .id(ElementId::Name(format!("{id}-{side}").into()))
+                    .flex_none()
+                    .w(cell * 2.)
+                    .text_center()
+                    .text_color(tone_color(Tone::Dim));
+                let arrow = if more {
+                    // Keyboard users pan at the table's existing scroll stop. Keep a click
+                    // here from moving focus there or starting a transcript selection.
+                    activate_on_click(
+                        arrow
+                            .role(Role::Button)
+                            .aria_label(help)
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            })
+                            .child(glyph),
+                        Some(Rc::new(cx.listener(
+                            move |view, _: &gpui::ClickEvent, window, cx| {
+                                if view.inert || !view.links.is_drawn() {
+                                    return;
+                                }
+                                view.tables
+                                    .pans
+                                    .stepped(table, cx.background_executor().now());
+                                view.pan_table(table, |at| at + by, window, cx);
+                            },
+                        ))),
+                    )
+                } else {
+                    arrow
+                };
+                // An arrow the table was panned to the end of draws nothing and has no help, and gets both back when the
+                // table is panned away from that end.
+                let words = more.then(|| HoverHelp::tooltip(help));
+                with_hover_help(
+                    arrow,
+                    &format!("{id}-{side}").into(),
+                    words.as_ref(),
+                    false,
+                    None,
+                    window,
+                    cx,
+                )
             };
-            // An arrow the table was panned to the end of draws nothing and has no help, and gets both back when the
-            // table is panned away from that end.
-            let words = more.then(|| HoverHelp::tooltip(help));
-            with_hover_help(
-                arrow,
-                &format!("{id}-{side}").into(),
-                words.as_ref(),
-                false,
-                None,
-                window,
-                cx,
-            )
-        };
-        let left = arrow("left", "←", grid.pan >= px(1.), "More columns to the left");
+        let left = arrow(
+            "left",
+            "←",
+            grid.pan >= px(1.),
+            "More columns to the left",
+            -step,
+        );
         let right = arrow(
             "right",
             "→",
             grid.most() - grid.pan >= px(1.),
             "More columns to the right",
+            step,
         );
-        let (view, table) = (cx.weak_entity(), grid.id);
+        let view = cx.weak_entity();
         let bar = Scrollbar::new(
             format!("{id}-bar"),
             "Table columns",
@@ -11073,7 +11115,7 @@ impl DirectAgentView {
 
     /// Copy all of table `id` as it reads on screen, with the rows' tabs and line breaks and nothing else around it
     /// (R-Z6HX9). An open row copies what it shows, as it does in a selection.
-    fn copy_table(&mut self, id: TableId, cx: &mut Context<Self>) {
+    fn copy_table(&mut self, id: TableId, feedback: &Entity<CopyFeedback>, cx: &mut Context<Self>) {
         // As a row's press does, a click on the last frame's button does nothing once the surface is inert or hidden.
         if self.inert || !self.links.is_drawn() {
             return;
@@ -11089,7 +11131,9 @@ impl DirectAgentView {
             .iter()
             .map(RowSentence::shown_text)
             .collect();
-        write_clipboard(ClipboardItem::new_string(rows.join("\n")), cx);
+        let copied = rows.join("\n");
+        write_clipboard(ClipboardItem::new_string(copied.clone()), cx);
+        feedback.update(cx, |feedback, cx| feedback.confirm(&copied, cx));
     }
 
     /// The gutter is shared with approval details, which must always get the full sentence.
@@ -14120,7 +14164,7 @@ impl Render for DirectAgentView {
         let history_bar = (!self.inert && scrollable).then(|| self.history_bar(cx));
         let pill = (!self.inert && !self.following && (new_lines > 0 || above_bottom)).then(|| {
             let view = cx.weak_entity();
-            div()
+            let button = div()
                 .absolute()
                 .bottom(px(4.))
                 .right(px(PANE_PADDING))
@@ -14148,7 +14192,12 @@ impl Render for DirectAgentView {
                     .on_click(move |_, _, cx| {
                         let _ = view.update(cx, |view, cx| view.show_newest(cx));
                     }),
-                )
+                );
+            JumpButton {
+                button: button.into_any_element(),
+                arrow_width: self.metrics.char_width() * 2.,
+                shown: self.tables.shown.clone(),
+            }
         });
         // The calm line where the editor was, once the agent takes no more prompts (R-0HQSX). It is a status, so a screen
         // reader announces why the editor went (R-R6TZG). Its words are the app's own, with nothing from the host in its
