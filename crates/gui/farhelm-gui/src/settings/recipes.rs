@@ -24,7 +24,7 @@
 //!   either brings the catalog back or leaves it unavailable with the new reason.
 //! - **What a row says.** The name, a one-line summary (size, base, package count, tunnel count), and the recipe's
 //!   built snapshot: when it was built and with which agents, warnings when the base, the packages or a smaller disk
-//!   have moved on since, a running build's step ("step 5 of 9") with the running pulse, a failed build's step and
+//!   have moved on since, a running build's step ("step 5 of 9") with the running pulse, a failed build's time, step and
 //!   reason, an interrupted build, cleanup still pending, and a base the snapshot's provider cannot run
 //!   ([`snapshot_status`]). The agents' versions and a failure's reason come from the build sandbox, and the base's
 //!   image, snapshot ID and login user can come from an imported configuration, so all of them are drawn as host text
@@ -335,8 +335,10 @@ fn step_of(step: BuildStep) -> String {
 /// new one replaces it. A running or interrupted build, and anything that still awaits deletion, show even after a base
 /// change. A save never replaces the current snapshot, so a changed base or package list warns until a successful build
 /// records it; packages count as unchanged in any order. A base the snapshot's provider cannot run says so and offers
-/// no build, since the helm would refuse it; the warnings then leave out the advice to rebuild. When the snapshot was
-/// built is written to the minute in `zone`, the viewer's local time, as the old row wrote it in UTC.
+/// no build, since the helm would refuse it. The warnings then leave out the advice to rebuild.
+///
+/// Date the snapshot and a later failed build separately, both to the minute in the viewer's local time.
+/// New sandbox shares this status and doesn't hold an age clock.
 pub(super) fn snapshot_status(
     view: &RecipeView,
     details: &TensorlakeRecipeDetails,
@@ -405,13 +407,14 @@ pub(super) fn snapshot_status(
             ));
             None
         }
-        BuildView::Failed { step, message, .. } => {
+        BuildView::Failed { step, message, at } => {
             lines.push(Line {
                 key: "build",
                 tone: Tone::Error,
                 words: vec![
                     Words::App(format!(
-                        "Snapshot build failed while {} ({}): ",
+                        "Snapshot build failed at {} while {} ({}): ",
+                        local_time::minute(*at, zone),
                         step.label(),
                         step_of(*step)
                     )),
@@ -580,7 +583,8 @@ impl Recipes {
             &recipe,
             place.as_ref(),
             &self.account_check(cx),
-            local_time::zone(cx),
+            // The press discards the status text. Leave zone refresh to the draw (R-Z8AEY).
+            local_time::Zone::UTC,
         )
         .start(shown_missing, cx);
         cx.notify();

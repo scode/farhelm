@@ -200,7 +200,7 @@ fn containers_lists_the_pushed_container_hosts_reads_the_leftovers_once_and_chec
         !shown.contains("sandbox-host"),
         "a sandbox is not a container host: {shown}"
     );
-    assert!(shown.contains("Checking for other containers…"), "{shown}");
+    assert!(shown.contains("Checking…"), "{shown}");
 
     helm.reply(first.leftovers, 200, Some(listed(json!([]), &[])));
     settle(cx);
@@ -211,6 +211,56 @@ fn containers_lists_the_pushed_container_hosts_reads_the_leftovers_once_and_chec
     click(cx, section_button(Section::Hosts));
     click(cx, section_button(Section::Containers));
     assert_eq!(sent(&mut helm), [], "read and checked once per opening");
+}
+
+/// A complete empty result can get old while Settings stays open. Both buttons must check the hosts too,
+/// replace that result with progress, and stay busy together until the new listing answers. The displayed
+/// minute belongs to the reply, even if the request and a later redraw fall in different minutes.
+#[gpui::test]
+fn both_refresh_buttons_check_again_and_show_the_local_time(cx: &mut TestAppContext) {
+    const REFRESH: [&str; 2] = ["containers-refresh", "containers-leftovers-refresh"];
+    let (mut helm, cx, _gear) = open_rail_with_hosts(
+        cx,
+        &[container_host(7, "build-box", false, Some((100, None)))],
+    );
+    cx.update(|_, cx| crate::local_time::pin(-5 * 3_600, cx));
+    show_containers_with(&mut helm, cx, &[7], listed(json!([]), &[]));
+    for (button, expected) in REFRESH.into_iter().zip(["18:59", "19:00"]) {
+        assert_eq!(pressable(cx, button), Some(true));
+        press(cx, button);
+        assert_eq!(focused_id(cx).as_deref(), Some(button));
+        let read = round(&mut helm, &[7]);
+        let status = frame(cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some("containers-leftovers-reading"))
+            .expect("a read shows progress");
+        assert_eq!(status.role, Some(gpui::Role::Status));
+        assert_eq!(status.label.as_deref(), Some("Checking…"));
+        assert!(!drawn(cx, "containers-leftovers-none"));
+        for id in REFRESH {
+            assert_eq!(available(cx, id), Some(true));
+            assert_eq!(pressable(cx, id), Some(false));
+        }
+        if button == REFRESH[1] {
+            // The test clock starts at 23:59:58 UTC.
+            crate::test_support::advance(cx, std::time::Duration::from_secs(3));
+        }
+        helm.reply(read.leftovers, 200, Some(listed(json!([]), &[])));
+        answer_checks(&mut helm, &read.checks, cx);
+        assert_eq!(
+            label_of(cx, "containers-leftovers-none"),
+            Some(format!("None found · checked {expected}"))
+        );
+        assert!(!drawn(cx, "containers-leftovers-reading"));
+        assert_eq!(focused_id(cx).as_deref(), Some(button));
+    }
+    crate::test_support::advance(cx, std::time::Duration::from_secs(60));
+    cx.update(|window, _| window.refresh());
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "containers-leftovers-none").as_deref(),
+        Some("None found · checked 19:00")
+    );
 }
 
 /// "None found" would be untrue of a container host the helm never asked, so the hosts it names show instead, also
@@ -662,7 +712,7 @@ fn failed_container_reads_show_their_reasons_and_never_none_found(cx: &mut TestA
     assert_eq!(sent(&mut helm), []);
 }
 
-/// An unreachable place can fail a whole refresh. Keep the last known containers visible beside that error, then use
+/// An unreachable place can fail a whole refresh. Keep the last known containers and error visible while checking, then use
 /// the next successful listing as the new answer, even if it is empty.
 #[gpui::test]
 fn a_failed_refresh_keeps_the_previous_leftovers_until_a_read_succeeds(cx: &mut TestAppContext) {
@@ -689,6 +739,12 @@ fn a_failed_refresh_keeps_the_previous_leftovers_until_a_read_succeeds(cx: &mut 
 
     click(cx, "containers-refresh");
     let recovered = round(&mut helm, &[]);
+    assert!(drawn(cx, LEFTOVER_DELETE));
+    assert!(drawn(cx, "containers-leftovers-error"));
+    assert_eq!(
+        label_of(cx, "containers-leftovers-reading").as_deref(),
+        Some("Checking…")
+    );
     helm.reply(recovered.leftovers, 200, Some(listed(json!([]), &[])));
     settle(cx);
     assert!(drawn(cx, "containers-leftovers-none"));
@@ -1080,6 +1136,42 @@ fn a_failed_deletes_reason_ends_after_its_host_was_removed(cx: &mut TestAppConte
     assert!(!drawn(cx, "containers-delete-error"));
 }
 
+/// The same container ID can occur on another host. Only the row the question named may say Deleting…,
+/// though every Delete and both Refresh buttons must ignore presses until the reply.
+#[gpui::test]
+fn a_delete_marks_only_the_confirmed_container_on_its_host(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    let mut other = leftover("Other", None);
+    other["place"]["host"] = json!(8);
+    let other_delete = LEFTOVER_DELETE.replace("host:7", "host:8");
+    show_containers_with(
+        &mut helm,
+        cx,
+        &[],
+        listed(json!([leftover("Chosen", None), other]), &[]),
+    );
+    assert_eq!(label_of(cx, &other_delete).as_deref(), Some("Delete"));
+    press(cx, LEFTOVER_DELETE);
+    press(cx, "prompt-confirm");
+    let deletes = sent(&mut helm);
+    assert_eq!(paths(&deletes), [(Method::Delete, LEFTOVERS.to_string())]);
+    assert_eq!(label_of(cx, LEFTOVER_DELETE).as_deref(), Some("Deleting…"));
+    assert_eq!(label_of(cx, &other_delete).as_deref(), Some("Delete"));
+    for id in [
+        LEFTOVER_DELETE,
+        &other_delete,
+        "containers-refresh",
+        "containers-leftovers-refresh",
+    ] {
+        assert_eq!(available(cx, id), Some(true), "{id}");
+        assert_eq!(pressable(cx, id), Some(false), "{id}");
+    }
+    helm.reply(deletes[0].id, 502, Some(json!("refused")));
+    settle(cx);
+    assert_eq!(label_of(cx, LEFTOVER_DELETE).as_deref(), Some("Delete"));
+    assert_eq!(pressable(cx, LEFTOVER_DELETE), Some(true));
+}
+
 /// A keyboard user who confirms a Delete waits for the helm on that row, so the row's Delete must keep focus meanwhile
 /// (R-DK175, R-7P3DR). A disabled Delete dropped it, and focus landed on whichever control was closest, which can be
 /// another container's Delete.
@@ -1087,7 +1179,7 @@ fn a_failed_deletes_reason_ends_after_its_host_was_removed(cx: &mut TestAppConte
 /// Specified: with three containers and a listing out, Delete is confirmed on the second by keyboard. Its Delete then has
 /// focus and is busy. The listing answers without the first container, and focus is still on the second one's Delete.
 /// Once the Delete is done and its row is gone, focus is on Refresh, busy with the listing that follows, and not on the
-/// Delete of the third container, which moved to where the second one's was.
+/// Delete of the third container, which is now closer than that Refresh.
 #[gpui::test]
 fn a_confirmed_delete_keeps_focus_on_its_row_until_the_container_is_gone(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
@@ -1125,11 +1217,13 @@ fn a_confirmed_delete_keeps_focus_on_its_row_until_the_container_is_gone(cx: &mu
     helm.reply(deletes[0].id, 200, None);
     settle(cx);
     assert!(!drawn(cx, LEFTOVER_DELETE));
-    assert_eq!(
-        center(cx, BELOW_DELETE),
-        held_at,
-        "the premise: another Delete is the closest control"
+    // The new read inserts Checking… above the remaining row, so its center moves too.
+    assert!(
+        (center(cx, BELOW_DELETE).y - held_at.y).abs()
+            < (center(cx, "containers-refresh").y - held_at.y).abs(),
+        "another Delete is closer vertically than the intended Refresh"
     );
+    assert!(drawn(cx, "containers-leftovers-refresh"));
     assert_eq!(focused_id(cx).as_deref(), Some("containers-refresh"));
     assert_eq!(pressable(cx, "containers-refresh"), Some(false));
     round(&mut helm, &[]);

@@ -38,7 +38,8 @@
 //!   beside its reason. Only a successful listing can report that no leftovers were found, and only if the helm asked
 //!   every container host. It names the hosts it did not ask, and they show as "Not checked", as does a host added or
 //!   given a new address since that listing (`Containers::listed_hosts`). A check that finishes later does not reread
-//!   the list; Refresh does.
+//!   the list. Either Refresh starts a new round. While the list reads, Checking… replaces an empty result but
+//!   leaves any previous rows and error in view. The time on an empty result belongs to that read, not the draw.
 //! - **Delete always asks.** The inline question repeats the container name, host, purpose, recipe, creation time
 //!   and last known state where known. Only a temporary image helper identified by both name and role and without
 //!   a host row can omit the warning about unpushed work. Focus starts on Cancel since removal cannot be undone.
@@ -46,14 +47,14 @@
 //!   ordinary host removal (`DELETE /api/hosts/{id}`), whose connection hold and provisioning lock it needs; one without
 //!   goes to `DELETE /api/container-orphans` with its place and canonical id, which the helm checks for ownership again
 //!   before removing anything. While a Delete is out, Refresh and every Delete are busy: they take no press, and the
-//!   Delete that was confirmed gets focus back from the question and keeps it (R-7P3DR). A done Delete drops its row,
+//!   confirmed button alone reads Deleting… and keeps focus when the question returns it (R-7P3DR). A done Delete drops its row,
 //!   which sends that focus to Refresh, and reads the leftovers again; a refusal, or the helm's answer that the host did
 //!   not answer within its bound, shows under the section with the helm's words and leaves the list as it was, so Delete
 //!   can be tried again.
 //! - **A Delete's reason goes with its container.** It stays while the container may still be there, and ends once a
 //!   listing sent after the helm's answer proves it gone (R-DNXMR, [`Failure::settled_by`]).
 //! - **Focus follows the container.** A leftover's ids come from its place and container id, so its Delete keeps focus
-//!   when a read moves the row (R-SAMRN, R-ZQ9X6). When a read drops the row, focus goes to Refresh instead of the
+//!   when a read moves the row (R-SAMRN, R-ZQ9X6). When a read drops the row, focus goes to the hosts' Refresh instead of the
 //!   closest control, which can be another container's Delete ([`choices::RefreshFocus`]).
 //! - **A host that may end sessions at logout says so on its row**, with a button that prevents it ([`lingering`],
 //!   R-8A4M7). The launcher shows the same warning and shares the button's state, so that one request goes through the
@@ -71,8 +72,8 @@ use farhelm_proto::environment::{ContainerLeftoverView, ContainerLeftoversView, 
 use farhelm_proto::ui_channel::{Availability, Collection, ContainerCheckView, HostView};
 use gpui::{
     AnyWindowHandle, App, Context, Div, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px,
 };
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -88,7 +89,9 @@ use crate::layers::LayerId;
 use crate::local_time::{self, Zone};
 use crate::prompt::{self, Answer, Inline, Question};
 use crate::session::{self, ObservingCurrent};
+use crate::session_list::age;
 use crate::theme::{self, metrics};
+use crate::ticker;
 
 /// `.host-settings-section`'s gap between the section's parts.
 const PART_GAP: f32 = 14.;
@@ -226,6 +229,8 @@ impl Failure {
 pub(super) struct Containers {
     /// The last completed listing, minus containers this section has since deleted.
     leftovers: Option<ContainerLeftoversView>,
+    /// When that listing succeeded, if the viewer's clock could say. A later failed read keeps both.
+    checked_at: Option<i64>,
     /// The container hosts in the store as that listing arrived. It says nothing about one that joined, or got another
     /// address, since then. `None` if the store had no hosts list to go by.
     listed_hosts: Option<HashSet<Address>>,
@@ -247,8 +252,8 @@ pub(super) struct Containers {
     checking: bool,
     /// The open Delete question, drawn under the lists until it is answered.
     question: Option<Inline<ContainerLeftoverView>>,
-    /// Whether a Delete is out: Refresh and every Delete are busy meanwhile.
-    deleting: bool,
+    /// The row to show as deleting. Both Refresh buttons and every Delete stay busy even if a read drops it.
+    deleting: Option<(Place, String)>,
     /// Why the last Delete did not finish, until a later listing settles it ([`Failure::settled_by`]) or the next
     /// Delete is asked.
     failure: Option<Failure>,
@@ -256,7 +261,7 @@ pub(super) struct Containers {
     lingering_drawn: HashSet<i64>,
     /// Measured even when the list is empty so search can reveal its status.
     leftovers_bounds: super::transfer::LineMeasurement,
-    /// Refresh, where focus goes when a Delete or Keep sessions running button that held it disappears.
+    /// Only the Refresh beside Container hosts takes over when a focused control disappears.
     refresh_focus: choices::RefreshFocus,
     /// Follows the store, to check the hosts that need it and end a superseded refusal ([`Containers::follow`]).
     _following: ObservingCurrent,
@@ -295,6 +300,7 @@ impl Containers {
     pub(super) fn new(surface: Option<(AnyWindowHandle, LayerId)>, cx: &mut Context<Self>) -> Self {
         let mut section = Containers {
             leftovers: None,
+            checked_at: None,
             listed_hosts: None,
             leftover_error: None,
             refused: None,
@@ -303,7 +309,7 @@ impl Containers {
             listing: 0,
             checking: false,
             question: None,
-            deleting: false,
+            deleting: None,
             failure: None,
             lingering_drawn: HashSet::new(),
             leftovers_bounds: Default::default(),
@@ -319,7 +325,7 @@ impl Containers {
     /// question is not dismissed unanswered and a Delete still out is not closed over. An ordinary close does not wait
     /// for this (R-NR1D5).
     pub(super) fn delete_active(&self, cx: &App) -> bool {
-        self.deleting
+        self.deleting.is_some()
             || self
                 .question
                 .as_ref()
@@ -329,7 +335,7 @@ impl Containers {
     /// Refresh: read the leftovers again and check every container host again (the module docs). Does nothing while a
     /// listing or a Delete is out, when Refresh is drawn busy.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.deleting || self.checking {
+        if self.deleting.is_some() || self.checking {
             return;
         }
         self.start_round(cx);
@@ -459,6 +465,7 @@ impl Containers {
                                     section.failure = None;
                                 }
                                 section.leftovers = Some(listed);
+                                section.checked_at = age::seconds(ticker::wall_now(cx));
                                 section.listed_hosts = match container_hosts(cx) {
                                     Hosts::Listed(hosts) => {
                                         Some(hosts.iter().map(|(host, _)| address(host)).collect())
@@ -510,7 +517,7 @@ impl Containers {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.deleting {
+        if self.deleting.is_some() {
             return;
         }
         self.failure = None;
@@ -556,7 +563,7 @@ impl Containers {
 
     /// The user confirmed deleting `row`: send its Delete (the module docs).
     fn delete(&mut self, row: ContainerLeftoverView, cx: &mut Context<Self>) {
-        if self.deleting {
+        if self.deleting.is_some() {
             return;
         }
         let request = match delete_request(&row) {
@@ -568,6 +575,7 @@ impl Containers {
             }
         };
         let section = cx.weak_entity();
+        let target = (row.place, row.id.clone());
         let sent = crate::operations::send_unordered(
             Method::Delete,
             request.path,
@@ -576,7 +584,7 @@ impl Containers {
             cx,
             move |answer, cx| {
                 let _ = section.update(cx, |section, cx| {
-                    section.deleting = false;
+                    section.deleting = None;
                     match answer {
                         Ok(_) => {
                             // The follow-up read can fail. A container this section just deleted must stay gone.
@@ -587,6 +595,7 @@ impl Containers {
                                 // An empty cache after Delete says nothing about the next complete listing.
                                 if listed.containers.is_empty() {
                                     section.leftovers = None;
+                                    section.checked_at = None;
                                 }
                             }
                             section.refresh_focus.take_over(cx);
@@ -598,7 +607,7 @@ impl Containers {
                 });
             },
         );
-        self.deleting = sent;
+        self.deleting = sent.then_some(target);
         cx.notify();
     }
 
@@ -679,10 +688,15 @@ impl Containers {
         let description = describe(row, zone, cx);
         let details = description.details.clone().with_id(format!("{id}-details"));
         let palette = theme::palette(cx);
-        // Reserve the 60 px neutral Delete button and gap, then return that space
+        let deleting = self
+            .deleting
+            .as_ref()
+            .is_some_and(|(place, id)| *place == row.place && *id == row.id);
+        // Reserve the neutral button and gap, then return that space
         // to the row as margin. Both lines wrap at a known width without repeated
         // sizing probes across the whole list (R-44AXK).
-        let reserved = px(60. + ROW_GAP);
+        let button_width = if deleting { 88. } else { 60. };
+        let reserved = px(button_width + ROW_GAP);
         div()
             .flex()
             .items_center()
@@ -715,14 +729,18 @@ impl Containers {
             .child(
                 Button::new(
                     delete,
-                    "Delete",
-                    HoverHelp::tooltip(description.delete_help),
+                    if deleting { "Deleting…" } else { "Delete" },
+                    HoverHelp::tooltip(if deleting {
+                        "Deleting this container and its files"
+                    } else {
+                        description.delete_help
+                    }),
                     Role::Button,
                 )
                 .tier(Tier::Neutral)
                 // Busy, not disabled, so the Delete that was confirmed gets focus back from the question and keeps it
                 // (R-7P3DR).
-                .busy(self.deleting)
+                .busy(self.deleting.is_some())
                 .on_click(move |_, window, cx| {
                     let mark = Mark::take(cx);
                     let asked = asked.clone();
@@ -734,13 +752,14 @@ impl Containers {
     }
 
     /// A card's empty or loading row, with its words exposed as a status.
-    fn status(id: &'static str, text: &'static str, cx: &App) -> gpui::Stateful<Div> {
+    fn status(id: &'static str, text: impl Into<SharedString>, cx: &App) -> gpui::Stateful<Div> {
+        let text = text.into();
         let palette = theme::palette(cx);
         div()
             .id(id)
             .debug_selector(move || id.to_owned())
             .role(Role::Status)
-            .aria_label(text)
+            .aria_label(text.clone())
             .text_size(metrics::TEXT_MD)
             .text_color(theme::color(palette.fg_0))
             .child(text)
@@ -751,24 +770,30 @@ impl Containers {
     fn failure_line(id: &'static str, reason: &HostText, cx: &App) -> gpui::Stateful<Div> {
         choices::host_failure_line(id, HostSentence::new(id).host_lines(reason), cx)
     }
-}
 
-impl Render for Containers {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Both headings start the same round, including checks of the hosts.
+    fn refresh_button(&self, id: &'static str, cx: &Context<Self>) -> Button {
         let weak = cx.weak_entity();
-        let refresh = Button::new(
-            "containers-refresh",
+        Button::new(
+            id,
             "Refresh",
             HoverHelp::tooltip("Refresh Podman status and containers not on this helm"),
             Role::Button,
         )
         .tier(Tier::Neutral)
-        .focus(&self.refresh_focus.refresh)
         // Busy, not disabled, so a Refresh pressed by keyboard keeps focus while its listing is out (R-7P3DR).
-        .busy(self.deleting || self.checking)
+        .busy(self.deleting.is_some() || self.checking)
         .on_click(move |_, _, cx| {
             let _ = weak.update(cx, |section, cx| section.refresh(cx));
-        });
+        })
+    }
+}
+
+impl Render for Containers {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let refresh = self
+            .refresh_button("containers-refresh", cx)
+            .focus(&self.refresh_focus.refresh);
 
         self.lingering_drawn.clear();
         let hosts: Vec<_> = match (&self.refused, container_hosts(cx)) {
@@ -795,32 +820,47 @@ impl Render for Containers {
                 .collect(),
         };
 
-        let heading = card::heading(LEFTOVERS_LABEL, None, None, cx)
-            .id("containers-leftovers-heading")
-            .role(Role::Heading)
-            .aria_label(LEFTOVERS_LABEL);
+        let local_refresh = self
+            .refresh_button("containers-leftovers-refresh", cx)
+            .compact();
+        let heading = card::heading(
+            LEFTOVERS_LABEL,
+            None,
+            Some(local_refresh.into_any_element()),
+            cx,
+        )
+        .id("containers-leftovers-heading")
+        .role(Role::Heading)
+        .aria_label(LEFTOVERS_LABEL);
         let not_asked = self.not_checked(cx);
         let zone = local_time::zone(cx);
-        let rows = match (&self.leftovers, &self.leftover_error) {
-            (None, None) => vec![
-                Self::status(
-                    "containers-leftovers-reading",
-                    "Checking for other containers…",
-                    cx,
-                )
-                .into_any_element(),
-            ],
-            (Some(listed), None) if listed.containers.is_empty() && not_asked.is_empty() => {
-                vec![Self::status("containers-leftovers-none", "None found", cx).into_any_element()]
-            }
-            (Some(listed), _) => listed
-                .containers
-                .iter()
-                .map(|row| self.leftover_row(row, zone, cx).into_any_element())
-                .chain(not_checked_line(&not_asked, cx).map(IntoElement::into_any_element))
-                .collect(),
-            (None, Some(_)) => Vec::new(),
+        // A refresh keeps the previous rows and error visible, but replaces an empty result with progress.
+        let status = if self.checking {
+            Some(Self::status(
+                "containers-leftovers-reading",
+                "Checking…",
+                cx,
+            ))
+        } else if self
+            .leftovers
+            .as_ref()
+            .is_some_and(|listed| listed.containers.is_empty())
+            && not_asked.is_empty()
+            && self.leftover_error.is_none()
+        {
+            let words = match self.checked_at {
+                Some(at) => format!("None found · checked {}", local_time::clock(at, zone)),
+                None => "None found".to_owned(),
+            };
+            Some(Self::status("containers-leftovers-none", words, cx))
+        } else {
+            None
         };
+        let rows = self
+            .leftovers
+            .iter()
+            .flat_map(|listed| &listed.containers)
+            .map(|row| self.leftover_row(row, zone, cx).into_any_element());
         let leftovers = super::editing::measured_group(&self.leftovers_bounds)
             .id("containers-leftovers")
             .role(Role::Region)
@@ -831,7 +871,11 @@ impl Render for Containers {
             .gap(px(8.))
             .child(heading)
             .child(card::rows(
-                rows.into_iter()
+                status
+                    .into_iter()
+                    .map(IntoElement::into_any_element)
+                    .chain(rows)
+                    .chain(not_checked_line(&not_asked, cx).map(IntoElement::into_any_element))
                     .chain(self.leftover_error.as_ref().map(|reason| {
                         Self::failure_line("containers-leftovers-error", reason, cx)
                             .into_any_element()

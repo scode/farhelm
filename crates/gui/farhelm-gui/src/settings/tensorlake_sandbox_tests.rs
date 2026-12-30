@@ -583,7 +583,7 @@ fn delete_warns_about_another_helms_sandbox(cx: &mut TestAppContext) {
 /// Even without a foreign tag, Delete warns of possible use elsewhere and shows the last known state.
 /// It starts on Cancel and sends nothing. Cancel closes it with nothing sent.
 /// Delete sandbox sends `DELETE /api/tensorlake/orphans/<id>`, and while it is out Refresh and the row's Delete are
-/// busy, the Delete holding focus again once the question has answered (a disabled one would have dropped it); the
+/// busy, with only the confirmed button reading Deleting… and holding focus again once the question has answered. The
 /// helm's 504 shows its words under the list and reads the list again, which then shows the row cleaning up and moves
 /// focus from its now unavailable button to Refresh, not to the other sandbox's Delete (R-F17SX); a Delete done later
 /// reads the list again too.
@@ -631,6 +631,15 @@ fn delete_asks_sends_the_sandbox_and_reads_the_list_again(cx: &mut TestAppContex
     );
     assert_eq!(busy_state(cx, "tensorlake-sandboxes-refresh"), BUSY);
     assert_eq!(busy_state(cx, "tensorlake-sandbox-sb-1-delete"), BUSY);
+    assert_eq!(
+        label_of(cx, "tensorlake-sandbox-sb-1-delete").as_deref(),
+        Some("Deleting…")
+    );
+    assert_eq!(busy_state(cx, "tensorlake-sandbox-sb-2-delete"), BUSY);
+    assert_eq!(
+        label_of(cx, "tensorlake-sandbox-sb-2-delete").as_deref(),
+        Some("Delete")
+    );
     assert_eq!(
         focused_id(cx).as_deref(),
         Some("tensorlake-sandbox-sb-1-delete"),
@@ -690,6 +699,44 @@ fn delete_asks_sends_the_sandbox_and_reads_the_list_again(cx: &mut TestAppContex
     helm.reply(read.id, 200, Some(leftover_list(&[], &[])));
     settle(cx);
     assert!(status(cx).is_some_and(|status| status.starts_with("None found")));
+}
+
+/// A fleet change can start a read while Retry cleanup still waits for its answer. The row then gives up
+/// focus as soon as cleanup is running, even though Refresh must stay busy until the Delete answers.
+#[gpui::test]
+fn a_running_cleanup_takes_over_while_retry_is_out(cx: &mut TestAppContext) {
+    use crate::hosts::tests::{connected, host};
+    const RETRY: &str = "tensorlake-sandbox-sb-1-delete";
+    const REFRESH: &str = "tensorlake-sandboxes-refresh";
+    let (mut helm, cx, _gear) = open_rail_with_hosts(cx, &[]);
+    let read = show_with_key(&mut helm, cx);
+    let mut row = sandbox("sb-1", "farhelm-build-k7q2-recipe");
+    row["cleanup"] = json!({ "phase": "failed", "reason": "cleanup blocked" });
+    helm.reply(
+        read.id,
+        200,
+        Some(leftover_list(&[], std::slice::from_ref(&row))),
+    );
+    settle(cx);
+    assert_eq!(label_of(cx, RETRY).as_deref(), Some("Retry cleanup"));
+    press(cx, RETRY);
+    click_in_view(cx, "prompt-confirm");
+    let delete = sent(&mut helm);
+    assert_eq!(delete.len(), 1);
+    assert_eq!(delete[0].method, Method::Delete);
+    assert_eq!(label_of(cx, RETRY).as_deref(), Some("Deleting…"));
+    assert_eq!(busy_state(cx, RETRY), BUSY);
+    assert_eq!(focused_id(cx).as_deref(), Some(RETRY));
+
+    push_hosts(&mut helm, &[host(20, "tensorlake", connected())], cx);
+    let read = one_list_read(&mut helm);
+    row["cleanup"] = json!({ "phase": "running" });
+    helm.reply(read.id, 200, Some(leftover_list(&[], &[row])));
+    settle(cx);
+    assert_eq!(label_of(cx, RETRY).as_deref(), Some("Cleaning up…"));
+    assert_eq!(available(cx, RETRY), Some(false));
+    assert_eq!(focused_id(cx).as_deref(), Some(REFRESH));
+    assert_eq!(busy_state(cx, REFRESH), BUSY);
 }
 
 /// R-VB603: the helm's answer at its bound says to press Refresh to see whether the cleanup finished, so its words must

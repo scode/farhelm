@@ -129,7 +129,7 @@ Tensorlake hosts in the tensorlake-hosts part.
   and stops at the first missing base requirement (steps in detail).
 - R-1927H: While a build runs the recipe row names its step ("step 5 of 9") and, while the builder sandbox is being
   created or started, notes that this can take several minutes when Tensorlake is busy; afterwards it shows build time
-  and agent versions, or the failed step and reason with Retry.
+  and agent versions, or, after a failure, the time it failed, the failed step and the reason with Retry.
 - R-1Q83D: The recipe row warns when the base or packages changed since the build. For a Tensorlake-capable base it also
   warns when the disk is now smaller than the snapshot's. Before saving a smaller disk than the built snapshot needs,
   show both sizes and explain that new sandboxes require a compatible snapshot or a larger disk. After save, offer the
@@ -202,8 +202,9 @@ Tensorlake hosts in the tensorlake-hosts part.
 - R-VY8PB: A failed preparation retains the previous prepared snapshot's record but never reuses a stale one.
 - R-P2A7C: The recipe row shows preparation status below built-snapshot status: Ready (with age, version, 24-hour
   policy), preparing (with a note while creating or starting the preparer sandbox that this can take several minutes
-  when Tensorlake is busy), stale reason, or failure/interruption with retry explanation. If the built snapshot exceeds
-  the selected disk, show the disk blocker instead of promising readiness or automatic retry on the next creation.
+  when Tensorlake is busy), stale reason, or failure (with how long ago it failed) or interruption with retry
+  explanation. If the built snapshot exceeds the selected disk, show the disk blocker instead of promising readiness or
+  automatic retry on the next creation.
 - R-VSMGA: For a base Tensorlake cannot run, the row promises nothing: idle it shows only "not prepared", and failed or
   interrupted attempts carry no retry explanation.
 - R-B47CD: An idle row qualifies readiness as "last checked"; the helm always checks freshness before reusing a prepared
@@ -688,7 +689,8 @@ review
 
 ### R-1927H: Build progress and outcome on the row
 
-enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::only_the_running_builds_line_carries_the_pulse,
+enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::snapshot_failure_shows_the_local_minute,
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::only_the_running_builds_line_carries_the_pulse,
 test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::the_build_wait_note_lasts_until_the_sandbox_starts,
 test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::snapshot_status_follows_the_build_state,
 test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::build_status_is_tagged_and_steps_are_numbered_in_order
@@ -974,12 +976,14 @@ The recipe row shows preparation below its built-snapshot status:
 - a pulsing current phase and step count while preparing, noting while creating or starting the preparer sandbox that
   the wait can take several minutes when Tensorlake is busy;
 - the reason when stale;
-- the failed phase, or an interrupted attempt, with the explanation that the next new host or session retries when the
+- the failed phase and how long ago it failed (updated every 30 seconds, with a local timestamp if the clock is
+  unavailable), or an interrupted attempt, with the explanation that the next new host or session retries when the
   snapshot fits;
 - when it does not fit, both disk sizes and the two ways out (rebuild, or a larger disk) in place of ready, stale or
   not-yet-prepared.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::preparation_failure_ages_and_falls_back_to_local_time,
 test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::prepared_status_reports_all_phases_and_lazy_recovery,
 test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::prepared_status_explains_each_helm_stale_reason,
 test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::a_disk_too_small_for_the_snapshot_is_never_called_ready,

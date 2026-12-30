@@ -45,7 +45,7 @@ fn step_of(step: PrepareStep) -> String {
 }
 
 /// The prepared-snapshot line of `view`, with `now` the viewer's time in seconds since the epoch (`None` when the
-/// viewer's clock cannot say, when ages are left out and readiness gives its time instead, to the minute in `zone`, the
+/// viewer's clock cannot say, when readiness and failure give their time instead, to the minute in `zone`, the
 /// viewer's local time).
 ///
 /// A running, failed or interrupted preparation takes precedence over the prepared snapshot it may replace. Freshness is
@@ -68,6 +68,10 @@ pub(in crate::settings) fn prepared_status(
     zone: Zone,
 ) -> Line {
     let runs = snapshot_place_runs(view);
+    let when = |at| {
+        now.map(|now| format!("{} ago", age(now, at)))
+            .unwrap_or_else(|| format!("at {}", local_time::minute(at, zone)))
+    };
     let shortfall = shortfall(view, details);
     let tries_again = match (runs, &shortfall) {
         (false, _) => "",
@@ -89,12 +93,13 @@ pub(in crate::settings) fn prepared_status(
                 step.wait_note(),
             )
         }
-        PrepareView::Failed { step, message, .. } => Line {
+        PrepareView::Failed { step, message, at } => Line {
             key: "prepared",
             tone: Tone::Error,
             words: vec![
                 Words::App(format!(
-                    "Preparation failed while {} ({}): ",
+                    "Preparation failed {} while {} ({}): ",
+                    when(*at),
                     step.label(),
                     step_of(*step)
                 )),
@@ -135,9 +140,7 @@ pub(in crate::settings) fn prepared_status(
                     )
                 }
                 None => {
-                    let when = now
-                        .map(|now| format!("{} ago", age(now, prepared.prepared_at)))
-                        .unwrap_or_else(|| local_time::minute(prepared.prepared_at, zone));
+                    let when = when(prepared.prepared_at);
                     Line::app(
                         "prepared",
                         Tone::Positive,
@@ -153,12 +156,12 @@ pub(in crate::settings) fn prepared_status(
     }
 }
 
-/// Whether `view`'s prepared-snapshot line shows an age that the clock moves on (a running preparation's elapsed time,
-/// or a ready snapshot's age), so the section holds the ticker's 30-second clock only while one does.
+/// Hold the section's 30-second clock for a running preparation's elapsed time or the age of a failure
+/// or ready snapshot. A failed preparation needs that clock even after the progress pulse stops.
 pub(in crate::settings) fn shows_age(view: &RecipeView, details: &TensorlakeRecipeDetails) -> bool {
     match &details.preparation {
-        PrepareView::Preparing { .. } => true,
-        PrepareView::Failed { .. } | PrepareView::Interrupted { .. } => false,
+        PrepareView::Preparing { .. } | PrepareView::Failed { .. } => true,
+        PrepareView::Interrupted { .. } => false,
         // A place that cannot run the base draws "Not prepared" for any idle state, and one whose snapshot is too large
         // draws the disk sizes. Neither shows an age.
         PrepareView::Idle => {
