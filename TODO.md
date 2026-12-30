@@ -91,11 +91,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   [Restart after losing the transcript](efforts/direct-agent-experience.md#restart-after-losing-the-transcript). Effort:
   `efforts/direct-agent-experience.md`. Plan: `plans/queue/antigravity-restart-history.md`.
 
-- **Use Claude Code in Farhelm's agent pane.** Implement a complete conversation on a trusted host using the user's
-  installed Claude Code and its own authentication. Include tool decisions, interruption, reconnect and Restart. Follow
-  [Planning boundary for Claude](efforts/direct-agent-experience.md#planning-boundary-for-claude). Land this before
-  shared conversation history. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/claude-conversation.md`.
-
 ## Plan follow-ups
 
 - **Returning to chat.** Leaving an approval or its warning can put Enter on Submit or an unfinished prompt when the

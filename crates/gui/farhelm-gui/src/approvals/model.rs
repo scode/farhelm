@@ -685,6 +685,15 @@ pub fn facts(action: &ApprovalAction, collections: &Collections) -> Vec<Fact> {
              If no goal is active, this approval lets Farhelm resume the conversation. If the goal is active \
              or its status is unknown, Farhelm asks again before resuming.",
         ));
+    } else if let ApprovalAction::Restart {
+        launch: Some(launch),
+        ..
+    } = action
+        && launch
+            .agent_type()
+            .is_some_and(farhelm_proto::LaunchHarness::requires_claude_consent)
+    {
+        facts.push(Fact::Words("risk", session_list::restart::CLAUDE_WARNING));
     }
     match action {
         ApprovalAction::OpenUrl { url, .. } => {
@@ -879,6 +888,7 @@ pub fn facts(action: &ApprovalAction, collections: &Collections) -> Vec<Fact> {
             target,
             stop_if_running,
             launch,
+            ..
         }
         | ApprovalAction::RestartWithGoal {
             target,
@@ -887,6 +897,13 @@ pub fn facts(action: &ApprovalAction, collections: &Collections) -> Vec<Fact> {
             ..
         } => {
             session_facts(Role::Target, target, &mut facts);
+            if let ApprovalAction::Restart {
+                folder: Some(folder),
+                ..
+            } = action
+            {
+                facts.push(value("folder", folder));
+            }
             if let ApprovalAction::RestartWithGoal { conversation, .. } = action {
                 facts.push(Fact::Value(
                     "conversation",
@@ -1470,6 +1487,9 @@ enum Detail {
     Prompt(Option<farhelm_proto::direct_agent::permissions::PermissionSummary>),
 }
 
+/// Both cards need this explanation because the saved chip alone
+/// can't describe today's check (R-HMFAM).
+const CLAUDE_CURRENT_TRUST: &str = "Requires folder trust in Settings → Agents → Claude Code, even on Restart. Project hooks, commands and servers can run without asking.";
 /// The chip explains what the recorded trust choice allows. Directory scope depends on the harness.
 pub const TRUSTED_WORKSPACE: &str = "Enabled in Settings, or automatically for sandbox and container sessions. Repository hooks, settings, and commands can run without asking.";
 /// The direct agent has its own Settings page but the switch lives on terminal Codex's page.
@@ -1503,6 +1523,11 @@ impl Chips {
                 Some(true) => (
                     Some("Trusted workspace"),
                     Some(match runs {
+                        Runs::Start | Runs::Restart
+                            if selection.harness.requires_claude_consent() =>
+                        {
+                            CLAUDE_CURRENT_TRUST
+                        }
                         Runs::Start if crate::harness::codex_can_save_trust(selection.harness) => {
                             CODEX_TRUSTED_WORKSPACE
                         }
@@ -1544,7 +1569,7 @@ impl Chips {
         })
     }
 
-    /// Plain Restart reuses the trust choice saved with the launch. Current Settings only govern a new launch.
+    /// Explain when the saved trust chip alone can't describe Restart (R-HMFAM).
     pub(crate) fn trust_description(&self) -> Option<&'static str> {
         self.trust_description
     }

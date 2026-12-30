@@ -427,6 +427,7 @@ fn the_first_waiting_start_bounds_the_check() {
                 .on_input(
                     DirectAgentInput::SendPrompt {
                         prompt_id: prompt.into(),
+                        synthetic: false,
                         text: "same".into(),
                         steer_turn: None,
                         attachments: vec![],
@@ -540,6 +541,7 @@ fn an_effort_retry_names_the_model() {
                 prompt_id: "audio".into(),
                 intent: PromptIntent::Queue,
                 steer_turn: None,
+                synthetic: false,
                 text: "preamble".into(),
                 attachments: vec!["/sample.wav".into()],
                 recordings: vec![],

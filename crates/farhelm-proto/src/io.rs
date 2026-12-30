@@ -688,6 +688,7 @@ mod tests {
                 auth: None,
                 helm: None,
                 helm_owner_refusal: None,
+                claude_direct_supported: false,
             })
             .await
             .unwrap();
@@ -764,6 +765,7 @@ mod tests {
                     database_schema: None,
                     helm,
                     helm_owner_refusal,
+                    claude_direct_supported: false,
                 })
                 .await
                 .unwrap();
@@ -1033,6 +1035,7 @@ mod tests {
                 auth,
                 helm,
                 helm_owner_refusal,
+                claude_direct_supported: false,
             })
             .await
             .unwrap();
@@ -1107,6 +1110,7 @@ mod tests {
                 take_over: Some("o".repeat(MAX_HOST_IDENTITY_BYTES)),
                 ..ordinary_helm_hello()
             }),
+            claude_direct_supported: true,
             helm_owner_refusal: Some(crate::HelmOwnerRefusal {
                 owner_revision: "r".repeat(MAX_HOST_IDENTITY_BYTES),
                 ..ordinary_helm_owner_refusal()

@@ -106,27 +106,32 @@ async function* commands() {
 
 /** Treat an undecodable path differently from a missing executable.
  * Trying the next PATH entry could launch a different program. */
-class InvalidPath extends Error {}
+class InvalidPath extends Error {
+  constructor(reason) {
+    super();
+    this.reason = reason;
+  }
+}
 
 /** A symlink can introduce arbitrary bytes even when its name came
  * from Rust. Decode only after the OS has followed the entire chain. */
-function canonical(path) {
+function canonical(path, reason) {
   const bytes = realpathSync.native(path, { encoding: "buffer" });
-  return pathText(bytes);
+  return pathText(bytes, reason);
 }
 
-function pathText(bytes) {
+function pathText(bytes, reason) {
   try {
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
-    throw new InvalidPath();
+    throw new InvalidPath(reason);
   }
 }
 
 /** Node has already decoded environment values. A replacement character
  * here could stand for a different byte sequence in the login shell. */
-function environmentPath(value) {
-  if (value?.includes("\uFFFD")) throw new InvalidPath();
+function environmentPath(value, reason) {
+  if (value?.includes("\uFFFD")) throw new InvalidPath(reason);
   return value;
 }
 
@@ -134,15 +139,16 @@ function environmentPath(value) {
  * The supervisor passes back the canonical global npm root found during
  * readiness, after the wrapper has set up the environment. */
 async function load(root) {
-  if (!isAbsolute(root) || canonical(root) !== root) throw Error();
+  if (!isAbsolute(root) || canonical(root, "npm_path") !== root) throw Error();
   const name = "@anthropic-ai/claude-agent-sdk";
   const dir = join(root, name);
   const metadata = join(dir, "package.json");
-  if (canonical(metadata) !== metadata) throw Error();
-  const manifest = JSON.parse(pathText(readFileSync(metadata)));
+  if (canonical(metadata, "sdk_path") !== metadata) throw Error();
+  // Invalid JSON bytes mean a broken package, even when every path is valid.
+  const manifest = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(metadata)));
   if (manifest.name !== name) throw Error();
   const entry = join(dir, manifest.exports["."].default);
-  if (!entry.isWellFormed() || !entry.startsWith(dir + "/") || canonical(entry) !== entry) throw Error();
+  if (!entry.isWellFormed() || !entry.startsWith(dir + "/") || canonical(entry, "sdk_path") !== entry) throw Error();
   const sdk = await import(pathToFileURL(entry).href);
   if (typeof sdk.query !== "function" || typeof sdk.getSessionInfo !== "function") throw Error();
   return { sdk, version: manifest.version };
@@ -162,11 +168,12 @@ function local(path, cwd) {
 /** Resolve only installed programs. A relative PATH entry can mean
  * something entirely different in the session's working directory. */
 function installed(name, cwd) {
-  for (const dir of (environmentPath(process.env.PATH) ?? "").split(delimiter)) {
+  for (const [index, dir] of (process.env.PATH ?? "").split(delimiter).entries()) {
+    const source = "path_entry:" + (index + 1);
     if (!isAbsolute(dir)) continue;
     try {
-      const path = join(canonical(dir), name);
-      const real = canonical(path);
+      const path = join(canonical(dir, source), name);
+      const real = canonical(path, source);
       if (local(join(dir, name), cwd) || local(path, cwd) || local(real, cwd)) continue;
       if (!statSync(real).isFile()) continue;
       accessSync(real, constants.X_OK);
@@ -222,15 +229,22 @@ async function lookup(sdk, c) {
  * and again before query, without reporting the user's home. */
 function boundFolder(cwd) {
   try {
-    const home = environmentPath(process.env.HOME);
-    environmentPath(process.env.PATH);
-    if (!home || !isAbsolute(home) || cwd === "/" || canonical(".") !== cwd || canonical(cwd) !== cwd) return false;
+    const home = environmentPath(process.env.HOME, "home_path");
+    // Check the entire list, even entries after a usable program.
+    // The SDK can later launch other tools with this same environment.
+    for (const [index, dir] of (process.env.PATH ?? "").split(delimiter).entries()) {
+      environmentPath(dir, "path_entry:" + (index + 1));
+    }
+    if (
+      !home || !isAbsolute(home) || cwd === "/" || canonical(".", "cwd_path") !== cwd ||
+      canonical(cwd, "cwd_path") !== cwd
+    ) return false;
     // Node caches cwd(). A rename followed by a new folder at the
     // approved path would leave the process in the old one.
     const actual = statSync(".", { bigint: true });
     const approved = statSync(cwd, { bigint: true });
     if (actual.dev !== approved.dev || actual.ino !== approved.ino) return false;
-    const resolved = canonical(home);
+    const resolved = canonical(home, "home_path");
     return statSync(resolved).isDirectory() && resolved !== cwd && !resolved.startsWith(cwd + "/");
   } catch (error) {
     if (error instanceof InvalidPath) throw error;
@@ -246,7 +260,7 @@ function checkFolder(cwd, type) {
     write({ type, reason: "folder" });
   } catch (error) {
     if (!(error instanceof InvalidPath)) throw error;
-    write({ type, reason: "path" });
+    write({ type, reason: error.reason });
   }
   return false;
 }
@@ -259,10 +273,10 @@ async function probe(c) {
     const cwd = c.cwd;
     if (!boundFolder(cwd)) throw Error();
     reason = "npm";
-    const path = pathText(inspect(installed("npm", cwd), ["root", "-g"])).replace(/\r?\n$/, "");
+    const path = pathText(inspect(installed("npm", cwd), ["root", "-g"]), "npm_path").replace(/\r?\n$/, "");
     if (!isAbsolute(path) || /[\x00-\x1f]/.test(path)) throw Error();
     reason = "sdk";
-    const root = canonical(path);
+    const root = canonical(path, "npm_path");
     if (local(path, cwd) || local(root, cwd)) throw Error();
     const { sdk, version } = await load(root);
     reason = "claude";
@@ -270,7 +284,7 @@ async function probe(c) {
     const cliVersion = installedVersion(cli);
     return { type: "ready", root, cli, cliVersion, node: process.versions.node, version, ...await lookup(sdk, c) };
   } catch (error) {
-    return { type: "unavailable", reason: error instanceof InvalidPath ? "path" : reason };
+    return { type: "unavailable", reason: error instanceof InvalidPath ? error.reason : reason };
   }
 }
 
@@ -782,7 +796,7 @@ async function run() {
       try {
         loaded = await load(c.root);
       } catch (error) {
-        const reason = error instanceof InvalidPath ? "path" : error?.code === "ENOENT" ? "missing" : "invalid";
+        const reason = error instanceof InvalidPath ? error.reason : error?.code === "ENOENT" ? "missing" : "invalid";
         write({ type: "load_failed", reason });
         return stop(1);
       }
@@ -883,7 +897,8 @@ async function run() {
         session_id: c.session,
         parent_tool_use_id: null,
         message: { role: "user", content: c.op === "clear" ? "/clear" : c.text },
-        origin: { kind: "human" },
+        // Approving an agent's launch doesn't make its first prompt human.
+        ...(c.op === "send" && c.synthetic === true ? { isSynthetic: true } : { origin: { kind: "human" } }),
         priority: "next",
         client_composed: c.op === "send" ? true : undefined,
       });

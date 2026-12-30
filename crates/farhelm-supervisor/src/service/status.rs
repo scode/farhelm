@@ -780,7 +780,17 @@ fn project_entry(
     // A directly integrated agent has no footer to sample; its runtime's
     // latch stands in for it (R-3CZP5).
     info.screen_yolo = activity.screen_yolo || direct.is_some_and(DirectStatus::yolo_latched);
-    info.permission_summary = direct.and_then(DirectStatus::permission_summary);
+    // A Restart reply can be sampled before the runtime even has a
+    // core. Use the published entry's generation, which is available
+    // from launch and orders that reply against a later listing.
+    info.permission_summary =
+        (entry.snapshot.kind.stream_kind() == farhelm_proto::StreamKind::DirectAgent).then(|| {
+            let mut summary = direct
+                .and_then(DirectStatus::permission_summary)
+                .unwrap_or_default();
+            summary.listed_generation = Some(entry.generation);
+            summary
+        });
     info.claude_trust_prompt = activity.claude_trust_prompt;
     info.workspace_trust_prompt = activity.workspace_trust_prompt;
     info.restart_settling =

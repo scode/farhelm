@@ -22,6 +22,9 @@ parts; the GUI launcher's own rules are the launcher parts.
 - R-YHNGN: A command launch refuses a directly integrated agent type as its declared agent
   (`--command ... --agent antigravity-acp`), as it refuses the shells (R-8TXJ4); such an agent runs only as an agent
   launch.
+- R-QWGG7: For agent requests for Claude (Farhelm), require an ordinary local or SSH Linux x86-64 host, current helm
+  consent and folder trust before asking and again before acting, including a retained launch that can still start.
+  Approval grants none of these. See detail for refusals.
 - R-3R2PJ: For a command launch, a custom agent declaration supplies the YOLO answer; otherwise `--yolo`, `--no-yolo` or
   a template does.
 - R-HVVWM: Templates apply first, in order, then the other flags act as further edits.
@@ -46,8 +49,8 @@ parts; the GUI launcher's own rules are the launcher parts.
 - R-4R0NA: `--agent` accepts a registered custom agent's ID (except one a built-in type's word took over, R-8TTK1); a
   command launch may declare `--agent custom` without a registration.
 - R-HQ0R3: `agent create` and ordinary `spawn` take `--conversation <ID>` for a one-time named start; commands, managed
-  checkouts and inherited spawns refuse it. Codex (Farhelm) requires a current root capture in this folder on the
-  destination host and a goal check, even when a template supplies the launch (R-93YG7, R-D5TWK).
+  checkouts, Claude (Farhelm) and inherited spawns refuse it. Codex (Farhelm) requires a current root capture in this
+  folder on the destination host and a goal check, even when a template supplies the launch (R-93YG7, R-D5TWK).
 - R-1T5YZ: For a registered custom agent, the same `--resume <ID>` contract applies to a `--conversation` start and to
   Restart.
 
@@ -69,8 +72,8 @@ parts; the GUI launcher's own rules are the launcher parts.
 **Retries under an idempotency key**
 
 - R-9XRNS: While its retry record is retained, a keyed retry is matched by the request as sent (key, host, templates,
-  flags and more), not by what it resolved to; the agent YOLO rule can still refuse it (R-ND66R, R-WS66A), and inherited
-  spawns compare differently (R-3VCPS).
+  flags and more). Current YOLO and Claude launch rules can refuse it (R-ND66R, R-WS66A, R-QWGG7). Inherited spawns
+  compare differently (R-3VCPS).
 - R-WAKXR: A keyed retry that no longer resolves (template gone or refused, unconnected host, clone source gone,
   unreachable or legacy) is refused, never a second session.
 - R-H61H7: The same key with a different request is refused as key reuse, including a template destination switched
@@ -105,8 +108,8 @@ parts; the GUI launcher's own rules are the launcher parts.
   recent setups never resend it; templates supply theirs each create. The desktop can keep a failed start's first
   message in memory for copying only (R-P62NG).
 - R-83CE3: Command launches and inherited spawns refuse prompt flags.
-- R-26DT9: Initial prompts work for Claude, Antigravity (TUI), Antigravity (Farhelm), Codex, Codex (Farhelm), Grok,
-  Muse, OMP and OpenCode. Goose, Pi and custom agents refuse them (Muse limit in detail).
+- R-26DT9: Initial prompts work for Claude, Claude (Farhelm), Antigravity (TUI), Antigravity (Farhelm), Codex, Codex
+  (Farhelm), Grok, Muse, OMP and OpenCode. Goose, Pi and custom agents refuse them (Muse limit in detail).
 - R-2Q33Z: A create's or template's approval card shows the full escaped prompt in a scrollable block, and a launch that
   sends one says so in its heading.
 - R-1K3Z6: Prompt-bearing create cards and template cards use a kind or fields an older UI cannot decode, so it cannot
@@ -210,6 +213,25 @@ template declaring it on a command launch refuse it.
 enforced_by: test:crates/farhelm-proto/src/session_launch.rs::command_launches_refuse_direct_agents,
 test:crates/farhelm-proto/src/launcher.rs::a_command_template_cannot_declare_a_direct_agent
 
+### R-QWGG7: Claude (Farhelm) needs the user's settings on the destination
+
+Use `--agent claude-direct` to choose the pane. Check the resolved launch even when the choice comes from a template,
+Clone, an inherited spawn or a saved session. Refuse recipes, containers and persistent sandboxes before asking for
+approval. Require platform support from the connected destination (R-MGFDA). Check both switches in Settings → Agents →
+Claude Code (R-VMD4Q, R-83Q6H) before asking and again before acting, including after Allow and before stopping a
+session. Name the missing setting. Report a read failure separately. Never offer to enable either switch on the card.
+
+On a keyed retry check the original launch too if it can still start. A change can prevent that start but cannot add
+trust to the approved launch. Keep the original checkout snapshot and never launch twice (R-ND66R).
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::claude_admission_rechecks_both_switches,
+test:crates/farhelm-helm/src/agent_requests.rs::claude_create_checks_policy_before_and_after_approval,
+test:crates/farhelm-helm/src/agent_requests.rs::claude_cards_refuse_a_launch_resolved_without_trust,
+test:crates/farhelm-helm/src/agent_requests.rs::claude_restart_checks_policy_before_and_after_approval,
+test:crates/farhelm-helm/src/agent_requests.rs::claude_restart_requires_destination_support_before_approval,
+test:crates/farhelm-helm/src/agent_requests.rs::checkout_recovery_rechecks_claude_trust_after_wrapper_approval,
+test:crates/farhelm/src/agent_instructions.rs::claude_launch_help_distinguishes_restart_from_a_named_start, review
+
 ### R-3R2PJ: Where the YOLO answer comes from
 
 enforced_by: test:crates/farhelm-helm/src/agent_launch.rs::custom_agent_choices_follow_template_and_command_rules,
@@ -280,7 +302,8 @@ test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::retired_cursor_sessio
 
 The model ID may come from a template or `--model`. Antigravity (Farhelm) offers Antigravity (TUI)'s catalog without
 owning it, so `--model gemini-4-neon` alone still picks Antigravity (TUI) (R-GXK7M). Likewise a model owned by Codex
-alone selects terminal Codex. Use `--agent codex-direct` to choose Codex (Farhelm) explicitly (R-JQ5EK).
+alone selects terminal Codex. Use `--agent codex-direct` to choose Codex (Farhelm) explicitly (R-JQ5EK). Claude
+(Farhelm) borrows terminal Claude's models. A Claude model alone still selects terminal Claude (R-01MKA).
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_direct_variant_shares_its_drivers_models_without_owning_them,
 review
@@ -293,11 +316,12 @@ review
 ### R-HQ0R3: A named conversation start
 
 The start is with an agent that can resume a named conversation; R-C7SQB says the selector is never a captured identity.
+Claude (Farhelm) can resume only its own captured conversation through Restart. Clone starts a new conversation.
 
 For Codex (Farhelm), the ID must already be captured on the destination host in this folder (R-93YG7). Apply the same
 goal check to both verbs, including when a template supplied the launch (R-D5TWK, R-PQBQ7).
 
-enforced_by: review
+enforced_by: test:crates/farhelm-proto/src/launch.rs::claude_direct_has_its_own_launch_word, review
 
 ### R-1T5YZ: Custom agents resume the same way
 
@@ -343,10 +367,15 @@ different from one left out), returns the first attempt's session, or the refusa
 a template it names or the clone's source was edited in between, for as long as the request still names something the
 helm can resolve: a clone retried after its source's launch, folder or title changed replays the first copy.
 
-Exceptions: the agent YOLO rule still checks what the retry resolves to now and can refuse it (R-ND66R, R-WS66A), and a
-keyed `farhelm spawn --inherit-agent` retry is compared by its inherited launch instead (R-3VCPS).
+The agent YOLO rule still checks what the retry resolves to now and can refuse it (R-ND66R, R-WS66A). A keyed
+`farhelm spawn --inherit-agent` retry is compared by its inherited launch instead (R-3VCPS).
+
+An ordinary retry must pass today's Claude (Farhelm) launch checks (R-QWGG7) before the host looks up the key. The helm
+can therefore refuse even when the original session exists. This leaves the host's record intact. Once eligible, repeat
+the same request with the same key. A settled managed checkout still returns under R-ND66R.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_request_digests_follow_the_request_as_sent,
+test:crates/farhelm-helm/src/agent_requests.rs::claude_retry_preserves_identity_across_revocation,
 test:crates/farhelm-helm/src/agent_requests.rs::a_keyed_create_sends_its_request_digest_across_a_template_edit,
 test:crates/farhelm-helm/src/agent_requests.rs::a_keyed_clone_sends_its_request_digest_across_a_source_change
 
@@ -445,6 +474,8 @@ test:crates/farhelm-helm/src/agent_launch.rs::initial_prompt_resolution_is_trans
 enforced_by: review
 
 ### R-26DT9: Which agents take an initial prompt
+
+Claude (Farhelm) takes the literal message over the protocol after launch checks. The command never contains it.
 
 Muse refuses a named conversation together with a prompt. Codex (Farhelm) takes its initial prompt over the protocol,
 including on a named start subject to the capture and goal checks (R-93YG7, R-D5TWK).

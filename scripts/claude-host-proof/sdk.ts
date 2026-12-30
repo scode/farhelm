@@ -176,7 +176,7 @@ async function joined(
     checkVersion(init.claude_code_version);
     peer.check(0);
     return {
-      prompt(uuid: string, text: string) {
+      prompt(uuid: string, text: string, synthetic = false) {
         if (id || text !== "proof-one") throw new Error("expected one joined prompt");
         id = uuid;
         input.resolve({
@@ -185,7 +185,7 @@ async function joined(
           session_id: sessionId,
           parent_tool_use_id: null,
           message: { role: "user", content: text },
-          origin: { kind: "human" },
+          ...(synthetic ? { isSynthetic: true, client_composed: true } : { origin: { kind: "human" } }),
         });
         return result;
       },
@@ -210,7 +210,9 @@ if (import.meta.main) {
     (paths) => joined(dir, mode === "default" ? () => Promise.resolve() : undefined, paths),
   );
   try {
-    await query.prompt(crypto.randomUUID(), "proof-one");
+    // A provider request proves delivery, but only a root result with
+    // this UUID lets the driver settle an agent-supplied launch prompt.
+    await query.prompt(crypto.randomUUID(), "proof-one", Deno.args[1] === "--synthetic");
   } finally {
     await query.close();
   }

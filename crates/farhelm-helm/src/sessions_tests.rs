@@ -11204,6 +11204,102 @@ async fn create_session_error_reply_maps_to_bad_request_status() {
     peer.await.unwrap();
 }
 
+/// A typed alias with a trailing slash is valid. Only the host can
+/// resolve it, and a change since the launcher showed it must stop
+/// Create before any project code could run.
+#[farhelm_testtrace::test]
+async fn claude_create_pins_the_folder_shown_in_the_launcher() {
+    use farhelm_proto::ControlMsg;
+    let (client, peer) = tokio::io::duplex(64 * 1024);
+    let (helm, mut peer) = tokio::join!(
+        rest_harness::spliced_helm_listing(client, vec![]),
+        rest_harness::FakeSupervisor::accept(peer)
+    );
+    helm.store
+        .update_preferences(crate::store::PreferencePatch {
+            allow_claude_direct: Some(Some(true)),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    helm.store.set_claude_trust(true).await.unwrap();
+    for shown in [Some("/previous"), Some("/actual"), None] {
+        let create = post_text(
+            &helm,
+            "/api/sessions",
+            serde_json::json!({
+                "cwd": "/alias/", "expected_cwd": shown,
+                "prompt": "inspect changes",
+                "launch": {"harness":"claude-direct","permissions":"guarded"}
+            }),
+        );
+        tokio::pin!(create);
+        let lookup = tokio::select! {
+            response = &mut create => panic!("Create returned before lookup: {response:?}"),
+            message = peer.recv() => message,
+        };
+        let ControlMsg::BrowseDirectory {
+            req_id,
+            cwd,
+            membership_only: true,
+        } = lookup
+        else {
+            panic!("expected a folder lookup: {lookup:?}");
+        };
+        assert_eq!(cwd, "/alias/");
+        peer.send(&ControlMsg::DirectoryListing {
+            req_id,
+            cwd: "/actual".into(),
+            parent: None,
+            children: vec![],
+            truncated: false,
+            invalid_utf8: None,
+            managed_checkout: false,
+        })
+        .await;
+        if shown == Some("/previous") {
+            tokio::select! {
+                biased;
+                message = peer.recv() => panic!("retargeted launch: {message:?}"),
+                (status, body) = &mut create => assert!(status.is_client_error() && body.contains("folder changed"), "{status}: {body}"),
+            }
+            continue;
+        }
+        let request = tokio::select! {
+            response = &mut create => panic!("Create returned before dispatch: {response:?}"),
+            message = peer.recv() => message,
+        };
+        let ControlMsg::CreateSession {
+            req_id,
+            cwd,
+            launch: Some(launch),
+            synthetic_prompt: false,
+            prompt: Some(prompt),
+            ..
+        } = request
+        else {
+            panic!("expected Create: {request:?}");
+        };
+        assert_eq!(prompt, "inspect changes");
+        assert_eq!(cwd, "/actual");
+        let mut session = rest_harness::session(
+            if shown.is_some() {
+                "checked"
+            } else {
+                "unchecked"
+            },
+            100,
+        );
+        session.cwd = cwd;
+        session.agent_kind = launch.agent_kind();
+        session.launch = launch;
+        peer.send(&ControlMsg::SessionCreated { req_id, session })
+            .await;
+        let (status, body) = create.await;
+        assert!(status.is_success(), "{status}: {body}");
+    }
+}
+
 /// A plain Restart can stop a live Claude session. The supervisor must
 /// receive the exact launch the helm checked. Revoking either switch
 /// must keep the same request from reaching the supervisor at all.
@@ -19110,6 +19206,7 @@ mod client_bodies {
         command: Option<CommandLaunch>,
     ) -> CreateSessionBody {
         CreateSessionBody {
+            expected_cwd: Some("/checkouts/repo-2".into()),
             goal_consent: Some(Box::new(inspection())),
             host: Some(7),
             expected_incarnation: Some(42),
@@ -19150,6 +19247,7 @@ mod client_bodies {
     /// compile until it is checked here.
     fn assert_create_decodes(body: &CreateSessionBody, req: &CreateReq) {
         let CreateSessionBody {
+            expected_cwd,
             goal_consent,
             host,
             expected_incarnation,
@@ -19166,6 +19264,7 @@ mod client_bodies {
         assert_eq!(&req.host, host);
         assert_eq!(&req.expected_incarnation, expected_incarnation);
         assert_eq!(&req.cwd, cwd);
+        assert_eq!(&req.expected_cwd, expected_cwd);
         assert_eq!(&req.title, title);
         assert_eq!(&req.launch, launch);
         assert_eq!(&req.command, command);

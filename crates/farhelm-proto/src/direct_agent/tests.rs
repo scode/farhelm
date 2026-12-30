@@ -258,6 +258,7 @@ fn meta() -> SessionMeta {
 fn every_event() -> Vec<DirectAgentOutput> {
     vec![
         DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "fix the build".into(),
             attachments: vec!["/tmp/upload/screen.png".into()],
             recordings: vec![],
@@ -403,6 +404,7 @@ fn live_only_events() -> Vec<DirectAgentOutput> {
         DirectAgentOutput::QueueUpdated {
             prompts: vec![QueuedPrompt {
                 prompt_id: "prompt-2".into(),
+                synthetic: false,
                 text: "and then the tests".into(),
                 attachments: vec!["/home/u/.farhelm/uploads/log.txt".into()],
                 recordings: vec![],
@@ -443,6 +445,7 @@ fn live_only_events() -> Vec<DirectAgentOutput> {
 pub(super) fn snapshot() -> DirectAgentOutput {
     DirectAgentOutput::Snapshot(DirectAgentSnapshot {
         conversation: 0,
+        unexpected_reset: false,
         phase: DirectAgentPhase::Ready,
         run: FailedRun::Id([0x5a; 16]),
         meta: meta(),
@@ -460,6 +463,7 @@ pub(super) fn snapshot() -> DirectAgentOutput {
         subagents: subagents(),
         queued_prompts: vec![QueuedPrompt {
             prompt_id: "prompt-2".into(),
+            synthetic: false,
             text: "and then the tests".into(),
             attachments: vec!["/home/u/.farhelm/uploads/log.txt".into()],
             recordings: vec![],
@@ -545,6 +549,7 @@ fn every_input() -> Vec<DirectAgentInput> {
         DirectAgentInput::SendPrompt {
             intent: PromptIntent::Default,
             steer_turn: None,
+            synthetic: false,
             text: "hello".into(),
             attachments: vec!["/tmp/upload/a.txt".into()],
             recordings: vec![],
@@ -689,6 +694,7 @@ fn json_shape_is_pinned() {
     let prompt = DirectAgentInput::SendPrompt {
         intent: PromptIntent::Default,
         steer_turn: None,
+        synthetic: false,
         text: "hi".into(),
         attachments: vec![],
         recordings: vec![],
@@ -783,6 +789,7 @@ fn json_shape_is_pinned() {
     );
     let queued = QueuedPrompt {
         prompt_id: "prompt-1".into(),
+        synthetic: false,
         text: "next".into(),
         attachments: vec![],
         recordings: vec![],
@@ -809,6 +816,7 @@ fn json_shape_is_pinned() {
         r#"{"t":"queue_updated","prompts":[{"prompt_id":"prompt-1","text":"next","checkpoint_bytes":32}]}"#
     );
     let echo = |prompt_id| DirectAgentOutput::UserPrompt {
+        synthetic: false,
         text: "hi".into(),
         attachments: vec![],
         recordings: vec![],
@@ -1244,6 +1252,7 @@ fn queue_and_steer_are_mutually_exclusive() {
         ),
     ] {
         let input = DirectAgentInput::SendPrompt {
+            synthetic: false,
             text: "hi".into(),
             prompt_id: "p".into(),
             recordings: vec![],
@@ -1447,6 +1456,7 @@ fn the_phase_is_pinned_and_required() {
     }
     let snapshot = DirectAgentOutput::Snapshot(DirectAgentSnapshot {
         conversation: 0,
+        unexpected_reset: false,
         phase: DirectAgentPhase::Starting,
         run: FailedRun::Unknown,
         meta: SessionMeta::default(),
@@ -1462,11 +1472,11 @@ fn the_phase_is_pinned_and_required() {
     });
     assert_eq!(
         String::from_utf8(snapshot.encode().unwrap()).unwrap(),
-        r#"{"t":"snapshot","phase":"starting","run":"unknown","conversation":0,"meta":{}}"#
+        r#"{"t":"snapshot","phase":"starting","run":"unknown","conversation":0,"unexpected_reset":false,"meta":{}}"#
     );
     assert!(
         DirectAgentOutput::decode(
-            br#"{"t":"snapshot","run":"unknown","conversation":0,"meta":{}}"#
+            br#"{"t":"snapshot","run":"unknown","conversation":0,"unexpected_reset":false,"meta":{}}"#
         )
         .is_err()
     );
@@ -1487,6 +1497,7 @@ fn the_snapshot_run_is_pinned_and_required() {
     let run = FailedRun::Id(std::array::from_fn(|i| i as u8));
     let snapshot = DirectAgentOutput::Snapshot(DirectAgentSnapshot {
         conversation: 0,
+        unexpected_reset: false,
         phase: DirectAgentPhase::Ready,
         run,
         meta: SessionMeta::default(),
@@ -1500,7 +1511,7 @@ fn the_snapshot_run_is_pinned_and_required() {
         transcript: vec![],
         earlier_omitted: false,
     });
-    let wire = r#"{"t":"snapshot","phase":"ready","run":"000102030405060708090a0b0c0d0e0f","conversation":0,"meta":{}}"#;
+    let wire = r#"{"t":"snapshot","phase":"ready","run":"000102030405060708090a0b0c0d0e0f","conversation":0,"unexpected_reset":false,"meta":{}}"#;
     assert_eq!(String::from_utf8(snapshot.encode().unwrap()).unwrap(), wire);
     assert_eq!(
         DirectAgentOutput::decode(wire.as_bytes()).unwrap(),
@@ -1508,20 +1519,20 @@ fn the_snapshot_run_is_pinned_and_required() {
     );
     assert!(
         DirectAgentOutput::decode(
-            br#"{"t":"snapshot","phase":"ready","conversation":0,"meta":{}}"#
+            br#"{"t":"snapshot","phase":"ready","conversation":0,"unexpected_reset":false,"meta":{}}"#
         )
         .is_err()
     );
     assert!(
         DirectAgentOutput::decode(
-            br#"{"t":"snapshot","phase":"ready","run":"restart-2","conversation":0,"meta":{}}"#
+            br#"{"t":"snapshot","phase":"ready","run":"restart-2","conversation":0,"unexpected_reset":false,"meta":{}}"#
         )
         .is_err()
     );
 }
 
 /// A viewer cannot guess which conversation a held draft would enter. An older peer that omits
-/// either piece of evidence must fail decode before that viewer can release the draft.
+/// the count, reset origin or naming state must fail decode before that viewer can release the draft.
 #[test]
 fn a_clear_names_the_conversation_boundary() {
     let mut wire = serde_json::to_value(snapshot()).unwrap();
@@ -1541,6 +1552,12 @@ fn a_clear_names_the_conversation_boundary() {
             named: true
         }
     );
+    let mut no_origin = wire.clone();
+    no_origin
+        .as_object_mut()
+        .unwrap()
+        .remove("unexpected_reset");
+    assert!(decode(&no_origin).is_err());
     let mut no_counter = wire.clone();
     no_counter.as_object_mut().unwrap().remove("conversation");
     assert!(decode(&no_counter).is_err());
@@ -1567,6 +1584,7 @@ fn prompt_catch_up_fits_whole_entries_in_bounded_frames() {
     let mut kept: Vec<_> = (0..DIRECT_AGENT_MAX_UNDELIVERED)
         .map(|i| Undelivered {
             prompt_id: format!("held-{i}"),
+            synthetic: false,
             text: Some("x".repeat(7500)),
             attachments: vec!["/file".into()],
             missing_files: 0,
@@ -1620,6 +1638,7 @@ fn prompt_catch_up_fits_whole_entries_in_bounded_frames() {
 fn live_additions_preserve_the_whole_eviction_order() {
     let entry = |i: usize, text: String| Undelivered {
         prompt_id: format!("p{i}"),
+        synthetic: false,
         text: Some(text),
         attachments: vec![],
         missing_files: 0,
@@ -1693,6 +1712,7 @@ fn prompt_updates_obey_the_same_bounds_as_catch_up() {
         last: true,
         undelivered: vec![Undelivered {
             prompt_id: "p".into(),
+            synthetic: false,
             text: None,
             attachments: vec![path.into()],
             missing_files: 0,
@@ -1728,6 +1748,7 @@ fn prompt_updates_obey_the_same_bounds_as_catch_up() {
 fn missing_files_replace_the_paths_of_an_undelivered_prompt() {
     let mut entry = Undelivered {
         prompt_id: "p".into(),
+        synthetic: false,
         text: None,
         attachments: vec![],
         missing_files: 0,
@@ -1866,6 +1887,7 @@ fn a_prompt_id_is_required_on_a_send_and_bounded_everywhere() {
     }
     let messages = |id: &str| {
         let echo = DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "hi".into(),
             attachments: vec![],
             recordings: vec![],
@@ -1873,6 +1895,7 @@ fn a_prompt_id_is_required_on_a_send_and_bounded_everywhere() {
         };
         let held = QueuedPrompt {
             prompt_id: id.into(),
+            synthetic: false,
             text: "hi".into(),
             attachments: vec![],
             recordings: vec![],
@@ -1906,6 +1929,7 @@ fn a_prompt_id_is_required_on_a_send_and_bounded_everywhere() {
     };
     check(
         &DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "history".into(),
             attachments: vec![],
             recordings: vec![],
@@ -1931,6 +1955,7 @@ fn a_prompt_id_is_required_on_a_send_and_bounded_everywhere() {
         let input = DirectAgentInput::SendPrompt {
             intent: PromptIntent::Default,
             steer_turn: None,
+            synthetic: false,
             text: "hi".into(),
             attachments: vec![],
             recordings: vec![],
@@ -2222,7 +2247,7 @@ fn a_queued_prompts_id_is_required_and_a_queue_update_is_bounded() {
     );
     assert!(
         DirectAgentOutput::decode(
-            br#"{"t":"snapshot","phase":"ready","run":"unknown","conversation":0,"meta":{},"queued_prompts":[{"text":"next","checkpoint_bytes":32}]}"#
+            br#"{"t":"snapshot","phase":"ready","run":"unknown","conversation":0,"unexpected_reset":false,"meta":{},"queued_prompts":[{"text":"next","checkpoint_bytes":32}]}"#
         )
         .is_err()
     );
@@ -2234,6 +2259,7 @@ fn a_queued_prompts_id_is_required_and_a_queue_update_is_bounded() {
     );
     let prompt = |id| QueuedPrompt {
         prompt_id: format!("prompt-{id}"),
+        synthetic: false,
         text: "p".into(),
         attachments: vec![],
         recordings: vec![],
@@ -2396,6 +2422,7 @@ fn prompt_bound_is_below_the_frame_ceiling() {
     let overhead = DirectAgentInput::SendPrompt {
         intent: PromptIntent::Default,
         steer_turn: None,
+        synthetic: false,
         text: String::new(),
         attachments: vec![],
         recordings: vec![],
@@ -2407,6 +2434,7 @@ fn prompt_bound_is_below_the_frame_ceiling() {
     let fits = DirectAgentInput::SendPrompt {
         intent: PromptIntent::Default,
         steer_turn: None,
+        synthetic: false,
         text: "x".repeat(DIRECT_AGENT_MAX_PROMPT_MESSAGE - overhead),
         attachments: vec![],
         recordings: vec![],
@@ -2419,6 +2447,7 @@ fn prompt_bound_is_below_the_frame_ceiling() {
     let over = DirectAgentInput::SendPrompt {
         intent: PromptIntent::Default,
         steer_turn: None,
+        synthetic: false,
         text: "x".repeat(DIRECT_AGENT_MAX_PROMPT_MESSAGE - overhead + 1),
         attachments: vec![],
         recordings: vec![],
@@ -2433,6 +2462,7 @@ fn prompt_bound_is_below_the_frame_ceiling() {
     let escaped = DirectAgentInput::SendPrompt {
         intent: PromptIntent::Default,
         steer_turn: None,
+        synthetic: false,
         text: "\u{1}".repeat(DIRECT_AGENT_MAX_PROMPT_MESSAGE / 6 + 1),
         attachments: vec![],
         recordings: vec![],
@@ -2478,6 +2508,7 @@ fn attachments_are_host_paths() {
         DirectAgentInput::SendPrompt {
             intent: PromptIntent::Default,
             steer_turn: None,
+            synthetic: false,
             text: "see attached".into(),
             attachments,
             recordings: vec![],
@@ -2721,6 +2752,7 @@ fn recorded_prompts(
 ) -> (DirectAgentInput, Vec<DirectAgentOutput>) {
     let prompt = QueuedPrompt {
         prompt_id: "prompt-1".into(),
+        synthetic: false,
         text: "éab".into(),
         attachments: vec!["/a".into(), "/b".into(), "/c".into()],
         recordings,
@@ -2729,12 +2761,14 @@ fn recorded_prompts(
     let input = DirectAgentInput::SendPrompt {
         intent: PromptIntent::Default,
         steer_turn: None,
+        synthetic: false,
         text: prompt.text.clone(),
         attachments: prompt.attachments.clone(),
         recordings: prompt.recordings.clone(),
         prompt_id: "prompt-1".to_string(),
     };
     let echo = DirectAgentOutput::UserPrompt {
+        synthetic: false,
         text: prompt.text.clone(),
         attachments: prompt.attachments.clone(),
         recordings: prompt.recordings.clone(),
@@ -2910,7 +2944,15 @@ fn a_held_prompt_is_measured_as_the_checkpoint_encodes_it() {
     );
     // The held target and Queue choice are mutually exclusive. Count the field each actually writes.
     assert_eq!(
-        queued_prompt_bytes_with_intent("a", &[], &[], Some("p-1"), PromptIntent::Queue, None),
+        queued_prompt_bytes_with_intent(
+            "a",
+            &[],
+            &[],
+            Some("p-1"),
+            PromptIntent::Queue,
+            None,
+            false
+        ),
         r#"{"text":"a","attachments":[],"prompt_id":"p-1","intent":"queue"}"#.len()
     );
     assert_eq!(
@@ -2920,13 +2962,15 @@ fn a_held_prompt_is_measured_as_the_checkpoint_encodes_it() {
             &[],
             Some("p-1"),
             PromptIntent::Default,
-            Some(17)
+            Some(17),
+            true
         ),
-        r#"{"text":"a","attachments":[],"prompt_id":"p-1","steer_turn":17}"#.len()
+        r#"{"text":"a","attachments":[],"prompt_id":"p-1","steer_turn":17,"synthetic":true}"#.len()
     );
     // The decoder checks the reported bound independently of the ID's length (R-7KWMV).
     let mut held = QueuedPrompt {
         prompt_id: "restored-1".into(),
+        synthetic: false,
         text: "a".into(),
         attachments: vec![],
         recordings: vec![],

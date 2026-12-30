@@ -933,6 +933,7 @@ const QUESTION: &str = "Zero still allows uploads. Fix it and add a regression t
 
 fn prompt(text: &str) -> Event {
     Event::UserPrompt {
+        synthetic: false,
         text: text.into(),
         attachments: vec![],
         recordings: vec![],
@@ -1014,6 +1015,7 @@ fn dictated(frame: Frame) -> QueuedPrompt {
             &recordings,
             Some("voice"),
         ),
+        synthetic: false,
         text,
         attachments,
         recordings,
@@ -1054,6 +1056,7 @@ fn testing(frame: Frame, now: u64) -> Event {
         } = dictated(frame);
         events.extend([
             Event::UserPrompt {
+                synthetic: false,
                 text,
                 attachments,
                 recordings,

@@ -108,6 +108,7 @@ impl Inputs {
             session,
             id: &sdk,
             text: &text,
+            synthetic: prompt.synthetic,
         }
         .send(out, OutboundKind::Prompt)
         .map_err(|_| "The prompt is too large for Claude.")?;
@@ -119,6 +120,7 @@ impl Inputs {
             sdk: sdk.clone(),
         });
         out.event(DirectAgentOutput::UserPrompt {
+            synthetic: prompt.synthetic,
             text: prompt.text.clone(),
             attachments: prompt.attachments.clone(),
             recordings: vec![],
@@ -214,10 +216,11 @@ mod tests {
 
     const SESSION: &str = "6c08236c-b8aa-4698-ad68-2a00a79d7025";
 
-    /// Both submissions look identical in the pane. Only the dispatch
-    /// identifiers distinguish them after the first prompt goes unanswered.
+    /// Identical text can have different senders. Only the dispatch identifiers
+    /// distinguish the results after the first prompt goes unanswered.
     fn prompt(id: &str) -> QueuedPrompt {
         QueuedPrompt {
+            synthetic: false,
             text: "/clear".into(),
             attachments: vec!["/folder/a \"file\"".into()],
             recordings: vec![],
@@ -238,21 +241,28 @@ mod tests {
         for (turn, id) in [(1, "private-one"), (2, "private-two")] {
             record.accept(id.into(), turn);
             record.change(id, PromptState::Sent, turn);
+            let mut submission = prompt(id);
+            submission.synthetic = turn == 1;
             let sdk = inputs
-                .send(SESSION, &prompt(id), turn, 42, &mut out)
+                .send(SESSION, &submission, turn, 42, &mut out)
                 .unwrap();
             let msg = out.outbound.pop().unwrap();
             assert_eq!(msg.kind, OutboundKind::Prompt);
             assert_eq!(msg.prompt_id.as_deref(), Some(id));
             assert_eq!(msg.client_user_message_id.as_ref(), Some(&sdk));
+            let mut command = serde_json::from_slice::<Value>(&msg.bytes).unwrap();
             assert_eq!(
-                serde_json::from_slice::<Value>(&msg.bytes).unwrap(),
+                command.as_object_mut().unwrap().remove("synthetic"),
+                submission.synthetic.then_some(json!(true))
+            );
+            assert_eq!(
+                command,
                 json!({"v":1,"op":"send","id":sdk,"session":SESSION,"text":"/clear\nAttached file path: \"/folder/a \\\"file\\\"\""})
             );
             assert!(matches!(&out.events[..], [
-                DirectAgentOutput::UserPrompt { prompt_id: Some(p), .. },
+                DirectAgentOutput::UserPrompt { prompt_id: Some(p), synthetic, .. },
                 DirectAgentOutput::TurnStarted { turn: t, .. }
-            ] if p == id && *t == turn));
+            ] if p == id && *t == turn && *synthetic == submission.synthetic));
             out.events.clear();
             ids.push(sdk);
         }

@@ -776,8 +776,8 @@ impl FailedRunPin {
 /// The source permission this frame offers, with whether its action was available, whether it wakes the host first,
 /// and which launch revision it showed. Only Replace with and Restart with have one. A press there ends the source's
 /// current run and chooses what follows it. The warning alone can't tell a refused action from a ready one, a launch
-/// on a connected host from one that starts a suspended host and its charges, or a launch before a template, tab switch or
-/// permission increase from the one after it (R-XRNS6).
+/// on a connected host from one that starts a suspended host and its charges, or a launch before a template, tab
+/// switch, permission increase or Claude folder resolution from the one after it (R-XRNS6).
 #[derive(Clone, Copy, PartialEq)]
 struct SourceAction {
     consent: SourceConsent,
@@ -815,6 +815,7 @@ pub(crate) struct Launcher {
     id: EntityId,
     source_frame: ActionFrame<SourceAction>,
     /// Advance on template application, tab switches and agent picks that raise permissions.
+    /// A changed Claude folder preview and the first resolution in Replace with also need a fresh frame.
     /// Even if two edits end at the same settings, a press that predates the last one can't launch them.
     launch_revision: u64,
     /// The [`Self::launch_revision`] each frame showed.
@@ -1716,6 +1717,7 @@ impl Launcher {
         self.pressed = false;
         // A managed checkout's create the helm proves it never accepted takes a new preview (`checkout`).
         self.checkout_refused(refused.unaccepted);
+        self.refresh_claude_folder(cx);
         self.refused = Some(refused);
         self.reconcile_registration(cx);
         cx.notify();
@@ -2219,8 +2221,8 @@ impl Launcher {
     }
 
     /// Require a press after presentation when a template applies (R-TZDNA), a tab changes
-    /// or an agent choice raises permissions (R-YPHS5). Revision zero leaves
-    /// ordinary Enter launches alone, even before the first frame.
+    /// or an agent choice raises permissions (R-YPHS5), or the Claude folder preview changes
+    /// (R-392EN). Revision zero leaves ordinary Enter launches alone, even before the first frame.
     fn shows_launch_revision(&self, shown: Option<&u64>) -> bool {
         self.launch_revision == 0 || shown == Some(&self.launch_revision)
     }
@@ -2275,6 +2277,7 @@ impl Launcher {
     ) {
         // Stop before a prerequisite can remember this press and launch after the read.
         if self.hook_save_holds_form(cx)
+            || self.lost_claude_preview(cx)
             || self.browse_pending()
             || self.custom_chips_changed(window, cx)
             || self.template_drop_unread()
@@ -2362,6 +2365,15 @@ impl Launcher {
                 .is_some_and(LaunchHarness::requires_claude_consent)
     }
 
+    /// Keep the folder shown in the trust warning in the request that
+    /// survives a confirmation. An unanswered check still allows Launch.
+    fn claude_folder(&self, cx: &App) -> Option<&str> {
+        if !self.uses_claude_sdk() {
+            return None;
+        }
+        self.resolved_folder(cx)
+    }
+
     /// Read the helm preference again on each press. A saved setup can't grant consent.
     fn needs_claude_consent(&self, cx: &App) -> bool {
         self.uses_claude_sdk() && !crate::settings::claude_allowed(cx)
@@ -2372,7 +2384,7 @@ impl Launcher {
     /// and installation. A later press must repeat the normal YOLO checks.
     fn enable_and_launch(
         &mut self,
-        request: Request,
+        mut request: Request,
         source: SourceConsent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -2380,18 +2392,33 @@ impl Launcher {
         let target = self.chosen_host(cx).map(Install::of);
         let revision = self.launch_revision;
         let layer = self.layer;
+        // A refused queue item can return while the disclosure or save is open.
+        // If the editor already had a draft, loses_draft stays true even though
+        // Replace would now discard another message the press didn't cover.
+        let loss = match &self.draft.mode {
+            Mode::ReplaceWith { source } => Some((
+                source.clone(),
+                crate::drafts::replacement_baseline(source, cx),
+            )),
+            _ => None,
+        };
         let weak = cx.weak_entity();
         let handle = window.window_handle();
         crate::settings::ask_claude_consent(
             crate::layers::Subject::of(&cx.entity()),
-            move |cx| {
+            false,
+            move |accepted, cx| {
                 let _ = handle.update(cx, |_, window, cx| {
                     let _ = weak.update(cx, |launcher, cx| {
+                        request.bind_folder(launcher.claude_folder(cx));
                         if launcher.layer != layer
                             || !crate::settings::claude_allowed(cx)
                             || launcher.launch_revision != revision
                             || launcher.chosen_host(cx).map(Install::of) != target
                             || launcher.source_consent(cx) != source
+                            || loss.as_ref().is_some_and(|(key, baseline)| {
+                                crate::drafts::has_unwarned_replacement_loss(key, baseline, cx)
+                            })
                             || launcher.request(false, source, cx).as_ref() != Some(&request)
                         {
                             launcher.launch_dropped(
@@ -2400,7 +2427,7 @@ impl Launcher {
                             );
                             return;
                         }
-                        launcher.launch(source, Mark::take(cx), window, cx);
+                        launcher.launch(source, accepted, window, cx);
                     });
                 });
             },
@@ -2444,7 +2471,7 @@ impl Launcher {
         if self.refusal(cx).is_some() {
             None
         } else {
-            match &self.draft.mode {
+            let mut request = match &self.draft.mode {
                 // A new environment's launch goes to its own route (`LaunchDraft::environment_body`).
                 Mode::New | Mode::Clone { .. } if self.draft.target.is_some() => {
                     self.draft.environment_body(target).map(|mut body| {
@@ -2477,7 +2504,9 @@ impl Launcher {
                             body,
                         }
                     }),
-            }
+            }?;
+            request.bind_folder(self.claude_folder(cx));
+            Some(request)
         }
     }
 
@@ -3361,8 +3390,15 @@ impl Launcher {
             fields.push(experimental_callout(palette));
         }
         if self.uses_claude_sdk() {
+            let warning = HostSentence::new("launcher-claude-trust-folder");
+            let warning = match self.claude_folder(cx) {
+                Some(path) => warning
+                    .text("Launching in ")
+                    .host(&HostText::from_host(path)),
+                None => warning.text("Launching here"),
+            };
             fields.push(choices::status_line("launcher-claude-trust",
-                "Launching here lets project hooks, commands and servers run without asking. Turn on folder trust in Settings → Agents → Claude Code.".to_owned(), palette).into_any_element());
+                warning.text(" lets project hooks, commands and servers run without asking. Claude (Farhelm) requires folder trust in Settings → Agents → Claude Code."), palette).into_any_element());
             fields.extend(self.claude_setup(palette, cx));
         }
         let custom = harness.is_some_and(LaunchHarness::uses_custom_catalog);
@@ -3950,13 +3986,7 @@ impl Render for Launcher {
             let shown_checkout_wake = self
                 .checkout_wake_notice(cx)
                 .is_some_and(|(status, _)| status == "wake");
-            state.show_launch(
-                yolo_source,
-                self.source_warning(cx),
-                self.shown_yolo_launch(yolo_source, cx),
-                shown_checkout_wake,
-                cx,
-            );
+            state.show_launch(self, yolo_source, shown_checkout_wake, cx);
         }
 
         // A held destination (Replace with's and Restart with's) is shown, not edited: its folder as read-only text

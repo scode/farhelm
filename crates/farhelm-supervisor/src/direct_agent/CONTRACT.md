@@ -2,7 +2,7 @@
 summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity, app-server for Codex, the Node SDK adapter for Claude), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests and question forms across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
 depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host","crates/terminal-host"]
 implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","harness-codex","harness-claude","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts","destructive-consent","host-operation-waits","hosts-provisioning","session-view"]
-implements_rules = ["R-CRBR1", "R-CH7N8", "R-07RYQ", "R-G9KB0", "R-1E79V", "R-0NRH2", "R-AM9XZ"]
+implements_rules = ["R-CRBR1", "R-CH7N8", "R-07RYQ", "R-G9KB0", "R-1E79V", "R-0NRH2", "R-AM9XZ", "R-27FD6", "R-FEC0R"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/direct_agent.rs"
@@ -647,8 +647,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   memory, second-restart gap in detail), unless Error applies (a gone host reads Exited); Stop while starting,
   `agent_ended`, and R-BDDCN precedence in detail). A pending permission or blocking form takes precedence over Running.
   Report confirmed background work separately even while Waiting (accepted Codex child-permission gap in detail), and
-  incomplete coverage separately again. After a failed start send only Codex and Claude refusals and targeted
-  containment interrupts (detail).
+  incomplete coverage separately again. After a failed start send only Codex and Claude refusals, targeted containment
+  interrupts and the interrupt on a Claude mode conflict (detail).
 - R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
 - R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting stderr, unless the run already failed;
   stderr closing is not. When a ready agent with no Error exits with a nonzero code or a signal, and not because the
@@ -668,9 +668,10 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   Format 13 adds optional Codex context for the current run, conversation and model. Refuse the field under earlier
   headers even if null. Discard an unusable reading without losing the session. Preserve whether lost output or an early
   resumed goal could hide a turn-only reroute. Refuse this flag under earlier headers even if false or null (detail).
-  Format 14 adds optional run-scoped permission history. Write format 15. Only format 15 can name Claude. Preserve the
-  adapter version, setup, session, mode evidence, queue, SDK input UUIDs, reply and tool identities across adoption.
-  Check writes before replay (detail).
+  Format 14 adds optional run-scoped permission history. Write format 15. Only format 15 can name Claude or record a
+  prompt's source on launch, in the Claude queue or in the undelivered list. Preserve the adapter version, setup,
+  session, mode evidence, queue, SDK input UUIDs, reply and tool identities across adoption. Check writes before replay
+  (detail).
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
   without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
   or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
@@ -832,11 +833,12 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   recently accepted settled ones by prompt ID in acceptance order, tracking which an accepted checkpoint holds. Refuse
   repeated IDs still in the record or undelivered list and new prompts while 64 or more sent prompts lack evidence of a
   read (evidence and settlement in detail). Claude (Farhelm) requires the input UUID on a root reply and echoes the
-  prompt before the turn starts. Return protocol refusals and expired steers by ID to the sending attachment if still
-  present. Keep other prompts the agent did not get or may not have got, with their text and file paths, in a separate
-  list across Restart. Warn for each prompt, distinguishing possible from certain loss and quoting its escaped start
-  when available. Count its files and advise adding only those missing on recall. Give totals for several prompts
-  together (bounds and accepted gaps in detail).
+  prompt before the turn starts. Preserve who supplied a Claude prompt through approval, recovery and recall. Return
+  protocol refusals and expired steers by ID to the sending attachment if still present. Keep other prompts the agent
+  did not get or may not have got, with their text and file paths, in a separate list across Restart. Warn for each
+  prompt, distinguishing possible from certain loss and quoting its escaped start when available. Count its files and
+  advise adding only those missing on recall. Give totals for several prompts together (bounds and accepted gaps in
+  detail).
 
 ## Rules
 
@@ -1005,9 +1007,11 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_stderr_line_
 
 ### R-AE47K: Checkpoints are read for good
 
-Format 15 adds `claude`. Refuse it under every earlier header. Keep the running adapter's version, launch paths, session
-UUID and confirmation, setup phase and deadline, requested permissions and evidence of auto or bypass, turn and result
-counters, outstanding interrupt and prompt queue. Never reopen the Query on adoption. Keep the SDK input UUID in
+Format 15 adds `claude` and the prompt source. Refuse source fields on launch, queued and undelivered prompts under
+every earlier header, even when false. Only a Claude launch with an initial prompt may mark it as agent-supplied. ACP
+and Codex queues never carry a source field. Keep the running adapter's version, launch paths, session UUID and
+confirmation, setup phase and deadline, requested permissions and evidence of auto or bypass, turn and result counters,
+outstanding interrupt and prompt queue. Never reopen the Query on adoption. Keep the SDK input UUID in
 `client_user_message_id` on each Claude prompt. Check each saved command against the adapter version, operation, launch
 and any associated UUID before replay. Preserve its original bytes and input position. Keep the host write confirmation
 for a dispatched turn. Reject a pending root approval or form without its open call and eligible turn (R-2G0T3,
@@ -1285,6 +1289,7 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_hostile_w
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::waiting_questions_survive_a_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_lost_tool_state_record_requires_format_seven,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_waiting_prompts_id_requires_format_seven,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::launch_prompt_source_requires_format_fifteen,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_queued_prompts_id_survives_adoption,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_damaged_prompt_id_costs_one_event_or_the_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_uncertain_turn_counts_as_lost_output,
@@ -1873,8 +1878,9 @@ conversation stays open. Viewers are not shown the request, and it does not make
 Once the adoption has caught up and there is room for the step (R-PS4ZX), it is answered cancelled with a warning,
 unless the agent has ended, and prompts that only it held back then go (R-S4ME6).
 
-enforced_by: test:claude-v1.test.mjs::overlapping SDK request IDs end the exchange, test:claude-v1.test.mjs::permission
-input survives JSON and stays fixed through approval, test:claude/requests.rs::origin_and_action_survive_decoding,
+enforced_by: test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::execute_drawers_keep_the_approval_raw,
+test:claude-v1.test.mjs::overlapping SDK request IDs end the exchange, test:claude-v1.test.mjs::permission input
+survives JSON and stays fixed through approval, test:claude/requests.rs::origin_and_action_survive_decoding,
 test:claude/requests.rs::malformed_requests_remain_addressable,
 test:claude/requests.rs::server_names_do_not_identify_questions, test:claude/mod.rs::unchecked_call_is_denied_once,
 test:claude/requests.rs::permission_separates_action_from_prompt,
@@ -1898,7 +1904,6 @@ test:claude/mod.rs::child_write_requires_the_complete_action, test:claude/reques
 test:claude-v1.test.mjs::ask rule context stays separate from the tool input,
 test:codex/recovery.rs::descending_pages_stop_at_the_open_turn_and_merge_by_both_ids,
 test:codex/recovery.rs::live_snapshots_win_except_for_a_withdrawal,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::execute_drawers_keep_the_approval_raw,
 test:codex/recovery.rs::only_a_completed_command_gets_an_orphan_finish,
 test:codex/recovery.rs::a_missing_anchor_or_wrong_turn_cannot_extend_the_scan,
 test:codex/recovery.rs::active_flags_require_a_live_decision_on_the_same_turn,
@@ -2778,16 +2783,18 @@ launch's initial prompt again (R-JE2Q9). The clear itself starts no turn (R-N0Z5
 
 **Claude (Farhelm).** Only the explicit action sends the advertised built-in command. Ordinary prompts stay literal.
 Keep the same Query. A root `conversation_reset` starts a fresh transcript even if another source triggered it. Match
-the command UUID when supplied. Keep the reset's conversation ID separate from the session ID reported by the next root
-init. Preserve background tracking and warn about continuing work. Withdraw the old capture before sending the command
-and before showing a new transcript (R-K32D7). A definite refusal keeps the old conversation. On timeout suspend sending
-and Restart. Honor a late reset. Return waiting prompts for recall on timeout or reset. On reset retire old decisions
-without copying their contents into the new transcript. Mark unread prompts already handed to the host as uncertain. The
-command result cannot confirm the new session for Restart. Require a real user turn. An ordinary result alone doesn't
-rule out a later reset. Count its sequence number even before init, without treating it as a refusal. After a confirmed
-turn a subsequent driver failure leaves the saved conversation available for Restart unless output was lost or a reset
-retired that conversation. A gap on a ready query can hide an unsolicited reset. Withdraw Restart across adoption even
-on a resumed query. A late reset still replaces the transcript without reopening a failed query.
+the command UUID when supplied. A malformed or different UUID cannot confirm the request. Remember an unexpected reset
+across adoption and mark the new conversation in every snapshot until the next reset (R-A70GF). Keep the reset's
+conversation ID separate from the session ID reported by the next root init. Preserve background tracking and warn about
+continuing work. Withdraw the old capture before sending the command and before showing a new transcript (R-K32D7). A
+definite refusal keeps the old conversation. On timeout suspend sending and Restart. Honor a late reset. Return waiting
+prompts for recall on timeout or reset. On reset retire old decisions without copying their contents into the new
+transcript. Mark unread prompts already handed to the host as uncertain. The command result cannot confirm the new
+session for Restart. Require a real user turn. An ordinary result alone doesn't rule out a later reset. Count its
+sequence number even before init, without treating it as a refusal. After a confirmed turn a subsequent driver failure
+leaves the saved conversation available for Restart unless output was lost or a reset retired that conversation. A gap
+on a ready query can hide an unsolicited reset. Withdraw Restart across adoption even on a resumed query. A late reset
+still replaces the transcript without reopening a failed query.
 
 **Codex (Farhelm).** Count a conversation as named only when its opening reply passes all checks. Until then the current
 root, transcript, settings and capture stand. Keep one pending ID from the new `config/read` through `thread/start` with
@@ -3417,6 +3424,13 @@ current root proves pickup only for the input UUIDs it names. One result can cov
 write or child activity proves nothing. Check the sequence of results across the whole process, including results
 without input IDs. A gap means lost output.
 
+The helm identifies who submitted the launch, including when a template supplied the text. Approving an agent's request
+leaves the agent as the sender. Carry that fact with the prompt through checkout recovery, the queue, write-ahead
+record, echo and undelivered list. Label the echo “Agent prompt”. Recall keeps the source with the text, including edits
+and a switch between sessions. When adjacent identical entries collapse, keep the newest one's source. A fresh draft
+starts as human. Send both kinds of prompt literally with `client_composed: true`. Set `isSynthetic: true` and omit
+`origin` for agent input. Only human input gets `origin: { kind: "human" }`.
+
 For Codex, a successful start reply or the root user message echoing the supervisor's `clientUserMessageId` proves a
 read. A steer needs its own accepted reply naming the expected turn. During recovery only, a root `userMessage` with
 that exact `clientId` in the expected turn can also settle the outstanding steer (R-2G0T3). A live echo alone cannot. A
@@ -3487,6 +3501,11 @@ Restarts, including an unreachable replacement, until a new host takes over (R-K
 (R-VVYHG).
 
 enforced_by: test:claude/input.rs::merged_inputs_survive_adoption, test:claude/input.rs::only_root_evidence_counts,
+test:crates/farhelm-helm/src/agent_requests.rs::claude_approval_preserves_the_agent_prompt_source,
+test:crates/farhelm-helm/src/sessions_tests.rs::claude_create_pins_the_folder_shown_in_the_launcher,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::recalled_agent_prompt_keeps_its_source_across_a_remount,
+test:crates/gui/farhelm-gui/src/direct_agent/view.rs::a_saved_queue_copy_expires_with_its_list_entry,
+test:crates/farhelm-supervisor/src/service/core/tests/fingerprints.rs::fresh_fingerprint_binds_and_recovers_the_resolved_launch,
 test:claude/mod.rs::launch_precedes_waiters_and_retraction_is_exact,
 test:claude/mod.rs::restore_checks_session_and_prompt_links, test:claude/input.rs::pickup_is_atomic,
 test:codex/tests.rs::recovery_settles_a_steer_before_releasing_the_queue,

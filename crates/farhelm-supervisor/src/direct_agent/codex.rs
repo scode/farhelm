@@ -234,6 +234,19 @@ pub(super) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
     if format < FORMAT_V11 {
         return Err("Codex requires format 11".into());
     }
+    // The queue type is shared, but only Claude writes a prompt source.
+    // Serde also accepts positional input with the queue at index two.
+    let input = &saved["input"];
+    if let Some(queue) = input
+        .get("queue")
+        .or_else(|| input.get(2))
+        .and_then(Value::as_array)
+        && queue
+            .iter()
+            .any(|entry| entry.get("synthetic").is_some() || entry.get(6).is_some())
+    {
+        return Err("a Codex queue cannot hold a Claude prompt source".into());
+    }
     if format < super::checkpoint::FORMAT_V14 && saved.get("permissions").is_some() {
         return Err("Codex live permissions require format 14".into());
     }
@@ -1259,6 +1272,7 @@ impl DirectAgentDriver for CodexDriver {
                 Ok(())
             }
             DirectAgentInput::SendPrompt {
+                synthetic: _,
                 text,
                 attachments,
                 recordings,
@@ -1267,6 +1281,7 @@ impl DirectAgentDriver for CodexDriver {
                 steer_turn,
             } => self.submit(
                 super::prompts::QueuedPrompt {
+                    synthetic: false,
                     text,
                     attachments,
                     recordings: recordings.into_iter().map(Into::into).collect(),

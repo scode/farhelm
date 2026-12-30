@@ -232,6 +232,7 @@ struct CreateRequest {
     bulk_replace: Option<farhelm_proto::BulkReplace>,
     setup_persistent_hooks: bool,
     prompt: Option<String>,
+    synthetic_prompt: bool,
     /// This start's extra instructions from the helm; see `ControlMsg::CreateSession::extra_instructions`.
     extra_instructions: Option<String>,
     named_start: Option<farhelm_proto::NamedConversationStart>,
@@ -283,6 +284,7 @@ async fn handle_create_session(
     let CreateRequest {
         bulk_replace,
         setup_persistent_hooks,
+        synthetic_prompt,
         prompt,
         extra_instructions,
         named_start,
@@ -317,6 +319,23 @@ async fn handle_create_session(
     };
     if let Err(message) = mode.validate_initial_prompt(prompt.as_deref(), named_start.is_some()) {
         reply_error(tx, req_id, ErrorKind::InvalidRequest, message).await;
+        return;
+    }
+    // Reject a launch we couldn't adopt again. The checkpoint binds
+    // this source to the initial Claude prompt (R-AE47K).
+    if synthetic_prompt
+        && (prompt.is_none()
+            || !mode
+                .agent_selection()
+                .is_some_and(|selection| selection.harness.requires_claude_consent()))
+    {
+        reply_error(
+            tx,
+            req_id,
+            ErrorKind::InvalidRequest,
+            "Agent attribution requires an initial Claude (Farhelm) prompt.",
+        )
+        .await;
         return;
     }
     if let Some(named) = &named_start {
@@ -434,7 +453,7 @@ async fn handle_create_session(
                     &cwd,
                     &mode,
                     title.as_deref(),
-                    prompt.as_deref(),
+                    prompt.as_deref().map(|text| (text, synthetic_prompt)),
                 ),
             },
             dedup_scope: DedupScope::SessionLifetime,
@@ -445,6 +464,7 @@ async fn handle_create_session(
             .create_session_admitted(
                 CreateInputs {
                     setup_persistent_hooks,
+                    synthetic_prompt,
                     prompt,
                     extra_instructions,
                     named_start,
@@ -3293,6 +3313,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
         ControlMsg::CreateSession {
             bulk_replace,
             setup_persistent_hooks,
+            synthetic_prompt,
             prompt,
             extra_instructions,
             named_start,
@@ -3327,6 +3348,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             let request = CreateRequest {
                 bulk_replace,
                 setup_persistent_hooks,
+                synthetic_prompt,
                 prompt,
                 extra_instructions,
                 named_start,
@@ -5762,6 +5784,7 @@ mod tests {
                     bulk_replace: None,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
+                    synthetic_prompt: false,
                     prompt: None,
                     named_start: None,
                     goal_consent: None,
@@ -6387,6 +6410,7 @@ mod tests {
             bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
+            synthetic_prompt: false,
             prompt: None,
             named_start: None,
             goal_consent: None,
@@ -6683,15 +6707,28 @@ mod tests {
         let (panics, _panic_receiver) = mpsc::channel(1);
         let mut channels = ConnectionChannels::default();
         let mut tasks = tokio::task::JoinSet::new();
-        for malformed in [true, false] {
-            let key = if malformed {
-                "malformed-busy-create"
-            } else {
-                "shaped-busy-create"
-            };
+        for (key, refusal) in [
+            (
+                "malformed-busy-create",
+                Some("a create must carry a launch"),
+            ),
+            (
+                "orphan-source",
+                Some("Agent attribution requires an initial Claude (Farhelm) prompt."),
+            ),
+            ("shaped-busy-create", None),
+        ] {
             let mut request = queued_create(state.path(), key, false);
-            if malformed && let ControlMsg::CreateSession { launch, .. } = &mut request {
-                *launch = None;
+            if let ControlMsg::CreateSession {
+                launch,
+                synthetic_prompt,
+                ..
+            } = &mut request
+            {
+                if key == "malformed-busy-create" {
+                    *launch = None;
+                }
+                *synthetic_prompt = key == "orphan-source";
             }
             handle_control(
                 &sup,
@@ -6716,9 +6753,9 @@ mod tests {
             else {
                 panic!("unexpected create refusal: {reply:?}");
             };
-            if malformed {
+            if let Some(expected) = refusal {
                 assert_eq!(kind, ErrorKind::InvalidRequest);
-                assert_eq!(message, "a create must carry a launch");
+                assert_eq!(message, expected);
             } else {
                 assert_eq!(kind, ErrorKind::Unavailable);
                 assert_eq!(message, farhelm_proto::HOST_BUSY_REFUSAL);
@@ -9049,6 +9086,7 @@ mod tests {
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 goal_consent: None,
@@ -9230,6 +9268,7 @@ mod tests {
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 goal_consent: None,
@@ -9375,6 +9414,7 @@ mod tests {
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 goal_consent: None,
@@ -10655,6 +10695,7 @@ mod tests {
                     bulk_replace: None,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
+                    synthetic_prompt: false,
                     prompt: None,
                     named_start: None,
                     goal_consent: None,
@@ -10863,6 +10904,7 @@ mod tests {
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 goal_consent: None,
@@ -10934,6 +10976,7 @@ mod tests {
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 goal_consent: None,
@@ -11001,6 +11044,7 @@ mod tests {
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 goal_consent: None,
@@ -11097,6 +11141,7 @@ mod tests {
                     bulk_replace: None,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
+                    synthetic_prompt: false,
                     prompt: None,
                     named_start: None,
                     goal_consent: None,
@@ -11165,6 +11210,7 @@ mod tests {
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 goal_consent: None,
@@ -11241,6 +11287,7 @@ mod tests {
                     bulk_replace: None,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
+                    synthetic_prompt: false,
                     prompt: None,
                     named_start: None,
                     goal_consent: None,
@@ -12997,6 +13044,7 @@ mod tests {
                 extra_instructions: None,
                 setup_persistent_hooks: false,
                 req_id: 42,
+                synthetic_prompt: false,
                 prompt,
                 named_start,
                 goal_consent,

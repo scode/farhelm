@@ -290,6 +290,7 @@ async fn waiting_agent() -> Waiting {
                 cols: 80,
                 rows: 24,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 github_checkout: None,

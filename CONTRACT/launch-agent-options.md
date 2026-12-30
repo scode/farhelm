@@ -50,7 +50,9 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 - R-53A55: Guarded is the default permission for every agent type that supports it when none is chosen; this does not
   change when defaults apply or override a remembered choice.
 - R-ANTM3: Guarded uses flags or a protocol mode. Terminal Codex also gets settings in a per-session profile (exceptions
-  in detail). Codex (Farhelm) uses automatic review over its protocol. Every supported resume keeps Guarded.
+  in detail). Codex (Farhelm) uses automatic review over its protocol. Every supported resume keeps Guarded. For Claude
+  (Farhelm), verify model support and SDK acceptance of auto before the first prompt on launch, resume and clear
+  (R-3CZP5).
 - R-BFYED: Pi, OpenCode and Goose default to YOLO.
 - R-QTED7: Custom (for Claude, Antigravity (TUI), Codex, Grok, Muse and OMP) takes user permission flags, split into
   literal previewed words with no expansion. Empty lists and incomplete quotes are refused, and so are harness-reserved
@@ -165,7 +167,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 
 - R-3WWNF: Codex, Muse and Pi workspace trust comes from the destination policy and off-by-default Settings switches;
   there is no per-launch trust choice, and the old remembered trust value is ignored. Both Codex agents share the
-  switch. With it off, Codex (Farhelm) can still save project trust (R-ZED3J).
+  switch. With it off, Codex (Farhelm) can still save project trust (R-ZED3J). Of the two Claude agents, only terminal
+  Claude edits trust settings. Claude (Farhelm) needs the switch on every start and makes no trust edit (R-83Q6H).
 - R-ZTZX0: New, Clone, Restart with, Replace with and agent-requested launches use the destination's workspace trust
   policy.
 - R-VP1QF: An inherited spawn uses the same destination trust policy as Clone.
@@ -175,15 +178,18 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 - R-6CA7Y: For launches with Custom permission flags, Farhelm best-effort detects trust overrides and then skips its own
   per-launch trust override (Antigravity (TUI)'s CLI flag, the per-session profile for Codex; known gap in detail).
 - R-JRBR8: Plain Restart and Replace answers that reuse the saved command keep the stored trust choice; Replace as
-  guarded instead uses Replace with's policy.
+  guarded instead uses Replace with's policy. Claude (Farhelm) also requires current folder trust and enablement before
+  starting.
 - R-ZASES: Each agent's Settings folder-trust help states that the switch applies to agent launches (not Command
   launches) on local hosts, SSH hosts and persistent Add-host sandboxes—covering New, Clone, Restart with, Replace with,
   Replace as guarded instead and agent-requested launches, with a warning that auto-approved agents can choose any
   folder—while a session's own sandbox or container trusts its folder automatically and plain Restart or reused-command
-  Replace keeps its saved trust choice. Claude's page scopes these exceptions to terminal Claude Code and explains that
-  Claude (Farhelm) requires current trust on every start.
+  Replace keeps its saved trust choice. In visible help and the switch's accessible description, scope these exceptions
+  to terminal Claude Code. Claude (Farhelm) requires current trust on every start and runs only on local and ordinary
+  SSH hosts.
 - R-Q301Y: An accepted fresh-checkout retry keeps its original trust choice; an ordinary keyed retry whose resolved
-  launch changes may refuse the reused key (accepted gap in detail).
+  launch changes may refuse the reused key (accepted gap in detail). A retry that can start Claude (Farhelm) still
+  requires both current switches.
 - R-84Y3C: Without an override, Codex, Muse and Claude may still ask for directory trust. Farhelm sends no answers to
   their terminal prompts.
 - R-7X2TV: A failed corrective read leaves trust settings unavailable; unknown trust is never treated as off.
@@ -329,10 +335,11 @@ test:crates/farhelm-helm/src/launches.rs::request_defaults_compile_to_guarded_fl
 
 ### R-ANTM3: Guarded flags per harness
 
-Claude uses `--permission-mode auto`, Grok uses the unified CLI's Guarded flags (R-1HHAJ), terminal Codex
+Terminal Claude uses `--permission-mode auto`, Grok uses the unified CLI's Guarded flags (R-1HHAJ), terminal Codex
 `--approve-for-me` plus Guarded's settings in its per-session profile (below), Muse `--permission-profile :auto-review`,
 Antigravity (TUI) `--mode auto`, and OMP `--approval-mode write`. Antigravity (Farhelm)'s Guarded is a protocol mode the
-supervisor sets once the agent starts, with no flag (R-X38P6).
+supervisor sets once the agent starts, with no flag (R-X38P6). Claude (Farhelm) requires both model support for auto and
+the SDK's acceptance of auto before the first prompt, including after resume or clear (R-3CZP5).
 
 Guarded Codex (Farhelm) requests workspace write, on-request approvals and automatic review (`auto_review`) on the
 stable protocol (`experimentalApi: false`). The permission help explains who reviews requests outside the sandbox and
@@ -810,8 +817,8 @@ review
 ### R-3WWNF: Where workspace trust comes from
 
 The switches add per-launch trust overrides (CLI flags for Muse, Pi and Codex (Farhelm), per-session profile for
-terminal Codex). The old remembered trust value is neither read nor written. Claude's separate switch edits its own
-configuration (the harness-claude part).
+terminal Codex). The old remembered trust value is neither read nor written. Claude's switch permits a settings edit for
+terminal Claude only. Claude (Farhelm) requires it on every start and never edits Claude's trust file (R-83Q6H).
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::workspace_trust_memory_is_inert_for_all_admitted_launches,
 test:crates/farhelm-helm/src/sessions.rs::settings_supply_workspace_trust_for_new_launches,
@@ -856,7 +863,8 @@ test:crates/farhelm-helm/src/workspace_trust.rs::codex_custom_trust_option_suppr
 
 ### R-JRBR8: Reused commands keep their trust
 
-They do not re-resolve trust from current settings.
+Keep the saved choice. For Claude (Farhelm), check both current switches before acting (R-83Q6H, R-VMD4Q). Either can
+prevent the start.
 
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::plain_replace_retains_stored_workspace_trust_and_historical_words

@@ -1448,8 +1448,8 @@ impl VoiceNote {
 }
 
 impl ViewRefusal {
-    /// Keep the reason until the agent supplies the missing setting. Only the
-    /// advice depends on whether the user chose the setting at launch.
+    /// Keep the original refusal for settlement. A missing setting can call
+    /// for different advice depending on which agent owns the session.
     fn sentence(&self, agent: slash::AgentOrigin) -> HostSentence {
         match self {
             ViewRefusal::Static(words) => refusal_sentence(*words),
@@ -1816,6 +1816,7 @@ impl SessionOutbox {
         assert!(!outbox.send(
             "local".into(),
             Message {
+                synthetic: false,
                 text: "local".into(),
                 attachments: vec![],
                 recordings: vec![],
@@ -1836,6 +1837,7 @@ impl SessionOutbox {
         outbox.send(
             "pending".into(),
             Message {
+                synthetic: false,
                 text: "private return".into(),
                 attachments: vec![],
                 recordings: vec![],
@@ -1898,6 +1900,8 @@ enum Place {
 /// While a return awaits a draw, `place` stays unset and this is still the only copy.
 #[derive(Clone)]
 pub(crate) struct Message {
+    /// Taking an agent's prompt back from the queue must preserve its source on recall.
+    synthetic: bool,
     text: String,
     /// The host paths it was sent with, which go back into the editor as chips if it is handed back.
     attachments: Vec<String>,
@@ -1919,6 +1923,7 @@ impl Message {
         let mut recordings = self.recordings.clone();
         follow_instructions(&mut recordings, &text, &draft.text);
         PromptDraft {
+            synthetic: self.synthetic,
             draft,
             attachments,
             recordings,
@@ -2005,6 +2010,8 @@ impl Recall {
             }
         }
         Some(Message {
+            synthetic: prompt.synthetic
+                || (prompt.text.is_none() && local.is_some_and(|copy| copy.synthetic)),
             text: text.to_owned(),
             attachments: attachments.to_vec(),
             recordings,
@@ -2113,6 +2120,8 @@ impl Counts {
 /// combine parts from different checkpoints or two attachments.
 #[derive(Default)]
 struct CatchUp {
+    /// Keep the origin from the same snapshot as the record that settles held sends.
+    unexpected_reset: bool,
     stamp: Option<(String, u64)>,
     record: Vec<PromptEntry>,
     undelivered: Vec<UndeliveredPrompt>,
@@ -3031,6 +3040,9 @@ pub struct DirectAgentView {
     chips: Vec<Chip>,
     /// Indexed into the chips currently in the editor. A walk owns a separate set.
     recordings: Vec<PromptRecording>,
+    /// Only an editor loaded with an agent prompt can undo back to one.
+    /// Count clears on Kit's current branch. Zero still belongs to the agent.
+    agent_clears: Option<usize>,
     /// Never reuse an id in this view. A click from an older frame must still name the upload the button showed.
     next_chip_id: usize,
     /// The newest paste waiting for its clipboard read, an ordinary paste into the editor or a paste via file upload;
@@ -3302,6 +3314,7 @@ impl DirectAgentView {
             attachments,
             chips: Vec::new(),
             recordings: Vec::new(),
+            agent_clears: None,
             next_chip_id: 0,
             paste: None,
             waiting_paste: None,
@@ -4244,7 +4257,10 @@ impl DirectAgentView {
                     self.clear_refusal = None;
                 }
                 self.conversation = snapshot.conversation;
-                self.catch_up = Some(CatchUp::default());
+                self.catch_up = Some(CatchUp {
+                    unexpected_reset: snapshot.unexpected_reset,
+                    ..CatchUp::default()
+                });
                 Some(snapshot.pending.clone())
             }
             DirectAgentOutput::PendingChanged { pending } => {
@@ -4268,6 +4284,7 @@ impl DirectAgentView {
         match &output {
             DirectAgentOutput::UserPrompt {
                 prompt_id: Some(id),
+                synthetic,
                 text,
                 attachments,
                 recordings,
@@ -4275,6 +4292,7 @@ impl DirectAgentView {
                 let mut outbox = self.outbox.borrow_mut();
                 self.recall.borrow_mut().observe(
                     RecallPrompt {
+                        synthetic: *synthetic,
                         id: Some(id),
                         text: Some(text),
                         attachments,
@@ -4709,6 +4727,9 @@ impl DirectAgentView {
                 entry.payload.place = None;
             }
         }
+        if parts.unexpected_reset {
+            self.outbox.borrow_mut().unexpected_reset(self.conversation);
+        }
         self.outbox.borrow_mut().snapshot(
             run,
             self.conversation,
@@ -4754,14 +4775,9 @@ impl DirectAgentView {
                 let message = &entry.payload;
                 if self.closed().is_some() {
                     None
-                } else if let Some(reason) = self.queue_would_refuse(
-                    &message.text,
-                    &message.attachments,
-                    &message.recordings,
-                    &id,
-                    entry.intent,
-                    entry.steer_turn,
-                ) {
+                } else if let Some(reason) =
+                    self.queue_would_refuse(message, &id, entry.intent, entry.steer_turn)
+                {
                     // The host never sees this prompt, so there won't be a transcript warning to say why.
                     self.refusal = Some(ViewRefusal::Static(reason));
                     None
@@ -4769,6 +4785,7 @@ impl DirectAgentView {
                     Some(DirectAgentInput::SendPrompt {
                         intent: entry.intent,
                         steer_turn: entry.steer_turn,
+                        synthetic: message.synthetic,
                         text: message.text.clone(),
                         attachments: message.attachments.clone(),
                         recordings: message.recordings.clone(),
@@ -5184,9 +5201,7 @@ impl DirectAgentView {
     /// held prompt back by the same rules as one the supervisor refused (R-A70GF).
     fn queue_would_refuse(
         &self,
-        text: &str,
-        attachments: &[String],
-        recordings: &[PromptRecording],
+        message: &Message,
         id: &str,
         intent: PromptIntent,
         steer_turn: Option<u64>,
@@ -5217,16 +5232,18 @@ impl DirectAgentView {
                     Some(&in_flight.id),
                     in_flight.intent,
                     in_flight.steer_turn,
+                    in_flight.payload.synthetic,
                 )
             }))
             .fold(
                 queued_prompt_bytes_with_intent(
-                    text,
-                    attachments,
-                    recordings,
+                    &message.text,
+                    &message.attachments,
+                    &message.recordings,
                     Some(id),
                     intent,
                     steer_turn,
+                    message.synthetic,
                 ),
                 usize::saturating_add,
             );
@@ -5513,6 +5530,7 @@ impl DirectAgentView {
         let input = DirectAgentInput::SendPrompt {
             intent,
             steer_turn,
+            synthetic: self.agent_draft(),
             text: text.clone(),
             attachments: attachments.clone(),
             recordings: recordings.clone(),
@@ -5526,11 +5544,17 @@ impl DirectAgentView {
             cx.notify();
             return;
         }
+        let message = Message {
+            synthetic: self.agent_draft(),
+            text,
+            attachments,
+            recordings,
+            names,
+            place: None,
+        };
         let queued = !self.takes_prompt_now(intent);
         if let Some(reason) = queued
-            .then(|| {
-                self.queue_would_refuse(&text, &attachments, &recordings, &id, intent, steer_turn)
-            })
+            .then(|| self.queue_would_refuse(&message, &id, intent, steer_turn))
             .flatten()
         {
             self.refusal = Some(ViewRefusal::Static(reason));
@@ -5544,13 +5568,7 @@ impl DirectAgentView {
         self.actions.borrow_mut().acted(self.chat());
         let dispatch = self.outbox.borrow_mut().send(
             id,
-            Message {
-                text,
-                attachments,
-                recordings,
-                names,
-                place: None,
-            },
+            message,
             intent,
             steer_turn,
             self.transcript.meta().mid_turn_behavior,
@@ -5949,8 +5967,9 @@ impl DirectAgentView {
         true
     }
 
-    /// Give up on the unanswered change `id`. The supervisor would not give up on a Guarded `/clear` whose conversation
-    /// is being set up (R-3CZP5), so for that one the press only makes the activity line name the way out at once.
+    /// Claude can already have read Clear. Antigravity may still be setting up
+    /// a Guarded conversation (R-3CZP5). When cancellation is unavailable,
+    /// the press makes the activity line name the way out at once.
     fn give_up(&mut self, id: u64, cx: &App) {
         let Some(unanswered) = self
             .unanswered
@@ -6624,7 +6643,8 @@ impl DirectAgentView {
         let Some(saved) = drafts::prompt_ref(&self.target.session, cx) else {
             return self.slash.draft.text.is_empty() && self.chips.is_empty();
         };
-        saved.draft == self.slash.draft
+        saved.synthetic == self.agent_draft()
+            && saved.draft == self.slash.draft
             && saved.recordings == self.recordings
             && saved
                 .attachments
@@ -6739,9 +6759,14 @@ impl DirectAgentView {
     /// follow the draft the walk set aside.
     fn replace_draft(&mut self, exit: HistoryExit, pending: usize, cx: &mut Context<Self>) {
         if !matches!(exit, HistoryExit::Edit) {
+            self.agent_clears = None;
             forget_instructions(&mut self.recordings);
         }
         let empty = !self.has_draft(cx);
+        // A recalled file alone has no text edit to mark its removal.
+        if empty && self.agent_draft() {
+            self.agent_clears = None;
+        }
         // Each exit commits the shown choice. Even a command or Ctrl+C clears
         // only text, leaving that choice's chips and pending slots in the editor.
         let resume = self.history.as_ref().and_then(|walk| match walk.shown {
@@ -6842,6 +6867,7 @@ impl DirectAgentView {
     fn show_draft(&mut self, draft: PromptDraft) {
         self.clear_answer_pick();
         self.slash.draft = draft.draft;
+        self.agent_clears = draft.synthetic.then_some(0);
         self.recordings = draft.recordings;
         self.chips.clear();
         for (name, path) in draft.attachments {
@@ -6857,12 +6883,13 @@ impl DirectAgentView {
     fn composer_changed(
         &mut self,
         start: Option<usize>,
+        undo: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.editor_used(cx);
         self.invalidate_voice_steer();
-        self.apply_draft_edit(start, cx);
+        self.apply_draft_edit(start, undo, cx);
         self.clear_voice_note();
         self.offline_warning = None;
         self.clear_refusal = None;
@@ -6871,6 +6898,12 @@ impl DirectAgentView {
         self.end_history_walk(HistoryExit::Edit, cx);
         // The next draw restarts the permission guard if the edit emptied the draft.
         cx.notify();
+    }
+
+    /// The editor and its outgoing message agree on who supplied the draft,
+    /// including after Undo restores a recalled prompt.
+    pub(super) fn agent_draft(&self) -> bool {
+        self.agent_clears == Some(0)
     }
 
     /// Keep the user's draft and chips for the UI session ([`drafts::keep_prompt`]), so a view made again for the
@@ -6914,6 +6947,7 @@ impl DirectAgentView {
     /// Snapshot the committed draft for Up, leaving button ids on this view.
     fn shown_draft(&self) -> PromptDraft {
         PromptDraft {
+            synthetic: self.agent_draft(),
             draft: self.slash.draft.clone(),
             recordings: self.recordings.clone(),
             attachments: self
@@ -6935,12 +6969,12 @@ impl DirectAgentView {
         {
             return;
         }
-        self.apply_draft_edit(None, cx);
+        self.apply_draft_edit(None, false, cx);
     }
 
     /// A reported edit can replace the first word with itself. A read of the draft alone
     /// can tell us only that its bytes changed, as when an input method committed text.
-    fn apply_draft_edit(&mut self, start: Option<usize>, cx: &App) {
+    fn apply_draft_edit(&mut self, start: Option<usize>, undo: bool, cx: &App) {
         if let Some(composer) = &self.composer {
             let text = composer.state.text(cx);
             let draft = &mut self.slash.draft;
@@ -6952,6 +6986,15 @@ impl DirectAgentView {
                 // while we still have the previous spelling of this exact entry.
                 follow_instructions(&mut self.recordings, &draft.text, &text);
                 draft.kind.edit(&draft.text, &text, start);
+                // Typing the same words back after a clear is a human prompt.
+                // Only undoing that clear can restore the previous source.
+                if let Some(clears) = &mut self.agent_clears {
+                    if !undo && !draft.text.is_empty() && text.is_empty() {
+                        *clears += 1;
+                    } else if undo && draft.text.is_empty() && !text.is_empty() {
+                        *clears = clears.saturating_sub(1);
+                    }
+                }
                 draft.text = text.to_string();
                 draft.reopen = false;
             }
@@ -7784,12 +7827,14 @@ impl DirectAgentView {
             }
         }
         if let Some(PromptDraft {
+            synthetic,
             draft,
             attachments,
             recordings,
         }) = editor
         {
             self.recordings = recordings;
+            self.agent_clears = synthetic.then_some(0);
             state.replace_prompt(draft.text.clone(), end_caret(&draft.text), window, cx);
             // Restoring a message bypasses the editor's change notification.
             self.clear_answer_pick();
@@ -8590,6 +8635,9 @@ impl DirectAgentView {
                 walk.chip_ids.remove(index);
                 walk.draft.attachments.remove(index);
                 remove_recording(&mut walk.draft.recordings, index);
+                if walk.draft.is_empty() {
+                    walk.draft.synthetic = false;
+                }
                 self.keep_current_ranges(cx);
                 cx.notify();
             }
@@ -14743,6 +14791,7 @@ mod recall_tests {
     /// so a mistaken match on just the recording path is observable.
     fn submitted() -> Message {
         Message {
+            synthetic: false,
             text: "Listen".into(),
             attachments: vec!["/one".into(), "/two".into()],
             recordings: vec![PromptRecording {
@@ -14764,6 +14813,7 @@ mod recall_tests {
         recall.copies.insert("a".into(), submitted());
         let original = submitted();
         let mut row = RecallPrompt {
+            synthetic: false,
             id: Some("a"),
             text: Some("Edited"),
             attachments: &original.attachments,
@@ -14794,9 +14844,13 @@ mod recall_tests {
         let mut recall = Recall::default();
         let mut outbox = Outbox::default();
         let mut transcript = Transcript::default();
-        let message = submitted();
+        let message = Message {
+            synthetic: true,
+            ..submitted()
+        };
         let queued = QueuedPrompt {
             prompt_id: "a".into(),
+            synthetic: message.synthetic,
             text: message.text.clone(),
             attachments: message.attachments.clone(),
             recordings: message.recordings.clone(),
@@ -14820,6 +14874,8 @@ mod recall_tests {
         );
         let lost = UndeliveredPrompt {
             prompt_id: "a".into(),
+            // Without the host's text, the saved copy supplies both the text and its source.
+            synthetic: false,
             text: None,
             attachments: Vec::new(),
             missing_files: 2,
@@ -14951,6 +15007,7 @@ mod history_exit_tests {
             outbox.send(
                 id.into(),
                 Message {
+                    synthetic: false,
                     text: id.into(),
                     attachments: vec![],
                     recordings: vec![],
@@ -15145,6 +15202,7 @@ mod path_tests {
         let path = "/workspace/inbox/recordings/voice-1.wav notes.txt";
         let mut transcript = Transcript::default();
         transcript.apply(DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "Review".into(),
             attachments: vec![path.into(), "notes.txt:12".into()],
             recordings: Vec::new(),
@@ -15531,6 +15589,7 @@ mod path_tests {
         let links = |path: &str| {
             let mut transcript = Transcript::default();
             transcript.apply(DirectAgentOutput::UserPrompt {
+                synthetic: false,
                 text: String::new(),
                 attachments: vec![path.into()],
                 recordings: vec![PromptRecording {

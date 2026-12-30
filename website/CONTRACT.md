@@ -22,7 +22,7 @@ parts = ["harness-antigravity","harness-grok","agent-integration","direct-agents
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/claude.md"
-parts = ["harness-claude","launch-agent-options","sessions-restart"]
+parts = ["harness-claude","launch-agent-options","sessions-restart","direct-agents","settings-and-preferences"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/codex.md"
@@ -142,11 +142,11 @@ parts = ["hosts-ui","sessions-lifecycle","sessions-delete","destructive-consent"
 
 [[docs]]
 page = "website/src/content/docs/docs/using/settings.md"
-parts = ["hosts-provisioning","tensorlake-hosts","environments-recipes","environments-credentials","environments-containers","app-updates","destructive-consent","sessions-delete","checkouts","notifications-alerts","terminal-links","file-links","desktop-chrome-and-ui","settings-and-preferences","direct-agents","harness-codex","harness-antigravity","harness-grok","agent-integration","open-url-and-tunnels","durability-and-upgrades","security","keyboard-focus","launcher-flow","launch-agent-options","voice-dictation"]
+parts = ["hosts-provisioning","tensorlake-hosts","environments-recipes","environments-credentials","environments-containers","app-updates","destructive-consent","sessions-delete","checkouts","notifications-alerts","terminal-links","file-links","desktop-chrome-and-ui","settings-and-preferences","direct-agents","harness-claude","harness-codex","harness-antigravity","harness-grok","agent-integration","open-url-and-tunnels","durability-and-upgrades","security","keyboard-focus","launcher-flow","launch-agent-options","voice-dictation"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/start-a-session.mdx"
-parts = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","direct-agents","harness-antigravity","harness-cursor","harness-grok","harness-codex","hosts-connection","environments-sandbox-sessions","environments-containers"]
+parts = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","direct-agents","harness-claude","harness-antigravity","harness-cursor","harness-grok","harness-codex","hosts-connection","environments-sandbox-sessions","environments-containers"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/stop-restart-resume.mdx"

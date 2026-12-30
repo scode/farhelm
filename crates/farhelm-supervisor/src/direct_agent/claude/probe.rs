@@ -88,19 +88,19 @@ pub(crate) async fn inspect(
     bin_dir: &Path,
     argv: &[String],
     deadline: Instant,
-) -> Result<Installation, &'static str> {
+) -> Result<Installation, String> {
     let mut line = request(plan)?;
     line.push('\n');
     let mut command = probe::command(shell, &plan.cwd, bin_dir, argv).ok_or(INVALID)?;
     if Instant::now() >= deadline {
-        return Err(INVALID);
+        return Err(INVALID.into());
     }
     let (child, mut stdin, stream) =
         GroupChild::spawn_probe(&mut command, OUTPUT_CAP).map_err(|_| INVALID)?;
     let mut stdout = BufReader::new(stream);
     let exchange = async {
         if !probe::started(&mut stdout).await {
-            return Err(INVALID);
+            return Err(INVALID.into());
         }
         stdin
             .write_all(line.as_bytes())
@@ -116,33 +116,42 @@ pub(crate) async fn inspect(
             .map_err(|_| INVALID)?;
         check(plan, &bytes)
     };
-    let result = timeout_at(deadline, exchange).await.unwrap_or(Err(INVALID));
+    let result = timeout_at(deadline, exchange)
+        .await
+        .unwrap_or_else(|_| Err(INVALID.into()));
     // The reply carries the verdict. Cleanup can signal the wrapper
     // after the reply, so its exit status can't tell us that.
     let settle = deadline.min(Instant::now() + Duration::from_millis(250));
     if !matches!(child.end_probe(stdout, settle).await, Ok(Some(_))) {
-        return Err(INVALID);
+        return Err(INVALID.into());
     }
     result
 }
 
 /// Accept a single complete adapter reply. A wrapper's banner or a
 /// malformed version must never be quoted in a launch refusal.
-pub(super) fn check(plan: &LaunchPlan, bytes: &[u8]) -> Result<Installation, &'static str> {
+pub(super) fn check(plan: &LaunchPlan, bytes: &[u8]) -> Result<Installation, String> {
     setup::check_target(plan)?;
     let mut value = wire::saved_line(bytes).ok_or(INVALID)?;
     if value.as_object_mut().and_then(|obj| obj.remove("v")) != Some(wire::VERSION.into()) {
-        return Err(INVALID);
+        return Err(INVALID.into());
     }
     match serde_json::from_value(value).map_err(|_| INVALID)? {
-        Reply::Unavailable { reason } => Err(match reason.as_str() {
-            "folder" => FOLDER,
-            "path" => setup::PATH_ENCODING,
-            "npm" => NPM,
-            "sdk" => setup::SDK,
-            "claude" => setup::CLI,
-            _ => INVALID,
-        }),
+        Reply::Unavailable { reason } => {
+            if let Some(entry) = setup::path_entry(&reason) {
+                return Err(format!(
+                    "Check entry {entry} in PATH on the session host, including changes by Farhelm and any launch wrapper. The entry and its target must use UTF-8 without replacement characters."
+                ));
+            }
+            Err(match reason.as_str() {
+                "folder" => FOLDER,
+                "npm" => NPM,
+                "sdk" => setup::SDK,
+                "claude" => setup::CLI,
+                _ => setup::path_error(&reason).unwrap_or(INVALID),
+            }
+            .into())
+        }
         Reply::Ready {
             root,
             cli,
@@ -153,10 +162,10 @@ pub(super) fn check(plan: &LaunchPlan, bytes: &[u8]) -> Result<Installation, &'s
             cwd,
         } => {
             if !setup::supported(&node, Version::new(20, 0, 0)) {
-                return Err(INVALID);
+                return Err(INVALID.into());
             }
             if !setup::supported(&cli_version, Version::new(2, 1, 354)) {
-                return Err(setup::CLI);
+                return Err(setup::CLI.into());
             }
             setup::loaded(
                 plan,
@@ -167,7 +176,7 @@ pub(super) fn check(plan: &LaunchPlan, bytes: &[u8]) -> Result<Installation, &'s
                 },
             )?;
             if !valid_path(&plan.cwd, &root) || !valid_path(&plan.cwd, &cli) {
-                return Err(INVALID);
+                return Err(INVALID.into());
             }
             Ok(Installation { cli, root })
         }
@@ -254,7 +263,7 @@ mod tests {
             if accepted {
                 assert_eq!(result.unwrap().cli, "/bin/claude");
             } else {
-                assert_eq!(result, Err(INVALID));
+                assert_eq!(result, Err(INVALID.into()));
             }
         }
     }
@@ -313,7 +322,7 @@ mod tests {
             }
             assert_eq!(
                 result.expect("probe exceeded its cleanup allowance"),
-                Err(INVALID)
+                Err(INVALID.into())
             );
             assert!(Instant::now() >= deadline);
             // end_probe waits for this exact leader, so disappearance
@@ -374,28 +383,34 @@ mod tests {
         ] {
             let mut modified = reply.clone();
             modified[field] = bad.into();
-            assert_eq!(check(&plan, &line(&modified)), Err(error), "{field}");
+            assert_eq!(check(&plan, &line(&modified)), Err(error.into()), "{field}");
         }
         for (reason, error) in [
             ("npm", NPM),
             ("sdk", setup::SDK),
             ("folder", FOLDER),
-            ("path", setup::PATH_ENCODING),
+            (
+                "path_entry:2",
+                "Check entry 2 in PATH on the session host, including changes by Farhelm and any launch wrapper. The entry and its target must use UTF-8 without replacement characters.",
+            ),
+            ("path_entry:0", INVALID),
+            ("path_entry:2 private", INVALID),
+            ("path_entry:99999999999999999", INVALID),
             ("claude", setup::CLI),
         ] {
             let unavailable = json!({"v":1,"type":"unavailable","reason":reason});
-            assert_eq!(check(&plan, &line(&unavailable)), Err(error));
+            assert_eq!(check(&plan, &line(&unavailable)), Err(error.into()));
         }
         assert_eq!(
             check(&plan, &[line(&reply), line(&reply)].concat()),
-            Err(INVALID)
+            Err(INVALID.into())
         );
         assert_eq!(
             check(
                 &plan,
                 b"{\"v\":1,\"type\":\"unavailable\",\"reason\":\"private\"}\n"
             ),
-            Err(INVALID)
+            Err(INVALID.into())
         );
     }
 }

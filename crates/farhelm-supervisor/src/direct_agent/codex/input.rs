@@ -119,6 +119,7 @@ impl QueuedPrompt {
     /// would post after adoption, including any recording metadata.
     fn echo(&self) -> Event {
         Event::UserPrompt {
+            synthetic: false,
             text: self.text.clone(),
             attachments: self.attachments.clone(),
             recordings: self.stream_recordings(),
@@ -435,6 +436,7 @@ impl CodexDriver {
     ) -> Result<(), String> {
         if let Some(text) = &plan.initial_prompt {
             let prompt = QueuedPrompt {
+                synthetic: false,
                 text: text.clone(),
                 attachments: vec![],
                 recordings: vec![],
@@ -1207,6 +1209,7 @@ mod tests {
                 intent,
                 steer_turn,
                 prompt_id: Some("id".into()),
+                synthetic: false,
                 text: "quoted \"text\"".into(),
                 attachments: vec!["/file".into()],
                 recordings: vec![],
@@ -1223,6 +1226,7 @@ mod tests {
             intent: PromptIntent::Default,
             steer_turn: None,
             prompt_id: Some("private".into()),
+            synthetic: false,
             text: "transcribe".into(),
             attachments: vec![
                 "/image.PNG".into(),

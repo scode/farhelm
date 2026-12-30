@@ -34,6 +34,7 @@ pub(super) fn approval_yolo_actions(_: &SceneState, _: &mut Window, cx: &mut App
     }))
     .expect("saved YOLO launch fixture");
     restart.action = ApprovalAction::Restart {
+        folder: None,
         target: target.clone(),
         stop_if_running: true,
         launch: Some(launch),

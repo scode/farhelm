@@ -307,7 +307,7 @@ fn a_direct_agents_card_adds_yolo_observed_and_keeps_its_guarded_launch() {
     let row = row.screen_yolo();
     assert_eq!(
         summary_of(&row).agent.accessible_name(),
-        "Antigravity (Farhelm) · Guarded · The agent may have run without permission checks"
+        "Antigravity (Farhelm) · Guarded · The agent may have run without permission checks. Current permissions are unknown"
     );
     let observed = farhelm_proto::direct_agent::permissions::PermissionSummary {
         observed_unrestricted: true,
@@ -317,7 +317,7 @@ fn a_direct_agents_card_adds_yolo_observed_and_keeps_its_guarded_launch() {
         summary_of(&row.permission_summary(observed))
             .agent
             .accessible_name(),
-        "Antigravity (Farhelm) · Guarded · YOLO observed"
+        "Antigravity (Farhelm) · Guarded · YOLO observed. Current permissions are unknown"
     );
     // A Guarded conflict ends the exchange. Losing the current setting
     // must not erase the observation, even on a launch that requested YOLO.
@@ -328,7 +328,7 @@ fn a_direct_agents_card_adds_yolo_observed_and_keeps_its_guarded_launch() {
             .permission_summary(observed);
         assert_eq!(
             summary_of(&row).agent.accessible_name(),
-            format!("Claude (Farhelm) · {label} · YOLO observed")
+            format!("Claude (Farhelm) · {label} · YOLO observed. Current permissions are unknown")
         );
     }
 }

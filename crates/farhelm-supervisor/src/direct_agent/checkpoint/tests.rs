@@ -31,6 +31,7 @@ pub(crate) fn fixture_plan() -> LaunchPlan {
         exact_config_overrides: false,
         guarded_reviewer: None,
         guarded: true,
+        synthetic_prompt: false,
         initial_prompt: Some("fix the build".to_string()),
         system_prompt_append: Some("Farhelm instructions pointer".to_string()),
         restart: false,
@@ -168,6 +169,7 @@ pub(crate) fn mid_turn_core() -> Core {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "add a test\ntranscribe".to_string(),
             attachments: vec![
                 "/tmp/uploads/screenshot.png".to_string(),
@@ -215,6 +217,7 @@ pub(crate) fn mid_turn_core() -> Core {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "then run the tests".to_string(),
             attachments: vec!["/tmp/uploads/second.wav".to_string()],
             recordings: vec![PromptRecording {
@@ -330,6 +333,7 @@ pub(crate) fn clearing_core_of(guarded: bool, configuring: bool) -> Core {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "after the clear".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -379,6 +383,7 @@ fn base_fixtures() -> Vec<(&'static str, Vec<u8>)> {
                 },
                 vec![
                     DirectAgentOutput::UserPrompt {
+                        synthetic: false,
                         text: "earlier prompt".to_string(),
                         attachments: Vec::new(),
                         recordings: Vec::new(),
@@ -416,6 +421,7 @@ fn base_fixtures() -> Vec<(&'static str, Vec<u8>)> {
                     ..fixture_plan()
                 },
                 vec![DirectAgentOutput::UserPrompt {
+                    synthetic: false,
                     text: "earlier prompt".to_string(),
                     attachments: Vec::new(),
                     recordings: Vec::new(),
@@ -760,6 +766,7 @@ fn split_fixture() -> Vec<u8> {
     body.runtime.record = record;
     body.runtime.undelivered.0.push(Undelivered {
         prompt_id: "lost".into(),
+        synthetic: false,
         text: Some("edit this".into()),
         attachments: vec!["/uploads/notes".into()],
         missing_files: 0,
@@ -910,6 +917,7 @@ fn codex_start(pick: Option<Value>) -> Core {
                 prompt_id: id.into(),
                 intent,
                 steer_turn: None,
+                synthetic: false,
                 text: "go".into(),
                 attachments: vec![],
                 recordings: vec![],
@@ -2200,6 +2208,7 @@ fn legacy_prompts_survive_a_second_adoption_above_the_read_limit() {
     for i in 0..128 {
         list.0.push(Undelivered {
             prompt_id: format!("lost-{i}"),
+            synthetic: false,
             text: Some(String::new()),
             attachments: vec![],
             missing_files: 0,
@@ -2572,6 +2581,50 @@ fn permission_history_requires_format_fourteen() {
     );
 }
 
+/// A launch's sender first became part of the Claude checkpoint. Older plans
+/// must reject even a default value before serde can erase its presence.
+#[test]
+fn launch_prompt_source_requires_format_fifteen() {
+    let mut body = body_of(&encode(mid_turn_core().checkpoint_body()));
+    assert!(decode(&blob_in(FORMAT_V14, &body)).is_ok());
+    for value in [false, true] {
+        body["plan"]["synthetic_prompt"] = json!(value);
+        assert!(decode(&blob_in(FORMAT_V14, &body)).is_err());
+    }
+    assert!(
+        decode(&blob_of(&body)).is_err(),
+        "an ACP launch cannot claim a Claude prompt"
+    );
+    body["plan"]
+        .as_object_mut()
+        .unwrap()
+        .remove("synthetic_prompt");
+    assert!(decode(&blob_of(&body)).is_ok());
+    body["driver"]["queued"][0]["synthetic"] = json!(true);
+    assert!(decode(&blob_of(&body)).is_err());
+
+    let mut claude = body_of(include_bytes!(
+        "../../../tests/fixtures/direct-agent-checkpoint/v15/claude-initial.blob"
+    ));
+    claude["plan"]["synthetic_prompt"] = json!(true);
+    assert!(decode(&blob_of(&claude)).unwrap().plan.synthetic_prompt);
+
+    let mut codex = body_of(include_bytes!(
+        "../../../tests/fixtures/direct-agent-checkpoint/v15/codex-initial.blob"
+    ));
+    codex["driver"]["input"]["queue"] = json!([{"text":"hello","attachments":[]}]);
+    assert!(decode(&blob_of(&codex)).is_ok());
+    codex["driver"]["input"]["queue"][0]["synthetic"] = json!(false);
+    assert!(decode(&blob_of(&codex)).is_err());
+
+    let mut old = body_of(&encode(mid_turn_core().checkpoint_body()));
+    old["runtime"]["undelivered"] =
+        json!([{"prompt_id":"lost","text":"a","attachments":[],"uncertain":true,"after":"First"}]);
+    assert!(decode(&blob_in(FORMAT_V14, &old)).is_ok());
+    old["runtime"]["undelivered"][0]["synthetic"] = json!(false);
+    assert!(decode(&blob_in(FORMAT_V14, &old)).is_err());
+}
+
 /// A blob's body as JSON (every format's body is one JSON object).
 fn body_of(blob: &[u8]) -> serde_json::Value {
     serde_json::from_slice(&blob[6..]).expect("a JSON body")
@@ -2579,7 +2632,7 @@ fn body_of(blob: &[u8]) -> serde_json::Value {
 
 /// `body` under the header of the format this build writes.
 fn blob_of(body: &serde_json::Value) -> Vec<u8> {
-    blob_in(FORMAT_V14, body)
+    blob_in(FORMAT_V15, body)
 }
 
 /// `body` under format `format`'s header, whatever the body holds.
@@ -3640,6 +3693,7 @@ fn transcript_recordings_require_format_six_and_valid_metadata() {
         instruction: Some(0..2),
     };
     let prompt = |recordings| DirectAgentOutput::UserPrompt {
+        synthetic: false,
         text: "é test".into(),
         attachments: vec!["/uploads/voice.wav".into()],
         recordings,
@@ -4258,6 +4312,7 @@ fn turn_core() -> Core {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),

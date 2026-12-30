@@ -864,6 +864,27 @@ fn claude_restart_keeps_running_when_enabling_fails(cx: &mut TestAppContext) {
     assert!(fake.commands().is_empty());
 }
 
+/// The account question can be the only question on Restart. Escape
+/// must leave Enter aimed at the session, even with click focus on.
+#[gpui::test]
+fn escape_from_claude_enablement_returns_to_the_session(cx: &mut TestAppContext) {
+    let row = claude_restart_row(idle("a"), "resume");
+    let (mut fake, cx) = open_main(cx, snapshot_of(vec![row], true));
+    cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
+    pending(&mut fake);
+    let home = test_support::focused_handle(cx);
+    test_support::click(cx, "session-header-restart");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    test_support::click(cx, "prompt-cancel");
+    assert_eq!(focused_id(cx).as_deref(), Some("session-header-restart"));
+    test_support::click(cx, "session-header-restart");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    test_support::keys(cx, "escape");
+    assert!(!any_layer(cx));
+    assert!(test_support::focused(cx, &home));
+    assert!(fake.commands().is_empty());
+}
+
 /// Skip can authorize stopping a working agent. It cannot enable the
 /// SDK. If a later push revokes that choice, a successful save reply
 /// must leave the session alone until the user explicitly tries again.

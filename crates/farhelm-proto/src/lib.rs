@@ -300,7 +300,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// defaults never travel here: the helm resolves them into a concrete launch
 /// bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_130` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_131` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -311,7 +311,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 130;
+pub const PROTOCOL_VERSION: u32 = 131;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -1994,8 +1994,8 @@ impl RestartOffer {
     ///
     /// A directly integrated agent's [`RestartOffer::NotCaptured`] reason
     /// names no timing and no capture either way: it says Farhelm has no
-    /// conversation it can resume for the session, and points to Restart with
-    /// ([`direct_not_captured_reason`], R-C34JG). That offer can also stand for
+    /// conversation it can resume for the session. Point to Restart with only
+    /// when a named start is possible (R-C34JG). That offer can also stand for
     /// a run whose agent can continue no conversation at all, so "Restart
     /// normally becomes available as soon as it starts" would be false, and
     /// "never captured" would be false for a session that kept a capture from
@@ -2034,6 +2034,9 @@ impl RestartOffer {
             RestartOffer::NotCaptured => {
                 match kind.stream_kind() {
                     StreamKind::DirectAgent => {
+                        if kind.requires_confirmed_conversation() {
+                            return Some(CLAUDE_NO_CAPTURE.into());
+                        }
                         return Some(direct_not_captured_reason(kind.display_name(), launch_kind));
                     }
                     StreamKind::Grid => {}
@@ -2076,7 +2079,10 @@ impl RestartOffer {
     }
 }
 
-/// Why plain Restart is unavailable for a directly integrated agent's session whose offer is
+/// Farhelm requires a confirmed conversation for Claude. Suggest a new session so Replace won't discard the history.
+pub const CLAUDE_NO_CAPTURE: &str = "Farhelm has no confirmed Claude conversation to resume. Start a new session instead. This one keeps its history";
+
+/// Why plain Restart is unavailable for a directly integrated agent that allows named starts and whose offer is
 /// [`RestartOffer::NotCaptured`], in the supervisor's neutral words (R-C34JG), the same whether or not the agent ended.
 ///
 /// The listing can name an ended run's unsaved conversation ([`SessionInfo::unsaved_conversation`]), and the
@@ -2323,6 +2329,27 @@ impl AgentKind {
             "In the app, use Restart with… to specify the conversation, or Replace to start over"
         } else {
             restart_replacement_advice(launch_kind)
+        }
+    }
+
+    /// Whether Restart with also needs this session's confirmed conversation.
+    /// A missing capture then rules out both ways back, even for an agent launch.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub const fn requires_confirmed_conversation(self) -> bool {
+        match self {
+            Self::ClaudeDirect => true,
+            Self::Claude
+            | Self::Codex
+            | Self::Goose
+            | Self::Pi
+            | Self::Omp
+            | Self::Grok
+            | Self::Antigravity
+            | Self::Muse
+            | Self::Custom
+            | Self::Generic
+            | Self::AntigravityAcp
+            | Self::CodexDirect => false,
         }
     }
 
@@ -4687,6 +4714,11 @@ pub enum ControlMsg {
         /// host identity. No requests are accepted after this reply.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         helm_owner_refusal: Option<HelmOwnerRefusal>,
+        /// Only the session host knows which platform will run the adapter.
+        /// Silence grants no support. This says nothing about installed tools
+        /// or the user's willingness to trust a folder.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        claude_direct_supported: bool,
     },
     /// Create and launch a session. This is the one true creation path:
     /// the M1 CLI flags and any future UI dialog both land here
@@ -4735,6 +4767,10 @@ pub enum ControlMsg {
         /// Farhelm placeholders have been expanded. Never part of stored launch.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
+        /// The helm received this Claude prompt from another agent.
+        /// Approval doesn't make it a message typed by the user.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        synthetic_prompt: bool,
         req_id: u64,
         /// One-time named start. It never replaces the durable launch or a
         /// captured identity; named creates refuse new managed checkouts.
@@ -5965,6 +6001,7 @@ impl ControlMsg {
             auth: None,
             helm: None,
             helm_owner_refusal: None,
+            claude_direct_supported: false,
         }
     }
 
@@ -6927,6 +6964,7 @@ mod tests {
                     auth: None,
                     helm: None,
                     helm_owner_refusal: None,
+                    claude_direct_supported: false,
                 },
                 serde_json::json!({
                     "type": "hello",
@@ -6947,6 +6985,7 @@ mod tests {
                     auth: None,
                     helm: None,
                     helm_owner_refusal: None,
+                    claude_direct_supported: false,
                 },
                 serde_json::json!({
                     "type": "hello",
@@ -6970,6 +7009,7 @@ mod tests {
                     }),
                     helm: None,
                     helm_owner_refusal: None,
+                    claude_direct_supported: false,
                 },
                 serde_json::json!({
                     "type": "hello",
@@ -7007,6 +7047,7 @@ mod tests {
             }),
             helm: None,
             helm_owner_refusal: None,
+            claude_direct_supported: false,
         };
         let rendered = format!("{hello:?}");
         assert!(
@@ -7056,6 +7097,25 @@ mod tests {
             "an absent key must decode the same as an explicit null"
         );
         assert_eq!(auth, None, "a v10 hello has no session attribution");
+    }
+
+    /// A client cannot infer support from its own platform. Only an
+    /// affirmative supervisor hello permits the helm to offer a launch.
+    #[farhelm_testtrace::test]
+    fn hello_requires_explicit_claude_direct_support() {
+        let mut json = serde_json::to_value(ControlMsg::hello("supervisor")).unwrap();
+        assert!(json.get("claude_direct_supported").is_none());
+        for expected in [false, true] {
+            if expected {
+                json["claude_direct_supported"] = serde_json::json!(true);
+            }
+            let hello: ControlMsg = serde_json::from_value(json.clone()).unwrap();
+            assert!(
+                matches!(hello, ControlMsg::Hello { claude_direct_supported, .. }
+                if claude_direct_supported == expected)
+            );
+            assert_eq!(serde_json::to_value(hello).unwrap(), json);
+        }
     }
 
     /// A local tool can omit the helm field. The wire spelling of a
@@ -7145,6 +7205,7 @@ mod tests {
             auth: None,
             helm: None,
             helm_owner_refusal: None,
+            claude_direct_supported: false,
         };
         let json = serde_json::to_value(&new_msg).unwrap();
         assert_eq!(json["database_schema"], 31);
@@ -7255,12 +7316,22 @@ mod tests {
                 .is_none()
         );
         info.permission_summary = Some(direct_agent::permissions::PermissionSummary {
+            listed_generation: Some(7),
             pending_elevation: true,
             ..Default::default()
         });
         let decoded: SessionInfo =
             serde_json::from_value(serde_json::to_value(&info).unwrap()).unwrap();
         assert_eq!(decoded.permission_summary, info.permission_summary);
+        // A persisted row from before run attribution has no proof
+        // that its warning describes the process running today.
+        let mut old = serde_json::to_value(&info).unwrap();
+        old["permission_summary"]
+            .as_object_mut()
+            .unwrap()
+            .remove("listed_generation");
+        let old: SessionInfo = serde_json::from_value(old).unwrap();
+        assert_eq!(old.permission_summary.unwrap().listed_generation, None);
         assert!(
             serde_json::to_value(&info)
                 .unwrap()
@@ -7843,6 +7914,7 @@ mod tests {
             bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
+            synthetic_prompt: false,
             prompt: None,
             named_start: None,
             goal_consent: None,
@@ -8173,10 +8245,18 @@ mod tests {
                 // A directly integrated kind still declares its readiness, for the agent instructions, but its
                 // refusal states none (`a_direct_agents_restart_refusal_names_no_timing`).
                 StreamKind::DirectAgent => {
-                    assert!(
-                        reason.contains("To start over, use Replace in the app"),
-                        "{reason}"
-                    );
+                    if kind.requires_confirmed_conversation() {
+                        assert!(reason.contains("Start a new session"), "{reason}");
+                        assert!(
+                            !reason.contains("Replace") && !reason.contains("ID"),
+                            "{reason}"
+                        );
+                    } else {
+                        assert!(
+                            reason.contains("To start over, use Replace in the app"),
+                            "{reason}"
+                        );
+                    }
                     assert_eq!(reason, ended, "{kind:?}");
                     assert!(!reason.contains("becomes available"), "{reason}");
                     continue;
@@ -8399,6 +8479,9 @@ mod tests {
     /// `RestartNeedsStopConsent` error kind, which older peers cannot decode.
     /// Version 130 adds the claude-direct agent kind. An older helm
     /// can't decode a session list containing it.
+    /// Version 131 requires platform evidence before Claude approval
+    /// and the origin of a reset before sending prompts held during Clear.
+    /// An older helm would ask even on an unsupported host.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -8409,8 +8492,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_130() {
-        assert_eq!(PROTOCOL_VERSION, 130);
+    fn protocol_version_is_pinned_at_131() {
+        assert_eq!(PROTOCOL_VERSION, 131);
     }
 
     /// An edit omits empty clears and carries only the requested removals.
@@ -9048,6 +9131,7 @@ mod tests {
             bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
+            synthetic_prompt: false,
             prompt: None,
             named_start: None,
             goal_consent: None,
@@ -9146,6 +9230,7 @@ mod tests {
             auth: None,
             helm: None,
             helm_owner_refusal: None,
+            claude_direct_supported: false,
         };
 
         // A literal-v30 peer against THIS build's handshake.
@@ -11225,6 +11310,7 @@ mod tests {
             bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
+            synthetic_prompt: false,
             prompt: None,
             named_start: None,
             goal_consent: None,
@@ -11313,6 +11399,7 @@ mod tests {
             }),
             extra_instructions: None,
             setup_persistent_hooks: false,
+            synthetic_prompt: false,
             prompt: None,
             named_start: None,
             goal_consent: None,
@@ -11375,6 +11462,7 @@ mod tests {
             bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
+            synthetic_prompt: false,
             prompt: None,
             named_start: None,
             goal_consent: None,
@@ -11431,6 +11519,7 @@ mod tests {
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 goal_consent: None,

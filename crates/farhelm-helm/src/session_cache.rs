@@ -17,6 +17,117 @@
 use farhelm_proto::{SessionInfo, SessionStatus};
 use std::cmp::Reverse;
 
+/// A list, rename or restart can overtake the supervisor's answer.
+/// Merge only warnings under the connection's cache lock. Never replace
+/// unrelated fields or restore a positive reading from an older reply.
+/// A later authoritative listing can clear a pending warning.
+pub(crate) fn record_permission_warning(cached: &mut SessionInfo, reply: &SessionInfo) {
+    if cached.creation_seq != reply.creation_seq || cached.created_at != reply.created_at {
+        return;
+    }
+    let receipt = reply.permission_summary.and_then(|s| s.listed_generation);
+    let recorded = cached.permission_summary.and_then(|s| s.listed_generation);
+    // A permission answer can arrive after Restart. It proves nothing
+    // about that new run. A fresh list is already requested by the caller.
+    if receipt.is_some() && receipt < recorded {
+        return;
+    }
+    if receipt > recorded {
+        // A command for a new launch can beat the Restart reply to
+        // the cache. Keep its warnings without claiming current checks
+        // or carrying observations forward from the earlier launch.
+        cached.screen_yolo = reply.screen_yolo;
+        cached.permission_summary = reply.permission_summary;
+    }
+    if receipt != recorded {
+        if let Some(summary) = &mut cached.permission_summary {
+            summary.source = Default::default();
+            summary.risk = Default::default();
+        }
+        return;
+    }
+    cached.screen_yolo |= reply.screen_yolo;
+    let current = cached.permission_summary.get_or_insert_default();
+    let incoming = reply.permission_summary.unwrap_or_default();
+    current.observed_unrestricted |= incoming.observed_unrestricted;
+    current.accepted_unrestricted |= incoming.accepted_unrestricted;
+    current.possible_bypass |= incoming.possible_bypass;
+    current.launch_bypass |= incoming.launch_bypass;
+    current.pending_elevation |= incoming.pending_elevation;
+    if current.risk != incoming.risk || current.source != incoming.source {
+        current.risk = Default::default();
+        current.source = Default::default();
+    }
+}
+
+/// A concurrent list or mutation may have observed more than this
+/// reply. Neither sample establishes a safer mode. Keep their warnings
+/// until a fresh listing settles the disagreement.
+///
+/// Keep the wire screen flag verbatim on an accepted sample. A flag on
+/// its own suggests possible bypass, never an observed direct report.
+/// Return whether the manager should request that fresh listing now.
+pub(crate) fn unordered_permissions(
+    previous: &SessionInfo,
+    reply: &mut SessionInfo,
+    rename: bool,
+) -> bool {
+    if previous.creation_seq != reply.creation_seq
+        || previous.created_at != reply.created_at
+        || (previous.permission_summary == reply.permission_summary
+            && previous.screen_yolo == reply.screen_yolo)
+    {
+        return false;
+    }
+    let prior_run = previous
+        .permission_summary
+        .and_then(|s| s.listed_generation);
+    let new_run = reply.permission_summary.and_then(|s| s.listed_generation);
+    if let (Some(old), Some(new)) = (prior_run, new_run) {
+        if old > new {
+            // The whole sample predates the current launch, including
+            // its raw screen flag. Only a Rename still proves a title.
+            let title = std::mem::take(&mut reply.title);
+            reply.clone_from(previous);
+            if rename {
+                reply.title = title;
+            }
+            return true;
+        }
+        if old < new {
+            // An unrelated cache change could have advanced the host
+            // epoch. It cannot make an older launch evidence for this one.
+            return false;
+        }
+    } else {
+        // Old persisted rows have no generation. Don't promote them
+        // to evidence of an observation on an identified launch.
+        if prior_run.is_some() {
+            reply.permission_summary = previous.permission_summary;
+            reply.screen_yolo = previous.screen_yolo;
+        }
+        let evidence = reply.permission_summary.get_or_insert_default();
+        evidence.source = Default::default();
+        evidence.risk = Default::default();
+        return true;
+    }
+    let screen = reply.screen_yolo;
+    record_permission_warning(reply, previous);
+    reply.screen_yolo = screen;
+    if previous.screen_yolo
+        && !screen
+        && !previous
+            .permission_summary
+            .is_some_and(|p| p.observed_unrestricted || p.possible_bypass)
+    {
+        reply
+            .permission_summary
+            .get_or_insert_default()
+            .possible_bypass = true;
+    }
+    true
+}
+
 /// Longest bare ID the helm accepts, leaving room for its entry prefix.
 /// The supervisor wire keeps its older, larger allowance; public references
 /// use the shared UUID-sized bound instead.

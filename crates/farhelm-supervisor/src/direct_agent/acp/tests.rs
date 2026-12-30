@@ -220,6 +220,7 @@ pub(crate) fn plan() -> LaunchPlan {
         exact_config_overrides: false,
         guarded_reviewer: None,
         guarded: false,
+        synthetic_prompt: false,
         initial_prompt: None,
         system_prompt_append: Some("read the farhelm instructions".to_string()),
         restart: false,
@@ -293,6 +294,7 @@ impl Agent {
             self.events.push(
                 crate::direct_agent::prompts::Undelivered {
                     prompt_id: prompt.prompt_id,
+                    synthetic: false,
                     text: Some(prompt.text),
                     attachments: prompt.attachments,
                     missing_files: 0,
@@ -624,6 +626,7 @@ fn launch_settings_apply_one_at_a_time_before_the_initial_prompt() {
     assert_eq!(view.meta.current_mode.as_deref(), Some("auto"));
     assert_eq!(view.conversation.as_deref(), Some("s1"));
     assert!(agent.events.contains(&DirectAgentOutput::UserPrompt {
+        synthetic: false,
         text: "fix the build".to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -820,6 +823,7 @@ fn a_restart_whose_agent_cannot_continue_opens_no_conversation_and_fails() {
             .input(DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "hello".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -2031,6 +2035,7 @@ fn permission_answers_reach_the_request_with_the_option_shown() {
         .input(DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "go".to_string(),
             attachments: vec!["/tmp/up/a b.png".to_string()],
             recordings: Vec::new(),
@@ -2124,6 +2129,7 @@ fn cancelling_answers_pending_requests_and_a_gap_makes_the_turn_cancellable_loca
         .input(DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -2164,6 +2170,7 @@ fn cancelling_answers_pending_requests_and_a_gap_makes_the_turn_cancellable_loca
         .input(DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "again".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -2319,6 +2326,7 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "go ahead".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -2366,6 +2374,7 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
         .input(DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "and then this".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -3453,6 +3462,7 @@ fn prompts_queue_behind_the_running_turn() {
     let prompt = |text: &str| DirectAgentInput::SendPrompt {
         intent: Default::default(),
         steer_turn: None,
+        synthetic: false,
         text: text.to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -3492,6 +3502,7 @@ pub(crate) fn prompt(text: &str) -> DirectAgentInput {
     DirectAgentInput::SendPrompt {
         intent: Default::default(),
         steer_turn: None,
+        synthetic: false,
         text: text.to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -3520,6 +3531,7 @@ fn listed(prompts: &[&str]) -> Vec<farhelm_proto::direct_agent::QueuedPrompt> {
         .iter()
         .map(|text| farhelm_proto::direct_agent::QueuedPrompt {
             checkpoint_bytes: queued_prompt_bytes(text, &[], &[], Some(&id_of(text))),
+            synthetic: false,
             text: (*text).to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -3760,6 +3772,7 @@ fn a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one() 
                 finished_at_ms: None,
             },
             DirectAgentOutput::UserPrompt {
+                synthetic: false,
                 text: "now check it".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -3872,6 +3885,7 @@ fn a_cancel_with_no_turn_open_does_nothing_and_a_turn_is_cancelled_once() {
         .input(DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -4995,6 +5009,7 @@ fn the_prompt_queue_has_a_byte_budget() {
     let prompt = |text: String| DirectAgentInput::SendPrompt {
         intent: Default::default(),
         steer_turn: None,
+        synthetic: false,
         text,
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -5450,6 +5465,7 @@ fn the_agent_ending_resolves_everything_it_was_waiting_on() {
         .input(DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -5464,6 +5480,7 @@ fn the_agent_ending_resolves_everything_it_was_waiting_on() {
         .input(DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "next".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -8461,6 +8478,7 @@ fn costly_held_prompt(index: usize) -> DirectAgentInput {
     DirectAgentInput::SendPrompt {
         intent: Default::default(),
         steer_turn: None,
+        synthetic: false,
         text: String::new(),
         attachments: vec![path; farhelm_proto::direct_agent::DIRECT_AGENT_MAX_ATTACHMENTS],
         recordings: Vec::new(),
@@ -12354,6 +12372,7 @@ fn a_queue_entry_measures_as_the_protocol_measures_it() {
         let entry = QueuedPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: text.to_owned(),
             attachments,
             recordings: recordings.into_iter().map(QueuedRecording::from).collect(),
@@ -12388,6 +12407,7 @@ fn recordings_reach_the_queue_and_echo_but_never_the_agent() {
                 .input(DirectAgentInput::SendPrompt {
                     intent: Default::default(),
                     steer_turn: None,
+                    synthetic: false,
                     text: text.clone(),
                     attachments: attachments.clone(),
                     recordings: recordings.clone(),
@@ -12405,6 +12425,7 @@ fn recordings_reach_the_queue_and_echo_but_never_the_agent() {
                 agent.answer("session/prompt", json!({"stopReason":"end_turn"}));
             }
             assert!(agent.events.contains(&DirectAgentOutput::UserPrompt {
+                synthetic: false,
                 text,
                 attachments,
                 recordings,
@@ -12439,6 +12460,7 @@ fn a_prompts_id_reaches_the_queue_and_echo_but_never_the_agent() {
             .input(DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "the same words".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),

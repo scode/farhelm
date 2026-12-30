@@ -683,10 +683,23 @@ fn reset_choices_does_nothing_while_stop_asking_is_out(cx: &mut gpui::TestAppCon
 /// that the launch changed while leaving the setting and the new connection alone.
 #[gpui::test]
 fn a_stale_permanent_answer_does_not_write_after_reconnect(cx: &mut gpui::TestAppContext) {
+    answer_before_reconnect_frame(cx, "prompt-alternative-0");
+}
+
+/// One-time consent has no settings write to recheck the connection.
+/// The previous frame must not launch on the new connection either.
+#[gpui::test]
+fn a_stale_one_time_answer_does_not_launch_after_reconnect(cx: &mut gpui::TestAppContext) {
+    answer_before_reconnect_frame(cx, "prompt-confirm");
+}
+
+/// Deliver the push and click together so the handler still belongs
+/// to the frame that showed the original connection.
+fn answer_before_reconnect_frame(cx: &mut gpui::TestAppContext, button: &'static str) {
     let (mut helm, cx, create) = launched_with(cx, yolo_command_draft());
     refuse_for_yolo(&mut helm, cx, create.id);
     test_support::show_next_frame(cx);
-    let at = test_support::center(cx, "prompt-alternative-0");
+    let at = test_support::center(cx, button);
     let mut hosts = super::view_tests::fixture_hosts(&[0]);
     let identity = hosts.entries[0].value["identity"]
         .as_str()
@@ -734,17 +747,41 @@ fn a_stale_permanent_answer_does_not_write_after_reconnect(cx: &mut gpui::TestAp
 fn a_permanent_answer_with_save_as_template_open_shows_the_launch_refusal(
     cx: &mut gpui::TestAppContext,
 ) {
+    answer_while_saving(
+        cx,
+        "prompt-alternative-1",
+        "Start, and don't ask again on this host",
+    );
+}
+
+/// A blocked frame has no launch to confirm even on the same connection.
+/// Explain how to unblock Launch without granting a one-time retry.
+#[gpui::test]
+fn a_one_time_answer_with_save_as_template_open_shows_the_launch_refusal(
+    cx: &mut gpui::TestAppContext,
+) {
+    answer_while_saving(cx, "prompt-confirm", "Start YOLO session anyway");
+}
+
+/// Switching to Guarded also needs a launch the user could confirm.
+/// Closing the panel must clear the refusal without starting a session.
+#[gpui::test]
+fn a_guarded_answer_with_save_as_template_open_shows_the_launch_refusal(
+    cx: &mut gpui::TestAppContext,
+) {
+    answer_while_saving(cx, "prompt-alternative-0", "Start guarded session instead");
+}
+
+/// Check both sides of Cancel. A frozen error can look right until the
+/// panel closes, and a deferred launch could fire as soon as it does.
+fn answer_while_saving(cx: &mut gpui::TestAppContext, button: &'static str, label: &str) {
     let (mut helm, cx, create) = launched_with(cx, yolo_codex_draft());
     refuse_for_yolo(&mut helm, cx, create.id);
     assert!(name_of(cx, "prompt-confirm").is_some());
     test_support::click(cx, "launcher-save-template");
     assert!(read(cx, |launcher, _, _| launcher.save_panel_open()));
-    let permanent = "prompt-alternative-1";
-    assert_eq!(
-        name_of(cx, permanent).as_deref(),
-        Some("Start, and don't ask again on this host")
-    );
-    test_support::click(cx, permanent);
+    assert_eq!(name_of(cx, button).as_deref(), Some(label));
+    test_support::click(cx, button);
     assert_eq!(name_of(cx, "prompt-confirm"), None);
     assert!(read(cx, |launcher, _, _| launcher.save_panel_open()));
     assert_eq!(

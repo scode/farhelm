@@ -540,6 +540,7 @@ fn user_message(item: &Value, out: &mut Effects) {
         .join("\n");
     if !text.is_empty() {
         out.event(Event::UserPrompt {
+            synthetic: false,
             text,
             attachments: Vec::new(),
             recordings: Vec::new(),

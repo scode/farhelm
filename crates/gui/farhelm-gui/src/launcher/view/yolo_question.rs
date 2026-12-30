@@ -34,7 +34,7 @@
 //! Restart with asks the launcher's question too, offering the guarded answer only while a guarded restart would still
 //! change something ([`crate::launcher::draft::LaunchDraft::guarded_still_changes`]).
 
-use farhelm_proto::ui_channel::HostView;
+use farhelm_proto::ui_channel::{HostStateView, HostView};
 use farhelm_proto::{
     CommandLaunch, FailedRun, LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch,
 };
@@ -79,6 +79,9 @@ pub struct YoloAsk {
     warning: Option<String>,
     /// The launch shown with this question. The host write can start it only while it still matches.
     shown: Option<ShownYoloLaunch>,
+    /// A waiting template blocks the launch but still allows a Guarded edit.
+    /// Bind that edit to the connection the launcher showed, too.
+    shown_connection: Option<u64>,
 }
 
 /// The launch drawn beside the question, which the permanent answer may start only while the launcher would still
@@ -146,6 +149,7 @@ impl YoloAsk {
             source: None,
             warning: None,
             shown: None,
+            shown_connection: None,
         }
     }
 }
@@ -191,17 +195,20 @@ impl YoloState {
     /// Bind the launch and the option to allocate on wake to the frame with the answer and source warning.
     pub(super) fn show_launch(
         &self,
+        launcher: &Launcher,
         source: SourceConsent,
-        warning: Option<String>,
-        shown: Option<ShownYoloLaunch>,
         shown_checkout_wake: bool,
         cx: &mut App,
     ) {
         if let Some(inline) = &self.inline {
             let mut ask = self.ask.clone();
             ask.source = Some(source);
-            ask.warning = warning;
-            ask.shown = shown;
+            ask.warning = launcher.source_warning(cx);
+            ask.shown = launcher.shown_yolo_launch(source, cx);
+            ask.shown_connection = launcher
+                .chosen_host(cx)
+                .filter(|host| matches!(host.state, HostStateView::Connected { .. }))
+                .map(|host| host.incarnation);
             ask.shown_checkout_wake = shown_checkout_wake;
             inline.refresh_value(ask, cx);
         }
@@ -289,6 +296,7 @@ impl Launcher {
                 source: None,
                 warning: None,
                 shown: None,
+                shown_connection: None,
             },
             inline: None,
             failed_run: FailedRunPin(failed_run),
@@ -316,7 +324,16 @@ impl Launcher {
     /// Only the launcher can check whether the host now needs waking.
     /// Compare before switching to Guarded so a stale press leaves the draft alone. The permanent answer checks
     /// the whole launch before both the write and the retry.
-    fn accepts_yolo_destination(&mut self, ask: &YoloAsk, cx: &mut Context<Self>) -> bool {
+    fn accepts_yolo_destination(
+        &mut self,
+        ask: &YoloAsk,
+        guarded: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.lost_claude_preview(cx) {
+            self.launch_dropped(super::Note::StaleAnswer(StaleAnswer::Launch), cx);
+            return false;
+        }
         let Some(target) = ask
             .target
             .as_ref()
@@ -325,6 +342,28 @@ impl Launcher {
             self.yolo_installation_changed(cx);
             return false;
         };
+        // A verified installation can reconnect before the launcher draws
+        // the change. The retry would otherwise pin that unseen connection.
+        let edit_only = guarded && !self.waiting_batches.is_empty();
+        if self.chosen_host(cx).is_some_and(|host| {
+            matches!(host.state, HostStateView::Connected { .. })
+                && (ask.shown_connection != Some(host.incarnation)
+                    || (ask.shown.is_none() && !edit_only))
+        }) {
+            // Save as template can prevent the frame from offering any
+            // launch. Show the live reason while it still applies, so closing
+            // the panel clears it. Neither case authorizes a retry.
+            if ask.shown.is_none() && self.refusal(cx).is_some() && !self.waits_only_for_preview(cx)
+            {
+                self.drop_waiting_launch(cx);
+                self.note = None;
+                self.pressed = true;
+                cx.notify();
+            } else {
+                self.launch_dropped(super::Note::StaleAnswer(StaleAnswer::Launch), cx);
+            }
+            return false;
+        }
         if self.ends_a_run()
             || !self.press_wakes(cx)
             || matches!(&ask.shown, Some(ShownYoloLaunch::Wake(wake)) if &wake.install == target.installation())
@@ -369,7 +408,7 @@ impl Launcher {
                 run: Box::new(move |ask, window, cx| {
                     let mark = Mark::take(cx);
                     let _ = launcher.update(cx, |launcher, cx| {
-                        if !launcher.accepts_yolo_destination(ask, cx) {
+                        if !launcher.accepts_yolo_destination(ask, true, cx) {
                             return;
                         }
                         launcher.draft.choose_permissions(Some(LaunchPermission::Guarded));
@@ -377,9 +416,7 @@ impl Launcher {
                         // to see first that the template is gone (R-4VP47).
                         if !launcher.waiting_batches.is_empty() {
                             launcher.changed(cx);
-                            if launcher.template_drop_unread() {
-                                return;
-                            }
+                            return;
                         }
                         // Changing permission invalidates a managed checkout's preview. The new one has to name the
                         // folder the question was asked about (R-JKVMN).
@@ -762,7 +799,7 @@ fn launcher_owner(launcher: WeakEntity<Launcher>) -> Owner {
                 // Saving succeeded independently of any remaining checks before dispatch.
                 if let AnswerKind::Permanent = kind {
                     launcher.setting_saved(ask);
-                } else if !launcher.accepts_yolo_destination(ask, cx) {
+                } else if !launcher.accepts_yolo_destination(ask, false, cx) {
                     return;
                 }
                 if let Some(target) = ask.target.clone() {

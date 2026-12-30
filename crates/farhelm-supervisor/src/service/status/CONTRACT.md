@@ -62,11 +62,13 @@ maps them onto replies.
 - R-FFRWB: A definite YOLO footer or a direct agent's switch to unrestricted permissions latches `screen_yolo`,
   including a Guarded Codex (Farhelm) or Claude (Farhelm) run that fails over that switch. Only the root can establish
   direct access. Later readings cannot clear the warning. Hint on change. Hint on direct permission evidence changes
-  even without a status change.
+  even without a status change. Include the launch generation in direct listings and mutation replies, even before the
+  first mode report.
 - R-30RW7: Rename preserves the run latch. A new run resets it. A supervisor restart clears a terminal agent's latch
   until definite evidence. Retain direct run warnings across adoption, handling legacy records separately.
-- R-CB51Q: `screen_yolo` is an additive wire bool omitted when false; helm cache merges take the incoming value as
-  given, including a restart's false, except that a live permission change's reply only adds the warning (R-86HKJ).
+- R-CB51Q: `screen_yolo` is an additive wire bool omitted when false; helm cache merges take the incoming value as given
+  for accepted samples. Order generations first. Within a launch a live permission reply can only add the warning
+  (R-86HKJ).
 - R-VJZ1J: The Claude trust-prompt flag starts false on reload or replacement, follows the sampled screen, is shared by
   renames, hints on change, and is an additive wire bool omitted when false.
 - R-A8HRH: `workspace_trust_prompt` is separate from the Claude-only flag: read through the harness seam independently
@@ -288,8 +290,9 @@ test:crates/farhelm-supervisor/src/service/ticker.rs::a_resize_s_redraw_does_not
 
 ### R-FFRWB: The YOLO latch
 
-Publish the direct permission summary separately from the legacy latch. Hint on any change, including a pending
-elevation, even if activity and the latch are unchanged.
+Publish the direct permission summary separately from the legacy latch. Include the entry's launch generation even
+before a runtime reports its first mode, so the helm can order a Restart reply against a listing (R-86HKJ). Hint on any
+change, including a pending elevation, even if activity and the latch are unchanged.
 
 Beyond R-P951M (YOLO screen evidence holds for the run): the launch-harness reader returns an optional bool. The first
 definite YOLO reading of a run latches `ActivitySample::screen_yolo` to true, and connected helms are hinted only when
@@ -336,8 +339,8 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_supervisor_resta
 
 The shared `entry_info` builder publishes the latch as an additive bool that is omitted when false. Helm cache merges
 take the incoming value as given, with no sticky merge on the helm side, including the false a supervisor restart
-produces. The reply to a live permission change is the exception. It can only add the warning until the next listing
-(R-86HKJ).
+produces. Apply launch ordering first (R-86HKJ). Within the same launch a live permission change's reply can only add
+the warning until the next listing.
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::screen_yolo_is_additive_and_false_is_omitted, review
 

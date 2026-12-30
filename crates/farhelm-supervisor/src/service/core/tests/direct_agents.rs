@@ -94,6 +94,7 @@ async fn claude_create_refuses_before_recording_a_session() {
     launch.validate_new().unwrap();
     let inputs = || CreateInputs {
         setup_persistent_hooks: false,
+        synthetic_prompt: false,
         prompt: Some("private prompt".into()),
         extra_instructions: Some("notify\nextra".into()),
         named_start: None,
@@ -221,9 +222,255 @@ async fn claude_create_refuses_before_recording_a_session() {
     );
 }
 
+/// A checkout has no usable path until allocation. Check that even a
+/// recovered create runs the wrapper in the folder it actually acquired,
+/// exactly once across replay. Keep all probe output outside that folder
+/// so the fixture doesn't itself make the clone destination nonempty.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[farhelm_testtrace::test]
+async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
+    use crate::service::status::entry_info;
+    use farhelm_proto::DeleteGuard;
+
+    for (boundary, replaced, ready) in [
+        (None, false, true),
+        (Some(CreateStage::AfterRecord), false, true),
+        (Some(CreateStage::AfterCheckoutAllocation), false, true),
+        (Some(CreateStage::AfterCheckoutAllocation), false, false),
+        (Some(CreateStage::AfterCheckoutAllocation), true, false),
+    ] {
+        let state = StateDir::new();
+        let root = state.path().join("checkouts");
+        std::fs::create_dir(&root).unwrap();
+        let checkout = checkout_fixture(&root);
+        let folder = PathBuf::from(&checkout.preview.cwd);
+        let calls = state.path().join("calls");
+        let login = executable(
+            &state,
+            "login",
+            r#"
+            unset FLAG BASH_ENV
+            export PATH="${0%/*}"
+            printf '%s\n' "$PWD" >> "$PATH/calls"
+            exec /bin/bash --noprofile --norc "$@"
+        "#,
+        );
+        executable(&state, "bash", r#"exec /bin/bash --noprofile --norc "$@""#);
+        executable(
+            &state,
+            "node",
+            r#"
+            test "$FLAG" = checked && test "$1" = -- && test -f "$2" || exit 1
+            /bin/cat > "${0%/*}/request"
+            if test -f "${0%/*}/installed"; then
+                echo '{"v":1,"type":"ready","node":"20.0.0","root":"/global","cli":"/cli","cliVersion":"2.1.354","version":"0.3.354"}'
+            else
+                echo '{"v":1,"type":"unavailable","reason":"sdk"}'
+            fi
+        "#,
+        );
+        if ready {
+            std::fs::write(state.path().join("installed"), "").unwrap();
+        }
+        let programs = RestartPrograms::running(
+            &state,
+            r#"
+            IFS= read -r line || exit 1
+            printf '%s\n' "$line" > "$0.load"
+            echo '{"v":1,"type":"loaded","version":"0.3.354"}'
+            IFS= read -r line || exit 1
+            echo '{"v":1,"type":"open_failed"}'
+            /bin/cat > /dev/null
+        "#,
+        );
+        let fired = std::sync::atomic::AtomicBool::new(false);
+        let sup = Supervisor::new_with_seams(
+            state.path(),
+            programs.shim,
+            SupervisorTimeouts::default(),
+            SupervisorSeams {
+                host_program: Some(programs.host),
+                user_home: Some(state.path().into()),
+                launch_shell: Some(login.to_str().unwrap().into()),
+                faults: FaultHooks {
+                    create_crash: Some(Arc::new(move |stage| {
+                        if Some(stage) == boundary
+                            && !fired.swap(true, std::sync::atomic::Ordering::SeqCst)
+                        {
+                            anyhow::bail!("interrupt before readiness");
+                        }
+                        Ok(())
+                    })),
+                    ..Default::default()
+                },
+                ..scopeless_seams()
+            },
+        )
+        .await
+        .unwrap();
+        let mut launch = direct_row("unused", 1).launch;
+        let SessionLaunch::Agent {
+            selection, start, ..
+        } = &mut launch
+        else {
+            unreachable!()
+        };
+        selection.harness = farhelm_proto::LaunchHarness::ClaudeDirect;
+        selection.workspace_trust = Some(true);
+        selection.wrapper_prefix = Some(vec!["FLAG=checked".into()]);
+        *start = farhelm_proto::launch::claude_adapter_command(selection.wrapper_prefix.as_deref())
+            .unwrap();
+        launch.validate_new().unwrap();
+        let key = "checkout-sdk";
+        let claim = IntentClaim {
+            intent_key: key.into(),
+            fingerprint: create_fingerprint(Some(&checkout), "", &launch, None, None),
+            dedup_scope: DedupScope::SessionLifetime,
+        };
+        assert!(!folder.try_exists().unwrap());
+        let first = sup
+            .create_session(
+                CreateInputs {
+                    extra_instructions: None,
+                    setup_persistent_hooks: false,
+                    synthetic_prompt: false,
+                    prompt: None,
+                    named_start: None,
+                    cwd: "",
+                    github_checkout: Some(checkout.clone()),
+                    launch,
+                    title: None,
+                    cols: 80,
+                    rows: 24,
+                },
+                Some(claim),
+            )
+            .await;
+        let record = sup.store.reservation(key).await.unwrap().unwrap();
+        let id = &record.session_id;
+        let retry =
+            || sup.reconcile_github_checkout(key.into(), &checkout.client_identity, 80, 24, false);
+        // Stop on either side of mkdir. A retry must recheck ownership
+        // even if the saved canonical spelling still matches.
+        let result = if let Some(stage) = boundary {
+            let error = first.unwrap_err();
+            assert!(error.is::<SimulatedCrash>(), "{error:#}");
+            assert_eq!(record.outcome, ReservationOutcome::Pending);
+            assert_eq!(
+                folder.is_dir(),
+                stage == CreateStage::AfterCheckoutAllocation
+            );
+            assert!(!calls.try_exists().unwrap());
+            if replaced {
+                std::fs::rename(&folder, root.join("saved")).unwrap();
+                std::fs::create_dir(&folder).unwrap();
+            }
+            retry().await.map(Option::unwrap)
+        } else {
+            first
+        };
+        if ready {
+            let info = result.unwrap();
+            assert_eq!(&info.id, id);
+            let replay = retry().await.unwrap().unwrap();
+            assert_eq!(replay.id, info.id);
+            // Either reply can reach the helm after a later Restart.
+            // Both must name the launch even before a mode report.
+            let generation = sup.store.session(id).await.unwrap().unwrap().generation;
+            for reply in [&info, &replay] {
+                assert_eq!(
+                    reply.permission_summary.unwrap().listed_generation,
+                    Some(generation)
+                );
+            }
+            let runtime = published_runtime(&sup, id).await;
+            until(&runtime, "Open refusal after Load", |status| {
+                matches!(status.session_status(), SessionStatus::Error { .. })
+            })
+            .await;
+            runtime.close();
+            sup.end_agent_host(runtime.socket(), id).await.unwrap();
+            let row = sup.store.session(id).await.unwrap().unwrap();
+            let spec: crate::launch::LaunchSpec = serde_json::from_slice(
+                &std::fs::read(crate::launch::spec_path_for_launch(
+                    state.path(),
+                    id,
+                    row.generation,
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(spec.preparation.unwrap().cwd, checkout.preview.cwd);
+            let asset = state.path().join("integrations/claude/claude-v1.mjs");
+            assert_eq!(
+                spec.argv,
+                [
+                    "bash",
+                    "-c",
+                    &format!(
+                        "FLAG=checked 'node' '--' {}",
+                        farhelm_proto::text::shell_quote(asset.to_str().unwrap())
+                    )
+                ]
+            );
+            let load: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(state.path().join("fake-farhelm.load")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                load,
+                serde_json::json!({"v":1,"op":"load","cwd":folder,"root":"/global"})
+            );
+        } else {
+            let error = result.unwrap_err();
+            assert!(retry().await.is_err());
+            assert!(sup.store.origin_working_copy(id).await.unwrap().is_some());
+            let shown = entry_info(&sup.sessions.lock().await[id]);
+            assert!(matches!(shown.status, SessionStatus::Error { .. }));
+            assert!(folder.read_dir().unwrap().next().is_none());
+            if replaced {
+                assert!(!calls.try_exists().unwrap(), "{error:#}");
+                continue;
+            }
+            assert!(
+                format!("{error:#}").contains("Install Claude Agent SDK"),
+                "{error:#}"
+            );
+            // An SDK refusal must leave a usable deletion handle, even
+            // though the session never had an agent host.
+            let reply = super::host_terminals::control_reply(
+                &sup,
+                ControlMsg::DeleteSession {
+                    force_damaged_records: false,
+                    req_id: 2,
+                    session_id: id.clone(),
+                    guard: DeleteGuard::for_session(&shown),
+                    refuse_if_agent_request_in_flight: false,
+                    bulk_replace: false,
+                },
+            )
+            .await;
+            assert!(
+                matches!(reply, ControlMsg::SessionDeleted { .. }),
+                "{reply:?}"
+            );
+            assert!(!folder.try_exists().unwrap());
+        }
+        assert_eq!(
+            std::fs::read_to_string(calls).unwrap(),
+            format!("{}\n", folder.display())
+        );
+        let probe: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(state.path().join("request")).unwrap()).unwrap();
+        assert_eq!(probe, serde_json::json!({"v":1,"op":"probe","cwd":folder}));
+    }
+}
+
 /// The wrapper must see exactly the adapter the session will run. Use
 /// a private Node stand-in so a missing substitution, a changed prefix
 /// or a collision on disk can't accidentally pass via an installed SDK.
+/// Login files can advertise a terminal again. The probe must clear that
+/// setting before running the command, just as the launch shim does.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[farhelm_testtrace::test]
 async fn claude_readiness_binds_the_wrapped_command() {
@@ -242,6 +489,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
         r#"
         echo login >> calls
         unset FLAG BASH_ENV
+        export TERM=xterm COLORTERM=truecolor
         export PATH="$PWD"
         exec /bin/bash --noprofile --norc "$@"
     "#,
@@ -251,6 +499,9 @@ async fn claude_readiness_binds_the_wrapped_command() {
         &state,
         "node",
         r#"
+        # Bash can set an unexported TERM even when the child inherited none.
+        /usr/bin/printenv TERM >/dev/null && exit 1
+        /usr/bin/printenv COLORTERM >/dev/null && exit 1
         test "$#" = 2 && test "$1" = -- && test -f "$2" || exit 1
         printf '%s\n%s\n' "$FLAG" "$2" > seen
         /bin/cat > request
@@ -658,6 +909,7 @@ async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
         &DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "again".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -685,6 +937,7 @@ async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
         &DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "ask".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -769,6 +1022,7 @@ async fn a_reattach_sees_input_accepted_while_waiting_to_take_over() {
     let prompt = |text: &str| DirectAgentInput::SendPrompt {
         intent: Default::default(),
         steer_turn: None,
+        synthetic: false,
         text: text.into(),
         prompt_id: text.into(),
         attachments: vec![],
@@ -895,6 +1149,7 @@ async fn an_answer_from_a_viewer_that_lost_a_takeover_never_reaches_the_agent() 
                 &DirectAgentInput::SendPrompt {
                     intent: Default::default(),
                     steer_turn: None,
+                    synthetic: false,
                     text: "ask".to_string(),
                     attachments: Vec::new(),
                     recordings: Vec::new(),
@@ -992,6 +1247,7 @@ async fn a_full_refusal_backlog_detaches_for_a_new_snapshot() {
         intent: Default::default(),
         steer_turn: None,
         prompt_id: record[0].prompt_id.clone(),
+        synthetic: false,
         text: "duplicate".into(),
         attachments: vec![],
         recordings: vec![],
@@ -1787,6 +2043,21 @@ fn a_direct_agent_s_yolo_latch_is_the_listing_s_yolo_marker() {
     assert!(live.permission_summary().unwrap().accepted_unrestricted);
 }
 
+/// A direct launch can be listed before its host reports a mode. The
+/// helm must still recognize a later warning from this same launch if
+/// that listing overtakes the Restart reply.
+#[farhelm_testtrace::test]
+fn a_direct_launch_names_its_generation_before_the_first_reading() {
+    let mut entry = entry_with(None, LastOutcome::Running);
+    entry.snapshot.kind = AgentKind::ClaudeDirect;
+    entry.info.agent_kind = AgentKind::ClaudeDirect;
+    entry.generation = 7;
+    let listed = crate::service::status::entry_info_with_direct(&entry, None);
+    let summary = listed.permission_summary.unwrap();
+    assert_eq!(summary.listed_generation, Some(7));
+    assert!(!summary.guarded(false));
+}
+
 /// Why: in the app's version layout a directly integrated agent's window
 /// starts with the hold step too, and an orderly stop that did not wait
 /// for it would let an install remove the version the starting agent's
@@ -2458,6 +2729,7 @@ async fn codex_direct_refuses_a_managed_endpoint_before_stopping() {
                     installation: None,
                     config_overrides: None,
                     conversation: None,
+                    synthetic_prompt: false,
                     initial_prompt: None,
                     extra_instructions: None,
                     carried: Default::default(),
@@ -3132,6 +3404,7 @@ async fn isolated_claude_driver() {
             .create_session(
                 CreateInputs {
                     setup_persistent_hooks: false,
+                    synthetic_prompt: true,
                     prompt: Some("proof-one".into()),
                     extra_instructions: None,
                     named_start: None,
@@ -6310,6 +6583,7 @@ async fn check_chat_after_folder_refusal(repoint: bool) {
             &DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "after refusal".into(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -6906,6 +7180,7 @@ async fn a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer()
                     let result = runtime.input(DirectAgentInput::SendPrompt {
                         intent: Default::default(),
                         steer_turn: None,
+                        synthetic: false,
                         text: "hold".to_string(),
                         attachments: Vec::new(),
                         recordings: Vec::new(),
@@ -7056,6 +7331,7 @@ async fn a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agen
                     let sent = runtime.input(DirectAgentInput::SendPrompt {
                         intent: Default::default(),
                         steer_turn: None,
+                        synthetic: false,
                         text: "hold".to_string(),
                         attachments: Vec::new(),
                         recordings: Vec::new(),
@@ -7205,6 +7481,7 @@ async fn a_restart_keeps_a_prompt_a_clear_still_holds() {
                 .input(DirectAgentInput::SendPrompt {
                     intent: Default::default(),
                     steer_turn: None,
+                    synthetic: false,
                     text: "after the clear".into(),
                     attachments: vec![],
                     recordings: vec![],
@@ -7367,6 +7644,7 @@ fn ask_during_stop() -> DirectAgentInput {
         steer_turn: None,
         text: "ask".into(),
         prompt_id: "racing-prompt".into(),
+        synthetic: false,
         attachments: vec![],
         recordings: vec![],
     }
@@ -7943,6 +8221,7 @@ async fn a_closed_runtime_refuses_input() {
         .input(DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "late".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -8268,6 +8547,7 @@ async fn a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last
         .input(DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "still held".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -8543,6 +8823,7 @@ fn restart_of_c1() -> Vec<u8> {
             model: None,
             effort: None,
             guarded: false,
+            synthetic_prompt: false,
             initial_prompt: None,
             system_prompt_append: None,
             restart: true,
@@ -8695,6 +8976,7 @@ done
             model: None,
             effort: None,
             guarded: false,
+            synthetic_prompt: false,
             initial_prompt: None,
             system_prompt_append: None,
             restart: false,
@@ -10247,6 +10529,7 @@ async fn latched_unconfirmed_host(state: &StateDir, id: &str, working: bool) -> 
         .input(DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "again".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -13469,6 +13752,7 @@ fn each_run_s_host_starts_with_a_tag_of_its_own() {
         model: None,
         effort: None,
         guarded: false,
+        synthetic_prompt: false,
         initial_prompt: None,
         system_prompt_append: None,
         restart,
@@ -14474,6 +14758,7 @@ async fn lost_waiting_prompt(
         .input(DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "still waiting".into(),
             attachments: vec![],
             recordings: vec![],
@@ -14618,6 +14903,7 @@ fn failed_restarts_keep_waiting_prompts_the_surviving_host_never_saved() {
             .input(DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "only in memory".into(),
                 attachments: vec![],
                 recordings: vec![],
@@ -14769,6 +15055,7 @@ async fn check_conversation_survives_failed_restarts(supervisor_restarts: bool) 
             .input(DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: text.to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -15546,6 +15833,7 @@ async fn check_restart_after_unsaved_undo(after: AfterUnsavedUndo) {
         .input(DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "hello".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),

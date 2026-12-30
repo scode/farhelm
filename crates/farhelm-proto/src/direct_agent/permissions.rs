@@ -44,6 +44,13 @@ pub enum PermissionRisk {
 /// warning separate so an accepted change never becomes “YOLO observed”.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionSummary {
+    /// Session listings and mutation replies carry the launch generation
+    /// even before the first mode report. Restart keeps the session ID and
+    /// creation time, and two Restart replies can arrive in reverse order.
+    /// Older cache rows and live offers omit this. Only the offer binding
+    /// can authorize a change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listed_generation: Option<i64>,
     pub risk: PermissionRisk,
     pub source: PermissionEvidence,
     pub observed_unrestricted: bool,

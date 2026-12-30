@@ -251,6 +251,22 @@ impl DirectAgentDriver for Query {
         self.queue.contains(id)
     }
 
+    fn retain_reset_write(&mut self, position: Option<u64>) {
+        if let Some(reset) = &mut self.reset {
+            reset.pending_write = position.map(|start| {
+                reset
+                    .pending_write
+                    .take()
+                    .filter(|(saved, _)| *saved == start)
+                    .unwrap_or_else(|| (start, reset.previous.clone()))
+            });
+        }
+    }
+
+    fn unexpected_reset(&self) -> bool {
+        self.reset.as_ref().is_some_and(|reset| !reset.requested)
+    }
+
     /// The UUID in Open selects a destination. Only Claude's report
     /// for a real user submission can make a fresh destination resumable.
     fn unconfirmed_conversation(&self) -> Option<&str> {
@@ -316,6 +332,18 @@ impl Query {
                 .filter(|id| super::setup::valid_uuid(id))
                 .ok_or(INVALID)
         };
+        // Earlier checkpoints remember only the immediately preceding
+        // session. A later reset can still owe the first one's receipt.
+        let retired = |session: &str| {
+            self.reset.as_ref().is_some_and(|reset| {
+                reset
+                    .pending_write
+                    .as_ref()
+                    .map_or(reset.previous == session, |(start, id)| {
+                        intent.start == Some(*start) && id == session
+                    })
+            })
+        };
         let answers;
         let expected = match (intent.kind, line["op"].as_str()) {
             (OutboundKind::Prompt, Some("send")) => {
@@ -324,7 +352,7 @@ impl Query {
                 let session = line["session"].as_str().ok_or(INVALID)?;
                 // The old host write may still await its receipt after
                 // init names the new session. Never retarget those bytes.
-                let previous = self.reset.as_ref().is_some_and(|r| r.previous == session);
+                let previous = retired(session);
                 if session != self.session && (!previous || intent.start.is_none()) {
                     return Err(INVALID);
                 }
@@ -350,6 +378,9 @@ impl Query {
                     session,
                     id: sdk,
                     text: line["text"].as_str().ok_or(INVALID)?,
+                    synthetic: line
+                        .get("synthetic")
+                        .map_or(Ok(false), |v| v.as_bool().ok_or(INVALID))?,
                 }
             }
             (OutboundKind::NewConversation, Some("clear")) => {
@@ -358,8 +389,7 @@ impl Query {
                 if intent.start.is_none()
                     && (self.clearing.as_ref().is_none_or(|c| c.id != id)
                         || session != self.session)
-                    || session != self.session
-                        && self.reset.as_ref().is_none_or(|r| r.previous != session)
+                    || session != self.session && !retired(session)
                 {
                     return Err(INVALID);
                 }

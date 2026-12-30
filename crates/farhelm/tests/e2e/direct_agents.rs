@@ -456,6 +456,7 @@ async fn a_direct_agent_starts_streams_and_takes_prompts_from_viewers_and_agents
             &DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "think pondering\nedit src/lib.rs\nplan read;write\ntext second-answer"
                     .to_string(),
                 attachments: Vec::new(),
@@ -1338,6 +1339,7 @@ async fn cancelling_a_turn_ends_the_commands_a_mid_turn_prompt_carried() {
             &DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: format!("run build-step\ntext second-held\nawait {}", gate.display()),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -1517,6 +1519,7 @@ fn prompt_input(text: &str, attachments: &[&Path]) -> DirectAgentInput {
     DirectAgentInput::SendPrompt {
         intent: Default::default(),
         steer_turn: None,
+        synthetic: false,
         text: text.to_string(),
         attachments: attachments
             .iter()
@@ -1712,6 +1715,7 @@ async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
             &DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "text queued-one".into(),
                 attachments: vec![audio.to_string_lossy().into_owned()],
                 recordings: recordings.clone(),
@@ -2691,6 +2695,7 @@ async fn the_protocol_survives_the_launch_scope_wrapper() {
             &DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "text through-the-wrapper".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -3021,6 +3026,7 @@ async fn restart_resumes_with_session_resume_keeping_the_carried_transcript() {
             &DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "text after-restart".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),

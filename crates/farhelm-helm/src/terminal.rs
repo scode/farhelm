@@ -2342,6 +2342,7 @@ mod tests {
         let prompt = DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "go on".into(),
             attachments: vec![],
             recordings: Vec::new(),

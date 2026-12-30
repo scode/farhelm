@@ -465,8 +465,8 @@ impl Approvals {
 /// - Before the check that the asking host is still connected, for the asking host. Every approved request stops here
 ///   except opening a link, which makes that check itself.
 /// - Before taking the host's write locks, for the host that an edit or a removal changes.
-/// - Before dispatch resolves its target, for the target of a create. One that makes a managed checkout or starts a new
-///   environment goes another way and never stops here.
+/// - Before dispatch resolves its target, for the target of a Restart or create. A create that makes a managed
+///   checkout or starts a new environment goes another way and never stops here.
 ///
 /// So a test of the window before a host write asks from another host than the one it changes. Asked from the same
 /// host, an edit would be held at the first place instead, with the locks and the comparison still ahead of it.
@@ -2911,6 +2911,7 @@ pub(crate) mod tests {
         };
         let deadline = harness.state.approvals.deadline();
         let command = ApprovalAction::Restart {
+            folder: None,
             target: target.clone(),
             launch: Some(goal_launch()),
             stop_if_running: false,

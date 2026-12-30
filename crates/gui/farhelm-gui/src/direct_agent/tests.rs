@@ -299,6 +299,7 @@ pub(crate) fn snapshot(
         phase: DirectAgentPhase::Ready,
         run: RUN,
         conversation: 0,
+        unexpected_reset: false,
         meta: SessionMeta::default(),
         plan: Vec::new(),
         turn,
@@ -729,6 +730,7 @@ fn send_prompt_with(text: &str, attachments: &[&str]) -> (DirectAgentInput, bool
         DirectAgentInput::SendPrompt {
             intent: PromptIntent::Default,
             steer_turn: None,
+            synthetic: false,
             text: text.into(),
             attachments: attachments.iter().map(|path| (*path).into()).collect(),
             recordings: Vec::new(),
@@ -755,6 +757,7 @@ fn user_prompt(text: &str) -> DirectAgentOutput {
 /// A released prompt keeps the ID the queue listed. A session/load replay has none.
 fn echo(text: &str, prompt_id: Option<String>) -> DirectAgentOutput {
     DirectAgentOutput::UserPrompt {
+        synthetic: false,
         text: text.into(),
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -810,6 +813,7 @@ fn queue(texts: &[&str], first: u64) -> Vec<farhelm_proto::direct_agent::QueuedP
         .iter()
         .zip(first..)
         .map(|(text, id)| farhelm_proto::direct_agent::QueuedPrompt {
+            synthetic: false,
             checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
                 text,
                 &[],
@@ -890,6 +894,7 @@ fn prompts_prose_and_diffs_are_drawn_escaped(cx: &mut TestAppContext) {
     h.attach(snapshot(
         vec![
             DirectAgentOutput::UserPrompt {
+                synthetic: false,
                 text: "check \u{202e}gnp.exe".into(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -2359,6 +2364,7 @@ fn enter_while_disconnected_is_refused_and_keeps_the_draft_and_chips(cx: &mut Te
             DirectAgentInput::SendPrompt {
                 intent: PromptIntent::Default,
                 steer_turn: None,
+                synthetic: false,
                 text: "unsent".into(),
                 attachments: vec!["/srv/up/Cargo.toml".into()],
                 recordings: Vec::new(),
@@ -2552,6 +2558,7 @@ fn a_retracted_prompt_returns_with_its_attachments(cx: &mut TestAppContext) {
         snapshot(Vec::new(), turn_one(), Vec::new()),
         vec![farhelm_proto::direct_agent::QueuedPrompt {
             checkpoint_bytes: 0,
+            synthetic: false,
             text: "look at this".into(),
             attachments: files.clone(),
             recordings: Vec::new(),
@@ -2659,6 +2666,7 @@ fn holding_screenshots(snapshot: DirectAgentOutput) -> DirectAgentOutput {
         snapshot,
         vec![farhelm_proto::direct_agent::QueuedPrompt {
             checkpoint_bytes: 0,
+            synthetic: false,
             text: "review these".into(),
             attachments: vec![
                 "/srv/up/a.png".into(),
@@ -3411,6 +3419,7 @@ fn a_lost_prompt_matching_earlier_history_comes_back(cx: &mut TestAppContext) {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
         let earlier = DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: text.into(),
             attachments: files.iter().map(|path| (*path).into()).collect(),
             recordings: Vec::new(),
@@ -4452,6 +4461,7 @@ fn a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent(
     settle(h.cx);
     h.attach_ours(snapshot(
         vec![DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "deploy it".into(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -5066,6 +5076,7 @@ fn a_walk_keeps_the_note_and_chips_with_the_put_back_draft(cx: &mut TestAppConte
 fn removing_the_last_recalled_chip_ends_the_walk_and_rearms_the_guard(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let row = DirectAgentOutput::UserPrompt {
+        synthetic: true,
         text: String::new(),
         attachments: vec!["/srv/earlier.txt".into()],
         recordings: Vec::new(),
@@ -5094,6 +5105,7 @@ fn removing_the_last_recalled_chip_ends_the_walk_and_rearms_the_guard(cx: &mut T
     assert_eq!(chip.visible_bounds, chip.bounds);
     h.click_at(chip.bounds.center());
     assert!(h.read(|v, _| v.chips()).is_empty());
+    assert!(!h.read(|v, _| v.agent_draft()));
     assert!(!h.has_element(NOTE_ID));
     assert!(h.editor_focused());
     keys(h.cx, "down");
@@ -5624,6 +5636,7 @@ fn a_paste_over_a_recalled_command_leaves_the_put_back_file_in_history(cx: &mut 
 #[gpui::test]
 fn an_attachment_only_prompt_cut_off_is_never_taken_for_an_earlier_one(cx: &mut TestAppContext) {
     let earlier = DirectAgentOutput::UserPrompt {
+        synthetic: false,
         text: String::new(),
         attachments: vec!["/srv/up/Cargo.toml".into()],
         recordings: Vec::new(),
@@ -5662,6 +5675,7 @@ fn an_attachment_only_prompt_cut_off_is_never_taken_for_an_earlier_one(cx: &mut 
         vec![
             earlier,
             DirectAgentOutput::UserPrompt {
+                synthetic: false,
                 text: String::new(),
                 attachments: vec!["/srv/up/Cargo-2.toml".into()],
                 recordings: Vec::new(),
@@ -5698,6 +5712,7 @@ fn an_attachment_only_prompt_cut_off_is_never_taken_for_a_held_one(cx: &mut Test
         snapshot(Vec::new(), turn_one(), Vec::new()),
         vec![farhelm_proto::direct_agent::QueuedPrompt {
             checkpoint_bytes: 0,
+            synthetic: false,
             text: String::new(),
             attachments: vec!["/srv/up/Cargo.toml".into()],
             recordings: Vec::new(),
@@ -5737,6 +5752,7 @@ fn a_restart_hands_back_the_matching_file_by_prompt_id(cx: &mut TestAppContext) 
             DirectAgentPhase::Starting,
             snapshot(
                 vec![DirectAgentOutput::UserPrompt {
+                    synthetic: false,
                     text: String::new(),
                     attachments: vec!["/srv/up/Cargo.toml".into()],
                     recordings: Vec::new(),
@@ -6670,6 +6686,7 @@ fn a_live_exit_preserves_an_uncertain_first_message(cx: &mut TestAppContext) {
         record: Vec::new(),
         undelivered: vec![Undelivered {
             prompt_id: "initial-test-ledger".into(),
+            synthetic: false,
             text: Some("first".into()),
             attachments: Vec::new(),
             missing_files: 0,
@@ -7609,6 +7626,7 @@ fn arrows_choose_the_answer_after_a_message_that_had_only_files(cx: &mut TestApp
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: String::new(),
             attachments: vec!["/srv/up/sent.txt".into()],
             recordings: Vec::new(),
@@ -7667,6 +7685,7 @@ fn enter_sends_an_attachment_only_draft_rather_than_answering(cx: &mut TestAppCo
             DirectAgentInput::SendPrompt {
                 intent: PromptIntent::Default,
                 steer_turn: None,
+                synthetic: false,
                 text: String::new(),
                 attachments: vec!["/srv/up/Cargo.toml".into()],
                 recordings: Vec::new(),
@@ -11460,6 +11479,71 @@ fn an_escape_right_after_a_dialog_closed_does_not_cancel_the_turn(cx: &mut TestA
 
 // ---- History and the kept draft ------------------------------------------------------------------------------------
 
+/// The newest of two identical prompts came from an agent. Editing it and switching
+/// sessions must preserve its source. A fresh message after the send belongs to the user.
+#[gpui::test]
+fn recalled_agent_prompt_keeps_its_source_across_a_remount(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut agent = user_prompt("same");
+    let DirectAgentOutput::UserPrompt { synthetic, .. } = &mut agent else {
+        unreachable!()
+    };
+    *synthetic = true;
+    h.attach(snapshot(vec![user_prompt("same"), agent], None, Vec::new()));
+    h.choose();
+    assert_eq!(
+        h.rows()
+            .iter()
+            .filter(|row| row.text == super::transcript::RowText::Host("Agent prompt".into()))
+            .count(),
+        1
+    );
+    assert_eq!(h.history(), ["same"]);
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("same"));
+    h.type_in(" edited");
+    h.show_other_session("s2");
+    h.remount_advertising(settings());
+    assert!(h.editor_focused());
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("same edited"));
+    keys(h.cx, "enter");
+    assert!(
+        matches!(h.sent().as_slice(), [(DirectAgentInput::SendPrompt { synthetic: true, text, .. }, true)] if text == "same edited")
+    );
+    h.submit("same");
+    assert_eq!(h.sent(), [send_prompt("same")]);
+}
+
+/// Clearing twice and undoing once restores the user's words. Only undoing
+/// the original deletion restores agent input, even when the bytes match.
+#[gpui::test]
+fn undo_restores_the_recalled_agent_prompt_source(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut agent = user_prompt("same");
+    let DirectAgentOutput::UserPrompt { synthetic, .. } = &mut agent else {
+        unreachable!()
+    };
+    *synthetic = true;
+    h.attach(snapshot(vec![agent], None, Vec::new()));
+    h.choose();
+    keys(h.cx, "up");
+    h.undo();
+    test_support::select_all_text(h.cx);
+    keys(h.cx, "backspace");
+    h.type_in("same");
+    test_support::select_all_text(h.cx);
+    keys(h.cx, "backspace");
+    h.undo();
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("same"));
+    assert!(!h.read(|v, _| v.agent_draft()));
+    h.undo();
+    h.undo();
+    keys(h.cx, "enter");
+    assert!(
+        matches!(h.sent().as_slice(), [(DirectAgentInput::SendPrompt { synthetic: true, text, .. }, true)] if text == "same")
+    );
+}
+
 /// Why: a prompt history saves retyping a prompt with a small change, and walking it must never lose what the user was
 /// writing: Down past the newest entry has to bring the draft back.
 ///
@@ -11472,6 +11556,7 @@ fn up_and_down_walk_the_prompt_history_back_to_the_draft(cx: &mut TestAppContext
     h.choose();
     h.submit("first");
     h.send_ours(DirectAgentOutput::UserPrompt {
+        synthetic: false,
         text: "first".into(),
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -12189,6 +12274,7 @@ fn a_refused_built_in_keeps_the_walk_and_its_draft(cx: &mut TestAppContext) {
 fn up_recalls_file_only_messages_from_each_source(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let sent = |text: &str| DirectAgentOutput::UserPrompt {
+        synthetic: false,
         text: text.into(),
         attachments: vec!["/srv/up/sent.txt".into()],
         recordings: Vec::new(),
@@ -12202,6 +12288,7 @@ fn up_recalls_file_only_messages_from_each_source(cx: &mut TestAppContext) {
         ),
         vec![farhelm_proto::direct_agent::QueuedPrompt {
             checkpoint_bytes: 0,
+            synthetic: false,
             text: String::new(),
             attachments: vec!["/srv/up/held.txt".into()],
             recordings: Vec::new(),
@@ -12547,6 +12634,7 @@ fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut T
         snapshot(vec![user_prompt("older")], turn_one(), Vec::new()),
         vec![farhelm_proto::direct_agent::QueuedPrompt {
             checkpoint_bytes: 0,
+            synthetic: false,
             text: String::new(),
             attachments: vec!["/srv/up/f.txt".into()],
             recordings: Vec::new(),
@@ -13305,6 +13393,7 @@ fn recorded_prompt(
         DirectAgentInput::SendPrompt {
             intent: PromptIntent::Default,
             steer_turn: None,
+            synthetic: false,
             text: text.into(),
             attachments: vec![path.into()],
             recordings: vec![farhelm_proto::direct_agent::PromptRecording {
@@ -13988,6 +14077,7 @@ fn check_cancelled_upload(cx: &mut TestAppContext, empty_mark: bool) {
         accepted: 1,
         record: vec![],
         undelivered: vec![farhelm_proto::direct_agent::Undelivered {
+            synthetic: false,
             prompt_id: "older".into(),
             text: Some("not delivered".into()),
             after: farhelm_proto::direct_agent::After::First,
@@ -14159,6 +14249,7 @@ fn retracted_recording_follows_the_escaped_command_name(cx: &mut TestAppContext)
         advertising(snapshot(Vec::new(), turn_one(), Vec::new()), meta),
         vec![farhelm_proto::direct_agent::QueuedPrompt {
             checkpoint_bytes: 0,
+            synthetic: false,
             text: raw.into(),
             attachments: vec!["/srv/a.wav".into()],
             recordings: vec![farhelm_proto::direct_agent::PromptRecording {
@@ -14225,6 +14316,7 @@ fn a_cut_off_recording_survives_handback_and_remount(cx: &mut TestAppContext) {
     // A matching echo can lack the recording list. It settles the send,
     // but Up can still use the recording and range from that submission.
     h.send_ours(DirectAgentOutput::UserPrompt {
+        synthetic: false,
         text: "éRead".into(),
         attachments: vec!["/srv/a.wav".into()],
         recordings: Vec::new(),
@@ -14830,6 +14922,7 @@ fn a_dropped_file_rides_the_next_prompt_as_a_removable_chip(cx: &mut TestAppCont
             DirectAgentInput::SendPrompt {
                 intent: PromptIntent::Default,
                 steer_turn: None,
+                synthetic: false,
                 text: "look at this".into(),
                 attachments: vec!["/srv/up/Cargo.toml".into()],
                 recordings: Vec::new(),
@@ -14840,6 +14933,7 @@ fn a_dropped_file_rides_the_next_prompt_as_a_removable_chip(cx: &mut TestAppCont
     );
     assert!(h.read(|view, _| view.chips().is_empty()));
     h.send_ours(DirectAgentOutput::UserPrompt {
+        synthetic: false,
         text: "look at this".into(),
         attachments: vec!["/srv/up/Cargo.toml".into()],
         recordings: Vec::new(),
@@ -15708,6 +15802,7 @@ fn a_shortened_path_discloses_before_its_first_check() {
         h.attach(snapshot(
             vec![
                 DirectAgentOutput::UserPrompt {
+                    synthetic: false,
                     text: path.into(),
                     attachments: vec![path.into()],
                     recordings: Vec::new(),
@@ -15867,6 +15962,7 @@ fn approvals_and_literal_rows_keep_paths_exact(cx: &mut TestAppContext) {
     h.attach(snapshot(
         vec![
             DirectAgentOutput::UserPrompt {
+                synthetic: false,
                 text: path.into(),
                 attachments: vec![
                     format!("{path} notes.txt"),
@@ -17941,6 +18037,7 @@ impl Harness<'_> {
             crate::drafts::keep_prompt(
                 "s1",
                 crate::drafts::PromptDraft {
+                    synthetic: false,
                     draft: crate::drafts::Kept {
                         text: text.into(),
                         ..Default::default()
@@ -17998,6 +18095,7 @@ impl Harness<'_> {
                 DirectAgentInput::SendPrompt {
                     intent: PromptIntent::Default,
                     steer_turn: None,
+                    synthetic: false,
                     text: text.into(),
                     attachments: paths,
                     recordings: Vec::new(),
@@ -19067,6 +19165,7 @@ fn submitting_leaves_outstanding_uploads_for_the_next_draft(cx: &mut TestAppCont
     settle(h.cx);
     h.assert_uploads_done();
     h.send(DirectAgentOutput::UserPrompt {
+        synthetic: false,
         text: "first".into(),
         attachments: paths,
         recordings: Vec::new(),
@@ -19130,6 +19229,7 @@ fn a_prompt_one_byte_over_the_limit_keeps_the_draft_and_shows_the_file_shortcut(
         // Include a real send's UUID width and chip in the overhead. ASCII x adds one byte
         // to the encoded message, so the draft itself still fits under the wire limit.
         let input = |text: String| DirectAgentInput::SendPrompt {
+            synthetic: false,
             intent: PromptIntent::Default,
             steer_turn: None,
             text,
@@ -25380,6 +25480,7 @@ fn a_clear_refusal_survives_the_step_between_two_turns(cx: &mut TestAppContext) 
                     record: Vec::new(),
                     undelivered: vec![Undelivered {
                         prompt_id: "refused".into(),
+                        synthetic: false,
                         text: Some("refused".into()),
                         attachments: Vec::new(),
                         missing_files: 0,
@@ -25478,6 +25579,7 @@ fn a_clear_refusal_ends_with_a_message_that_never_went(cx: &mut TestAppContext) 
         record: Vec::new(),
         undelivered: vec![Undelivered {
             prompt_id: "1".into(),
+            synthetic: false,
             text: Some("next".into()),
             attachments: Vec::new(),
             missing_files: 0,
@@ -25634,6 +25736,30 @@ fn a_second_clear_is_refused_before_the_host_answers_the_first(cx: &mut TestAppC
     h.submit("for the new conversation");
     assert!(h.sent().is_empty());
     assert_eq!(h.in_flight(), ["for the new conversation"]);
+}
+
+/// A different request can win the race with Clear before the desktop
+/// even sees its pending ID. A single advance then proves too little.
+/// Keep the held prompt editable through reconnect without sending it.
+#[gpui::test]
+fn an_unexpected_clear_returns_the_speculative_batch(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("/clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    h.submit("for my new conversation");
+    assert_eq!(h.in_flight(), ["for my new conversation"]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    let DirectAgentOutput::Snapshot(mut next) = snapshot(Vec::new(), None, Vec::new()) else {
+        unreachable!()
+    };
+    next.conversation = 1;
+    next.unexpected_reset = true;
+    h.attach(DirectAgentOutput::Snapshot(next));
+    assert!(h.sent().is_empty());
+    assert_eq!(h.draft_text(), "for my new conversation");
 }
 
 /// Another sender can fill the queue during a clear. The app must explain why it gave a held prompt back
@@ -33218,6 +33344,7 @@ fn ctrl_c_leaves_no_pick_over_the_draft_it_empties(cx: &mut TestAppContext) {
             DirectAgentInput::SendPrompt {
                 intent: PromptIntent::Default,
                 steer_turn: None,
+                synthetic: false,
                 text: String::new(),
                 attachments: vec!["/srv/keep".into()],
                 recordings: Vec::new(),
@@ -35010,6 +35137,7 @@ fn a_held_prompt_of_attachments_alone_is_named_by_its_files(cx: &mut TestAppCont
         vec![
             farhelm_proto::direct_agent::QueuedPrompt {
                 checkpoint_bytes: 0,
+                synthetic: false,
                 text: String::new(),
                 attachments: vec!["/srv/up/report.pdf".into()],
                 recordings: Vec::new(),
@@ -35017,6 +35145,7 @@ fn a_held_prompt_of_attachments_alone_is_named_by_its_files(cx: &mut TestAppCont
             },
             farhelm_proto::direct_agent::QueuedPrompt {
                 checkpoint_bytes: 0,
+                synthetic: false,
                 text: " \n".into(),
                 attachments: vec!["/srv/up/a.png".into(), "/srv/up/b.png".into()],
                 recordings: Vec::new(),
@@ -37445,6 +37574,7 @@ impl Unsettled {
                 snapshot(Vec::new(), turn_one(), Vec::new()),
                 vec![farhelm_proto::direct_agent::QueuedPrompt {
                     checkpoint_bytes: 0,
+                    synthetic: false,
                     text: long.into(),
                     attachments: vec!["/srv/up/a".into()],
                     recordings: Vec::new(),
@@ -38193,6 +38323,7 @@ fn a_recording_copies_only_what_it_discloses(cx: &mut TestAppContext) {
     let path = "/uploads/voice-1.wav";
     let title = "Voice prompt · voice-1.wav · 0:06";
     let prompt = DirectAgentOutput::UserPrompt {
+        synthetic: false,
         text: "Transcribe".into(),
         attachments: vec![path.into()],
         recordings: vec![farhelm_proto::direct_agent::PromptRecording {
@@ -38229,6 +38360,7 @@ fn waiting_recordings_name_the_users_text_first(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let prompt = |id, text: &str, instruction| farhelm_proto::direct_agent::QueuedPrompt {
         checkpoint_bytes: 0,
+        synthetic: false,
         text: text.into(),
         attachments: vec!["/uploads/voice-2.wav".into()],
         recordings: vec![farhelm_proto::direct_agent::PromptRecording {

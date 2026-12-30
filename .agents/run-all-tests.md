@@ -351,7 +351,8 @@ only for logout and adoption on a disposable Linux worker with self-SSH.
 Also excluded from this sweep is `python3 -B scripts/claude-host-proof/run.py --driver`. It requires separate opt-in,
 the same Linux isolation and a pinned Node download. It exercises the supervisor and Rust driver across replacement,
 denial after reconnect, approval, multi-select, interruption and both literal `/clear` and explicit Clear between cold
-Restarts. It also checks reconnect during Clear with a running background command. Never run the ignored test directly.
+Restarts. It also checks synthetic prompt attribution in a separate SDK control and reconnect during Clear with a
+running background command. Never run the ignored test directly.
 
 The `acp_mid_turn_prompt` category uses two Antigravity (Farhelm) YOLO sessions with two prompts each. It checks that a
 background command survives the second prompt and that cancelling the new turn stops it.

@@ -428,6 +428,7 @@ pub(crate) fn fit_event(mut event: DirectAgentOutput) -> Vec<DirectAgentOutput> 
             }
         }),
         DirectAgentOutput::UserPrompt {
+            synthetic,
             text,
             attachments,
             recordings: _,
@@ -438,6 +439,7 @@ pub(crate) fn fit_event(mut event: DirectAgentOutput) -> Vec<DirectAgentOutput> 
             // a viewer that lost its connection settles its prompt by it,
             // and would call a sent prompt unsent without it (R-A70GF).
             let prompt = |text| DirectAgentOutput::UserPrompt {
+                synthetic,
                 text,
                 attachments: attachments.clone(),
                 recordings: Vec::new(),
@@ -2128,6 +2130,7 @@ mod tests {
                     &[],
                     Some("next"),
                 ),
+                synthetic: false,
                 text: "next".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -2197,6 +2200,7 @@ mod tests {
     fn snapshot_state() -> DirectAgentSnapshot {
         DirectAgentSnapshot {
             conversation: 0,
+            unexpected_reset: false,
             phase: DirectAgentPhase::Ready,
             run: farhelm_proto::FailedRun::Id([0xff; 16]),
             meta: SessionMeta::default(),
@@ -2320,6 +2324,7 @@ mod tests {
         };
         // Replies alternate with prompts so no two deltas merge.
         let prompt = DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "go on".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -2402,6 +2407,7 @@ mod tests {
             text: text.to_string(),
         };
         let prompt = |n: usize| DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: format!("prompt {n}"),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -2605,6 +2611,7 @@ mod tests {
         };
         let mut expected = vec![
             DirectAgentOutput::UserPrompt {
+                synthetic: false,
                 text: "build and test".into(),
                 attachments: vec![],
                 recordings: vec![],
@@ -2919,6 +2926,7 @@ mod tests {
                 text: text.clone(),
             },
             DirectAgentOutput::UserPrompt {
+                synthetic: false,
                 text,
                 attachments: vec!["/a.png".into()],
                 recordings: Vec::new(),
@@ -2961,6 +2969,7 @@ mod tests {
     #[test]
     fn cutting_a_prompt_keeps_its_id() {
         let fitted = fit_event(DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "\u{1}".repeat(MAX_EVENT_BYTES),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -2984,6 +2993,7 @@ mod tests {
     #[test]
     fn cutting_a_prompt_drops_even_recordings_in_the_kept_prefix() {
         let event = DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "x".repeat(MAX_EVENT_BYTES),
             attachments: vec!["/a.wav".into()],
             recordings: vec![farhelm_proto::direct_agent::PromptRecording {
@@ -3777,6 +3787,7 @@ mod tests {
                     &[],
                     None,
                 ),
+                synthetic: false,
                 text: prompt_text.clone(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -3810,6 +3821,7 @@ mod tests {
         for (modes, kind) in [(modes, "distinct"), (repeated, "repeated")] {
             let state = DirectAgentSnapshot {
                 conversation: u64::MAX,
+                unexpected_reset: false,
                 phase: DirectAgentPhase::Ready,
                 run: farhelm_proto::FailedRun::Id([0xff; 16]),
                 meta: SessionMeta {

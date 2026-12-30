@@ -485,6 +485,17 @@ impl<T> Outbox<T> {
             .retain_mut(|entry| !ids.contains(&entry.id) || entry.keep_after_save(false));
     }
 
+    /// A single advance normally releases held sends. An unrelated reset
+    /// can advance by one too. Once attached there, a new Clear can have
+    /// its own held batch, which a reattach to the same number must keep.
+    pub(crate) fn unexpected_reset(&mut self, conversation: u64) {
+        if self.conversation.checked_add(1) == Some(conversation) {
+            // End only a hold still awaiting a name. For a batch already
+            // ready under the veil, snapshot explains the second advance.
+            self.clearing(false);
+        }
+    }
+
     /// A complete record identifies the destination. Only the live, non-inert view can
     /// release the prompts, possibly after another attachment to that same conversation.
     #[allow(clippy::too_many_arguments)]
@@ -860,6 +871,7 @@ mod tests {
                     let missing = text.is_none();
                     let listed = Undelivered {
                         prompt_id: "a".into(),
+                        synthetic: false,
                         text,
                         attachments: vec![],
                         missing_files: 0,

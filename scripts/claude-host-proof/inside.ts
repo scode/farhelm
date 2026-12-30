@@ -139,12 +139,15 @@ if (!version.success || Deno.version.deno !== "2.9.10") {
 console.log("CLI", cli, "Deno", Deno.version.deno);
 if (Deno.args[0] === "--driver") {
   const { driverProof } = await import("./messages.ts");
+  // Check synthetic UUID attribution independently of the human-input
+  // control. A missing result ID would leave the following turn waiting.
+  await directDenial("default", true);
   await driverProof(env);
   Deno.exit(0);
 }
 
 /** Hold the direct launch path constant while changing the requested permission mode. */
-async function directDenial(mode: "dontAsk" | "default") {
+async function directDenial(mode: "dontAsk" | "default", synthetic = false) {
   const root = Deno.makeTempDirSync({ dir: "/tmp" });
   try {
     const project = root + "/project";
@@ -162,6 +165,7 @@ async function directDenial(mode: "dontAsk" | "default") {
         "--import-map=/stage/sdk/imports.json",
         "/fixture/sdk.ts",
         mode,
+        ...(synthetic ? ["--synthetic"] : []),
       ],
       clearEnv: true,
       env: { ...env, HOME: home, CLAUDE_CONFIG_DIR: config, FH_PROOF_TRUSTED_PROJECT: project },
@@ -182,7 +186,7 @@ async function directDenial(mode: "dontAsk" | "default") {
       peer.rejected !== 0 ||
       Array.from(Deno.readDirSync(project)).some((entry) => entry.name === "forbidden.txt")
     ) throw new Error("unexpected direct Write effect");
-    console.log("direct Write denied", mode, "marked denials", peer.denials);
+    console.log("direct Write denied", mode, { synthetic }, "marked denials", peer.denials);
   } finally {
     Deno.removeSync(root, { recursive: true });
   }

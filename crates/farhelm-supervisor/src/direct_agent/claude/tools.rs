@@ -408,7 +408,15 @@ impl Tools {
         if failed || !delegation || !pending {
             let output = if delegation && !failed { report } else { b };
             if let Some(text) = output["content"].as_str().filter(|s| !s.is_empty()) {
-                parts.push(ToolBody::Text { text: text.into() });
+                // Only a finished Bash call supplies command output here.
+                // Keep pending receipts and other tools' text intact, even
+                // when they look like progress updates (R-TVR0D).
+                let text = if c.name == "Bash" && (!pending || failed) {
+                    crate::direct_agent::ansi::output(text)
+                } else {
+                    text.into()
+                };
+                parts.push(ToolBody::Text { text });
             }
             if output["truncated"] == true || output["omitted"] == true {
                 parts.push(ToolBody::Text {
@@ -761,6 +769,46 @@ mod tests {
             Event::ToolCallStarted { id: next, .. },
             Event::ToolCallFinished { id: retired, outcome: ToolOutcome::Cancelled, finished_at_ms: None, .. },
         ] if first == failed && next == retired && first != next && locations[0].path == "/a"));
+    }
+
+    /// A terminal repaint can hide earlier text. Only strip it from
+    /// finished command output, never a pending receipt or a lookalike tool.
+    #[farhelm_testtrace::test]
+    fn only_finished_bash_output_repaints() {
+        let raw = "old\r\x1b[32mnew\x1b[0m";
+        for (name, background, expected) in [
+            ("Bash", false, "new"),
+            ("Bash", true, raw),
+            ("mcp__server__run", false, raw),
+        ] {
+            let mut tools = Tools::default();
+            let mut out = Effects::default();
+            tools
+                .start(1, "a", &json!({"id":name,"name":name}), &mut out)
+                .unwrap();
+            tools
+                .result(
+                    1,
+                    &json!({"tool_use_id":name,"background":background,
+                "interrupted":false,"content":raw,"truncated":true}),
+                    false,
+                    &mut out,
+                )
+                .unwrap();
+            let parts = match out.events.last().unwrap() {
+                Event::ToolCallUpdated {
+                    body: Some(parts), ..
+                } if background => parts,
+                Event::ToolCallFinished {
+                    body: Some(parts), ..
+                } if !background => parts,
+                _ => panic!("unexpected result for {name}, background={background}"),
+            };
+            assert!(
+                matches!(parts.as_slice(), [ToolBody::Text { text }, ToolBody::Text { text: note }]
+                if text == expected && note.contains("omitted"))
+            );
+        }
     }
 
     /// An MCP server can return the same flags as Bash. Only Bash

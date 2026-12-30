@@ -338,6 +338,7 @@ impl Failing {
             bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
+            synthetic_prompt: false,
             prompt: None,
             named_start: None,
             goal_consent: None,

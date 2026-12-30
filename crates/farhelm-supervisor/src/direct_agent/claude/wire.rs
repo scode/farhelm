@@ -64,6 +64,8 @@ pub(super) enum Command<'a> {
         session: &'a str,
         id: &'a str,
         text: &'a str,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        synthetic: bool,
     },
     // Only an explicit pane action can ask for command interpretation.
     Clear {
@@ -240,6 +242,7 @@ mod tests {
                     session: "s",
                     id: "p",
                     text: "/clear",
+                    synthetic: false,
                 },
                 json!({"v":1,"op":"send","session":"s","id":"p","text":"/clear"}),
             ),
@@ -435,6 +438,7 @@ mod tests {
                 session: "s",
                 id: "p",
                 text,
+                synthetic: false,
             }
             .send(out, OutboundKind::Prompt)
         };
@@ -473,6 +477,7 @@ mod tests {
             session: "s",
             id: "p",
             text: &"\0".repeat(LIMIT / 4),
+            synthetic: false,
         };
         assert!(prompt.send(&mut out, OutboundKind::Prompt).is_err());
         assert!(out.outbound.is_empty());

@@ -13884,6 +13884,7 @@ if gate.exists():
             auth: None,
             helm: None,
             helm_owner_refusal: None,
+            claude_direct_supported: false,
         });
         let cases = [
             (
@@ -14012,6 +14013,7 @@ if gate.exists():
                 auth: None,
                 helm: None,
                 helm_owner_refusal: None,
+                claude_direct_supported: false,
             })
         };
 
@@ -14111,6 +14113,7 @@ if gate.exists():
             auth: None,
             helm: None,
             helm_owner_refusal: None,
+            claude_direct_supported: false,
         });
         // `cat` consumes the helm's hello and returns at the end of input;
         // the loop then keeps the remote, and so its stderr, alive until the
@@ -14196,6 +14199,7 @@ if gate.exists():
             auth: None,
             helm: None,
             helm_owner_refusal: None,
+            claude_direct_supported: false,
         });
         let script_path = root.path().join("fake-farhelm");
         std::fs::write(
@@ -14338,6 +14342,7 @@ if gate.exists():
             auth: None,
             helm: None,
             helm_owner_refusal: None,
+            claude_direct_supported: false,
         }));
         backend.launcher = ScriptLauncher::with_startup(
             "printf '123\\nWelcome'",

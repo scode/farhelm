@@ -33,6 +33,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 - 2026-12-29 (R-BHMV9) Protocol 130 distinguishes `claude-direct` from terminal `claude`. An older helm can't decode
   that kind in a session list. Reusing `claude` would tell it to attach a terminal to an agent stream.
 
+- 2026-12-30 (R-BHMV9) Protocol 131 requires the helm to check the destination supervisor's platform before offering a
+  Claude (Farhelm) approval. Older helms would offer the card even when the host cannot run the adapter.
+
 - 2026-12-27 (R-399SH, R-BHMV9) Protocol 128 adds `StopSession.refuse_if_working`. An older supervisor could silently
   ignore it and stop an agent that started working after the user saw it idle. Source is the `confirm-stop-work` plan.
 

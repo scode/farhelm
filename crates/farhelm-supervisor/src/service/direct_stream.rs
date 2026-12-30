@@ -679,6 +679,7 @@ mod tests {
 
     fn prompt() -> DirectAgentOutput {
         DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "hello".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -806,6 +807,7 @@ mod tests {
                 DirectAgentInput::SendPrompt {
                     intent: Default::default(),
                     steer_turn: None,
+                    synthetic: false,
                     text: "the same words".to_string(),
                     attachments: Vec::new(),
                     recordings: Vec::new(),
@@ -862,6 +864,7 @@ mod tests {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "go on".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),

@@ -89,7 +89,8 @@ The merged list and the viewer marks are the session list module's.
 - R-86HKJ: Every mutation whose result changes what the helm has recorded records it before answering: create seeds,
   restart and rename store the fresh `SessionInfo`, Stop turns a recorded live status into Exited and removes the closed
   tabs, opening or closing a tab stores the changed tab list, a live permission change adds only the warnings its reply
-  proves, delete forgets the row (what waits for the next listing in detail).
+  proves, delete forgets the row. On overlap keep same-run warnings, withhold conflicting positive evidence and request
+  a fresh listing (ordering and deferred fields in detail).
 - R-TD4PH: Recording a mutation's result is best effort and can never fail the mutation.
 - R-NH71F: Another entry's equal session suffix cannot refuse or redirect a create; output is qualified with the
   operation's own claim.
@@ -103,8 +104,10 @@ The merged list and the viewer marks are the session list module's.
   and the supervisor uses only the session's own kind's.
 - R-F2SRF: An agent-requested fresh checkout keeps the trust choice shown on its approval card through dispatch and any
   environment startup. Revocation can still refuse Claude (Farhelm) (R-MGFDA).
-- R-MGFDA: Claude (Farhelm) starts only locally or on ordinary SSH hosts. Require current enablement and Claude folder
-  trust before approval and again before launch, including retries, Restart and Replace. Never upgrade a card.
+- R-MGFDA: Claude (Farhelm) requires a local or ordinary SSH host running Linux x86-64. Require current enablement and
+  Claude folder trust before approval, before stopping a session and before launch, including retries, Restart and
+  Replace. Never upgrade a card. Require the current destination hello and read both switches together. Distinguish
+  unreadable settings from disabled ones. Check the retained launch before a recovery card and again before recovery.
 - R-B2QVC: Plain HTTP Stop refuses ineligible session-owned hosts with 409 after routing checks (R-WC0FH). All three
   Stop routes default to protecting tabs and allowing agent stop, and reject ended-agent plus failed-run together.
   Grouped Stop and suspend checks every request before the first Stop. Desktop sends explicit tab, exit and work guards
@@ -350,7 +353,11 @@ This covers every mutation whose result changes what the helm has recorded. Stop
 listing, among it the exit code, the stop annotation (R-ZKTPS), the tabs when Stop's reply carries a cleanup notice, and
 any status that was not live. An Error keeps its `agent_ended` (R-CF6Z6) and an Unknown stays (R-PR742), because an
 ended status weakens Delete's question. Until then a stopped session reads as an exit with an unknown code. A permission
-change's reply can be older than a listing, so it never makes the recorded evidence safer. The next listing can.
+change's reply can be older than a listing, so it never makes the recorded evidence safer. The next listing can. A
+listing or another mutation can also overtake a create, Rename or Restart. Record the mutation without losing warnings
+for the same direct run. Use the launch generation even before the first mode reading. Discard an older generation's
+sample, retaining a Rename's title. Only matching generations establish that an observation belongs to both samples.
+When their order is uncertain, withhold conflicting positive evidence and request a fresh listing.
 
 Why: the merged list and owner lookup are served from those records; a mutation that recorded nothing would leave the
 list contradicting the answer the caller just got.
@@ -360,7 +367,8 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_session_created_on_an_identity
 test:crates/farhelm-helm/src/sessions_tests.rs::stop_and_tab_changes_are_listed_before_their_replies,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_open_after_disconnect_lists_the_tab_and_advances_its_number,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_stop_records_only_what_its_reply_proves,
-test:crates/farhelm-helm/src/sessions_tests.rs::a_late_permission_reply_survives_an_older_refresh, review
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_permission_reply_survives_an_older_refresh,
+test:crates/farhelm-helm/src/manager.rs::a_late_rename_keeps_newer_permission_warnings, review
 
 ### R-TD4PH: Recording is best effort
 
@@ -411,6 +419,9 @@ enforced_by: review
 
 ### R-MGFDA: Claude consent at dispatch
 
+Require the destination supervisor's current hello to report platform support before approval and again before launch.
+The helm's own platform and an earlier connection cannot establish support. The supervisor still checks at launch.
+
 Reject recipes before provisioning, including when the caller is an agent. A persistent sandbox is still a sandbox. Read
 both switches together so two successive saves cannot appear to grant both when neither snapshot did. Distinguish an
 unreadable policy from a disabled switch. Check before stopping an existing session. Revocation leaves running sessions
@@ -418,6 +429,7 @@ and reattachment alone. For an agent's pending checkout, check the retained laun
 current policy before recovery. The template may now name a different agent.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::claude_admission_rechecks_both_switches,
+test:crates/farhelm-helm/src/agent_requests.rs::claude_restart_requires_destination_support_before_approval,
 test:crates/farhelm-helm/src/sessions_tests.rs::claude_restart_binds_the_saved_launch_and_checks_current_consent,
 test:crates/farhelm-helm/src/agent_requests.rs::checkout_recovery_rechecks_claude_trust_after_wrapper_approval, review
 

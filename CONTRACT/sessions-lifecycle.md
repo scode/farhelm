@@ -94,8 +94,9 @@ the environments-sandbox-sessions and environments-containers parts.
   R-QHC43), marks edited fields, and keeps its primary action inactive until a setting changes or a conversation is
   entered.
 - R-0B625: An agent launch with a stored resume command, or a protocol-resumable direct launch, offers Restart with even
-  without a captured conversation if it accepts a named one. Claude (Farhelm) requires capture. A launch that selected
-  old Grok never offers Restart with, even for a named conversation.
+  without a captured conversation if it accepts a named one. Then require an ID and explain why (custom registration
+  cases in detail). Claude (Farhelm) requires capture. Without it, explain why and suggest a new session to keep the
+  history. A launch that selected old Grok never offers Restart with, even for a named conversation.
 - R-V600X: The Restart with action reads "Restart", or "Stop and restart" while the shown agent is working, including in
   the background. The launcher's ordinary controls and rules apply.
 - R-6S5D7: Restart with requires confirmation on its action for the same work as Restart, including while Waiting.

@@ -251,6 +251,12 @@ export function query({ prompt, options }) {
           continue;
         }
         if (message.message.content !== "/clear" || !message.client_composed) throw Error("private");
+        if (message.uuid === "agent") {
+          if (message.isSynthetic !== true || "origin" in message) throw Error();
+          yield {type:"result", subtype:"success", user_message_uuid:message.uuid};
+          continue;
+        }
+        if (message.origin?.kind !== "human" || "isSynthetic" in message) throw Error();
         yield {type:"system", subtype:"init", account:"private"};
         yield {type:"assistant", error:"api_error", message:{content:[{type:"text",text:"private"}]}};
         yield {type:"future_event", content:"private"};
@@ -413,13 +419,26 @@ test("readiness refuses an undecodable tool directory", { timeout: 5000 }, async
     await symlink(raw, alias);
     assert.notEqual((await stat(alias)).ino, (await stat(other)).ino);
     await writeFile(join(other, "npm"), '#!/bin/sh\necho ran > "$MARK"\n', { mode: 0o700 });
-    return { PATH: [alias, other].join(":"), MARK: join(root, "ran") };
+    await writeFile(join(root, "npm"), '#!/bin/sh\necho fallback > "$MARK"\n', { mode: 0o700 });
+    return { PATH: [".", alias, root].join(":"), MARK: join(root, "ran") };
   });
   f.send("probe", { cwd: f.cwd });
-  assert.deepEqual(await f.next(), { v: 1, type: "unavailable", reason: "path" });
+  assert.deepEqual(await f.next(), { v: 1, type: "unavailable", reason: "path_entry:2" });
   assert.equal(await f.closed, 0);
   assert.equal(f.stderr(), "");
   await assert.rejects(stat(join(f.root, "ran")), { code: "ENOENT" });
+});
+
+// A package can be corrupt even when every directory is readable.
+// Don't send the user looking for a bad environment setting.
+test("invalid SDK metadata bytes fail as a package error", { timeout: 5000 }, async (t) => {
+  const f = await fixture(t, async (root) => {
+    await writeFile(join(root, "@anthropic-ai/claude-agent-sdk/package.json"), Buffer.from([255]));
+  });
+  f.send("load", { cwd: f.cwd, root: f.root });
+  assert.deepEqual(await f.next(), { v: 1, type: "load_failed", reason: "invalid" });
+  assert.equal(await f.closed, 1);
+  assert.equal(f.stderr(), "");
 });
 
 // A wrapper can change the environment between readiness and Load.
@@ -432,7 +451,8 @@ for (const key of ["HOME", "PATH"]) {
       return { [key]: path };
     });
     f.send("load", { cwd: f.cwd, root: f.root });
-    assert.deepEqual(await f.next(), { v: 1, type: "load_failed", reason: "path" });
+    const reason = key === "HOME" ? "home_path" : "path_entry:1";
+    assert.deepEqual(await f.next(), { v: 1, type: "load_failed", reason });
     assert.equal(await f.closed, 1);
     assert.equal(f.stderr(), "");
   });
@@ -908,6 +928,9 @@ test("only the live callback can approve its original input once", { timeout: 50
   assert.deepEqual(await f.next(), { v: 1, type: "interrupt", failed: true });
   f.send("clear", { id: "c" });
   assert.deepEqual(await f.next(), { v: 1, type: "clear_refused", id: "c" });
+  // Identical literal text from two sources must reach the SDK with different authorship.
+  f.send("send", { id: "agent", text: "/clear", synthetic: true });
+  assert.equal((await f.next()).event.user_message_uuid, "agent");
   f.send("send", { text: "/clear" });
   assert.deepEqual((await f.next()).event, { type: "system", subtype: "init" });
   assert.deepEqual((await f.next()).event, { type: "assistant", error: "api_error", blocks: [] });

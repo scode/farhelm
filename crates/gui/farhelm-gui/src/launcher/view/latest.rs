@@ -22,6 +22,9 @@ use crate::ticker;
 pub(super) struct Latest<K, A> {
     /// The key the pending deadline, the read out, or the last answer is about.
     asked: Option<K>,
+    /// A refusal can make the current answer worth checking again
+    /// without changing the key or invalidating a displayed constraint.
+    refresh: bool,
     /// The answer for `asked`, once it came.
     answered: Option<A>,
     /// Whether a read is out, which holds the next one until it answers. A reset drops the answer's wait, leaving this
@@ -50,6 +53,7 @@ impl<K, A> Default for Latest<K, A> {
     fn default() -> Self {
         Latest {
             asked: None,
+            refresh: false,
             answered: None,
             out: false,
             out_current: false,
@@ -60,12 +64,23 @@ impl<K, A> Default for Latest<K, A> {
 }
 
 impl<K: Clone + PartialEq, A> Latest<K, A> {
-    /// Follow `key`, what the read would ask about now: returns the key to read (now, or after a debounce) when it
-    /// changed, else `None`. A change forgets the answer for the old key, cancels a pending deadline and drops a read
-    /// marked due, so nothing about the old key shows or goes out.
+    /// Ask again on the next draw. An outstanding read still owns
+    /// its slot, but its answer predates the reason for refreshing.
+    /// The caller decides what remains useful in the meantime.
+    pub(super) fn refresh(&mut self) -> Option<&mut A> {
+        self.refresh = true;
+        self.out_current = false;
+        self.waiting = None;
+        self.due = false;
+        self.answered.as_mut()
+    }
+
+    /// A changed key forgets the previous answer. An explicit refresh
+    /// asks once more for the same key, retaining the caller's answer.
     pub(super) fn follow(&mut self, key: Option<K>) -> Option<K> {
+        let refresh = std::mem::take(&mut self.refresh);
         if key == self.asked {
-            return None;
+            return if refresh { key } else { None };
         }
         self.asked = key.clone();
         self.out_current = false;
@@ -79,6 +94,12 @@ impl<K: Clone + PartialEq, A> Latest<K, A> {
     /// it, which cancels it.
     pub(super) fn wait(&mut self, deadline: ticker::Deadline) {
         self.waiting = Some(deadline);
+    }
+
+    /// Let the owner retire actions based on the old answer before
+    /// `follow` forgets it. Only `answer_for` supplies a usable answer.
+    pub(super) fn answered_key(&self) -> Option<&K> {
+        self.answered.as_ref().and(self.asked.as_ref())
     }
 
     /// The answer, while it is about `key`.
@@ -251,6 +272,32 @@ mod tests {
         assert_eq!(latest.answer_for(&"b".to_owned()), None);
         assert_eq!(latest.pending_for(&"b".to_owned()), Some(true));
         assert_eq!(latest.pending_for(&"c".to_owned()), None);
+    }
+
+    /// A refused launch can overtake a pending check. Only the
+    /// follow-up lookup can replace the target shown before refusal.
+    #[test]
+    fn refresh_retires_the_read_but_keeps_the_target() {
+        let mut latest = following("alias");
+        let key = "alias".to_owned();
+        assert!(latest.begin(&key));
+        assert!(latest.finish(&key, Some("first")).kept);
+        let _ = latest.refresh();
+        assert_eq!(latest.follow(Some(key.clone())), Some(key.clone()));
+        assert!(latest.begin(&key));
+        let _ = latest.refresh();
+        assert_eq!(latest.follow(Some(key.clone())), Some(key.clone()));
+        assert_eq!(latest.follow(Some(key.clone())), None);
+        assert!(!latest.begin(&key));
+        let stale = latest.finish(&key, Some("stale"));
+        assert!(!stale.kept);
+        assert_eq!(stale.next.as_ref(), Some(&key));
+        assert!(latest.begin(&key));
+        assert!(!latest.finish(&key, None).kept);
+        assert_eq!(latest.answer_for(&key), Some(&"first"));
+        let _ = latest.refresh();
+        assert!(latest.follow(Some("new".to_owned())).is_some());
+        assert_eq!(latest.answer_for(&key), None);
     }
 
     /// A read that could not be sent frees its slot, so the next one is not held behind an answer that will never come.

@@ -426,6 +426,8 @@ impl DraftInput {
 /// What a remounted editor needs to restore the draft, including what Enter will do with it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct PromptDraft {
+    /// Recall and remount must keep an agent's prompt from acquiring human authorship.
+    pub(crate) synthetic: bool,
     pub(crate) draft: Kept,
     pub(crate) attachments: Vec<(HostText, String)>,
     /// The draft's own recordings, indexed into `attachments` and measured in the editor's

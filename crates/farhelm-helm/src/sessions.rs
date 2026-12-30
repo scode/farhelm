@@ -1080,6 +1080,8 @@ impl RetiredCreateFields {
 
 #[derive(Clone, Deserialize)]
 pub(crate) struct CreateReq {
+    /// The optional launcher preview constrains where Claude can start (R-FEC0R).
+    expected_cwd: Option<String>,
     /// Returned by the lookup for this named start only. Kept out of
     /// launch history, templates and checkout request identity.
     goal_consent: Option<ResumeGoalInspection>,
@@ -1240,6 +1242,7 @@ impl CreateReq {
             }
         };
         Ok(CreateReq {
+            expected_cwd: None,
             goal_consent: None,
             environment_target: None,
             agent: Some(AgentEnvironmentCreate {
@@ -1791,9 +1794,23 @@ pub(crate) async fn record_session(
     claim: &manager::SessionClaim,
     session: &farhelm_proto::SessionInfo,
 ) {
+    record_sample(state, claim, session, manager::Sample::Create).await;
+}
+
+/// Save the title or new run even when a concurrent listing calls the
+/// reply's permission evidence into question. Creates have no prior run.
+async fn record_sample(
+    state: &AppState,
+    claim: &manager::SessionClaim,
+    session: &farhelm_proto::SessionInfo,
+    before: manager::Sample,
+) {
     let checked = store::CachedRow::new(claim.host, session.clone());
     let result = match checked {
-        Ok(checked) => state.manager.remember_session(claim, &checked).await,
+        Ok(checked) if matches!(before, manager::Sample::Create) => {
+            state.manager.remember_session(claim, &checked).await
+        }
+        Ok(checked) => state.manager.remember_sample(claim, &checked, before).await,
         Err(problem) => Err(anyhow::anyhow!(
             "{problem}; this helm cannot record or address its session references"
         )),
@@ -2135,6 +2152,7 @@ async fn create_session_request(
         &claim,
         &client,
         CreateSpec {
+            expected_cwd: req.expected_cwd,
             goal_consent: req.goal_consent,
             bulk_replace: None,
             prompt: req.prompt,
@@ -2227,6 +2245,7 @@ async fn do_create_session_with_environment(
     environment_target: Option<farhelm_proto::LaunchTarget>,
 ) -> anyhow::Result<farhelm_proto::SessionInfo> {
     let CreateSpec {
+        expected_cwd,
         goal_consent,
         bulk_replace,
         prompt,
@@ -2300,7 +2319,37 @@ async fn do_create_session_with_environment(
     // request identity. The supervisor's fresh-create destination instead
     // comes exclusively from the resolved binding; its ordinary cwd input
     // must remain empty. Keep the original spelling for history bookkeeping.
-    let supervisor_cwd = if github_checkout.is_some() { "" } else { &cwd };
+    let mut supervisor_cwd = if github_checkout.is_some() {
+        String::new()
+    } else {
+        cwd.clone()
+    };
+    // Agent approvals already bound the folder before Allow. Looking it
+    // up again could follow a new symlink at the approved path (R-FEC0R).
+    if matches!(origin, CreateOrigin::User)
+        && github_checkout.is_none()
+        && mode
+            .as_launch()
+            .agent_selection()
+            .is_some_and(|s| s.harness.requires_claude_consent())
+    {
+        // A lost browse reply leaves no Create in doubt. Replace and
+        // late notices use this marker to distinguish the two RPCs.
+        mode.pin_trusted_approval_cwd(client, &mut supervisor_cwd)
+            .await
+            .context(crate::agent_requests::ReadOnlyPhase(
+                "Could not verify the folder",
+            ))?;
+        if expected_cwd
+            .as_ref()
+            .is_some_and(|shown| shown != &supervisor_cwd)
+        {
+            return Err(invalid_request(
+                "The folder changed. Check the folder before launching Claude (Farhelm) again."
+                    .into(),
+            ));
+        }
+    }
     // The selection the user explicitly chose in the GUI, which is what
     // remembered defaults and the recent-setups history record. Only a
     // user-initiated agent launch has one; an agent's create does not speak
@@ -2327,9 +2376,17 @@ async fn do_create_session_with_environment(
         .await?;
     let extra_instructions = launch_instructions(state).await;
     check_claude_dispatch(state, claim.host, mode.as_launch()).await?;
+    // Use the submitting side even for a template. A person's approval
+    // authorizes the launch without changing who supplied the message.
+    let synthetic_prompt = prompt.is_some()
+        && matches!(origin, CreateOrigin::Agent { .. })
+        && mode
+            .as_launch()
+            .agent_selection()
+            .is_some_and(|s| s.harness.requires_claude_consent());
     let session = client
         .create_session_with_extras(
-            supervisor_cwd,
+            &supervisor_cwd,
             mode.into_launch(),
             title,
             cols,
@@ -2339,6 +2396,7 @@ async fn do_create_session_with_environment(
                 bulk_replace,
                 setup_persistent_hooks,
                 extra_instructions,
+                synthetic_prompt,
                 prompt,
                 named_start,
                 intent_key,
@@ -2608,6 +2666,9 @@ async fn record_created_history(
 /// would be a second shape to keep in step with the supervisor's create
 /// message, which is the drift this function exists to prevent.
 pub(crate) struct CreateSpec {
+    /// The folder shown by the launcher or already bound to the source
+    /// session. Agent requests carry their approved path in `cwd` itself.
+    pub(crate) expected_cwd: Option<String>,
     /// The host and launch the user saw when asked about autonomous work.
     /// A goal known to be inactive also travels here for the final recheck.
     pub(crate) goal_consent: Option<ResumeGoalInspection>,
@@ -2732,6 +2793,17 @@ async fn check_claude_policy(state: &AppState, host: store::HostId) -> anyhow::R
         .is_some()
     {
         return Err(invalid_request(CLAUDE_HOST_REQUIRED.into()));
+    }
+    // Check the destination first. Asking for broader trust cannot make
+    // an unsupported SSH host capable of running the adapter.
+    if !host_client(state, host)?
+        .1
+        .peer_hello()
+        .claude_direct_supported
+    {
+        return Err(invalid_request(
+            "Claude (Farhelm) requires a Linux x86-64 host. Use terminal Claude here.".into(),
+        ));
     }
     let (enabled, trusted) = state.store.claude_launch_policy().await.map_err(|_| {
         invalid_request("Couldn't read Allow Claude (Farhelm) and folder trust in Settings → Agents → Claude Code. Try again.".into())
@@ -3018,6 +3090,7 @@ async fn create_fresh_session_resolved(
         claim,
         client,
         CreateSpec {
+            expected_cwd: None,
             goal_consent: None,
             bulk_replace: None,
             prompt: req.prompt,
@@ -3117,6 +3190,7 @@ pub(crate) async fn create_agent_checkout(
 ) -> anyhow::Result<farhelm_proto::SessionInfo> {
     let _mutation = state.manager.activity().mutation(claim.host);
     let req = CreateReq {
+        expected_cwd: None,
         goal_consent: None,
         environment_target: None,
         agent: None,
@@ -3605,31 +3679,6 @@ pub(crate) async fn do_stop_session(
     Ok(outcome)
 }
 
-/// A list, rename or restart can overtake the supervisor's answer.
-/// Merge only warnings under the connection's cache lock. Never replace
-/// unrelated fields or restore a positive reading from an older reply.
-/// A later authoritative listing can clear a pending warning.
-fn record_permission_warning(
-    cached: &mut farhelm_proto::SessionInfo,
-    reply: &farhelm_proto::SessionInfo,
-) {
-    if cached.creation_seq != reply.creation_seq || cached.created_at != reply.created_at {
-        return;
-    }
-    cached.screen_yolo |= reply.screen_yolo;
-    let current = cached.permission_summary.get_or_insert_default();
-    let incoming = reply.permission_summary.unwrap_or_default();
-    current.observed_unrestricted |= incoming.observed_unrestricted;
-    current.accepted_unrestricted |= incoming.accepted_unrestricted;
-    current.possible_bypass |= incoming.possible_bypass;
-    current.launch_bypass |= incoming.launch_bypass;
-    current.pending_elevation |= incoming.pending_elevation;
-    if current.risk != incoming.risk || current.source != incoming.source {
-        current.risk = Default::default();
-        current.source = Default::default();
-    }
-}
-
 /// The attachment relay never decodes offers. This authenticated command
 /// checks the viewer's binding against the owner instead. Keep the activity
 /// guard and cache update inside the task so a late answer still changes
@@ -3659,7 +3708,7 @@ pub(crate) async fn change_permission(
                 }
                 let session = client.change_permission(&key.session_id, change).await?;
                 record_change(&state, &claim, &key.session_id, |cached| {
-                    record_permission_warning(cached, &session);
+                    crate::session_cache::record_permission_warning(cached, &session);
                 })
                 .await;
                 // A fresh list settles transient warnings and can establish
@@ -4270,10 +4319,10 @@ pub(crate) async fn restart_session(
     .await
 }
 
-/// Route, relaunch, enrich, and publish one session restart.
+/// Keep an agent's approval tied to the connection and launch it described.
 ///
-/// This is shared by the REST surface and the attached-session relay so a
-/// restart has one owner-routing and post-mutation publication contract.
+/// Owner resolution can see a reconnect even after the relay's last
+/// check. Compare the connection again on the dispatch path (R-VRPSF).
 /// `stop_if_running` deliberately reaches the supervisor unchanged:
 /// it alone can revalidate the current offer and liveness immediately before
 /// destructive work. So does `expected_launch`, the stored launch an agent's
@@ -4285,9 +4334,8 @@ pub(crate) async fn do_restart_session(
     state: &AppState,
     key: &store::SessionKey,
     stop_if_running: bool,
-    with: Option<LaunchRequest>,
-    confirm_yolo: bool,
-    expected_launch: Option<farhelm_proto::SessionLaunch>,
+    approved_incarnation: u64,
+    expected_launch: farhelm_proto::SessionLaunch,
     goal_consent: Option<ResumeGoalInspection>,
 ) -> anyhow::Result<(manager::SessionClaim, farhelm_proto::SessionInfo)> {
     resolve_and_restart_session(
@@ -4296,12 +4344,12 @@ pub(crate) async fn do_restart_session(
             key,
             goal_consent,
             bulk: false,
-            expected_incarnation: None,
+            expected_incarnation: Some(approved_incarnation),
         },
         stop_if_running,
-        with,
-        confirm_yolo,
-        expected_launch,
+        None,
+        false,
+        Some(expected_launch),
         None,
     )
     .await
@@ -4569,6 +4617,7 @@ async fn do_restart_session_named(
                 .is_some_and(|s| s.harness.requires_claude_consent())
         })
     });
+    let before = state.manager.cache_epoch(claim);
     let session = client
         .restart_session_with_hook_setup(
             id,
@@ -4587,7 +4636,7 @@ async fn do_restart_session_named(
     // gone with the run that said it (R-KAMR0).
     crate::attention::clear_blocked(state, &store::SessionKey::new(claim.host, id)).await;
     // Cache publication is best effort; the supervisor's successful reply stands.
-    record_session(state, claim, &session).await;
+    record_sample(state, claim, &session, manager::Sample::Restart(before)).await;
     Ok(session)
 }
 
@@ -4645,11 +4694,12 @@ pub(crate) async fn do_rename_session(
 ) -> anyhow::Result<(manager::SessionClaim, farhelm_proto::SessionInfo)> {
     let _mutation = state.manager.activity().mutation(key.host);
     let (claim, client) = route_active_session(state, key).await?;
+    let before = state.manager.cache_epoch(&claim);
     let session = client
         .rename_session(&key.session_id, title, expected_title)
         .await?;
     // Cache publication is best effort; the supervisor's successful reply stands.
-    record_session(state, &claim, &session).await;
+    record_sample(state, &claim, &session, manager::Sample::Rename(before)).await;
     Ok((claim, session))
 }
 
@@ -6469,6 +6519,18 @@ async fn replace_session_inner(
     // `settings_from_source` is a separate question: the guarded answer takes
     // the "replace with" arm although its settings were copied.
     let conversation = with.as_mut().and_then(|body| body.conversation.take());
+    // Plain Replace and its Guarded answer keep the original binding
+    // even when there was no launcher to check the folder.
+    let expected_cwd = if settings_from_source {
+        Some(
+            source
+                .canonical_cwd
+                .clone()
+                .unwrap_or_else(|| source.cwd.clone()),
+        )
+    } else {
+        with.as_mut().and_then(|body| body.expected_cwd.take())
+    };
     let goal_consent = with.as_mut().and_then(|body| body.goal_consent.take());
     // An initial prompt is only ever the user's explicit entry in a "replace
     // with" body, sent in the same body an ordinary create sends
@@ -6522,6 +6584,7 @@ async fn replace_session_inner(
         &claim,
         &client,
         CreateSpec {
+            expected_cwd,
             goal_consent,
             bulk_replace: bulk.then(|| farhelm_proto::BulkReplace {
                 session_id: id.to_owned(),

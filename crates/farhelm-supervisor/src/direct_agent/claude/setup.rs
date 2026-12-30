@@ -12,7 +12,6 @@ use serde_json::Value;
 pub(super) const SDK: &str =
     "Install Claude Agent SDK 0.3.354 or later globally with npm on the session host.";
 pub(super) const FOLDER: &str = "Claude couldn't verify the folder on the session host. Check that HOME points to an existing folder and that any wrapper keeps the selected folder. Choose a folder other than your home or a folder above it.";
-pub(super) const PATH_ENCODING: &str = "Claude couldn't verify a path on the session host. Check that HOME, PATH and the installation paths use UTF-8 without replacement characters.";
 pub(super) const CLI: &str =
     "Install or update Claude Code to 2.1.354 or later on the session host.";
 /// Opening the Query and checking auto share this budget.
@@ -60,6 +59,35 @@ pub(super) enum Setup {
     Ready { model: String },
 }
 
+/// Keep adapter text out of user-facing errors. Even a wrapper that
+/// replaces the probe can only select one of these known sources.
+pub(super) fn path_error(reason: &str) -> Option<&'static str> {
+    Some(match reason {
+        "home_path" => {
+            "Check that HOME and its destination on the session host use UTF-8 without replacement characters."
+        }
+        "cwd_path" => "Check that the session folder on the host resolves to a UTF-8 path.",
+        "npm_path" => "Check that npm root -g on the session host resolves to a UTF-8 path.",
+        "sdk_path" => {
+            "Check that the global Claude Agent SDK files on the session host resolve to UTF-8 paths."
+        }
+        _ if path_entry(reason).is_some() => {
+            "Check PATH on the session host for entries that don't use UTF-8 or contain replacement characters."
+        }
+        _ => return None,
+    })
+}
+
+/// The adapter numbers entries from one, including empty and relative
+/// entries. Never quote the raw environment or an unparsed suffix.
+pub(super) fn path_entry(reason: &str) -> Option<u32> {
+    reason
+        .strip_prefix("path_entry:")?
+        .parse::<u32>()
+        .ok()
+        .filter(|n| *n > 0)
+}
+
 /// The feature checks below still apply to newer versions. Don't infer
 /// compatibility from an unreleased build or an unreadable version.
 pub(super) fn supported(version: &str, minimum: Version) -> bool {
@@ -72,8 +100,7 @@ pub(super) fn loaded(plan: &LaunchPlan, frame: &Frame) -> Result<(), &'static st
     match frame {
         Frame::LoadFailed { reason } if reason == "missing" => Err(SDK),
         Frame::LoadFailed { reason } if reason == "folder" => Err(FOLDER),
-        Frame::LoadFailed { reason } if reason == "path" => Err(PATH_ENCODING),
-        Frame::LoadFailed { .. } => Err(LOAD),
+        Frame::LoadFailed { reason } => Err(path_error(reason).unwrap_or(LOAD)),
         Frame::Loaded {
             version,
             session,
@@ -251,8 +278,8 @@ impl Setup {
             }
             (Self::Opening { .. }, Frame::OpenFailed { reason }) => Err(match reason.as_deref() {
                 Some("folder") => FOLDER,
-                Some("path") => PATH_ENCODING,
-                _ => OPEN,
+                Some(reason) => path_error(reason).unwrap_or(OPEN),
+                None => OPEN,
             }),
             (Self::CheckingAuto { model, .. }, Frame::Mode { mode, refused }) => {
                 if refused || mode.as_deref() != Some("auto") {
@@ -542,7 +569,9 @@ mod tests {
             ("missing", SDK),
             ("invalid", LOAD),
             ("folder", FOLDER),
-            ("path", PATH_ENCODING),
+            ("home_path", path_error("home_path").unwrap()),
+            ("sdk_path", path_error("sdk_path").unwrap()),
+            ("path_entry:1", path_error("path_entry:1").unwrap()),
         ] {
             assert_eq!(
                 loaded(
@@ -555,7 +584,7 @@ mod tests {
         for (reason, error) in [
             (None, OPEN),
             (Some("folder".into()), FOLDER),
-            (Some("path".into()), PATH_ENCODING),
+            (Some("cwd_path".into()), path_error("cwd_path").unwrap()),
         ] {
             assert_eq!(
                 Setup::Opening { deadline_ms: 100 }.advance(

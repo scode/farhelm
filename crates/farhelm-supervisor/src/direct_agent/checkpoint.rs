@@ -110,7 +110,8 @@
 //! The adapter owns the native request and its dispatch state. Neither
 //! record grants a new viewer permission to repeat a command.
 //!
-//! Format 15 adds Claude. A prompt carries the SDK UUID alongside
+//! Format 15 adds Claude and preserves the sender on launch, queued
+//! and undelivered prompts. A prompt carries the SDK UUID alongside
 //! the viewer's ID, reusing the field Codex introduced in format 11.
 //!
 //! ## Restored blobs are untrusted
@@ -248,7 +249,8 @@ struct CheckpointV1In<'a> {
     plan: &'a serde_json::value::RawValue,
     protocol: String,
     driver: Value,
-    runtime: RuntimeV1In,
+    #[serde(borrow)]
+    runtime: RuntimeV1In<'a>,
 }
 
 /// Only negative evidence and correlation survive independently of the
@@ -301,7 +303,7 @@ pub(crate) struct RuntimeV1Out {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RuntimeV1In {
+struct RuntimeV1In<'a> {
     #[serde(default, deserialize_with = "present")]
     permission_history: Option<PermissionHistory>,
     transcript: Vec<Value>,
@@ -321,8 +323,9 @@ struct RuntimeV1In {
     intents: Vec<IntentV1>,
     #[serde(default, deserialize_with = "present")]
     record: Option<PromptRecord>,
-    #[serde(default, deserialize_with = "present")]
-    undelivered: Option<UndeliveredList>,
+    // As with the plan, an explicit false still counts as a new field.
+    #[serde(borrow, default, deserialize_with = "present")]
+    undelivered: Option<&'a serde_json::value::RawValue>,
     #[serde(default, deserialize_with = "present")]
     conversation: Option<u64>,
     exit: Option<ExitV1>,
@@ -597,9 +600,14 @@ fn decode_plan(format: u16, raw: &str) -> Result<LaunchPlan, Unreadable> {
             "the saved launch settings are not a JSON object".into(),
         ));
     }
-    if format < FORMAT_V11 {
+    if format < FORMAT_V15 {
         let fields = serde_json::from_str::<Value>(raw).map_err(bad)?;
-        if fields.get("guarded_reviewer").is_some() {
+        if fields.get("synthetic_prompt").is_some() {
+            return Err(Unreadable::Body(
+                "a launch prompt source requires format 15".into(),
+            ));
+        }
+        if format < FORMAT_V11 && fields.get("guarded_reviewer").is_some() {
             return Err(Unreadable::Body(format!(
                 "a format {format} checkpoint contains a Guarded reviewer, which requires format 11"
             )));
@@ -633,6 +641,13 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
     let body: CheckpointV1In<'_> =
         serde_json::from_slice(body).map_err(|error| json_failure("checkpoint body", error))?;
     let plan = decode_plan(format, body.plan.get())?;
+    if plan.synthetic_prompt
+        && (body.protocol != super::PROTOCOL_CLAUDE || plan.initial_prompt.is_none())
+    {
+        return Err(Unreadable::Body(
+            "agent attribution requires a Claude launch prompt".into(),
+        ));
+    }
     let codex = body.protocol == super::PROTOCOL_CODEX;
     let client_ids_required = (format >= FORMAT_V11 && codex)
         || (format >= FORMAT_V15 && body.protocol == super::PROTOCOL_CLAUDE);
@@ -651,9 +666,22 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
     }
     let (record, undelivered, conversation) =
         match (runtime.record, runtime.undelivered, runtime.conversation) {
-            (Some(record), Some(list), Some(number))
+            (Some(record), Some(raw), Some(number))
                 if format >= FORMAT_V10 && number <= i64::MAX as u64 =>
             {
+                let bad = |error| json_failure("undelivered prompts", error);
+                let list: UndeliveredList = serde_json::from_str(raw.get()).map_err(bad)?;
+                if format < FORMAT_V15 && !list.0.is_empty() {
+                    let entries: Vec<Value> = serde_json::from_str(raw.get()).map_err(bad)?;
+                    if entries
+                        .iter()
+                        .any(|entry| entry.get("synthetic").is_some() || entry.get(6).is_some())
+                    {
+                        return Err(Unreadable::Body(
+                            "undelivered prompt source requires format 15".into(),
+                        ));
+                    }
+                }
                 record.validate().map_err(bound)?;
                 if format < FORMAT_V11
                     && record

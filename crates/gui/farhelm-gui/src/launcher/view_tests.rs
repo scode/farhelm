@@ -504,18 +504,57 @@ fn claude_setup_keeps_the_launch_draft(cx: &mut TestAppContext) {
 /// host then refuses launch, retrying after setup must reuse that consent.
 #[gpui::test]
 fn claude_consent_continues_the_original_launch_once(cx: &mut TestAppContext) {
-    claude_first_use(cx, false);
+    claude_first_use(cx, FirstUse::DuplicateClick);
 }
 
 /// The preference is global. The user's launch request, on the other hand,
 /// doesn't carry over to a replacement installation under the same host id.
 #[gpui::test]
 fn claude_consent_does_not_follow_a_replaced_host(cx: &mut TestAppContext) {
-    claude_first_use(cx, true);
+    claude_first_use(cx, FirstUse::ReplaceHost);
+}
+
+/// Escape during the save can't cancel the write, but it counts as moving
+/// on. Only someone who waited for the save and launch gets switched to b.
+/// A folder check completing behind the dialog must still bind the launch.
+#[gpui::test]
+fn claude_consent_counts_input_during_the_save(cx: &mut TestAppContext) {
+    for case in [FirstUse::Wait, FirstUse::Escape] {
+        let mut app = cx.new_app();
+        claude_first_use(&mut app, case);
+    }
+}
+
+/// A symlink can move while the disclosure is open. Refusal must
+/// refresh the target without making the user edit the alias to retry.
+/// A fast retry, a missing folder and an inconclusive lookup must
+/// all preserve the last destination the user saw.
+#[gpui::test]
+fn claude_retry_checks_the_same_alias_again(cx: &mut TestAppContext) {
+    claude_first_use(cx, FirstUse::MovedFolder);
+}
+
+/// The same installation can resolve an alias differently after a reconnect.
+/// A held click must not open consent for that unseen destination, even
+/// before the next lookup. A fresh click still works during the debounce.
+#[gpui::test]
+fn claude_reconnect_retires_a_press_on_the_resolved_folder(cx: &mut TestAppContext) {
+    claude_first_use(cx, FirstUse::Reconnect);
+}
+
+/// How the user, host or destination changes during the first launch.
+#[derive(Clone, Copy, PartialEq)]
+enum FirstUse {
+    Wait,
+    Escape,
+    DuplicateClick,
+    MovedFolder,
+    Reconnect,
+    ReplaceHost,
 }
 
 /// Exercise the same dialog as Settings, this time with a launch waiting on it.
-fn claude_first_use(cx: &mut TestAppContext, replace_host: bool) {
+fn claude_first_use(cx: &mut TestAppContext, case: FirstUse) {
     use serde_json::json;
     let initial = LaunchDraft::new(Some(1), "/project".into(), None);
     let (mut helm, cx) = launcher_on(cx, initial);
@@ -524,6 +563,71 @@ fn claude_first_use(cx: &mut TestAppContext, replace_host: bool) {
     settle(cx);
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::ClaudeDirect));
     assert!(helm.commands().is_empty());
+    // A folder check can finish before the first-use question or still
+    // be outstanding. In either case the request keeps what was shown.
+    let folder_answer = |helm: &mut FakeHelm, cx: &mut VisualTestContext, path: &str| {
+        test_support::advance(cx, std::time::Duration::from_millis(160));
+        let checks = helm.commands();
+        let [check] = checks.as_slice() else {
+            panic!("expected folder check: {checks:?}")
+        };
+        assert_eq!(check.path, "/api/browse-directory");
+        assert_eq!(check.body.as_ref().unwrap()["cwd"], "/project");
+        helm.reply(
+            check.id,
+            200,
+            Some(json!({"cwd":path, "parent":null, "children":[], "truncated":false})),
+        );
+        settle(cx);
+    };
+    if matches!(
+        case,
+        FirstUse::Wait | FirstUse::MovedFolder | FirstUse::Reconnect
+    ) {
+        folder_answer(&mut helm, cx, "/resolved");
+        assert!(
+            name_of(cx, "launcher-claude-trust")
+                .unwrap()
+                .contains("/resolved")
+        );
+    }
+    if case == FirstUse::Reconnect {
+        test_support::show_next_frame(cx);
+        let at = test_support::center(cx, "launcher-launch");
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        let mut hosts = hosts();
+        let host = &mut hosts.entries[0].value;
+        host["incarnation"] = json!(host["incarnation"].as_u64().unwrap() + 1);
+        helm.push(CollectionChanges {
+            collection: hosts.collection,
+            meta: hosts.meta,
+            upsert: hosts.entries,
+            remove: Vec::new(),
+        });
+        settle(cx);
+        // Reconnecting refreshes launch history on its own. Answer that
+        // read while the button is still down so the assertion below
+        // measures only what releasing it sends.
+        let (creates, reads) = super::launch_tests::creates_answering_with(
+            &mut helm,
+            cx,
+            &json!([]),
+            &json!({"launches": [], "folders": [], "checkout_config_revision": 1}),
+        );
+        assert_eq!(reads, 1);
+        assert!(creates.is_empty());
+        test_support::show_next_frame(cx);
+        assert_eq!(test_support::center(cx, "launcher-launch"), at);
+        cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        settle(cx);
+        assert!(!has_node(cx, "prompt-cancel"));
+        assert!(helm.commands().is_empty());
+        test_support::click(cx, "launcher-launch");
+        settle(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        return;
+    }
     test_support::click(cx, "launcher-launch");
     settle(cx);
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
@@ -533,6 +637,11 @@ fn claude_first_use(cx: &mut TestAppContext, replace_host: bool) {
     test_support::click(cx, "launcher-launch");
     settle(cx);
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    // Both replies use the ordered lane. Let the check finish behind
+    // the disclosure before its acceptance queues the preference write.
+    if case == FirstUse::Escape {
+        folder_answer(&mut helm, cx, "/resolved");
+    }
     test_support::click(cx, "prompt-confirm");
     settle(cx);
     let writes = helm.commands();
@@ -541,8 +650,16 @@ fn claude_first_use(cx: &mut TestAppContext, replace_host: bool) {
     };
     assert_eq!(write.path, "/api/preferences");
     assert_eq!(write.body, Some(json!({"allow_claude_direct": true})));
-    test_support::click(cx, "prompt-confirm");
+    let before = super::launch_tests::selected(cx);
+    assert_ne!(before.as_deref(), Some("b"));
+    match case {
+        FirstUse::DuplicateClick => test_support::click(cx, "prompt-confirm"),
+        FirstUse::Escape => keys(cx, "escape"),
+        FirstUse::Reconnect => unreachable!("the reconnect case ends at the fresh press"),
+        FirstUse::Wait | FirstUse::ReplaceHost | FirstUse::MovedFolder => {}
+    }
     settle(cx);
+    assert!(has_node(cx, "prompt-confirm"));
     let mut prefs = preferences(&[], None);
     prefs.entries[0].value["allow_claude_direct"] = json!(true);
     helm.push(CollectionChanges {
@@ -553,6 +670,7 @@ fn claude_first_use(cx: &mut TestAppContext, replace_host: bool) {
     });
     settle(cx);
     assert!(helm.commands().is_empty());
+    let replace_host = case == FirstUse::ReplaceHost;
     if replace_host {
         retarget_history_host(&mut helm, cx);
     }
@@ -560,11 +678,100 @@ fn claude_first_use(cx: &mut TestAppContext, replace_host: bool) {
     settle(cx);
     let creates = super::launch_tests::creates(&mut helm, cx);
     assert_eq!(creates.len(), usize::from(!replace_host));
+    if matches!(
+        case,
+        FirstUse::Wait | FirstUse::Escape | FirstUse::MovedFolder
+    ) {
+        let body = creates[0].body.as_ref().unwrap();
+        assert_eq!(body["cwd"], "/project");
+        assert_eq!(body["expected_cwd"], "/resolved");
+    }
     assert_eq!(test_support::any_open(cx), replace_host);
-    if !replace_host {
+    if matches!(case, FirstUse::Wait | FirstUse::Escape) {
+        super::launch_tests::created(&mut helm, cx, creates[0].id, "b");
+        let expected = if case == FirstUse::Wait {
+            Some("b".into())
+        } else {
+            before
+        };
+        assert_eq!(super::launch_tests::selected(cx), expected);
+    } else if case == FirstUse::MovedFolder {
+        helm.reply(creates[0].id, 409, Some(json!("The folder changed.")));
+        settle(cx);
+        assert!(test_support::any_open(cx));
+        assert!(
+            name_of(cx, "launcher-claude-trust")
+                .unwrap()
+                .contains("/resolved")
+        );
+        // Retry before the host has had a chance to answer. The
+        // previous refusal still applies if the alias has moved.
+        test_support::click(cx, "launcher-launch");
+        settle(cx);
+        let early = super::launch_tests::creates(&mut helm, cx);
+        assert_eq!(early.len(), 1);
+        assert_eq!(early[0].body.as_ref().unwrap()["expected_cwd"], "/resolved");
+        helm.reply(early[0].id, 409, Some(json!("The folder changed.")));
+        settle(cx);
+        for words in ["working directory does not exist: /project", "busy"] {
+            test_support::advance(cx, std::time::Duration::from_millis(160));
+            let checks = helm.commands();
+            assert_eq!(checks.len(), 1);
+            assert_eq!(checks[0].path, "/api/browse-directory");
+            helm.reply(checks[0].id, 400, Some(json!(words)));
+            settle(cx);
+            assert_eq!(has_node(cx, "launcher-folder-problem"), words != "busy");
+            assert!(
+                name_of(cx, "launcher-claude-trust")
+                    .unwrap()
+                    .contains("/resolved")
+            );
+            test_support::click(cx, "launcher-launch");
+            settle(cx);
+            let retry = super::launch_tests::creates(&mut helm, cx);
+            assert_eq!(retry.len(), 1);
+            assert_eq!(retry[0].body.as_ref().unwrap()["expected_cwd"], "/resolved");
+            helm.reply(retry[0].id, 409, Some(json!("The folder changed.")));
+            settle(cx);
+        }
+        // A press begun on the old preview can't launch in the new
+        // folder even when the button stays under the pointer.
+        test_support::show_next_frame(cx);
+        assert!(
+            name_of(cx, "launcher-claude-trust")
+                .unwrap()
+                .contains("/resolved")
+        );
+        let at = test_support::center(cx, "launcher-launch");
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        folder_answer(&mut helm, cx, "/moved");
+        test_support::show_next_frame(cx);
+        assert_eq!(test_support::center(cx, "launcher-launch"), at);
+        cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        settle(cx);
+        assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+        assert!(
+            name_of(cx, "launcher-claude-trust")
+                .unwrap()
+                .contains("/moved")
+        );
+        test_support::click(cx, "launcher-launch");
+        settle(cx);
+        let retry = super::launch_tests::creates(&mut helm, cx);
+        assert_eq!(retry.len(), 1);
+        let body = retry[0].body.as_ref().unwrap();
+        assert_eq!(body["cwd"], "/project");
+        assert_eq!(body["expected_cwd"], "/moved");
+    } else if case == FirstUse::DuplicateClick {
         // Setup runs outside Farhelm. A missing SDK can be fixed without
         // changing anything in the launch request.
         helm.reply(creates[0].id, 409, Some(json!("Claude Agent SDK missing")));
+        settle(cx);
+        // The second click didn't answer anything. Leave the draft behind
+        // its notice until the user asks to see it again.
+        assert!(!test_support::any_open(cx));
+        test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
         settle(cx);
         assert!(test_support::any_open(cx));
         click_in_body(cx, "launcher-claude-setup");

@@ -50,7 +50,7 @@ impl TrustResolvedLaunch {
         self.0
     }
 
-    /// Freeze the directory that an agent-requested approval card will show.
+    /// Freeze the directory for an agent approval or interactive Claude launch.
     /// A checked path binds trust to the shown destination across the wait for
     /// Allow. The lookup uses the same host connection as the approval and
     /// does not consult checkout ownership to grant trust.

@@ -142,6 +142,7 @@ pub fn queued_prompt_bytes(
         prompt_id,
         PromptIntent::Default,
         None,
+        false,
     )
 }
 
@@ -154,10 +155,13 @@ pub fn queued_prompt_bytes_with_intent(
     prompt_id: Option<&str>,
     intent: PromptIntent,
     steer_turn: Option<u64>,
+    synthetic: bool,
 ) -> usize {
     /// The measured shape. Field order matters for nothing but readability; JSON length does not depend on it.
     #[derive(Serialize)]
     struct Measured<'a> {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        synthetic: bool,
         text: &'a str,
         attachments: &'a [String],
         #[serde(skip_serializing_if = "<[PromptRecording]>::is_empty")]
@@ -170,6 +174,7 @@ pub fn queued_prompt_bytes_with_intent(
         steer_turn: Option<u64>,
     }
     serde_json::to_vec(&Measured {
+        synthetic,
         text,
         attachments,
         recordings,
@@ -349,6 +354,10 @@ pub enum DirectAgentOutput {
     /// and echoes the prompt only on acceptance. A rejected start has no echo. An accepted steer appears
     /// inside the open turn. A load can also replay past prompts without starting turns (R-6A50T).
     UserPrompt {
+        /// An agent supplied this message. Keep the attribution with
+        /// the echo even after its prompt record ages out.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        synthetic: bool,
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
@@ -606,6 +615,8 @@ pub struct Undelivered {
     pub missing_files: u8,
     pub uncertain: bool,
     pub after: After,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub synthetic: bool,
 }
 
 /// Keep zero counts out of the byte budgets for undelivered prompts and tool calls.
@@ -892,6 +903,10 @@ pub struct DirectAgentSnapshot {
     /// How many clears opened a new conversation in this run. A reattach can miss the whole clear,
     /// so the pending change alone cannot tell a viewer where a held draft would go.
     pub conversation: u64,
+    /// The latest transcript opened independently of the requested clear.
+    /// Required even after setup ends. A reconnect can miss every live event
+    /// and must never send a held batch to this unintended destination.
+    pub unexpected_reset: bool,
     /// Current session metadata. No reading from transcript history carries over to this snapshot.
     pub meta: SessionMeta,
     /// The agent's current plan, empty when it has none.
@@ -963,6 +978,9 @@ fn instruction_range<'de, D: serde::Deserializer<'de>>(
 /// A held prompt keeps its recordings so a viewer can take it back even after reconnecting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedPrompt {
+    /// Take-back and recall preserve the original sender.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub synthetic: bool,
     /// The same ID across queue updates, a supervisor restart and the eventual echo or take-back (R-QEZRK).
     pub prompt_id: String,
     pub text: String,
@@ -1457,6 +1475,7 @@ impl DirectAgentOutput {
                 }
             }
             DirectAgentOutput::UserPrompt {
+                synthetic: _,
                 text,
                 attachments,
                 recordings,
@@ -1813,6 +1832,10 @@ impl PromptIntent {
 pub enum DirectAgentInput {
     /// Send a prompt. `attachments` are host paths the attachment pipeline already uploaded, never file contents.
     SendPrompt {
+        /// A viewer can resubmit an agent's message from history.
+        /// This changes attribution only, never permissions.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        synthetic: bool,
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
@@ -1951,6 +1974,7 @@ impl DirectAgentInput {
     pub fn validate(&self) -> Result<(), DirectAgentError> {
         match self {
             DirectAgentInput::SendPrompt {
+                synthetic: _,
                 text,
                 attachments,
                 recordings,

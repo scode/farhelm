@@ -2,7 +2,7 @@
 summary = "Direct-agent stream format: how a directly integrated agent's session reaches its viewer as protocol-neutral events and what the viewer sends back; 't'-tagged JSON in both directions, decode bounds, the prompt size and prompt-queue bounds, attachments as host paths, how a viewer draws a diff."
 depends = ["crates/farhelm-proto", "crates/farhelm-proto/src/grid"]
 implements = ["checkouts","direct-agents","durability-and-upgrades","security","session-view","sessions-restart"]
-implements_rules = ["R-MC1DX", "R-7SXR6", "R-H7VBZ", "R-ADNGT", "R-D2MYX"]
+implements_rules = ["R-MC1DX", "R-7SXR6", "R-H7VBZ", "R-ADNGT", "R-D2MYX", "R-QJB3P", "R-YA7TT", "R-B7Q33", "R-X3YRS", "R-P951M"]
 
 [[owns]]
 path = "crates/farhelm-proto/src/direct_agent.rs"
@@ -55,18 +55,19 @@ than a grid is R-HJEGZ.
   protocol version, like the grid's (R-D8EV6).
 - R-6A50T: Attach sends one snapshot, then the whole prompt record and undelivered list through `last`, then
   `ReplayComplete`, then live events. The snapshot names the run (input reaches only it, `unknown` matches none),
-  conversation number, phase, state, active turn's fixed start and uncertainty, held prompts with their prompt IDs, the
-  pending change (including whether a clear named its conversation), pending requests with exact actions (times as space
-  permits, older checkpoints in detail), waiting questions whole and bounded transcript (while starting or failed, a
-  bounded prefix of this run's checkout notices still in the supervisor's transcript is pinned before the newest
-  suffix). No nested snapshot, replayed phase, queue, pending or uncertainty change, live question, refusal, prompt
-  record or save notice. Replay and adoption never date history (ordering in detail). Snapshot metadata supplies the
-  current run's context reading (R-MG4R6) when available and space permits without displacing other data. Absence clears
-  any prior reading, regardless of transcript history. A steer joins an open turn without another start. An agent can
-  start a turn without a prompt. Claude echoes before the turn starts, independently of pickup. Codex echoes starts and
-  steers only on acceptance, inside the turn. The record identifies prompts in the open turn and distinguishes a refusal
-  from uncertain delivery. The snapshot carries current child activity. Its updates never enter the transcript. Include
-  current permission evidence, eligibility and pending request state.
+  conversation number, whether the latest reset was unexpected, phase, state, active turn's fixed start and uncertainty,
+  held prompts with their prompt IDs, the pending change (including whether a clear named its conversation), pending
+  requests with exact actions (times as space permits, older checkpoints in detail), waiting questions whole and bounded
+  transcript (while starting or failed, a bounded prefix of this run's checkout notices still in the supervisor's
+  transcript is pinned before the newest suffix). No nested snapshot, replayed phase, queue, pending or uncertainty
+  change, live question, refusal, prompt record or save notice. Replay and adoption never date history (ordering in
+  detail). Snapshot metadata supplies the current run's context reading (R-MG4R6) when available and space permits
+  without displacing other data. Absence clears any prior reading, regardless of transcript history. A steer joins an
+  open turn without another start. An agent can start a turn without a prompt. Claude echoes before the turn starts,
+  independently of pickup. Codex echoes starts and steers only on acceptance, inside the turn. The record identifies
+  prompts in the open turn and distinguishes a refusal from uncertain delivery. The snapshot carries current child
+  activity. Its updates never enter the transcript. Include current permission evidence, eligibility and pending request
+  state.
 - R-BGGMT: A viewer shows a supplied patch with its file operation and proposed, applied or failed status. For a pair of
   file versions it draws changed lines only. The supervisor drops only byte-identical surrounding lines so both draw
   identically (R-2G0T3), and shortens a tool call's diff, never a permission request's, only within its changed lines,
@@ -357,10 +358,12 @@ reading, regardless of transcript history.
 The snapshot's `subagents` gives the roster as of attach (R-MG4R6), subject to the snapshot budget (R-ZE9PQ). Absence
 clears the roster. Each live `SubagentsUpdated` replaces it whole, counts included.
 
-The snapshot's `conversation` counts the clears that opened a conversation in this run. A pending clear says whether the
-agent has named the new conversation (`named`). Only then can a viewer safely send a prompt for it. The viewer learns of
-the opening from a fresh snapshot. A live `PendingChanged` never announces the opening. It can carry `named: true` for a
-later setup step of a clear that the snapshot already showed as named.
+The snapshot's `conversation` counts the clears that opened a conversation in this run. The required `unexpected_reset`
+says that the latest conversation opened independently of the requested clear. Keep that fact through setup and
+reattachment so a viewer cannot send held messages to an unrelated conversation (R-A70GF). A pending clear says whether
+the agent has named the new conversation (`named`). Only then can a viewer safely send a prompt for it. The viewer
+learns of the opening from a fresh snapshot. A live `PendingChanged` never announces the opening. It can carry
+`named: true` for a later setup step of a clear that the snapshot already showed as named.
 
 `ActiveTurn.started_at_ms` always carries the required `TurnStarted.started_at_ms` across checkpoints and adoptions. A
 viewer uses it to distinguish a Restart's turn from an earlier run's turn of the same number (R-W4Y0S).

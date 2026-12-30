@@ -337,7 +337,9 @@ Beyond R-YB868 (an approval holds only for the arriving connection), this covers
 
 Why: the approval was for the machine the card named.
 
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_create_keeps_the_approved_connection_through_dispatch
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::agent_create_keeps_the_approved_connection_through_dispatch,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_restart_keeps_the_approved_connection_through_dispatch
 
 ### R-DCZBK: Unknown targets get no card
 

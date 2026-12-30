@@ -340,13 +340,16 @@ fn text(row: &SessionRow, edited: Availability) -> HostSentence {
     } else {
         ""
     };
-    // Don't tell the user to choose Replace before explaining how to reopen a conversation from the header.
+    // Don't recommend Replace before a way to reopen a conversation or keep its history.
     let pointer = restart::terminal_pointer(&row.info, edited);
-    let sentence = HostSentence::new("session-recovery-reason").text(if pointer.is_some() {
-        format!("{lead}. ")
-    } else {
-        format!("{lead}. Choose {restart}{replace} to continue — ")
-    });
+    let keep_history = row.info.restart_offer == farhelm_proto::RestartOffer::NotCaptured
+        && row.info.agent_kind.requires_confirmed_conversation();
+    let sentence =
+        HostSentence::new("session-recovery-reason").text(if pointer.is_some() || keep_history {
+            format!("{lead}. ")
+        } else {
+            format!("{lead}. Choose {restart}{replace} to continue — ")
+        });
     restart::offer_clause(sentence, row, true, pointer.is_some(), pointer.as_deref())
         .text(".")
         .text(restart::verification_note(&row.info, true))

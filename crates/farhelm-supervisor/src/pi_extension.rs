@@ -414,10 +414,12 @@ mod tests {
         let error = materialize_asset(state.path(), &CLAUDE_ADAPTER)
             .await
             .unwrap_err();
+        let reason = format!("{error:#}");
         assert!(
-            error
-                .to_string()
-                .contains("does not contain Farhelm's expected bytes")
+            reason.contains(&path.display().to_string())
+                && reason.contains("Remove it")
+                && reason.contains("next launch"),
+            "{reason}"
         );
         assert_eq!(std::fs::read(path).unwrap(), b"collision");
         assert_eq!(std::fs::read(other).unwrap(), b"running");
@@ -440,7 +442,7 @@ mod tests {
             (
                 "claude",
                 "claude-v1.mjs",
-                "8aa621b08acb7f64903c592eace94989a3fb76943acb982c47fc03293c84da85",
+                "76cfc7813aeb07a685adc8ea2ec98c12b55198701e8f9247cd370a384e460856",
             ),
             (
                 "pi",

@@ -54,6 +54,10 @@ pub(crate) struct LaunchPlan {
     /// A prompt sent as the session's first turn, once the settings above
     /// are applied.
     pub(crate) initial_prompt: Option<String>,
+    /// Format 15. A replacement supervisor can be the first one to
+    /// dispatch an agent's initial message after Claude finishes setup.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) synthetic_prompt: bool,
     /// The instructions pointer and the launch's extra instructions, or
     /// none when instructions are off. Each driver applies this through
     /// its own protocol. Never store the agent's own instructions here.
@@ -743,6 +747,17 @@ pub(crate) trait DirectAgentDriver: Send {
     /// The runtime checks under the same lock as delivery so it can
     /// accept a take-back even when a cancel could overflow the journal.
     fn queued(&self, prompt_id: &str) -> bool;
+    /// A transcript boundary can overtake the host receipt for the
+    /// one prompt or Clear already handed off. A driver that validates
+    /// the original session at adoption can keep it with that position.
+    fn retain_reset_write(&mut self, _position: Option<u64>) {}
+
+    /// Can the agent have opened the current transcript independently of
+    /// our clear? Only drivers that accept such resets need to remember it.
+    fn unexpected_reset(&self) -> bool {
+        false
+    }
+
     /// A root the agent has opened but may not yet have persisted. Keep
     /// it out of `DriverView::conversation` until the agent acknowledges
     /// the first user turn. The runtime withdraws the previous Restart

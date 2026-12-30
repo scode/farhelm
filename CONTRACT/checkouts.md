@@ -81,7 +81,8 @@ checkouts-trash part.
   `~` expands on the host.
 - R-6ZYVA: Clearing a per-host override restores inheritance; an empty post-clone override explicitly disables the
   inherited command.
-- R-M0BRM: Checkout configuration changes affect new attempts only, not an already accepted attempt or its retries.
+- R-M0BRM: A retry keeps the accepted checkout configuration. Current folder trust and enablement can still prevent a
+  Claude (Farhelm) start (R-83Q6H, R-VMD4Q).
 
 **Setting up the folder from the launcher**
 

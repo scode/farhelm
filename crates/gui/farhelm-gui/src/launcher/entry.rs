@@ -474,7 +474,13 @@ pub(super) fn restart_with_reason(row: &SessionRow) -> Option<HostSentence> {
             // A protocol can resume a captured session without accepting an arbitrary ID.
             // Keep this in sync with LaunchDraft::restart_with so the menu always opens a usable editor.
             if offer != RestartOffer::Resume && !selection.harness.offers_named_conversation() {
-                return Some(restart_with_menu_reason(restart::CLAUDE_NO_CAPTURE));
+                let reason = restart_with_menu_reason(restart::CLAUDE_NO_CAPTURE);
+                let feedback = restart::feedback_note(info, info.status.has_ended());
+                return Some(if feedback.is_empty() {
+                    reason
+                } else {
+                    reason.text(".").text(feedback)
+                });
             }
             if offer == RestartOffer::Resume || info.launch.has_resume() {
                 return None;

@@ -438,14 +438,14 @@ test:crates/farhelm/tests/e2e/create_idempotency.rs::a_key_reused_for_a_differen
 ### R-C5NQ2: What a fresh-checkout fingerprint binds
 
 enforced_by:
-test:crates/farhelm-supervisor/src/service/core.rs::fresh_fingerprint_binds_and_recovers_the_resolved_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/fingerprints.rs::fresh_fingerprint_binds_and_recovers_the_resolved_launch,
 test:crates/farhelm-helm/src/sessions_tests.rs::fresh_rest_reconciliation_precedes_mutable_resolution_and_binds_installation
 
 ### R-G2DD6: Fresh-checkout recovery
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::old_grok_checkout_retries_keep_the_original_allocation,
 test:crates/farhelm/tests/e2e/github_checkouts.rs::a_completed_old_grok_checkout_replays_without_another_launch,
-test:crates/farhelm-supervisor/src/service/core.rs::fresh_fingerprint_binds_and_recovers_the_resolved_launch
+test:crates/farhelm-supervisor/src/service/core/tests/fingerprints.rs::fresh_fingerprint_binds_and_recovers_the_resolved_launch
 
 ### R-ZQ2KZ: Consent survives a keyed retry
 
@@ -458,7 +458,8 @@ enforced_by: review
 
 A `github_checkout_v3` row is refused as R-TWG51 says.
 
-enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::fresh_fingerprint_rejects_other_versions
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/fingerprints.rs::fresh_fingerprint_rejects_other_versions
 
 ### R-TWG51: An undecodable create mode is refused
 
@@ -466,7 +467,8 @@ The refusal says "this intent key has no compatible managed-checkout recovery sn
 
 Why: treating it as an unknown key would allocate a second checkout.
 
-enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::fresh_fingerprint_rejects_other_versions, review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/fingerprints.rs::fresh_fingerprint_rejects_other_versions, review
 
 ### R-QT869: The identity-only refusal's encoding
 

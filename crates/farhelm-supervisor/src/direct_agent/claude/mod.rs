@@ -557,6 +557,7 @@ pub(crate) mod tests {
     /// distinguish these messages from each other and the launch prompt.
     fn send(id: &str) -> Input {
         Input::SendPrompt {
+            synthetic: false,
             text: "same".into(),
             attachments: vec![],
             recordings: vec![],
@@ -629,7 +630,7 @@ pub(crate) mod tests {
     /// Neither path may point into the project on adoption.
     #[farhelm_testtrace::test]
     fn adoption_checks_installation_before_load() {
-        let mut core = launch_core(None);
+        let mut core = launch_core(None, false);
         let saved = checkpoint::decode(&checkpoint::encode(core.checkpoint_body())).unwrap();
         assert!(saved.intents.is_empty());
         Query::restore(saved.driver.clone())
@@ -646,8 +647,9 @@ pub(crate) mod tests {
 
     /// A new conversation starts with a launch prompt. A resume
     /// must never replay one, even before the first checkpoint.
-    fn launch_core(resume: Option<&str>) -> Core {
+    fn launch_core(resume: Option<&str>, synthetic_prompt: bool) -> Core {
         let plan = LaunchPlan {
+            synthetic_prompt,
             conversation: resume.map(String::from),
             restart: resume.is_some(),
             initial_prompt: resume.is_none().then(|| "fix the build".into()),
@@ -663,7 +665,7 @@ pub(crate) mod tests {
     /// Continue that same resume into a turn with a root question
     /// and a child approval waiting at the same time.
     pub(in crate::direct_agent) fn fixtures() -> [(&'static str, Vec<u8>); 3] {
-        let mut initial = launch_core(None);
+        let mut initial = launch_core(None, false);
         let session = "019435b7-ae5c-7be2-b081-dc2e37731aa7";
         let (mut opening, offset, _) = assigned_open(Some(session));
         let opening_blob = checkpoint::encode(opening.checkpoint_body());
@@ -741,8 +743,14 @@ pub(crate) mod tests {
     /// point the host already has a position for Load and the runtime
     /// has picked the exact session Open must use.
     fn assigned_open(resume: Option<&str>) -> (Core, u64, Vec<u8>) {
+        assign_open(resume, false)
+    }
+
+    /// Start with the actual sender so the saved plan and every write
+    /// agree on the source from the first checkpoint onwards.
+    fn assign_open(resume: Option<&str>, synthetic_prompt: bool) -> (Core, u64, Vec<u8>) {
         use checkpoint::tests::stdout;
-        let mut core = launch_core(resume);
+        let mut core = launch_core(resume, synthetic_prompt);
         let mut loaded = json!({"v":1,"type":"loaded","version":"0.3.354"});
         if let Some(id) = resume {
             loaded["session"] = json!(id);
@@ -773,7 +781,12 @@ pub(crate) mod tests {
     /// Stop with the launch prompt assigned and another prompt waiting.
     /// Keep the setup writes in the journal to exercise delayed receipts.
     fn assigned_launch() -> (Core, u64, Vec<u8>) {
-        let (mut core, offset, _) = assigned_open(None);
+        assigned_prompt(false)
+    }
+
+    /// Leave the second prompt human even when another agent started the session.
+    fn assigned_prompt(synthetic: bool) -> (Core, u64, Vec<u8>) {
+        let (mut core, offset, _) = assign_open(None, synthetic);
         let offset = finish_setup(&mut core, offset);
         assert!(core.assign(offset));
         let (_, bytes) = core.next_unsent().unwrap();
@@ -948,8 +961,15 @@ pub(crate) mod tests {
     /// supervisor replacement, even with another prompt waiting.
     #[farhelm_testtrace::test]
     fn adoption_preserves_the_assigned_prompt() {
-        let (core, start, bytes) = assigned_launch();
-        check_assigned(core, start, bytes, DriverPhase::Ready);
+        for synthetic in [false, true] {
+            let (core, start, bytes) = assigned_prompt(synthetic);
+            let send: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                send.get("synthetic"),
+                synthetic.then_some(json!(true)).as_ref()
+            );
+            check_assigned(core, start, bytes, DriverPhase::Ready);
+        }
     }
 
     /// The host's input positions decide whether the replacement sends
@@ -1025,7 +1045,7 @@ pub(crate) mod tests {
         use agent_host::protocol::StdinState;
         use checkpoint::tests::stdout;
         for handed_off in [false, true] {
-            let (mut core, start, bytes) = assigned_launch();
+            let (mut core, start, bytes) = assigned_prompt(true);
             let send: Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(send["text"], "fix the build");
             let accepted = if handed_off {
@@ -1042,18 +1062,55 @@ pub(crate) mod tests {
             stdout(&mut core, format!("{reset}\n{init}\n").as_bytes(), 30);
             assert!(core.carried_run().unconfirmed);
             let blob = checkpoint::encode(core.checkpoint_body());
-            let saved = checkpoint::decode(&blob).unwrap();
+            let first_end = core.offset();
+            // A second boundary before the mode receipt closes the Query.
+            // Adoption must still account for the first session's input,
+            // without resending it or issuing the retired mode request.
+            let second = json!({"v":1,"type":"event","event":{"type":"conversation_reset",
+                "session_id":session,"new_conversation_id":uuid::Uuid::new_v4().to_string()}});
+            stdout(&mut core, format!("{second}\n").as_bytes(), 31);
+            let twice = checkpoint::encode(core.checkpoint_body());
+            let saved = checkpoint::decode(&twice).unwrap();
             let driver = Query::restore(saved.driver.clone()).unwrap();
-            let mut next =
+            assert!(driver.unexpected_reset());
+            let mut closed =
                 Core::restore(saved, core.offset(), Box::new(driver), PROTOCOL_CLAUDE).unwrap();
             let mut info = checkpoint::tests::info(accepted, start, StdinState::Open);
             info.end = core.offset();
+            info.checkpoint_offset = info.end;
+            closed.reconcile(&info);
+            assert!(!closed.waits_to_send());
+            // The second transcript has its own recall list. The
+            // durable prompt record still knows how the old write ended.
+            use crate::direct_agent::prompts::PromptState;
+            assert!(closed.undelivered.0.is_empty());
+            assert_eq!(
+                closed
+                    .record
+                    .get(&closed.record.initial_id())
+                    .unwrap()
+                    .state,
+                if handed_off {
+                    PromptState::Uncertain
+                } else {
+                    PromptState::Undelivered
+                }
+            );
+
+            let saved = checkpoint::decode(&blob).unwrap();
+            let driver = Query::restore(saved.driver.clone()).unwrap();
+            let mut next =
+                Core::restore(saved, first_end, Box::new(driver), PROTOCOL_CLAUDE).unwrap();
+            let mut info = checkpoint::tests::info(accepted, start, StdinState::Open);
+            info.end = first_end;
             info.checkpoint_offset = info.end;
             next.reconcile(&info);
             let [launch, later] = next.undelivered.0.as_slice() else {
                 panic!("expected the launch and the waiting prompt for recall");
             };
             assert_eq!(launch.text.as_deref(), Some("fix the build"));
+            assert!(launch.synthetic);
+            assert!(!later.synthetic);
             assert_eq!(launch.uncertain, handed_off);
             assert_eq!(later.prompt_id, "later");
             assert_eq!(later.text.as_deref(), Some("same"));
@@ -1269,13 +1326,28 @@ pub(crate) mod tests {
     /// result. Neither is permission to resend an earlier message.
     #[farhelm_testtrace::test]
     fn launch_precedes_waiters_and_retraction_is_exact() {
-        let (plan, mut q) = start(Some("same".into()));
+        let (mut plan, mut q) = start(Some("same".into()));
+        plan.synthetic_prompt = true;
         for id in ["first", "second"] {
             let mut out = Effects::observed(20);
-            q.input(send(id), 20, &mut out).unwrap();
+            let mut input = send(id);
+            let Input::SendPrompt { synthetic, .. } = &mut input else {
+                unreachable!()
+            };
+            *synthetic = id == "first";
+            q.input(input, 20, &mut out).unwrap();
             assert!(out.outbound.is_empty());
         }
         let mut q = restore(&q);
+        // Matching text must not transfer authorship between queue entries on adoption.
+        assert_eq!(
+            q.queue
+                .listing()
+                .iter()
+                .map(|p| p.synthetic)
+                .collect::<Vec<_>>(),
+            [true, false]
+        );
         let out = step(
             &mut q,
             &plan,
@@ -1283,6 +1355,10 @@ pub(crate) mod tests {
         );
         assert_eq!(out.outbound.len(), 1);
         assert_eq!(out.outbound[0].prompt_id.as_deref(), Some("launch"));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.outbound[0].bytes).unwrap()["synthetic"],
+            true
+        );
         let sdk = out.outbound[0].client_user_message_id.clone().unwrap();
         let mut out = Effects::observed(31);
         q.input(
@@ -1307,6 +1383,12 @@ pub(crate) mod tests {
         assert_eq!(out.read_prompts, ["launch"]);
         assert_eq!(out.outbound.len(), 1);
         assert_eq!(out.outbound[0].prompt_id.as_deref(), Some("second"));
+        assert!(
+            serde_json::from_slice::<Value>(&out.outbound[0].bytes)
+                .unwrap()
+                .get("synthetic")
+                .is_none()
+        );
         assert_ne!(
             out.outbound[0].client_user_message_id.as_deref(),
             Some(sdk.as_str())
@@ -1954,7 +2036,7 @@ pub(crate) mod tests {
                 before.pending_questions.as_slice(),
                 std::slice::from_ref(last)
             );
-            core.on_exited(ChildExit::Code(1), 33);
+            core.on_exited(ChildExit::Code(1), 33, false);
             let Event::Snapshot(after) = core.snapshot() else {
                 panic!("expected snapshot")
             };
@@ -2875,6 +2957,7 @@ pub(crate) mod tests {
             "/folder/a \"quote\".png".into(),
         ];
         let prompt = |id: &str, recordings| Input::SendPrompt {
+            synthetic: false,
             text: String::new(),
             attachments: paths.clone(),
             recordings,
@@ -3051,6 +3134,7 @@ Attached file path: "/folder/a \"quote\".png""#
         assert!(q.available() && !q.clear_available && !q.confirmed);
         let prompt = QueuedPrompt {
             prompt_id: Some("local".into()),
+            synthetic: false,
             text: "hello".into(),
             attachments: vec![],
             recordings: vec![],
@@ -3198,6 +3282,38 @@ Attached file path: "/folder/a \"quote\".png""#
             assert!(q.awaiting_root() && q.unconfirmed_conversation().is_some());
             assert_eq!(expired.dropped_prompts.len() + out.dropped_prompts.len(), 1);
             assert!(!q.queued("wait"));
+        }
+    }
+
+    /// Reset always retires the old transcript. Only a matching command
+    /// or an omitted trigger can release the viewer's held messages, even
+    /// when the supervisor that observed the reset has been replaced.
+    #[farhelm_testtrace::test]
+    fn clear_retains_the_trigger_match_across_adoption() {
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        q.input(Input::NewConversation, 40, &mut Effects::observed(40))
+            .unwrap();
+        let id = q.clearing.as_ref().unwrap().id.clone();
+        for (trigger, unexpected) in [
+            (None, false),
+            (Some(id), false),
+            (Some(uuid::Uuid::new_v4().to_string()), true),
+            (Some("invalid".into()), true),
+        ] {
+            let mut run = restore(&q);
+            let mut event = json!({"type":"conversation_reset","session_id":q.session,
+                "new_conversation_id":uuid::Uuid::new_v4().to_string()});
+            if let Some(id) = trigger {
+                event["user_message_uuid"] = json!(id);
+            }
+            let out = step(&mut run, &plan, json!({"type":"event","event":event}));
+            assert!(out.fresh_transcript);
+            assert_eq!(restore(&run).unexpected_reset(), unexpected);
         }
     }
 
@@ -3428,7 +3544,15 @@ Attached file path: "/folder/a \"quote\".png""#
         );
         assert_eq!(failed.failure.as_ref(), Some(&error));
         assert!(failed.awaiting_root() && !failed.available());
-        step(&mut conflict, &plan, bypass);
+        // The wrong model must not mask a mode conflict before the first turn.
+        bypass["event"]["model"] = json!("different");
+        let stopped = step(&mut conflict, &plan, bypass.clone());
+        assert_eq!(stopped.outbound.len(), 1);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&stopped.outbound[0].bytes).unwrap()["op"],
+            "interrupt"
+        );
+        assert!(step(&mut conflict, &plan, bypass).outbound.is_empty());
         assert_eq!(conflict.failure.as_deref(), Some(MODE));
         assert!(
             conflict
@@ -3473,6 +3597,26 @@ Attached file path: "/folder/a \"quote\".png""#
                 .is_empty()
         );
         assert!(q.checking_auto() && q.queued("next"));
+        // Another reset changes the transcript even after timeout. The
+        // first reset's receipt can never release a prompt into the second.
+        for expired in [false, true] {
+            let mut interrupted = restore(&q);
+            if expired {
+                interrupted.expire(60_030, &mut Effects::observed(60_030));
+            }
+            let another = json!({"type":"event","event":{"type":"conversation_reset",
+                "session_id":session,"new_conversation_id":uuid::Uuid::new_v4().to_string()}});
+            let switched = step(&mut interrupted, &plan, another);
+            assert!(switched.fresh_transcript && switched.withdraw_unsent);
+            let mut adopted = restore(&interrupted);
+            assert!(adopted.valid_clear() && adopted.unexpected_reset());
+            assert_eq!(
+                adopted.failure.as_deref(),
+                Some(if expired { MODE } else { MISMATCH })
+            );
+            assert!(step(&mut adopted, &plan, auto.clone()).outbound.is_empty());
+            assert!(!adopted.available() && !adopted.queued("next"));
+        }
         for timeout in [false, true] {
             let mut failed = restore(&q);
             if timeout {

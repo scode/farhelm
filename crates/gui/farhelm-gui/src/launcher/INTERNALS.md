@@ -14,7 +14,10 @@ R-J3WHH; keep its own checks' authority over a prepared draft, R-AFV1Z) is state
 **Folder field and folder check**
 
 - R-392EN: Automatic folder checks are serial: an edit never admits a second outstanding check, and the latest
-  destination goes out when the current check answers.
+  destination goes out when the current check answers. Refresh the folder after a refused Claude (Farhelm) create or
+  replacement. Keep the last resolved path until the next successful lookup for that key. Discard outstanding replies on
+  refresh and withhold checkout hints until rechecked. Require a fresh press after showing a changed target, including
+  the first resolution for Replace with or an open YOLO question.
 - R-K306Y: Automatic folder checks share the supervisor's two browse workers with manual Browse, so a hung mount can
   stall Browse on that host until it answers (known gap).
 - R-V3TH6: The folder field's dropdown floats on the layer manager's non-focusing popover, so focus and every key stay
@@ -118,20 +121,30 @@ R-J3WHH; keep its own checks' authority over a prepared draft, R-AFV1Z) is state
   choices trigger it.
 - R-T0FGA: Switching to or from a shell makes no escalation comparison. A visible batch compares its starting and ending
   agents. A direct sequence uses R-5RZZ4, skipping shell comparison points (R-4XYRN).
-- R-AVXBQ: Restart with identifies directly integrated agents by stream kind. The offer decides whether an ID is
-  required. When it is, explain that Farhelm can't resume automatically and a failed restart may show the ID it tried.
-  For Codex (Farhelm), even when the field is optional, require a saved root on this host in this folder and tell the
-  user to stop any other session using it first.
+- R-AVXBQ: Restart with identifies directly integrated agents by stream kind. Claude (Farhelm) requires a Resume offer
+  and never takes an ID. For other direct agents the offer decides whether an ID is required. When it is, explain that
+  Farhelm can't resume automatically and a failed restart may show the ID it tried. For Codex (Farhelm), even when the
+  field is optional, require a saved root on this host in this folder and tell the user to stop any other session using
+  it first.
 
 ## Rules
 
 ### R-392EN: Folder checks are serial
 
-An admitted check is not cancelled by a later edit; an unchanged destination is checked once. The launcher keys each
-check by `CheckKey` (folder and connection), arms a deadline 150 ms out (`CHECK_AFTER`), and keeps an answer only while
-it still names the key it asked about (`crates/gui/farhelm-gui/src/launcher/view/folder_check.rs`).
+An edit leaves an admitted check running. Check an unchanged destination once unless a Claude (Farhelm) create or
+replacement was refused. Then check again on reopening, since the same alias may now resolve elsewhere (R-FEC0R).
+Discard outstanding replies. Until a new check succeeds, a retry still carries the last resolved path for this key, even
+if the folder went missing. That path alone cannot confirm a checkout hint. Show a changed target before accepting a
+press on it. For Replace with and for answers to an open YOLO question, show even the first resolution before accepting
+the press. The launcher keys each check by `CheckKey` (folder and connection), arms a deadline 150 ms out
+(`CHECK_AFTER`), and keeps an answer only while it still names the key it asked about
+(`crates/gui/farhelm-gui/src/launcher/view/folder_check.rs`).
 
-enforced_by: test:folder_check_tests.rs::checks_are_serial_and_a_stale_answer_is_discarded,
+enforced_by: test:view_tests.rs::claude_retry_checks_the_same_alias_again,
+test:view_tests.rs::claude_reconnect_retires_a_press_on_the_resolved_folder,
+test:replace_with_tests.rs::claude_replace_waits_for_the_resolved_folder,
+test:view/latest.rs::refresh_retires_the_read_but_keeps_the_target,
+test:folder_check_tests.rs::checks_are_serial_and_a_stale_answer_is_discarded,
 test:view/latest.rs::an_answer_for_a_stale_key_is_dropped
 
 ### R-K306Y: Shared browse workers
@@ -435,13 +448,14 @@ the menu's greyed reason (`entry::restart_with_reason`) both ask `SessionLaunch:
 directly integrated agent by `AgentKind::stream_kind`. They ask the same question so the menu never offers an entry that
 opens nothing, and neither names a harness (R-48XTJ).
 
-The conversation field is required while the session's offer is not `resume`. The offer alone decides this requirement,
-even when the app shows an unsaved conversation ID (R-1DHJ0). For a terminal agent an offer other than `resume` means
-nothing resumable is captured. For a directly integrated agent it can mean, among other states the offer cannot tell
-apart, that nothing is captured yet (the agent never answered its first session request), that the current run's agent
-can continue no conversation and so captures none, or that the session keeps a conversation an earlier run captured
-which its current run cannot continue. The failed Restart's error names the conversation it tried to open, which can
-differ from the one the session kept (the supervisor's `direct_agent` R-A6JEC).
+For Claude (Farhelm), offer Restart with only on `resume` and omit the conversation field. For agents that accept a
+named conversation, require the field on any other offer, even when the app shows an unsaved conversation ID (R-1DHJ0).
+For a terminal agent an offer other than `resume` means nothing resumable is captured. For a directly integrated agent
+it can mean, among other states the offer cannot tell apart, that nothing is captured yet (the agent never answered its
+first session request), that the current run's agent can continue no conversation and so captures none, or that the
+session keeps a conversation an earlier run captured which its current run cannot continue. For agents that accept a
+named conversation, the failed Restart's error names the conversation it tried to open, which can differ from the one
+the session kept (the supervisor's `direct_agent` R-A6JEC).
 
 The conversation entered needs a launch whose agent can continue it. While the current run can continue no conversation,
 the supervisor refuses a Restart with the same launch, named or not (R-A6JEC, `service/core` R-8J5JV). The explanation
@@ -456,6 +470,7 @@ What the editor offers such a launch is the launcher's ordinary per-harness answ
 send a choice the launcher would refuse; Antigravity (Farhelm) has no Custom permission.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::claude_restart_with_requires_capture_and_never_asks_for_an_id,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_requires_a_conversation_while_none_can_be_resumed,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_needs_no_conversation_once_it_can_resume,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_offers_the_launchers_own_choices,

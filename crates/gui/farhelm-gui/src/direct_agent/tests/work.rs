@@ -394,6 +394,7 @@ fn as_snapshot(events: Vec<Event>) -> Event {
 
 fn prompt(text: &str) -> Event {
     Event::UserPrompt {
+        synthetic: false,
         text: text.into(),
         attachments: vec![],
         recordings: vec![],

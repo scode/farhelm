@@ -417,6 +417,7 @@ fn guarded_create(
         host: Some(row.host),
         expected_incarnation,
         cwd: row.info.cwd.clone(),
+        expected_cwd: None,
         title: Some(row.info.title.clone()),
         launch: Some(selection),
         command: None,

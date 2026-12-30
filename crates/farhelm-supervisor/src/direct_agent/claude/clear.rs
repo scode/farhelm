@@ -44,7 +44,16 @@ pub(super) struct Reset {
     /// a transcript switch. Only use this ID to verify that write.
     pub(super) opened: String,
     pub(super) previous: String,
+    /// The host can still owe a receipt from two or more resets ago.
+    /// Only that exact input position may name its original session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pending_write: Option<(u64, String)>,
     trigger: Option<String>,
+    /// The command disappears at setup completion. Retain the match for
+    /// later attachments, including across adoption. Missing proof cannot
+    /// authorize sending an earlier viewer's prompts.
+    #[serde(default)]
+    pub(super) requested: bool,
 }
 
 impl Query {
@@ -150,19 +159,19 @@ impl Query {
         {
             return Ok(());
         }
-        // Mode receipts carry no session ID. A second switch would
-        // let the previous root's receipt authorize the new one.
-        if self.checking_auto() {
-            return Err(MISMATCH);
-        }
+        // Mode receipts carry no session ID. A second switch makes the
+        // outstanding receipt ambiguous, but the new transcript is real
+        // even when we must close the query or it has already timed out.
+        let ambiguous_receipt = self.checking_auto();
         self.advance_clear()?;
         let trigger = event["user_message_uuid"]
             .as_str()
             .filter(|id| valid_uuid(id));
-        let matched = self
-            .clearing
-            .as_ref()
-            .is_some_and(|c| trigger.is_none_or(|id| id == c.id));
+        let matched = self.clearing.as_ref().is_some_and(|c| {
+            // A malformed UUID isn't the same as an omitted trigger.
+            c.stage == Stage::Requested
+                && (event.get("user_message_uuid").is_none() || trigger == Some(c.id.as_str()))
+        });
         if matched {
             self.clearing.as_mut().unwrap().stage = Stage::Reset;
         } else {
@@ -184,8 +193,10 @@ impl Query {
                 .map_or(&self.session, |r| &r.opened)
                 .clone(),
             previous: self.session.clone(),
+            pending_write: self.reset.as_ref().and_then(|r| r.pending_write.clone()),
             conversation: conversation.into(),
             trigger: trigger.map(str::to_owned),
+            requested: matched,
         });
         self.resuming = false;
         self.confirmed = false;
@@ -213,6 +224,9 @@ impl Query {
         let work = self.tasks.project(&self.requests);
         if work.background_count > 0 || work.incomplete {
             out.notice(NoticeKind::Warning, "Background work from the previous conversation may still be running. Use Stop to end it, or Restart when available.".into());
+        }
+        if ambiguous_receipt {
+            return Err(MISMATCH);
         }
         Ok(())
     }
@@ -259,11 +273,13 @@ impl Query {
             let needs_result = reset.trigger.is_some();
             self.observe_mode(event["permissionMode"].as_str());
             if plan.guarded {
-                self.check_model(event["model"].as_str().ok_or(super::MODEL)?)?;
+                // A model mismatch alone closes without interrupting an
+                // idle turn. A conflicting mode always needs the interrupt.
                 if event["permissionMode"] != "auto" {
                     self.close(super::MODE, true, out);
                     return Ok(true);
                 }
+                self.check_model(event["model"].as_str().ok_or(super::MODEL)?)?;
             }
             self.advance_clear()?;
             self.session = id.into();
@@ -326,6 +342,9 @@ impl Query {
             && self.reset.as_ref().is_none_or(|r| {
                 valid_uuid(&r.opened)
                     && valid_uuid(&r.previous)
+                    && r.pending_write
+                        .as_ref()
+                        .is_none_or(|(_, id)| valid_uuid(id))
                     && valid_uuid(&r.conversation)
                     && r.trigger.as_deref().is_none_or(valid_uuid)
                     && (!self.awaiting_root() || !self.confirmed)
