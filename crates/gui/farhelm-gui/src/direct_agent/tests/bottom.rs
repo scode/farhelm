@@ -829,7 +829,8 @@ fn a_shorter_snapshot_comes_up_on_the_prompt() {
         cut.earlier_omitted = true;
         h.attach(DirectAgentOutput::Snapshot(cut));
         h.assert_last("line 3", &edges);
-        let marker = h.row_bounds("Earlier transcript not shown");
+        let marker =
+            h.row_bounds("Earlier messages were omitted to stay within the transcript size limit");
         assert!(marker.bottom() <= h.row_bounds("line 1").top());
         assert!(marker.top() > h.seen().top() + edges.above);
         assert_eq!(h.scroll(), (px(0.), px(0.)));

@@ -14854,6 +14854,79 @@ impl Harness<'_> {
     }
 }
 
+/// Heading levels must stay distinguishable without adding markers to the clipboard.
+/// The first three have successively smaller gaps and the remaining levels share one.
+#[gpui::test]
+fn heading_spacing_and_copy_preserve_the_reply_structure(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: next_revision(),
+            replace: false,
+            text: "start\n# One\n## Two\n### Three\n#### **Four**\n##### Five\n###### Six".into(),
+            observed_at_ms: None,
+        }],
+        None,
+        Vec::new(),
+    ));
+    let mut before = h.row_bounds("start");
+    for (title, gap) in [
+        ("One", 10.),
+        ("Two", 6.),
+        ("Three", 4.),
+        ("Four", 2.),
+        ("Five", 2.),
+        ("Six", 2.),
+    ] {
+        let row = h.row_bounds(title);
+        assert!(
+            (row.top() - before.bottom() - px(gap)).abs() <= px(1.),
+            "{title}: {before:?} {row:?}"
+        );
+        before = row;
+    }
+    h.drag_rows("One", "Six");
+    assert_eq!(
+        h.clipboard_text().as_deref(),
+        Some("One\nTwo\nThree\nFour\nFive\nSix")
+    );
+}
+
+/// Thought formatting must not rewrite examples or turn a literal Markdown link
+/// into a shortened destination when the user copies text from the open drawer.
+#[gpui::test]
+fn thought_selection_keeps_the_fence_and_literal_link(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::ThoughtDelta {
+            item_id: "thinking".into(),
+            revision: next_revision(),
+            replace: false,
+            text: "\n  \n**Plan**\n*Check* `this`\n```\nf(**a, **b)\n```\n[notes](docs/first.md)"
+                .into(),
+        }],
+        None,
+        Vec::new(),
+    ));
+    h.open_work();
+    let thought = h
+        .rows()
+        .iter()
+        .position(|row| {
+            row.drawer
+                .as_ref()
+                .is_some_and(|head| matches!(head.key, FoldKey::Thought(_)))
+        })
+        .expect("a thought drawer");
+    h.click_drawer(thought);
+    h.drag_rows("Check this", "[notes](docs/first.md)");
+    assert_eq!(
+        h.clipboard_text().as_deref(),
+        Some("Check this\n```\nf(**a, **b)\n```\n[notes](docs/first.md)")
+    );
+}
+
 /// When a table leads a reply, its heading carries the age. Copying those rows
 /// should paste clean cells even in the heading's last column.
 #[gpui::test]
@@ -16657,7 +16730,7 @@ fn tagged_reply(n: usize) -> DirectAgentOutput {
 /// change in total rows, which a trim can make zero or negative and so hide new output.
 ///
 /// Spec: six heavy thoughts, each followed by a ten-line reply, sit just under the byte bound. Scrolled up a page, a
-/// seventh thought crosses it, and the oldest items are dropped with the "Earlier transcript not shown" marker; the row
+/// seventh thought crosses it, and the oldest items are dropped with the transcript size limit notice; the row
 /// `a4 line 5` is still where it was, give or take a pixel, and the pill reads `↓ 1 new line`, the new thought's row.
 #[gpui::test]
 fn a_trim_keeps_a_scrolled_up_readers_rows_and_counts_only_new_ones(cx: &mut TestAppContext) {

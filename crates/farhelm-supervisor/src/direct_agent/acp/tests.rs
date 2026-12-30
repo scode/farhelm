@@ -8985,6 +8985,93 @@ fn text_part(text: &str) -> Value {
     json!({ "type": "content", "content": { "type": "text", "text": text } })
 }
 
+/// A missing image and a malformed edit both leave a part out of the
+/// drawer. Only the image lets the other edit's counts stand for the call.
+/// Even a call without any displayable parts must report what it left out.
+#[test]
+fn unshown_tool_parts_preserve_only_known_diff_totals() {
+    let edit = json!({"type":"diff", "path":"/a", "oldText":"old\n", "newText":"one\ntwo\n"});
+    let image = json!({"type":"content", "content":{"type":"image", "data":"AAAA", "mimeType":"image/png"}});
+    let malformed = json!({"type":"diff", "path":"/b", "newText":false});
+    let counts = ToolDiffTotals {
+        added: 2,
+        removed: 1,
+    };
+    for (other, expected) in [(image.clone(), Some(counts)), (malformed, None)] {
+        let (body, totals, omitted) = tool_body(&[edit.clone(), other], false);
+        assert_eq!(body, [body_part(&edit).expect("a readable edit")]);
+        assert_eq!(omitted, 1);
+        assert_eq!(totals, expected);
+    }
+    let terminal = json!({"type":"terminal", "terminalId":"t"});
+    assert_eq!(tool_body(&[image, terminal], false), (vec![], None, 2));
+}
+
+/// An overlong path leaves its edit out of the drawer and the omitted
+/// part count. Its lines still belong in the totals if an image is omitted
+/// or the event needs a cut. A malformed diff makes the totals unknowable.
+/// The path alone never causes totals to appear on the stream.
+#[test]
+fn an_edit_with_an_overlong_path_still_counts_toward_the_total() {
+    use crate::direct_agent::transcript::{MAX_EVENT_BYTES, encoded_len, fit_event};
+    use farhelm_proto::direct_agent::DIRECT_AGENT_MAX_PATH_BYTES;
+
+    // One added line fits the drawer but forces another cut once JSON
+    // escapes it. A recount then would miss the two lines at the long path.
+    let escaped =
+        json!({"type":"diff", "path":"/a", "newText":"\u{1}".repeat(MAX_EVENT_BYTES / 5)});
+    let short = json!({"type":"diff", "path":"/a", "newText":"one\n"});
+    let path = "b".repeat(DIRECT_AGENT_MAX_PATH_BYTES + 1);
+    let hidden = json!({"type":"diff", "path":path, "newText":"one\ntwo\n"});
+    let image = json!({"type":"content", "content":{"type":"image", "data":"AAAA", "mimeType":"image/png"}});
+    let malformed = json!({"type":"diff", "path":"/c", "newText":false});
+    let whole = ToolDiffTotals {
+        added: 3,
+        removed: 0,
+    };
+    for (visible, other, needs_cut, expected) in [
+        (&short, Some(image.clone()), false, Some(whole)),
+        (&short, Some(malformed.clone()), false, None),
+        (&short, None, false, None),
+        (&escaped, Some(image), true, Some(whole)),
+        (&escaped, Some(malformed), true, None),
+        (&escaped, None, true, Some(whole)),
+    ] {
+        let expected_omitted = u32::from(other.is_some());
+        let mut content = vec![visible.clone(), hidden.clone()];
+        content.extend(other);
+        let (body, diff_totals, omitted_parts) = tool_body(&content, false);
+        assert_eq!(body, [body_part(visible).expect("a readable edit")]);
+        assert_eq!(omitted_parts, expected_omitted);
+        let event = DirectAgentOutput::ToolCallFinished {
+            id: call(0),
+            outcome: ToolOutcome::Completed,
+            exit_code: None,
+            finished_at_ms: None,
+            body: Some(body),
+            diff_totals,
+            omitted_parts,
+        };
+        assert_eq!(encoded_len(&event) > MAX_EVENT_BYTES, needs_cut);
+        let fitted = fit_event(event);
+        let [
+            DirectAgentOutput::ToolCallFinished {
+                body: Some(body),
+                diff_totals,
+                omitted_parts,
+                ..
+            },
+        ] = fitted.as_slice()
+        else {
+            panic!("expected a single finish with its drawer")
+        };
+        assert!(
+            matches!(body.as_slice(), [ToolBody::Diff { truncated, .. }] if *truncated == needs_cut)
+        );
+        assert_eq!((*diff_totals, *omitted_parts), (expected, expected_omitted));
+    }
+}
+
 /// The only diff can fall past the drawer's 64th part. Count it on
 /// starts, replacements and finishes even though only the approval
 /// request can show it. The request keeps every changed byte (R-2G0T3).

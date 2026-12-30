@@ -830,3 +830,7 @@ cited rule; nothing here is a current rule.
 - 2026-12-28 (R-2G0T3, R-3CZP5): For a live permission change the maintainer chose to keep a possible bypass apart from
   a confirmed mode. This replaces the 2026-12-14 choice to count a retired switch as made, which now applies only to
   switches from before live permission requests. See plan `prompt-setting-help`.
+- 2026-12-29 (R-PS4ZX) The 2026-12-26 decision to count parts past the 64th in `omitted_parts` now covers ACP content
+  Farhelm can't read or show, including images, terminals and malformed diffs. Dropping them silently made a call look
+  empty or complete. A malformed diff also leaves `diff_totals` unset because counting the other edits could understate
+  the change. See plan `chat-transcript-layout-and-copy`.

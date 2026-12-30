@@ -6325,10 +6325,6 @@ consequences.
   `Core::on_exited` omits an unterminated pre-exit stderr line from the unexpected-exit notice when a descendant keeps
   stderr open past exit (`direct_agent/runtime.rs`).
 
-- [`head-to-tail-preview-toggle-scroll-jump.md`](head-to-tail-preview-toggle-scroll-jump.md) — `ItemRows::body_survivor`
-  treats the trailing head-preview toggle as output line 13, jumping chat scroll up by up to 11 lines when an ACP agent
-  amends a 13–24 line completed command to failed/cancelled (`R-Q76YA`, `direct_agent/transcript.rs`).
-
 - [`agent-host-add-accepts-bare-port.md`](agent-host-add-accepts-bare-port.md) — Non-Tailscale
   `farhelm agent host add user@host:2222` raises an approval card and returns `HostAddAccepted` before Add host's probe
   rejects bare `host:port` (`R-X2H20`, `agent_requests.rs`).

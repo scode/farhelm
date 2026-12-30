@@ -27,12 +27,15 @@
 //!
 //! ## Markdown
 //!
-//! Only replies interpret Markdown (R-Z6HX9). A quote uses the drawer body's rule, a heading loses its leading
+//! Replies interpret Markdown (R-Z6HX9). A quote uses the drawer body's rule, a heading loses its leading
 //! hashes, and a fenced block keeps its contents literally. Inline code and link destinations likewise keep
 //! their punctuation. Emphasis can surround either. A label differing from its destination carries both spellings
 //! until the view builds the escaped sentence. This keeps the fold independent of the arrival of later lines.
 //! The same line fold reveals shortened paths in replies and attachment rows. A tool title follows its drawer.
 //! Keep the model's paths exact so a disclosure always goes back to the original text.
+//!
+//! Thoughts share inline emphasis and code with replies. They keep the agent's link syntax and fences
+//! intact. Their preview starts at the first visible line, even when the first chunk was all whitespace.
 //!
 //! ## Tables
 //!
@@ -568,6 +571,11 @@ impl ItemRows {
         self.toggle == Some(self.rows.start + 1)
     }
 
+    /// Exclusive end of the body lines. A trailing toggle occupies the row where the next line would go.
+    fn body_end(&self) -> usize {
+        self.rows.end - usize::from(self.toggle.is_some() && !self.tail())
+    }
+
     /// Match body lines by their offsets in the retained output, independent of the toggle (R-Q76YA).
     /// The caller handles the header, attachments and items without a body toggle in either layout.
     fn body_survivor(&self, new: &Self, top: usize) -> Option<Survivor> {
@@ -582,15 +590,20 @@ impl ItemRows {
         }
         // On success a leading toggle moves below the body. Hold the line beside
         // it at its own inset instead of scrolling to the end of the command.
-        // Expanding a head preview leaves its first hidden line at the old toggle.
         let old = top.max(first);
         let line = self.earlier + (old - first);
-        let end = new.rows.end - usize::from(new.toggle.is_some() && !new.tail());
+        let old_end = self.body_end();
+        let end = new.body_end();
+        // Expanding a head preview puts the first hidden line at the old toggle.
+        // When a late failure moves the toggle above the body, let the next item hold its place.
+        if old == old_end && !new.tail() && next + line < end {
+            return Some(Survivor::kept(old, next + line));
+        }
         // Output can advance the tail past the top line. In that case keep
         // the first line below it that both previews still show.
         let from = old + new.earlier.saturating_sub(line);
         let to = next + line.saturating_sub(new.earlier);
-        if from < self.rows.end && to < end {
+        if from < old_end && to < end {
             return Some(Survivor::kept(from, to));
         }
         // If collapsing hides the top line, the toggle below it can be the
@@ -603,7 +616,8 @@ impl ItemRows {
             return Some(Survivor::kept(before, after));
         }
         // Disjoint previews can still hold the same depth.
-        if (self.tail() != new.tail() || self.rows.len() == new.rows.len())
+        if old < old_end
+            && (self.tail() != new.tail() || self.rows.len() == new.rows.len())
             && next + (old - first) < end
         {
             return Some(Survivor::stand_in(old, next + (old - first)));
@@ -1834,8 +1848,7 @@ impl Transcript {
 
     /// How many rows the model's own trims have dropped since it was made (from its front, or from just after the
     /// startup notices a trim keeps), rebuilds included. The rows a view has seen appended are its rows plus this count,
-    /// less the "Earlier transcript not shown" marker, which a trim can add but never drops; a snapshot's own cut is not
-    /// counted.
+    /// less the size-limit notice, which a trim can add but never drops. A snapshot's own cut is not counted.
     pub(crate) fn trimmed_rows(&self) -> usize {
         self.trimmed_rows
     }
@@ -1850,7 +1863,7 @@ impl Transcript {
         self.fold_rows
     }
 
-    /// Whether [`Transcript::rows`] starts with the "Earlier transcript not shown" marker: the snapshot was cut or the
+    /// Whether [`Transcript::rows`] starts with the size-limit notice because the snapshot was cut or the
     /// model trimmed itself.
     pub(crate) fn earlier_omitted(&self) -> bool {
         self.earlier_omitted
@@ -2441,7 +2454,7 @@ impl Transcript {
             laid.rows.push(Row::app(
                 Mark::None,
                 Tone::Dim,
-                "Earlier transcript not shown",
+                "Earlier messages were omitted to stay within the transcript size limit",
             ));
         }
         let work = self.work();
@@ -2639,6 +2652,31 @@ impl Transcript {
             )
     }
 
+    /// A gap after this call may have swallowed its finish. Even if the agent is still running,
+    /// there is no reason to promise the reader more details from that call (R-F20D9).
+    fn empty_tool_note(&self, index: usize, call: &ToolCall) -> &'static str {
+        if call.outcome.is_some() {
+            "No details to show"
+        } else if self.closed()
+            || index < self.run_start
+            || self.items[index + 1..].iter().any(|item| {
+                matches!(
+                    item,
+                    Item::Exited { .. }
+                        | Item::Gap { .. }
+                        | Item::Notice {
+                            kind: NoticeKind::OutputLost,
+                            ..
+                        }
+                )
+            })
+        {
+            "No details received"
+        } else {
+            "No details to show yet"
+        }
+    }
+
     /// Count the rows at one slot on either side of a fold change.
     fn row_count(&self, index: usize, open: bool) -> usize {
         let mut rows = Vec::new();
@@ -2731,9 +2769,22 @@ impl Transcript {
             Item::Thought { key, text } => {
                 let lines = layout_lines(text);
                 let stat = count_lines(lines.len());
-                let first = lines.first().cloned().unwrap_or_default();
+                // Start the fence reader at the beginning. The preview itself can open a
+                // fence whose contents are only visible once the user opens the drawer.
+                let mut blocks = ReplyBlocks::default();
+                let mut lines = lines
+                    .into_iter()
+                    .map(|line| {
+                        let place = blocks.read(&line).2;
+                        (line, place)
+                    })
+                    .skip_while(|(line, _)| !has_visible_text(line))
+                    .map(|(line, place)| thought_line(line, place));
+                let first = lines
+                    .next()
+                    .map_or_else(|| RowText::Host(String::new()), |line| body_row(line).text);
                 rows.push(
-                    Row::host(Mark::Fold { open }, Tone::Dim, &first)
+                    Row::with(Mark::Fold { open }, Tone::Dim, first)
                         .prefixed("thinking: ")
                         .stat(RowStat {
                             counts: stat,
@@ -2747,7 +2798,7 @@ impl Transcript {
                         key.clone(),
                         occurrence,
                         &self.folds,
-                        lines.into_iter().skip(1).map(BodyLine::Plain).collect(),
+                        lines.collect(),
                         Preview::Head,
                         None,
                     );
@@ -2816,6 +2867,10 @@ impl Transcript {
                     }
                     if call.omitted_parts > 0 {
                         body.push(BodyLine::Note(parts_not_shown(call.omitted_parts)));
+                    }
+                    if !body.iter().any(BodyLine::visible) {
+                        body.clear();
+                        body.push(BodyLine::Note(self.empty_tool_note(index, call).into()));
                     }
                     drawer_into(
                         rows,
@@ -3126,11 +3181,38 @@ enum BodyLine<'a> {
     /// Farhelm's own words. They never participate in link detection.
     Note(String),
     Plain(String),
+    /// Thought prose only. Tool details and the ask bar keep their original punctuation.
+    Styled(Vec<Span>),
     Text(&'a str),
     /// With a shortened patch a URL can cross the cut. Check these lines as excerpts.
     Fragment(&'a str),
     Removed(&'a str, bool),
     Added(&'a str, bool),
+}
+
+impl BodyLine<'_> {
+    /// Test what the drawer will show. A blank line of command output includes its line
+    /// break here, whereas a line break in a file name is a visible escape (R-67S0N).
+    fn visible(&self) -> bool {
+        match self {
+            Self::Note(text) | Self::Plain(text) => has_visible_text(text),
+            Self::Styled(spans) => spans.iter().any(|span| has_visible_text(&span.text)),
+            Self::Text(line) | Self::Fragment(line) => has_visible_text(&diff_line_shown(line)),
+            // Even an empty changed line shows its sign.
+            Self::Removed(..) | Self::Added(..) => true,
+        }
+    }
+}
+
+/// A thought has no line disclosure. Keep a link's label and destination together
+/// as written, and leave the fences themselves visible along with their contents.
+fn thought_line(line: String, place: Place) -> BodyLine<'static> {
+    if place != Place::Text {
+        return BodyLine::Plain(line);
+    }
+    let mut runs = Vec::new();
+    inline(&line, Inline::default(), false, &mut runs);
+    BodyLine::Styled(runs)
 }
 
 /// The body lines of one tool body part: a diff's path and changed lines, or text output's lines.
@@ -3259,6 +3341,7 @@ pub(super) fn request_copy(request: &PermissionRequest) -> (String, bool) {
         let (prefix, raw) = match &line {
             BodyLine::Note(note) => ("", note.as_str()),
             BodyLine::Plain(path) => ("", path.as_str()),
+            BodyLine::Styled(_) => unreachable!("a permission request cannot contain a thought"),
             BodyLine::Text(raw) | BodyLine::Fragment(raw) => ("", *raw),
             BodyLine::Removed(raw, _) => ("- ", *raw),
             BodyLine::Added(raw, _) => ("+ ", *raw),
@@ -3282,7 +3365,8 @@ pub(super) fn request_copy(request: &PermissionRequest) -> (String, bool) {
     (text, hidden)
 }
 
-/// One body line as an indented row: plain lines dim, a diff's lines with their `-` or `+` and its color.
+/// One body line as an indented row. Thought prose keeps its inline styles in the
+/// drawer's dim text. Diff lines carry a sign and color of their own.
 fn body_row(line: BodyLine<'_>) -> Row {
     match line {
         BodyLine::Note(text) => Row::app(Mark::None, Tone::Dim, text).indented(),
@@ -3292,6 +3376,9 @@ fn body_row(line: BodyLine<'_>) -> Row {
         },
         BodyLine::Text(text) => Row::host(Mark::None, Tone::Dim, &diff_line_shown(text)).indented(),
         BodyLine::Plain(text) => Row::host(Mark::None, Tone::Dim, &text).indented(),
+        BodyLine::Styled(spans) => {
+            Row::with(Mark::None, Tone::Dim, RowText::Markdown(spans)).indented()
+        }
         BodyLine::Removed(text, excerpt) => Row {
             excerpt,
             ..Row::host(Mark::None, Tone::Removed, &diff_line_shown(text))
@@ -3594,11 +3681,16 @@ fn outcome_bytes(outcome: &QuestionOutcome) -> usize {
 
 /// Some whitespace, including U+0085, appears as a visible escape (R-67S0N), so a line holding only that is not blank.
 /// Check after layout so tabs and line breaks still count as separators.
+fn has_visible_text(line: &str) -> bool {
+    farhelm_proto::text::shown_chars(line)
+        .any(|(ch, spelled_out)| spelled_out || !ch.is_whitespace())
+}
+
+/// The first line worth showing as a prompt preview, with its indentation intact.
 pub(super) fn first_prompt_line(text: &str) -> Option<String> {
-    layout_lines(text).into_iter().find(|line| {
-        farhelm_proto::text::shown_chars(line)
-            .any(|(ch, spelled_out)| spelled_out || !ch.is_whitespace())
-    })
+    layout_lines(text)
+        .into_iter()
+        .find(|line| has_visible_text(line))
 }
 
 /// Sort the ranges from R-Q6JN1 before slicing the prompt. Keep the stretches between
@@ -3650,7 +3742,7 @@ fn lines_into(rows: &mut Vec<Row>, lines: Vec<String>, mark: Mark, tone: Tone) {
 /// What the fences around a reply line make of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Place {
-    /// A line opening or closing a code block, which is not drawn.
+    /// A line opening or closing a code block. Replies omit it, thoughts keep it.
     Fence,
     /// Inside a code block, so nothing in it is markup.
     Code,
@@ -3817,11 +3909,19 @@ fn reply_into(
             }
         } else {
             let heading = heading(body);
-            let spans = spans(heading.unwrap_or(body));
-            let mut row = if heading.is_some() {
+            let spans = spans(heading.map_or(body, |(_, text)| text));
+            let mut row = if let Some((level, _)) = heading {
                 Row {
-                    block: Block::Heading,
-                    ..Row::with(mark, Tone::Heading, RowText::Markdown(spans))
+                    block: Block::Heading(level),
+                    ..Row::with(
+                        mark,
+                        if level == 3 {
+                            Tone::Plain
+                        } else {
+                            Tone::Heading
+                        },
+                        RowText::Markdown(spans),
+                    )
                 }
             } else if spans.is_empty()
                 || matches!(spans.as_slice(), [span] if span.text == body && !span.literal_link)
@@ -3881,30 +3981,31 @@ fn cell_spans(cell: &str) -> Vec<Span> {
             cell: true,
             ..Inline::default()
         },
+        true,
         &mut runs,
     );
     runs
 }
 
-/// A markdown heading's text without its markers: one to six `#`, a space, then the text. `None` for any other line,
-/// `#hashtag` and a seven-`#` line included, as markdown reads them. The space may be a tab, which only a line read
+/// A Markdown heading's level and text without its markers. One to six `#` followed by a space
+/// count as a heading. A hashtag and a seven-`#` line don't. The space may be a tab, which only a line read
 /// before its tabs are expanded still has. Only the spaces and tabs around the text go: other whitespace, a lone `\r`
 /// say, is not layout and has to reach the escaping (R-67S0N).
-pub(super) fn heading(line: &str) -> Option<&str> {
+pub(super) fn heading(line: &str) -> Option<(u8, &str)> {
     let level = line.bytes().take_while(|&byte| byte == b'#').count();
     if !(1..=6).contains(&level) {
         return None;
     }
     line[level..]
         .strip_prefix([' ', '\t'])
-        .map(|text| text.trim_matches([' ', '\t']))
+        .map(|text| (level as u8, text.trim_matches([' ', '\t'])))
 }
 
 /// Interpret only closed markup on this line. In particular, an incomplete destination in a
 /// streaming reply mustn't be eaten by an emphasis marker or offered under its label.
 fn spans(line: &str) -> Vec<Span> {
     let mut runs = Vec::new();
-    inline(line, Inline::default(), &mut runs);
+    inline(line, Inline::default(), true, &mut runs);
     runs
 }
 
@@ -4071,7 +4172,8 @@ fn emphasis_end(inner: &str, marker: &str, pairs: &Pairs) -> Result<usize, usize
 
 /// At most one level of each weight and slant. This bounds recursion independently of agent text.
 /// Backticks and link syntax consume their contents as a unit, punctuation and all.
-fn inline(line: &str, within: Inline, runs: &mut Vec<Span>) {
+/// With `links` off, keep even a well-formed link literal, including any emphasis inside its label.
+fn inline(line: &str, within: Inline, links: bool, runs: &mut Vec<Span>) {
     let Inline {
         strong,
         italic,
@@ -4135,7 +4237,7 @@ fn inline(line: &str, within: Inline, runs: &mut Vec<Span>) {
                 continue;
             };
             rest = tail;
-            if prev == Some('!')
+            if !links || prev == Some('!')
                 || label.trim().is_empty()
                 || label.contains('[')
                 || target.is_empty()
@@ -4205,7 +4307,7 @@ fn inline(line: &str, within: Inline, runs: &mut Vec<Span>) {
                 italic: italic || !bold,
                 cell,
             };
-            inline(&inner[..end], within, runs);
+            inline(&inner[..end], within, links, runs);
             rest = &inner[end + marker.len()..];
         } else {
             rest = after;
@@ -4320,7 +4422,8 @@ pub(crate) enum Tone {
 pub(crate) enum Block {
     Text,
     Prompt,
-    Heading,
+    /// The heading level sets weight and spacing without putting the hashes in the copied text.
+    Heading(u8),
     Code,
     TableHead,
     /// A row of a table's body.
@@ -5672,10 +5775,20 @@ mod tests {
         toggle_row(&mut t, 3);
         assert_eq!(
             texts(&inside(&mut t)),
-            ["2 reads", "read a", "read b", "read c", "2 reads"]
+            [
+                "2 reads",
+                "read a",
+                "read b",
+                "read c",
+                "No details to show",
+                "2 reads"
+            ]
         );
         toggle_row(&mut t, 0);
-        assert_eq!(texts(&inside(&mut t)), ["2 reads", "read c", "2 reads"]);
+        assert_eq!(
+            texts(&inside(&mut t)),
+            ["2 reads", "read c", "No details to show", "2 reads"]
+        );
         assert_eq!(
             t.rows().len().cast_signed() - t.fold_rows(),
             5,
@@ -5715,6 +5828,114 @@ mod tests {
             &texts(&inside(&mut t))[1..],
             ["1 read, 1 search", "search c", "read d"]
         );
+    }
+
+    /// A blank first chunk used to hide the preview. Opening the drawer must show the following lines
+    /// once, with the same emphasis as the preview, and never hide a Markdown link's destination.
+    #[test]
+    fn thought_markup_starts_at_the_first_visible_line() {
+        let mut t = Transcript::default();
+        let line = "**plan** *now* `cmd` [label](/a/long/path)";
+        t.apply(thought(&format!("\n \t\n{line}\nnext {line}")));
+        let folded = inside(&mut t);
+        assert_eq!(folded.len(), 1);
+        assert_eq!(folded[0].stat_text().as_deref(), Some("4 lines"));
+        toggle_row(&mut t, 0);
+        let rows = inside(&mut t);
+        assert_eq!(rows[0].text, folded[0].text);
+        assert_eq!(
+            texts(&rows),
+            [
+                "thinking: plan now cmd [label](/a/long/path)",
+                "next plan now cmd [label](/a/long/path)"
+            ]
+        );
+        for row in &rows {
+            let RowText::Markdown(spans) = &row.text else {
+                panic!("missing thought formatting")
+            };
+            assert!(spans.iter().any(|s| s.text == "plan" && s.strong));
+            assert!(spans.iter().any(|s| s.text == "now" && s.italic));
+            assert!(spans.iter().any(|s| s.text == "cmd" && s.code));
+            assert!(spans.iter().any(|s| s.literal_link));
+            assert!(!hides_target(spans) && row.line.is_none());
+        }
+        for (text, preview) in [
+            (" \t\n  ", "thinking: "),
+            ("\n\u{85}\nnext", "thinking: \u{85}"),
+        ] {
+            let mut t = Transcript::default();
+            t.apply(thought(text));
+            assert_eq!(texts(&inside(&mut t)), [preview]);
+        }
+    }
+
+    /// A fence in the preview still protects code in the body. The code and both fences
+    /// keep their spelling, and emphasis starts working again after the closing fence.
+    #[test]
+    fn thought_fences_keep_code_literal() {
+        let mut t = Transcript::default();
+        t.apply(thought("\n```python\nf(**a, **b)\n```\n**done**"));
+        toggle_row(&mut t, 0);
+        let rows = inside(&mut t);
+        assert_eq!(
+            texts(&rows),
+            ["thinking: ```python", "f(**a, **b)", "```", "done"]
+        );
+        assert!(matches!(&rows[1].text, RowText::Host(text) if text == "f(**a, **b)"));
+    }
+
+    /// A tool can finish silently, or its finish can be lost. Only an uninterrupted
+    /// running call should suggest that the reader can wait for details (R-F20D9).
+    #[test]
+    fn empty_tool_drawers_say_whether_details_can_still_arrive() {
+        let start = tool("a", ToolKind::Read);
+        for (after, note) in [
+            (None, "No details to show yet"),
+            (Some(finished("a")), "No details to show"),
+            (
+                Some(DirectAgentOutput::Exited {
+                    code: Some(0),
+                    signal: None,
+                }),
+                "No details received",
+            ),
+            (
+                Some(DirectAgentOutput::OutputGap { omitted: None }),
+                "No details received",
+            ),
+            (
+                Some(notice(NoticeKind::OutputLost, "lost")),
+                "No details received",
+            ),
+        ] {
+            let mut events = vec![start.clone()];
+            events.extend(after);
+            for mut t in live_and_replayed(&events) {
+                toggle_row(&mut t, 0);
+                let rows = inside(&mut t);
+                assert_eq!(rows[1].text, RowText::App(note.into()));
+                assert!(rows[1].indented);
+                assert_eq!(rows[1].tone, Tone::Dim);
+            }
+        }
+        for (raw, expected) in [
+            ("", RowText::App("No details to show yet".into())),
+            ("\t\r\n  \n", RowText::App("No details to show yet".into())),
+            ("\u{85}", RowText::Host("\u{85}".into())),
+        ] {
+            let mut event = start.clone();
+            let DirectAgentOutput::ToolCallStarted { body, .. } = &mut event else {
+                unreachable!()
+            };
+            body.push(ToolBody::Text { text: raw.into() });
+            let mut t = Transcript::default();
+            t.apply(event);
+            toggle_row(&mut t, 0);
+            let rows = inside(&mut t);
+            assert_eq!(rows.len(), 2, "{raw:?}");
+            assert_eq!(rows[1].text, expected);
+        }
     }
 
     /// Expanding reasoning should work just like expanding a tool. Additional chunks and replay keep the full body,
@@ -5938,7 +6159,9 @@ mod tests {
                 }
                 RowText::Work(summary) => summary.text(),
                 RowText::Recording { path, .. } => path.clone(),
-                RowText::Markdown(spans) => spans.iter().map(|span| span.text.as_str()).collect(),
+                RowText::Markdown(spans) => std::iter::once(row.prefix)
+                    .chain(spans.iter().map(|span| span.text.as_str()))
+                    .collect(),
                 RowText::Cells { cells, .. } => cells
                     .iter()
                     .map(|cell| {
@@ -6666,6 +6889,62 @@ mod tests {
         assert_eq!(shown[13], "… 1 more line");
     }
 
+    /// A late failure moves the toggle above the output. Hold the first shared line or, for
+    /// disjoint previews, the same depth. At the old toggle only the following prompt can
+    /// hold the reader's place. Treating the toggle as line 13 would pull the view back up.
+    #[test]
+    fn a_late_failure_keeps_the_reader_in_or_below_the_preview() {
+        for (lines, omitted, more, earlier) in [
+            (20, 0, "… 8 more lines", "… 8 earlier lines"),
+            (
+                23,
+                1,
+                "… 12 more lines (partial)",
+                "… 12 earlier lines (partial)",
+            ),
+        ] {
+            let mut start = long_command(lines);
+            let DirectAgentOutput::ToolCallStarted { omitted_parts, .. } = &mut start else {
+                unreachable!()
+            };
+            *omitted_parts = omitted;
+            let mut t = Transcript::default();
+            t.apply(start);
+            t.apply(finished("x"));
+            t.apply(prompt("after"));
+            toggle_row(&mut t, 0);
+            let completed = t.layout();
+            let head = texts(&completed.rows);
+            assert_eq!(head[2], "out 1");
+            assert_eq!(head[13], "out 12");
+            assert_eq!(head[14], more);
+            assert_eq!(head[15], "after");
+
+            t.apply(ended("x", ToolOutcome::Failed));
+            let failed = t.layout();
+            let tail = texts(&failed.rows);
+            assert_eq!(tail[2], earlier);
+            assert_eq!(tail[15], head[15]);
+            assert_eq!(
+                completed.positions.survivor(&failed.positions, 14),
+                Some(Survivor::kept(15, 15))
+            );
+            let anchor = if omitted == 0 {
+                assert_eq!(tail[3], "out 9");
+                Survivor::kept(10, 3)
+            } else {
+                // The note takes the 24th slot, so even line 12 is gone.
+                assert_eq!(tail[3], "out 13");
+                assert_eq!(tail[14], "1 part not shown");
+                Survivor::stand_in(2, 3)
+            };
+            assert_eq!(
+                completed.positions.survivor(&failed.positions, 2),
+                Some(anchor)
+            );
+        }
+    }
+
     /// One control can move past hundreds of lines on success. Anchor to
     /// the adjacent body line instead, and keep matching the body itself.
     #[test]
@@ -7304,7 +7583,7 @@ mod tests {
     /// counts the rows it dropped, which the view's pill and scroll position need.
     ///
     /// Spec: past [`MAX_ITEMS`] items the oldest go until [`TRIM_ITEMS`] remain, the newest is the last one added, the
-    /// rows start with "Earlier transcript not shown", and the dropped items' rows are counted; the next item added
+    /// rows start with the reason for the trim, and the dropped items' rows are counted. The next item added
     /// drops nothing. Past [`MAX_ITEM_BYTES`] of text the oldest go too, but the newest stays whatever its size.
     #[test]
     fn the_model_drops_its_oldest_items_past_its_bounds_and_says_so() {
@@ -7327,7 +7606,7 @@ mod tests {
         );
         assert_eq!(
             texts(&transcript.rows()).first().map(String::as_str),
-            Some("Earlier transcript not shown")
+            Some("Earlier messages were omitted to stay within the transcript size limit")
         );
         transcript.apply(prompt("one more"));
         assert_eq!(
@@ -7474,7 +7753,7 @@ mod tests {
                         text: "Plan".into(),
                         ..Default::default()
                     }]),
-                    Block::Heading,
+                    Block::Heading(2),
                     Mark::Reply
                 ),
                 (
@@ -7767,7 +8046,7 @@ mod tests {
             expected(&[
                 ("Run this:", Block::Text),
                 ("cargo test", Block::Text),
-                ("Then read", Block::Heading),
+                ("Then read", Block::Heading(1)),
             ])
         );
         assert_eq!(
@@ -7775,7 +8054,7 @@ mod tests {
             expected(&[
                 ("~~~cargo test~~~", Block::Text),
                 ("~~`", Block::Text),
-                ("Next", Block::Heading),
+                ("Next", Block::Heading(1)),
             ])
         );
         assert_eq!(
@@ -7784,7 +8063,7 @@ mod tests {
                 ("~~~", Block::Code),
                 ("````", Block::Code),
                 ("~~~~ text", Block::Code),
-                ("Next", Block::Heading),
+                ("Next", Block::Heading(1)),
             ])
         );
         assert_eq!(
@@ -8435,13 +8714,36 @@ mod tests {
         }
     }
 
+    /// The grid keeps a single font size. Carry the level separately so the view can
+    /// distinguish headings without putting the hashes back in text or clipboard copies.
+    #[test]
+    fn heading_levels_survive_without_the_markers() {
+        for level in 1..=6 {
+            let mut t = Transcript::default();
+            let marks = "#".repeat(usize::from(level));
+            t.apply(said(&format!("{marks} **Title**")));
+            let rows = t.rows();
+            assert_eq!(texts(&rows), ["Title"]);
+            assert_eq!(rows[0].block, Block::Heading(level));
+            assert_eq!(
+                rows[0].tone,
+                if level == 3 {
+                    Tone::Plain
+                } else {
+                    Tone::Heading
+                }
+            );
+            assert!(matches!(&rows[0].text, RowText::Markdown(spans) if spans[0].strong));
+        }
+    }
+
     /// Treating all whitespace alike would hide controls, quote rules and intentional blank code lines.
     /// Skip only leading prose padding and keep the indentation and paragraph breaks after it.
     #[test]
     fn reply_padding_stops_at_the_first_retained_line() {
         for (source, first, block, quoted) in [
             ("    indented", "    indented", Block::Text, false),
-            ("# Title", "Title", Block::Heading, false),
+            ("# Title", "Title", Block::Heading(1), false),
             (">", "", Block::Text, true),
             ("```\n\n```", "", Block::Code, false),
             ("\u{85}", "\u{85}", Block::Text, false),

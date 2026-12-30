@@ -9155,6 +9155,16 @@ fn probed(sentence: HostSentence, probe: Option<TextProbe>) -> HostSentence {
 
 /// The space above a row. The largest starts an exchange. Continuation lines stay on the terminal grid.
 fn row_gap(row: &Row) -> Pixels {
+    // A heading can start halfway through a reply. Give it its own space before
+    // the continuation rule removes it, without changing the terminal font size.
+    if let Block::Heading(level) = row.block {
+        return px(match level {
+            1 => 10.,
+            2 => 6.,
+            3 => 4.,
+            _ => 2.,
+        });
+    }
     px(match row.mark {
         Mark::Prompt => 14.,
         _ if row.block == Block::Prompt => 0.,
@@ -9267,7 +9277,7 @@ pub(super) fn row_sentence_revealed(
 const WRAPPING: usize = 38;
 
 /// A row's sentence, `id` its element id, with its links as transcript row `index`'s: the app's prefix and suffix
-/// around the row's host text, a markdown row's spans each with its emphasis (a heading's text all strong), and every
+/// around the row's host text, a Markdown row's spans each with its emphasis, and every
 /// host value escaped by the host-text element. What the row draws and what a copy of it holds
 /// ([`HostSentence::shown_text`]) are both the sentence.
 ///
@@ -9302,7 +9312,8 @@ fn sentence_revealed(
             sentence.host(&HostText::from_host(text.as_str()))
         }
         RowText::Markdown(spans) => {
-            let heading = row.block == Block::Heading;
+            // Lower levels retain explicit emphasis without making the entire line bold.
+            let heading = matches!(row.block, Block::Heading(1..=3));
             let (drawn, parts) = markdown_sentence(sentence, spans, heading, open, None, revealed);
             markdown = Some(parts);
             drawn
@@ -13593,7 +13604,7 @@ impl DirectAgentView {
     }
 
     /// How many rows the model has appended, given that it lays out as `rows` rows now: every one of them is still
-    /// here, among the rows its trims dropped, or folded away since. The "Earlier transcript not shown" marker is none
+    /// here, among the rows its trims dropped, or folded away since. The transcript size limit notice is none
     /// of them, and neither is a row a fold opened. Counted since the model was made, rebuilds included, so it means
     /// something only against [`DirectAgentView::seen_end`], which a rebuild rebases.
     ///

@@ -175,7 +175,7 @@ use super::driver::{
 use super::prompts::{MAX_MIGRATED_OPEN, PromptQueue, PromptState, QueuedPrompt, QueuedRecording};
 use super::transcript::{
     MAX_KEPT_LABEL, MAX_KEPT_LIST, OUTPUT_LOST_TEXT, clamp_label, clamp_text, context_fits,
-    fit_body, fit_locations, fits_stream_id, tool_wire_id, wire_id, wire_path,
+    fit_body_with_omitted, fit_locations, fits_stream_id, tool_wire_id, wire_id, wire_path,
 };
 use crate::store::DirectConfigOverrides;
 
@@ -5612,7 +5612,7 @@ impl AcpDriver {
         let clean = self.state.calls[index].command_output(fields, permission);
         let (body, diff_totals, omitted_parts) = match &fields.content {
             Some(content) => tool_body(content, clean),
-            None => fit_drawer(known.details.body(), clean),
+            None => fit_drawer(known.details.body(), clean, 0, false),
         };
         out.event(DirectAgentOutput::ToolCallStarted {
             diff_totals,
@@ -7872,11 +7872,22 @@ fn tool_locations(locations: &[AcpLocation]) -> Vec<ToolLocation> {
     )
 }
 
-/// A call's content as its drawer shows it: the parts the stream can show,
-/// fitted to the transcript's event bound ([`fit_body`]). What a permission
-/// request shows is [`Supplied::of`]'s instead, whole or not at all.
+/// Count the parts [`body_part`] couldn't read, even when ACP supplies only
+/// an image. An unreadable diff also makes the edit totals unknowable.
+/// Permission requests take their action from [`Supplied::of`], whole or not at all.
 fn tool_body(content: &[Value], clean: bool) -> (Vec<ToolBody>, Option<ToolDiffTotals>, u32) {
-    fit_drawer(content.iter().filter_map(body_part).collect(), clean)
+    let mut parts = Vec::new();
+    let mut omitted = 0u32;
+    let mut unknown_diffs = false;
+    for part in content {
+        if let Some(body) = body_part(part) {
+            parts.push(body);
+        } else {
+            omitted = omitted.saturating_add(1);
+            unknown_diffs |= part.get("type").and_then(Value::as_str) == Some("diff");
+        }
+    }
+    fit_drawer(parts, clean, omitted, unknown_diffs)
 }
 
 /// Fit the visible text. Otherwise a long series of overwritten progress
@@ -7884,11 +7895,13 @@ fn tool_body(content: &[Value], clean: bool) -> (Vec<ToolBody>, Option<ToolDiffT
 fn fit_drawer(
     mut parts: Vec<ToolBody>,
     clean: bool,
+    omitted: u32,
+    unknown_diffs: bool,
 ) -> (Vec<ToolBody>, Option<ToolDiffTotals>, u32) {
     if clean {
         clean_command_text(&mut parts);
     }
-    fit_body(parts)
+    fit_body_with_omitted(parts, omitted, unknown_diffs)
 }
 
 /// Only a supplied body replaces the drawer and its counts together (R-77XBE).
@@ -8114,8 +8127,8 @@ impl Details {
 /// is left out as well: a permission request repeating its call's title is
 /// no news for the drawer. The driver keeps a diff without the identical
 /// lines around its change ([`diff_as_drawn`], R-BGGMT), and the drawer's
-/// copy is reduced the same way ([`fit_body`]). So a diff whose whole texts
-/// changed only in lines nobody is shown counts as equal too.
+/// copy is reduced the same way ([`fit_body_with_omitted`]). So a diff
+/// whose whole texts changed only in lines nobody is shown counts as equal too.
 ///
 /// A request repeating terminal output can still change the display.
 /// Even after adoption we have the raw action but may have lost the
