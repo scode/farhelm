@@ -21,6 +21,7 @@ use super::dialog_tests::{open_header, open_header_with, painted, push, template
 use super::fields::Draft;
 use crate::components::EditCommand;
 use crate::focus;
+use crate::launcher::entry_tests::check_retained_recipe;
 use crate::layers;
 use crate::test_support::{self, any_open, click, frame, keys, label, meta, settle};
 
@@ -2431,7 +2432,38 @@ fn empty_recipe_menu_explains_where_to_create_one(cx: &mut TestAppContext) {
     assert_eq!(target(cx), Some(environment("", Place::PodmanHost(1))));
 }
 
-/// A recipe or container host the store stops listing must not be lost (the old "(retained)" labels), and since the
+/// An existing template must keep its placement when the catalog can't confirm whether the recipe exists.
+fn check_saved_recipe(cx: &mut TestAppContext, mut snapshot: Vec<CollectionState>, help: &str) {
+    let kept = environment("web", Place::PodmanHost(1));
+    let fields = TemplateFields {
+        kind: Some(LauncherKind::Agent),
+        target: Some(kept.clone()),
+        ..TemplateFields::default()
+    };
+    snapshot.push(crate::launcher::view_tests::fixture_hosts(&[0]));
+    let (mut helm, cx) = open_header_with(cx, &[template("kept", fields)], None, snapshot);
+    open_editor(&mut helm, "template-open-kept", cx);
+    check_retained_recipe(cx, "templates-recipe", "web", help);
+    assert_eq!(target(cx), Some(kept));
+}
+
+/// A slow read must not make an existing recipe look deleted while the user edits the template.
+#[gpui::test]
+fn saved_recipe_stays_named_while_waiting(cx: &mut TestAppContext) {
+    check_saved_recipe(cx, vec![], "Loading recipes…");
+}
+
+/// A failed read explains the error without suggesting that the user recreate the recipe.
+#[gpui::test]
+fn saved_recipe_stays_named_after_a_failed_read(cx: &mut TestAppContext) {
+    check_saved_recipe(
+        cx,
+        vec![crate::launcher::entry_tests::unreadable_recipes()],
+        "Couldn't load recipes: bad<U+202E> data",
+    );
+}
+
+/// A recipe or container host the store stops listing must not be lost, and since the
 /// editor does not check readiness (R-JWW47), New container must be offered when its only host is
 /// unusable, which the launcher's rule would hide. Specified, with only `tl-image` (no container base) and host2
 /// (Podman not installed) listed: a container template of `gone` on host 9 shows both retained labels and keeps both;
@@ -2447,7 +2479,12 @@ fn retained_choices_and_an_unusable_only_host_stay_in_reach(cx: &mut TestAppCont
     let tl_image = recipe("tl-image", json!({"kind": "image", "image": "ubuntu"}));
     let (mut helm, cx) = open_fleet(cx, &[template("kept", kept)], &[1], vec![tl_image]);
     open_editor(&mut helm, "template-open-kept", cx);
-    assert_eq!(value_of(cx, "templates-recipe"), "Unavailable recipe");
+    check_retained_recipe(
+        cx,
+        "templates-recipe",
+        "gone (unavailable)",
+        "Recipe gone is missing. Choose another recipe or create it in Settings → Recipes.",
+    );
     assert_eq!(value_of(cx, "templates-container-host"), "Unavailable host");
     assert_eq!(target(cx), Some(environment("gone", Place::PodmanHost(9))));
 

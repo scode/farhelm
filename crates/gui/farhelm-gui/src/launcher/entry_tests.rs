@@ -11,7 +11,7 @@
 //! titled command session on host9's install that the list hides (as a filter would) while the helm still carries it.
 
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
-use farhelm_proto::ui_channel::{CollectionState, Preferences};
+use farhelm_proto::ui_channel::{Availability, Collection, CollectionState, Preferences};
 use farhelm_proto::{EnvironmentHostView, LaunchPermission, LaunchTarget, Place};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::json;
@@ -1004,6 +1004,17 @@ pub(super) fn environment_window<'a>(
     selected: &str,
     recipe: &str,
 ) -> (FakeHelm, &'a mut VisualTestContext) {
+    window_on(
+        cx,
+        Some(selected),
+        environment_hosts(recipe),
+        vec![catalog()],
+    )
+}
+
+/// The source session can tell Clone its recipe before the catalog arrives. Keep its host independent of the
+/// catalog so tests can exercise that order.
+fn environment_hosts(recipe: &str) -> CollectionState {
     let mut hosts = fixture_hosts(&[0, 4, 8, 10]);
     let environment = EnvironmentHostView {
         name: format!("{recipe} sandbox"),
@@ -1021,7 +1032,7 @@ pub(super) fn environment_window<'a>(
         .find(|entry| entry.key == "11")
         .expect("the fixture lists host11");
     host11.value["environment"] = serde_json::to_value(environment).unwrap();
-    window_on(cx, Some(selected), hosts, vec![catalog()])
+    hosts
 }
 
 /// R-QFTN1: "Clone of a sandbox session targets the recipe for a fresh sandbox with the source's launch and repository
@@ -1047,7 +1058,7 @@ fn clone_of_an_environment_session_starts_a_fresh_one_from_its_recipe(cx: &mut T
 /// R-RHA5A: "a missing recipe or removed place host makes that placement inapplicable", and R-9Y3T0: "A missing recipe
 /// stays unavailable rather than silently choosing another host". Quietly swapping in another recipe would start
 /// something the user did not copy. Specified: with c's sandbox made from `gone`, a recipe the catalog no longer lists,
-/// Clone of c keeps `gone` chosen, drawn as "Unavailable recipe (retained)", and a press says why and sends nothing.
+/// Clone of c keeps `gone` chosen, drawn as "gone (unavailable)", and a press says why and sends nothing.
 #[gpui::test]
 fn a_clone_whose_recipe_is_gone_keeps_it_unavailable(cx: &mut TestAppContext) {
     let (mut helm, cx) = environment_window(cx, "c", "gone");
@@ -1056,8 +1067,14 @@ fn a_clone_whose_recipe_is_gone_keeps_it_unavailable(cx: &mut TestAppContext) {
     assert!(
         crate::session_list::tests::painted(&test_support::frame(cx))
             .iter()
-            .any(|line| line.contains("Unavailable recipe")),
+            .any(|line| line.contains("gone (unavailable)")),
         "the Recipe select keeps it as unavailable"
+    );
+    check_retained_recipe(
+        cx,
+        "launcher-recipe",
+        "gone (unavailable)",
+        "Recipe gone is missing. Choose another recipe or create it in Settings → Recipes.",
     );
     let is_create =
         |command: &FakeCommand| command.path.ends_with("sessions") && command.body.is_some();
@@ -1073,6 +1090,82 @@ fn a_clone_whose_recipe_is_gone_keeps_it_unavailable(cx: &mut TestAppContext) {
         Vec::new(),
         "nothing was sent"
     );
+}
+
+/// The menu row and closed picker each supply their own hover help. Check both via the accessible descriptions
+/// so a generic tooltip left on either one doesn't pass just because the label is right.
+pub(crate) fn check_retained_recipe(
+    cx: &mut VisualTestContext,
+    picker: &'static str,
+    label: &str,
+    help: &str,
+) {
+    if !cx.update(|window, _| window.is_a11y_active()) {
+        cx.simulate_accessibility_activation();
+    }
+    test_support::redraw(cx);
+    let closed = test_support::accessibility_tree(cx);
+    let control = closed
+        .iter()
+        .find(|node| node["element_id"] == picker)
+        .unwrap();
+    assert_eq!(control["aria"]["value"], label);
+    assert_eq!(control["aria"]["description"], help);
+    test_support::click(cx, picker);
+    test_support::redraw(cx);
+    // The raw name in the element id can contain characters escaped by the tree dump's Debug formatter.
+    let open = test_support::accessibility_tree(cx);
+    let option = open
+        .iter()
+        .find(|node| node["aria"]["role"] == "MenuListOption" && node["aria"]["label"] == label)
+        .unwrap_or_else(|| panic!("no option named {label}"));
+    assert_eq!(option["aria"]["description"], help);
+    test_support::keys(cx, "escape");
+}
+
+/// A delayed catalog cannot establish that the copied recipe is gone. Even a name with a hidden character
+/// must stay raw in the draft while the picker spells it out.
+#[gpui::test]
+fn clone_keeps_the_recipe_name_while_waiting(cx: &mut TestAppContext) {
+    let raw = "w\u{202e}eb";
+    let (_helm, cx) = window_on(cx, Some("c"), environment_hosts(raw), vec![]);
+    assert!(clone(cx, "c"));
+    check_retained_recipe(cx, "launcher-recipe", "w<U+202E>eb", "Loading recipes…");
+    assert_eq!(draft(cx).target, Some(sandbox(raw)));
+}
+
+/// Install Recipes as unavailable in the opening snapshot. The loading fixture omits that collection,
+/// so a later fake push cannot put the picker in the failed state.
+pub(crate) fn unreadable_recipes() -> CollectionState {
+    let mut meta = test_support::meta(&[]);
+    meta.availability = Availability::Unavailable {
+        error: "bad\u{202e} data".into(),
+    };
+    CollectionState {
+        collection: Collection::Recipes,
+        meta,
+        entries: vec![],
+    }
+}
+
+/// Both surfaces must explain the read failure safely so a user doesn't replace a recipe that may still exist.
+#[gpui::test]
+fn clone_keeps_the_recipe_name_after_a_failed_read(cx: &mut TestAppContext) {
+    let raw = "w\u{202e}eb";
+    let (_helm, cx) = window_on(
+        cx,
+        Some("c"),
+        environment_hosts(raw),
+        vec![unreadable_recipes()],
+    );
+    assert!(clone(cx, "c"));
+    check_retained_recipe(
+        cx,
+        "launcher-recipe",
+        "w<U+202E>eb",
+        "Couldn't load recipes: bad<U+202E> data",
+    );
+    assert_eq!(draft(cx).target, Some(sandbox(raw)));
 }
 
 /// R-9Y3T0: "With a sandbox session open, New preselects its recipe for a new sandbox with that sandbox's home Folder

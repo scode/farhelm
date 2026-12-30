@@ -43,8 +43,8 @@
 //! An option can be unavailable ([`SelectOption::unavailable`]): drawn dimmed with its reason after its label (" · "
 //! and the reason, the old options' wording), which also opens its accessible description, and impossible to choose;
 //! the arrow keys pass over it. A select whose stored value is no longer among its options can keep showing it, chosen,
-//! until the user picks another ([`Select::retained`]), as the old environment selects did with "Unavailable recipe
-//! (retained)". And a select with nothing chosen shows a placeholder in the closed control ([`Select::placeholder`]),
+//! until the user picks another ([`Select::retained`]), as Recipe does with "web (unavailable)".
+//! A select with nothing chosen shows a placeholder in the closed control ([`Select::placeholder`]),
 //! as the old "Choose a host" and "Choose a recipe" options did. An option can carry a mark drawn before its label, in
 //! the list and in the closed control while it is chosen ([`SelectOption::mark`]), for R-X40DV's New sandbox recipes
 //! "with a cube mark"; a native `<option>` could hold no image, so the old selects had none.
@@ -181,7 +181,7 @@ pub struct Select {
     role: Role,
     options: Vec<SelectOption>,
     chosen: Option<SharedString>,
-    retained: Option<(SharedString, HoverHelp)>,
+    retained: Option<(Line, HoverHelp)>,
     placeholder: Option<SharedString>,
     disabled: bool,
     on_choose: Option<OnChoose>,
@@ -264,10 +264,10 @@ impl Select {
         self
     }
 
-    /// When the chosen value is none of the options (a stored recipe no longer offered), show it anyway: as the list's
-    /// first option, chosen, labelled `label` ("Unavailable recipe (retained)") with hover help `help`, until the user
-    /// picks another. Without this, such a value shows as nothing chosen.
-    pub fn retained(mut self, label: impl Into<SharedString>, help: HoverHelp) -> Self {
+    /// Keep a chosen value missing from the options visible as the list's first option until the user picks another.
+    /// Pass a host sentence for a label naming a stored value ("web (unavailable)") so the list and the closed
+    /// control both escape and isolate it. The closed control still takes its own help from [`Select::new`].
+    pub fn retained(mut self, label: impl Into<Line>, help: HoverHelp) -> Self {
         self.retained = Some((label.into(), help));
         self
     }
@@ -382,13 +382,16 @@ struct Choices {
 impl Choices {
     /// The chosen value can disappear or come back between drawing the control and opening
     /// its list. Apply [`Select::retained`] to each snapshot independently.
-    fn retain_chosen(&mut self, retained: Option<&(SharedString, HoverHelp)>) {
+    fn retain_chosen(&mut self, retained: Option<&(Line, HoverHelp)>) {
         if let (Some(chosen), Some((label, help))) = (&self.chosen, retained)
             && self.entry(chosen).is_none()
         {
             self.entries.insert(
                 0,
-                SelectOption::new(chosen.clone(), label.clone(), help.clone()),
+                SelectOption {
+                    label: label.clone(),
+                    ..SelectOption::new(chosen.clone(), "", help.clone())
+                },
             );
         }
     }
@@ -583,7 +586,7 @@ impl RenderOnce for Select {
 /// Everything the closed control needs to open its list: its state, its anchor and what the list shows.
 struct Opening {
     before_open: Option<RefreshOptions>,
-    retained: Option<(SharedString, HoverHelp)>,
+    retained: Option<(Line, HoverHelp)>,
     state: Entity<SelectState>,
     anchor: Anchor,
     choices: Choices,

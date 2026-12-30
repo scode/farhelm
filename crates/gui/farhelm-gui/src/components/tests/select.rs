@@ -674,9 +674,8 @@ fn shown_value(cx: &mut VisualTestContext) -> Option<SharedString> {
         .and_then(|node| node.value)
 }
 
-/// Why this matters: the launcher's environment selects keep showing a stored value that is no longer offered until
-/// the user picks another, rather than silently showing (and later submitting) the first option, as the old ones did
-/// with "Unavailable recipe (retained)".
+/// A missing choice ("web (unavailable)" in the launcher's Recipe menu) must stay visible until the user picks
+/// another. Quietly substituting the first option could launch a different environment.
 ///
 /// Specified: with "ultra" chosen, which no option is, the closed control shows the retained label; its list starts
 /// with that entry, chosen and focused, then the four options; choosing Low reports "low".

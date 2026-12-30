@@ -243,13 +243,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     concrete Linux and macOS service-stop commands on separate numbered lines when a host is too old to update in place.
     Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/hosts-panel-status-and-actions.md`.
 
-- - **Container and sandbox settings progress, failure times, and missing recipe names.** Name container hosts by
-    display name and list blocking containers when recipe deletion is refused, show Deleting… on the confirmed leftover
-    container or sandbox row during deletion, show Checking…, last-checked times, and a local Refresh beside leftover
-    containers, add timestamps to failed preparation and snapshot build lines, and show the missing recipe's name in the
-    launcher and template editor without misreporting loading or unreadable catalogs. Effort:
-    `efforts/user-experience-tweaks.md`. Plan: `plans/queue/container-and-sandbox-settings-ux.md`.
-
 - - **Terminal file-path linking, cursor/text-size chrome, reconnect/tab feedback, and file/tunnel errors.** Link
     bracketed, table-bordered, option-assigned, and line-ranged terminal file paths; swap the theme's cursor colors for
     contrast over light backgrounds and disable text-size buttons at 9 and 28 with limit tooltips; explain signal exits
