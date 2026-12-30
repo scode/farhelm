@@ -26,8 +26,9 @@
 //! and outcome show beside the version readout, so the menu just closes, as the old one did; and on an SSH host, behind
 //! a separator in the danger red, Uninstall, which removes Farhelm from the host ([`super::uninstall`]), and Remove,
 //! which forgets the host ([`super::remove`]); on a Tensorlake sandbox or a container, Delete sandbox or Delete
-//! container in Remove's place, which deletes the machine after a question that always asks (the same module). Retry,
-//! Adopt, Settings, Uninstall, Remove and Delete are unavailable while the host has work in flight or a run going on.
+//! container in Remove's place, which deletes the machine after a question that always asks (the same module).
+//! Commands waiting for host work explain why under the label and on hover. Remove can still act
+//! during a pending setup sign-in. A change to the visible explanation closes the menu (R-2805S).
 //! While a session launch is in flight anywhere, every command that waits for launches is unavailable too and says so
 //! ([`LaunchHold`]; R-X9EF2): all but Settings, the app's own update check, and Suspend and Resume, which wait only for a
 //! launch on this host.
@@ -162,6 +163,14 @@ pub(super) fn toggle(
 /// commands' own checks, which read the same offers, refuse a press during a launch with a line of their own.
 #[derive(Clone, Copy)]
 struct LaunchHold(bool);
+
+/// A busy command gives the same explanation under its label and on hover. The line can
+/// wrap, so [`HostMenu::unchanged`] has to compare the descriptions as drawn.
+fn explain_busy(item: MenuItem, reason: &'static str) -> MenuItem {
+    item.description(reason)
+        .help(HoverHelp::tooltip(reason))
+        .help_covers_line()
+}
 
 impl LaunchHold {
     fn now(cx: &App) -> Self {
@@ -594,8 +603,9 @@ impl Render for HostMenu {
             return panel;
         };
         let hold = LaunchHold::now(cx);
+        let busy = offered.busy_reason(&view, cx);
         // Retry, first in the old order, in every phase but an environment's deletion.
-        let retry = offered.retry.map(|_| {
+        let retry = offered.retry.map(|enabled| {
             let (menu, host) = (cx.weak_entity(), self.host);
             // On a failed deletion Retry deletes again, and says so in the words the row's details use for it. The press
             // carries which of the two was drawn, so that it never does the other (R-G9KB0).
@@ -614,10 +624,12 @@ impl Render for HostMenu {
                 Role::MenuItem,
             )
             .disabled(blocked.is_some())
-            .when_some(blocked, |item, reason| {
+            // Only the launch leaves the visible line alone. In that case the name carries the
+            // reason. Otherwise the description already says it and the name mustn't repeat it.
+            .when_some(blocked.filter(|_| enabled), |item, reason| {
                 item.accessible_name(crate::components::unavailable_name("Retry", reason))
             })
-            .description(description)
+            .description(blocked.filter(|_| !enabled).unwrap_or(description))
             .help_covers_line()
             .focus(&self.retry_focus)
             .on_click(move |_, window, cx| {
@@ -645,6 +657,7 @@ impl Render for HostMenu {
             };
             let item = MenuItem::new(id, icon, label, HoverHelp::tooltip(help), Role::MenuItem)
                 .disabled(!enabled || launch_refusal.is_some())
+                .when_some(busy, explain_busy)
                 .on_click(move |_, window, cx| {
                     let mark = Mark::take(cx);
                     close(&menu, window, cx);
@@ -682,6 +695,7 @@ impl Render for HostMenu {
                         enabled,
                     )
                     .description_sentence(shown)
+                    .when_some(busy, explain_busy)
                     .focus(&self.adopt_focus)
                     .on_click(move |_, window, cx| {
                         let mark = Mark::take(cx);
@@ -716,6 +730,7 @@ impl Render for HostMenu {
                     offered.retry == Some(true),
                 )
                 .description_sentence(shown)
+                .when_some(busy, explain_busy)
                 .focus(&self.adopt_focus)
                 .on_click(move |_, window, cx| {
                     let mark = Mark::take(cx);
@@ -854,6 +869,7 @@ impl Render for HostMenu {
         .description(description)
         .help_covers_line()
         .disabled(!offered.settings_enabled)
+        .when_some(busy, explain_busy)
         .focus(&self.settings_focus)
         .on_click(move |_, window, cx| {
             // The mark of this click, taken before the menu closes; the dialog names the menu's opener, and closing it
@@ -884,6 +900,7 @@ impl Render for HostMenu {
                 enabled,
             )
             .description("Forget this host")
+            .when_some(busy.filter(|_| !enabled), explain_busy)
             .help_covers_line()
             .danger()
             .focus(&self.remove_focus)
@@ -919,6 +936,7 @@ impl Render for HostMenu {
                 enabled,
             )
             .description(words.host_delete_help())
+            .when_some(busy, explain_busy)
             .danger()
             .focus(&self.delete_focus)
             .on_click(move |_, window, cx| {
@@ -942,6 +960,7 @@ impl Render for HostMenu {
                 enabled,
             )
             .description(super::uninstall::UNINSTALL_HELP)
+            .when_some(busy, explain_busy)
             .help_covers_line()
             .danger()
             .focus(&self.uninstall_focus)

@@ -421,6 +421,15 @@ pub fn has_moved_on(mark: &Mark, cx: &App) -> bool {
     Mark::take(cx) != *mark
 }
 
+/// Recheck a pending request even when the input that cancelled it didn't change the view.
+/// Input bookkeeping can change without a new press, so check [`has_moved_on`] in the callback.
+pub(crate) fn observe_input<V: 'static>(
+    cx: &mut Context<V>,
+    changed: impl FnMut(&mut V, &mut Context<V>) + 'static,
+) -> Subscription {
+    cx.observe_global::<MovedOn>(changed)
+}
+
 /// Whether the press being handled now began after `mark` was taken. For a control that must ignore a press aimed at
 /// what it showed before: take the mark when the frame with the current words or value is on screen, and ask here
 /// from the control's own handler.

@@ -76,7 +76,8 @@
 //!   the control it was opened from (the menu's toggle) only when that control held focus; a press outside does
 //!   nothing. It closes by itself when the registry no longer lists the host, and a save in flight then goes on after
 //!   it closed. Otherwise every save here holds the dialog open while it is out (R-DBKX9, R-KB711): the close controls
-//!   go through the same dismissal hook as Escape ([`dismissed`]). After a field, folder, credentials or tunnel save the
+//!   go through the same dismissal hook as Escape ([`dismissed`]). The footer explains the hold on whichever page
+//!   the user is looking at. After a field, folder, credentials or tunnel save the
 //!   user closes again, since what those report is meant to be read on their page. A close pressed while a switch or an
 //!   icon choice is being saved is remembered instead (`waiting_close`) and goes on by itself once that is saved. If
 //!   it is refused, the dialog stays and shows the refusal ([`HostSettingsDialog::settle_waiting_close`]). Escape with a
@@ -361,6 +362,10 @@ fn dismissed(
     dialog.read(cx).closing.set(false);
     // One host has one operation at a time, so with a choice being saved no other save here is out.
     if saving && !choosing {
+        dialog.update(cx, |dialog, cx| {
+            dialog.close_held = true;
+            cx.notify();
+        });
         return Dismissal::Stay;
     }
     if editing.is_some() && !by_close {
@@ -370,7 +375,10 @@ fn dismissed(
     }
     if choosing {
         let mark = Mark::take(cx);
-        dialog.update(cx, |dialog, _| dialog.waiting_close = Some(mark));
+        dialog.update(cx, |dialog, cx| {
+            dialog.waiting_close = Some(mark);
+            cx.notify();
+        });
         return Dismissal::Stay;
     }
     if unsaved.any() {
@@ -888,14 +896,19 @@ pub(crate) struct HostSettingsDialog {
     /// Kept across page switches so the opened identity, draft and save stay together.
     tunnels: Option<Entity<tunnels::HostTunnelsSection>>,
     /// Set by a close control just before it asks the layer manager to dismiss the dialog, so the dismissal hook can
-    /// tell it from Escape ([`dismissed`]); the hook clears it. A cell, because the hook only reads the dialog: it runs
-    /// outside the dialog's own update, and a close control's handler must not be inside one when it dismisses.
+    /// tell it from Escape ([`dismissed`]); the hook clears it. The control must dismiss outside a dialog update
+    /// because the hook may itself update the dialog.
     closing: std::cell::Cell<bool>,
+    /// A close pressed during an ordinary save. Only a switch or icon save can carry out
+    /// the close later, so this flag belongs to the footer alone.
+    close_held: bool,
     /// The press that asked to close while a switch or an icon choice was being saved ([`dismissed`]). That save's
     /// completion settles it ([`Self::settle_waiting_close`]): any later input means that the user went on with
     /// something else, and the close is dropped (R-NR1D5, R-8E0C9). One host has one operation at a time, so there is
     /// at most one save to wait for, and unlike Settings' own waiting close this one counts nothing.
     waiting_close: Option<Mark>,
+    /// A press anywhere can cancel a remembered close without changing the current page.
+    _input: Subscription,
     /// The refused control whose words the page drawn next scrolls to, because its refusal stopped a waiting close.
     refusal_to_show: Option<ImmediateControl>,
     /// The question asking whether to discard unsaved changes, while it may be open
@@ -913,7 +926,8 @@ pub(crate) struct HostSettingsDialog {
     _children: Vec<Subscription>,
     /// The dialog's own changes and its end, both of which can leave a sign-in with no address to save
     /// ([`HostSettingsDialog::end_superseded_sign_in`]).
-    _sign_in_watches: [Subscription; 2],
+    /// The change observer also retires the close message when a save settles.
+    _dialog_watches: [Subscription; 2],
 }
 
 impl HostSettingsDialog {
@@ -993,7 +1007,20 @@ impl HostSettingsDialog {
             credentials,
             tunnels,
             closing: std::cell::Cell::new(false),
+            close_held: false,
             waiting_close: None,
+            // Even selecting help text cancels the close. Nothing else in the dialog needs
+            // to redraw for that, and the answer from the helm may still be a while coming.
+            _input: focus::observe_input(cx, |dialog: &mut Self, cx| {
+                if dialog
+                    .waiting_close
+                    .as_ref()
+                    .is_some_and(|mark| focus::has_moved_on(mark, cx))
+                {
+                    dialog.waiting_close = None;
+                    cx.notify();
+                }
+            }),
             refusal_to_show: None,
             discard_question: None,
             _discard_closed: None,
@@ -1002,8 +1029,15 @@ impl HostSettingsDialog {
             sign_in: None,
             _pushes: pushes,
             _children: children,
-            _sign_in_watches: [
-                cx.observe_self(Self::end_superseded_sign_in),
+            _dialog_watches: [
+                cx.observe_self(|dialog, cx| {
+                    dialog.end_superseded_sign_in(cx);
+                    // A second save can start before the next frame. Clear the first save's
+                    // message on notification, including those forwarded by the child pages.
+                    if dialog.close_held && !dialog.close_state(cx).0 {
+                        dialog.close_held = false;
+                    }
+                }),
                 cx.on_release(|dialog, cx| dialog.end_sign_in(cx)),
             ],
         }
@@ -1230,7 +1264,7 @@ impl HostSettingsDialog {
     /// refused one keeps the dialog and shows `control`'s page, scrolled to the helm's words: after the close they would
     /// have been readable only in Hosts, where the user may not be looking.
     ///
-    /// The close is deferred, because this runs inside the dialog's update and the dismissal hook reads the dialog.
+    /// The close is deferred, because this runs inside the dialog's update and the dismissal hook needs the dialog.
     fn settle_waiting_close(
         &mut self,
         control: ImmediateControl,
@@ -1241,6 +1275,7 @@ impl HostSettingsDialog {
         let Some(mark) = self.waiting_close.take() else {
             return;
         };
+        // The input observer clears the footer, but may not have run yet when this answer arrives.
         if focus::has_moved_on(&mark, cx) {
             return;
         }
@@ -1827,6 +1862,30 @@ impl Render for HostSettingsDialog {
                 FOOTER_NOTE
             }),
         };
+        if (self.close_held && self.close_state(cx).0)
+            || self
+                .waiting_close
+                .as_ref()
+                .is_some_and(|mark| !focus::has_moved_on(mark, cx))
+        {
+            const WORDS: &str = "Waiting for the save to finish…";
+            // Keyed state lasts only while the band is drawn. Don't scroll back to it on
+            // every redraw once the user has scrolled away.
+            let mut reveal = false;
+            window.use_keyed_state("host-settings-first-wait", cx, |_, _| reveal = true);
+            let status = div()
+                .id("host-settings-waiting")
+                .role(Role::Status)
+                .aria_label(WORDS)
+                .aria_value(WORDS)
+                .text_size(metrics::TEXT_SM)
+                .text_color(theme::color(palette.fg_1))
+                .child(WORDS);
+            frame = frame.footer_band(
+                host_text::announced(status, gpui::accesskit::Live::Polite),
+                reveal,
+            );
+        }
         // What a credential or tunnel save reported is pinned above the footer's answers
         // while that page is shown, so it is seen beside the Save that caused it however far the page is scrolled.
         let outcome = self
@@ -2147,6 +2206,7 @@ impl HostSettingsDialog {
 
     /// One Connection row (`.host-settings-row`): its label, then its value with Edit, or its open field with Save and
     /// Cancel under it; then the helm's words for the field's last refused save, until its next save starts.
+    /// An SSH question can hold Save before the write starts. Only the write reads "Saving…".
     fn field_row(
         &self,
         field: Field,
@@ -2193,12 +2253,13 @@ impl HostSettingsDialog {
             }
             let save = Button::new(
                 format!("host-settings-{key}-save"),
-                "Save",
+                if saving { "Saving…" } else { "Save" },
                 HoverHelp::tooltip(save_help),
                 Role::Button,
             )
             .tier(Tier::Primary)
             .compact()
+            .accessible_name("Save")
             .busy(saving || signing_in)
             .focus(&self.save_focus)
             .on_click(move |_, window, cx| {

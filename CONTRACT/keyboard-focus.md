@@ -966,6 +966,7 @@ test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::a_reruns_question_closes_w
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_sandboxs_rerun_question_closes_when_the_sandbox_is_gone,
 test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::a_changed_run_closes_the_menu_before_uninstall_takes_settings_place,
 test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::a_new_build_a_lost_connection_or_a_greyed_command_leaves_the_menu_as_it_was,
+test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::starting_and_finishing_host_work_close_the_menu,
 test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::a_rerun_that_would_run_something_else_closes_the_menu,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_failed_deletion_closes_the_menu_opened_before_it,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::the_delete_all_question_goes_once_every_host_has_lost_its_targets,

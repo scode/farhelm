@@ -1113,22 +1113,12 @@ fn a_changed_run_closes_the_menu_before_uninstall_takes_settings_place(cx: &mut 
 ///
 /// Specified: with the menu open and focus on Settings, `build-box` reporting a build long enough to wrap, and then
 /// losing its connection, each leave the menu open with the header it had, every command where it was, and focus on
-/// Settings. So does work that starts on a suspended sandbox, after which its Settings opens nothing.
+/// Settings. Starting a session greys Retry without changing its description or moving any command.
 #[gpui::test]
 fn a_new_build_a_lost_connection_or_a_greyed_command_leaves_the_menu_as_it_was(
     cx: &mut TestAppContext,
 ) {
-    let mut listed = reference_hosts();
-    listed.push(host(
-        4,
-        "tensorlake",
-        farhelm_proto::ui_channel::HostStateView::Suspended {
-            observed_at: 0,
-            suspended_by_farhelm_at: None,
-            suspend_cause: farhelm_proto::SuspendCause::Unknown,
-            resume_failed: None,
-        },
-    ));
+    let listed = reference_hosts();
     let (mut helm, _, cx) = open_panel_in_column(cx, vec![hosts(&listed)]);
     cx.simulate_resize(size(px(1600.), px(1400.)));
     test_support::settle(cx);
@@ -1172,14 +1162,106 @@ fn a_new_build_a_lost_connection_or_a_greyed_command_leaves_the_menu_as_it_was(
         before.1,
         "the premise: a menu opened now says something else"
     );
-    keys(cx, "escape");
+    let before = drawn(cx, 2);
+    assert!(takes_clicks(cx, "host-menu-retry"));
+    start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+    assert_eq!(drawn(cx, 2), before);
+    assert!(!takes_clicks(cx, "host-menu-retry"));
+    click(cx, "host-menu-retry");
+    assert_eq!(drawn(cx, 2), before, "the greyed Retry did nothing");
+}
 
+/// A keyboard user can read the reason without hovering. Hover gives the same reason,
+/// and a screen reader should say it just once per command.
+fn assert_busy(cx: &mut VisualTestContext, commands: &[(&'static str, &str)], reason: &str) {
+    let words = painted(&frame(cx));
+    assert!(words.matches(reason).count() >= commands.len(), "{words}");
+    for &(id, name) in commands {
+        assert!(!takes_clicks(cx, id), "{id}");
+        assert_eq!(
+            test_support::spoken_description(cx, name).as_deref(),
+            Some(reason),
+            "{id}"
+        );
+        assert_eq!(hover_help(cx, id).as_deref(), Some(reason), "{id}");
+    }
+}
+
+/// A suspended sandbox has no Update to disappear when a save starts. Even with exactly
+/// the same commands, changing the descriptions can move a command under the pointer.
+/// Both starting and finishing a save must close the open menu.
+#[gpui::test]
+fn starting_and_finishing_host_work_close_the_menu(cx: &mut TestAppContext) {
+    let mut listed = reference_hosts();
+    listed.push(host(
+        4,
+        "tensorlake",
+        HostStateView::Suspended {
+            observed_at: 0,
+            suspended_by_farhelm_at: None,
+            suspend_cause: farhelm_proto::SuspendCause::Unknown,
+            resume_failed: None,
+        },
+    ));
+    let (mut helm, _, cx) = open_panel_in_column(cx, vec![hosts(&listed)]);
+    cx.simulate_resize(size(px(1600.), px(1400.)));
+    test_support::settle(cx);
     click(cx, "host-menu-toggle-4");
-    let before = drawn(cx, 4);
-    start_work(&mut helm, cx, Work::Save, OpKey::host("4"));
-    assert_eq!(drawn(cx, 4), before);
-    click(cx, "host-menu-settings");
-    assert_eq!(drawn(cx, 4), before, "the greyed Settings did nothing");
+    assert!(takes_clicks(cx, "host-menu-settings"));
+    assert!(node(&frame(cx), "host-menu-update").is_none());
+    let id = start_work(&mut helm, cx, Work::Save, OpKey::host("4"));
+    assert!(!any_open(cx));
+    click(cx, "host-menu-toggle-4");
+    assert_busy(
+        cx,
+        &[
+            ("host-menu-retry", "Retry"),
+            ("host-menu-resume", "Resume"),
+            ("host-menu-settings", "Settings"),
+            ("host-menu-delete", "Delete sandbox"),
+        ],
+        crate::hosts::HOST_WORK_PENDING,
+    );
+    helm.reply(id, 200, None);
+    test_support::settle(cx);
+    assert!(!any_open(cx));
+}
+
+/// A run outlives the request that started it. Commands opened during the run
+/// should say which work they're waiting for even with no request outstanding.
+#[gpui::test]
+fn busy_commands_name_the_running_operation(cx: &mut TestAppContext) {
+    for (operation, reason) in [
+        (ProvisioningOperation::Add, "Available when setup finishes"),
+        (
+            ProvisioningOperation::Update,
+            "Available when the update finishes",
+        ),
+        (
+            ProvisioningOperation::Uninstall,
+            "Unavailable while uninstalling",
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let running = run(2, operation, RunStatus::Running);
+        let (_helm, _, cx) = open_panel_in_column(
+            &mut app,
+            vec![hosts(&reference_hosts()), progress(&[running])],
+        );
+        cx.simulate_resize(size(px(1600.), px(1400.)));
+        test_support::settle(cx);
+        click(cx, "host-menu-toggle-2");
+        assert_busy(
+            cx,
+            &[
+                ("host-menu-retry", "Retry"),
+                ("host-menu-settings", "Settings"),
+                ("host-menu-uninstall", "Uninstall"),
+                ("host-menu-remove", "Remove"),
+            ],
+            reason,
+        );
+    }
 }
 
 /// Why this matters: the menu keeps the header it opened with, and an address the user saved can land while it is open,

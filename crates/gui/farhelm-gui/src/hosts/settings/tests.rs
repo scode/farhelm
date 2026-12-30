@@ -232,6 +232,33 @@ fn drawn(cx: &mut VisualTestContext, id: &str) -> bool {
     node(&frame(cx), id).is_some()
 }
 
+const WAITING: &str = "host-settings-waiting";
+
+/// Check before replying to the save. The footer explains a held close to the user
+/// even when the control doing the saving isn't on the current page.
+fn assert_waiting(cx: &mut VisualTestContext) {
+    const WORDS: &str = "Waiting for the save to finish…";
+    assert_eq!(host_work(cx), Some(Work::Save));
+    assert_eq!(
+        node(&frame(cx), WAITING).expect("footer status").role,
+        Some(gpui::Role::Status)
+    );
+    assert!(painted(cx).contains(WORDS));
+    assert_eq!(
+        crate::test_support::announced(cx, WAITING),
+        Some((WORDS.into(), gpui::accesskit::Live::Polite))
+    );
+}
+
+/// The field's button tells a sighted user the save is out while retaining the name
+/// that identifies it to a screen reader.
+fn assert_field_saving(cx: &mut VisualTestContext, id: &str) {
+    assert_eq!(host_work(cx), Some(Work::Save));
+    assert!(node(&frame(cx), id).expect("the field's Save").disabled);
+    assert_eq!(label(cx, id).as_deref(), Some("Save"));
+    assert!(painted(cx).contains("Saving…"));
+}
+
 /// Whether the switch or choice drawn under `id` shows on (pressed); `None` when it is not drawn.
 fn on(cx: &mut VisualTestContext, id: &str) -> Option<bool> {
     node(&frame(cx), id).map(|node| node.toggled == Some(Toggled::True))
@@ -640,7 +667,8 @@ fn copying_tailscale_help_leaves_the_route_and_focus_alone() {
 }
 
 /// A permission's explanation changes as soon as a save starts. Copy must pick up the new words and leave focus
-/// on the switch. The drag itself counts as moving on after Escape, even before the user presses the copy key.
+/// on the switch. The drag itself cancels the waiting close and clears the footer, even before the user presses
+/// the copy key.
 #[test]
 fn selecting_permission_help_cancels_a_waiting_close_without_toggling() {
     const HELP: &str = "host-yolo-without-asking-help";
@@ -683,8 +711,11 @@ fn selecting_permission_help_cancels_a_waiting_close_without_toggling() {
             .update(|_, cx| dialog.read(cx).waiting_close)
             .expect("Escape is waiting for the save");
         assert!(!cx.update(|_, cx| focus::has_moved_on(&close, cx)));
+        assert_waiting(cx);
         select_help(cx, HELP);
         assert!(cx.update(|_, cx| focus::has_moved_on(&close, cx)));
+        assert_eq!(host_work(cx), Some(Work::Save));
+        assert!(!drawn(cx, WAITING), "selection alone cancelled the close");
         copy_key_counts(cx, &saving);
         assert_eq!(focused_id(cx).as_deref(), Some(YOLO));
         assert!(!drawn(cx, "host-yolo-without-asking-busy"));
@@ -1017,8 +1048,8 @@ fn the_tailscale_switch_ignores_a_press_until_its_value_is_on_screen(cx: &mut Te
 /// Specified: a press on the veil over the local host's menu toggle, outside the dialog, only takes the press: no menu
 /// opens, and the dialog, the field and focus in the field stay (the old backdrop took focus out of the dialog; here
 /// the veil leaves it where it was, and the Escape closes the field all the same). Escape in the alias field closes it
-/// with nothing sent, the dialog open and focus on Edit alias; a new alias goes as `{"alias": "box"}`; an emptied field
-/// goes as `{"alias": null}`.
+/// with nothing sent, the dialog open and focus on Edit alias. A new alias goes as `{"alias": "box"}` with Save
+/// reading Saving… while it waits. An emptied field goes as `{"alias": null}`.
 #[gpui::test]
 fn the_alias_saves_and_clears_and_escape_closes_only_its_field(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box(cx);
@@ -1058,6 +1089,7 @@ fn the_alias_saves_and_clears_and_escape_closes_only_its_field(cx: &mut TestAppC
     let (id, path, body) = one_command(&mut helm);
     assert_eq!(path, "/api/hosts/2/alias");
     assert_eq!(body, json!({ "alias": "box" }));
+    assert_field_saving(cx, "host-settings-alias-save");
     push_build_box(&mut helm, |host| host.alias = Some("box".into()), cx);
     helm.reply(id, 200, None);
     settle(cx);
@@ -1173,7 +1205,7 @@ fn a_local_host_pushed_with_an_alias_is_named_by_it(cx: &mut TestAppContext) {
 /// Why this matters: a save in flight must not be abandoned by Escape, or the field would close while the helm may
 /// still refuse the value, and its words would have nowhere to show; the old dialog's Escape followed its field's
 /// Cancel, which is unavailable mid-save. Specified: with the destination's save in flight, Escape sends nothing more,
-/// leaves the dialog and the field open, and the field closes only once the helm answers. The Escape was a key press,
+/// leaves the dialog and the field open, and explains the wait until the helm answers. The Escape was a key press,
 /// so the Save's own move back to Edit does not run (the user moved on since the Save); focus, left on the field that
 /// went, is recovered to the closest remaining control. With Tailscale at the left of its row, the center
 /// of Edit destination is closer to the old field than the center of the switch.
@@ -1192,6 +1224,7 @@ fn escape_while_a_save_is_in_flight_keeps_the_field_open(cx: &mut TestAppContext
     let before_escape = cx.update(|_, cx| focus::Mark::take(cx));
     keys(cx, "escape");
     assert!(cx.update(|_, cx| focus::has_moved_on(&before_escape, cx)));
+    assert_waiting(cx);
     assert_eq!(focused_id(cx).as_deref(), Some("input-state"));
     assert!(helm.commands().is_empty(), "Escape sent nothing");
     assert!(any_open(cx), "the dialog stayed open");
@@ -1209,6 +1242,7 @@ fn escape_while_a_save_is_in_flight_keeps_the_field_open(cx: &mut TestAppContext
     helm.reply(id, 200, None);
     settle(cx);
     assert_eq!(editing(cx), None, "the answer closed it");
+    assert!(!drawn(cx, WAITING));
     assert_eq!(
         focused_id(cx).as_deref(),
         Some("host-settings-edit-destination"),
@@ -1223,7 +1257,8 @@ fn escape_while_a_save_is_in_flight_keeps_the_field_open(cx: &mut TestAppContext
 /// the two behaviors: one never set lets Close stop at the open field, and one left set by a close the hook held makes
 /// the next Escape close the dialog past an open field. Specified: with the destination's field open and untouched and
 /// no save out, the footer's Close closes the dialog; reopened, with the field's save of a typed destination out, the
-/// header's close control and the footer's Close each send nothing and leave the dialog and the field open; once the
+/// header's close control and the footer's Close each send nothing and leave the dialog and the field open. The button
+/// shows Saving… throughout the write, but the footer explains the hold only after a press. Once the
 /// helm answers, Escape in the reopened field closes only the field, and then the footer's Close closes the dialog.
 #[gpui::test]
 fn the_close_controls_pass_an_open_field_but_not_its_save(cx: &mut TestAppContext) {
@@ -1245,8 +1280,11 @@ fn the_close_controls_pass_an_open_field_but_not_its_save(cx: &mut TestAppContex
     keys(cx, "n e w b o x enter");
     let (id, _, _) = one_command(&mut helm);
     assert_eq!(host_work(cx), Some(Work::Save), "the premise: in flight");
+    assert_field_saving(cx, "host-settings-destination-save");
+    assert!(!drawn(cx, WAITING), "nobody tried to close yet");
     for close in ["host-settings-close", "host-settings-footer-close"] {
         click(cx, close);
+        assert_waiting(cx);
         assert!(
             any_open(cx),
             "{close} kept the dialog while the save is out"
@@ -1270,6 +1308,7 @@ fn the_close_controls_pass_an_open_field_but_not_its_save(cx: &mut TestAppContex
     helm.reply(id, 200, None);
     settle(cx);
     assert_eq!(editing(cx), None, "the answer closed the field");
+    assert!(!drawn(cx, WAITING));
 
     // The held closes above must leave no mark behind: an Escape that still read one as a close control's would close
     // the dialog past the field instead of closing the field.
@@ -4336,7 +4375,7 @@ fn typed_destination(cx: &mut VisualTestContext) -> String {
 /// that went on over the save left a refusal with nowhere to show but Hosts, and one that did nothing would look stuck
 /// while a Tailscale change waits seconds for its answer (R-VJ0D4, R-0GZCQ). Specified: with a permission's, the
 /// Tailscale switch's and an icon choice's save out, Escape, the header's close control and the footer's Close each
-/// leave the dialog open and ask nothing, with that save still on the host's key; the helm's push and reply then close
+/// leave the dialog open with a status explaining the wait. The helm's push and reply then close
 /// the dialog with no further input, and nothing more is sent. Pressing the same thing again while the Tailscale change
 /// is out, as an impatient user does, keeps the close waiting rather than counting as having moved on.
 #[gpui::test]
@@ -4377,6 +4416,7 @@ fn a_close_waits_for_a_switch_or_icon_save_then_goes_on(cx: &mut TestAppContext)
                 }
             }
             assert!(any_open(cx), "{route}, {close}: the close waits");
+            assert_waiting(cx);
             assert!(!drawn(cx, "prompt"), "{route}, {close}: asking nothing");
             assert_eq!(host_work(cx), Some(Work::Save), "{route}, {close}");
 
@@ -4394,7 +4434,7 @@ fn a_close_waits_for_a_switch_or_icon_save_then_goes_on(cx: &mut TestAppContext)
 /// Why this matters: a Tailscale change is the one with an ordinary refusal (the helm waits for other work on the host
 /// and then gives up), and a user who flips it and closes used to believe it took effect. The dialog has to come back
 /// to the switch, or its words would sit on a page nobody is looking at (R-VJ0D4, R-0GZCQ). Specified: with the
-/// Tailscale switch's save out, Permissions shown and Escape pressed, the dialog stays; the helm's refusal keeps it
+/// Tailscale switch's save out, Permissions shown and Escape pressed, the dialog explains the wait. A refusal keeps it
 /// open, asks nothing, and shows Connection with the switch back off and the helm's words under it. The next Escape
 /// closes the dialog at once.
 #[gpui::test]
@@ -4406,8 +4446,10 @@ fn a_refused_tailscale_change_keeps_a_waiting_close_open_on_connection(cx: &mut 
     show(cx, Page::Permissions);
     keys(cx, "escape");
     assert!(any_open(cx), "the premise: Escape waits");
+    assert_waiting(cx);
     helm.reply(id, 409, Some(json!("This host is busy")));
     settle(cx);
+    assert!(!drawn(cx, WAITING));
     assert!(any_open(cx), "the refusal keeps the dialog");
     assert!(!drawn(cx, "prompt"), "asking nothing");
     assert_eq!(shown_page(cx), Page::Connection, "on the switch's page");
@@ -4532,8 +4574,8 @@ fn a_refusal_below_the_fold_is_scrolled_into_view_when_it_stops_a_close(cx: &mut
 
 /// Why this matters: the waiting close belongs to the press that asked for it. A user who then goes on with something
 /// else must not have the dialog closed under them when the save answers (R-NR1D5, R-8E0C9). Specified: with a
-/// permission's save out and Escape pressed, showing Appearance keeps the dialog open there once the save is answered,
-/// with nothing asked; the next Escape closes it.
+/// permission's save out and Escape pressed, showing Appearance clears the footer at once. The dialog stays open
+/// there when the save is answered, with nothing asked. The next Escape closes it.
 #[gpui::test]
 fn input_after_a_waiting_close_cancels_it(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box(cx);
@@ -4542,7 +4584,13 @@ fn input_after_a_waiting_close_cancels_it(cx: &mut TestAppContext) {
     let (id, _, _) = one_command(&mut helm);
     keys(cx, "escape");
     assert!(any_open(cx), "the premise: Escape waits");
+    assert_waiting(cx);
     show(cx, Page::Appearance);
+    assert_eq!(host_work(cx), Some(Work::Save));
+    assert!(
+        !drawn(cx, WAITING),
+        "the close was cancelled before the reply"
+    );
     push_build_box(&mut helm, |host| host.yolo_without_asking = true, cx);
     helm.reply(id, 200, None);
     settle(cx);
@@ -5071,7 +5119,7 @@ fn a_replaced_host_freezes_the_tunnels_and_says_it_has_a_new_identity(cx: &mut T
 }
 
 /// Reconnecting during a launch can interrupt it. Refuse until the launch settles, then send the entire list
-/// under the host key and hold every dismissal until the reply, even if the push has already made it clean.
+/// under the host key and explain the held close even on another page, until the reply arrives.
 #[gpui::test]
 fn saving_tunnels_holds_close_and_waits_for_a_launch(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_tunnels(cx);
@@ -5114,9 +5162,11 @@ fn saving_tunnels_holds_close_and_waits_for_a_launch(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "host-tunnels-discard"));
     keys(cx, "escape");
     assert!(any_open(cx));
+    assert_waiting(cx);
     show(cx, Page::Connection);
     for close in ["host-settings-close", "host-settings-footer-close"] {
         click(cx, close);
+        assert_waiting(cx);
         assert!(any_open(cx));
         assert!(!drawn(cx, "prompt"));
     }
@@ -5124,11 +5174,49 @@ fn saving_tunnels_holds_close_and_waits_for_a_launch(cx: &mut TestAppContext) {
     host.outbound_tunnels = Some(saved);
     helm.reply(sent[0].id, 200, Some(json!(host)));
     settle(cx);
+    assert!(!drawn(cx, WAITING));
     show(cx, Page::Tunnels);
     assert!(drawn(cx, "host-tunnels-saved"));
     assert!(!drawn(cx, "host-tunnels-save"));
     keys(cx, "escape");
     assert!(!any_open(cx));
+}
+
+/// An icon click can reach the dialog as soon as the tunnel save releases the host.
+/// A close held by that save must leave no message on the next one, even without an idle frame.
+#[gpui::test]
+fn an_icon_save_does_not_inherit_a_close_held_by_tunnels(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_tunnels(cx);
+    type_remote_port(cx, "8081");
+    click(cx, "host-tunnels-save");
+    let sent = helm.commands();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].method, Method::Put);
+    show(cx, Page::Appearance);
+    keys(cx, "escape");
+    assert_waiting(cx);
+    // GPUI runs observers in registration order before redrawing dirty windows. Capture
+    // the first settled state after the dialog's own observer. By the time settle returns,
+    // a render could already have hidden a late reset.
+    let dialog = dialog(cx);
+    let held = Rc::new(std::cell::Cell::new(None));
+    let _watch = cx.update(|_, cx| {
+        let held = held.clone();
+        cx.observe(&dialog, move |dialog, cx| {
+            let dialog = dialog.read(cx);
+            if held.get().is_none() && !dialog.close_state(cx).0 {
+                held.set(Some(dialog.close_held));
+            }
+        })
+    });
+    helm.reply(sent[0].id, 409, Some(json!("fixture refusal")));
+    settle(cx);
+    assert_eq!(held.get(), Some(false), "clear the hold before redraw");
+    click(cx, "host-icon-rocket");
+    let (_, path, _) = one_command(&mut helm);
+    assert_eq!(path, "/api/hosts/2/appearance");
+    assert_eq!(host_work(cx), Some(Work::Save));
+    assert!(!drawn(cx, WAITING));
 }
 
 /// The reserved port belongs to the listener, so Save should return focus there.

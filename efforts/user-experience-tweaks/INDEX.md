@@ -10,7 +10,7 @@
 - [Credentials and sign-in](#credentials-and-sign-in) (2)
 - [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
-- [Host setup and connections](#host-setup-and-connections) (12)
+- [Host setup and connections](#host-setup-and-connections) (10)
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (2)
 - [Launch templates](#launch-templates) (1)
@@ -198,10 +198,6 @@
   the app, say to restart the supervisor on a host, but no control, command or page says how, and quitting the app does
   not do it.
 
-- [`host-settings-close-dead-during-save.md`](host-settings-close-dead-during-save.md) — While Host settings is saving,
-  which can take 20 seconds, Close, the x and Escape do nothing and nothing says why; for a destination or alias the
-  dialog does not even say that it is saving.
-
 - [`unreachable-host-row-cannot-be-dismissed.md`](unreachable-host-row-cannot-be-dismissed.md) — A host that the user
   has switched off on purpose keeps a "1 host needs attention: Unreachable, retrying" panel above the sessions for as
   long as it is off.
@@ -209,10 +205,6 @@
 - [`offline-machine-lists-every-container.md`](offline-machine-lists-every-container.md) — When a machine that runs
   containers goes offline, the sidebar lists it and every container on it, suspended ones too, as separate hosts that
   are "Unreachable, retrying".
-
-- [`busy-host-menu-greys-without-reason.md`](busy-host-menu-greys-without-reason.md) — While a host is being set up or
-  updated, its menu greys Retry, Settings, Uninstall, Remove and Delete, but each still describes what it does and none
-  says why or for how long.
 
 ## Installation and updates
 
