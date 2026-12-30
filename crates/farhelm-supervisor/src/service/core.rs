@@ -92,8 +92,8 @@ use super::launch_artifacts::{
 };
 use super::session_hosts::{UnreadTabs, Untold};
 use super::sweep::{
-    Reaped, ScopeUnits, StopFailure, SweepTarget, TabReapAnchor, launch_scope_unit,
-    reap_process_tree, stop_live_agent,
+    CleanupAction, Reaped, ScopeUnits, StopFailure, SweepTarget, TabReapAnchor, cleanup_failure,
+    launch_scope_unit, reap_process_tree, stop_live_agent,
 };
 use super::teardown::{GuardedDelete, can_defer_main_probe};
 use super::terminals::{
@@ -3235,6 +3235,9 @@ impl DestinationResolution {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionSnapshot {
     pub kind: AgentKind,
+    /// The generic agent kind alone cannot identify a shell. Retain
+    /// the launch's own classification for Restart's recovery advice.
+    pub is_shell: bool,
     /// The durable launch category. A command can declare the same agent kind as a composed agent launch.
     pub launch_kind: LaunchKind,
     pub resume_template: Option<Vec<String>>,
@@ -3279,6 +3282,7 @@ impl SessionSnapshot {
         self.restart_offer.unavailable_reason(
             self.kind,
             self.launch_kind,
+            self.is_shell,
             ended,
             &self.persistent_hook_setup,
         )
@@ -5142,6 +5146,16 @@ enum Reconciliation {
 }
 
 impl SessionEntry {
+    /// Stop and Delete must describe the program whose liveness they
+    /// checked. A generic agent kind alone cannot identify a shell.
+    pub(super) fn program_name(&self) -> &'static str {
+        if self.info.launch.is_shell() {
+            "shell"
+        } else {
+            "agent"
+        }
+    }
+
     /// Missing agent and tab records share the same directory retry.
     fn needs_launch_directory(&self) -> bool {
         self.run.recovery == LaunchRecovery::FolderUnreadable
@@ -5461,6 +5475,12 @@ pub(crate) struct RunCells {
     pub(crate) activity: Arc<std::sync::Mutex<ActivitySample>>,
 }
 
+/// Stop, Delete and both Restart paths can encounter the same retained
+/// launch without a terminal. Only the caller knows which action failed.
+pub(super) fn failed_program_check(why: String) -> String {
+    format!("could not check whether the failed session's program is still running ({why})")
+}
+
 impl RunCells {
     /// [`Self::leftover_child`] as a sweep root: the remembered process if
     /// the process table still shows that very process running, `None` when
@@ -5469,7 +5489,7 @@ impl RunCells {
     /// still run (R-TMNM3).
     pub(crate) fn leftover_child_root(&self) -> Result<Option<crate::hosts::ProcessRoot>, String> {
         match self.leftover_child {
-            Some(child) => child.recheck(),
+            Some(child) => child.recheck().map_err(failed_program_check),
             None => Ok(None),
         }
     }
@@ -9362,6 +9382,7 @@ impl Supervisor {
             resume_argv,
             kind: snapshot.kind,
             launch_kind: row.launch.launch_kind(),
+            is_shell: row.launch.is_shell(),
             resume_template: snapshot.resume_template,
             captured_conversation: captured,
             generation: row.generation,
@@ -13997,7 +14018,7 @@ impl Supervisor {
                      something it started may still be running unlisted"
                 );
                 error = error.context(format!(
-                    "additionally, the new agent's process tree could not be swept ({sweep:#}); \
+                    "additionally, the new program's process tree could not be swept ({sweep:#}); \
                      something it started may still be running with no session record left"
                 ));
             }
@@ -14018,7 +14039,7 @@ impl Supervisor {
                      it may now be running unlisted"
                 );
                 error = error.context(format!(
-                    "additionally, {} could not be ended ({kill_err:#}); the agent may still be \
+                    "additionally, {} could not be ended ({kill_err:#}); the program may still be \
                      running with no session record left",
                     terminal.description()
                 ));
@@ -14056,7 +14077,7 @@ impl Supervisor {
                     "could not reap the process tree of a create whose confirmation failed"
                 );
                 result = result.context(format!(
-                    "additionally, the new agent's process tree could not be swept ({sweep:#})"
+                    "additionally, the new program's process tree could not be swept ({sweep:#})"
                 ));
             }
             if killed.is_ok() {
@@ -14074,11 +14095,11 @@ impl Supervisor {
                 warn!(
                     session = %id, error = %format!("{kill_err:#}"),
                     "could not end the session's terminal after its DB insert failed; \
-                     the agent may still be running, so its launching record is retained"
+                     the program may still be running, so its launching record is retained"
                 );
                 result = result.context(format!(
                     "additionally, could not end {} for session {id} after the DB insert \
-                     failed ({kill_err:#}); the agent may still be running, so session {id} \
+                     failed ({kill_err:#}); the program may still be running, so session {id} \
                      is kept as a launching record rather than deleted",
                     terminal.description()
                 ));
@@ -14993,10 +15014,7 @@ impl Supervisor {
             .map_err(|why| {
                 RequestError::new(
                     ErrorKind::Internal,
-                    format!(
-                        "not restarting — could not check whether the failed session's agent is \
-                         still running ({why})"
-                    ),
+                    format!("Nothing was restarted. Farhelm {why}. Try again."),
                 )
             })?
             .map(|root| (root.pid, root.start));
@@ -15056,7 +15074,7 @@ impl Supervisor {
                     failure => {
                         return Err(RequestError::new(
                             ErrorKind::Internal,
-                            format!("not relaunching: {}", failure.message()),
+                            failure.message(CleanupAction::Restart),
                         )
                         .into());
                     }
@@ -15093,7 +15111,9 @@ impl Supervisor {
             .await;
             self.notify_podman_cleanup(&entry, Reaped::from_result(&reaped))
                 .await;
-            reaped.context("reaping the prior run's leftover descendants before relaunching")?;
+            reaped.map_err(|error| {
+                anyhow::Error::msg(cleanup_failure(&error, CleanupAction::Restart))
+            })?;
         }
         host_restart::retire_gone_launch_records(outstanding.gone_current_records).await;
 
@@ -16338,6 +16358,7 @@ impl Supervisor {
         mode: DeleteMode,
     ) -> anyhow::Result<(Option<String>, Option<GuardedDelete>)> {
         use farhelm_proto::DeleteGuard;
+        let program = entry.program_name();
         // A direct agent's host that its runtime found is not the session's
         // is one no Delete ends, guarded or not: refuse while everything is
         // still in place rather than after the teardown (R-NNGTQ, R-FYA95).
@@ -16428,9 +16449,11 @@ impl Supervisor {
                 )
                 .into());
             }
-            let reason = "This session's launch was never confirmed, so its agent or shell may still be running and nothing was deleted";
+            let reason = format!(
+                "This session's launch was never confirmed, so its {program} may still be running and nothing was deleted"
+            );
             return Err(mode
-                .refusal(&records.damaged, Some(reason.into()))
+                .refusal(&records.damaged, Some(reason))
                 .expect("an unconfirmed launch always refuses")
                 .into());
         }
@@ -16445,14 +16468,14 @@ impl Supervisor {
             match terminal.probe() {
                 Ok(TerminalProbe::Running(_)) if require_ended => {
                     return Ok((
-                        Some("this session's agent is still running".to_string()),
+                        Some(format!("this session's {program} is still running")),
                         None,
                     ));
                 }
                 Ok(_) => {}
                 Err(error) => {
                     uncertain = Some(format!(
-                        "Farhelm can't tell whether this session's agent is still running ({error:#}), so nothing was deleted"
+                        "Farhelm can't tell whether this session's {program} is still running ({error:#}), so nothing was deleted"
                     ))
                 }
             }
@@ -16466,7 +16489,7 @@ impl Supervisor {
                 Some(false) => {}
                 Some(true) => {
                     return Ok((
-                        Some("this session's agent is still running".to_string()),
+                        Some(format!("this session's {program} is still running")),
                         None,
                     ));
                 }
@@ -16502,7 +16525,10 @@ impl Supervisor {
                         LastOutcome::Launching
                     ))
         {
-            return Ok((Some("this session's agent is still running".into()), None));
+            return Ok((
+                Some(format!("this session's {program} is still running")),
+                None,
+            ));
         }
         if guard != DeleteGuard::Unconditional {
             // Count first, then check uncertainty. A running tab that
@@ -18314,11 +18340,11 @@ impl Supervisor {
         match (swept, unread) {
             (Ok(_), None) => Ok(()),
             (Ok(_), Some(why)) => Err(anyhow::anyhow!(
-                "could not check whether the new agent is still running: {why}"
+                "could not check whether the new program is still running: {why}"
             )),
             (Err(sweep), None) => Err(sweep),
             (Err(sweep), Some(why)) => Err(sweep.context(format!(
-                "could not check whether the new agent is still running: {why}"
+                "could not check whether the new program is still running: {why}"
             ))),
         }
     }
@@ -21349,6 +21375,7 @@ pub(crate) mod tests {
         SessionSnapshot {
             kind,
             launch_kind: LaunchKind::Agent,
+            is_shell: false,
             resume_template,
             captured_conversation,
             generation: 0,
@@ -21401,6 +21428,7 @@ pub(crate) mod tests {
             match offer.unavailable_reason(
                 snapshot.kind,
                 snapshot.launch_kind,
+                snapshot.is_shell,
                 false,
                 &snapshot.persistent_hook_setup,
             ) {
@@ -22664,8 +22692,13 @@ pub(crate) mod tests {
             .restart_session(id, false, None, None)
             .await
             .expect_err("an unconfirmed prior scope must block the relaunch");
+        let message = format!("{error:#}");
         assert!(
-            format!("{error:#}").contains("leftover descendants"),
+            message.contains("Nothing was restarted.")
+                && message.contains("still reports a group of processes")
+                && message.contains("Try again.")
+                && !message.contains("in a minute")
+                && message.ends_with(&crate::scope::unit_name(id, 0).unwrap()),
             "the refusal names the unconfirmed cleanup: {error:#}"
         );
         assert_eq!(

@@ -2008,10 +2008,13 @@ impl RestartOffer {
     /// The launch kind distinguishes a missing stored command from an explicit choice on a command launch.
     /// Check the stored launch for old Grok first. Its shared integration kind cannot
     /// distinguish a compatibility refusal ([`OLD_GROK_RESTART_UNAVAILABLE`]) from a missing report.
+    /// Shells share the generic agent kind with other programs, so only
+    /// the stored launch can tell us when to offer a fresh shell.
     pub fn unavailable_reason(
         self,
         kind: AgentKind,
         launch_kind: LaunchKind,
+        is_shell: bool,
         ended: bool,
         hook_setup: &PersistentHookSetup,
     ) -> Option<String> {
@@ -2022,6 +2025,10 @@ impl RestartOffer {
         };
         let reason = match self {
             RestartOffer::Resume => return None,
+            _ if is_shell => return Some(
+                "This shell has no conversation to resume; Replace in the app starts a fresh shell"
+                    .into(),
+            ),
             RestartOffer::NotCaptured => {
                 match kind.stream_kind() {
                     StreamKind::DirectAgent => {
@@ -2646,12 +2653,13 @@ impl StreamKind {
 /// remains distinguishable from an agent that exited on its own.
 pub const STOP_ANNOTATION: &str = "stopped by user";
 
-/// A user Stop that ended the launch before its agent finished starting.
+/// A user Stop before the session's program finished starting.
 ///
-/// The supervisor chooses this only from an unconsumed launch spec after the
-/// terminal ended. The annotation remains free text on the wire: older clients
-/// show it verbatim, though their compact icon recognizes only [`STOP_ANNOTATION`].
-pub const STOP_BEFORE_START_ANNOTATION: &str = "stopped before the agent finished starting";
+/// See R-V9P78 for the supervisor's evidence and R-VJNMX for mixed builds.
+pub const STOP_BEFORE_START_ANNOTATION: &str = "stopped before it finished starting";
+
+/// Match the earlier spelling in stored and remote rows (R-ZKTPS).
+pub const LEGACY_STOP_BEFORE_START_ANNOTATION: &str = "stopped before the agent finished starting";
 
 /// Which of a session's terminals an `Attach` targets (PLAN_M4.md item 1).
 /// Before version 6 a session had exactly one terminal, so `Attach` named
@@ -7858,6 +7866,35 @@ mod tests {
         let _ = resolved;
     }
 
+    /// Bash has no agent conversation. Every refusal should lead back to
+    /// the app's shell replacement action, without changing an offered Resume.
+    #[farhelm_testtrace::test]
+    fn shell_restart_refusals_explain_how_to_start_a_fresh_shell() {
+        for offer in [
+            RestartOffer::Resume,
+            RestartOffer::NotCaptured,
+            RestartOffer::NoConversationReporting,
+            RestartOffer::NoResumeCommand,
+        ] {
+            let reason = offer.unavailable_reason(
+                AgentKind::Generic,
+                LaunchKind::Agent,
+                true,
+                true,
+                &PersistentHookSetup::NotRequested,
+            );
+            assert_eq!(reason.is_none(), offer == RestartOffer::Resume);
+            if let Some(reason) = reason {
+                assert!(
+                    reason.contains("Replace in the app")
+                        && reason.contains("fresh shell")
+                        && !reason.contains("agent"),
+                    "{reason}"
+                );
+            }
+        }
+    }
+
     /// A command can declare Muse for reporting without opting into Resume. An older composed Muse launch can
     /// report conversations too, but its missing stored resume command was never a choice on the Command tab.
     #[farhelm_testtrace::test]
@@ -7869,6 +7906,7 @@ mod tests {
                     AgentKind::Muse,
                     LaunchKind::Agent,
                     false,
+                    false,
                     &PersistentHookSetup::Installed
                 )
                 .as_deref(),
@@ -7879,6 +7917,7 @@ mod tests {
                 .unavailable_reason(
                     AgentKind::Muse,
                     LaunchKind::Command,
+                    false,
                     false,
                     &PersistentHookSetup::Installed
                 )
@@ -7899,7 +7938,7 @@ mod tests {
             (AgentKind::Custom, LaunchKind::Agent),
         ] {
             let reason = RestartOffer::NotCaptured
-                .unavailable_reason(kind, launch, false, &PersistentHookSetup::Installed)
+                .unavailable_reason(kind, launch, false, false, &PersistentHookSetup::Installed)
                 .unwrap();
             assert!(reason.contains("Replace"), "{reason}");
             assert!(!reason.contains("Restart with"), "{reason}");
@@ -7917,7 +7956,7 @@ mod tests {
         ] {
             let reason = |setup| {
                 RestartOffer::NotCaptured
-                    .unavailable_reason(kind, LaunchKind::Agent, false, setup)
+                    .unavailable_reason(kind, LaunchKind::Agent, false, false, setup)
                     .expect("there is no conversation to resume")
             };
             let missing = reason(&PersistentHookSetup::NotRequested);
@@ -8004,6 +8043,7 @@ mod tests {
                         kind,
                         LaunchKind::Agent,
                         false,
+                        false,
                         &PersistentHookSetup::Installed,
                     )
                     .unwrap();
@@ -8025,6 +8065,7 @@ mod tests {
                     kind,
                     LaunchKind::Agent,
                     false,
+                    false,
                     &PersistentHookSetup::Installed,
                 )
                 .unwrap();
@@ -8032,6 +8073,7 @@ mod tests {
                 .unavailable_reason(
                     kind,
                     LaunchKind::Agent,
+                    false,
                     true,
                     &PersistentHookSetup::Installed,
                 )
@@ -8104,6 +8146,7 @@ mod tests {
                     .unavailable_reason(
                         AgentKind::AntigravityAcp,
                         LaunchKind::Agent,
+                        false,
                         ended,
                         &PersistentHookSetup::Installed,
                     )
@@ -11021,6 +11064,7 @@ mod tests {
                     .unavailable_reason(
                         AgentKind::Codex,
                         LaunchKind::Agent,
+                        false,
                         false,
                         &PersistentHookSetup::Installed
                     )

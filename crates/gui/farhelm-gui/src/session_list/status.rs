@@ -226,8 +226,8 @@ impl Ended {
 /// The mark a compact row draws in its status column for an ended session, in place of the live dot: the old
 /// `EndedStatusIcon`'s four shapes. R-FPF2W: compact mode's icons "are distinct for stopped, exited, interrupted and
 /// error". Stopped is not a status of its own (a user's Stop yields an exit with an annotation), so it is told apart
-/// from a plain exit by the annotation alone, as the old row did: either of the two stop annotations the supervisor
-/// writes.
+/// from a plain exit by the annotation alone, as the old row did: including the older startup wording
+/// saved in existing rows or sent by a host running an earlier version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EndedGlyph {
     Stopped,
@@ -243,7 +243,9 @@ impl EndedGlyph {
         match &row.info.status {
             SessionStatus::Exited { .. } => match row.info.annotation.as_deref() {
                 Some(
-                    farhelm_proto::STOP_ANNOTATION | farhelm_proto::STOP_BEFORE_START_ANNOTATION,
+                    farhelm_proto::STOP_ANNOTATION
+                    | farhelm_proto::STOP_BEFORE_START_ANNOTATION
+                    | farhelm_proto::LEGACY_STOP_BEFORE_START_ANNOTATION,
                 ) => Some(EndedGlyph::Stopped),
                 _ => Some(EndedGlyph::Exited),
             },

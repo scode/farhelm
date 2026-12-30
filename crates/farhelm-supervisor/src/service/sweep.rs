@@ -237,15 +237,22 @@ impl OutOfReach {
             for unit in pending {
                 let reason = match tokio::time::timeout_at(deadline, scopes.exists(unit)).await {
                     Ok(Ok(false)) => continue,
-                    Ok(Ok(true)) => anyhow::anyhow!(
-                        "systemd scope {unit} is still loaded after shutdown. Check `systemctl --user status {unit}` on the host, end any remaining processes, and try again."
+                    Ok(Ok(true)) => SweepDiagnostic::with_advice(
+                        format!("systemd scope {unit} is still loaded after shutdown"),
+                        format!(
+                            "Check `systemctl --user status {unit}` on the host, end any remaining processes, and try again."
+                        ),
                     ),
-                    Ok(Err(error)) => anyhow::anyhow!(
-                        "couldn't check systemd scope {unit} after shutdown ({error:#}). Check `systemctl --user status` on the host and try again."
+                    Ok(Err(error)) => SweepDiagnostic::with_advice(
+                        format!("couldn't check systemd scope {unit} after shutdown ({error:#})"),
+                        "Check `systemctl --user status` on the host and try again.",
                     ),
-                    Err(_) => anyhow::bail!(
-                        "timed out checking systemd scope {unit} after shutdown. Try again in a minute."
-                    ),
+                    Err(_) => {
+                        return Err(SweepDiagnostic::with_advice(
+                            format!("timed out checking systemd scope {unit} after shutdown"),
+                            "Try again.",
+                        ));
+                    }
                 };
                 unresolved.push((unit, reason));
             }
@@ -267,9 +274,13 @@ impl OutOfReach {
     }
 }
 
-impl std::fmt::Display for OutOfReach {
+/// The process IDs still matter after the seal, even though there's
+/// no point asking the user to end the processes by hand.
+struct SurvivorEvidence<'a>(&'a OutOfReach);
+
+impl std::fmt::Display for SurvivorEvidence<'_> {
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.blocked_scopes.as_slice() {
+        match self.0.blocked_scopes.as_slice() {
             [] => {}
             [unit] => write!(output, "systemd scope {unit} is still loaded, and ")?,
             units => write!(
@@ -279,16 +290,16 @@ impl std::fmt::Display for OutOfReach {
             )?,
         }
         let pids: Vec<String> = self
+            .0
             .survivors
             .keys()
             .take(MAX_REPORTED_ERRORS)
             .map(u32::to_string)
             .collect();
-        match (pids.as_slice(), self.survivors.len() - pids.len()) {
+        match (pids.as_slice(), self.0.survivors.len() - pids.len()) {
             ([only], 0) => write!(
                 output,
-                "process {only} runs as another user, for example through sudo, so Farhelm can't \
-                 stop it. End it in a terminal on that host, then try again."
+                "process {only} runs as another user, for example through sudo, so Farhelm can't stop it"
             ),
             (_, omitted) => {
                 write!(output, "processes {}", pids.join(", "))?;
@@ -296,15 +307,51 @@ impl std::fmt::Display for OutOfReach {
                     write!(output, " and {omitted} more")?;
                 }
                 output.write_str(
-                    " run as another user, for example through sudo, so Farhelm can't stop them. \
-                     End them in a terminal on that host, then try again.",
+                    " run as another user, for example through sudo, so Farhelm can't stop them",
                 )
             }
         }
     }
 }
 
+impl std::fmt::Display for OutOfReach {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let object = if self.survivors.len() == 1 {
+            "it"
+        } else {
+            "them"
+        };
+        write!(
+            output,
+            "{}. End {object} in a terminal on that host, then try again.",
+            SurvivorEvidence(self)
+        )
+    }
+}
+
 impl std::error::Error for OutOfReach {}
+
+/// Keep both bounded reports when aggregating would otherwise bury a
+/// remedy inside the evidence. Neither is an OutOfReach verdict, so
+/// Delete cannot recover from a partial failure (R-6NT3B).
+#[derive(Debug, thiserror::Error)]
+#[error("{ordinary}")]
+struct SweepDiagnostic {
+    ordinary: String,
+    evidence: String,
+}
+
+impl SweepDiagnostic {
+    /// Keep the ordinary remedy out of the evidence when a blocked
+    /// scope fails its last check after the session's hosts end.
+    fn with_advice(evidence: String, advice: impl std::fmt::Display) -> anyhow::Error {
+        Self {
+            ordinary: format!("{evidence}. {advice}"),
+            evidence,
+        }
+        .into()
+    }
+}
 
 /// Upper bound on the wait between `SIGTERM` and the SIGSTOP-quiesce step
 /// in [`kill_process_tree`], and between `SIGTERM` and `SIGKILL` in
@@ -1669,7 +1716,13 @@ async fn kill_process_tree_with_grace(
         Some(survivors) if errors.is_empty() => return Err(survivors.into()),
         // Beside another fault this is one more line of the report, first
         // because it is the one the user can act on.
-        Some(survivors) => errors.insert(0, survivors.to_string()),
+        Some(survivors) => {
+            errors.insert(0, survivors.to_string());
+            let ordinary = format!("process-tree kill hit {}", summarize_errors(&errors));
+            errors[0] = SurvivorEvidence(&survivors).to_string();
+            let evidence = format!("process-tree kill hit {}", summarize_errors(&errors));
+            return Err(SweepDiagnostic { ordinary, evidence }.into());
+        }
         None => {}
     }
     if errors.is_empty() {
@@ -1958,6 +2011,189 @@ pub(crate) async fn reap_recorded_scope(
     .await
 }
 
+/// A failed manager probe has a retry cache. An unanswered check of an
+/// individual unit does not, even when that check also timed out.
+#[derive(Debug, Default)]
+struct ScopeCleanup {
+    manager: Option<crate::scope::NoManager>,
+    units: Vec<String>,
+    loaded: bool,
+    timed_out: bool,
+    unanswered: bool,
+    swept_clean: bool,
+    sweep_error: Option<anyhow::Error>,
+    diagnostic: String,
+}
+
+/// Keep the complete operational detail for logs and non-interactive
+/// callers. Only the manager probe is a source: exposing a partial
+/// OutOfReach verdict here would let Delete recover from an unknown unit.
+impl std::fmt::Display for ScopeCleanup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.diagnostic)
+    }
+}
+
+impl std::error::Error for ScopeCleanup {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.manager.as_ref().map(|why| why as _)
+    }
+}
+
+/// A positive probe can outlive the manager. A subsequent unit query
+/// still fails with NoManager, but its timeout never enters the probe cache.
+#[derive(Debug, thiserror::Error)]
+#[error("checking whether the user manager still answers")]
+pub(crate) struct ManagerQuery;
+
+/// Restart probes immediately. A tab may already be on the supervisor's
+/// retry list, and its internal name must stay out of the reply.
+#[derive(Clone, Copy)]
+pub(crate) enum CleanupAction<'a> {
+    Stop,
+    Restart,
+    Delete,
+    /// A second Delete returns the seal without repeating cleanup (R-YNYEV).
+    SealedDelete,
+    Tab {
+        stage: &'a str,
+        retry: bool,
+    },
+}
+
+impl CleanupAction<'_> {
+    /// A scope failure supplies its own retry timing. Keep the manual
+    /// step for other users' processes, but omit it too after the seal
+    /// (R-YNYEV). A blocked scope's final check happens after shutdown,
+    /// so only a survivor can contribute a nested SweepDiagnostic here.
+    fn sweep_detail(self, error: &anyhow::Error) -> String {
+        let evidence = if let Some(survivors) = error.downcast_ref::<OutOfReach>() {
+            SurvivorEvidence(survivors).to_string()
+        } else if let Some(report) = error.downcast_ref::<SweepDiagnostic>() {
+            report.evidence.clone()
+        } else {
+            return format!("{error:#}");
+        };
+        if matches!(self, Self::SealedDelete) {
+            evidence
+        } else {
+            format!(
+                "{evidence}. Use a terminal on that host to end any listed process running as another user"
+            )
+        }
+    }
+
+    /// Only a timed-out probe delays a second attempt (R-EJ80N).
+    pub(crate) fn retry_advice(self, manager: Option<crate::scope::NoManager>) -> &'static str {
+        use crate::scope::NoManager::*;
+        match (self, manager) {
+            (Self::SealedDelete, _) => {
+                "Deleting the sandbox or container will end any remaining processes."
+            }
+            (Self::Tab { retry: true, .. }, _) => "Farhelm will keep trying.",
+            (Self::Tab { .. }, Some(TimedOut)) => "Try closing the tab again in a minute.",
+            (Self::Tab { .. }, Some(Unusable | NoScopes)) => {
+                "Once `systemctl --user status` works on the host, try closing the tab again."
+            }
+            (Self::Tab { .. }, None) => "Try closing the tab again.",
+            (Self::Stop | Self::Delete, Some(TimedOut)) => "Try again in a minute.",
+            (_, Some(Unusable | NoScopes)) => {
+                "Once `systemctl --user status` works on the host, try again."
+            }
+            _ => "Try again.",
+        }
+    }
+}
+
+/// The sweep can miss even the foreground program (R-TMNM3). Say what
+/// it found and leave the unit names at the end for diagnosis.
+pub(crate) fn cleanup_failure(error: &anyhow::Error, action: CleanupAction<'_>) -> String {
+    use CleanupAction::*;
+    let manager = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<crate::scope::NoManager>())
+        .copied();
+    let scope = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<ScopeCleanup>());
+    let mut parts = Vec::new();
+    if let Tab { stage, .. } = action {
+        parts.push(stage.to_owned());
+    } else {
+        // A generic error below already includes the entire cause chain.
+        // Only a translated failure needs its Podman report restored.
+        if (scope.is_some() || manager.is_some())
+            && let Some(report) = error
+                .chain()
+                .find_map(|cause| cause.downcast_ref::<ReapError>())
+        {
+            parts.push(format!("{report}."));
+        }
+        if matches!(action, Restart) {
+            parts.push("Nothing was restarted.".into());
+        }
+        if scope.is_none() && manager.is_none() {
+            let detail = match action {
+                SealedDelete => format!(
+                    "Farhelm couldn't confirm that everything this session started has ended. {} Details: {}",
+                    action.retry_advice(None),
+                    action.sweep_detail(error)
+                ),
+                Delete => format!(
+                    "Farhelm couldn't confirm that everything this session started has ended, so the session was kept: {error:#}"
+                ),
+                _ => format!(
+                    "Farhelm couldn't confirm that everything this session started has ended: {error:#}"
+                ),
+            };
+            parts.push(detail);
+            return parts.join(" ");
+        }
+        parts.push(if scope.is_some_and(|s| s.swept_clean) {
+            "Farhelm found no remaining processes it could identify, but couldn't confirm that everything this session started has ended.".into()
+        } else {
+            "Farhelm couldn't confirm that everything this session started has ended.".into()
+        });
+        if matches!(action, Delete) {
+            parts.push("The session was kept.".into());
+        }
+    }
+    if let Some(why) = manager {
+        parts.push(format!("{why}."));
+    }
+    if let Some(scope) = scope {
+        if scope.loaded {
+            parts.push(
+                "The host still reports a group of processes after Farhelm tried to stop it."
+                    .into(),
+            );
+        }
+        if scope.timed_out {
+            parts.push("The host took too long to answer a check for remaining processes.".into());
+        }
+        if scope.unanswered {
+            parts.push("The host couldn't report whether processes remain.".into());
+        }
+        if !matches!(action, Tab { .. })
+            && let Some(other) = &scope.sweep_error
+        {
+            parts.push(format!(
+                "Farhelm also couldn't finish checking processes: {}.",
+                action.sweep_detail(other).trim_end_matches('.')
+            ));
+        }
+    }
+    let retry = manager
+        .filter(|why| *why != crate::scope::NoManager::TimedOut || !error.is::<ManagerQuery>());
+    parts.push(action.retry_advice(retry).into());
+    if !matches!(action, Tab { .. })
+        && let Some(scope) = scope
+    {
+        parts.push(format!("Systemd: {}", scope.units.join(", ")));
+    }
+    parts.join(" ")
+}
+
 /// Keep the machine-wide walk lazy and injectable: tests can refuse any
 /// invocation, proving that scope-only cleanup does not enumerate processes.
 /// Production supplies the unchanged portable sweep through the sole wrapper.
@@ -2006,10 +2242,12 @@ where
     // not excuse skipping a scope the launch had). The sweep still runs.
     let mut needs_sweep = units.needs_sweep;
     let scope_only = units.scope_only;
+    let mut failure = ScopeCleanup::default();
     let mut scope_errors: Vec<String> = Vec::new();
     let hangup_main = units.hangup_main;
     let usable = if units.has_recorded() {
-        scopes.reprobe().await.is_ok()
+        failure.manager = scopes.reprobe().await.err();
+        failure.manager.is_none()
     } else {
         scopes.available().await
     };
@@ -2029,6 +2267,7 @@ where
                 "this launch or tab ran in a scope but this host's systemd user manager is not \
                  usable now, so the scope cannot be checked"
             );
+            failure.units.push(unit.clone());
             scope_errors.push(format!(
                 "scope {unit} could not be checked because this host's systemd user manager is \
                      not usable now, so its cgroup may still hold processes"
@@ -2058,6 +2297,13 @@ where
                 if e.still_loaded {
                     blocked_scopes.push(unit.clone());
                 }
+                failure.units.push(unit.clone());
+                failure.loaded |= e.still_loaded;
+                match e.query_failure {
+                    Some(crate::scope::ProbeFailureShape::Timeout) => failure.timed_out = true,
+                    Some(crate::scope::ProbeFailureShape::Error) => failure.unanswered = true,
+                    None => {}
+                }
                 scope_errors.push(e.message);
             }
         }
@@ -2066,9 +2312,11 @@ where
 
     if scope_only {
         return match scope_error {
-            Some(error) => Err(anyhow::anyhow!(
-                "the recorded scope could not be confirmed gone ({error})"
-            )),
+            Some(error) => {
+                failure.diagnostic =
+                    format!("the recorded scope could not be confirmed gone ({error})");
+                Err(failure.into())
+            }
             None => Ok(report),
         };
     }
@@ -2085,15 +2333,18 @@ where
     }
 
     let swept = match (sweep(validated).await, scope_error) {
-        (Ok(()), Some(e)) => Err(anyhow::anyhow!(
-            "the process-tree sweep found no survivors, but the named cgroup \
-             scope(s) could not be confirmed gone ({e})"
-        )),
+        (Ok(()), Some(e)) => {
+            failure.swept_clean = true;
+            failure.diagnostic = format!(
+                "the process-tree sweep found no survivors, but the named cgroup scope(s) could not be confirmed gone ({e})"
+            );
+            Err(failure.into())
+        }
         (Ok(()), None) => Ok(()),
         (Err(mut sweep), Some(e)) => {
             // A single unknown scope, or a sweep that couldn't inspect a
-            // process, must keep Delete from closing the hosts. Flatten
-            // those errors so a downcast cannot recover a partial verdict.
+            // process, must keep Delete from closing the hosts. The nested
+            // error is for display only, never a source or a partial verdict.
             if usable
                 && blocked_scopes.len() == scope_errors.len()
                 && let Some(survivors) = sweep.downcast_mut::<OutOfReach>()
@@ -2102,9 +2353,10 @@ where
                 survivors.blocked_scopes = blocked_scopes;
                 Err(sweep)
             } else {
-                Err(anyhow::anyhow!(
-                    "a cgroup scope also could not be fully torn down ({e}): {sweep:#}"
-                ))
+                failure.diagnostic =
+                    format!("a cgroup scope also could not be fully torn down ({e}): {sweep:#}");
+                failure.sweep_error = Some(sweep);
+                Err(failure.into())
             }
         }
         (Err(sweep), None) => Err(sweep),
@@ -2402,6 +2654,7 @@ async fn kill_scope_with_grace(
             errors.extend(advisory);
             Err(ScopeFailure {
                 still_loaded: e.still_loaded,
+                query_failure: e.query_failure,
                 message: format!(
                     "tearing down cgroup scope {unit} hit {}",
                     summarize_errors(&errors)
@@ -2444,6 +2697,7 @@ async fn wait_for_scope_to_retire(
 #[derive(Debug)]
 struct ScopeFailure {
     still_loaded: bool,
+    query_failure: Option<crate::scope::ProbeFailureShape>,
     message: String,
 }
 
@@ -2471,6 +2725,9 @@ async fn confirm_scope_gone(
         };
         if tokio::time::Instant::now() >= deadline {
             let still_loaded = why_not_gone.is_none();
+            let query_failure = why_not_gone
+                .as_ref()
+                .map(crate::scope::classify_probe_failure);
             let error = match why_not_gone {
                 Some(e) => e.context(format!(
                     "could not confirm scope {unit} was collected within \
@@ -2483,6 +2740,7 @@ async fn confirm_scope_gone(
             };
             return Err(ScopeFailure {
                 still_loaded,
+                query_failure,
                 message: format!("{error:#}"),
             });
         }
@@ -2545,16 +2803,18 @@ pub(crate) enum StopFailure {
 }
 
 impl StopFailure {
-    /// The user-facing wording for this failure, worded so the reader can
-    /// tell what actually happened to their agent. Kept here rather than at
-    /// the call sites so `StopSession` and restart report the same failure
-    /// the same way.
-    pub(crate) fn message(&self) -> String {
+    /// Both Stop and Restart report what stopped. The action determines
+    /// whether a second attempt must wait for a cached timeout to expire.
+    pub(crate) fn message(&self, action: CleanupAction<'_>) -> String {
         match self {
             StopFailure::Unrecorded(e) => {
-                format!("recording the stop failed, so nothing was killed: {e:#}")
+                if matches!(action, CleanupAction::Restart) {
+                    format!("Farhelm couldn't record the stop, so nothing was restarted: {e:#}")
+                } else {
+                    format!("recording the stop failed, so nothing was killed: {e:#}")
+                }
             }
-            StopFailure::Sweep(e) => format!("{e:#}"),
+            StopFailure::Sweep(e) => cleanup_failure(e, action),
             StopFailure::UnrecordedOutcome(e) => format!(
                 "the session was stopped, but recording that outcome failed, so it may list \
                  as a plain exit: {e:#}"
@@ -2652,6 +2912,111 @@ pub(crate) async fn stop_live_agent(
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    /// Only a manager probe timeout is cached. The same timeout on a
+    /// unit query must never tell the user to wait or imply a survivor.
+    /// Restart always probes afresh, even after a cached timeout.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn cleanup_advice_distinguishes_manager_probes_from_unit_queries() {
+        use crate::scope::{FakeProbe, NoManager, ScopeManager};
+        use CleanupAction::*;
+        for probe in [true, false] {
+            for why in [NoManager::TimedOut, NoManager::Unusable] {
+                let answer = match (probe, why) {
+                    (false, _) => FakeProbe::Usable,
+                    (true, NoManager::TimedOut) => FakeProbe::TimedOut,
+                    _ => FakeProbe::Absent,
+                };
+                let scopes = ScopeManager::fake_probing(vec![answer], Arc::new(|_| {}));
+                if !probe {
+                    assert!(scopes.available().await);
+                    scopes.fail_questions(Some(why));
+                }
+                let error = reap_process_tree_with_sweep(
+                    &scopes,
+                    ScopeUnits::recorded(Some("private.scope".into())),
+                    None,
+                    "test",
+                    None,
+                    || {},
+                    |_| async { Ok(()) },
+                )
+                .await
+                .expect_err("the recorded group was never confirmed gone");
+                assert_eq!(error.chain().any(|cause| cause.is::<NoManager>()), probe);
+                for action in [
+                    Stop,
+                    Restart,
+                    Delete,
+                    Tab {
+                        stage: "Tab cleanup failed.",
+                        retry: false,
+                    },
+                ] {
+                    let message = cleanup_failure(&error, action);
+                    let tab = matches!(action, Tab { .. });
+                    assert_eq!(
+                        message.contains("in a minute"),
+                        probe && why == NoManager::TimedOut && !matches!(action, Restart),
+                        "{message}"
+                    );
+                    assert_eq!(
+                        message.contains("systemctl --user status"),
+                        probe && why == NoManager::Unusable,
+                        "{message}"
+                    );
+                    assert_eq!(message.contains("private.scope"), !tab, "{message}");
+                    assert!(
+                        !message.contains("still loaded") && !message.contains("still reports"),
+                        "{message}"
+                    );
+                    if !probe {
+                        assert_eq!(
+                            message.contains("took too long"),
+                            why == NoManager::TimedOut,
+                            "{message}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// A recorded-only cleanup has no process sweep. A second failure
+    /// during a full sweep must also survive alongside the probe result.
+    #[farhelm_testtrace::test]
+    async fn incomplete_cleanup_never_claims_the_program_stopped() {
+        for scope_only in [true, false] {
+            let scopes = crate::scope::ScopeManager::fake(false, Arc::new(|_| {}));
+            let mut units = ScopeUnits::recorded(Some("private.scope".into()));
+            units.scope_only = scope_only;
+            let error = reap_process_tree_with_sweep(
+                &scopes,
+                units,
+                None,
+                "test",
+                None,
+                || {},
+                |_| async {
+                    assert!(!scope_only);
+                    anyhow::bail!("could not read process information.")
+                },
+            )
+            .await
+            .unwrap_err();
+            let message = cleanup_failure(&error, CleanupAction::Delete);
+            assert!(!message.contains("program stopped"), "{message}");
+            assert!(
+                message.contains("session was kept") && message.contains("systemctl --user status"),
+                "{message}"
+            );
+            assert_eq!(
+                message.contains("could not read process information"),
+                !scope_only,
+                "{message}"
+            );
+        }
+    }
 
     /// A cleanup can span several stores. Copying a name or an unseen fifth
     /// ID could direct the user's manual cleanup at the wrong container.
@@ -2979,6 +3344,26 @@ mod tests {
         .await
     }
 
+    /// The same evidence reaches both kinds of Delete. Only an ordinary
+    /// Delete can act on the advice to end a process and try again.
+    fn assert_sealed_evidence(error: &anyhow::Error, evidence: &str) {
+        let ordinary = cleanup_failure(error, CleanupAction::Delete);
+        assert_eq!(
+            ordinary.to_lowercase().matches("try again").count(),
+            1,
+            "{ordinary}"
+        );
+        assert!(!ordinary.contains(".."), "{ordinary}");
+        let sealed = cleanup_failure(error, CleanupAction::SealedDelete);
+        assert!(
+            sealed.contains(evidence)
+                && sealed.contains("Deleting the sandbox or container")
+                && !sealed.to_lowercase().contains("try again")
+                && !sealed.contains("a terminal"),
+            "{sealed}"
+        );
+    }
+
     /// A process that refuses this user's signals and still runs at the end
     /// fails the sweep, with words that name it and say what to do.
     ///
@@ -3010,8 +3395,12 @@ mod tests {
             .downcast::<OutOfReach>()
             .expect("the error says that nothing else failed");
         let scopes = crate::scope::ScopeManager::disabled();
-        let again = survivors.confirm_gone(&scopes).await;
-        assert_eq!(again.expect_err("it still runs").to_string(), words);
+        let again = survivors
+            .confirm_gone(&scopes)
+            .await
+            .expect_err("it still runs");
+        assert_eq!(again.to_string(), words);
+        assert_sealed_evidence(&again, &format!("process {pid} runs as another user"));
         child.0.kill().expect("end the fixture");
         child.0.wait().expect("reap the fixture");
         survivors
@@ -3069,6 +3458,14 @@ mod tests {
         .await
         .expect_err("two faults");
         assert!(error.downcast_ref::<OutOfReach>().is_none(), "{error:#}");
+        assert_sealed_evidence(
+            &error,
+            &format!("process {foreign_pid} runs as another user"),
+        );
+        assert!(
+            cleanup_failure(&error, CleanupAction::SealedDelete)
+                .contains(&format!("signaling pid {odd_pid}"))
+        );
         let error = format!("{error:#}");
         assert!(
             error.contains(&format!("process {foreign_pid} runs as another user"))
@@ -3089,6 +3486,10 @@ mod tests {
         .await
         .expect_err("two faults");
         assert!(error.downcast_ref::<OutOfReach>().is_none(), "{error:#}");
+        assert_sealed_evidence(&error, "process 4242 runs as another user");
+        let message = cleanup_failure(&error, CleanupAction::Delete);
+        assert!(message.contains("Use a terminal on that host"), "{message}");
+        assert!(cleanup_failure(&error, CleanupAction::SealedDelete).contains(&unit));
         let error = format!("{error:#}");
         assert!(
             error.contains(&unit) && error.contains("process 4242 runs as another user"),
@@ -3119,10 +3520,20 @@ mod tests {
             message.contains(&unit) && message.contains("process 4242 runs as another user"),
             "{message}"
         );
-        assert_eq!(
-            error.downcast::<OutOfReach>().unwrap().blocked_scopes,
-            [unit]
-        );
+        let survivors = error.downcast::<OutOfReach>().unwrap();
+        assert_eq!(survivors.blocked_scopes, std::slice::from_ref(&unit));
+
+        // A scope that outlives the terminal's hangup has its own
+        // diagnosis. Keep its name even when retrying can't help.
+        let manager = crate::scope::ScopeManager::fake(true, Arc::new(|_| {}));
+        // Retirement queries use the probe result cached during the sweep.
+        // This fresh manager hasn't seen that sweep.
+        assert!(manager.available().await);
+        let error = survivors
+            .confirm_retirement(&manager, tokio::time::Instant::now() + KILL_GRACE)
+            .await
+            .unwrap_err();
+        assert_sealed_evidence(&error, &format!("scope {unit} is still loaded"));
     }
 
     /// A process that ends between the last look and the question whether
@@ -3819,6 +4230,8 @@ mod tests {
     /// clean. Skipping the confirmation would let `systemctl kill`'s "signals
     /// delivered" pass for "processes gone" (R-TMNM3). The companion below
     /// covers a manager whose kills fail; here only the confirmation can tell.
+    /// Without a pinned root, reaping the marked process tells us nothing
+    /// about whether the foreground program stopped.
     #[farhelm_testtrace::test]
     async fn a_scope_that_never_goes_away_fails_the_reap_after_a_clean_sweep() {
         let session_id = uuid::Uuid::new_v4().to_string();
@@ -3838,6 +4251,14 @@ mod tests {
         )
         .await
         .expect_err("an unconfirmed scope must fail the reap");
+        let message = cleanup_failure(&error, CleanupAction::Stop);
+        assert!(
+            message.contains("no remaining processes it could identify")
+                && !message.contains("program stopped")
+                && message.contains("still reports")
+                && message.ends_with(&unit),
+            "{message}"
+        );
         let error = format!("{error:#}");
         assert!(
             error.contains(&unit) && error.contains("scope(s) could not be confirmed gone"),

@@ -620,13 +620,24 @@ async fn a_failed_confirmation_with_an_unconfirmed_scope_keeps_its_session_until
             message.contains("injected confirmation failure"),
             "{kind:?}: premise: {message}"
         );
+        // The same unwind runs for a shell. Its diagnostic survives in
+        // the retained session and in the reply to a repeated create.
+        assert!(
+            message.contains("the new program's process tree could not be swept"),
+            "{message}"
+        );
+        assert!(
+            !message.contains("the new agent's process tree"),
+            "{message}"
+        );
         assert!(!unaccepted, "{kind:?}: a session survives");
         let shown = failing.assert_kept(&message).await;
         assert!(failing.profile().exists(), "{kind:?}: kept for Delete");
         failing.assert_retry_replays(&message).await;
         let refused = failing.delete(&shown).await;
         assert!(
-            matches!(&refused, ControlMsg::Error { message, .. } if message.contains("scope")),
+            matches!(&refused, ControlMsg::Error { message, .. } if message.contains("still reports a group of processes")
+                && message.contains("session was kept") && !message.contains("nothing was deleted")),
             "{kind:?}: the scope is still unconfirmed: {refused:?}"
         );
         failing.listed().await;
@@ -1038,7 +1049,7 @@ async fn a_terminal_start_whose_agent_cannot_be_read_is_not_confirmed_cleaned_up
         let _tree = losing.failing.left_tree().await;
         assert!(
             message.contains(
-                "could not check whether the new agent is still running: injected: unreadable"
+                "could not check whether the new program is still running: injected: unreadable"
             ),
             "{start:?}: {message}"
         );
@@ -1375,7 +1386,7 @@ async fn a_lost_agent_host_start_whose_agent_cannot_be_read_keeps_the_session() 
         let (message, agent) = lost.fail().await;
         agent.tree.assert_running(&format!("{reading:?}: premise"));
         assert!(
-            message.contains("could not check whether the new agent is still running")
+            message.contains("could not check whether the new program is still running")
                 && message.contains(why),
             "{reading:?}: {message}"
         );

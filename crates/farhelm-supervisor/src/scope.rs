@@ -1700,7 +1700,7 @@ impl std::error::Error for BothProbeAttemptsFailed {
 /// Why one `probe_once` attempt failed, coarse enough to be exactly what
 /// [`should_retry_without_flag`] needs and no more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ProbeFailureShape {
+pub(crate) enum ProbeFailureShape {
     /// A per-query [`SYSTEMCTL_TIMEOUT`] elapsed: the manager is slow to
     /// answer, which says nothing about whether it would have accepted
     /// `--expand-environment=no`.
@@ -1713,7 +1713,7 @@ enum ProbeFailureShape {
 /// Classify a `probe_once` failure by walking its cause chain for the
 /// [`QueryTimedOut`] marker, so callers can react to "the manager is slow"
 /// differently from every other failure shape.
-fn classify_probe_failure(err: &anyhow::Error) -> ProbeFailureShape {
+pub(crate) fn classify_probe_failure(err: &anyhow::Error) -> ProbeFailureShape {
     if err.chain().any(|cause| cause.is::<QueryTimedOut>()) {
         ProbeFailureShape::Timeout
     } else {

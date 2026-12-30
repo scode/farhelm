@@ -18,7 +18,7 @@
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (6)
 - [Requests and approvals](#requests-and-approvals) (2)
-- [Sessions and window controls](#sessions-and-window-controls) (26)
+- [Sessions and window controls](#sessions-and-window-controls) (23)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (1)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (16)
 - [Tunnels](#tunnels) (3)
@@ -524,21 +524,9 @@
   the same folder all get the folder's name, so several agents in one project look alike in the list, and a Stop or
   Delete question that names "app" fits all of them.
 
-- [`shell-startup-errors-mention-agent.md`](shell-startup-errors-mention-agent.md) — When a plain Bash or Zsh session
-  fails or is stopped while starting, its row says "the agent was never started" or "stopped before the agent finished
-  starting", although the user launched a shell and no agent.
-
-- [`cleanup-failures-speak-in-internals.md`](cleanup-failures-speak-in-internals.md) — When Farhelm cannot confirm that
-  a session's processes are gone, Stop, Restart and tab close show text about cgroup scopes and process-tree sweeps. It
-  does not say whether the agent ended or that trying again within a minute must fail.
-
 - [`delete-notice-omits-host-or-session.md`](delete-notice-omits-host-or-session.md) — After a Delete, the notice about
   a checkout left behind or a container still running names no host and no session, and the row is gone by then. The
   bell's version names the host but not the session.
-
-- [`shell-session-refusals-say-agent.md`](shell-session-refusals-say-agent.md) — The app asks "Stop the shell?" for a
-  Bash or Zsh session, but refusals of Stop and Delete and Stop's notice answer about "this session's agent", which the
-  session does not have.
 
 ## Settings and configuration transfer
 

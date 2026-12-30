@@ -31,6 +31,7 @@ use super::launch_artifacts::{
 };
 use super::listing::list_all;
 use super::status::entry_info;
+use super::sweep::{CleanupAction, cleanup_failure};
 use super::sweep::{
     Reaped, ScopeUnits, StopFailure, SweepTarget, reap_process_tree, stop_live_agent,
 };
@@ -45,7 +46,6 @@ use super::uploads::{
     UploadIntake, UploadOutcome, UploadRequest, UploadRoute, UploadSignal, commit_without_upload,
     run_upload,
 };
-use crate::scope::NoManager;
 use crate::store::{DedupScope, IntentClaim, LastOutcome, Transition};
 use crate::terminal_process::TerminalProbe;
 
@@ -785,7 +785,7 @@ async fn wait_for_mutation_reply(
 /// message names it conditionally rather than promise an action the session may not have.
 const UNCONFIRMED_LAUNCH_STOP_REFUSAL: &str = "This session's latest launch was never confirmed. \
     Farhelm can't tell what's running, so nothing was stopped, including open terminal tabs. \
-    The agent may still be starting or running. Try Restart if available. Delete removes the session and its Farhelm history. \
+    The program may still be starting or running. Try Restart if available. Delete removes the session and its Farhelm history. \
     To end any remaining processes, you can try deleting the session.";
 
 /// Start a stop without making its process sweep connection-cancellable.
@@ -985,10 +985,11 @@ async fn handle_stop_session(
         // terminals. Reuse that same liveness boundary for
         // ended-agent consent before intent, classification, or signals.
         if guard.refuse_if_agent_running && (alive_pid.is_some() || direct_running) {
-            let message = "this session's agent is running again; Stop was requested from \
-                    a display with an ended agent, so nothing was stopped. Check the session \
-                    and try again";
-            reply_error(&tx, req_id, ErrorKind::Conflict, message.to_string()).await;
+            let message = format!(
+                "This session's {} is running again. This window still showed it as ended, so nothing was stopped. Check the session and try again.",
+                entry.program_name()
+            );
+            reply_error(&tx, req_id, ErrorKind::Conflict, message).await;
             return;
         }
         // A chat agent with no runtime read as "not running" above only
@@ -1094,10 +1095,7 @@ async fn handle_stop_session(
             Ok(root) => root.map(|root| (root.pid, root.start)),
             Err(why) => {
                 drop(stop_guard);
-                let message = format!(
-                    "nothing was stopped — could not check whether the failed session's agent is \
-                     still running ({why}). Try again."
-                );
+                let message = format!("Nothing was stopped. Farhelm {why}. Try again.");
                 reply_error(&tx, req_id, ErrorKind::Internal, message).await;
                 return;
             }
@@ -1155,7 +1153,9 @@ async fn handle_stop_session(
                 }
                 Err(StopFailure::Unrecorded(_) | StopFailure::Sweep(_)) => drop(stop_guard),
             }
-            result.err().map(|failure| failure.message())
+            result
+                .err()
+                .map(|failure| failure.message(CleanupAction::Stop))
         } else {
             let current = entry
                 .run
@@ -1344,7 +1344,13 @@ async fn handle_stop_session(
                 // See `ControlMsg::StopSession`'s docs: a caller
                 // must be able to tell "nothing was running" from
                 // "the sweep could not confirm nothing is running".
-                reply_error(&tx, req_id, ErrorKind::Internal, format!("{e:#}")).await;
+                reply_error(
+                    &tx,
+                    req_id,
+                    ErrorKind::Internal,
+                    cleanup_failure(&e, CleanupAction::Stop),
+                )
+                .await;
                 return;
             }
             None
@@ -1602,38 +1608,42 @@ async fn handle_delete_session(
     });
 }
 
-/// What a Delete whose teardown failed tells its caller. Shared by the
-/// ordinary Delete and the environment Delete, so the two never word the
-/// same failure differently.
+/// An ordinary Delete and an environment Delete before the seal have
+/// the same options when cleanup fails.
 pub(super) fn teardown_failure_message(error: TeardownError) -> String {
+    delete_failure_message(error, CleanupAction::Delete)
+}
+
+/// Keep the seal decision even when a Podman warning wraps the failure.
+/// After the seal a second request won't retry cleanup (R-BDF96, R-YNYEV).
+fn delete_failure_message(error: TeardownError, action: CleanupAction<'_>) -> String {
     match error {
         TeardownError::WithPodmanWarning(reason, warning) => {
-            let reason = teardown_failure_message(*reason);
+            let reason = delete_failure_message(*reason, action);
             format!("{}. {warning}", reason.trim_end_matches('.'))
         }
         TeardownError::NoScopeManager(why) => {
             // The two endings differ because the ways out do: a slow manager
             // is asked again once the minute is over (R-EJ80N), a broken one
             // has to be fixed first.
-            let way_out = match why {
-                NoManager::TimedOut => "Try again in a minute.",
-                // A platform without scopes never refuses for want of a
-                // manager, so `NoScopes` only completes the match.
-                NoManager::Unusable | NoManager::NoScopes => {
-                    "Once `systemctl --user status` works on the host, try again."
-                }
-            };
+            let way_out = CleanupAction::Delete.retry_advice(Some(why));
             format!(
                 "{why}, so Farhelm can't check for processes this session left running. The \
                  session was kept. {way_out}"
             )
         }
         TeardownError::TabScopeEnumeration(error) => format!(
-            "could not enumerate this session's systemd scopes. The session was kept: {error:#}"
+            "Farhelm couldn't list the groups of processes this session started, so the session was kept: {error:#}"
         ),
-        TeardownError::Sweep(error) => format!("killing process tree: {error:#}"),
+        TeardownError::Sweep(error) => cleanup_failure(&error, action),
         TeardownError::HostDiscovery(error) => {
             format!("could not check this session's processes, so nothing was deleted: {error:#}")
+        }
+        TeardownError::HostShutdown(message) if matches!(action, CleanupAction::SealedDelete) => {
+            format!("couldn't confirm that this session's terminals ended ({message})")
+        }
+        TeardownError::AgentShutdown(message) if matches!(action, CleanupAction::SealedDelete) => {
+            format!("couldn't confirm that all of this session's agent processes ended ({message})")
         }
         TeardownError::HostShutdown(message) => format!(
             "could not confirm that this session's terminal hosts ended, so the session was kept \
@@ -1805,7 +1815,8 @@ async fn handle_delete_session_or_seal(
                     {
                         Ok(done) => done.notice,
                         Err(error) => {
-                            let message = teardown_failure_message(error);
+                            let message =
+                                delete_failure_message(error, CleanupAction::SealedDelete);
                             warn!(session = %mutation_id, error = %message,
                                 "the environment is sealed but its last session's teardown failed; \
                                  the environment's destruction is left to end it");
@@ -5265,13 +5276,39 @@ mod tests {
     /// outcome untouched, and must name what settles it.
     #[farhelm_testtrace::test]
     async fn stop_refuses_an_unconfirmed_terminal_less_launch_whoever_asks() {
-        for (req_id, refuse_if_agent_running) in [(73, true), (74, false)] {
+        for (req_id, refuse_if_agent_running, shell) in
+            [(73, true, false), (74, false, false), (75, true, true)]
+        {
             let state = StateDir::new();
             let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
                 .await
                 .expect("supervisor");
             let session_id = uuid::Uuid::new_v4().to_string();
-            let entry = fake_entry(&session_id, 1_700_000_000);
+            let mut entry = fake_entry(&session_id, 1_700_000_000);
+            if shell {
+                // A structured Bash launch and a custom command both
+                // have generic agent kind. Exercise the stored distinction.
+                let launch = SessionLaunch::from_pre_launch_kinds(
+                    "bash",
+                    AgentKind::Generic,
+                    None,
+                    Some(LaunchSelection {
+                        harness: LaunchHarness::Bash,
+                        custom_agent: None,
+                        model: None,
+                        effort: None,
+                        permissions: None,
+                        guarded_reviewer: None,
+                        permission_flags: None,
+                        wrapper_prefix: None,
+                        container: None,
+                        workspace_trust: None,
+                    }),
+                );
+                assert!(launch.is_shell());
+                Arc::get_mut(&mut entry).unwrap().info.launch = launch;
+                assert_eq!(entry.program_name(), "shell");
+            }
             assert!(
                 entry.terminal.is_none(),
                 "premise: there is no terminal to probe"
@@ -5305,6 +5342,28 @@ mod tests {
             };
             assert_eq!(kind, ErrorKind::Conflict);
             assert_eq!(message, UNCONFIRMED_LAUNCH_STOP_REFUSAL);
+            assert!(!message.to_lowercase().contains("agent"), "{message}");
+            if shell {
+                // A failed Stop does not make the launch safe to delete.
+                // The second guard must identify the same shell.
+                let Err(refusal) = sup
+                    .still_alive_for_delete(
+                        &entry,
+                        farhelm_proto::DeleteGuard::AgentEnded,
+                        crate::service::core::DeleteMode::Ordinary,
+                    )
+                    .await
+                else {
+                    panic!("an unconfirmed Bash launch needs consent")
+                };
+                let refusal = refusal.downcast_ref::<RequestError>().unwrap();
+                assert_eq!(refusal.kind, ErrorKind::DeleteNeedsUnconditional);
+                assert!(
+                    refusal.message.contains("its shell may still be running"),
+                    "{refusal}"
+                );
+                assert!(!refusal.message.contains("agent"), "{refusal}");
+            }
             assert!(matches!(
                 *entry.run.outcome.lock().unwrap(),
                 LastOutcome::Launching
@@ -13739,6 +13798,89 @@ mod tests {
             refused(ask(&sup, seal_delete(2, "s1")).await);
             assert!(sup.store.session("s1").await.unwrap().is_some(), "s1 stays");
             assert!(!sup.store.is_sealed().await.unwrap(), "nothing was sealed");
+        }
+
+        /// A previous launch's agent host can still need cleanup too.
+        /// Keep both failures and the Podman warning without promising
+        /// another chance to clean up a sealed environment.
+        #[test]
+        fn sealed_delete_reports_every_failed_agent_host() {
+            let error = TeardownError::WithPodmanWarning(
+                Box::new(TeardownError::AgentShutdown(
+                    "first failure; second failure".into(),
+                )),
+                "Podman warning".into(),
+            );
+            let notice = delete_failure_message(error, CleanupAction::SealedDelete);
+            assert!(
+                notice.contains(
+                    "agent processes ended (first failure; second failure). Podman warning"
+                ) && !notice.contains("retry"),
+                "{notice}"
+            );
+        }
+
+        /// The manager can list a leftover tab scope and then fail to
+        /// answer queries about it. The seal survives that failure, so the
+        /// notice must name the scope and explain what ends its processes.
+        /// A second Delete doesn't check the scope again.
+        #[cfg(target_os = "linux")]
+        #[farhelm_testtrace::test]
+        async fn a_failed_scope_check_after_the_seal_does_not_suggest_retrying() {
+            let state = StateDir::new();
+            let id = uuid::Uuid::new_v4().to_string();
+            let unit = crate::scope::tab_unit_name(&id, &uuid::Uuid::new_v4().to_string()).unwrap();
+            let queries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let count = Arc::clone(&queries);
+            let scopes = crate::scope::ScopeManager::fake_with_matching_units(
+                true,
+                vec![unit.clone()],
+                Arc::new(|_| {}),
+            )
+            .with_scope_answer(Box::new(move |_| {
+                count.fetch_add(1, Ordering::SeqCst);
+                anyhow::bail!("unit query failed")
+            }));
+            let sup = Supervisor::new_with_seams(
+                state.path(),
+                dummy_exe(),
+                SupervisorTimeouts::default(),
+                SupervisorSeams {
+                    scopes: Arc::new(scopes),
+                    ..SupervisorSeams::default()
+                },
+            )
+            .await
+            .unwrap();
+            plant(&sup, &id).await;
+            assert!(!sup.store.is_sealed().await.unwrap());
+
+            let reply = ask(&sup, seal_delete(1, &id)).await;
+            assert!(
+                matches!(&reply, ControlMsg::SessionDeletedOrSealed {
+                    outcome: farhelm_proto::SealOutcome::Sealed, notice: Some(notice), ..
+                } if notice.contains("couldn't report whether processes remain")
+                    && notice.contains("Deleting the sandbox or container")
+                    && notice.contains(&unit)
+                    && !notice.contains("session was kept")
+                    && !notice.contains("Try again")),
+                "{reply:?}"
+            );
+            let attempts = queries.load(Ordering::SeqCst);
+            assert!(attempts > 0);
+            let repeat = ask(&sup, seal_delete(2, &id)).await;
+            assert!(
+                matches!(
+                    repeat,
+                    ControlMsg::SessionDeletedOrSealed {
+                        outcome: farhelm_proto::SealOutcome::Sealed,
+                        notice: None,
+                        ..
+                    }
+                ),
+                "{repeat:?}"
+            );
+            assert_eq!(queries.load(Ordering::SeqCst), attempts);
         }
 
         /// Why: once the seal is durable the environment is going to be
