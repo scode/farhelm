@@ -63,3 +63,35 @@ recorder options omitted for brevity
 Each PR had an independent review. The whole stack was reviewed against the specs and corrected locally for the Finder
 case, with a regression test. The wording review led to five changes across command setup and update diagnostics. I kept
 the plan's specified wording for the other five suggestions. No permissions, deletion rules or update decisions changed.
+
+### Landing
+
+Session error dismissal, host retry and Restart advice landed first. Their pictures and messages were separate. The
+earlier host uninstall refusal work has also landed. Its refusal bypasses the new note about spare copies, which belongs
+on the preview and completion screens.
+
+Independent cross-plan review and the full three-part spec review covered the rebased changes. I clarified in the
+summary that uninstall doesn't search for spare copies and that you can delete them by hand afterwards. The installer
+test now verifies a complete installation at the expected version before testing an update with missing or malformed
+version information. I verified both corrections locally. The executor left the ownership question after renaming a home
+folder open because changing which installs Farhelm trusts was outside this diagnostics change.
+
+The SSH worker was unreachable. On x86_64 Linux boats, these checks passed through the test recorder.
+
+- On d2265a9d, `cargo nextest run --locked -p farhelm-supervisor -p farhelm-proto --lib -E …` passed 326 Restart,
+  Resume, tracking and installation tests (7de7daf4-ecfd-4681-8ff1-92985323ca1d). `python3 scripts/check-gui-goldens.py`
+  matched 892 pictures (529ebc2a-c999-4261-a293-ddc4c34e53a6).
+- On 18160080, `cargo nextest run --locked -p farhelm-gui --lib -E …` passed 2,287 session, host, dismissal and
+  replacement tests (3c810411-079f-4b2f-a7e2-0ed7cd4a84e9).
+- After the final wording and test edits, `cargo nextest run --locked -p farhelm-proto --lib -E 'test(restart)'` passed
+  15 tests (c8ab5683-53f1-496c-8c68-89f5671221b7). `cargo build --locked -p farhelm` and
+  `bash scripts/test-install-sh.sh --farhelm target/debug/farhelm` passed all 626 installer checks with a Mac fixture on
+  Linux (a8184914-2b17-4e34-99f7-660eea02b808).
+
+Reused the earlier runs for unchanged behavior and rendering. The revised Restart advice appears in no reference scene.
+Skipped a wider suite and native Mac run because the landing changed no platform code or installation behavior.
+
+Passed `git diff --check`, `cargo fmt --all -- --check`, `dprint check …`, `sh -n scripts/install.sh`,
+`shellcheck scripts/install.sh scripts/test-install-sh.sh`, `python -B scripts/check-test-sleeps.py`,
+`python3 -B scripts/todo-picker.py check` and `python3 releasing/check-changelog.py format`. Both
+`python3 scripts/check-agents-md.py` and `python3 -B scripts/spec-for check` passed with warnings.
