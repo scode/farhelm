@@ -7,9 +7,9 @@
 //! Most tests run the small POSIX-sh ACP agent the runtime's own tests use
 //! (`direct_agent::runtime::tests::SH_AGENT`), started through the test
 //! host program, so these tests need no Antigravity and no `farhelm`
-//! binary. The Linux Claude create test substitutes a shim that records
-//! the adapter requests. Coverage of the real launch shim belongs in
-//! `crates/farhelm/tests/e2e/direct_agents.rs`.
+//! binary. The ordinary Linux Claude create test substitutes a shim that
+//! records the adapter requests. The opt-in container test runs the
+//! shipped shim and host with the pinned Claude SDK and CLI.
 
 #[cfg(target_os = "linux")]
 use super::failed_creates::ChildCheck;
@@ -34,7 +34,7 @@ const WAIT: Duration = Duration::from_secs(30);
 /// intent after installation must reach the host with the checked paths
 /// and deliver the instructions once, when opening the query. Sending
 /// them during readiness would disclose them even on a refused create.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[farhelm_testtrace::test]
 async fn claude_create_refuses_before_recording_a_session() {
     let state = StateDir::new();
@@ -224,7 +224,7 @@ async fn claude_create_refuses_before_recording_a_session() {
 /// The wrapper must see exactly the adapter the session will run. Use
 /// a private Node stand-in so a missing substitution, a changed prefix
 /// or a collision on disk can't accidentally pass via an installed SDK.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[farhelm_testtrace::test]
 async fn claude_readiness_binds_the_wrapped_command() {
     use crate::direct_agent::checkpoint::tests::fixture_plan;
@@ -298,8 +298,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
     let error = sup
         .prepare_claude(&plan, Some(true), authorized, wrapped.clone(), deadline())
         .await
-        .err()
-        .expect("an unresolved home must prevent shell startup");
+        .expect_err("an unresolved home must prevent shell startup");
     assert!(
         error.contains("couldn't verify your home folder"),
         "{error}"
@@ -334,8 +333,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
         let error = sup
             .prepare_claude(&refused, trust, authorized, wrapped.clone(), deadline())
             .await
-            .err()
-            .expect("folder must be refused before shell startup");
+            .expect_err("folder must be refused before shell startup");
         assert!(error.contains(reason), "{error}");
         assert!(!asset.try_exists().unwrap());
         assert!(!path.join("calls").try_exists().unwrap());
@@ -2775,7 +2773,8 @@ async fn a_withdrawal_serializes_with_conversation_reports() {
     let locks = &sup.capture_locks;
     let before = locks.claims_for_test("s1");
     let holder = locks.claim("s1").await;
-    let withdrawal = tokio::spawn(async move { capture.withdraw(|| false).await });
+    let pending = capture.clone();
+    let withdrawal = tokio::spawn(async move { pending.withdraw(|| false).await });
     tokio::time::timeout(WAIT, locks.claims_reached_for_test("s1", before + 2))
         .await
         .expect("withdrawal waiting on admission");
@@ -2823,6 +2822,36 @@ async fn a_withdrawal_serializes_with_conversation_reports() {
     );
     assert_eq!(
         entry.run.capture.lock().unwrap().committed_conversation(),
+        Some("after")
+    );
+
+    // A refused Clear reports the same ID on the same handle. Its
+    // earlier successful write mustn't suppress the new admission.
+    use crate::service::status::session_restart_offer;
+    assert_eq!(session_restart_offer(&entry), RestartOffer::Resume);
+    runtime.report(status(None));
+    capture.withdraw(|| false).await.unwrap();
+    assert_eq!(session_restart_offer(&entry), RestartOffer::NotCaptured);
+    assert!(
+        sup.store
+            .session("s1")
+            .await
+            .unwrap()
+            .unwrap()
+            .captured_conversation
+            .is_none()
+    );
+    runtime.report(status(Some("after")));
+    sup.commit_direct_conversation(&entry).await;
+    assert_eq!(session_restart_offer(&entry), RestartOffer::Resume);
+    assert_eq!(
+        sup.store
+            .session("s1")
+            .await
+            .unwrap()
+            .unwrap()
+            .captured_conversation
+            .as_deref(),
         Some("after")
     );
 }
@@ -3056,6 +3085,227 @@ async fn stored_direct_session_from_row(
     }
 }
 
+/// The first process owns a real supervisor while the SDK waits for
+/// approval. Its replacement gets only the state directory and session
+/// ID. Replaying the prompt or starting a fresh host would lose the
+/// original callback even if the user saw the same question again.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "only scripts/claude-host-proof/run.py --driver inside isolated Podman"]
+async fn isolated_claude_driver() {
+    use crate::direct_agent::runtime::tests::{
+        agent_host_info, isolated_after_reload, isolated_first_write,
+    };
+    assert_eq!(std::env::var("FH_PROOF_ISOLATED").as_deref(), Ok("1"));
+    let programs = || SupervisorSeams {
+        host_program: Some("/farhelm".into()),
+        launch_shell: Some("/tmp/login".into()),
+        user_home: Some("/tmp/home".into()),
+        scopes: Arc::new(crate::scope::ScopeManager::disabled()),
+        ..Default::default()
+    };
+    if let Some(path) = std::env::var_os("FH_PROOF_STATE") {
+        let sup = Supervisor::new_with_seams(
+            std::path::Path::new(&path),
+            "/farhelm".into(),
+            SupervisorTimeouts::default(),
+            programs(),
+        )
+        .await
+        .unwrap();
+        assert!(sup.owns_state_dir());
+        // Give the supervisor exactly what a trusted Guarded selection
+        // compiles to. No installation paths or checkpoint are injected.
+        let mut launch = direct_row("unused", 1).launch;
+        let SessionLaunch::Agent {
+            selection, start, ..
+        } = &mut launch
+        else {
+            unreachable!()
+        };
+        selection.harness = farhelm_proto::LaunchHarness::ClaudeDirect;
+        selection.permissions = Some(farhelm_proto::LaunchPermission::Guarded);
+        selection.workspace_trust = Some(true);
+        selection.model = Some("sonnet".into());
+        *start = farhelm_proto::launch::claude_adapter_command(None).unwrap();
+        let created = sup
+            .create_session(
+                CreateInputs {
+                    setup_persistent_hooks: false,
+                    prompt: Some("proof-one".into()),
+                    extra_instructions: None,
+                    named_start: None,
+                    cwd: "/tmp/project",
+                    github_checkout: None,
+                    launch,
+                    title: None,
+                    cols: 80,
+                    rows: 24,
+                },
+                Some(create_claim("isolated")),
+            )
+            .await
+            .unwrap();
+        let runtime = published_runtime(&sup, &created.id).await;
+        std::fs::write("/tmp/session-id", &created.id).unwrap();
+        isolated_first_write(runtime).await;
+        return;
+    }
+    let state = StateDir::new();
+    let status = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "service::core::tests::direct_agents::isolated_claude_driver",
+            "--nocapture",
+        ])
+        .env("FH_PROOF_STATE", state.path())
+        .kill_on_drop(true)
+        .status()
+        .await
+        .unwrap();
+    assert!(status.success());
+    // Read Info only between owners. Connecting while a supervisor
+    // holds the socket would itself force another adoption.
+    let id = std::fs::read_to_string("/tmp/session-id").unwrap();
+    let agents = crate::hosts::agents_dir(state.path());
+    let sockets: Vec<_> = std::fs::read_dir(agents)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    let [socket] = sockets.as_slice() else {
+        panic!("expected one host: {sockets:?}")
+    };
+    let before = agent_host_info(socket).await;
+    assert_eq!(before.child_exit, None);
+    let cli = isolated_cli(before.child_pid);
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        "/farhelm".into(),
+        SupervisorTimeouts::default(),
+        programs(),
+    )
+    .await
+    .unwrap();
+    assert!(sup.owns_state_dir());
+    let runtime = published_runtime(&sup, &id).await;
+    isolated_after_reload(runtime.clone()).await;
+    let adapter = runtime.pinned_child_root().unwrap().unwrap();
+    assert_eq!(adapter.pid, before.child_pid);
+    assert_eq!(isolated_cli(adapter.pid), cli);
+
+    // A missing helm snapshot must fail before touching the live Query.
+    let conversation = runtime.reading().conversation.expect("confirmed Claude ID");
+    let source = sup.sessions.lock().await[&id].info.launch.clone();
+    let error = sup
+        .restart_session(&id, true, None, None)
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("saved Claude (Farhelm) launch"),
+        "{error:#}"
+    );
+    assert_eq!(isolated_cli(adapter.pid), cli);
+
+    // Leave the runtime attached until Stop. Closing it first would
+    // exercise recovery from a lost connection instead of normal Stop.
+    let reply = super::host_terminals::control_reply(
+        &sup,
+        ControlMsg::StopSession {
+            req_id: 1,
+            session_id: id.clone(),
+            failed_run: None,
+            refuse_if_tabs_open: false,
+            refuse_if_agent_running: false,
+            refuse_if_working: false,
+        },
+    )
+    .await;
+    assert!(
+        matches!(reply, ControlMsg::SessionStopped { .. }),
+        "{reply:?}"
+    );
+    assert_eq!(adapter.recheck(), Ok(None));
+    assert_eq!(cli.recheck(), Ok(None));
+    let after = agent_host_info(socket).await;
+    assert!(after.child_exit.is_some());
+    assert_eq!(before.child_pid, after.child_pid);
+    assert_eq!(before.host_pid, after.host_pid);
+
+    // No old process can answer this prompt. The provider also checks
+    // that the new CLI recovered history rather than starting fresh.
+    sup.restart_session(&id, false, None, Some(source.clone()))
+        .await
+        .unwrap();
+    let resumed = published_runtime(&sup, &id).await;
+    let adapter = resumed.pinned_child_root().unwrap().unwrap();
+    crate::direct_agent::runtime::tests::isolated_cold_prompt(resumed.clone(), &conversation).await;
+
+    // Neither ID from the reset proves that a turn was saved. Even
+    // with permission to stop, Restart must refuse here.
+    let snapshot = sup.session_snapshot(&id).await.unwrap().unwrap();
+    assert!(snapshot.captured_conversation.is_none());
+    assert_eq!(snapshot.restart_offer, RestartOffer::NotCaptured);
+    sup.restart_session(&id, true, None, Some(source.clone()))
+        .await
+        .unwrap_err();
+    let saved =
+        crate::direct_agent::runtime::tests::isolated_after_clear(resumed.clone(), &conversation)
+            .await;
+    assert_eq!(
+        resumed.pinned_child_root().unwrap().unwrap().pid,
+        adapter.pid
+    );
+    eprintln!("explicit Clear opened a new session on the same adapter");
+    let stop = async |req_id| {
+        let reply = super::host_terminals::control_reply(
+            &sup,
+            ControlMsg::StopSession {
+                req_id,
+                session_id: id.clone(),
+                failed_run: None,
+                refuse_if_tabs_open: false,
+                refuse_if_agent_running: false,
+                refuse_if_working: false,
+            },
+        )
+        .await;
+        assert!(
+            matches!(reply, ControlMsg::SessionStopped { .. }),
+            "{reply:?}"
+        );
+    };
+    stop(2).await;
+    assert_eq!(adapter.recheck(), Ok(None));
+    sup.restart_session(&id, false, None, Some(source))
+        .await
+        .unwrap();
+    let last = published_runtime(&sup, &id).await;
+    crate::direct_agent::runtime::tests::isolated_resume_after_clear(last, &saved).await;
+    stop(3).await;
+}
+
+/// Pin the actual CLI across adoption and Stop. The process namespace
+/// belongs to this proof and only the staged CLI can have this image.
+#[cfg(target_os = "linux")]
+fn isolated_cli(adapter: u32) -> crate::hosts::terminal::ProcessRoot {
+    let mut children = std::fs::read_dir("/proc").unwrap().filter_map(|entry| {
+        let entry = entry.ok()?;
+        let pid = entry.file_name().to_str()?.parse().ok()?;
+        let exe = std::fs::read_link(entry.path().join("exe")).ok()?;
+        if exe != Path::new("/stage/claude") {
+            return None;
+        }
+        let (parent, start, state) = crate::procs::read_process(pid).unwrap()?;
+        assert_eq!(parent, adapter);
+        assert_eq!(state, crate::procs::ProcessState::Running);
+        Some(crate::hosts::terminal::ProcessRoot { pid, start })
+    });
+    let cli = children.next().expect("the adapter has a live Claude CLI");
+    assert!(children.next().is_none(), "multiple Claude processes");
+    cli
+}
+
 /// The runtime session `id`'s entry on `sup`'s session map holds.
 #[cfg(target_os = "linux")]
 async fn published_runtime(sup: &Supervisor, id: &str) -> DirectAgentHandle {
@@ -3235,9 +3485,9 @@ fn a_restarts_carried_transcript_matches_what_it_resumes() {
         conversation: conversation.map(str::to_string),
         ..Default::default()
     };
-    let recordable = |id: &str| id.len() <= 8;
+    let harness = farhelm_proto::LaunchHarness::AntigravityAcp;
     let carry = |run: Option<CarriedRun>, named: bool| {
-        restart_carry(run, named, "c-1", recordable, RunSource::Live).map(|run| run.transcript)
+        restart_carry(run, named, "c-1", harness, RunSource::Live).map(|run| run.transcript)
     };
 
     assert_eq!(carry(None, false).expect("no runtime"), Vec::new());
@@ -3248,8 +3498,24 @@ fn a_restarts_carried_transcript_matches_what_it_resumes() {
     let mut unconfirmed = run(None);
     unconfirmed.unconfirmed = true;
     assert_eq!(
-        carry(Some(unconfirmed), false).unwrap_err().kind,
+        carry(Some(unconfirmed.clone()), false).unwrap_err().kind,
         ErrorKind::Conflict
+    );
+    // Replace discards history. A missing confirmation mustn't direct
+    // the user there when only the captured root can be resumed.
+    let refusal = restart_carry(
+        Some(unconfirmed),
+        false,
+        "c-1",
+        LaunchHarness::ClaudeDirect,
+        RunSource::Live,
+    )
+    .unwrap_err();
+    assert_eq!(refusal.kind, ErrorKind::Conflict);
+    assert!(
+        refusal.message.contains("Start a new session") && !refusal.message.contains("Replace"),
+        "{}",
+        refusal.message
     );
 
     // Splitting off the warnings of a failed start can expose the
@@ -3261,18 +3527,30 @@ fn a_restarts_carried_transcript_matches_what_it_resumes() {
         text: "before the failure".into(),
     });
     assert_eq!(
-        restart_carry(
-            Some(failed.clone()),
-            false,
-            "c-1",
-            recordable,
-            RunSource::Live
-        )
-        .unwrap(),
+        restart_carry(Some(failed.clone()), false, "c-1", harness, RunSource::Live).unwrap(),
         failed
     );
 
     let moved = carry(Some(run(Some("s2"))), false).expect_err("moved");
+    // A lost Claude host cannot recover through the named-ID editor.
+    for source in [RunSource::Gone, RunSource::EarlierLaunch] {
+        let reason = restart_carry(
+            Some(run(Some("s2"))),
+            false,
+            "c-1",
+            LaunchHarness::ClaudeDirect,
+            source,
+        )
+        .unwrap_err()
+        .message;
+        assert!(
+            reason.contains("differs from the one saved for Restart")
+                && reason.contains("Start a new session")
+                && !reason.contains("s2")
+                && !reason.contains("c-1"),
+            "{reason}"
+        );
+    }
     assert_eq!(moved.kind, ErrorKind::Conflict);
     assert!(
         moved.message.contains("hasn't recorded yet")
@@ -3280,7 +3558,7 @@ fn a_restarts_carried_transcript_matches_what_it_resumes() {
         "{}",
         moved.message
     );
-    let refused = carry(Some(run(Some("far-too-long"))), false).expect_err("unrecordable");
+    let refused = carry(Some(run(Some("bad id"))), false).expect_err("unrecordable");
     assert!(
         refused.message.contains("cannot be resumed")
             && refused.message.contains("Restart with… and enter “c-1”.")
@@ -3369,8 +3647,14 @@ fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates
         ..Default::default()
     };
 
-    let carried =
-        restart_carry(Some(run), false, "c-1", |_| true, RunSource::Live).expect("carried");
+    let carried = restart_carry(
+        Some(run),
+        false,
+        "c-1",
+        LaunchHarness::AntigravityAcp,
+        RunSource::Live,
+    )
+    .expect("carried");
     assert_eq!(
         carried.transcript,
         vec![
@@ -3407,14 +3691,28 @@ fn a_restart_names_each_prompt_its_run_still_held() {
     list.0.clear();
     record.accept("new".into(), 1);
     assert!(only_list.has_history(), "an open prompt alone is enough");
-    let empty = restart_carry(Some(run.clone()), false, "c-1", |_| true, RunSource::Live).unwrap();
+    let empty = restart_carry(
+        Some(run.clone()),
+        false,
+        "c-1",
+        LaunchHarness::AntigravityAcp,
+        RunSource::Live,
+    )
+    .unwrap();
     assert!(empty.transcript.is_empty(), "no stray separator");
     let before = DirectAgentOutput::Notice {
         kind: NoticeKind::Info,
         text: "earlier".into(),
     };
     run.transcript.push(before.clone());
-    let carried = restart_carry(Some(run), false, "c-1", |_| true, RunSource::Live).unwrap();
+    let carried = restart_carry(
+        Some(run),
+        false,
+        "c-1",
+        LaunchHarness::AntigravityAcp,
+        RunSource::Live,
+    )
+    .unwrap();
     assert_eq!(carried.transcript, [before, separator()]);
     assert_eq!(carried.warnings, empty.warnings);
     assert_eq!(carried.prompts, empty.prompts);
@@ -3434,7 +3732,14 @@ fn a_clear_racing_restart_changes_only_the_transcript_choice() {
         kind: NoticeKind::Info,
         text: "first conversation".into(),
     });
-    let decided = restart_carry(Some(first), false, "one", |_| true, RunSource::Live).unwrap();
+    let decided = restart_carry(
+        Some(first),
+        false,
+        "one",
+        LaunchHarness::AntigravityAcp,
+        RunSource::Live,
+    )
+    .unwrap();
     for mut closed in [
         recovery_with_prompt("new", "after").run,
         closed_after_exit("new", "after"),

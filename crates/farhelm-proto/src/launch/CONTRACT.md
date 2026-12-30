@@ -77,7 +77,8 @@ rule here names the shared type or function every side uses, so no side keeps it
   setups and history remain readable.
 - R-0HJQN: `LaunchSelection.workspace_trust` stays on the wire and in stored selections, and selection JSON without it
   still decodes. Both Codex integrations share the trust switch. With it off, Codex (Farhelm) can still cause Codex to
-  save trust for a project with no recorded choice.
+  save trust for a project with no recorded choice. For Claude (Farhelm), require both the original trusted selection
+  and current destination trust on every start or resume (R-83Q6H).
 - R-NQHRB: `LaunchSelection.wrapper_prefix` stores optional raw shell words before both composed commands (capped at 16
   KiB total UTF-8 bytes and 256 words on newly composed launches, templates, remembered prefixes, and configuration
   bundles; supervisor launch preparation checks shape only); it is omitted when absent, and the protocol bump refuses
@@ -227,9 +228,10 @@ invocation. Old sessions stay without one rather than being reconstructed from a
 stored selection wherever its own work needs it (for example the custom program, `{farhelm_args}` and terminal Codex's
 per-launch profile, R-46AQ9), and no client supplies it as compiler input.
 
-`claude` continues to mean terminal Claude. For Claude (Farhelm), check the exact wrapped adapter command, an explicit
-Guarded or YOLO mode, the shape of any model ID and the effort against Claude's five choices (R-01MKA). The command
-alone cannot establish what the supervisor will ask the SDK to do.
+`claude` continues to mean terminal Claude. Reserve `claude-direct` for Claude (Farhelm), without invalidating stored
+custom IDs. Refuse command declarations, containers and named starts. Check the exact wrapped adapter command, an
+explicit Guarded or YOLO mode, the shape of any model ID and the effort against Claude's five choices (R-01MKA). The
+command alone cannot establish what the supervisor will ask the SDK to do.
 
 `codex` continues to mean terminal Codex. Both the launch harness and the session kind reserve `codex-direct` for Codex
 (Farhelm), an experimental direct agent offered alongside terminal Codex. Its structured launch carries the protocol
@@ -237,6 +239,7 @@ choices. There is no command declaration, CLI resume template or Custom permissi
 endpoint precludes using this integration because it uses the host's own sign-in.
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::old_shape_session_info_rows_decode_with_defaulted_new_fields,
+test:crates/farhelm-proto/src/launch.rs::claude_direct_has_its_own_launch_word,
 test:crates/farhelm-proto/src/session_launch.rs::claude_checks_the_adapter_command_and_the_choices_it_cannot_show,
 test:crates/farhelm-proto/src/session_launch.rs::codex_direct_has_a_separate_launch_identity,
 test:crates/farhelm-proto/src/session_launch.rs::command_launches_refuse_direct_agents, review
@@ -266,7 +269,12 @@ explicit working directory can cause Codex itself to save trust for a project wi
 message. Later sessions can load the project's settings. Leave explicit saved choices alone. Farhelm makes no edits to
 Codex's settings.
 
-enforced_by: test:crates/farhelm-proto/src/launch.rs::older_selection_without_workspace_trust_decodes_as_unset,
+For Claude (Farhelm), the stored choice alone cannot authorize a start. Keep the approved canonical folder through
+dispatch and refuse a changed target, home or its ancestors before running project code.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::claude_admission_rechecks_both_switches,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::claude_readiness_binds_the_wrapped_command,
+test:crates/farhelm-proto/src/launch.rs::older_selection_without_workspace_trust_decodes_as_unset,
 test:crates/farhelm-proto/src/launch.rs::explicit_workspace_trust_values_serialize
 
 ### R-NQHRB: The wrapper prefix

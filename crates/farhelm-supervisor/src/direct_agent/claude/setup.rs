@@ -12,6 +12,7 @@ use serde_json::Value;
 pub(super) const SDK: &str =
     "Install Claude Agent SDK 0.3.354 or later globally with npm on the session host.";
 pub(super) const FOLDER: &str = "Claude couldn't verify the folder on the session host. Check that HOME points to an existing folder and that any wrapper keeps the selected folder. Choose a folder other than your home or a folder above it.";
+pub(super) const PATH_ENCODING: &str = "Claude couldn't verify a path on the session host. Check that HOME, PATH and the installation paths use UTF-8 without replacement characters.";
 pub(super) const CLI: &str =
     "Install or update Claude Code to 2.1.354 or later on the session host.";
 /// Opening the Query and checking auto share this budget.
@@ -71,6 +72,7 @@ pub(super) fn loaded(plan: &LaunchPlan, frame: &Frame) -> Result<(), &'static st
     match frame {
         Frame::LoadFailed { reason } if reason == "missing" => Err(SDK),
         Frame::LoadFailed { reason } if reason == "folder" => Err(FOLDER),
+        Frame::LoadFailed { reason } if reason == "path" => Err(PATH_ENCODING),
         Frame::LoadFailed { .. } => Err(LOAD),
         Frame::Loaded {
             version,
@@ -247,13 +249,11 @@ impl Setup {
                     .map_err(|_| TOO_LARGE)?;
                 Ok(Self::CheckingAuto { deadline_ms, model })
             }
-            (Self::Opening { .. }, Frame::OpenFailed { reason }) => {
-                Err(if reason.as_deref() == Some("folder") {
-                    FOLDER
-                } else {
-                    OPEN
-                })
-            }
+            (Self::Opening { .. }, Frame::OpenFailed { reason }) => Err(match reason.as_deref() {
+                Some("folder") => FOLDER,
+                Some("path") => PATH_ENCODING,
+                _ => OPEN,
+            }),
             (Self::CheckingAuto { model, .. }, Frame::Mode { mode, refused }) => {
                 if refused || mode.as_deref() != Some("auto") {
                     return Err(SWITCH);
@@ -538,7 +538,12 @@ mod tests {
             ..plan.clone()
         };
         assert_eq!(Setup::begin(&named, "/global", 1, &mut out), Err(HISTORY));
-        for (reason, error) in [("missing", SDK), ("invalid", LOAD), ("folder", FOLDER)] {
+        for (reason, error) in [
+            ("missing", SDK),
+            ("invalid", LOAD),
+            ("folder", FOLDER),
+            ("path", PATH_ENCODING),
+        ] {
             assert_eq!(
                 loaded(
                     &plan,
@@ -547,7 +552,11 @@ mod tests {
                 Err(error)
             );
         }
-        for (reason, error) in [(None, OPEN), (Some("folder".into()), FOLDER)] {
+        for (reason, error) in [
+            (None, OPEN),
+            (Some("folder".into()), FOLDER),
+            (Some("path".into()), PATH_ENCODING),
+        ] {
             assert_eq!(
                 Setup::Opening { deadline_ms: 100 }.advance(
                     Frame::OpenFailed { reason },

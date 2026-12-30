@@ -2065,7 +2065,11 @@ mod tests {
     /// arbitrary command line.
     #[test]
     fn command_launches_refuse_direct_agents() {
-        for harness in [LaunchHarness::AntigravityAcp, LaunchHarness::CodexDirect] {
+        for harness in [
+            LaunchHarness::AntigravityAcp,
+            LaunchHarness::CodexDirect,
+            LaunchHarness::ClaudeDirect,
+        ] {
             let error = command("program {farhelm_args}", Some(harness), None)
                 .validate_new()
                 .unwrap_err();

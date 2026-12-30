@@ -1225,6 +1225,7 @@ impl CreateReq {
         title: Option<String>,
         repo: Option<String>,
     ) -> anyhow::Result<CreateReq> {
+        refuse_claude_environment(launch.as_launch())?;
         let (selection, command) = match launch.as_launch() {
             farhelm_proto::SessionLaunch::Agent { selection, .. } => {
                 (Some(selection.clone()), None)
@@ -1361,6 +1362,7 @@ impl CreateReq {
             Some(agent) => (agent.launch.as_launch().clone(), None),
             None => create_mode(store, &mut self.clone()).await?,
         };
+        refuse_claude_environment(&launch)?;
         // A new host has never captured a conversation. Refuse before
         // provisioning, even if a caller copied another host's answer.
         if self.goal_consent.is_some()
@@ -2324,6 +2326,7 @@ async fn do_create_session_with_environment(
         .agent_hook_setup_enabled(mode.as_launch().agent_kind())
         .await?;
     let extra_instructions = launch_instructions(state).await;
+    check_claude_dispatch(state, claim.host, mode.as_launch()).await?;
     let session = client
         .create_session_with_extras(
             supervisor_cwd,
@@ -2704,6 +2707,62 @@ pub(crate) enum CreateOrigin {
 pub(crate) type CreatedSessionCheck =
     Box<dyn Fn(&farhelm_proto::SessionInfo) -> anyhow::Result<()> + Send>;
 
+const CLAUDE_HOST_REQUIRED: &str =
+    "Choose a local or SSH host for Claude (Farhelm). Sandboxes and containers are unsupported.";
+
+/// A recipe has no host row yet. Refuse before either the user's launch
+/// or an agent's approval can start provisioning.
+pub(crate) fn refuse_claude_environment(launch: &SessionLaunch) -> anyhow::Result<()> {
+    if launch
+        .agent_selection()
+        .is_some_and(|s| s.harness.requires_claude_consent())
+    {
+        return Err(invalid_request(CLAUDE_HOST_REQUIRED.into()));
+    }
+    Ok(())
+}
+
+/// Only the current destination and switches can authorize a start.
+/// In particular, Add host sandboxes are persistent but still use a recipe.
+async fn check_claude_policy(state: &AppState, host: store::HostId) -> anyhow::Result<()> {
+    if crate::hosts::registry_row(state, host)
+        .await?
+        .kind
+        .environment_provider()
+        .is_some()
+    {
+        return Err(invalid_request(CLAUDE_HOST_REQUIRED.into()));
+    }
+    let (enabled, trusted) = state.store.claude_launch_policy().await.map_err(|_| {
+        invalid_request("Couldn't read Allow Claude (Farhelm) and folder trust in Settings → Agents → Claude Code. Try again.".into())
+    })?;
+    if !enabled {
+        return Err(invalid_request("Turn on Allow Claude (Farhelm) in Settings → Agents → Claude Code before starting or restarting this session.".into()));
+    }
+    if !trusted {
+        return Err(invalid_request("Claude (Farhelm) needs folder trust. Turn on Answer Claude's \"trust this folder?\" in Settings → Agents → Claude Code.".into()));
+    }
+    Ok(())
+}
+
+/// A later save can revoke permission but cannot add trust to a launch
+/// that went through approval without it.
+pub(crate) async fn check_claude_dispatch(
+    state: &AppState,
+    host: store::HostId,
+    launch: &SessionLaunch,
+) -> anyhow::Result<()> {
+    if let Some(selection) = launch.agent_selection()
+        && selection.harness.requires_claude_consent()
+    {
+        check_claude_policy(state, host).await?;
+        if selection.workspace_trust != Some(true) {
+            return Err(invalid_request("This launch didn't include folder trust. Check Settings → Agents → Claude Code and start a new Claude (Farhelm) session.".into()));
+        }
+    }
+    Ok(())
+}
+
 /// Check before an approval and again at dispatch, since the host or
 /// recipe can change while the user is deciding. Other agents can run
 /// regardless of the Codex endpoint, even if its settings are unreadable.
@@ -2712,6 +2771,12 @@ pub(crate) async fn check_launch_endpoint(
     host: store::HostId,
     launch: &SessionLaunch,
 ) -> anyhow::Result<()> {
+    if launch
+        .agent_selection()
+        .is_some_and(|s| s.harness.requires_claude_consent())
+    {
+        check_claude_policy(state, host).await?;
+    }
     let kind = launch.agent_kind();
     if kind.refuses_codex_endpoint() {
         kind.validate_codex_endpoint(crate::hosts::codex_endpoint_configured(state, host).await?)
@@ -2851,6 +2916,16 @@ async fn create_fresh_session_resolved(
         // agent wrapper rather than guess.
         custom_registration: None,
     };
+    // Both reconciliation calls below can resume an unfinished checkout.
+    // The request identity includes the selection, so this check applies
+    // to the retained attempt without recompiling its launch.
+    let needs_consent = req
+        .launch
+        .as_ref()
+        .is_some_and(|s| s.harness.requires_claude_consent());
+    if needs_consent {
+        check_claude_policy(state, claim.host).await?;
+    }
     // Agent checkout requests inspect the retained attempt and gate its
     // original launch before reaching this pipeline. A second reconciliation
     // here could race with another accepted request and launch a different
@@ -2920,6 +2995,9 @@ async fn create_fresh_session_resolved(
                 return Err(local_error.context(
                     "checkout acceptance is unknown; retain this request and key for retry",
                 ));
+            }
+            if needs_consent {
+                check_claude_policy(state, claim.host).await?;
             }
             return match client.reconcile_github_checkout_with_refusal(
                 key, client_identity, req.cols, req.rows, true,
@@ -4330,6 +4408,7 @@ async fn resolve_and_restart_session(
         &client,
         id,
         RestartSpec {
+            source,
             bulk,
             stop_if_running,
             with,
@@ -4428,6 +4507,9 @@ async fn resolve_resume_target(
 /// is instead the stored launch shown on an agent's approval card: it remains
 /// raw because the supervisor compares it, rather than starting it as an edit.
 struct RestartSpec {
+    /// Plain Restart has no edit. Keep the original selection for the
+    /// policy check after any intervening goal inspection.
+    source: Option<SessionLaunch>,
     goal_consent: Option<ResumeGoalConsent>,
     bulk: bool,
     stop_if_running: bool,
@@ -4451,6 +4533,7 @@ async fn do_restart_session_named(
     spec: RestartSpec,
 ) -> anyhow::Result<farhelm_proto::SessionInfo> {
     let RestartSpec {
+        source,
         goal_consent,
         bulk,
         stop_if_running,
@@ -4468,6 +4551,24 @@ async fn do_restart_session_named(
     crate::yolo_guard::check(state, claim.host, is_yolo, confirm_yolo).await?;
     let setup_persistent_hooks = state.store.agent_hook_setup_opt_ins().await?;
     let extra_instructions = launch_instructions(state).await;
+    if let Some(launch) = with
+        .as_ref()
+        .map(TrustResolvedLaunch::as_launch)
+        .or(expected_launch.as_ref())
+        .or(source.as_ref())
+    {
+        check_claude_dispatch(state, claim.host, launch).await?;
+    }
+    // The supervisor compares this under its lifecycle claim. A missing
+    // cache row or a changed launch must never let a plain Restart skip
+    // the SDK opt-in. Keep an agent card's stronger original expectation.
+    let expected_launch = expected_launch.or_else(|| {
+        source.filter(|launch| {
+            launch
+                .agent_selection()
+                .is_some_and(|s| s.harness.requires_claude_consent())
+        })
+    });
     let session = client
         .restart_session_with_hook_setup(
             id,

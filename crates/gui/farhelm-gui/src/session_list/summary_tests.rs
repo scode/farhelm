@@ -319,6 +319,18 @@ fn a_direct_agents_card_adds_yolo_observed_and_keeps_its_guarded_launch() {
             .accessible_name(),
         "Antigravity (Farhelm) · Guarded · YOLO observed"
     );
+    // A Guarded conflict ends the exchange. Losing the current setting
+    // must not erase the observation, even on a launch that requested YOLO.
+    for (mode, label) in [("guarded", "Guarded"), ("yolo", "YOLO")] {
+        let row = local_session("c")
+            .launch(agent("claude-direct", json!(mode)))
+            .screen_yolo()
+            .permission_summary(observed);
+        assert_eq!(
+            summary_of(&row).agent.accessible_name(),
+            format!("Claude (Farhelm) · {label} · YOLO observed")
+        );
+    }
 }
 
 /// A managed checkout's session works in a folder Farhelm made, and the card is where the user sees which repository

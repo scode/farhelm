@@ -949,14 +949,20 @@ pub(super) const START_LABEL: &str = "Restart/Replace";
 pub(super) const START_HELP: &str = "Restart when possible, Replace when not";
 
 /// One press can both restart and replace sessions. Only the restarted ones keep their tabs.
-pub(super) fn start_help(unavailable: Option<&'static str>) -> HoverHelp {
+pub(super) fn start_help(unavailable: Option<&'static str>, resumes_claude: bool) -> HoverHelp {
     match unavailable {
         Some(reason) => HoverHelp::tooltip(reason),
-        None => HoverHelp::paragraphs([
-            HostSentence::new("marked-start-help").text(START_HELP),
-            restart::job_warning()
-                .text(" Replace can also stop background jobs and closes those tabs. It discards the old session and its output."),
-        ]),
+        None => {
+            let mut help = HostSentence::new("marked-start-help").text(START_HELP);
+            if resumes_claude {
+                help = help.text(". ").text(restart::CLAUDE_WARNING);
+            }
+            HoverHelp::paragraphs([
+                help,
+                restart::job_warning()
+                    .text(" Replace can also stop background jobs and closes those tabs. It discards the old session and its output."),
+            ])
+        }
     }
 }
 
@@ -1056,6 +1062,8 @@ pub(super) fn startable(row: &SessionRow) -> bool {
 pub(super) struct DrawnStart {
     store: EntityId,
     targets: Vec<StartTarget>,
+    /// A marked Claude row that gets Replace won't resume a conversation.
+    pub(super) resumes_claude: bool,
 }
 
 impl DrawnStart {
@@ -1079,12 +1087,18 @@ impl DrawnStart {
         cx: &App,
     ) -> Self {
         let skipped = menu::skips_questions(collections);
+        let mut resumes_claude = false;
         let targets = shown
             .iter()
             .filter_map(|key| {
                 let row = collections.get::<SessionRow>(key)?;
                 (!retired::is(row)).then(|| {
                     let start = Start::of(key, row, skipped, cx);
+                    let environment_refusal =
+                        Environment::of(row, collections).and_then(start_refusal);
+                    resumes_claude |= environment_refusal.is_none()
+                        && start.is_ok_and(|s| matches!(s.how, How::Restart { .. }))
+                        && restart::uses_claude_sdk(&row.info);
                     StartTarget {
                         key: key.clone(),
                         target: start.map(|start| {
@@ -1100,13 +1114,16 @@ impl DrawnStart {
                             matches!(start.how, How::Replace(_))
                                 && super::replace::asks(row, skipped, start.loses_draft)
                         }),
-                        environment_refusal: Environment::of(row, collections)
-                            .and_then(start_refusal),
+                        environment_refusal,
                     }
                 })
             })
             .collect();
-        Self { store, targets }
+        Self {
+            store,
+            targets,
+            resumes_claude,
+        }
     }
 
     /// One eligible row is enough to run the batch. If none can run, show the specific explanation when all

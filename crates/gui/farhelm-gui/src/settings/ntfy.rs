@@ -1692,11 +1692,11 @@ mod tests {
     }
 
     /// The prompt list all three surfaces should show, independent of their wording for blocked reports.
-    const DETECTED_PROMPTS: &str = "questions and approvals in Codex, Codex (Farhelm), Claude Code, Muse Code and Antigravity (Farhelm). \
+    const DETECTED_PROMPTS: &str = "questions and approvals in Codex, Codex (Farhelm), Claude Code, Claude (Farhelm), Muse Code and Antigravity (Farhelm). \
                                    In Antigravity, only folder-trust prompts.";
 
     /// Pin the switch's exact wording so adding a built-in or changing its coverage requires a deliberate
-    /// review of what Settings promises. Both Codex agents, Claude Code, Muse Code and Antigravity (Farhelm) appear in
+    /// review of what Settings promises. Both Codex and Claude agents, Muse Code and Antigravity (Farhelm) appear in
     /// `LaunchHarness::BUILT_INS` order for questions and approvals. Only the terminal version of Antigravity
     /// appears for folder trust alone. Even an unnamed agent can report itself blocked, which shows as
     /// waiting but has its own alert switch.
@@ -1754,7 +1754,7 @@ mod tests {
     }
 
     /// The blocked switch says which agents Farhelm asks to notify, from the same answer the supervisor's delivery is
-    /// pinned to. Both Codex agents, Claude Code, Muse Code, Goose, Pi, OMP and Antigravity (Farhelm) are named.
+    /// pinned to. Both Codex and Claude agents, Muse Code, Goose, Pi, OMP and Antigravity (Farhelm) are named.
     /// Cursor, Grok, the TUI Antigravity, OpenCode and the shells are not. Antigravity (Farhelm) gets the instruction in its
     /// system prompt, while the TUI Antigravity gets none, so the check strips the ACP variant's name before looking
     /// for a bare "Antigravity".
@@ -1764,6 +1764,7 @@ mod tests {
         for named in [
             "Codex (Farhelm)",
             "Claude Code",
+            "Claude (Farhelm)",
             "Codex",
             "Muse Code",
             "Goose",

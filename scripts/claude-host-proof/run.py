@@ -23,18 +23,26 @@ IMAGE = "docker.io/library/ubuntu@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bc
 TEST = "claude_host_proof"
 
 
-def build() -> tuple[Path, Path]:
-    """Get both absolute paths from the same Cargo build, including a custom target dir."""
+def build(driver: bool = False) -> tuple[Path, Path]:
+    """Use Cargo's paths even when the worker has a custom target directory."""
+    target = ["farhelm-supervisor", "--lib"] if driver else ["farhelm", "--test", TEST]
     output = subprocess.check_output([
-        "cargo", "test", "--locked", "--no-run", "-p", "farhelm", "--test", TEST,
+        "cargo", "test", "--locked", "--no-run", "-p", *target,
         "--message-format=json-render-diagnostics",
     ], cwd=ROOT, text=True)
+    if driver:
+        # A supervisor library test doesn't build the production shim
+        # and host executable the way the CLI integration test does.
+        output += subprocess.check_output([
+            "cargo", "build", "--locked", "-p", "farhelm", "--bin", "farhelm",
+            "--message-format=json-render-diagnostics",
+        ], cwd=ROOT, text=True)
     binaries = {}
     for line in output.splitlines():
         event = json.loads(line)
         if event.get("executable"):
             binaries[event["target"]["name"]] = Path(event["executable"])
-    return binaries[TEST], binaries["farhelm"]
+    return binaries["farhelm_supervisor" if driver else TEST], binaries["farhelm"]
 
 
 def record(label: str, command: list[str], env: dict[str, str] | None = None) -> int:
@@ -97,7 +105,7 @@ def scripted(client: Path, home: Path, ssh: bool) -> int:
     })
 
 
-def isolated(client: Path, farhelm: Path, scratch: Path) -> int:
+def isolated(client: Path, farhelm: Path, scratch: Path, driver: bool) -> int:
     """Mount only the two executables, staged dependencies and fixture sources.
 
     Cargo embeds the absolute Farhelm path in the client. Mount that file at its
@@ -113,7 +121,8 @@ def isolated(client: Path, farhelm: Path, scratch: Path) -> int:
         print("COULD NOT RUN: refusing rootful Podman", file=sys.stderr)
         return 77
     stage = scratch / "stage"
-    subprocess.run([sys.executable, "-I", "-B", str(HERE / "stage.py"), str(stage)], check=True)
+    profile = ["--driver"] if driver else []
+    subprocess.run([sys.executable, "-I", "-B", str(HERE / "stage.py"), str(stage), *profile], check=True)
     missing = subprocess.run(pod + ["image", "exists", IMAGE]).returncode
     if missing:
         subprocess.run(pod + ["pull", IMAGE], check=True)
@@ -126,9 +135,14 @@ def isolated(client: Path, farhelm: Path, scratch: Path) -> int:
         "run", "--init", "--rm", "--name", name, "--pull=never", "--network=none",
         "--http-proxy=false", "--read-only", "--cap-drop=all", "--security-opt=no-new-privileges",
         "--tmpfs=/tmp:rw,exec,nosuid,nodev,size=1g,mode=1777", "--workdir=/tmp",
-        "--volume", f"{client}:/client:ro", "--volume", f"{farhelm}:{farhelm}:ro",
+        "--volume", f"{client}:/client:ro",
         "--volume", f"{stage}:/stage:ro",
     ]
+    if not driver:
+        command.extend(["--volume", f"{farhelm}:{farhelm}:ro"])
+    else:
+        command.extend(["--volume", f"{farhelm}:/farhelm:ro",
+                        "--volume", f"{stage}/sdk:/global/@anthropic-ai/claude-agent-sdk:ro"])
     for module in ("inside", "helper", "scripted", "sdk", "messages"):
         source = HERE / f"{module}.ts"
         if source.is_symlink() or not source.is_file():
@@ -137,7 +151,7 @@ def isolated(client: Path, farhelm: Path, scratch: Path) -> int:
     command.extend([
         IMAGE, "/usr/bin/env", "-i", "HOME=/tmp/home", "PATH=/usr/bin:/bin",
         "DENO_NO_UPDATE_CHECK=1", "DENO_DIR=/tmp/cache", "/stage/deno", "run",
-        "--no-config", "--no-lock", "--no-npm", "--cached-only", "-A", "/fixture/inside.ts",
+        "--no-config", "--no-lock", "--no-npm", "--cached-only", "-A", "/fixture/inside.ts", *profile,
     ])
     try:
         return record("isolated Claude host proof", command)
@@ -148,12 +162,14 @@ def isolated(client: Path, farhelm: Path, scratch: Path) -> int:
 def main() -> int:
     """Keep all setup artifacts disposable, including partial downloads."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scripted-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--scripted-only", action="store_true")
+    mode.add_argument("--driver", action="store_true")
     parser.add_argument("--ssh-localhost", action="store_true", help="also check logout on a disposable Linux worker")
     args = parser.parse_args()
     if args.ssh_localhost and not args.scripted_only:
         parser.error("--ssh-localhost requires --scripted-only")
-    client, farhelm = build()
+    client, farhelm = build(args.driver)
     parent = Path(tempfile.gettempdir()) / "farhelm-tmp"
     parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=parent, prefix=str(uuid.uuid4()) + "-") as temporary:
@@ -161,7 +177,7 @@ def main() -> int:
         print("staging directory", scratch, flush=True)
         if args.scripted_only:
             return scripted(client, scratch, args.ssh_localhost)
-        return isolated(client, farhelm, scratch)
+        return isolated(client, farhelm, scratch, args.driver)
 
 
 if __name__ == "__main__":

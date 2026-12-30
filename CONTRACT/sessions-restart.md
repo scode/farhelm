@@ -39,7 +39,9 @@ part.
   child-permission gap in detail). It needs no stop confirmation for an idle, merely waiting or unknown live agent. A
   recovered chat found working still needs consent. Resuming an active or unknown Codex (Farhelm) goal always needs
   separate consent (R-D5TWK). Help for Restart, Restart with and bulk Restart explains that Restart can stop background
-  jobs even when the agent is idle or has exited, and leaves separate terminal tabs running.
+  jobs even when the agent is idle or has exited, and leaves separate terminal tabs running. For Claude (Farhelm), warn
+  in that help and existing confirmations that work may continue and incur charges. Require consent to enable it again
+  (R-XAMK5).
 - R-2AHS7: The supervisor rechecks the agent and its background work before stopping, including on a recovered chat
   (single check before conversation verification without a live runtime, detail). If work started after an unconfirmed
   click and is still in progress at that check, the supervisor refuses Restart. Check the goal separately (R-D5TWK).
@@ -87,11 +89,11 @@ part.
   window, and Farhelm may then keep following it (accepted). For an agent in a terminal, an unnamed Restart refuses
   before stopping while Farhelm is still retrying a failed read of a waiting report within its bounded retry window. A
   change recorded while Restart runs can also make it refuse after the agent was stopped, sometimes with no Restart on
-  offer afterwards (accepted, detail). For a directly integrated agent other than Codex (Farhelm), Restart can keep the
-  matching conversation and transcript it selected if a clear completes after that decision. It still refuses a mismatch
-  already visible at the decision, even across a later start that hasn't opened a conversation (detail). Prompts the
-  clear still holds when the old run closes are kept as undelivered. Stopping a working agent still needs consent
-  (R-2AHS7).
+  offer afterwards (accepted, detail). Codex (Farhelm) and Claude (Farhelm) refuse a stale Restart across a committed
+  clear. For other directly integrated agents, Restart can keep the matching conversation and transcript it selected if
+  a clear completes after that decision. It still refuses a mismatch already visible at the decision, even across a
+  later start that hasn't opened a conversation (detail). Prompts the clear still holds when the old run closes are kept
+  as undelivered. Stopping a working agent still needs consent (R-2AHS7).
 - R-Q6EV7: A new conversation Farhelm never learns of, leaving it undiscoverable long term, is a defect, except where an
   accepted gap names it (R-WB6GW, R-T7RS3, R-6HGQG's reports that can't be tied to their launch, R-6BT3F's OMP agents,
   R-AZTQ6's clock set back, R-ESR6G's visible or hidden Claude `--settings` and older launches with a bare `--` in
@@ -106,11 +108,12 @@ part.
 - R-3VMY2: For agents with conversation-identity integration, Restart resumes exactly the conversation captured for that
   session, even when sessions share a working directory (exceptions in R-KFY26, R-X7AK4 and R-Q6EV7's older launches).
 - R-4JAN2: Conversation-identity integration is required for Claude Code, Codex, Goose, Pi, Muse, Grok, Antigravity
-  (TUI) and the directly integrated harnesses (Antigravity (Farhelm) and Codex (Farhelm)), subject to the accepted gaps
-  in this part and the harness parts.
+  (TUI) and the directly integrated harnesses (Antigravity (Farhelm), Claude (Farhelm) and Codex (Farhelm)), subject to
+  the accepted gaps in this part and the harness parts.
 - R-H4XZZ: Farhelm identifies an agent's conversation only from the harness's own explicit, accepted report, never by
   scanning vendor state or inference. A directly integrated harness reports the conversation over its protocol. For
-  Codex (Farhelm) only the persistent root in the opening reply counts.
+  Codex (Farhelm) only the persistent root in the opening reply counts. For Claude (Farhelm), neither Open nor the Clear
+  result confirms a fresh conversation. Require a matching root report for a user submission (R-S249S).
 - R-A01NM: Every identity report through an external hook or extension channel carries a closed vendor discriminator; a
   report for a session of another agent type is refused before vendor state is read. The discriminator routes; it does
   not prove.
@@ -125,12 +128,14 @@ part.
 - R-XAP08: Cursor and OpenCode named starts do not gain a later plain Restart.
 - R-JY2D3: Unreliable heuristics such as correlating vendor files with a launch are not supported; checking the exact
   file a report names is verification, not identification.
-- R-S249S: A launch with no accepted report has no captured identity and refuses Restart (pointing to Restart with…
-  where the launch is known to offer it, then to Replace / Replace with, R-2RVX3), including after a fresh Claude start
-  clears capture (R-XV9Y4, Grok/Antigravity notes and R-1DHJ0 in detail). Before showing a new Codex (Farhelm) root,
-  including after `/clear`, durably withdraw any previous capture for that run. Keep Restart unavailable until Codex
-  accepts or completes the first user turn or a cold read verifies the root. Confirmation cannot guarantee that Codex
-  has flushed the record.
+- R-S249S: A launch with no accepted report has no captured identity and refuses Restart, including after a fresh
+  terminal Claude start clears capture (R-XV9Y4, Grok/Antigravity notes and R-1DHJ0 in detail). For Claude (Farhelm),
+  suggest a new session to preserve history. Otherwise point to Restart with… where the launch is known to offer it,
+  then to Replace / Replace with (R-2RVX3). Before showing a new Codex (Farhelm) root, including after `/clear`, durably
+  withdraw any previous capture for that run. Keep Restart unavailable until Codex accepts or completes the first user
+  turn or a cold read verifies the root. Confirmation cannot guarantee that Codex has flushed the record. Claude
+  (Farhelm) withdraws capture before sending Clear. A fresh conversation needs a matching root report for a user
+  submission before Restart.
 - R-SMPC8: Identities stored by earlier versions remain usable under the same per-type Resume rules, whatever their
   source. Old Grok additionally requires proof that unified Grok can reopen that conversation using the unchanged stored
   command and permissions.
@@ -267,6 +272,10 @@ enforced_by: review
 
 ### R-ZHVGQ: When Restart asks
 
+For Claude (Farhelm), explain in Restart help and existing confirmations (including marked sessions and agent requests)
+that Claude may continue work and incur charges. If disabled, require explicit consent to enable it (R-XAMK5) before
+dispatch.
+
 The question about stopping work covers only the old run. A saved Codex (Farhelm) goal can start work on the new run
 before the first message. Check and ask separately under R-D5TWK, including on the interrupted card and in Restart with.
 Skip session confirmations never waives this question.
@@ -297,6 +306,10 @@ refuses without consent if it finds work (R-2AHS7).
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_working_chat_requires_consent_before_restart,
 test:crates/gui/farhelm-gui/src/session_list/restart.rs::only_a_working_agent_asks_and_a_skipped_question_consents_only_for_it,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::marked_claude_restart_warns_in_help_and_the_mixed_question,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::launch_and_restart_cards_explain_stored_workspace_trust,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::claude_restart_keeps_running_when_enabling_fails,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::claude_restart_checks_the_saved_choice_before_stopping,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::restart_asks_only_while_the_agent_works_and_sends_the_consent_it_was_given,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::restart_help_warns_about_jobs_even_for_idle_and_exited_agents,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::missing_terminal_opens_on_recovery_until_the_host_reports_one,
@@ -493,9 +506,9 @@ test:crates/farhelm/tests/e2e/hook_identity.rs::a_report_made_while_no_superviso
 
 ### R-BPTZ2: A brief window after a replaced conversation
 
-The window below does not permit Codex (Farhelm) to resume a root retired by a committed clear. The switch itself
-withdraws the old capture before the new conversation appears (R-FWH6F). Restart can still race a clear. If the capture
-changes, refuse the stale Restart even if the old agent has already stopped.
+Neither Codex (Farhelm) nor Claude (Farhelm) may resume a root retired by a committed clear. Withdraw the old capture
+before the new conversation appears (R-FWH6F, R-S249S). Restart can still race a clear. If the capture changes, refuse
+the stale Restart even if the old agent has already stopped.
 
 Replaced means by clicking, `/clear` in the agent, or similar. Farhelm then continues with the conversation Restart
 resumed instead of the one the agent had switched to.
@@ -515,13 +528,16 @@ command (R-KFY26). Accepted: comparing once more just before the stop would only
 For a directly integrated agent, the decision is the moment Restart reads the run's conversation and its transcript
 together and compares that conversation with the one it would resume. For an ended run whose agent host is gone, Restart
 compares the last conversation Farhelm saw the run name. A clear that opened a conversation but lost its agent host
-before the host saved the switch doesn't count. Restart then resumes the recorded conversation.
+before the host saved the switch doesn't count. Restart then resumes the recorded conversation if a capture remains. An
+explicit Claude (Farhelm) Clear has already withdrawn it (R-S249S).
 
 If by then the agent has switched to a conversation Farhelm has not recorded yet, that is a mismatch, and an unnamed
 Restart refuses it. While the run can still record it, the refusal says to try again shortly. When Farhelm can't count
 on recording it (an ended run whose agent host is gone, or a transcript read from the agent host of an earlier failed
 Restart), the refusal names both the unsaved conversation and the saved one for Restart with…. If Farhelm cannot record
-the unsaved ID, the refusal says so and names the saved one alone (the supervisor's direct-agent rules).
+the unsaved ID, the refusal says so and names the saved one alone (the supervisor's direct-agent rules). Claude
+(Farhelm) accepts neither ID from the user. When retrying cannot help, explain that the conversations differ, suggest a
+new session and omit both IDs.
 
 Farhelm remembers the last conversation it saw before the agent host went, even across repeated starts. An opening still
 pending or one that failed leaves that mismatch check in place (R-BQ832). Naming a conversation in Restart with… asks
@@ -529,15 +545,15 @@ the agent to open it once (R-C7SQB). Neither that request nor starting the proce
 agent reached. A new conversation report takes precedence, even if it names the saved conversation (R-K9YVJ). Restarting
 the supervisor on that machine loses the unsaved ID. After that, Restart resumes the saved one.
 
-A clear that completes later, while Restart settles the session's earlier launches or as it closes and stops the old
-run, does not undo the decision: an unnamed Restart resumes the conversation it selected with that conversation's own
-transcript, a consistent pair, never one conversation under another's transcript. A prompt the clear still holds as the
-old run closes is kept as one the agent did not get (R-ACCKR). A prompt the clear held that sets the agent working
-before the old run closes needs consent to stop it (R-2AHS7). If the switch was recorded for the session before Restart
-relaunches, Restart's last comparison with the recorded conversation stops the relaunch after the old agent has been
-stopped. Otherwise the brief window above applies.
+For other integrations, a clear that completes later, while Restart settles the session's earlier launches or as it
+closes and stops the old run, does not undo the decision: an unnamed Restart resumes the conversation it selected with
+that conversation's own transcript, a consistent pair, never one conversation under another's transcript. A prompt the
+clear still holds as the old run closes is kept as one the agent did not get (R-ACCKR). A prompt the clear held that
+sets the agent working before the old run closes needs consent to stop it (R-2AHS7). If the switch was recorded for the
+session before Restart relaunches, Restart's last comparison with the recorded conversation stops the relaunch after the
+old agent has been stopped. Otherwise the brief window above applies.
 
-enforced_by:
+enforced_by: test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::isolated_claude_driver,
 test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::an_unnamed_restart_waits_for_a_failed_report_read,
 test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::a_named_restart_bypasses_a_failed_report_read,
 test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::restart_resumes_once_the_read_retry_ends,
@@ -633,6 +649,9 @@ involved, and hook reports for such a session are refused.
 For Codex (Farhelm) only the persistent root named in the opening reply identifies the conversation. A child thread or a
 thread announcement cannot supply that identity. Confirmation for Restart is separate (R-S249S).
 
+For Claude (Farhelm), neither Open nor the Clear command result confirms a fresh conversation. Require a matching root
+report for a user submission (R-S249S).
+
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::an_unhooked_claude_session_cannot_be_restarted_after_input,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_resumes_with_session_resume_keeping_the_carried_transcript,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_opening_keeps_the_capture_and_records_none,
@@ -723,10 +742,10 @@ refusal names Restart with… before Replace, whatever the reason for the missin
 legacy launches and old Grok get no such pointer. The supervisor cannot see whether a custom agent's registration still
 supports resumption, so its own refusal leaves the pointer out there.
 
-The run a fresh Claude Restart started (R-KFY26) is such a launch until its own report arrives, because the fresh start
-clears the preceding run's capture (R-XV9Y4). A new run that never reports (its conversation hooks are off, say) but
-saves turns therefore offers no Restart. Were the old capture kept, each later Restart would check the same missing file
-and start fresh again, silently leaving the new run's turns behind.
+The run a fresh terminal Claude Restart started (R-KFY26) is such a launch until its own report arrives, because the
+fresh start clears the preceding run's capture (R-XV9Y4). A new run that never reports (its conversation hooks are off,
+say) but saves turns therefore offers no Restart. Were the old capture kept, each later Restart would check the same
+missing file and start fresh again, silently leaving the new run's turns behind.
 
 A directly integrated agent whose protocol never reported a conversation is such a launch too: its Restart is refused
 with that reason, and Replace starts it over.
@@ -737,7 +756,16 @@ successor's capture. Reconnecting or rebooting after a published clear cannot br
 stays unconfirmed until Codex accepts or completes its first user turn or an independent cold metadata read verifies it.
 Even then Codex gives no assurance that the write has reached disk (R-3XDE5).
 
+For Claude (Farhelm), the ID Farhelm chooses for a new conversation is insufficient. Wait for Claude to acknowledge a
+user submission on that root. An explicit Clear can reach Claude just before the supervisor disconnects, so durably
+withdraw the capture before sending it. A matching refusal can restore the previous capture. A timeout cannot. After a
+reset, wait for confirmation on the new root. Until then, suggest starting a new session to keep the history.
+
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::an_unhooked_claude_session_cannot_be_restarted_after_input,
+test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::adopt_during_setup_and_during_prompt,
+test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::clear_refusal_restores_the_confirmed_target,
+test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::late_clear_never_releases_waiters,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::isolated_claude_driver,
 test:crates/farhelm/tests/e2e/structured_launches.rs::a_stored_direct_agent_session_without_a_conversation_refuses_a_plain_restart,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests/codex.rs::format_eleven_codex_adopts_an_unfinished_opening,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unconfirmed_root_withdraws_only_its_own_generations_capture,

@@ -228,7 +228,7 @@ second clippy run on floating stable is needed.
   fails a scene whose fixture redraws forever.)
 - `python3 -B scripts/gui-goldens.py --self-test` (fetching and publishing the golden references)
 - `python3 -B scripts/test-gui-agent.py` (including shared launch program wrappers, both Codex wire names, refusal of
-  Cursor and old Grok in staged history, omission of the undecodable Claude variant, startup dialog override, bounded
+  Cursor and old Grok in staged history, both Claude wire names and the Node wrapper, startup dialog override, bounded
   automatic parking report and retained rejection frames), and one end-to-end run of the GPUI app harness from
   `.agents/validation.md` (`scripts/gui-agent.py <run dir> start`, a `snapshot` and a `screenshot`, then `stop`), which
   needs `mutter` and lavapipe
@@ -347,6 +347,11 @@ setup access to npm and the pinned Ubuntu image. It checks fixture trust before 
 a policy denial without a callback. The scripted recovery, journal loss, input limits and helper death tests also run
 with `--scripted-only` and Deno 2.x. Use `python3 -B scripts/claude-host-proof/run.py --scripted-only --ssh-localhost`
 only for logout and adoption on a disposable Linux worker with self-SSH.
+
+Also excluded from this sweep is `python3 -B scripts/claude-host-proof/run.py --driver`. It requires separate opt-in,
+the same Linux isolation and a pinned Node download. It exercises the supervisor and Rust driver across replacement,
+denial after reconnect, approval, multi-select, interruption and both literal `/clear` and explicit Clear between cold
+Restarts. It also checks reconnect during Clear with a running background command. Never run the ignored test directly.
 
 The `acp_mid_turn_prompt` category uses two Antigravity (Farhelm) YOLO sessions with two prompts each. It checks that a
 background command survives the second prompt and that cancelling the new turn stops it.

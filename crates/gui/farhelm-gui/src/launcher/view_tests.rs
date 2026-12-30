@@ -439,6 +439,69 @@ fn cloning_keeps_the_launch_answers_for_hook_setup(cx: &mut TestAppContext) {
     );
 }
 
+/// The preference push can beat the save reply. Neither that push nor a
+/// second click may start a session while the write is outstanding.
+#[gpui::test]
+fn claude_consent_continues_the_original_launch_once(cx: &mut TestAppContext) {
+    claude_first_use(cx, false);
+}
+
+/// The preference is global. The user's launch request, on the other hand,
+/// doesn't carry over to a replacement installation under the same host id.
+#[gpui::test]
+fn claude_consent_does_not_follow_a_replaced_host(cx: &mut TestAppContext) {
+    claude_first_use(cx, true);
+}
+
+/// Exercise the same dialog as Settings, this time with a launch waiting on it.
+fn claude_first_use(cx: &mut TestAppContext, replace_host: bool) {
+    use serde_json::json;
+    let initial = LaunchDraft::new(Some(1), "/project".into(), None);
+    let (mut helm, cx) = launcher_on(cx, initial);
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    test_support::click(cx, "launcher-harness-Claude (Farhelm)");
+    settle(cx);
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::ClaudeDirect));
+    assert!(helm.commands().is_empty());
+    test_support::click(cx, "launcher-launch");
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    test_support::click(cx, "prompt-cancel");
+    settle(cx);
+    assert!(helm.commands().is_empty());
+    test_support::click(cx, "launcher-launch");
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    test_support::click(cx, "prompt-confirm");
+    settle(cx);
+    let writes = helm.commands();
+    let [write] = writes.as_slice() else {
+        panic!("expected one save: {writes:?}")
+    };
+    assert_eq!(write.path, "/api/preferences");
+    assert_eq!(write.body, Some(json!({"allow_claude_direct": true})));
+    test_support::click(cx, "prompt-confirm");
+    settle(cx);
+    let mut prefs = preferences(&[], None);
+    prefs.entries[0].value["allow_claude_direct"] = json!(true);
+    helm.push(CollectionChanges {
+        collection: prefs.collection,
+        meta: prefs.meta,
+        upsert: prefs.entries,
+        remove: vec![],
+    });
+    settle(cx);
+    assert!(helm.commands().is_empty());
+    if replace_host {
+        retarget_history_host(&mut helm, cx);
+    }
+    helm.reply(write.id, 204, None);
+    settle(cx);
+    let creates = super::launch_tests::creates(&mut helm, cx);
+    assert_eq!(creates.len(), usize::from(!replace_host));
+    assert_eq!(test_support::any_open(cx), replace_host);
+}
+
 /// Installing hooks from the first-run question uses the same settings route as the switch. A successful save
 /// resumes the draft once, through the normal launch path.
 #[gpui::test]
@@ -2035,11 +2098,12 @@ fn the_footer_actions_follow_reading_order_and_wrap_to_the_command_field(cx: &mu
     }
 }
 
-/// At the minimum width, the shell divider and both chips can join the other choices on the second line.
-/// A third line would spend launcher height even when the remaining chips fit beside each other. How many chips a line
-/// holds depends on the width of their names, hence the real text system (R-VE9DD).
+/// Three Experimental badges can push the picker onto a third line at
+/// minimum width. Don't waste a line if the next choice still fits.
+/// The shells and their divider wrap as one choice. Measure actual labels
+/// with the real text system because fallback fonts affect wrapping (R-VE9DD).
 #[test]
-fn the_harness_picker_uses_at_most_two_lines_at_the_minimum_width() {
+fn the_harness_picker_wraps_only_when_needed_at_the_minimum_width() {
     with_real_text_system(|cx| {
         let (_, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
         cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
@@ -2058,13 +2122,37 @@ fn the_harness_picker_uses_at_most_two_lines_at_the_minimum_width() {
             crate::launcher::words::HARNESS_PICKER_ORDER.len(),
             "the premise: every harness chip was drawn"
         );
-        let mut lines: Vec<_> = chips
+        let row = test_support::bounds(cx, "launcher-harness-row");
+        let mut choices: Vec<_> = chips
             .iter()
-            .map(|chip| chip.bounds.top().as_f32())
+            .filter(|chip| {
+                chip.element_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with("launcher-harness-"))
+            })
+            .map(|chip| chip.bounds)
             .collect();
-        lines.sort_by(f32::total_cmp);
-        lines.dedup();
-        assert!(lines.len() <= 2, "the chips start at {lines:?}");
+        choices.push(test_support::bounds(cx, "launcher-shells-row"));
+        choices.sort_by(|a, b| {
+            a.top()
+                .as_f32()
+                .total_cmp(&b.top().as_f32())
+                .then_with(|| a.left().as_f32().total_cmp(&b.left().as_f32()))
+        });
+        let mut lines = 1;
+        for pair in choices.windows(2) {
+            if pair[0].top() == pair[1].top() {
+                continue;
+            }
+            lines += 1;
+            // RadioGroup leaves six pixels between chips. Allow one
+            // pixel for rounding from layout to drawn bounds.
+            assert!(
+                row.right() - pair[0].right() < pair[1].size.width + px(7.),
+                "the next choice would fit on the preceding line: {pair:?}"
+            );
+        }
+        assert!(lines <= 3, "the picker occupies {lines} lines");
         assert_eq!(
             test_support::bounds(cx, "launcher-shells-Bash").top(),
             test_support::bounds(cx, "launcher-shells-Zsh").top(),
@@ -5854,6 +5942,13 @@ fn prompt_and_conversation_rows_follow_the_agents_capabilities(cx: &mut TestAppC
             .iter()
             .any(|text| text.contains("Farhelm won't be able to track"))
     };
+    // Claude in the pane accepts a first prompt but can resume only its own capture.
+    test_support::click(cx, "launcher-harness-Claude (Farhelm)");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::ClaudeDirect));
+    assert!(drawn(cx, "launcher-prompt-row"));
+    assert!(drawn(cx, "launcher-wrapper-row"));
+    assert!(!drawn(cx, "launcher-conversation-row"));
+
     // OpenCode goes last so the Command switch has both fields and the warning to hide.
     for (button, agent, prompt, warns_on_named_start) in [
         (

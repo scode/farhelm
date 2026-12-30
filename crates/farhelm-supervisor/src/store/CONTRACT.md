@@ -50,10 +50,10 @@ parts. The rules for changing the store itself are in this module's `INTERNALS.m
   power loss can lose the last commits.
 - R-EA7E2: The host identity is generated once, at first run, and committed with a temporary FULL sync (EXTRA under a
   rollback journal) before it can reach a helm; the previous sync setting is restored before the identity is returned.
-- R-W5NN8: Before showing a fresh Codex (Farhelm) root, including on `/clear` or adoption, require its checkpoint and
-  withdraw any capture and provenance together for that session and launch generation at FULL sync (EXTRA under
-  rollback). Leave no saved ID until a checkpoint confirms Codex took the first user turn or a cold read proved
-  persistence.
+- R-W5NN8: Before showing a fresh Codex or Claude (Farhelm) root, including on `/clear` or adoption, require its
+  checkpoint and withdraw any capture and provenance together for that session and launch generation at FULL sync (EXTRA
+  under rollback). Leave no saved ID until a checkpoint confirms the agent took the first user turn or a Codex cold read
+  proved persistence.
 - R-7E0PW: Accepted: on macOS, FULL and EXTRA make a write durable only up to the drive's cache.
 - R-ST22X: Schema migrations are atomic, database-only operations: a lost migration leaves a complete earlier schema to
   migrate again.
@@ -233,9 +233,9 @@ test:crates/farhelm-common/src/db.rs::full_sync_uses_extra_for_rollback_and_rest
 
 ### R-W5NN8: A new root withdraws the old Restart target
 
-Codex (Farhelm) can name a fresh thread before it saves anything Restart could load. Until confirmation, keep the ID in
-the agent host's checkpoint. In `supervisor.db` the agent host's session has NULL for both `captured_conversation` and
-`conversation_source` and zero for `capture_ownership_version`.
+Codex and Claude (Farhelm) can name a fresh root before saving anything Restart could load. Until confirmation, keep the
+ID in the agent host's checkpoint. In `supervisor.db` the agent host's session has NULL for both `captured_conversation`
+and `conversation_source` and zero for `capture_ownership_version`.
 
 After the host accepts the opening checkpoint, commit that withdrawal before publishing the new conversation. Match the
 session and its current launch generation. A failed write or a missed match cannot authorize publication. An adopter of

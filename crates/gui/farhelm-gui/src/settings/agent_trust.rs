@@ -57,17 +57,16 @@ const CLAUDE_TRUST_RISK: &str = "Just like answering Yes yourself, this lets the
      tries to remove the entry when the checkout moves to trash.";
 const FLAG_TRUST_RISK: &str = "This lets the repository's hooks, settings, and commands run just as if you approved them yourself. \
      That's why it's off by default.";
-/// What every trust switch covers, which R-ZASES pins. The user consents to a repository's code running unasked on the
-/// strength of these words, so shortening them must not blur which launches follow the switch: Restart with does and
-/// plain Restart does not, and a sandbox added as a host does while a session's own sandbox does not.
-const TRUST_LAUNCHES: &str = "Applies to agent launches, not Command launches, on local hosts, SSH hosts, and sandboxes you created \
+/// The ordinary trust rules (R-ZASES). Claude's page also covers an agent
+/// that requires current consent on every start, so it names both separately.
+const TRUST_LAUNCHES: &str = "The switch applies to agent launches, not Command launches, on local hosts, SSH hosts, and sandboxes you created \
      with Add host. That includes New session, Clone, Restart with, Replace with, Replace as guarded \
      instead, and sessions an agent asks to start. An agent whose requests are approved automatically can choose \
      any folder, and this switch applies there without asking you. A session in its own sandbox or container trusts \
      its folder automatically, even with this switch off. Plain Restart and a Replace that reuses the saved command \
      keep the session's saved trust choice.";
 pub(super) const CAUTION: [&str; 3] = [
-    "Claude has no supported way to pass folder trust at launch, so Farhelm edits Claude's settings file \
+    "Terminal Claude Code has no supported way to pass folder trust at launch, so Farhelm edits Claude's settings file \
      directly (usually ~/.claude.json on the host), updating only that folder's trust entry. That file also \
      holds your sign-in and per-folder state. If a wrapper points Claude at a different file, Claude may \
      still ask.",
@@ -149,9 +148,8 @@ impl TrustAgent {
         match self {
             Self::Pi => "Approving project settings and extensions",
             Self::Codex => "Folder trust for terminal Codex and Codex (Farhelm)",
-            Self::Claude | Self::Muse | Self::Antigravity => {
-                "Answering the agent's folder-trust questions"
-            }
+            Self::Claude => "Claude (Farhelm) access and folder trust for both Claude agents",
+            Self::Muse | Self::Antigravity => "Answering the agent's folder-trust questions",
         }
     }
 
@@ -216,11 +214,25 @@ impl TrustAgent {
     pub(super) fn tooltip(self) -> &'static str {
         match self {
             TrustAgent::Claude => {
-                "Mark the folder trusted in Claude's own settings file before the agent starts. See the caveats below."
+                "Mark the folder trusted in terminal Claude’s settings and let Claude (Farhelm) run project hooks, commands and servers without asking."
             }
             TrustAgent::Codex | TrustAgent::Muse | TrustAgent::Pi | TrustAgent::Antigravity => {
                 self.mechanism()
             }
+        }
+    }
+
+    /// Keep the saved-command exception scoped to terminal Claude in both
+    /// the visible help and the description read with the switch.
+    fn launch_scope(self) -> &'static str {
+        match self {
+            Self::Claude => {
+                static TERMINAL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+                    format!("These rules cover terminal Claude Code only. {TRUST_LAUNCHES}")
+                });
+                &TERMINAL
+            }
+            Self::Codex | Self::Muse | Self::Pi | Self::Antigravity => TRUST_LAUNCHES,
         }
     }
 
@@ -234,7 +246,7 @@ impl TrustAgent {
         };
         [
             Some(self.tooltip()),
-            Some(TRUST_LAUNCHES),
+            Some(self.launch_scope()),
             Some(risk),
             self.caveat(),
         ]
@@ -249,7 +261,7 @@ impl TrustAgent {
     fn mechanism(self) -> &'static str {
         match self {
             TrustAgent::Claude => {
-                "Before starting Claude Code, Farhelm marks the session's folder (including a new managed checkout) \
+                "Before starting terminal Claude Code, Farhelm marks the session's folder (including a new managed checkout) \
                  as trusted in Claude's settings file. It skips your home folder and its parent folders, including /, \
                  because trusting them would trust everything inside them, so Claude may still ask there."
             }
@@ -274,7 +286,7 @@ impl TrustAgent {
     /// follow here (R-C8CGS: the help explains that the repository's hooks, settings and commands may run as if the
     /// user had approved them).
     pub(super) fn help(self) -> Vec<&'static str> {
-        let mut paragraphs = vec![self.mechanism(), TRUST_LAUNCHES];
+        let mut paragraphs = vec![self.mechanism(), self.launch_scope()];
         if !self.has_caution() {
             paragraphs.push(FLAG_TRUST_RISK);
         }
@@ -292,7 +304,10 @@ impl TrustAgent {
                  Farhelm tries to detect it and leaves yours alone.",
             ),
             TrustAgent::Codex => Some(crate::harness::CODEX_TRUST_WARNING),
-            TrustAgent::Claude | TrustAgent::Muse | TrustAgent::Pi => None,
+            TrustAgent::Claude => Some(
+                "Claude (Farhelm) cannot ask about folder trust. It requires this switch even on Restart and Replace, including for folders Claude already trusts. It never edits Claude’s trust file. Project hooks, commands and servers may run without asking. Choose a local or SSH host. Sandboxes and containers cannot run Claude (Farhelm). Your home folder and its parents are excluded.",
+            ),
+            TrustAgent::Muse | TrustAgent::Pi => None,
         }
     }
 

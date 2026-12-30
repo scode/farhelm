@@ -1591,6 +1591,9 @@ fn validate_selection(selection: &LaunchSelection) -> Result<(), String> {
     // launch is exempt from.
     farhelm_proto::check_wrapper_prefix_shape(selection.wrapper_prefix.as_deref())?;
     if let Some(container) = &selection.container {
+        if selection.harness.requires_claude_consent() {
+            return Err("Claude (Farhelm) can't run in a container.".into());
+        }
         container.validate()?;
     }
     farhelm_proto::check_permission_flags(
@@ -1749,9 +1752,8 @@ mod tests {
             choice.permissions = Some(permission);
             choice.workspace_trust = Some(true);
             choice.wrapper_prefix = Some(vec!["wrap".into()]);
-            assert!(super::compile(choice.clone()).is_err());
             assert_eq!(
-                super::compile_direct(choice.clone()).unwrap(),
+                super::compile(choice.clone()).unwrap(),
                 super::SessionLaunch::Agent {
                     selection: choice,
                     custom_reporting: None,
@@ -1776,7 +1778,7 @@ mod tests {
             let launch = super::compile(selection(*harness)).unwrap();
             let before = launch.clone();
             let named = super::named_start(&launch, "named-target".into());
-            if harness.is_shell() {
+            if !harness.offers_named_conversation() {
                 assert!(named.is_err(), "{harness:?}");
                 continue;
             }
@@ -2366,6 +2368,107 @@ mod tests {
             start.push("--future-option".into());
             assert!(super::with_workspace_trust(unknown, None).is_err());
         }
+    }
+
+    /// A card can outlive either switch. Reuse the same selection throughout
+    /// so neither a saved trust bit nor a previous Allow can authorize a
+    /// later start. Terminal Claude doesn't need the SDK opt-in.
+    #[farhelm_testtrace::test]
+    async fn claude_admission_rechecks_both_switches() {
+        use crate::sessions::{CreateReq, check_launch_endpoint};
+        use crate::workspace_trust::{TrustDestination, normalize_launch_workspace_trust};
+
+        let helm = crate::rest_harness::idle_helm().await;
+        let host = helm
+            .store
+            .add_ssh_host("user@build.example", None, None)
+            .await
+            .unwrap();
+        let mut choice = selection(LaunchHarness::ClaudeDirect);
+        choice.workspace_trust = Some(true);
+        choice.permissions = Some(super::LaunchPermission::Guarded);
+        let launch = super::compile(choice).unwrap();
+        let terminal = super::compile(selection(LaunchHarness::Claude)).unwrap();
+        check_launch_endpoint(&helm.state, host, &terminal)
+            .await
+            .unwrap();
+        let check = || check_launch_endpoint(&helm.state, host, &launch);
+        let consent = |enabled| {
+            helm.store
+                .update_preferences(crate::store::PreferencePatch {
+                    allow_claude_direct: Some(Some(enabled)),
+                    ..Default::default()
+                })
+        };
+        assert!(
+            check()
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("Allow Claude (Farhelm)")
+        );
+        consent(true).await.unwrap();
+        assert!(
+            check()
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("folder trust")
+        );
+        helm.store.set_claude_trust(true).await.unwrap();
+        check().await.unwrap();
+
+        // A recipe must fail even when both switches permit an SSH launch.
+        let error = normalize_launch_workspace_trust(
+            &helm.state,
+            launch.clone(),
+            TrustDestination::Disposable,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Choose a local or SSH host for Claude (Farhelm)"),
+            "{error}"
+        );
+
+        // An ordinary host selection can't authorize provisioning either.
+        let approved = normalize_launch_workspace_trust(
+            &helm.state,
+            launch.clone(),
+            TrustDestination::HostSettings,
+        )
+        .await
+        .unwrap();
+        assert!(approved.pins_approval_cwd());
+        let error = CreateReq::for_agent_environment(approved, false, None, None, None)
+            .err()
+            .expect("recipe accepted");
+        assert!(
+            error
+                .to_string()
+                .contains("Choose a local or SSH host for Claude (Farhelm)"),
+            "{error}"
+        );
+        helm.store.set_claude_trust(false).await.unwrap();
+        assert!(
+            check()
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("folder trust")
+        );
+        helm.store.set_claude_trust(true).await.unwrap();
+        check().await.unwrap();
+        consent(false).await.unwrap();
+        assert!(
+            check()
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("Allow Claude (Farhelm)")
+        );
     }
 
     /// A tokenless endpoint still changes which account pays for the launch.

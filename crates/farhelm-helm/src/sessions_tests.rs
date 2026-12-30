@@ -11204,6 +11204,84 @@ async fn create_session_error_reply_maps_to_bad_request_status() {
     peer.await.unwrap();
 }
 
+/// A plain Restart can stop a live Claude session. The supervisor must
+/// receive the exact launch the helm checked. Revoking either switch
+/// must keep the same request from reaching the supervisor at all.
+#[farhelm_testtrace::test]
+async fn claude_restart_binds_the_saved_launch_and_checks_current_consent() {
+    use farhelm_proto::{ControlMsg, LaunchHarness, LaunchPermission, LaunchSelection};
+
+    let mut session = rest_harness::session("sess-1", 100);
+    session.launch = crate::launches::compile(LaunchSelection {
+        custom_agent: None,
+        guarded_reviewer: None,
+        permission_flags: None,
+        harness: LaunchHarness::ClaudeDirect,
+        model: None,
+        effort: None,
+        permissions: Some(LaunchPermission::Guarded),
+        wrapper_prefix: None,
+        container: None,
+        workspace_trust: Some(true),
+    })
+    .unwrap();
+    session.agent_kind = session.launch.agent_kind();
+    session.restart_offer = farhelm_proto::RestartOffer::Resume;
+    let (client, peer) = tokio::io::duplex(64 * 1024);
+    let (helm, mut peer) = tokio::join!(
+        rest_harness::spliced_helm_listing(client, vec![session.clone()]),
+        rest_harness::FakeSupervisor::accept(peer)
+    );
+    let uri = helm.local_session_uri("/api/sessions/sess-1/restart");
+    let restart = || post_text(&helm, &uri, serde_json::json!({"stop_if_running": true}));
+    let consent = |enabled| {
+        helm.store
+            .update_preferences(crate::store::PreferencePatch {
+                allow_claude_direct: Some(Some(enabled)),
+                ..Default::default()
+            })
+    };
+    consent(true).await.unwrap();
+    helm.store.set_claude_trust(true).await.unwrap();
+    let authorized = restart();
+    tokio::pin!(authorized);
+    let request = tokio::select! {
+        response = &mut authorized => panic!("Restart returned before dispatch: {response:?}"),
+        message = peer.recv() => message,
+    };
+    let ControlMsg::RestartSession {
+        req_id,
+        expected_launch: Some(saved),
+        with: None,
+        stop_if_running: true,
+        ..
+    } = request
+    else {
+        panic!("plain Restart must bind the saved launch");
+    };
+    assert_eq!(saved, session.launch);
+    peer.send(&ControlMsg::SessionRestarted { req_id, session })
+        .await;
+    let (status, body) = authorized.await;
+    assert!(status.is_success(), "{status}: {body}");
+
+    // A request sent despite revocation would wait for the peer's reply.
+    // Observe that connection throughout both refusals without a delay.
+    tokio::select! {
+        biased;
+        message = peer.recv() => panic!("unexpected supervisor request: {message:?}"),
+        () = async {
+            consent(false).await.unwrap();
+            let (status, body) = restart().await;
+            assert!(status.is_client_error() && body.contains("Allow Claude (Farhelm)"), "{status}: {body}");
+            consent(true).await.unwrap();
+            helm.store.set_claude_trust(false).await.unwrap();
+            let (status, body) = restart().await;
+            assert!(status.is_client_error() && body.contains("folder trust"), "{status}: {body}");
+        } => {}
+    }
+}
+
 /// `POST /api/sessions/{id}/restart` end to end (PLAN_M3.md item 9):
 /// the body's `stop_if_running` reaches the supervisor unaltered, and the
 /// success body is the session's own recomputed `SessionInfo` — including

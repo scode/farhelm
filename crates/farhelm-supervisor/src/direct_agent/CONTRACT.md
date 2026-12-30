@@ -758,7 +758,7 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   was offered ACP forms, hold each form of the open turn for the user and answer its request exactly once, in the
   agent's own names and types. Refuse a malformed one as invalid, cancel one that comes outside the conversation's open
   turn, and decline whole, with a warning, one Farhelm cannot show or check as meant or that plainly asks for a
-  credential. On any connection, a request of any kind under the ID of a form or permission request that still waits
+  credential. On any ACP connection, a request of any kind under the ID of a form or permission request that still waits
   ends the session's protocol with nothing more sent. Logs and warnings never repeat a form or an answer (reply table
   and withdrawals in detail).
 - R-3CZP5: Switching to an unrestricted mode latches YOLO for the run (kept across `/clear`); a Guarded launch that
@@ -766,7 +766,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   finished, fails before the first turn or cleared conversation's first (detail). Codex also fails if it loses the
   agreed permissions during a session (including live changes under R-072SE), withholding prompts and grants and
   interrupting the active root turn. A refused candidate leaves the existing root in place. Preserve run-long warnings
-  across adoption even after a later restriction.
+  across adoption even after a later restriction. On Claude verify model support and require an accepted switch to auto
+  at Guarded launch, resume and after reset. Check the new root's model and initial auto report after reset. Hold
+  prompts and approvals until verified. Failure or timeout ends the exchange.
 - R-BWGME: Refuse a clear during an unresolved permission switch. When clearing changes permissions, require the
   disclosed launch setting. Keep the old conversation on refusal. Verify required launch setup before releasing fresh
   work, failing visibly on uncertainty. `/clear` opens a fresh conversation (resetting the transcript and detaching
@@ -777,7 +779,10 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   host's journal lost the agent's answer. After that, prompts and Restart never revert to the prior conversation, except
   an ACP Restart that chose its conversation before the switch (R-BPTZ2). Keep the prompt record and clear the old
   conversation's undelivered list (R-ACCKR). The fresh snapshot also reports each input lost during recovery (R-650Q4)
-  (in-flight prompts and permission requests in detail).
+  (in-flight prompts and permission requests in detail). Claude keeps the Query. Withdraw capture before sending Clear
+  and honor even unexpected or late resets. Suspend sending and Restart on timeout. Return waiting prompts for recall on
+  timeout or reset. Retire old decisions on reset and require fresh confirmation for Restart (R-S249S). Withdraw Restart
+  if a ready Claude Query loses output, even on resume.
 
 **Viewers and other agents**
 
@@ -815,10 +820,11 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   backpressured, or unreadable (detail).
 - R-S4ME6: A steer joins the turn the viewer saw, keeping its clock, or comes back without starting a turn. Explicit
   Queue waits for a new turn. Claude (Farhelm) always waits. Only a matching root result finishes a dispatched prompt.
-  Keep waiting through a pickup timeout, an outstanding interrupt or reported queued work. Autonomous replies have their
-  own clock (detail). Child requests and nonblocking forms hold neither back. For agents that split, a prompt during a
-  turn ends the open turn as superseded (with no `finished_at_ms`) in the same step and starts the new one (carrying
-  over running tool calls), except while a permission request or a form is pending or after a cancel (detail).
+  Send one interrupt per turn without claiming individual task controls. Keep tracking background work (R-N0Z5E). Keep
+  waiting through a pickup timeout, an outstanding interrupt or reported queued work. Autonomous replies have their own
+  clock (detail). Child requests and nonblocking forms hold neither back. For agents that split, a prompt during a turn
+  ends the open turn as superseded (with no `finished_at_ms`) in the same step and starts the new one (carrying over
+  running tool calls), except while a permission request or a form is pending or after a cancel (detail).
 - R-ACCKR: During a live ACP permission change refuse new prompts from every sender before queueing, by ID where
   applicable. Otherwise prompts the agent cannot take yet wait in one queue in arrival order (steers go first during
   their turn, up to 16 prompts and 128 KiB, refusing past either). Each keeps one ID across queue updates, release and
@@ -1254,8 +1260,9 @@ test:runtime/tests/codex.rs::format_fifteen_codex_golden_checkpoints_are_adopted
 test:claude/mod.rs::adoption_preserves_the_assigned_open, test:claude/mod.rs::adoption_preserves_the_assigned_prompt,
 test:claude/mod.rs::failure_with_an_outstanding_write_survives_adoption,
 test:claude/mod.rs::inconsistent_claude_checkpoint_is_refused, test:claude/tools.rs::early_request_keeps_the_call_id,
-test:claude/mod.rs::adoption_checks_root_approval, test:claude/mod.rs::adoption_checks_question_writes,
-test:claude/mod.rs::adoption_preserves_claude_question, test:claude/tasks.rs::resumed_child_rejects_late_completion,
+test:claude/mod.rs::adoption_checks_allow_writes, test:claude/mod.rs::adoption_checks_root_approval,
+test:claude/mod.rs::adoption_checks_question_writes, test:claude/mod.rs::adoption_preserves_claude_question,
+test:claude/tasks.rs::resumed_child_rejects_late_completion,
 test:checkpoint/tests.rs::codex_context_requires_format_thirteen,
 test:runtime/tests/codex.rs::codex_context_follows_the_retained_tail,
 test:runtime/tests.rs::format_thirteen_acp_golden_checkpoints_are_adopted,
@@ -1314,6 +1321,7 @@ enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unreadable_checkpoint_leaves_the_host_alone,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::malformed_blobs_are_unreadable,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::corrupted_and_truncated_blobs_never_panic,
+test:claude/mod.rs::adoption_checks_allow_writes,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_hostile_driver_state_is_refused,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_damaged_prompt_id_costs_one_event_or_the_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::unreadable_events_become_one_notice_and_the_rest_are_kept,
@@ -2015,11 +2023,15 @@ and its ancestors before SDK import. Check again before opening the Query.
 
 Require stable releases of Node.js from 20, the Agent SDK from 0.3.354 and Claude Code from 2.1.354. Resolve the global
 npm root and installed CLI outside the project in the wrapper's environment. Never use a project package as a fallback.
-Readiness runs no Query and receives no prompt. Wait for the shell startup marker before sending the request. Require a
-complete first reply line within the caller's deadline. Discard later output without waiting indefinitely for login
-helpers to close stdout. Count the startup output, marker and reply together against 64 KiB. Discard stderr. Check the
-capabilities even on newer versions. On Restart require the SDK lookup to match both the captured session and the bound
-folder before opening the Query. Never start fresh on a failed lookup.
+Refuse undecodable paths, including symlink targets (R-039HR). Before stopping a session, require one unambiguous stable
+version number from the [documented CLI version flag](https://code.claude.com/docs/en/cli-reference). Ignore the product
+label. Check the SDK's initialization version independently when opening the Query. Readiness runs no Query and receives
+no prompt. Wait for the shell startup marker before sending the request. Require a complete first reply line within the
+caller's deadline. Discard later output without waiting indefinitely for login helpers to close stdout. Count the
+startup output, marker and reply together against 64 KiB. Discard stderr. Check the capabilities even on newer versions.
+On Restart require the SDK lookup to match both the captured session and the bound folder before opening the Query.
+Require the helm's expected launch to match the saved launch and complete readiness before stopping the previous agent.
+Never start fresh on a failed lookup.
 
 Use the Claude Code system preset with `snapshot: false` on both start and resume. Otherwise Claude can reuse a recorded
 prompt and ignore a change to Farhelm's instructions. Pass the pointer and any extra instructions together as one append
@@ -2236,18 +2248,22 @@ request or a pending change (R-HCKBW) and a conversation clear, which do not nam
 is the way on within the run, and Replace starts over. Such a run saved while starting fails at its next setup step. A
 run an earlier build saved with an empty or control-character ID is handled the same way.
 
-enforced_by: test:claude/probe.rs::readiness_checks_the_bound_conversation, test:claude-v1.test.mjs::open rechecks the
-home alias, test:claude-v1.test.mjs::open refuses a replacement at the same path, test:claude-v1.test.mjs::open stays in
-the verified folder,
+enforced_by: test:claude-v1.test.mjs::readiness refuses an undecodable tool directory,
+test:claude-v1.test.mjs::readiness with ${target} installation or lookup,
+test:claude/probe.rs::readiness_checks_the_bound_conversation, test:claude-v1.test.mjs::open rechecks the home alias,
+test:claude-v1.test.mjs::open refuses a replacement at the same path, test:claude-v1.test.mjs::open stays in the
+verified folder,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::claude_readiness_binds_the_wrapped_command,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::direct_agents_start_in_the_directory_their_probes_check,
 test:claude/mod.rs::adoption_checks_installation_before_load, test:claude/probe.rs::deadline_covers_login_and_reply,
 test:claude/probe.rs::wrapper_gets_only_the_readiness_request, test:claude/setup.rs::guarded_needs_both_checks,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::isolated_claude_driver,
 test:claude/setup.rs::capabilities_belong_to_the_selection, test:claude/setup.rs::resume_checks_the_target_before_open,
 test:claude/setup.rs::resume_uses_only_the_current_append, test:claude-v1.test.mjs::fresh Claude Code preset on
 ${start}, test:claude/setup.rs::incompatible_or_unexpected_replies_stop_setup,
 test:claude/mod.rs::mismatched_root_returns_waiters, test:claude/mod.rs::guarded_conflict_interrupts_once,
-test:claude/mod.rs::conflict_before_first_turn, test:claude/mod.rs::core_gap_withdraws_launch_and_preserves_waiter,
+test:claude/mod.rs::refused_mode_latches_bypass, test:claude/mod.rs::conflict_before_first_turn,
+test:claude/mod.rs::core_gap_withdraws_launch_and_preserves_waiter,
 test:codex/open.rs::automatic_goal_before_resume_holds_the_launch_prompt,
 test:codex/open.rs::bad_resume_interrupts_an_early_goal_without_starting_another_thread,
 test:codex/settings.rs::repeated_cursor_discards_partial_choices,
@@ -2436,12 +2452,14 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::output_that_is_not
 **Claude (Farhelm).** Only the built-in root `AskUserQuestion` can ask a form. Never offer generic Allow. Claude keys
 answers by the full question text. Require one to four distinct questions with nonblank headers and two to four distinct
 labeled choices with descriptions each. Reject blank text and apparent credential requests. Compare questions and labels
-after trimming but preserve the originals. Recognize only single choices with explicit `multiSelect: false`, no
-prefilled answers, previews or other fields. The form blocks input and requires explicit submission with a choice or
-custom text for each question. Use ordinary question controls (R-YC4WY). Require the same live root turn and tool link
-as for an approval (R-2G0T3). Decline unsupported questions with a warning. Keep pending forms and outstanding answers
-within the same eight slots as approvals. Pending forms also share the viewer's 64 KiB form budget. Withdraw a form when
-the callback ends. If the turn or linked call ends first, withdraw the form and deny the callback.
+after trimming but preserve the originals. Require an explicit boolean `multiSelect`. Reject prefilled answers, previews
+or other fields. The form blocks input and requires explicit submission. For a single choice accept one option or custom
+text. For multiple choices require at least one checked option. Join the exact labels in display order with a comma and
+a space. Reject the form if two selections could give the same trimmed answer. Use ordinary question controls (R-YC4WY).
+Require the same live root turn and tool link as for an approval (R-2G0T3). Decline unsupported questions with a
+warning. Keep pending forms and outstanding answers within the same eight slots as approvals. Pending forms also share
+the viewer's 64 KiB form budget. Withdraw a form when the callback ends. If the turn or linked call ends first, withdraw
+the form and deny the callback.
 
 Checkpoint the submitted answer with the removal of the form. A later withdrawal cannot change that answer. An Allow
 receipt confirms only that the adapter accepted it. Warn if the adapter declines an answer or the exchange ends without
@@ -2528,6 +2546,7 @@ until the turn is stopped. The same goes for a form in lost output, a line dropp
 An answered question is kept in the transcript with its answers.
 
 enforced_by: test:claude/requests.rs::claude_form_keeps_keys_and_labels,
+test:claude/requests.rs::claude_multiple_choices_have_one_unambiguous_answer,
 test:claude/mod.rs::adoption_preserves_claude_question, test:claude/mod.rs::claude_question_withdrawal,
 test:claude/mod.rs::overlapping_questions_at_helper_exit, test:claude/mod.rs::claude_question_admission_limits,
 test:runtime/tests.rs::claude_journal_overflow_retires_saved_requests,
@@ -2568,6 +2587,12 @@ test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_broken_frame_is_r
 Keep actual unrestricted root reports, accepted unrestricted use and possible bypass separate across adoption and clear.
 A child report never establishes root access. The legacy latch recovery below applies only to the old evidence, never to
 erase these warnings.
+
+**Claude (Farhelm).** Guarded requires SDK auto support for the selected model and a successful switch to auto at launch
+and on resume. After a transcript reset, check the new root's model against that selection. Require auto in its initial
+report and a fresh successful switch to auto before releasing prompts or accepting approval requests. Preserve the
+pending check across supervisor replacement. A refusal, conflicting mode or timeout during this check fails the run. A
+late success cannot release the queue. A report of bypass latches YOLO even when Guarded fails.
 
 **Codex (Farhelm).** Keep `experimentalApi` false. Guarded requests `on-request` approvals, `auto_review` and
 `workspace-write`. Refuse human review. Never substitute one reviewer for another. Rule out managed permission profiles
@@ -2683,7 +2708,7 @@ while Guarded setup was unconfirmed. A setup step already queued for the agent m
 changes nothing. The latch is the run's: a clear neither sets nor clears it, and a report that repeats the mode already
 recorded is no switch and latches nothing.
 
-enforced_by:
+enforced_by: test:claude/mod.rs::guarded_reset_waits_for_a_fresh_mode_receipt,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_working_chat_reconnected_on_refusal_keeps_a_local_yolo_latch,
 test:codex/open.rs::early_widening_interrupts_only_the_resuming_goal,
 test:codex/tests.rs::a_gap_withdraws_permission_evidence_until_the_root_reports,
@@ -2751,6 +2776,19 @@ When no such condition holds, the runtime asks the agent for a new conversation 
 within the same process and protocol session, applying the launch's instruction policy (R-A6JEC). It never sends the
 launch's initial prompt again (R-JE2Q9). The clear itself starts no turn (R-N0Z5E).
 
+**Claude (Farhelm).** Only the explicit action sends the advertised built-in command. Ordinary prompts stay literal.
+Keep the same Query. A root `conversation_reset` starts a fresh transcript even if another source triggered it. Match
+the command UUID when supplied. Keep the reset's conversation ID separate from the session ID reported by the next root
+init. Preserve background tracking and warn about continuing work. Withdraw the old capture before sending the command
+and before showing a new transcript (R-K32D7). A definite refusal keeps the old conversation. On timeout suspend sending
+and Restart. Honor a late reset. Return waiting prompts for recall on timeout or reset. On reset retire old decisions
+without copying their contents into the new transcript. Mark unread prompts already handed to the host as uncertain. The
+command result cannot confirm the new session for Restart. Require a real user turn. An ordinary result alone doesn't
+rule out a later reset. Count its sequence number even before init, without treating it as a refusal. After a confirmed
+turn a subsequent driver failure leaves the saved conversation available for Restart unless output was lost or a reset
+retired that conversation. A gap on a ready query can hide an unsolicited reset. Withdraw Restart across adoption even
+on a resumed query. A late reset still replaces the transcript without reopening a failed query.
+
 **Codex (Farhelm).** Count a conversation as named only when its opening reply passes all checks. Until then the current
 root, transcript, settings and capture stand. Keep one pending ID from the new `config/read` through `thread/start` with
 `sessionStartSource: "clear"`. Apply R-A6JEC with the newly read instructions and current model and effort, falling back
@@ -2769,14 +2807,14 @@ Background work of the old conversation does not refuse `/clear`. The new conver
 what goes on running and says that Restart ends it, or Stop where Restart isn't offered. Keep counting those subagents
 and commands (R-N0Z5E). Stopping a turn leaves them running.
 
-**Both protocols.**
+**All three protocols.**
 
 While the clear waits for the agent to name the new conversation, the runtime refuses a viewer's prompt by its ID. The
 app holds messages typed then and gives them back if the clear ends without a new conversation (R-A70GF). The snapshot
 counts the conversations clears have opened in this run, so a viewer can tell whether it is looking at a new one. Once
 the agent names the new conversation, a viewer's prompt waits for its settings. Another agent's prompt waits at the host
-throughout the clear and goes to whichever conversation the clear leaves, unless the run fails. Restart keeps any prompt
-the clear still holds as undelivered (`INTERNALS.md`, R-BQ832).
+and goes to whichever conversation the clear leaves, unless the run fails or Claude returns the prompt for recall on
+timeout or reset. Restart keeps any prompt the clear still holds as undelivered (`INTERNALS.md`, R-BQ832).
 
 Once the agent names the new conversation, the transcript starts with no old conversation events or omission marker.
 Keep the prompt record. The first checkpoint of the new conversation omits the old conversation's undelivered list. Keep
@@ -2820,8 +2858,8 @@ after lost output (R-2G0T3). A clear request or setup step lost to a broken stdi
 without failing the run, since nothing can reach the agent any more, and lists the prompts held for it as undelivered
 (R-ACCKR).
 
-**Publication on both protocols.** The request is written ahead like a prompt (R-650Q4), and a clear in progress is
-saved in the checkpoint (from format 2 on, R-AE47K), so a supervisor that adopts the host mid-clear finishes it.
+**Publication.** The request is written ahead like a prompt (R-650Q4), and a clear in progress is saved in the
+checkpoint (from format 2 on, R-AE47K), so a supervisor that adopts the host mid-clear finishes it.
 
 The switch to the new conversation is published only once the host has accepted a checkpoint holding it, which the step
 naming it asks for at once. Before that, a runtime rebuilt from the older checkpoint needs the agent's answer from the
@@ -2830,14 +2868,23 @@ lost output does. So until then the viewers keep the old conversation and stay a
 retry (R-ZE9PQ), nothing is reported for capture (R-K32D7), and an unnamed Restart is refused as one whose agent moved
 to a conversation Farhelm has not recorded yet, to try again shortly (R-BQ832). A rebuild that ends the clear in the old
 conversation in that window warns that the conversation was not cleared, as above, and nobody was shown otherwise. On
-Codex any such loss of output also fails the run. A host that ends in that window takes the clear with it, with no
-runtime left to warn: Restart then goes on from the recorded conversation with no transcript carried (R-BQ832), and an
-attach is told why the host cannot be served rather than to retry. Once the checkpoint is accepted, a rebuilt runtime
-starts in the new conversation, so later prompts go to it and a Restart decided after it can continue only that
-conversation once confirmed. On ACP a Restart that chose its conversation before the switch may resume the old one.
-Codex (Farhelm) must refuse a stale Restart even if the old agent has stopped (`CONTRACT/sessions-restart.md`, R-BPTZ2).
+Codex and Claude any such loss of output also fails the run. A host that ends in that window takes the clear with it. An
+attach is told why the host cannot be served. If a capture remains, Restart goes on from the recorded conversation with
+no transcript carried (R-BQ832). An explicit Claude (Farhelm) Clear has already withdrawn the capture (R-S249S). Once
+the checkpoint is accepted, a rebuilt runtime starts in the new conversation, so later prompts go to it and a Restart
+decided after it can continue only that conversation once confirmed. On ACP a Restart that chose its conversation before
+the switch may resume the old one. Codex (Farhelm) and Claude (Farhelm) must refuse a stale Restart even if the old
+agent has stopped (`CONTRACT/sessions-restart.md`, R-BPTZ2).
 
 enforced_by: test:codex/open.rs::clear_commits_only_a_safe_candidate_and_names_background_work,
+test:claude/mod.rs::a_gap_retires_even_a_confirmed_resume, test:claude/mod.rs::failed_clear_keeps_late_root_warnings,
+test:claude/mod.rs::a_skipped_result_retires_restart_even_after_failure,
+test:claude/mod.rs::refused_clear_restores_a_cold_resume_after_adoption,
+test:claude/mod.rs::viewer_prompt_waits_across_clear_and_adoption,
+test:claude/mod.rs::clear_refusal_restores_the_confirmed_target, test:claude/mod.rs::late_clear_never_releases_waiters,
+test:claude/mod.rs::unexpected_reset_settles_the_old_turn_and_queue,
+test:claude/mod.rs::unexpected_reset_retires_callbacks_without_copying_history,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::isolated_claude_driver,
 test:codex/open.rs::early_candidate_widening_prevents_a_clear,
 test:runtime/tests/codex.rs::a_candidate_and_its_first_prompt_survive_both_commit_boundaries,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_over_a_guarded_one_being_set_up_names_the_way_out,
@@ -3017,32 +3064,33 @@ The questions waiting for the user are snapshot state in the same way. `Question
 are live only and never enter the transcript. `QuestionResolved` does, and is what later snapshots show of a question.
 
 The snapshot carries where the agent's protocol session stands (R-MG4R6's phase): starting until the session opens and
-its startup configuration steps finish (a model or effort the agent refuses or does not offer is a warning, not a
-failure, so it does not hold the phase back), ready from then on, failed when the run fails, and lost when a session
-that opened loses its protocol stream while the agent still runs (R-8SQ2T's Error) or its agent breaks the protocol by
-using one request ID for two waiting requests (R-FW5K0). A Codex protocol failure after opening also means lost
-(R-3CZP5, R-GB1W8). A run whose stdout has already closed before it became ready never moves to ready (staying starting
-until exit or the grace period fails it, still derived from checkpoint state so a re-adopting runtime serves the same
-phase; an already-ready run keeps its five-second grace, R-8SQ2T). Accepted gap: while the run is starting, an
-unterminated last line on stdout goes unread, so an agent whose very last output is a reply without a newline (an error
-answering the opening, say) fails its start as one that ended before its session opened, or, if it keeps running, with
-the closed-output error (R-8SQ2T), each quoting stderr's excerpt rather than its own reply, and a Restart that fails so
-does not name its conversation (R-A6JEC). A conversation clear in progress stays ready, since the agent is not starting
-again. An ACP clear that fails the run (R-3CZP5) reads failed: it fails only once the agent named the new conversation,
-whose transcript is the only one its viewers then hold, and that conversation never took a prompt. The agent's exit is
-an event of its own and changes the phase only of a run whose session never opened, which then failed. Nothing on stdout
-comes after it: stdout after the exit, which only a descendant that kept the pipe or the end of what the agent wrote as
-it exited can be (agent host R-W8GJX), is passed over, neither shown, nor answered, nor counted as the agent's activity,
-so later stdout never pushes the exit out of a snapshot. A gap after the exit, or after the protocol stream closed or
-was given up on (R-FW5K0) and the run read Error for it, shows no output-gap notice, an exception to R-VVYHG: a gap that
-covers output from before the exit comes before the exit in the journal, so it is still shown. Stderr after the exit
-still feeds a failed run's excerpt (R-8SQ2T). Each change reaches the viewers attached at the time as a live phase
-change, ahead of the events of the step that made it, except the move to ready, which comes after them: that step can
-send a prompt (the launch's initial prompt, or one held while the agent started), and a viewer gets the turn's start
-before it reads ready. ACP echoes the prompt before the turn starts. Codex echoes it only on acceptance (R-6A50T). Every
-later step's events come after the change. A step that detaches the viewers (see above) leaves the change to the
-snapshot they attach again with. It never enters the transcript, so no checkpoint, Restart or later snapshot holds one;
-the phase is derived from what a checkpoint already holds, so a runtime that re-adopts the host serves the same phase.
+its startup configuration steps finish, ready from then on, failed when the run fails, and lost when a session that
+opened loses its protocol stream while the agent still runs (R-8SQ2T's Error) or its agent breaks the protocol by using
+one request ID for two waiting requests (R-FW5K0). On ACP a refused or unavailable model or effort gives a warning
+without delaying readiness. Claude (Farhelm) refuses unsupported choices (R-A6JEC). A Codex or Claude protocol failure
+after opening also means lost (R-3CZP5, R-GB1W8, R-A6JEC). A run whose stdout has already closed before it became ready
+never moves to ready (staying starting until exit or the grace period fails it, still derived from checkpoint state so a
+re-adopting runtime serves the same phase; an already-ready run keeps its five-second grace, R-8SQ2T). Accepted gap:
+while the run is starting, an unterminated last line on stdout goes unread, so an agent whose very last output is a
+reply without a newline (an error answering the opening, say) fails its start as one that ended before its session
+opened, or, if it keeps running, with the closed-output error (R-8SQ2T), each quoting stderr's excerpt rather than its
+own reply, and a Restart that fails so does not name its conversation (R-A6JEC). A conversation clear in progress stays
+ready, since the agent is not starting again. An ACP clear that fails the run (R-3CZP5) reads failed: it fails only once
+the agent named the new conversation, whose transcript is the only one its viewers then hold, and that conversation
+never took a prompt. The agent's exit is an event of its own and changes the phase only of a run whose session never
+opened, which then failed. Nothing on stdout comes after it: stdout after the exit, which only a descendant that kept
+the pipe or the end of what the agent wrote as it exited can be (agent host R-W8GJX), is passed over, neither shown, nor
+answered, nor counted as the agent's activity, so later stdout never pushes the exit out of a snapshot. A gap after the
+exit, or after the protocol stream closed or was given up on (R-FW5K0) and the run read Error for it, shows no
+output-gap notice, an exception to R-VVYHG: a gap that covers output from before the exit comes before the exit in the
+journal, so it is still shown. Stderr after the exit still feeds a failed run's excerpt (R-8SQ2T). Each change reaches
+the viewers attached at the time as a live phase change, ahead of the events of the step that made it, except the move
+to ready, which comes after them: that step can send a prompt (the launch's initial prompt, or one held while the agent
+started), and a viewer gets the turn's start before it reads ready. ACP echoes the prompt before the turn starts. Codex
+echoes it only on acceptance (R-6A50T). Every later step's events come after the change. A step that detaches the
+viewers (see above) leaves the change to the snapshot they attach again with. It never enters the transcript, so no
+checkpoint, Restart or later snapshot holds one; the phase is derived from what a checkpoint already holds, so a runtime
+that re-adopts the host serves the same phase.
 
 The snapshot (R-6A50T) must fit the stream's bound (R-7KWMV) with room for recent transcript. While the phase is
 starting or failed, the snapshot reserves a bounded prefix within that bound for the current run's checkout-preparation
@@ -3063,20 +3111,20 @@ still name them. If cutting the tail of `config_options` drops a selection, clea
 unverified display pair with it.
 
 enforced_by: test:transcript.rs::subagents_give_way_before_pending_decisions,
-test:claude/tasks.rs::bounded_task_activity, test:claude/tasks.rs::progress_belongs_to_one_run,
-test:claude/mod.rs::waiting_child_preserves_sibling_activity, test:claude/mod.rs::approval_between_child_runs,
-test:claude/mod.rs::child_retry_preserves_root_preview, test:claude/replies.rs::retry_retires_the_partial,
-test:claude/replies.rs::completions_follow_text_openings, test:claude/replies.rs::fallback_withdraws_only_named_replies,
-test:claude-v1.test.mjs::only reply text crosses the partial message stream, test:claude-v1.test.mjs::completed replies
-omit thinking, signatures and redacted data, test:claude/mod.rs::unfinished_reply_precedes_turn_end,
-test:claude/tools.rs::reused_call_after_adoption, test:claude/tools.rs::early_request_keeps_the_call_id,
-test:claude/tools.rs::unstarted_call_has_no_transcript, test:claude/tools.rs::background_flags_belong_to_the_tool,
-test:claude/tools.rs::foreground_agent_report, test:claude/tools.rs::agent_completion_without_text,
-test:claude/tools.rs::edit_results_keep_their_status_and_counts, test:claude/tools.rs::unavailable_edit_preview,
-test:claude-v1.test.mjs::file changes stay with one result and retain counts across cuts,
-test:claude/mod.rs::background_receipt_across_adoption, test:claude/tasks.rs::task_links_are_run_scoped,
-test:claude/tools.rs::withdraw_open_calls_by_message, test:claude/tools.rs::ambiguous_results_and_refused_agent,
-test:claude/mod.rs::root_tool_survives_until_gap_or_exit,
+test:claude/mod.rs::viewer_prompt_waits_across_clear_and_adoption, test:claude/tasks.rs::bounded_task_activity,
+test:claude/tasks.rs::progress_belongs_to_one_run, test:claude/mod.rs::waiting_child_preserves_sibling_activity,
+test:claude/mod.rs::approval_between_child_runs, test:claude/mod.rs::child_retry_preserves_root_preview,
+test:claude/replies.rs::retry_retires_the_partial, test:claude/replies.rs::completions_follow_text_openings,
+test:claude/replies.rs::fallback_withdraws_only_named_replies, test:claude-v1.test.mjs::only reply text crosses the
+partial message stream, test:claude-v1.test.mjs::completed replies omit thinking, signatures and redacted data,
+test:claude/mod.rs::unfinished_reply_precedes_turn_end, test:claude/tools.rs::reused_call_after_adoption,
+test:claude/tools.rs::early_request_keeps_the_call_id, test:claude/tools.rs::unstarted_call_has_no_transcript,
+test:claude/tools.rs::background_flags_belong_to_the_tool, test:claude/tools.rs::foreground_agent_report,
+test:claude/tools.rs::agent_completion_without_text, test:claude/tools.rs::edit_results_keep_their_status_and_counts,
+test:claude/tools.rs::unavailable_edit_preview, test:claude-v1.test.mjs::file changes stay with one result and retain
+counts across cuts, test:claude/mod.rs::background_receipt_across_adoption,
+test:claude/tasks.rs::task_links_are_run_scoped, test:claude/tools.rs::withdraw_open_calls_by_message,
+test:claude/tools.rs::ambiguous_results_and_refused_agent, test:claude/mod.rs::root_tool_survives_until_gap_or_exit,
 test:transcript.rs::fitting_keeps_selection_ids_until_their_options_are_cut,
 test:codex/children.rs::early_activity_requires_ancestry_and_keeps_the_first_clock,
 test:codex/children.rs::only_linked_children_compete_for_pins,
@@ -3260,8 +3308,9 @@ test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_
 idle notification proves a prompt finished. Wait for a root result naming its input UUID (R-ACCKR). An interrupt goes
 out once per turn. Wait for its receipt too, in either order, and hold further input while Claude reports queued turns.
 An interrupt request alone doesn't prove cancellation. Report a failed model call even in a successful result envelope.
-When Claude starts work on its own, start timing at the first root reply output. An empty bookkeeping result alone opens
-no turn.
+Leave `perTaskStopAffordance` unset. Setting it would tell Claude to spare tasks the user has no way to stop
+individually. A background command can survive the interrupt either way (R-ATSYP). When Claude starts work on its own,
+start timing at the first root reply output. An empty bookkeeping result alone opens no turn.
 
 The session advertises `Wait`, `Split` or `Steer`. A waiting agent takes no prompt until the open turn ends.
 
@@ -3317,7 +3366,9 @@ user answers it, or until it is withdrawn (its turn ended, R-HCKBW). A viewer ca
 still queued (R-HCKBW). The runtime never reorders or takes back a prompt already taken for delivery to the agent
 (R-PXT0D).
 
-enforced_by: test:claude/turns.rs::late_receipt_after_silence,
+enforced_by: test:claude/mod.rs::guarded_reset_waits_for_a_fresh_mode_receipt,
+test:claude/turns.rs::late_receipt_after_silence,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::isolated_claude_driver,
 test:claude/turns.rs::interrupt_and_result_in_either_order, test:claude/turns.rs::autonomous_turn_has_its_own_clock,
 test:codex/tests.rs::a_child_wait_never_holds_the_root, test:codex/tests.rs::one_prompt_has_one_fate,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one,

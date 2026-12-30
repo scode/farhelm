@@ -518,6 +518,15 @@ pub(crate) trait DirectAgentDriver: Send {
         out: &mut Effects,
         end_offset: u64,
     );
+    /// A driver without live permission controls can still report what the
+    /// root accepted or used. It owns the run's warning history in this case.
+    fn permission_evidence(
+        &self,
+        _plan: &LaunchPlan,
+    ) -> Option<farhelm_proto::direct_agent::permissions::PermissionSummary> {
+        None
+    }
+
     /// Only an adapter with a live, verified mapping can offer a grant.
     /// The runtime supplies the viewer binding. Driver checkpoints must
     /// never contain one, even for an uninterrupted conversation.

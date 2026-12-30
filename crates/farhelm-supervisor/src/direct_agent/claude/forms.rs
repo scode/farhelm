@@ -27,8 +27,8 @@ pub(super) fn question(input: &BTreeMap<String, Json>, id: &str) -> Option<Quest
         let question = text(&item["question"])?;
         let header = text(&item["header"])?;
         let choices = item["options"].as_array()?;
+        let multiple = item["multiSelect"].as_bool()?;
         if item.as_object()?.len() != 4
-            || item["multiSelect"] != false
             || !(2..=4).contains(&choices.len())
             || credential_prompt(question)
             || credential_prompt(header)
@@ -54,10 +54,19 @@ pub(super) fn question(input: &BTreeMap<String, Json>, id: &str) -> Option<Quest
             title: header.into(),
             description: Some(question.into()),
             required: true,
-            kind: QuestionFieldKind::Choice {
-                options,
-                other: true,
-                default: None,
+            kind: if multiple {
+                QuestionFieldKind::MultiChoice {
+                    options,
+                    min_items: Some(1),
+                    max_items: None,
+                    default: None,
+                }
+            } else {
+                QuestionFieldKind::Choice {
+                    options,
+                    other: true,
+                    default: None,
+                }
             },
         });
     }
@@ -79,6 +88,23 @@ pub(super) fn question(input: &BTreeMap<String, Json>, id: &str) -> Option<Quest
         .then_some(form)
 }
 
+/// Claude takes one string per question. "A, B" can be one option
+/// or two. Check all fifteen possible nonempty subsets at most so
+/// labels containing commas still work when the answer is unambiguous.
+fn distinct_answers(options: &[QuestionOption]) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    (1..1usize << options.len()).all(|mask| {
+        let answer = options
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| mask & (1 << i) != 0)
+            .map(|(_, o)| o.label.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        seen.insert(answer.trim().to_owned())
+    })
+}
+
 /// Check the shape needed to map an answer back to Claude. Adoption
 /// must keep working if a later build rewords the message or changes
 /// which questions it considers likely to ask for credentials.
@@ -94,13 +120,19 @@ pub(super) fn supported(form: &QuestionRequest) -> bool {
             let Some(key) = &field.description else {
                 return false;
             };
-            let QuestionFieldKind::Choice {
-                options,
-                other: true,
-                default: None,
-            } = &field.kind
-            else {
-                return false;
+            let options = match &field.kind {
+                QuestionFieldKind::Choice {
+                    options,
+                    other: true,
+                    default: None,
+                } => options,
+                QuestionFieldKind::MultiChoice {
+                    options,
+                    min_items: Some(1),
+                    max_items: None,
+                    default: None,
+                } if (2..=4).contains(&options.len()) && distinct_answers(options) => options,
+                _ => return false,
             };
             let mut labels = std::collections::HashSet::new();
             field.required
@@ -137,16 +169,30 @@ pub(super) fn answer(
             .value;
         let text = match (&field.kind, value) {
             (QuestionFieldKind::Choice { options, .. }, QuestionValue::Choice { option }) => {
-                &options
+                options
                     .iter()
                     .find(|o| o.id == *option)
                     .ok_or(INVALID)?
                     .label
+                    .clone()
             }
-            (QuestionFieldKind::Choice { other: true, .. }, QuestionValue::Text { text }) => text,
+            (QuestionFieldKind::Choice { other: true, .. }, QuestionValue::Text { text }) => {
+                text.clone()
+            }
+            // Selection order can change as the user toggles boxes.
+            // Use the same order as the ambiguity check on admission.
+            (
+                QuestionFieldKind::MultiChoice { options, .. },
+                QuestionValue::MultiChoice { options: chosen },
+            ) => options
+                .iter()
+                .filter(|o| chosen.contains(&o.id))
+                .map(|o| o.label.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
             _ => return Err(INVALID.into()),
         };
-        if answers.insert(key.clone(), text.clone()).is_some() {
+        if answers.insert(key.clone(), text).is_some() {
             return Err(INVALID.into());
         }
         fields.push(AnsweredField {

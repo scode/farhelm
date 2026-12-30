@@ -148,6 +148,29 @@ pub(super) const START_HELP: &str = "Restart when possible, Replace when not\n\n
                                      Replace can also stop background jobs and closes those tabs. It discards the old \
                                      session and its output.";
 
+/// Restart alone can take effect on the first click, so the help has to
+/// warn before the press. In a mixed batch only the resumed conversation
+/// gets the warning in the question (R-ZHVGQ).
+#[gpui::test]
+fn marked_claude_restart_warns_in_help_and_the_mixed_question(cx: &mut TestAppContext) {
+    let a = ended("a").agent_kind("claude-direct").launch(json!({
+        "kind":"agent",
+        "selection":{"harness":"claude-direct","permissions":"guarded","workspace_trust":true},
+        "start":farhelm_proto::launch::claude_adapter_command(None).unwrap(),
+        "resume":null
+    }));
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(a, 0), (unresumable("b"), 0)], false));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    let warning = super::restart::CLAUDE_WARNING;
+    assert!(hover_help(cx, START_ID).unwrap().contains(warning));
+    press(cx);
+    assert_asks(cx, "Restart 1 session and replace 1?");
+    assert!(consequence(cx, "a").contains(warning));
+    assert!(!consequence(cx, "b").contains(warning));
+    assert!(settle_queries(&mut fake).is_empty());
+}
+
 /// The words a Replace row starts with when it closes one tab.
 const CLOSES_ONE_TAB: &str =
     "1 terminal tab is still open — replacing closes it and anything running inside.";

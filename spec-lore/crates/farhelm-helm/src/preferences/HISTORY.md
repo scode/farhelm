@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Provenance
 
+- 2026-12-30 (R-PD0XZ): The maintainer chose one helm-wide opt-in for Claude (Farhelm), independent of folder trust and
+  disabled even for existing Claude users.
+
 - undated (R-0SDB4, R-ZV6NH, R-183AG, R-X6DX6, R-ZRV3J): the shared-preference rules lived in the Dioxus GUI's section
   until that app was deleted in the GPUI migration; they describe the helm, which still enforces them, and the old
   client-side mechanics around them went with the Dioxus app; source: I0470.1.

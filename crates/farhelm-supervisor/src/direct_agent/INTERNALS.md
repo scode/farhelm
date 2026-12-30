@@ -10,7 +10,8 @@ reclaim do with agent hosts.
 **Layers**
 
 - R-CR9TC: Only `agent_kind::direct_driver` selects the protocol driver and any adapter. A checkpoint must match the
-  launch's driver. The runtime owns I/O and wakes the driver for outstanding requests after journal replay.
+  launch's driver. The runtime owns I/O and wakes the driver for outstanding requests after journal replay. Keep setup
+  and clear deadlines through adoption (limits and expiry by protocol in detail).
 
 **Adoption and checkpoints**
 
@@ -45,16 +46,16 @@ reclaim do with agent hosts.
   under R-BQ832) without repeating input; permanent refusal cannot establish liveness for Stop, Restart, or ended-agent
   Delete (detail).
 - R-BQ832: Restart (and Restart with) refuses unsafe runs. A Codex resume requires verified capture and a matching goal
-  decision. An unnamed Restart refuses an unconfirmed Codex root or a mismatch with the conversation whose transcript it
-  would carry, even for a clear no accepted checkpoint holds. It also refuses a mismatch with the last conversation seen
-  before the host went, even across attempts that have yet to open one, except for a clear lost with that host. Only ACP
-  can keep the matching pair when a clear finishes later. Refuse a Codex Restart whose capture changed (R-BPTZ2).
-  Restart settles all other recorded agent hosts (and current launch when no runtime), refuses without consent and
-  reconnects if it reads a working agent there, re-checks consent and state as the old runtime closes (including
-  confirmed background work while Waiting), sweeps pinned trees, starts a fresh host carrying the prompt record and
-  undelivered list, transcript (after an unconfirmed launch no runtime caught up with, the newest settled host's),
-  conversation and (on plain Restart) any persisted model/effort overrides, and ends the old host while keeping shell
-  tabs (Restart with clears the overrides, refusal and unwind matrix in detail).
+  decision. An unnamed Restart refuses an unconfirmed Codex or Claude root or a mismatch with the conversation whose
+  transcript it would carry, even for a clear no accepted checkpoint holds. It also refuses a mismatch with the last
+  conversation seen before the host went, even across attempts that have yet to open one, except for a clear lost with
+  that host. Only ACP can keep the matching pair when a clear finishes later. Refuse a Codex or Claude Restart whose
+  capture changed (R-BPTZ2). Restart settles all other recorded agent hosts (and current launch when no runtime),
+  refuses without consent and reconnects if it reads a working agent there, re-checks consent and state as the old
+  runtime closes (including confirmed background work while Waiting), sweeps pinned trees, starts a fresh host carrying
+  the prompt record and undelivered list, transcript (after an unconfirmed launch no runtime caught up with, the newest
+  settled host's), conversation and (on plain Restart) any persisted model/effort overrides, and ends the old host while
+  keeping shell tabs (Restart with clears the overrides, refusal and unwind matrix in detail).
 - R-BYFGV: Stop blocks new input except queue-only stops (R-HCKBW) atomically with its liveness and work check. Release
   the block on refusal or failure before the reap completes. Once reaped, keep it until the exit is observed. Stop
   sweeps the pinned child tree and keeps the runtime and host open for the final transcript. Delete preflights all
@@ -62,11 +63,12 @@ reclaim do with agent hosts.
   verified hosts over kept connections, else by verified signal (an unanswering recorded host only on unconditional
   Delete; detail).
 - R-K32D7: Ticker and Restart commit protocol-reported conversations and settled mid-session model/effort overrides
-  under the capture claim. Withdraw the old capture durably before showing a fresh Codex root. Writes check the
-  generation and never come from a restored core still catching up (detail) or an uncheckpointed clear. Each reported
-  conversation is tried once per runtime, except after a store failure. Settings writes also check the confirming
-  report's position, even for the same choices (detail). Restart refuses on a failed settings write. Hook reports are
-  refused. Uncontinuable runs capture no new conversation and withdraw Restart of that launch (detail).
+  under the capture claim. Withdraw the old capture durably before showing a fresh Codex or Claude root. Writes check
+  the generation and never come from a restored core still catching up (detail) or an uncheckpointed clear. Each
+  reported conversation is tried once per runtime, except after a store failure or withdrawal of a successful capture.
+  Settings writes also check the confirming report's position, even for the same choices (detail). Restart refuses on a
+  failed settings write. Hook reports are refused. Uncontinuable runs capture no new conversation and withdraw Restart
+  of that launch (detail). For Claude withdraw before sending Clear and restore on definite refusal (R-S249S).
 
 **Supervisor stop and start**
 
@@ -92,8 +94,9 @@ again under the runtime lock before handing over input, including on a busy stre
 a whole step first. A reply or exit may already be in the journal. Leave broken startup input to R-650Q4's grace period.
 Codex initialization and Claude SDK loading allow 30 minutes because they can wait on checkout preparation. Codex allows
 60 seconds for each subsequent setup request. Claude allows 60 seconds total for opening the Query and checking auto. An
-expired mandatory setup request fails the exchange and asks for an immediate checkpoint. Expiry of a clear abandons the
-candidate. All history reads after a gap share one deadline (R-2G0T3). Adoption never renews a deadline.
+expired mandatory setup request fails the exchange and asks for an immediate checkpoint. Expiry of a Codex clear
+abandons the candidate. On Claude keep watching for a reset after timeout (R-BWGME). All history reads after a gap share
+one deadline (R-2G0T3). Adoption never renews a deadline.
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::exactly_the_direct_agent_kinds_have_a_driver,
 test:checkpoint/tests.rs::claude_adoption_requires_the_matching_launch_kind, test:claude/mod.rs::timeout_is_terminal,
@@ -333,16 +336,19 @@ decision (R-BPTZ2). After a host reboot the same stored pair works without a run
 with always uses the submitted launch and clears the pair when it opens the generation, even for an identical launch.
 Only a definitive failure restores it (R-C0AHZ).
 
-An unconfirmed Codex root refuses an unnamed Restart even if the caller still has the previous capture. The root ID in a
-checkpoint is enough to address the live thread but cannot supply a missing capture. Otherwise the conversation is the
-one a named Restart with gives (R-RG0ME), else the captured one, or the runtime's own resumable conversation when its
-capture has not been committed yet. With none of these, Restart is refused (R-S249S). Refusals come before anything
-stops: a switch between a directly integrated agent and a terminal agent, and a runtime that cannot tell whether its
-agent runs. One still connecting or reconnecting, which includes catching up with the host's output after its checkpoint
-(R-K32D7), is refused with "try again shortly", as Stop refuses it. A runtime whose host is gone has no transcript of
-its own to carry, only the prompt record and undelivered list (`CONTRACT.md`, R-ACCKR), or, when it was reopened after a
-failed Delete or Restart and never adopted the host, those of the closed runtime. Restart goes ahead from the captured
-or named conversation.
+An unconfirmed Codex or Claude root refuses an unnamed Restart even if the caller still has the previous capture. The
+root ID in a checkpoint is enough to address the live thread but cannot supply a missing capture. Otherwise the
+conversation is the one a named Restart with gives (R-RG0ME), else the captured one, or the runtime's own resumable
+conversation when its capture has not been committed yet. With none of these, Restart is refused (R-S249S). Refusals
+come before anything stops: a switch between a directly integrated agent and a terminal agent, and a runtime that cannot
+tell whether its agent runs. One still connecting or reconnecting, which includes catching up with the host's output
+after its checkpoint (R-K32D7), is refused with "try again shortly", as Stop refuses it. A runtime whose host is gone
+has no transcript of its own to carry, only the prompt record and undelivered list (`CONTRACT.md`, R-ACCKR), or, when it
+was reopened after a failed Delete or Restart and never adopted the host, those of the closed runtime. Restart goes
+ahead from the captured or named conversation.
+
+The ID advice below, including for earlier launches, applies only to agents that accept a named conversation. Claude
+(Farhelm) omits both IDs and suggests a new session when retrying cannot help.
 
 The exception is an unnamed Restart when the last conversation the runtime reported (R-05KGH) differs from the captured
 one. Farhelm can't count on recording it any more, so Restart refuses and names both IDs in full for Restart with…. If
@@ -658,13 +664,16 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_r
 
 ### R-K32D7: Protocol capture and activity
 
-Codex can name a root before it has saved anything resumable. A fresh root starts unconfirmed. Keep its ID in the
+Codex and Claude can name a root before saving anything resumable. A fresh root starts unconfirmed. Keep its ID in the
 driver's checkpoint and out of the conversation report, including the last observation used after a host goes away.
 Before publishing the new root, require both a host checkpoint holding the switch and a synchronous withdrawal of any
 old capture in `supervisor.db` and its in-memory mirror. No Restart target is stored for an unconfirmed root. Neither an
 earlier launch's ID nor a stale ticker report can stand in for it.
 
-A resume already has independent evidence from the cold read (R-KA324). Only the matching, validated resume reply
+For Claude, the UUID sent to Open cannot confirm a fresh conversation. Require a matching root report for a user
+submission. A cold resume keeps its saved target through setup and adoption, even if startup fails.
+
+A Codex resume already has independent evidence from the cold read (R-KA324). Only the matching, validated resume reply
 establishes its confirmed root. A clear on that same launch needs a new confirmation. Require an acknowledgement
 covering the switch itself before withdrawing the capture. An earlier checkpoint can finish while a later opening waits.
 Until withdrawal succeeds keep even checkpointed writes to the agent behind the switch (R-650Q4).
@@ -701,8 +710,11 @@ already moved past. It takes no input while its output waits, and it begins the 
 runtime whose agent just named a cleared conversation reports none either until the host has accepted a checkpoint
 holding it (`CONTRACT.md`, R-BWGME), so a capture never records a switch a reconnect could take back; Restart meanwhile
 reads the run as in a conversation not yet recorded (R-BQ832). Each reported value is tried once per runtime, so a
-refused one warns once; one that failed on the store is tried again. A hook report for such a session is refused: the
-agent has no hook, and a report would be a second, unchecked source of identity.
+refused one warns once. Retry a failed store write. A successful write suppresses repeats only while the capture remains
+committed. If Claude refuses Clear, record the restored ID again even on the same runtime. Keep reporting a confirmed
+Claude root after driver failure so the next tick can still save it, unless a reset or lost output on a ready query
+withdrew the capture (R-BWGME). A hook report for such a session is refused: the agent has no hook, and a report would
+be a second, unchecked source of identity.
 
 When an ACP agent advertised no way to continue a conversation, it reports none, so no conversation is committed and a
 capture an earlier run made is kept as it is: the commit never erases one. Restart is withdrawn for such a run without
@@ -737,7 +749,9 @@ Remember the last pair and position handled by this runtime, including a stale w
 that matches both. Retry on store errors. A later acceptance of the same choices counts again since the store may have
 seen a switch the runtime missed.
 
-enforced_by:
+enforced_by: test:claude/mod.rs::adoption_preserves_the_assigned_open,
+test:claude/mod.rs::refused_clear_restores_a_cold_resume_after_adoption,
+test:claude/mod.rs::adopt_during_setup_and_during_prompt,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unconfirmed_root_withdraws_only_its_own_generations_capture,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_withdrawal_serializes_with_conversation_reports,
 test:runtime/tests/codex.rs::format_eleven_codex_adopts_an_unfinished_opening,

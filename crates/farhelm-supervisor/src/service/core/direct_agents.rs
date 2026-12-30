@@ -1048,17 +1048,26 @@ pub(super) enum RunSource {
     EarlierLaunch,
 }
 
+/// A new session leaves the old history available even if the agent
+/// doesn't accept a conversation ID from the user.
+const START_NEW: &str = "Farhelm can't safely resume this conversation. Start a new session instead. This one keeps its history.";
+
 /// Even without a transcript to carry, silently resuming the older
-/// conversation would lose the switch (R-BPTZ2). Give the IDs in full
+/// conversation would lose the switch (R-BPTZ2). Where supported, give the IDs in full
 /// so the user can enter either in Restart with… (R-C34JG). An ID can
 /// itself end in punctuation, so quote it wherever it appears.
 fn mismatch_refusal(
     current: &str,
     saved: &str,
-    recordable: bool,
+    harness: farhelm_proto::LaunchHarness,
     source: RunSource,
 ) -> super::RequestError {
-    let message = if !recordable {
+    let recordable =
+        crate::agent_kind::accepts_reported_conversation(harness.agent_kind(), current);
+    let retry = recordable && matches!(source, RunSource::Live);
+    let message = if !retry && !harness.offers_named_conversation() {
+        "The last conversation Farhelm saw differs from the one saved for Restart. Nothing was restarted. Start a new session instead. This one keeps its history.".to_owned()
+    } else if !recordable {
         format!(
             "This session's agent reported a conversation Farhelm cannot record, so it cannot \
              be resumed. Nothing was restarted. To resume the saved conversation in the app, use Restart \
@@ -1089,7 +1098,7 @@ fn mismatch_refusal(
 }
 
 /// With no saved conversation, even the first offer check will refuse.
-/// Give the user the same ID as the listing while we still know it.
+/// Give the user the same ID as the listing only if they can use it.
 pub(super) fn unsaved_conversation_refusal(
     entry: &SessionEntry,
     reading: Option<&crate::direct_agent::runtime::DirectReading>,
@@ -1101,6 +1110,14 @@ pub(super) fn unsaved_conversation_refusal(
         snapshot.restart_offer,
         snapshot.captured_conversation.as_deref(),
     )?;
+    if !entry
+        .info
+        .launch
+        .agent_type()
+        .is_some_and(|agent| agent.offers_named_conversation())
+    {
+        return Some(START_NEW.into());
+    }
     Some(format!(
         "Farhelm has no saved conversation to resume for this session. The last conversation \
          Farhelm saw was “{id}”. To resume it in the app, use Restart with… and enter that ID."
@@ -1129,7 +1146,7 @@ pub(super) fn restart_carry(
     run: Option<CarriedRun>,
     named: bool,
     conversation: &str,
-    recordable: impl Fn(&str) -> bool,
+    harness: farhelm_proto::LaunchHarness,
     source: RunSource,
 ) -> Result<CarriedRun, super::RequestError> {
     let Some(run) = run else {
@@ -1138,19 +1155,18 @@ pub(super) fn restart_carry(
     if !named && run.unconfirmed {
         return Err(super::RequestError::new(
             super::ErrorKind::Conflict,
-            "Codex hasn't confirmed a message in this conversation. To start over, use Replace in the app.",
+            if harness.offers_named_conversation() {
+                "Codex hasn't confirmed a message in this conversation. To start over, use Replace in the app."
+            } else {
+                START_NEW
+            },
         ));
     }
     if !named
         && let Some(current) = &run.conversation
         && current != conversation
     {
-        return Err(mismatch_refusal(
-            current,
-            conversation,
-            recordable(current),
-            source,
-        ));
+        return Err(mismatch_refusal(current, conversation, harness, source));
     }
     Ok(separated(run))
 }
@@ -1293,8 +1309,8 @@ pub(super) fn restart_close_refusal(
         reading.status.has_background_work(),
     ) {
         Err(refusal) => refusal,
-        // Not reached while this mirrors `restart_may_close`; kept a
-        // refusal rather than a panic, since nothing has been stopped.
+        // Clear can invalidate the selected conversation while the
+        // agent is still idle and the host is still connected.
         Ok(()) => super::RequestError::new(
             super::ErrorKind::Conflict,
             "this session's agent changed while it was being restarted, so nothing was \
@@ -1945,6 +1961,23 @@ fn direct_plan(cwd: String, selection: Option<&farhelm_proto::LaunchSelection>) 
     }
 }
 
+/// Only the helm can check current consent. Even a plain Claude Restart
+/// must name the launch it checked. Otherwise an unreadable cache entry
+/// could let Restart stop a running session without checking either switch.
+/// The caller compares any supplied launch under the same lifecycle claim.
+pub(super) fn require_restart_source(
+    entry: &SessionEntry,
+    expected: Option<&farhelm_proto::SessionLaunch>,
+) -> Result<(), super::RequestError> {
+    if crate::direct_agent::needs_claude_adapter(entry.snapshot.kind) && expected.is_none() {
+        return Err(super::RequestError::new(
+            super::ErrorKind::Conflict,
+            "Farhelm couldn't verify the saved Claude (Farhelm) launch. Refresh the session before restarting.",
+        ));
+    }
+    Ok(())
+}
+
 impl Supervisor {
     /// A replay that already has an outcome never comes here. Keep the
     /// host path out of the stored launch so a retry that really starts
@@ -2050,9 +2083,14 @@ impl Supervisor {
         &'static str,
     > {
         use crate::pi_extension::{CLAUDE_ADAPTER, materialize_asset};
+        // The supervisor runs on the session host. The desktop's platform
+        // says nothing about which SDK and CLI the adapter would load.
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            return Err("Claude (Farhelm) requires a Linux x86-64 host. Use terminal Claude here.");
+        }
         const COMMAND: &str =
             "The Claude (Farhelm) launch command doesn't match the selected settings.";
-        const ASSET: &str = "Farhelm couldn't prepare its Claude adapter on the session host.";
+        const ASSET: &str = "Couldn't prepare Claude (Farhelm) on the session host.";
         if argv != farhelm_proto::launch::claude_adapter_command(prefix).map_err(|_| COMMAND)? {
             return Err(COMMAND);
         }
@@ -4004,7 +4042,7 @@ impl Supervisor {
     /// ([`Self::record_direct_conversation`]). The ticker calls this every
     /// tick; Restart calls it at decision time, so a Restart right after the
     /// agent opened its session does not wait for the next tick to resume it.
-    /// Each reported value is tried once per runtime
+    /// Each refused value is tried once per runtime
     /// (`DirectAgentHandle::first_commit_attempt`), so one that is refused
     /// costs one warning, not one per tick; a Restart still resumes the
     /// runtime's own report when nothing was committed. An attempt that
@@ -4078,9 +4116,15 @@ impl Supervisor {
         };
         if committed().as_deref() != Some(conversation.as_str())
             && direct.first_commit_attempt(&conversation)
-            && self.record_direct_conversation(entry, &conversation).await == Committed::StoreFailed
         {
-            direct.forget_commit_attempt();
+            let outcome = self.record_direct_conversation(entry, &conversation).await;
+            // The mirror suppresses repeat writes until withdrawal. If Clear
+            // is refused we must be able to record that same ID again.
+            if outcome == Committed::StoreFailed
+                || committed().as_deref() == Some(conversation.as_str())
+            {
+                direct.forget_commit_attempt();
+            }
         }
     }
 
@@ -4328,6 +4372,13 @@ impl Supervisor {
         // build cannot use (a reserved locator, a malformed id) is treated as
         // no conversation, never handed to the agent to resume.
         let kind = entry.snapshot.kind;
+        let claude = crate::direct_agent::needs_claude_adapter(kind);
+        if claude && (named.is_some() || snapshot.canonical_cwd.is_none()) {
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                "Claude (Farhelm) can only resume this session's conversation in its original folder.",
+            ).into());
+        }
         let conversation = named
             .map(|named| named.conversation)
             .or_else(|| {
@@ -4380,6 +4431,33 @@ impl Supervisor {
         let argv = launch
             .start_argv()
             .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))?;
+        // A cold start has no installed paths to inherit. Verify the
+        // captured session in the wrapper's environment while a failed
+        // lookup can still leave the old host and transcript untouched.
+        let (argv, installation) = if claude {
+            let selection = launch.agent_selection().ok_or_else(|| {
+                RequestError::new(
+                    ErrorKind::Conflict,
+                    "Missing Claude (Farhelm) launch settings.",
+                )
+            })?;
+            let mut plan = direct_plan(launch_cwd.clone(), Some(selection));
+            plan.restart = true;
+            plan.conversation = Some(conversation.clone());
+            let (argv, installation) = self
+                .prepare_claude(
+                    &plan,
+                    selection.workspace_trust,
+                    selection.wrapper_prefix.as_deref(),
+                    argv,
+                    tokio::time::Instant::now() + Duration::from_secs(8),
+                )
+                .await
+                .map_err(|reason| RequestError::new(ErrorKind::Conflict, reason))?;
+            (argv, Some(installation))
+        } else {
+            (argv, None)
+        };
         let session_token = self
             .store
             .session_token(&id)
@@ -4396,7 +4474,12 @@ impl Supervisor {
         // closed, so the new host carries what the run said up to the close;
         // this one stands in when that later read is of another
         // conversation.
-        let recordable = move |id: &str| crate::agent_kind::accepts_reported_conversation(kind, id);
+        let harness = entry.info.launch.agent_type().ok_or_else(|| {
+            RequestError::new(
+                ErrorKind::Conflict,
+                "Restart needs the session's original agent type.",
+            )
+        })?;
         let decided = restart_carry(
             old.as_ref()
                 .map(DirectAgentHandle::restart_decision)
@@ -4409,7 +4492,7 @@ impl Supervisor {
                 }),
             named_given,
             &conversation,
-            recordable,
+            harness,
             RunSource::Live,
         )?;
         // Look after taking the transcript so a host lost during the
@@ -4422,9 +4505,7 @@ impl Supervisor {
             .filter(|current| {
                 !named_given && decided.conversation.is_none() && *current != conversation
             })
-            .map(|current| {
-                mismatch_refusal(current, &conversation, recordable(current), RunSource::Gone)
-            });
+            .map(|current| mismatch_refusal(current, &conversation, harness, RunSource::Gone));
         if reading
             .as_ref()
             .is_some_and(|reading| reading.conversation.is_some())
@@ -4523,7 +4604,7 @@ impl Supervisor {
                 Some(run),
                 named_given,
                 &conversation,
-                recordable,
+                harness,
                 RunSource::EarlierLaunch,
             )?,
             None => decided,
@@ -4578,8 +4659,20 @@ impl Supervisor {
         let viewer = {
             let mut attachments = self.attachments.lock().await;
             if let Some(old) = &old
-                && let Err(reading) =
-                    old.close_if(|reading| restart_may_close(reading, stop_if_running))
+                && let Err(reading) = old.close_if(|reading| {
+                    // Claude can accept Clear during the preflight or
+                    // settle. Never carry the earlier decision across
+                    // that switch, even with permission to stop.
+                    restart_may_close(reading, stop_if_running)
+                        && (!claude
+                            || (!reading.unconfirmed
+                                && reading
+                                    .status
+                                    .core
+                                    .as_ref()
+                                    .and_then(|c| c.conversation.as_deref())
+                                    .is_none_or(|id| id == conversation)))
+                })
             {
                 drop(attachments);
                 return Err(restart_close_refusal(&reading, old.socket(), stop_if_running).into());
@@ -4760,7 +4853,7 @@ impl Supervisor {
                 scope.as_deref(),
                 None,
                 DirectStart {
-                    installation: None,
+                    installation,
                     // Use exactly what the new generation kept, including
                     // after a reboot when there is no runtime to ask.
                     config_overrides: claim.direct_config_overrides,

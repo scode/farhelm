@@ -349,7 +349,11 @@ pub(crate) async fn put_preferences(
         .await
         .map_err(anyhow::Error::from)
         .and_then(|result| result)
-    } else if agent_hint_changed || auto_update_changed || idle_timeout.is_some() {
+    } else if agent_hint_changed
+        || auto_update_changed
+        || idle_timeout.is_some()
+        || patch.allow_claude_direct.is_some()
+    {
         // Keep the write-plus-hint sub-operation owned independently of its
         // response conversion, like consent above. The helm's automatic
         // update and idle suspend listeners need the wake after commit even
@@ -554,6 +558,38 @@ mod tests {
                 },
                 "consent announces under its gate; hint announces after release"
             );
+        }
+    }
+
+    /// Two windows can save different preferences at once. Neither write
+    /// can overwrite the other, and revocation must wake connected windows.
+    #[farhelm_testtrace::test]
+    async fn claude_direct_consent_is_sparse_and_announced() {
+        let harness = rest_harness::idle_helm().await;
+        let mut events = harness.manager.events().subscribe();
+        assert_eq!(read(&harness).await.allow_claude_direct, None);
+        let (enable, compact) = tokio::join!(
+            harness
+                .router()
+                .oneshot(put(serde_json::json!({"allow_claude_direct":true}))),
+            harness
+                .router()
+                .oneshot(put(serde_json::json!({"compact":true})))
+        );
+        assert_eq!(enable.unwrap().status(), StatusCode::NO_CONTENT);
+        assert_eq!(compact.unwrap().status(), StatusCode::NO_CONTENT);
+        let prefs = read(&harness).await;
+        assert_eq!(prefs.allow_claude_direct, Some(true));
+        assert_eq!(prefs.compact, Some(true));
+        for value in [Some(false), Some(true), None] {
+            let before = *events.borrow_and_update();
+            let patch = serde_json::json!({"allow_claude_direct":value});
+            let reply = harness.router().oneshot(put(patch)).await.unwrap();
+            assert_eq!(reply.status(), StatusCode::NO_CONTENT);
+            assert!(*events.borrow() > before);
+            let prefs = read(&harness).await;
+            assert_eq!(prefs.allow_claude_direct, value);
+            assert_eq!(prefs.compact, Some(true));
         }
     }
 
@@ -1514,6 +1550,7 @@ mod tests {
                 voice_preamble: None,
                 voice_input_device_uid: None,
                 claude_trust_hint_dismissed: None,
+                allow_claude_direct: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
                 pi_trust_hint_dismissed: None,
@@ -1653,6 +1690,7 @@ mod tests {
                 voice_preamble: None,
                 voice_input_device_uid: None,
                 claude_trust_hint_dismissed: None,
+                allow_claude_direct: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
                 pi_trust_hint_dismissed: None,

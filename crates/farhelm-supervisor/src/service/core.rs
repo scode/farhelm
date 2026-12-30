@@ -14697,6 +14697,7 @@ impl Supervisor {
             .into());
         };
         require_active_launch(&entry.info.launch)?;
+        direct_agents::require_restart_source(&entry, expected_launch.as_ref())?;
         if let Some(expected) = &expected_launch
             && *expected != entry.info.launch
         {

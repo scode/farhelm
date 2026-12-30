@@ -34,6 +34,12 @@ pub(super) struct Inputs {
 }
 
 impl Inputs {
+    /// Results are numbered for the lifetime of the Query. Late results
+    /// still advance that counter but can no longer acknowledge old text.
+    pub(super) fn reset(&mut self) {
+        self.unread.clear();
+    }
+
     /// The two IDs are a pair. Checking membership separately could
     /// let a reply to another submission release the queue.
     pub(super) fn matches(&self, prompt: &str, sdk: &str) -> bool {
@@ -82,7 +88,9 @@ impl Inputs {
             return Err("Claude hasn't confirmed reading earlier prompts.");
         }
         if !prompt.recordings.is_empty() || prompt.steer_turn.is_some() {
-            return Err("Claude doesn't support recordings or sending during a turn.");
+            return Err(
+                "Claude (Farhelm) doesn't support voice recordings or sending prompts mid-turn.",
+            );
         }
 
         // client_composed keeps the text literal. Quote paths separately
@@ -130,8 +138,21 @@ impl Inputs {
         self.unread.retain(|link| link.prompt != id);
     }
 
-    /// Inspect each event once in journal order, including old-session
-    /// results for sequence accounting. Only a reply from the bound root
+    /// Check before attributing the result. Even a child or retired
+    /// root shares the Query's sequence. Fatal startup failures can
+    /// arrive before Claude starts numbering results.
+    pub(super) fn count_result(&mut self, event: &Value) -> Result<(), &'static str> {
+        if !event["startup_failure_reason"].is_null() && event.get("result_index").is_none() {
+            return Ok(());
+        }
+        if event["result_index"].as_u64() != Some(self.next_result) {
+            return Err(LOST);
+        }
+        self.next_result = self.next_result.checked_add(1).ok_or(LOST)?;
+        Ok(())
+    }
+
+    /// Only a reply from the bound root
     /// can settle a prompt. Return whether it names the active dispatch,
     /// even if an earlier stream event already proved pickup.
     pub(super) fn observe(
@@ -142,13 +163,7 @@ impl Inputs {
         out: &mut Effects,
     ) -> Result<bool, &'static str> {
         match event["type"].as_str() {
-            Some("result") => {
-                if event["result_index"].as_u64() != Some(self.next_result) {
-                    return Err(LOST);
-                }
-                self.next_result = self.next_result.checked_add(1).ok_or(LOST)?;
-            }
-            Some("assistant" | "stream_event") => {}
+            Some("result" | "assistant" | "stream_event") => {}
             _ => return Ok(false),
         }
         if !super::root(event, session) {
@@ -283,6 +298,9 @@ mod tests {
             json!({"type":"assistant","session_id":SESSION,"agent_id":"child","user_message_uuid":sdk}),
             json!({"type":"result","session_id":SESSION,"result_index":0}),
         ] {
+            if e["type"] == "result" {
+                inputs.count_result(&e).unwrap();
+            }
             assert!(!inputs.observe(&e, SESSION, active, &mut out).unwrap());
         }
         assert_eq!(inputs.unread.len(), 1);
@@ -290,7 +308,7 @@ mod tests {
             serde_json::from_value(serde_json::to_value(inputs).unwrap()).unwrap();
         let gap =
             json!({"type":"result","session_id":SESSION,"result_index":2,"user_message_uuid":sdk});
-        assert_eq!(inputs.observe(&gap, SESSION, active, &mut out), Err(LOST));
+        assert_eq!(inputs.count_result(&gap), Err(LOST));
         assert!(out.read_prompts.is_empty());
     }
 

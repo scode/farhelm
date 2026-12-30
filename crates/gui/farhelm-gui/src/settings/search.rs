@@ -47,6 +47,8 @@ pub(super) enum Target {
     IdleAutoSuspend,
     Trust(TrustAgent),
     CodexTrustLink,
+    ClaudeAllowLink,
+    ClaudeTrustLink,
     HookSetup(HookAgent),
     AppUpdates,
     AppCheck,
@@ -217,9 +219,17 @@ impl Entry {
                 Section::Agent(_),
                 Target::HookSetup(_) | Target::Choice(Choice::ShowHookSetupHint(_)),
             ) => "hooks restart conversation resume",
-            (Section::Agent(_), Target::Trust(_) | Target::Choice(_) | Target::CodexTrustLink) => {
-                "agent trust"
-            }
+            (
+                Section::Agent(_),
+                Target::ClaudeAllowLink | Target::Choice(Choice::AllowClaudeDirect),
+            ) => "subscription sdk account",
+            (
+                Section::Agent(_),
+                Target::Trust(_)
+                | Target::Choice(_)
+                | Target::CodexTrustLink
+                | Target::ClaudeTrustLink,
+            ) => "agent trust",
             (Section::Agent(_), Target::Top) if self.id == agent_trust::CAUTION_ID => "agent trust",
             (Section::Notifications, Target::Choice(Choice::CheckAnnouncements)) => "news",
             (Section::Notifications, Target::Choice(_)) => "sound bell",
@@ -491,6 +501,9 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                         Target::Top,
                     ));
                 }
+                if Choice::AllowClaudeDirect.section() == section {
+                    entries.push(Entry::choice(Choice::AllowClaudeDirect));
+                }
                 if let Some(agent) = trust {
                     entries.push(Entry::new(
                         section.clone(),
@@ -529,6 +542,19 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                         super::CODEX_TRUST_LINK,
                         &[super::CODEX_TRUST_HELP, crate::harness::CODEX_TRUST_WARNING],
                         Target::CodexTrustLink,
+                    ));
+                } else if harness.requires_claude_consent() {
+                    entries.push(add(
+                        super::CLAUDE_ALLOW_LINK,
+                        Choice::AllowClaudeDirect.label(),
+                        &[super::CLAUDE_SETUP],
+                        Target::ClaudeAllowLink,
+                    ));
+                    entries.push(add(
+                        super::CLAUDE_TRUST_LINK,
+                        "Open Claude folder trust",
+                        &[],
+                        Target::ClaudeTrustLink,
                     ));
                 } else if trust.is_none() && hooks.is_none() {
                     entries.push(add(

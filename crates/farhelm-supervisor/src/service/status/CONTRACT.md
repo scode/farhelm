@@ -60,8 +60,9 @@ maps them onto replies.
 **Screen evidence: YOLO and workspace trust**
 
 - R-FFRWB: A definite YOLO footer or a direct agent's switch to unrestricted permissions latches `screen_yolo`,
-  including a Guarded Codex (Farhelm) run that fails over that switch. Later readings cannot clear it. Hint on change.
-  Hint on direct permission evidence changes even without a status change.
+  including a Guarded Codex (Farhelm) or Claude (Farhelm) run that fails over that switch. Only the root can establish
+  direct access. Later readings cannot clear the warning. Hint on change. Hint on direct permission evidence changes
+  even without a status change.
 - R-30RW7: Rename preserves the run latch. A new run resets it. A supervisor restart clears a terminal agent's latch
   until definite evidence. Retain direct run warnings across adoption, handling legacy records separately.
 - R-CB51Q: `screen_yolo` is an additive wire bool omitted when false; helm cache merges take the incoming value as
@@ -82,8 +83,8 @@ maps them onto replies.
 
 - R-09ZDC: `unsaved_conversation` is an additive wire string, omitted when absent. With nothing saved, it names the
   recordable conversation last seen before a direct agent's host went, even across pending or failed starts (detail). It
-  is for display only and never authorizes a resume. An unconfirmed Codex (Farhelm) root hides both its ID and any
-  earlier one.
+  is for display only and never authorizes a resume. An unconfirmed Codex (Farhelm) or Claude (Farhelm) root hides both
+  its ID and any earlier one. The app omits Claude (Farhelm) IDs from Restart help.
 
 **Last activity**
 
@@ -298,8 +299,19 @@ Why: restoring a safer shield would risk leaving it there if a later switch back
 
 A direct agent's runtime supplies `screen_yolo` (R-3CZP5). For Codex (Farhelm) the evidence is unrestricted sandbox
 settings in the opening reply or a settings update for the Guarded root. Failing the run must leave the warning visible.
+For Claude (Farhelm), count a root report of bypass or a bypass mode receipt even when it fails Guarded. A child cannot
+supply this evidence, even with the root's session ID.
+
+One adapter serves one Query. After failure, keep counting top-level bypass reports from the bound session even if its
+folder changes. Lost output can hide a change of session ID during Clear. For a different valid session ID in the same
+Query, require the launch folder on init and whenever the report names a folder. This evidence can only add a warning.
+It cannot reopen input or change the conversation used by Restart.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::failure_with_an_outstanding_write_survives_adoption,
+test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::only_root_reports_establish_bypass,
+test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::guarded_reset_waits_for_a_fresh_mode_receipt,
+test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::failed_clear_keeps_late_root_warnings,
 test:crates/farhelm-supervisor/src/service/ticker.rs::permission_evidence_reaches_replies_and_resets_with_the_run
 
 ### R-30RW7: The latch lives in the run's sample cell
@@ -356,17 +368,19 @@ test:crates/farhelm-proto/src/lib.rs::workspace_trust_hint_defaults_off_and_roun
 ### R-09ZDC: An unsaved conversation for Restart with…
 
 Set `SessionInfo.unsaved_conversation` only while Restart is `not_captured` with no saved conversation and the capture
-would record the ID. An unconfirmed Codex (Farhelm) root supersedes earlier observations without supplying an ID of its
-own (R-W5NN8). Use the last conversation seen before the runtime's host went. Keep using it across later starts until a
-new run reports a conversation (R-BQ832). That includes a failed start that left no runtime, and a pending or failed
-opening while the new runtime is connected or once its host is gone. A runtime still connecting, reconnecting, closed or
-done retrying never sets the field (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-K32D7), nor does a
-cleared conversation no accepted checkpoint holds (R-BWGME) or a run that can continue none (R-A6JEC). Changes to the
-field owe a listing hint (R-MQYER), including when the host goes or a later save clears the field.
+would record the ID. An unconfirmed Codex (Farhelm) or Claude (Farhelm) root supersedes earlier observations without
+supplying an ID of its own (R-W5NN8). Use the last conversation seen before the runtime's host went. Keep using it
+across later starts until a new run reports a conversation (R-BQ832). That includes a failed start that left no runtime,
+and a pending or failed opening while the new runtime is connected or once its host is gone. A runtime still connecting,
+reconnecting, closed or done retrying never sets the field (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`,
+R-K32D7), nor does a cleared conversation no accepted checkpoint holds (R-BWGME) or a run that can continue none
+(R-A6JEC). Changes to the field owe a listing hint (R-MQYER), including when the host goes or a later save clears the
+field.
 
 The supervisor does not store the field, so restarting it clears the field. Older senders and rows the helm cached
 before the field existed read as absent. Helm cache merges take the incoming value. The supervisor decides whether to
-refuse a Restart (R-BQ832), and the app shows the value as host text (`CONTRACT/session-view.md`, R-1DHJ0).
+refuse a Restart (R-BQ832), and the app shows the value as host text only for agents that accept a named conversation
+(`CONTRACT/session-view.md`, R-1DHJ0).
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::unsaved_conversation_is_optional_on_the_wire,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_opening_hints_when_the_previous_conversation_becomes_visible,

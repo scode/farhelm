@@ -5,6 +5,9 @@ rule.
 
 ## Schema changes
 
+- 2026-12-30 (R-7D4YH, R-YDKKK, R-YQD2C): The maintainer chose to keep Claude (Farhelm) consent on the helm where the
+  user gave it. Schema 121 starts disabled, imports preserve the destination choice and revocations use FULL sync.
+
 - undated (R-4VQPH, R-6F4V1, R-7TNHT, R-BE3BQ, R-JDHR5, R-M1HSH, R-P46SB, R-XH3G1): helm schema 30 added the nullable
   `remembered_workspace_trust` preference column, later retired from use; source: I0503.9
 - undated (R-F9K19, R-28TJF): helm.db schema 35 rewrites cached `fresh_only` to `not_captured` and `fallback_template`

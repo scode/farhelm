@@ -141,10 +141,10 @@ filters in the session-list part, and the terminal's own behavior in the termina
   precedence (R-46TP5). For other reporting terminal agents give normal timing while running or the ended-session
   reason, and invite feedback, subject to the persistent setup and old Grok exceptions in R-S249S and the Grok
   saved-records case below. Where Restart with… is offered without a captured conversation (R-0B625), a terminal agent's
-  explanation also points to it before Replace (detail). Direct agents point to Restart with… and include the listed
-  unsaved ID when none was saved, even across pending or failed starts. Incompatible old Grok sessions point to Replace
-  with where available. Give no timing for direct agents or incompatible old Grok sessions. Keep the feedback invitation
-  for both as detailed below.
+  explanation also points to it before Replace (detail). Claude (Farhelm) suggests a new session to preserve the old
+  history. Other direct agents point to Restart with… and include the listed unsaved ID when none was saved, even across
+  pending or failed starts. Incompatible old Grok sessions point to Replace with where available. Give no timing for
+  direct agents or incompatible old Grok sessions. Keep the feedback invitation for both as detailed below.
 - R-C34JG: When missing capture blocks resume after a known tracking skip (R-1DHJ0), the supervisor gives the same cause
   as Restart, including to agents, without timing or feedback. General agent instructions keep the normal timing.
   Otherwise supervisor refusals and agent instructions match the UI's timing or old-Grok 2.x compatibility explanation
@@ -152,6 +152,7 @@ filters in the session-list part, and the terminal's own behavior in the termina
   a terminal agent's pointer to Restart with… (R-1DHJ0), except for a custom agent (detail). For a direct agent,
   refusals name the kept conversation (R-A6JEC) or a recordable unsaved one last seen before its agent host went (even
   across pending or failed starts) or read from an earlier launch's agent host, beside any saved one (R-BQ832, detail).
+  Claude (Farhelm) omits both IDs and suggests a new session when retrying cannot help.
 - R-CTR2H: An unavailable plain Restart does not hide an independently available Restart with; the menu stays available
   to inspect reasons.
 - R-GG433: Replace has its own anchored danger confirmation with neutral cancellation.
@@ -645,6 +646,9 @@ test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::restart_says_why_i
 
 ### R-1DHJ0: Restart's reason for a reporting agent
 
+Claude (Farhelm) cannot resume a manually entered ID. When it has no confirmed conversation, suggest starting a new
+session to keep the old history. Omit the ID and the Restart with… advice below.
+
 For Codex (Farhelm), qualify the Restart with… advice below. Only an ID Farhelm saved for that agent on this host in
 this folder can work (R-93YG7). Distinguish an unsaved ID from one the user can enter to resume.
 
@@ -684,6 +688,7 @@ continue no conversation, where the timing never comes true, and for a session t
 Why: Without evidence of a skip, Farhelm cannot tell a late report from one that will never come.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_names_why_it_is_not_offered,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::claude_restart_does_not_follow_a_changed_session,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::required_conversation_help_follows_the_current_launch,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_skipped_command_explains_both_restart_choices,
 test:crates/gui/farhelm-gui/src/session_list/restart.rs::restart_help_names_the_unsaved_conversation_as_host_text,
@@ -711,15 +716,16 @@ Where the UI points a terminal agent to Restart with… (R-1DHJ0), the superviso
 saying that it is in the app. A custom agent's refusal leaves the pointer out, because only the helm knows whether its
 registration still supports resumption. General agent instructions do not change.
 
-A directly integrated agent's refusal states no timing. When the session kept a conversation its current run cannot
-continue, the refusal names that conversation (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). When an unnamed
-Restart refuses over the last conversation seen before an agent host went, it names that conversation beside the saved
-one, if any, for Restart with…. This includes a previous run's conversation when a later opening is pending or failed
-(R-BPTZ2 has the exception for a clear). With a saved conversation, it does the same for a different, unsaved one read
-from the agent host of an earlier or unconfirmed launch. The refusal omits any unsaved ID Farhelm cannot record. With a
-saved conversation, it says that the other cannot be recorded and names the saved one
-(`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). The agent instructions keep the agent's timing:
-they say what normally happens, before any session exists.
+A directly integrated agent's refusal states no timing. Claude (Farhelm) accepts no ID from the user. Its refusal omits
+both IDs and suggests a new session when retrying cannot help. The following ID guidance applies only to agents that
+accept a named conversation. When the session kept a conversation its current run cannot continue, the refusal names
+that conversation (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). When an unnamed Restart refuses over the last
+conversation seen before an agent host went, it names that conversation beside the saved one, if any, for Restart with….
+This includes a previous run's conversation when a later opening is pending or failed (R-BPTZ2 has the exception for a
+clear). With a saved conversation, it does the same for a different, unsaved one read from the agent host of an earlier
+or unconfirmed launch. The refusal omits any unsaved ID Farhelm cannot record. With a saved conversation, it says that
+the other cannot be recorded and names the saved one (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`,
+R-BQ832). The agent instructions keep the agent's timing: they say what normally happens, before any session exists.
 
 Why: the same offer can stand for a run that has not reported yet and for one whose agent can continue no conversation,
 where the timing never comes true.
@@ -727,6 +733,7 @@ where the timing never comes true.
 enforced_by: test:crates/farhelm-proto/src/lib.rs::every_reporting_kind_says_when_restart_becomes_available,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::restart_explains_the_launch_policy_after_the_host_policy_changes,
 test:crates/farhelm-proto/src/lib.rs::a_direct_agents_restart_refusal_names_no_timing,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restarts_carried_transcript_matches_what_it_resumes,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_named_restarts_keep_the_last_observed_conversation,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_host_leaves_both_conversations_for_restart_with,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_host_names_an_unsaved_conversation_only_when_recordable,

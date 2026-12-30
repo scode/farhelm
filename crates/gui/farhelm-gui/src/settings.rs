@@ -665,6 +665,99 @@ fn preferences(collections: &farhelm_helm_client::Collections) -> Option<&Prefer
     collections.get::<Preferences>(PREFERENCES_KEY)
 }
 
+/// A launch must use the helm's pushed value. A pending switch or an old launch
+/// selection says nothing about whether the user still allows new sessions.
+pub(crate) fn claude_allowed(cx: &App) -> bool {
+    session::current_store(cx).is_some_and(|store| {
+        Choice::AllowClaudeDirect.stored(preferences(store.read(cx).collections()))
+    })
+}
+
+/// Both entry points must show the same terms. The link leaves the question
+/// open and pressing Enter on the initial answer leaves the preference alone.
+pub(crate) fn ask_claude_consent(
+    subject: crate::layers::Subject,
+    stored: impl FnOnce(&mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    use crate::prompt::{self, Answer, Question};
+    use std::cell::Cell;
+
+    let question = Question::new(
+        "Enable Claude (Farhelm)?",
+        Answer::new("I accept the risk and enable Claude (Farhelm)",
+            HoverHelp::tooltip("Allow starting and restarting Claude (Farhelm) sessions on this helm"),
+            Tier::Primary),
+        (),
+    )
+    .line("There’s been confusion about what Anthropic’s terms allow when using a Claude subscription through another app. Out of caution, we ask you to take responsibility for any risk under those terms if you use a subscription.")
+    .line("Farhelm uses Anthropic’s official Agent SDK to run your installed Claude Code on the session host. Claude handles sign-in and uses that host’s account settings. Usage charges may apply.")
+    .line("Farhelm doesn’t provide an account, modify your Claude installation or check whether your subscription covers this use.")
+    .link("Read Anthropic’s guidance", "https://code.claude.com/docs/en/legal-and-compliance", HoverHelp::tooltip("Open Anthropic’s guidance in your browser"))
+    .width(px(620.))
+    .starts_on_cancel()
+    .keeps_focus_on_empty_click();
+
+    // A retry gets a new attempt. Only the first successful save can resume
+    // the original action, and only while its question still belongs to it.
+    let layer = Rc::new(Cell::new(None));
+    let active = layer.clone();
+    let stored = Rc::new(Cell::new(Some(stored)));
+    let opened = prompt::ask_fallible(
+        question,
+        Some(subject),
+        &Mark::take(cx),
+        move |(), attempt, window, cx| {
+            let Some(operations) = session::current_operations(cx) else {
+                return attempt.failed("Connection reset. Try again.", cx);
+            };
+            let Ok(command) = Choice::AllowClaudeDirect.command(true) else {
+                return attempt.failed("Could not save Allow Claude (Farhelm).", cx);
+            };
+            let handle = window.window_handle();
+            let layer = active.clone();
+            let stored = stored.clone();
+            // start hands the attempt to the reply only if it accepts the command.
+            let pending = Rc::new(Cell::new(Some(attempt)));
+            let reply = pending.clone();
+            let started = operations.update(cx, |operations, cx| {
+                operations.start(&OpKey::preferences(), command, cx, move |settled, cx| {
+                    let Some(attempt) = reply.take() else { return };
+                    if let Outcome::Refused(reason) = &settled.outcome {
+                        return attempt.failed(crate::host_text::HostSentence::new("claude-consent-refusal").host(&reason.words), cx);
+                    }
+                    if !matches!(settled.outcome, Outcome::Done(_)) || !claude_allowed(cx) {
+                        return attempt.failed("Could not confirm Allow Claude (Farhelm). Check Settings and try again.", cx);
+                    }
+                    let open = layer.get().is_some_and(|id| handle.update(cx, |_,window,cx| layers::is_open(id,window,cx)).unwrap_or(false));
+                    attempt.succeeded(cx);
+                    if open && let Some(resume) = stored.take() {
+                        cx.defer(resume);
+                    }
+                })
+            });
+            if let Err(reason) = started
+                && let Some(attempt) = pending.take()
+            {
+                let message = if matches!(reason, crate::operations::NotStarted::Busy(_)) {
+                    format!("Not saved: {}", crate::operations::NotStarted::BUSY_REASON)
+                } else {
+                    "Could not save Allow Claude (Farhelm). Try again.".to_string()
+                };
+                attempt.failed(message, cx);
+            }
+        },
+        window,
+        cx,
+    );
+    layer.set(opened);
+}
+
+const CLAUDE_SETUP: &str = "On the session host, install Claude Code and Node.js, then install the Claude Agent SDK globally with npm. Under Claude Code, turn on Allow Claude (Farhelm) and folder trust. Project hooks, commands and servers may run without asking.";
+const CLAUDE_ALLOW_LINK: &str = "settings-open-claude-allow";
+const CLAUDE_TRUST_LINK: &str = "settings-open-claude-trust";
+
 const NO_AGENT_SETTINGS: &str = "This agent has no settings.";
 const NO_AGENT_SETTINGS_ID: &str = "settings-agent-empty";
 
@@ -937,6 +1030,8 @@ pub(crate) struct SettingsDialog {
     trust: Vec<Trust>,
     /// The link lives on the direct agent's page. The switch's own handle belongs to the destination page.
     codex_trust_link: FocusHandle,
+    claude_allow_link: FocusHandle,
+    claude_trust_link: FocusHandle,
     /// Configuration switches are read on demand by the two agent pages.
     hooks: [hook_settings::HookSwitch; 2],
     /// Checkouts' two explicitly saved fields, made the first time the section is shown in this opening, which is when
@@ -1066,6 +1161,8 @@ impl SettingsDialog {
             link_click_entry: Rc::default(),
             tunnels: TunnelConsent::new(cx),
             codex_trust_link: cx.focus_handle().tab_stop(true),
+            claude_allow_link: cx.focus_handle().tab_stop(true),
+            claude_trust_link: cx.focus_handle().tab_stop(true),
             trust: TrustAgent::ALL
                 .iter()
                 .map(|&agent| Trust {
@@ -1331,6 +1428,8 @@ impl SettingsDialog {
             Target::Choice(choice) => Some(self.switches[Self::index(choice)].focus.clone()),
             Target::IdleAutoSuspend => Some(self.idle_focus.clone()),
             Target::CodexTrustLink => Some(self.codex_trust_link.clone()),
+            Target::ClaudeAllowLink => Some(self.claude_allow_link.clone()),
+            Target::ClaudeTrustLink => Some(self.claude_trust_link.clone()),
             Target::Trust(agent) => {
                 let trust = &self.trust[agent.index()];
                 trust.state.available().then(|| trust.focus.clone())
@@ -1735,11 +1834,10 @@ impl SettingsDialog {
         );
     }
 
-    /// The user turned the tunnel switch on: whether to ask the warning. Not when another save holds the preference
-    /// row's key (the off save among them), since Allow's save could not start: the press asks nothing and the busy
-    /// line says why, as for any switch. Otherwise the press goes through, so the last failure and any busy line under
-    /// the switch go, and the caller asks.
-    fn may_ask_tunnel_consent(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Opening a consent question is a press on a preference switch. If a
+    /// save already holds the key, explain the refusal under that switch
+    /// before asking the user to accept terms we couldn't save.
+    fn may_ask_consent(&mut self, control: &'static str, cx: &mut Context<Self>) -> bool {
         let busy = session::current_operations(cx).is_some_and(|operations| {
             operations
                 .read(cx)
@@ -1747,10 +1845,9 @@ impl SettingsDialog {
                 .is_some()
         });
         if busy {
-            self.refused.refuse(terminal::TUNNEL_ID);
+            self.refused.refuse(control);
         } else {
-            self.tunnels.failure = None;
-            self.refused.clear(terminal::TUNNEL_ID);
+            self.refused.clear(control);
         }
         cx.notify();
         !busy
@@ -1814,7 +1911,13 @@ impl SettingsDialog {
                 }
                 let mark = Mark::take(cx);
                 if !weak
-                    .update(cx, |dialog, cx| dialog.may_ask_tunnel_consent(cx))
+                    .update(cx, |dialog, cx| {
+                        if !dialog.may_ask_consent(terminal::TUNNEL_ID, cx) {
+                            return false;
+                        }
+                        dialog.tunnels.failure = None;
+                        true
+                    })
                     .unwrap_or(false)
                 {
                     return;
@@ -1848,7 +1951,15 @@ impl SettingsDialog {
             &self.switches[Self::index(choice)],
             preferences,
             &self.refused,
-            move |on, _, cx| {
+            move |on, window, cx| {
+                if choice == Choice::AllowClaudeDirect && on {
+                    if let Some(dialog) = weak.upgrade()
+                        && dialog.update(cx, |dialog, cx| dialog.may_ask_consent(choice.id(), cx))
+                    {
+                        ask_claude_consent(layers::Subject::of(&dialog), |_| {}, window, cx);
+                    }
+                    return;
+                }
                 let _ = weak.update(cx, |dialog, cx| dialog.toggle(choice, on, cx));
             },
             window,
@@ -2029,6 +2140,55 @@ impl SettingsDialog {
             }
             Section::Agent(harness) => {
                 let mut panels = Vec::new();
+                if Choice::AllowClaudeDirect.section() == Section::Agent(harness) {
+                    panels.push(
+                        card::rows(
+                            [self.switch(Choice::AllowClaudeDirect, preferences, window, cx)],
+                            cx,
+                        )
+                        .into_any_element(),
+                    );
+                }
+                if harness.requires_claude_consent() {
+                    panels.push(
+                        card::help("settings-claude-setup", CLAUDE_SETUP, cx).into_any_element(),
+                    );
+                    for (id, label, focus, target) in [
+                        (
+                            CLAUDE_ALLOW_LINK,
+                            Choice::AllowClaudeDirect.label(),
+                            &self.claude_allow_link,
+                            Target::Choice(Choice::AllowClaudeDirect),
+                        ),
+                        (
+                            CLAUDE_TRUST_LINK,
+                            "Open Claude folder trust",
+                            &self.claude_trust_link,
+                            Target::Trust(TrustAgent::Claude),
+                        ),
+                    ] {
+                        let weak = cx.weak_entity();
+                        let link = Button::new(
+                            id,
+                            label,
+                            HoverHelp::tooltip("Go to this switch under Agents → Claude Code"),
+                            Role::Link,
+                        )
+                        .tier(Tier::Link)
+                        .focus(focus)
+                        .on_click(move |_, window, cx| {
+                            let _ = weak.update(cx, |dialog, cx| {
+                                dialog.open_search_target(
+                                    Choice::AllowClaudeDirect.section(),
+                                    target,
+                                    window,
+                                    cx,
+                                )
+                            });
+                        });
+                        panels.push(div().flex().child(link).into_any_element());
+                    }
+                }
                 if let Some(agent) = TrustAgent::for_harness(harness) {
                     let trust = &self.trust[agent.index()];
                     let weak = cx.weak_entity();

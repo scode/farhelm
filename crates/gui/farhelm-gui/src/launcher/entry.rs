@@ -471,10 +471,11 @@ pub(super) fn restart_with_reason(row: &SessionRow) -> Option<HostSentence> {
     }
     let reason = match &info.launch {
         SessionLaunch::Agent { selection, .. } => {
-            // A launch that can resume at all takes a named conversation when nothing it can resume is captured: a
-            // stored resume command, or a directly integrated agent's protocol (`SessionLaunch::has_resume`, which
-            // answers the second by stream kind, never by harness). The same test as `RestartBaseline::of`, so the
-            // menu never offers an entry that opens nothing.
+            // A protocol can resume a captured session without accepting an arbitrary ID.
+            // Keep this in sync with LaunchDraft::restart_with so the menu always opens a usable editor.
+            if offer != RestartOffer::Resume && !selection.harness.offers_named_conversation() {
+                return Some(restart_with_menu_reason(restart::CLAUDE_NO_CAPTURE));
+            }
             if offer == RestartOffer::Resume || info.launch.has_resume() {
                 return None;
             }

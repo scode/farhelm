@@ -57,7 +57,12 @@ error rule and its full list of best-effort exceptions are in the global part.
 - R-AP3N5: The rail's gear opens Settings, whose sidebar has General, Where sessions run, Agents and Custom agents
   groups (list in detail). App shows only with an active updater. The Codex (Farhelm) page marks the integration
   experimental, explains that Codex handles sign-in on the session host, links to the shared trust switch and warns that
-  Codex can save trust even with the switch off.
+  Codex can save trust even with the switch off. Claude (Farhelm) explains host setup and links to both switches on
+  Claude Code.
+- R-XAMK5: Allow Claude (Farhelm) starts off on each helm. Only the user's explicit acceptance in Settings or on first
+  interactive use enables it. Cancel is the default. Keep the draft and continue only after a confirmed save for the
+  same launch. Folder trust and YOLO stay separate. Imports, templates and agent requests never enable it. Turning it
+  off prevents starts and resumes without disturbing running sessions.
 - R-N04HD: Settings section icons sit on blue, teal or orchid tiles by group; the selected row uses the solid selection
   fill; page headings stay above the scroll (heading contents and Notifications' sub-headings in detail).
 - R-4YYYY: Settings keeps one height capped by the window, fixed header, footer and search; at 620px wide or less it
@@ -332,12 +337,38 @@ The **Codex (Farhelm)** page marks the integration experimental and explains tha
 host. It links to the shared folder trust switch under **Codex** and warns about automatic trust even with that switch
 off (R-83YSA, R-C8CGS).
 
+The searchable **Claude (Farhelm)** page explains what to install on the session host and links to **Allow Claude
+(Farhelm)** and folder trust under **Claude Code**.
+
 Why: an agent without controls still has a page so users looking for that agent can find it and know they have reached
 the right place.
 
 enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::the_dialog_lists_only_the_sections_this_build_has,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::codex_direct_links_to_the_one_folder_trust_switch,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::claude_direct_requires_explicit_account_consent,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::app_is_listed_under_general_while_the_desktop_updater_runs, review
+
+### R-XAMK5: Allow Claude (Farhelm)
+
+Settings → Agents → Claude Code and the first interactive launch show the same question. It explains that the official
+Agent SDK runs the installed Claude Code with the session host's account settings, that charges may apply and that the
+user accepts responsibility for any risk under Anthropic's subscription terms. It links to Anthropic's guidance. Opening
+the link leaves the question open.
+
+Keep the question busy during the save. A preference update alone cannot continue a launch. Show a failed save in the
+question and leave retry to the user. A changed draft or destination requires a new press even if the setting was saved.
+The stored choice belongs to this helm (R-PD0XZ).
+
+If the user turned Claude (Farhelm) off, ask again on an interactive Restart before stopping anything. Skip session
+confirmations cannot enable the SDK. After saving, recheck the session, host, launch and current preference. The answer
+grants no additional permission to stop work. Bulk and unattended operations cannot enable Claude.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::claude_direct_requires_explicit_account_consent,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::claude_restart_keeps_running_when_enabling_fails,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::claude_restart_checks_the_saved_choice_before_stopping,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::claude_restart_does_not_follow_a_changed_session,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::claude_consent_continues_the_original_launch_once,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::claude_consent_does_not_follow_a_replaced_host, review
 
 ### R-N04HD: The Settings sidebar and page heading
 

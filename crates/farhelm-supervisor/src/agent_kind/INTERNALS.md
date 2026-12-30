@@ -13,9 +13,10 @@ until the harness crate exists.
 
 - R-K84W7: A legacy session goes through the previous release's injection (`AgentIntegration::inject_hooks`, with its
   shape checks and `env` prefix).
-- R-7PZ55: Outside legacy injection only OMP attribution, Codex's home probe (R-3E2NR, program word to run) and Claude's
-  `{farhelm_args}` read the command. Claude skips hooks for literal `--settings` or `--settings=…` before `--` (past any
-  agent wrapper, R-ESR6G). None infers YOLO, agent type or resume.
+- R-7PZ55: Outside legacy injection only OMP attribution, Codex's home probe (R-3E2NR, program word to run), Claude
+  (Farhelm)'s exact adapter command check (R-9GVWJ) and terminal Claude's `{farhelm_args}` read the command. Terminal
+  Claude skips hooks for literal `--settings` or `--settings=…` before `--` (past any agent wrapper, R-ESR6G). None
+  infers YOLO, agent type or resume.
 - R-89EZQ: Codex's `--no-daemon` precedes the hook flags in its `{farhelm_args}` and is absent from `hook_argv` and the
   frozen legacy injection (known gap in detail).
 - R-Z5CJW: Launch composition sees only the Codex endpoint descriptor or an instruction to restore Claude Code's
@@ -27,8 +28,8 @@ until the harness crate exists.
 
 **The Claude workspace-trust edit**
 
-- R-R9Z44: A structured Claude launch freezes its trust choice in the launch selection; the shim gets a default-off
-  trust flag derived from it.
+- R-R9Z44: A structured terminal Claude launch freezes its trust choice in the launch selection; the shim gets a
+  default-off trust flag derived from it.
 - R-MJSN5: The shim finishes checkout preparation and enters the final directory, then applies the trust edit with the
   login shell's configuration environment, before exec.
 - R-BV49B: The shim accepts older launch specs that carry the obsolete checkout-preparation flag, and ignores the flag.
@@ -205,9 +206,12 @@ choose how the running process is matched to the session. Codex's home probe (R-
 wrapper prefix before it, but only to run it with the probe's own arguments; it decides nothing from the word. The
 `env`-prefix helpers in `farhelm_proto::yolo` stay for legacy injection and OMP's process attribution.
 
-On start and resume, Claude's `{farhelm_args}` expansion checks literal words in a declared command or stored agent
-launch. It skips the hook for `--settings` or `--settings=…` before the first bare `--` (R-ESR6G). On agent launches the
-scan starts after `wrapper_prefix_words` (R-85Y2P). No reader infers YOLO, agent type or resume.
+For Claude (Farhelm), accept only the adapter command composed from the selected wrapper. Its final argument is the
+host's slot (R-CDEEH).
+
+On start and resume, terminal Claude's `{farhelm_args}` expansion checks literal words in a declared command or stored
+agent launch. It skips the hook for `--settings` or `--settings=…` before the first bare `--` (R-ESR6G). On agent
+launches the scan starts after `wrapper_prefix_words` (R-85Y2P). No reader infers YOLO, agent type or resume.
 
 enforced_by: review
 
@@ -252,9 +256,9 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::codex_profiles_carry_a_home_probe_of_the_launchs_own_program,
 test:crates/farhelm-supervisor/src/service/core.rs::home_probe_argv_runs_the_composed_program_word
 
-### R-R9Z44: The trust choice is frozen in the launch
+### R-R9Z44: The terminal Claude launch freezes its trust choice
 
-The choice is frozen in `LaunchSelection.workspace_trust`. From it the supervisor derives
+For terminal Claude the choice is frozen in `LaunchSelection.workspace_trust`. From it the supervisor derives
 `LaunchSpec.claude_workspace_trust` for the shim; that field defaults off, so a spec without it applies no trust.
 
 enforced_by: test:crates/farhelm-supervisor/src/launch.rs::claude_trust_launch_is_opt_in_and_best_effort_after_ready,

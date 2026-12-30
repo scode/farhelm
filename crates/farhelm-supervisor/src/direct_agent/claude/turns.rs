@@ -109,11 +109,21 @@ impl Turns {
         self.end(StopReason::Error, out);
     }
 
+    /// The old clock disappeared with its transcript. Keep the turn
+    /// counter and any interrupt in flight so it cannot hit a new turn.
+    pub(super) fn reset(&mut self) {
+        self.open = None;
+        self.inputs.reset();
+        self.sdk_queued = false;
+    }
+
     /// Close the visible clock without inventing a completion time
     /// or inferring that Claude read the prompt.
     pub(super) fn end(&mut self, reason: StopReason, out: &mut Effects) {
         self.finish(reason, None, out);
-        self.inputs = Inputs::default();
+        // A failure can precede the last results in the journal.
+        // Keep their sequence even though pickup can no longer settle.
+        self.inputs.reset();
         self.interrupt_pending = false;
         self.sdk_queued = false;
     }
@@ -144,6 +154,13 @@ impl Turns {
         {
             s.written = true;
         }
+    }
+
+    /// Clear consumes its own result without picking up a user prompt.
+    /// Its queue count still describes work waiting in the new root.
+    pub(super) fn observe_queue(&mut self, event: &Value) -> Result<(), &'static str> {
+        self.sdk_queued = event["queued_turn_count"].as_u64().ok_or(INVALID)? > 0;
+        Ok(())
     }
 
     /// The shared queue may have other holds (setup, approvals or a
@@ -341,7 +358,7 @@ impl Turns {
         match event["type"].as_str() {
             Some("stream_event" | "assistant") if self.open.is_none() => self.autonomous(out)?,
             Some("result") => {
-                self.sdk_queued = event["queued_turn_count"].as_u64().ok_or(INVALID)? > 0;
+                self.observe_queue(event)?;
                 let closing = self
                     .open
                     .as_ref()
@@ -518,11 +535,13 @@ mod tests {
     fn discard_preserves_result_sequence() {
         let (mut turns, _) = started();
         let mut out = Effects::observed(20);
+        turns.inputs.count_result(&result(0)).unwrap();
         turns.observe(&result(0), SESSION, &mut out).unwrap();
         assert_eq!(turns.prompt_turn("one"), Some(1));
         turns.inputs.forget("one");
         turns.discarded(&mut out);
         assert!(turns.active().is_none());
+        turns.inputs.count_result(&result(1)).unwrap();
         turns.observe(&result(1), SESSION, &mut out).unwrap();
     }
 

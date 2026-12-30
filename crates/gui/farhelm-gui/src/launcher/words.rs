@@ -11,15 +11,15 @@ use crate::permission::words::permission_help;
 
 /// The order the launcher's harness chips appear in. The compile-time check covers every offered built-in once.
 /// A retired agent can still be present in a saved launch, but has no chip to pick.
-/// Keep the two terminal and direct pairs together. Putting Claude between them would push the longer pair
-/// onto the next line and the shells onto a third at minimum width. Welcome uses this order too,
-/// omitting the experimental choices.
-pub(crate) const HARNESS_PICKER_ORDER: [LaunchHarness; 13] = [
+/// Keep each terminal agent next to its direct counterpart. Welcome uses the same order
+/// but omits the experimental choices.
+pub(crate) const HARNESS_PICKER_ORDER: [LaunchHarness; 14] = [
     LaunchHarness::Codex,
     LaunchHarness::CodexDirect,
     LaunchHarness::Antigravity,
     LaunchHarness::AntigravityAcp,
     LaunchHarness::Claude,
+    LaunchHarness::ClaudeDirect,
     LaunchHarness::Muse,
     LaunchHarness::GrokBuild,
     LaunchHarness::Goose,
@@ -68,10 +68,11 @@ pub(super) const EXPERIMENTAL_NOTE: &str = "Experimental: Farhelm draws this ses
 
 /// The order the launcher lists agent types in its searches and its model list (the old `HARNESS_SEARCH_ORDER`).
 /// Search keeps Claude ahead of Antigravity and Grok after OpenCode. Chip widths need not affect search ranking.
-pub(super) const HARNESS_SEARCH_ORDER: [LaunchHarness; 13] = [
+pub(super) const HARNESS_SEARCH_ORDER: [LaunchHarness; 14] = [
     LaunchHarness::Codex,
     LaunchHarness::CodexDirect,
     LaunchHarness::Claude,
+    LaunchHarness::ClaudeDirect,
     LaunchHarness::Antigravity,
     LaunchHarness::AntigravityAcp,
     LaunchHarness::Muse,

@@ -58,9 +58,9 @@ what it holds, and how durable a write is once it returns.
 - R-ZVRRD: Ordinary read-write connections use `synchronous=NORMAL` only after reading back an actual WAL mode, else
   keep FULL (exceptions: R-7D4YH, R-P98PP); losing the last commits on an OS crash or power loss is accepted.
 - R-7D4YH: Trust-revoking writes, including identity adoption, every save of an ordinary SSH host's credential choices
-  or outbound tunnels and every configuration bundle import, and the environment seal run at FULL (EXTRA under a
-  rollback journal) before acknowledgement and then restore the prior sync. Unrelated preference patches stay NORMAL in
-  WAL mode (list in detail).
+  or outbound tunnels, Claude (Farhelm) consent and every configuration bundle import, and the environment seal run at
+  FULL (EXTRA under a rollback journal) before acknowledgement and then restore the prior sync. Unrelated preference
+  patches stay NORMAL in WAL mode (list in detail).
 - R-0MBZD: On macOS, FULL and EXTRA writes are durable only to the drive's cache because SQLite does not request
   `F_FULLFSYNC` (accepted gap).
 - R-GTAAP: First-contact identity recording may stay at NORMAL sync, since a lost copy is relearned from the
@@ -89,8 +89,8 @@ what it holds, and how durable a write is once it returns.
 **Configuration bundles**
 
 - R-YDKKK: An export is a `.tar.gz` of `manifest.json` and a scrubbed, compacted `helm.db` copy without installation
-  identity, runtime state or environment hosts. Secrets and ordinary SSH host outbound tunnels each need their own
-  opt-in (detail).
+  identity, Claude (Farhelm) consent, runtime state or environment hosts. Secrets and ordinary SSH host outbound tunnels
+  each need their own opt-in (detail).
 - R-XQSR9: Loading a bundle unpacks and decodes it under caps (including 32 MiB for everything it would push to the app,
   measured as sent), migrates and decodes it only in a private temporary copy, refuses schema 0 or newer, and refuses
   with fixed text that names no bundle value but the manifest's validated version (detail).
@@ -132,10 +132,11 @@ of an SSH host without a recorded Farhelm identity, and so replaces or releases 
 disables its container templates and clears its recent container setups, R-43XN2, R-9E7MH), every save of an ordinary
 SSH host's credential choices or outbound tunnels (`save_host_tunnels`, including clearing them), all five host
 permission setters (host commands, managing sessions on the agent's own host, YOLO and both browser-link permissions),
-preference patches that set or clear tunnel consent, saving an agent's hook-setup consent (`set_agent_hook_setup`) or
-its automatic folder trust (`set_agent_trust`), the transaction that replaces the configuration from a bundle
-(`apply_config_bundle`, which can revoke every SSH host's grants and outbound tunnels, every credential and tunnel
-consent at once, R-YQD2C), and, though it revokes no trust, recording an environment seal (`remember_environment_seal`).
+preference patches that set or clear tunnel or Claude (Farhelm) consent, saving an agent's hook-setup consent
+(`set_agent_hook_setup`) or its automatic folder trust (`set_agent_trust`), the transaction that replaces the
+configuration from a bundle (`apply_config_bundle`, which can revoke every SSH host's grants and outbound tunnels, every
+credential and tunnel consent at once, R-YQD2C), and, though it revokes no trust, recording an environment seal
+(`remember_environment_seal`).
 
 Why: so a power loss cannot restore acknowledged trust revocations, and so a saved seal survives a power loss and a
 restarted helm can still finish the destruction (R-J8BDP), subject to the macOS limit in R-0MBZD.
@@ -260,10 +261,11 @@ permission grants, credential incarnations, sign-in, session, viewer-state, laun
 Podman claim, notice and announcement rows, environment hosts, recipe state, provider and delivery columns, what this
 helm knows about who manages each host, persisted host setup and Update warnings, and the per-install preferences (last
 selection, visit history, last container host, What's new baseline, welcome, the retired workspace-trust memory, pinned
-voice input device and tunnel consent). SSH hosts keep their identities, so the importing helm verifies each and offers
-Take over. A template bound to an environment host is bound to the unmatchable `host-not-exported`. App-level files and
-the Tensorlake SSH key are never part of a bundle. An export this version could not import again is refused: one over
-the import caps, or one whose scrubbed copy fails the import's own checks (R-XQSR9).
+voice input device, Claude (Farhelm) consent and tunnel consent). SSH hosts keep their identities, so the importing helm
+verifies each and offers Take over. A template bound to an environment host is bound to the unmatchable
+`host-not-exported`. App-level files and the Tensorlake SSH key are never part of a bundle. An export this version could
+not import again is refused: one over the import caps, or one whose scrubbed copy fails the import's own checks
+(R-XQSR9).
 
 Unless the user opts into exporting ordinary SSH host outbound tunnels, the scrub sets `hosts.tunnels_json` to NULL.
 This leaves the mappings in recipes alone.
@@ -278,6 +280,7 @@ Why: a moved configuration must not make two installations look alike, and the f
 
 enforced_by:
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_export_holds_exactly_a_manifest_and_a_scrubbed_database,
+test:crates/farhelm-helm/src/store/config_bundle.rs::claude_direct_consent_never_travels,
 test:crates/farhelm-helm/src/store/config_bundle.rs::provisioning_warnings_never_travel,
 test:crates/farhelm-helm/src/store/config_bundle.rs::ssh_host_tunnels_travel_only_on_their_own_opt_in,
 test:crates/farhelm-helm/src/store/config_bundle.rs::a_bundle_without_credentials_carries_no_secret_or_identity_bytes,
@@ -378,6 +381,7 @@ test:crates/farhelm-helm/src/store/config_bundle.rs::provisioning_warnings_never
 test:crates/farhelm-helm/src/store/config_bundle.rs::ssh_host_tunnels_travel_only_on_their_own_opt_in,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_unset_remote_update_choice_keeps_the_destinations_saved_one,
 test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_per_install_preferences_and_resets_tunnel_consent,
+test:crates/farhelm-helm/src/store/config_bundle.rs::claude_direct_consent_never_travels,
 test:crates/farhelm-helm/src/store/config_bundle.rs::import_moves_host_references_onto_the_destination,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_import_waits_until_this_machine_has_an_identity,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_imported_host_claiming_this_machine_arrives_without_its_identity,

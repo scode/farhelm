@@ -401,9 +401,46 @@ async function expectFolderRefusal(f, cwd) {
   assert.equal(f.stderr(), "");
 }
 
+// A lossy decode would run a different npm. Leave both a replacement
+// spelling and a working fallback on PATH so neither can hide the error.
+test("readiness refuses an undecodable tool directory", { timeout: 5000 }, async (t) => {
+  const f = await fixture(t, async (root) => {
+    const raw = Buffer.concat([Buffer.from(root + "/"), Buffer.from([255])]);
+    const other = raw.toString("utf8");
+    await mkdir(raw);
+    await mkdir(other);
+    const alias = join(root, "tools");
+    await symlink(raw, alias);
+    assert.notEqual((await stat(alias)).ino, (await stat(other)).ino);
+    await writeFile(join(other, "npm"), '#!/bin/sh\necho ran > "$MARK"\n', { mode: 0o700 });
+    return { PATH: [alias, other].join(":"), MARK: join(root, "ran") };
+  });
+  f.send("probe", { cwd: f.cwd });
+  assert.deepEqual(await f.next(), { v: 1, type: "unavailable", reason: "path" });
+  assert.equal(await f.closed, 0);
+  assert.equal(f.stderr(), "");
+  await assert.rejects(stat(join(f.root, "ran")), { code: "ENOENT" });
+});
+
+// A wrapper can change the environment between readiness and Load.
+// Neither process can recover the original bytes from Node's strings.
+for (const key of ["HOME", "PATH"]) {
+  test(`ambiguous ${key} blocks SDK import`, { timeout: 5000 }, async (t) => {
+    const f = await fixture(t, async (root) => {
+      const path = join(root, "\uFFFD");
+      await mkdir(path);
+      return { [key]: path };
+    });
+    f.send("load", { cwd: f.cwd, root: f.root });
+    assert.deepEqual(await f.next(), { v: 1, type: "load_failed", reason: "path" });
+    assert.equal(await f.closed, 1);
+    assert.equal(f.stderr(), "");
+  });
+}
+
 // A wrapper can pick different tools from the supervisor's. Use only the
 // child's PATH and make both stubs reject a probe run in the project.
-for (const target of ["global", "project", "broken", "resume"]) {
+for (const target of ["global", "project", "broken", "resume", "ambiguous", "prerelease"]) {
   test(`readiness with ${target} installation or lookup`, { timeout: 5000 }, async (t) => {
     const f = await fixture(t, async (root, cwd) => {
       const bin = join(root, "bin");
@@ -415,7 +452,7 @@ test "$PWD" = / || exit 1
 echo private >&2
 case "$0 $*" in
   */"npm root -g") echo "$GLOBAL" ;;
-  */"claude --version") ${target === "broken" ? "echo private" : "echo '2.1.354 (Claude Code)'"} ;;
+  */"claude --version") echo "$VERSION" ;;
   *) exit 1 ;;
 esac
 `,
@@ -438,7 +475,19 @@ esac
         `export function query() { process.exit(42); }
          export function getSessionInfo(sessionId, {dir}) { return {sessionId,cwd:process.cwd(),secret:"private"}; }`,
       );
-      return { PATH: ["bin",project,parent,bin].join(":"), GLOBAL: target === "project" ? join(cwd, "node_modules") : root };
+      // The CLI promises a version number. A label change is harmless,
+      // but two versions or a prerelease cannot establish a stable floor.
+      const versions = {
+        broken: "private",
+        ambiguous: "2.1.354 (previously 2.1.353)",
+        prerelease: "2.1.354-beta",
+        resume: "Claude Code version 2.1.354",
+      };
+      return {
+        PATH: ["bin", project, parent, bin].join(":"),
+        GLOBAL: target === "project" ? join(cwd, "node_modules") : root,
+        VERSION: versions[target] ?? "2.1.354 (Claude Code)",
+      };
     });
     const cwd = await realpath(f.cwd);
     const resume = target === "resume" ? "saved" : undefined;
@@ -447,8 +496,8 @@ esac
     assert.equal(await f.closed, 0);
     assert.equal(f.stderr(), "");
     assert.equal((await f.lines.next()).done, true);
-    if (target === "broken" || target === "project") {
-      assert.deepEqual(frame, { v: 1, type: "unavailable", reason: target === "broken" ? "claude" : "sdk" });
+    if (["broken", "project", "ambiguous", "prerelease"].includes(target)) {
+      assert.deepEqual(frame, { v: 1, type: "unavailable", reason: target === "project" ? "sdk" : "claude" });
     } else {
       assert.deepEqual(frame, {
         v: 1, type: "ready", root: f.root, cli: join(f.root, "bin/claude"), cliVersion: "2.1.354",

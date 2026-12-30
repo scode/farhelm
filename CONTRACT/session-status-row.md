@@ -369,9 +369,9 @@ explains that allow rules, hooks, plugins, always-allow answers, sandbox setting
 and that agents may change behavior between versions. A directly integrated agent's command alone need not name the
 settings requested over its protocol (`agy acp` or Codex's app server). Every permission hover for such an agent and the
 details bar's command field also name the model, effort and mode that Farhelm requested through the protocol at launch.
-An unavailable model or effort falls back to the agent's own with a warning, and a later `/model` or `/effort` choice
-never shows in those hovers or that field; the live model and effort are on the session's prompt strip, above the editor
-or alone where there is none (R-QHC43).
+On ACP an unavailable model or effort falls back to the agent's own with a warning. Claude (Farhelm) refuses an
+unsupported model or effort (R-A6JEC). A later `/model` or `/effort` choice never shows in those hovers or that field;
+the live model and effort are on the session's prompt strip, above the editor or alone where there is none (R-QHC43).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::an_agent_launch_description_gives_the_mode_its_help_and_the_stored_command,
@@ -420,6 +420,8 @@ inference never confirms Guarded.
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::status_line_evidence_escalates_the_shield_and_keeps_the_launch_described,
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::protocol_evidence_escalates_a_direct_agents_shield_and_keeps_its_launch_described,
+test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::only_root_reports_establish_bypass,
+test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::bypass_report_survives_clear,
 test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::widening_interrupts_only_the_running_root_and_latches_the_warning,
 review
 

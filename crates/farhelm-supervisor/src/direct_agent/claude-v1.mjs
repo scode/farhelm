@@ -104,19 +104,45 @@ async function* commands() {
   if (length) throw Error();
 }
 
+/** Treat an undecodable path differently from a missing executable.
+ * Trying the next PATH entry could launch a different program. */
+class InvalidPath extends Error {}
+
+/** A symlink can introduce arbitrary bytes even when its name came
+ * from Rust. Decode only after the OS has followed the entire chain. */
+function canonical(path) {
+  const bytes = realpathSync.native(path, { encoding: "buffer" });
+  return pathText(bytes);
+}
+
+function pathText(bytes) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new InvalidPath();
+  }
+}
+
+/** Node has already decoded environment values. A replacement character
+ * here could stand for a different byte sequence in the login shell. */
+function environmentPath(value) {
+  if (value?.includes("\uFFFD")) throw new InvalidPath();
+  return value;
+}
+
 /** Never resolve a bare import relative to the project or the adapter.
  * The supervisor passes back the canonical global npm root found during
  * readiness, after the wrapper has set up the environment. */
 async function load(root) {
-  if (!isAbsolute(root) || realpathSync(root) !== root) throw Error();
+  if (!isAbsolute(root) || canonical(root) !== root) throw Error();
   const name = "@anthropic-ai/claude-agent-sdk";
   const dir = join(root, name);
   const metadata = join(dir, "package.json");
-  if (realpathSync(metadata) !== metadata) throw Error();
-  const manifest = JSON.parse(readFileSync(metadata, "utf8"));
+  if (canonical(metadata) !== metadata) throw Error();
+  const manifest = JSON.parse(pathText(readFileSync(metadata)));
   if (manifest.name !== name) throw Error();
   const entry = join(dir, manifest.exports["."].default);
-  if (!entry.startsWith(dir + "/") || realpathSync(entry) !== entry) throw Error();
+  if (!entry.isWellFormed() || !entry.startsWith(dir + "/") || canonical(entry) !== entry) throw Error();
   const sdk = await import(pathToFileURL(entry).href);
   if (typeof sdk.query !== "function" || typeof sdk.getSessionInfo !== "function") throw Error();
   return { sdk, version: manifest.version };
@@ -136,17 +162,18 @@ function local(path, cwd) {
 /** Resolve only installed programs. A relative PATH entry can mean
  * something entirely different in the session's working directory. */
 function installed(name, cwd) {
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+  for (const dir of (environmentPath(process.env.PATH) ?? "").split(delimiter)) {
     if (!isAbsolute(dir)) continue;
     try {
-      const path = join(realpathSync(dir), name);
-      const real = realpathSync(path);
+      const path = join(canonical(dir), name);
+      const real = canonical(path);
       if (local(join(dir, name), cwd) || local(path, cwd) || local(real, cwd)) continue;
       if (!statSync(real).isFile()) continue;
       accessSync(real, constants.X_OK);
       // A multicall shim chooses its tool from the invoked name.
       return path;
-    } catch {
+    } catch (error) {
+      if (error instanceof InvalidPath) throw error;
       continue;
     }
   }
@@ -163,7 +190,19 @@ function inspect(program, args) {
     maxBuffer: 8192,
     stdio: ["ignore", "pipe", "ignore"],
   });
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/\r?\n$/, "");
+  return bytes;
+}
+
+/** The CLI reference documents --version as the version number. It
+ * doesn't promise a product label. Require a single stable version on
+ * one line and keep the independent SDK initialization check at Open. */
+function installedVersion(cli) {
+  const bytes = inspect(cli, ["--version"]);
+  const line = new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/\r?\n$/, "");
+  if (/[\x00-\x1f\x7f]/.test(line)) throw Error();
+  const numbers = line.split(/\s+/).filter((word) => /\d/.test(word));
+  if (numbers.length !== 1 || !/^\d+\.\d+\.\d+$/.test(numbers[0])) throw Error();
+  return numbers[0];
 }
 
 /** The SDK can find a chat in a sibling worktree. Both readiness and
@@ -183,18 +222,33 @@ async function lookup(sdk, c) {
  * and again before query, without reporting the user's home. */
 function boundFolder(cwd) {
   try {
-    const home = process.env.HOME;
-    if (!home || !isAbsolute(home) || cwd === "/" || process.cwd() !== cwd || realpathSync(cwd) !== cwd) return false;
+    const home = environmentPath(process.env.HOME);
+    environmentPath(process.env.PATH);
+    if (!home || !isAbsolute(home) || cwd === "/" || canonical(".") !== cwd || canonical(cwd) !== cwd) return false;
     // Node caches cwd(). A rename followed by a new folder at the
     // approved path would leave the process in the old one.
     const actual = statSync(".", { bigint: true });
     const approved = statSync(cwd, { bigint: true });
     if (actual.dev !== approved.dev || actual.ino !== approved.ino) return false;
-    const resolved = realpathSync(home);
+    const resolved = canonical(home);
     return statSync(resolved).isDirectory() && resolved !== cwd && !resolved.startsWith(cwd + "/");
-  } catch {
+  } catch (error) {
+    if (error instanceof InvalidPath) throw error;
     return false;
   }
+}
+
+/** Keep path failures distinct from a changed folder, without sending
+ * any path or exception text over the live protocol. */
+function checkFolder(cwd, type) {
+  try {
+    if (boundFolder(cwd)) return true;
+    write({ type, reason: "folder" });
+  } catch (error) {
+    if (!(error instanceof InvalidPath)) throw error;
+    write({ type, reason: "path" });
+  }
+  return false;
 }
 
 /** Readiness ends before opening a Query. No prompt or launch policy
@@ -205,20 +259,18 @@ async function probe(c) {
     const cwd = c.cwd;
     if (!boundFolder(cwd)) throw Error();
     reason = "npm";
-    const path = inspect(installed("npm", cwd), ["root", "-g"]);
+    const path = pathText(inspect(installed("npm", cwd), ["root", "-g"])).replace(/\r?\n$/, "");
     if (!isAbsolute(path) || /[\x00-\x1f]/.test(path)) throw Error();
     reason = "sdk";
-    const root = realpathSync(path);
+    const root = canonical(path);
     if (local(path, cwd) || local(root, cwd)) throw Error();
     const { sdk, version } = await load(root);
     reason = "claude";
     const cli = installed("claude", cwd);
-    const reported = inspect(cli, ["--version"]);
-    const cliVersion = /^(\d+\.\d+\.\d+)(?: \(Claude Code\))?$/.exec(reported)?.[1];
-    if (!cliVersion) throw Error();
+    const cliVersion = installedVersion(cli);
     return { type: "ready", root, cli, cliVersion, node: process.versions.node, version, ...await lookup(sdk, c) };
-  } catch {
-    return { type: "unavailable", reason };
+  } catch (error) {
+    return { type: "unavailable", reason: error instanceof InvalidPath ? "path" : reason };
   }
 }
 
@@ -724,16 +776,14 @@ async function run() {
         return stop(0);
       }
       if (c.op !== "load") throw Error();
-      if (!boundFolder(c.cwd)) {
-        write({ type: "load_failed", reason: "folder" });
-        return stop(1);
-      }
+      if (!checkFolder(c.cwd, "load_failed")) return stop(1);
       folder = c.cwd;
       let loaded;
       try {
         loaded = await load(c.root);
       } catch (error) {
-        write({ type: "load_failed", reason: error?.code === "ENOENT" ? "missing" : "invalid" });
+        const reason = error instanceof InvalidPath ? "path" : error?.code === "ENOENT" ? "missing" : "invalid";
+        write({ type: "load_failed", reason });
         return stop(1);
       }
       if (stopping) break;
@@ -741,10 +791,11 @@ async function run() {
       write({ type: "loaded", version: loaded.version, ...await lookup(sdk, c) });
     } else if (!live) {
       if (c.op !== "open" || !isAbsolute(c.cli) || !["auto", "bypassPermissions"].includes(c.mode)) throw Error();
-      if (c.cwd !== folder || !boundFolder(folder)) {
+      if (c.cwd !== folder) {
         write({ type: "open_failed", reason: "folder" });
         return stop(1);
       }
+      if (!checkFolder(folder, "open_failed")) return stop(1);
       opening = true;
       live = sdk.query({
         prompt: prompts(),

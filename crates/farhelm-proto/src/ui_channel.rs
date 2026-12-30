@@ -926,6 +926,10 @@ pub struct Preferences {
     /// Only true authorizes desktop loopback tunnels; unset and false both disable them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tunnel_consent: Option<bool>,
+    /// Only an explicit true on this helm permits Claude (Farhelm).
+    /// Folder trust and the session's permission mode are separate checks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_claude_direct: Option<bool>,
     /// Shared dismissal of Claude's workspace-trust hint.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_trust_hint_dismissed: Option<bool>,

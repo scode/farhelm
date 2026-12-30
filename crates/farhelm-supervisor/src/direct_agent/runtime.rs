@@ -2114,6 +2114,12 @@ impl Core {
         ending: bool,
     ) {
         let losses = self.prompt_losses(dropped, only, ending);
+        self.publish_losses(losses, dropped);
+    }
+
+    /// A reset can move the recovery list to a different transcript
+    /// from the one that held the prompt text.
+    fn publish_losses(&mut self, losses: Vec<Undelivered>, dropped: &[(QueuedPrompt, String)]) {
         if losses.is_empty() {
             return;
         }
@@ -2439,7 +2445,11 @@ impl Core {
     /// A prompt typed for a new conversation must never reach the
     /// previous one if the clear fails. Another agent's prompt goes
     /// through [`Self::on_input`] directly and waits for either outcome.
-    fn on_viewer_input(&mut self, input: DirectAgentInput, now_ms: u64) -> Result<(), String> {
+    pub(super) fn on_viewer_input(
+        &mut self,
+        input: DirectAgentInput,
+        now_ms: u64,
+    ) -> Result<(), String> {
         match &input {
             DirectAgentInput::SetMode { .. } => {
                 return Err("Use Permissions to change this setting.".into());
@@ -2876,6 +2886,17 @@ impl Core {
             self.urgent = true;
         }
         if fresh_transcript {
+            // An unsolicited reset can race a prompt handoff. Collect
+            // the echoes while we still have them, but put the warnings
+            // where the viewer can see them after attaching again.
+            let mut losses = if withdraw_unsent {
+                self.prompt_losses(&dropped_prompts, None, true)
+            } else {
+                Vec::new()
+            };
+            for loss in &mut losses {
+                loss.after = After::First;
+            }
             self.conversation += 1;
             let prior = std::mem::take(&mut self.undelivered);
             self.before_clear_list.get_or_insert(prior);
@@ -2887,6 +2908,7 @@ impl Core {
             self.transcript = Transcript::default();
             self.set_aside = None;
             self.reset_viewers = true;
+            self.publish_losses(losses, &dropped_prompts);
             // The warnings an adoption gave about lost input went into the
             // transcript just dropped; the new one carries them again.
             for warning in std::mem::take(&mut self.repeat_recovery_warnings) {
@@ -3427,14 +3449,18 @@ impl Core {
     /// cannot make the shield safer, even if the adapter has already
     /// switched back to a restricted mode.
     fn listed_permissions(&self) -> Option<PermissionSummary> {
-        let mut summary = self.live_offer().map(|offer| offer.summary).or_else(|| {
-            self.permission_history.map(|history| PermissionSummary {
-                observed_unrestricted: history.observed_unrestricted,
-                accepted_unrestricted: history.accepted_unrestricted,
-                possible_bypass: history.possible_bypass,
-                ..Default::default()
-            })
-        })?;
+        let mut summary = self
+            .live_offer()
+            .map(|offer| offer.summary)
+            .or_else(|| self.driver.permission_evidence(&self.plan))
+            .or_else(|| {
+                self.permission_history.map(|history| PermissionSummary {
+                    observed_unrestricted: history.observed_unrestricted,
+                    accepted_unrestricted: history.accepted_unrestricted,
+                    possible_bypass: history.possible_bypass,
+                    ..Default::default()
+                })
+            })?;
         if self.opening_unsaved() || self.permission_unsaved() || self.deferred || self.ended() {
             summary.source = Default::default();
             summary.risk = Default::default();
@@ -4079,6 +4105,9 @@ impl From<ChildExit> for ExitV1 {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ClosingReading {
     pub(crate) status: DirectStatus,
+    /// A pending withdrawal must veto a stale Restart even when the
+    /// published status still names the old conversation.
+    pub(crate) unconfirmed: bool,
 }
 
 /// One coherent look at a run ([`DirectAgentHandle::reading`]). `status` is
@@ -4941,8 +4970,7 @@ impl DirectAgentHandle {
     /// the conversation the agent reports on every tick until it sticks
     /// (`service::core::direct_agents`); a value that is refused, or whose
     /// write keeps failing, would otherwise be retried and warned about on
-    /// every tick for the rest of the run. One attempt per value per
-    /// runtime: a new value, or a new runtime, tries again.
+    /// every tick for the rest of the run. Only refusals stay marked.
     pub(crate) fn first_commit_attempt(&self, conversation: &str) -> bool {
         let mut attempted = self
             .commit_attempted
@@ -4955,12 +4983,9 @@ impl DirectAgentHandle {
         true
     }
 
-    /// Forget the last commit attempt, so the next tick tries the same value
-    /// again: for an attempt that failed on the store (a read or write
-    /// error), not on a refusal. A refusal stays decided for the runtime's
-    /// life; a store error is usually transient, and keeping it as tried
-    /// would leave the session's Restart offer "not captured" until the
-    /// agent reported another value.
+    /// Retry a transient store error on the next tick. A successful
+    /// write needs no mark either. Its mirror prevents a duplicate
+    /// until withdrawal, after which the same ID can be reported again.
     pub(crate) fn forget_commit_attempt(&self) {
         *self
             .commit_attempted
@@ -5557,6 +5582,12 @@ impl DirectAgentHandle {
         let state = &mut *guard;
         let reading = ClosingReading {
             status: self.status_under_lock(state),
+            unconfirmed: state
+                .core
+                .as_ref()
+                .map_or(state.recovery.run.unconfirmed, |core| {
+                    core.unconfirmed || core.opening_unsaved()
+                }),
         };
         if !may_close(&reading) {
             return Err(Box::new(reading));
@@ -6745,6 +6776,7 @@ pub(crate) async fn read_host_run(
             status.exit = Some(exit.into());
         }
         let reading = ClosingReading {
+            unconfirmed: run.unconfirmed,
             status: DirectStatus {
                 link: Link::Connected,
                 core: Some(status),

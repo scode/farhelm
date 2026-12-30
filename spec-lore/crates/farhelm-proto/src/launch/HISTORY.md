@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Protocol changelog
 
+- 2026-12-30 (R-0HJQN) In the `claude-conversation` plan the maintainer required current folder trust on every Claude
+  (Farhelm) start or resume, including retries. A saved trusted selection alone cannot authorize it.
+
 - undated (R-CDEEH): version 16 introduced the durable optional structured launch snapshot carried with a create and
   `SessionInfo`; source: I0344.5
 - undated (R-05AM3, R-4W7XQ, R-50PZM, R-B94ZK, R-BFYED, R-EQTSB, R-MH24P, R-MWNX1, R-Q190K, R-S9TBB): protocol 48 added

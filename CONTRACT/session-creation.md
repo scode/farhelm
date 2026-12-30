@@ -53,7 +53,7 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 **The conversation selector**
 
 - R-8P0EV: New, Clone and Replace with offer an optional one-time conversation selector under More options for agent
-  launches; empty means a fresh start.
+  launches except Claude (Farhelm), which always starts fresh. An empty selector means a fresh start.
 - R-QD59H: The selector's label is per harness (conversation id, session id or session file, list in detail). For Codex
   (Farhelm), explain that the conversation must be on this host in this folder and the user must stop any other session
   using it (R-93YG7).
@@ -344,7 +344,10 @@ enforced_by: review
 
 ### R-8P0EV: The conversation selector
 
-enforced_by:
+Claude (Farhelm) accepts a conversation only through Restart or Restart with, using the session's own capture (R-S249S).
+It still accepts an initial prompt on a fresh start.
+
+enforced_by: test:crates/farhelm-proto/src/launch.rs::claude_direct_has_its_own_launch_word,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::prompt_and_conversation_rows_follow_the_agents_capabilities
 
 ### R-QD59H: Selector labels

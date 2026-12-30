@@ -15,7 +15,7 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 
 **What an agent launch carries**
 
-- R-GGZXH: Agent launches for the eleven built-in agent types (list in detail, two experimental) carry the agent type
+- R-GGZXH: Agent launches for the twelve built-in agent types (list in detail, three experimental) carry the agent type
   plus supported model, effort and permission choices and an optional wrapper prefix.
 - R-65SFS: Model is optional for every harness and omitted models and efforts leave their flags out. OpenCode and Grok
   offer no effort choice, and Grok accepts no model choice.
@@ -180,7 +180,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   launches) on local hosts, SSH hosts and persistent Add-host sandboxes—covering New, Clone, Restart with, Replace with,
   Replace as guarded instead and agent-requested launches, with a warning that auto-approved agents can choose any
   folder—while a session's own sandbox or container trusts its folder automatically and plain Restart or reused-command
-  Replace keeps its saved trust choice.
+  Replace keeps its saved trust choice. Claude's page scopes these exceptions to terminal Claude Code and explains that
+  Claude (Farhelm) requires current trust on every start.
 - R-Q301Y: An accepted fresh-checkout retry keeps its original trust choice; an ordinary keyed retry whose resolved
   launch changes may refuse the reused key (accepted gap in detail).
 - R-84Y3C: Without an override, Codex, Muse and Claude may still ask for directory trust. Farhelm sends no answers to
@@ -215,8 +216,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 ### R-GGZXH: What an agent launch carries
 
 The built-in agent types are Codex, Claude, Antigravity (TUI), Muse, Grok Build 2.x, Goose, Pi, OpenCode, OMP and the
-two experimental direct integrations, Codex (Farhelm) and Antigravity (Farhelm) (R-X7A0R). Model, effort and permission
-are carried where that agent type supports them.
+three experimental direct integrations, Codex (Farhelm), Claude (Farhelm) and Antigravity (Farhelm) (R-X7A0R). Model,
+effort and permission are carried where that agent type supports them.
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::each_harness_offers_exactly_its_permissions, review
 
@@ -873,6 +874,10 @@ consent reaches. The help may be shortened or reworded, but it keeps all four po
   persistent sandbox created with Add host.
 - Plain Restart and a Replace that reuses the saved command keep the saved trust choice (R-JRBR8), unlike Restart with
   and Replace with.
+
+On Claude's page, distinguish terminal Claude Code from Claude (Farhelm) in the visible help and the switch's accessible
+description. Claude (Farhelm) requires the switch on every start, including Restart and Replace, and runs only on local
+and ordinary SSH hosts.
 
 enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::every_trust_switch_says_which_launches_it_covers
 

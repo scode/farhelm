@@ -12,6 +12,7 @@ use super::super::{
 };
 use super::{INVALID, Query, Setup};
 use crate::store::DirectConfigOverrides;
+use farhelm_proto::direct_agent::permissions::PermissionSummary;
 use farhelm_proto::direct_agent::{DirectAgentInput, PendingChange, QueuedPrompt};
 use serde_json::Value;
 
@@ -48,6 +49,7 @@ impl DirectAgentDriver for Query {
         ) {
             Ok(setup) => {
                 self.setup = setup;
+                self.resuming = plan.restart;
                 self.session = plan
                     .conversation
                     .clone()
@@ -99,7 +101,7 @@ impl DirectAgentDriver for Query {
         out: &mut Effects,
     ) {
         if self.setup != Setup::NotStarted {
-            self.fail(
+            self.lose_output(
                 "Farhelm lost output from Claude. Work may continue. Use Stop to end the session.",
                 out,
             );
@@ -144,6 +146,8 @@ impl DirectAgentDriver for Query {
             self.turns.discarded(out);
         } else if kind == OutboundKind::Cancel {
             self.turns.interrupt_discarded();
+        } else if kind == OutboundKind::NewConversation {
+            self.clear_refused(out);
         }
     }
 
@@ -213,14 +217,53 @@ impl DirectAgentDriver for Query {
             waiting: self.requests.len(),
         }
     }
+    /// Farhelm requests Claude's mode at launch. The listing can
+    /// explain it without offering a live switch. While setting up a new
+    /// root even a reported auto mode still needs a successful receipt.
+    fn permission_evidence(&self, _plan: &LaunchPlan) -> Option<PermissionSummary> {
+        let (source, risk) = if self.failure.is_none()
+            && matches!(self.setup, Setup::Ready { .. })
+            && self.clearing.is_none()
+        {
+            self.current_mode
+        } else {
+            Default::default()
+        };
+        // A restored run with no warning and no fresh report has no
+        // evidence. Preserve the absent field on existing checkpoints.
+        let summary = PermissionSummary {
+            source,
+            risk,
+            observed_unrestricted: self.root_bypass,
+            possible_bypass: self.yolo_latched && !self.root_bypass,
+            ..Default::default()
+        };
+        (summary != PermissionSummary::default()).then_some(summary)
+    }
+
     fn pending_change(&self, _plan: &LaunchPlan) -> Option<PendingChange> {
-        None
+        self.pending_clear()
     }
     fn queued_prompts(&self) -> Vec<QueuedPrompt> {
         self.queue.listing()
     }
     fn queued(&self, id: &str) -> bool {
         self.queue.contains(id)
+    }
+
+    /// The UUID in Open selects a destination. Only Claude's report
+    /// for a real user submission can make a fresh destination resumable.
+    fn unconfirmed_conversation(&self) -> Option<&str> {
+        // The host must withdraw the old capture before it writes Clear.
+        // A pending command can already have reset the SDK by the time
+        // the supervisor sees a disconnect.
+        (self.lost_continuity
+            || self.clearing.is_some()
+            || !self.resuming
+                && !self.confirmed
+                && !self.session.is_empty()
+                && (self.failure.is_none() || self.reset.is_some()))
+        .then_some(self.session.as_str())
     }
 
     fn view(&self) -> DriverView {
@@ -233,7 +276,7 @@ impl DirectAgentDriver for Query {
             plan: vec![],
             subagents: self.tasks.project(&self.requests),
             yolo_latched: self.yolo_latched,
-            conversation: self.confirmed.then(|| self.session.clone()),
+            conversation: (self.confirmed && self.clearing.is_none()).then(|| self.session.clone()),
             continues_no_conversation: false,
         }
     }
@@ -278,12 +321,23 @@ impl Query {
             (OutboundKind::Prompt, Some("send")) => {
                 let sdk = id()?;
                 let prompt = intent.prompt_id.as_deref().ok_or(INVALID)?;
+                let session = line["session"].as_str().ok_or(INVALID)?;
+                // The old host write may still await its receipt after
+                // init names the new session. Never retarget those bytes.
+                let previous = self.reset.as_ref().is_some_and(|r| r.previous == session);
+                if session != self.session && (!previous || intent.start.is_none()) {
+                    return Err(INVALID);
+                }
                 if intent.client_user_message_id.as_deref() != Some(sdk)
                     || r.record.get(prompt).is_some_and(|p| match p.state {
-                        PromptState::Sent => !p.read && !self.turns.inputs.matches(prompt, sdk),
-                        // Failure settles unread prompts immediately. The
+                        PromptState::Sent => {
+                            !p.read && (previous || !self.turns.inputs.matches(prompt, sdk))
+                        }
+                        // Failure and reset settle unread prompts immediately. The
                         // host may still own the write until its receipt.
-                        PromptState::Uncertain => self.failure.is_none() || intent.start.is_none(),
+                        PromptState::Uncertain => {
+                            (self.failure.is_none() && !previous) || intent.start.is_none()
+                        }
                         PromptState::Waiting
                         | PromptState::TakenBack
                         | PromptState::Undelivered
@@ -293,10 +347,23 @@ impl Query {
                     return Err(INVALID);
                 }
                 Command::Send {
-                    session: &self.session,
+                    session,
                     id: sdk,
                     text: line["text"].as_str().ok_or(INVALID)?,
                 }
+            }
+            (OutboundKind::NewConversation, Some("clear")) => {
+                let id = id()?;
+                let session = line["session"].as_str().ok_or(INVALID)?;
+                if intent.start.is_none()
+                    && (self.clearing.as_ref().is_none_or(|c| c.id != id)
+                        || session != self.session)
+                    || session != self.session
+                        && self.reset.as_ref().is_none_or(|r| r.previous != session)
+                {
+                    return Err(INVALID);
+                }
+                Command::Clear { session, id }
             }
             (OutboundKind::Cancel, Some("interrupt")) => Command::Interrupt,
             (OutboundKind::Protocol, Some("load")) => Command::Load {
@@ -305,7 +372,14 @@ impl Query {
                 resume: r.plan.conversation.as_deref(),
             },
             (OutboundKind::Protocol, Some("open")) => {
-                super::setup::open(&r.plan, &self.cli, &self.session)?
+                // A reset proves the Query already opened. An unassigned
+                // Open at this point would start it a second time.
+                let opened = match &self.reset {
+                    Some(_) if intent.start.is_none() => return Err(INVALID),
+                    Some(reset) => &reset.opened,
+                    None => &self.session,
+                };
+                super::setup::open(&r.plan, &self.cli, opened)?
             }
             (OutboundKind::Protocol, Some("auto")) if r.plan.guarded => Command::Auto,
             (OutboundKind::QuestionResponse, Some("reply")) => {
@@ -322,14 +396,21 @@ impl Query {
                     decision: Decision::Answer { answers: &answers },
                 }
             }
-            (OutboundKind::PermissionAnswer, Some("reply")) => Command::Reply {
-                id: id()?,
-                decision: match line["action"].as_str() {
-                    Some("allow") => Decision::Allow,
+            (OutboundKind::PermissionAnswer, Some("reply")) => {
+                let id = id()?;
+                let decision = match line["action"].as_str() {
+                    Some("allow")
+                        if self
+                            .requests
+                            .permits_grant_replay(id, intent.start.is_some()) =>
+                    {
+                        Decision::Allow
+                    }
                     Some("deny") => Decision::Deny,
                     _ => return Err(INVALID),
-                },
-            },
+                };
+                Command::Reply { id, decision }
+            }
             (OutboundKind::Protocol, Some("reply")) => Command::Reply {
                 id: id()?,
                 decision: Decision::Deny,
@@ -349,25 +430,35 @@ impl Query {
         plan: &LaunchPlan,
         record: &PromptRecord,
     ) -> Result<(), String> {
+        self.resuming = plan.restart && self.reset.is_none();
         let valid_session = match self.setup {
             Setup::NotStarted => self.session.is_empty(),
             _ => {
                 super::setup::valid_uuid(&self.session)
                     && plan.restart == plan.conversation.is_some()
-                    && plan
-                        .conversation
-                        .as_ref()
-                        .is_none_or(|id| id == &self.session)
+                    && plan.conversation.as_ref().is_none_or(|id| {
+                        id == self.reset.as_ref().map_or(&self.session, |r| &r.opened)
+                    })
             }
         };
         if !super::probe::valid_path(&plan.cwd, &self.cli)
             || !super::probe::valid_path(&plan.cwd, &self.npm_root)
             || !valid_session
+            || !self.valid_clear()
+            || self.checking_auto()
+                && (!plan.guarded
+                    || self.reset.is_none()
+                    || self.awaiting_root()
+                    || self.deadline().is_none() && self.failure.is_none())
             || self
                 .failure
                 .as_ref()
                 .is_some_and(|s| s.is_empty() || s.len() > 1024)
-            || self.confirmed && self.phase() != DriverPhase::Ready
+            || self.confirmed && !matches!(self.setup, Setup::Ready { .. })
+            || self.lost_continuity
+                && (self.failure.is_none()
+                    || self.confirmed
+                    || !matches!(self.setup, Setup::Ready { .. }))
             || matches!(self.setup, Setup::CheckingAuto { .. }) && !plan.guarded
             || matches!(&self.setup, Setup::CheckingAuto { model, .. } | Setup::Ready { model }
                 if model.is_empty() || model.len() > 256 || model.chars().any(char::is_control))

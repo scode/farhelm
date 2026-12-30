@@ -14249,6 +14249,415 @@ async fn claude_adopts_the_second_turn_without_repeating_input() {
     assert_ne!(launch["id"], second["id"]);
 }
 
+/// Both owners use the real driver. Keep the viewer operations here so
+/// they exercise the same attachment fence as the other runtime tests.
+#[cfg(target_os = "linux")]
+pub(crate) async fn isolated_first_write(handle: DirectAgentHandle) {
+    until_core(&handle, "the first Write", |c| {
+        matches!(c.snapshot(),
+            DirectAgentOutput::Snapshot(s) if s.pending_permissions.len() == 1)
+    })
+    .await;
+    let DirectAgentOutput::Snapshot(view) = handle.attach().unwrap().0 else {
+        unreachable!()
+    };
+    assert!(view.pending_permissions[0].title.contains("Write"));
+    std::fs::write("/tmp/approval", &view.pending_permissions[0].request_id).unwrap();
+    assert!(handle.delivered(WAIT).await);
+}
+
+/// Deny the original callback on the replacement supervisor. Only a
+/// distinct Write may proceed. Both Escape cases use that same Query.
+#[cfg(target_os = "linux")]
+pub(crate) async fn isolated_after_reload(next: DirectAgentHandle) {
+    use farhelm_proto::direct_agent::{QuestionAction, QuestionAnswer, QuestionValue};
+    until(&next, "adopted Write", |s| {
+        session(s) == SessionStatus::Waiting
+    })
+    .await;
+    let (DirectAgentOutput::Snapshot(view), _, seen, _) = next.attach().unwrap() else {
+        unreachable!()
+    };
+    let request_id = std::fs::read_to_string("/tmp/approval").unwrap();
+    assert_eq!(view.pending_permissions[0].request_id, request_id);
+    next.viewer_input(
+        seen,
+        DirectAgentInput::RespondPermission {
+            request_id: request_id.clone(),
+            option_id: "deny".into(),
+        },
+    )
+    .unwrap();
+    // The first card can still be visible until the host acknowledges
+    // the reply. Never let the test approve the request it just denied.
+    until_core(&next, "a fresh Write after denial", |c| {
+        matches!(c.snapshot(), DirectAgentOutput::Snapshot(s)
+            if s.pending_permissions.len() == 1 && s.pending_permissions[0].request_id != request_id)
+    })
+    .await;
+    let (DirectAgentOutput::Snapshot(view), _, seen, _) = next.attach().unwrap() else {
+        unreachable!()
+    };
+    let write = &view.pending_permissions[0];
+    assert_ne!(write.request_id, request_id);
+    assert!(write.title.contains("Write"));
+    next.viewer_input(
+        seen,
+        DirectAgentInput::RespondPermission {
+            request_id: write.request_id.clone(),
+            option_id: "allow".into(),
+        },
+    )
+    .unwrap();
+    until_core(&next, "the multi-select question", |c| {
+        matches!(c.snapshot(),
+        DirectAgentOutput::Snapshot(s) if s.pending_questions.len()==1)
+    })
+    .await;
+    let (DirectAgentOutput::Snapshot(view), _, seen, _) = next.attach().unwrap() else {
+        unreachable!()
+    };
+    let q = &view.pending_questions[0];
+    next.viewer_input(
+        seen,
+        DirectAgentInput::RespondQuestion {
+            request_id: q.request_id.clone(),
+            submission_id: uuid::Uuid::new_v4().to_string(),
+            action: QuestionAction::Submit,
+            content: vec![QuestionAnswer {
+                field: q.fields[0].id.clone(),
+                value: QuestionValue::MultiChoice {
+                    options: vec!["option-1".into(), "option-0".into()],
+                },
+            }],
+        },
+    )
+    .unwrap();
+    until_core(&next, "first answer", |c| {
+        said(&c.transcript_events()).contains("first complete")
+    })
+    .await;
+    until(&next, "first idle", |s| session(s) == SessionStatus::Idle).await;
+    assert!(
+        !std::path::Path::new("/tmp/project/denied")
+            .try_exists()
+            .unwrap()
+    );
+    assert_eq!(
+        std::fs::read_to_string("/tmp/project/allowed").unwrap(),
+        "approved"
+    );
+    let send = |id: &str| {
+        let mut input = identified(id);
+        let DirectAgentInput::SendPrompt { text, .. } = &mut input else {
+            unreachable!()
+        };
+        *text = id.to_owned();
+        next.viewer_input(seen, input).unwrap();
+    };
+    send("proof-two");
+    until_core(&next, "Write awaiting Escape", |c| {
+        matches!(c.snapshot(), DirectAgentOutput::Snapshot(s)
+            if s.pending_permissions.len() == 1 && s.pending_permissions[0].title.contains("Write"))
+    })
+    .await;
+    next.viewer_input(seen, stop(2)).unwrap();
+    until_core(&next, "cancelled approval", |c| {
+        c.transcript.events().any(|e| {
+            matches!(
+                e,
+                DirectAgentOutput::TurnFinished {
+                    turn: 2,
+                    stop_reason: StopReason::Cancelled,
+                    ..
+                }
+            )
+        })
+    })
+    .await;
+    assert!(!std::path::Path::new("/tmp/project/cancelled").exists());
+    let listener = isolated_listener().await;
+    send("proof-three");
+    let (seen, command_socket) = isolated_approve_bash(&next, listener).await;
+    until(&next, "background work during third turn", |s| {
+        s.core
+            .as_ref()
+            .is_some_and(|c| c.has_background_work && c.turn.is_some_and(|t| t.turn == 3))
+    })
+    .await;
+    // Wait for both the command and the parent's next inference. An
+    // interrupt earlier could still be cancelling the launch itself.
+    until_core(&next, "provider holding the parent", |_| {
+        std::path::Path::new("/tmp/holding-root").exists()
+    })
+    .await;
+    next.viewer_input(seen, stop(3)).unwrap();
+    until_core(&next, "third turn cancelled", |c| {
+        c.transcript.events().any(|e| {
+            matches!(
+                e,
+                DirectAgentOutput::TurnFinished {
+                    turn: 3,
+                    stop_reason: StopReason::Cancelled,
+                    ..
+                }
+            )
+        })
+    })
+    .await;
+    isolated_echo(&next, command_socket, "Escape").await;
+}
+
+/// The provider reads the port from the container's private tmpfs.
+/// Bind before the prompt so even a fast tool call can connect.
+#[cfg(target_os = "linux")]
+async fn isolated_listener() -> tokio::net::TcpListener {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    std::fs::write(
+        "/tmp/command-port",
+        listener.local_addr().unwrap().port().to_string(),
+    )
+    .unwrap();
+    listener
+}
+
+/// Keep the connection open until the supervisor has observed the
+/// transition whose effect on the child we want to measure.
+#[cfg(target_os = "linux")]
+async fn isolated_approve_bash(
+    next: &DirectAgentHandle,
+    listener: tokio::net::TcpListener,
+) -> (CoreInstall, tokio::net::TcpStream) {
+    until_core(next, "background command approval", |c| {
+        matches!(c.snapshot(), DirectAgentOutput::Snapshot(s) if s.pending_permissions.len()==1)
+    }).await;
+    let (DirectAgentOutput::Snapshot(view), _, seen, _) = next.attach().unwrap() else {
+        unreachable!()
+    };
+    let command = &view.pending_permissions[0];
+    assert!(command.title.contains("Bash"));
+    next.viewer_input(
+        seen,
+        DirectAgentInput::RespondPermission {
+            request_id: command.request_id.clone(),
+            option_id: "allow".into(),
+        },
+    )
+    .unwrap();
+    let (command_socket, _) = tokio::time::timeout(WAIT, listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    (seen, command_socket)
+}
+
+/// A stale task row can't answer the challenge. EOF lets the command
+/// exit and must eventually retire the last background task.
+#[cfg(target_os = "linux")]
+async fn isolated_echo(
+    next: &DirectAgentHandle,
+    mut command_socket: tokio::net::TcpStream,
+    action: &str,
+) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    tokio::time::timeout(WAIT, async {
+        command_socket.write_u8(42).await.unwrap();
+        assert_eq!(command_socket.read_u8().await.unwrap(), 42);
+        assert!(next.status().core.unwrap().has_background_work);
+        eprintln!("background command answered after {action}");
+        command_socket.shutdown().await.unwrap();
+        assert_eq!(command_socket.read(&mut [0]).await.unwrap(), 0);
+    })
+    .await
+    .unwrap();
+    until(next, "idle after background command exit", |s| {
+        session(s) == SessionStatus::Idle
+            && s.core
+                .as_ref()
+                .is_some_and(|c| !c.has_background_work && !c.background_work_unknown)
+    })
+    .await;
+    assert!(next.delivered(WAIT).await);
+}
+
+/// A cold Query must keep the transcript but never inherit a live
+/// callback. Sending the text of a command as an ordinary prompt must
+/// reach the provider and get an answer under the original confirmed ID.
+#[cfg(target_os = "linux")]
+pub(crate) async fn isolated_cold_prompt(handle: DirectAgentHandle, conversation: &str) {
+    until(&handle, "cold Claude startup", |s| {
+        session(s) == SessionStatus::Idle
+    })
+    .await;
+    let (DirectAgentOutput::Snapshot(view), _, seen, _) = handle.attach().unwrap() else {
+        unreachable!()
+    };
+    assert!(view.pending_permissions.is_empty() && view.pending_questions.is_empty());
+    let mut input = identified("proof-four");
+    let DirectAgentInput::SendPrompt { text, .. } = &mut input else {
+        unreachable!()
+    };
+    *text = "/clear".into();
+    handle.viewer_input(seen, input).unwrap();
+    until_core(&handle, "answer after cold Restart", |c| {
+        let transcript = said(&c.transcript_events());
+        transcript.contains("first complete") && transcript.contains("cold complete")
+    })
+    .await;
+    until(&handle, "idle after cold Restart", |s| {
+        session(s) == SessionStatus::Idle
+    })
+    .await;
+    assert_eq!(handle.reading().conversation.as_deref(), Some(conversation));
+    eprintln!("cold Restart kept the confirmed Claude conversation");
+
+    // The same spelling reached the provider above. Only the explicit
+    // action may retire its history, without replacing the adapter.
+    let adapter = handle.pinned_child_root().unwrap().unwrap();
+    let (_, _, seen, _) = handle.attach().unwrap();
+    handle
+        .viewer_input(seen, DirectAgentInput::NewConversation)
+        .unwrap();
+    until_core(&handle, "a checkpointed Claude reset", |core| {
+        core.unconfirmed
+            && !core.opening_unsaved()
+            && !core.withdraw_capture
+            && core.driver.pending_change(&core.plan).is_none()
+            && !said(&core.transcript_events()).contains("cold complete")
+    })
+    .await;
+    assert!(handle.reading().conversation.is_none());
+    assert_eq!(
+        handle.pinned_child_root().unwrap().unwrap().pid,
+        adapter.pid
+    );
+}
+
+/// The supervisor tried Restart since Clear. Its refusal must leave
+/// this Query usable. The new session ID must survive a cold restart.
+#[cfg(target_os = "linux")]
+pub(crate) async fn isolated_after_clear(handle: DirectAgentHandle, conversation: &str) -> String {
+    let (_, _, seen, _) = handle.attach().unwrap();
+    let mut input = identified("proof-five");
+    let DirectAgentInput::SendPrompt { text, .. } = &mut input else {
+        unreachable!()
+    };
+    *text = "proof-five".into();
+    handle.viewer_input(seen, input).unwrap();
+    until_core(&handle, "the first answer after Clear", |core| {
+        said(&core.transcript_events()).contains("new conversation complete")
+    })
+    .await;
+    until(&handle, "idle after Clear", |s| {
+        session(s) == SessionStatus::Idle
+    })
+    .await;
+    let saved = handle.reading().conversation.expect("post-clear session");
+    assert_ne!(saved, conversation);
+    saved
+}
+
+/// Check the pane after a second cold start. The provider independently
+/// checks that only the conversation started after Clear survived.
+#[cfg(target_os = "linux")]
+pub(crate) async fn isolated_resume_after_clear(handle: DirectAgentHandle, saved: &str) {
+    until(&handle, "cold startup after Clear", |s| {
+        session(s) == SessionStatus::Idle
+    })
+    .await;
+    let (_, _, seen, _) = handle.attach().unwrap();
+    let listener = isolated_listener().await;
+    let mut input = identified("proof-six");
+    let DirectAgentInput::SendPrompt { text, .. } = &mut input else {
+        unreachable!()
+    };
+    *text = "proof-six".into();
+    handle.viewer_input(seen, input).unwrap();
+    let (_, socket) = isolated_approve_bash(&handle, listener).await;
+    until_core(&handle, "cold answer after Clear", |core| {
+        let transcript = said(&core.transcript_events());
+        transcript.contains("new conversation complete")
+            && transcript.contains("resumed after clear")
+            && !transcript.contains("cold complete")
+            && !transcript.contains("first complete")
+    })
+    .await;
+    until(&handle, "only the background command remains", |s| {
+        s.core
+            .as_ref()
+            .is_some_and(|c| c.turn.is_none() && c.has_background_work)
+    })
+    .await;
+    assert_eq!(handle.reading().conversation.as_deref(), Some(saved));
+    eprintln!("cold Restart resumed only the post-clear exchange");
+    isolated_reconnect_during_clear(&handle).await;
+    isolated_echo(&handle, socket, "Clear and reconnect").await;
+}
+
+/// Hold the adapter between the host accepting Clear and Claude seeing it.
+/// Otherwise a reconnect could easily test only the already reset state.
+#[cfg(target_os = "linux")]
+async fn isolated_reconnect_during_clear(handle: &DirectAgentHandle) {
+    struct Paused(crate::hosts::terminal::ProcessRoot);
+    impl Drop for Paused {
+        fn drop(&mut self) {
+            if self.0.recheck() == Ok(Some(self.0)) {
+                // SAFETY: Only the pinned adapter in the proof's private PID
+                // namespace. Resume it on assertion failure too.
+                unsafe { libc::kill(self.0.pid as libc::pid_t, libc::SIGCONT) };
+            }
+        }
+    }
+
+    let (_, mut live, seen, _) = handle.attach().unwrap();
+    let adapter = handle.pinned_child_root().unwrap().unwrap();
+    assert!(adapter.pid > 1);
+    // SAFETY: The host pins this live child, and this container owns it.
+    assert_eq!(
+        unsafe { libc::kill(adapter.pid as libc::pid_t, libc::SIGSTOP) },
+        0
+    );
+    let paused = Paused(adapter);
+    until_core(handle, "stopped adapter", |_| {
+        std::fs::read_to_string(format!("/proc/{}/status", adapter.pid))
+            .unwrap()
+            .contains("State:\tT")
+    })
+    .await;
+    handle
+        .viewer_input(seen, DirectAgentInput::NewConversation)
+        .unwrap();
+    assert!(handle.delivered(WAIT).await);
+    let stored = take_over_and_read_stored_driver(handle.socket()).await;
+    assert!(stored["clearing"]["id"].is_string());
+    assert!(handle.restart_decision().unconfirmed);
+    assert!(handle.reading().conversation.is_none());
+    until_readopted(&mut live).await;
+    until(handle, "connected after takeover", |s| {
+        s.link == Link::Connected
+    })
+    .await;
+    until_core(handle, "adopted pending Clear", |c| {
+        c.unconfirmed && !c.withdraw_capture && c.driver.pending_change(&c.plan).is_some()
+    })
+    .await;
+    drop(paused);
+    until_core(handle, "reset with a background warning", |c| {
+        c.unconfirmed
+            && !c.opening_unsaved()
+            && !c.withdraw_capture
+            && c.driver.pending_change(&c.plan).is_none()
+            && c.transcript.events().any(|event| {
+                matches!(event,
+                DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
+                if text.contains("Background work from the previous conversation"))
+            })
+    })
+    .await;
+    assert_eq!(handle.pinned_child_root().unwrap(), Some(adapter));
+    assert!(handle.reading().conversation.is_none());
+}
+
 /// Exercise every ACP fixture introduced through the split turn.
 async fn adopts_acp_goldens(format: u16) {
     adopts_golden_launches_and_clears(format).await;

@@ -17,10 +17,6 @@ reason = "The field summaries together exceed the 2.5 KB summary cap for a modul
 
 # Shared preferences
 
-The helm store keeps the shared row. This contract covers how `preferences.rs` reads and writes it and what each stored
-field means. Each feature's product part covers how it uses the preference, including any default, validation or
-migration that changes the feature's behavior.
-
 ## Summary
 
 **The row and its writes**
@@ -30,6 +26,8 @@ migration that changes the feature's behavior.
   when the helm forgets a container host's setups.
 - R-ZV6NH: A preferences write is a sparse per-field patch: an absent field is untouched and an explicit `null` clears
   it, so concurrent writers of different fields do not clobber each other.
+- R-PD0XZ: Only a saved true on this helm enables Claude (Farhelm). New and upgraded installations start disabled.
+  Configuration transfers leave this choice alone.
 - R-183AG: The helm writes the remembered permission field and the wrapper-prefix map for built-in agents after a
   successful user agent launch; no client PUTs them.
 - R-XNSEJ: After decoding, unknown appearance words and out-of-range widths, text sizes or idle auto-suspend timeouts
@@ -95,6 +93,16 @@ test:crates/farhelm-helm/src/store.rs::adoption_keeps_another_default_and_passes
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::the_preference_row_merges_per_field_and_null_clears,
 test:crates/farhelm-helm/src/preferences.rs::the_preference_routes_read_and_merge_one_shared_row
+
+### R-PD0XZ: Allow Claude (Farhelm)
+
+The desktop saves `allow_claude_direct` in a single-field patch. A missing value, null or false leaves Claude (Farhelm)
+disabled regardless of the folder trust switch. A successful write wakes connected windows even if the caller
+disconnected.
+
+enforced_by: test:crates/farhelm-helm/src/preferences.rs::claude_direct_consent_is_sparse_and_announced,
+test:crates/farhelm-helm/src/store.rs::schema_121_leaves_claude_direct_disabled,
+test:crates/farhelm-helm/src/store/config_bundle.rs::claude_direct_consent_never_travels
 
 ### R-183AG: Helm-written fields
 
@@ -215,14 +223,11 @@ test:crates/farhelm-helm/src/sessions_tests.rs::remembered_defaults_follow_the_s
 
 Beyond R-629FX (the sidebar width's meaning is independent of rail expansion):
 
-| Column                            | Values                                                                                  | Unset means      |
-| --------------------------------- | --------------------------------------------------------------------------------------- | ---------------- |
-| `appearance`                      | `system`, `dark` or `light`                                                             | System           |
-| `sidebar_width`                   | the sidebar's resize width in whole logical pixels, 296 to 656, collapsed rail included | 396              |
-| `host_rail_open`                  | boolean                                                                                 | a collapsed rail |
-| `sound_waiting`, `sound_approval` | boolean                                                                                 | on               |
-| `sound_turn_finished`             | boolean                                                                                 | off              |
-| `terminal_text_size`              | points, 9 to 28                                                                         | 14               |
+- `appearance` accepts `system` (default), `dark` or `light`.
+- `sidebar_width` ranges from 296 to 656, collapsed rail included. It defaults to 396.
+- `host_rail_open` defaults to false (collapsed).
+- `sound_waiting` and `sound_approval` default to true, `sound_turn_finished` to false.
+- `terminal_text_size` ranges from 9 to 28 points and defaults to 14.
 
 Helms older than the step that added them (helm schema 85) refuse the database.
 

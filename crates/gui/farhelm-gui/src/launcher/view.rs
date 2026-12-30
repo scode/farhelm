@@ -476,6 +476,13 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // A quick launch needs a visible draft to return to if the user cancels.
+        if self.needs_claude_consent(cx) {
+            self.note = Some(Note::WakeRefusal(
+                "Choose Launch to review the terms for enabling Claude (Farhelm).".into(),
+            ));
+            return false;
+        }
         // A hidden draft has no render to resolve the registration before the first host wake.
         self.refresh_custom_capabilities(cx);
         if self.begin_host_wake(None, SourceConsent::default(), mark, window, cx) {
@@ -1880,6 +1887,14 @@ impl Launcher {
     /// check what would prevent reaching the model choice, including a busy session or
     /// unreachable host. The settled draft still has to pass every check before launch.
     fn launch_refusal(&self, allow_model_choice: bool, cx: &App) -> Option<Refusal> {
+        if self.uses_claude_sdk()
+            && (self.draft.target.is_some()
+                || self
+                    .chosen_host(cx)
+                    .is_some_and(|host| host.is_session_owned || host.environment.is_some()))
+        {
+            return Some("Choose a local or SSH host for Claude (Farhelm). Sandboxes and containers are unsupported.".into());
+        }
         if crate::hosts::host_change_in_flight(cx) {
             return Some(launch::HOST_CHANGE_IN_FLIGHT.into());
         }
@@ -2077,7 +2092,12 @@ impl Launcher {
         // Restart with's warning while its source works, in the same place and look: the old launcher's
         // `.launch-composer-restart-warning`, worded as it was.
         let warning = if self.source_working(cx) {
-            "The agent is working. This action stops it before restarting.".to_owned()
+            let warning = "The agent is working. This action stops it before restarting.";
+            if self.uses_claude_sdk() {
+                format!("{warning} {}", restart::CLAUDE_WARNING)
+            } else {
+                warning.to_owned()
+            }
         } else {
             let (warning, _) = self.replace_warning(cx)?;
             if self.loses_draft(cx) {
@@ -2329,6 +2349,63 @@ impl Launcher {
         self.submit(None, None, source, mark, window, cx);
     }
 
+    /// Switching to Command leaves the previous agent choice in the draft.
+    fn uses_claude_sdk(&self) -> bool {
+        self.draft.tab == Tab::Agent
+            && self
+                .draft
+                .agent
+                .harness
+                .is_some_and(LaunchHarness::requires_claude_consent)
+    }
+
+    /// Read the helm preference again on each press. A saved setup can't grant consent.
+    fn needs_claude_consent(&self, cx: &App) -> bool {
+        self.uses_claude_sdk() && !crate::settings::claude_allowed(cx)
+    }
+
+    /// Keep the launcher underneath the disclosure. The preference applies to
+    /// the whole helm, but the press that opened it applies only to this draft
+    /// and installation. A later press must repeat the normal YOLO checks.
+    fn enable_and_launch(
+        &mut self,
+        request: Request,
+        source: SourceConsent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self.chosen_host(cx).map(Install::of);
+        let revision = self.launch_revision;
+        let layer = self.layer;
+        let weak = cx.weak_entity();
+        let handle = window.window_handle();
+        crate::settings::ask_claude_consent(
+            crate::layers::Subject::of(&cx.entity()),
+            move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    let _ = weak.update(cx, |launcher, cx| {
+                        if launcher.layer != layer
+                            || !crate::settings::claude_allowed(cx)
+                            || launcher.launch_revision != revision
+                            || launcher.chosen_host(cx).map(Install::of) != target
+                            || launcher.source_consent(cx) != source
+                            || launcher.request(false, source, cx).as_ref() != Some(&request)
+                        {
+                            launcher.launch_dropped(
+                                Note::StaleAnswer(yolo_question::StaleAnswer::Setup),
+                                cx,
+                            );
+                            return;
+                        }
+                        launcher.launch(source, Mark::take(cx), window, cx);
+                    });
+                });
+            },
+            window,
+            cx,
+        );
+    }
+
     /// A press of Launch speaks for itself, so take away what an earlier press, quick launch, shortcut or canceled launch
     /// said, which would hide this press's own result. A press kept until the setup setting is read does so at once too:
     /// left up, "Not launched." would stand beside a launch about to go out.
@@ -2428,6 +2505,17 @@ impl Launcher {
         // Check a launchable request even on the hidden continuation after a host wake.
         if self.unwarned_draft(source, cx) && self.refusal(cx).is_none() {
             self.launch_dropped(Note::StaleAnswer(yolo_question::StaleAnswer::Draft), cx);
+            return;
+        }
+        if self.needs_claude_consent(cx) {
+            if self.layer.is_none() || yolo_answer.is_some() {
+                self.wake_refused("Turn on Allow Claude (Farhelm) in Settings → Agents → Claude Code and try again.", cx);
+            } else if let Some(request) = self.request(false, source, cx) {
+                self.enable_and_launch(request, source, window, cx);
+            } else {
+                self.pressed = true;
+                cx.notify();
+            }
             return;
         }
         let answer = yolo_answer.as_ref();
@@ -3164,6 +3252,10 @@ impl Launcher {
         // part of choosing this agent rather than as a footnote under the prompt (R-X7A0R).
         if harness.is_some_and(LaunchHarness::is_experimental) {
             fields.push(experimental_callout(palette));
+        }
+        if self.uses_claude_sdk() {
+            fields.push(choices::status_line("launcher-claude-trust",
+                "Launching here lets project hooks, commands and servers run without asking. Turn on folder trust in Settings → Agents → Claude Code.".to_owned(), palette).into_any_element());
         }
         let custom = harness.is_some_and(LaunchHarness::uses_custom_catalog);
         if !custom && let Some(error) = &self.catalog_error {
@@ -4462,7 +4554,11 @@ impl Render for Launcher {
                     } else {
                         "Relaunch this session with these settings"
                     };
-                    restart::with_job_warning(HostSentence::new("launcher-restart-help").text(lead))
+                    let mut help = HostSentence::new("launcher-restart-help").text(lead);
+                    if self.uses_claude_sdk() {
+                        help = help.text(". ").text(restart::CLAUDE_WARNING);
+                    }
+                    restart::with_job_warning(help)
                 }
                 Mode::ReplaceWith { .. } => crate::session_list::stop::cleanup_help(
                     "Start this session, then delete the old one and its state",

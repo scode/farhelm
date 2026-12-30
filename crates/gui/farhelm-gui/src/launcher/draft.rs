@@ -704,8 +704,8 @@ impl LaunchDraft {
     /// Restart with `source`, or `None` when its launch offers no Restart with ([`RestartBaseline::of`]). The agent
     /// tab shows the baseline's choices with the permission the stored command was built with; the command tab shows
     /// the stored command and resume command. An agent launch needs a named conversation unless the session's offer is
-    /// `resume` ([`Restart::conversation_required`]), the same test for a resume command and a directly integrated
-    /// agent's protocol.
+    /// `resume` ([`Restart::conversation_required`]). Without capture, an integration that won't accept
+    /// a named conversation has no way to complete the form.
     pub fn restart_with(
         source: &str,
         session: &SessionInfo,
@@ -714,6 +714,11 @@ impl LaunchDraft {
         let baseline = RestartBaseline::of(&session.launch)?;
         let conversation_required = matches!(baseline, RestartBaseline::Agent(_))
             && session.restart_offer != farhelm_proto::RestartOffer::Resume;
+        if conversation_required
+            && matches!(&baseline, RestartBaseline::Agent(selection) if !selection.harness.offers_named_conversation())
+        {
+            return None;
+        }
         let mut draft = LaunchDraft::seeded(
             Mode::RestartWith(Box::new(Restart {
                 source: source.to_owned(),
