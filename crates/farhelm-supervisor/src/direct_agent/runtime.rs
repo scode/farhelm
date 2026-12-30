@@ -266,7 +266,15 @@ const INHERITED_POLL: Duration = Duration::from_millis(250);
 /// recorded Stop win over this report, and over no other, through
 /// [`CoreStatus::ended_before_opening`] (`service::status::session_status`,
 /// R-BDDCN, R-158VX).
-pub(crate) const ENDED_BEFORE_OPENING: &str = "the agent ended before its session opened";
+pub(crate) const ENDED_BEFORE_OPENING: &str = "The agent quit while starting";
+
+/// Earlier checkpoints saved this wording as the reason. An adoption must
+/// still let a recorded Stop win over that failure (R-AE47K, R-BDDCN).
+const LEGACY_ENDED_BEFORE_OPENING: &str = "the agent ended before its session opened";
+
+/// Once the grace expires the agent is still alive but cannot reply.
+pub(crate) const CLOSED_OUTPUT_RUNNING: &str =
+    "The agent stopped communicating while still running";
 
 /// How long after the agent's stdout closes its exit may still arrive
 /// before the closed stream is an error (R-8SQ2T).
@@ -293,7 +301,15 @@ const CLOSED_OUTPUT_GRACE_MS: u64 = 5_000;
 /// [`ENDED_BEFORE_OPENING`] instead, which a recorded Stop wins over; this
 /// report is final, so a Stop after it keeps the Error (R-N0Z5E).
 pub(crate) const INPUT_CLOSED_BEFORE_OPENING: &str =
-    "the agent stopped reading its input before its session opened";
+    "The agent stopped taking input while starting";
+
+/// Startup output already has its own rows in the transcript. After the
+/// handshake, a failure notice is the only place there to show it.
+enum ErrorExcerpt {
+    None,
+    StatusLine,
+    TranscriptBlock,
+}
 
 /// Reconnect backoff bounds. A connection that lasted at least the longest
 /// delay brings the next one back to the first ([`run`]).
@@ -1738,10 +1754,20 @@ impl Core {
         if now_ms.saturating_sub(closed_at) < CLOSED_OUTPUT_GRACE_MS {
             return;
         }
-        self.error = Some("the agent closed its output while still running".to_string());
+        // Ending the driver can change its phase. Decide while it still
+        // tells us whether these lines were shown as startup output.
+        let excerpt = if matches!(self.driver.phase(), DriverPhase::Ready) {
+            ErrorExcerpt::TranscriptBlock
+        } else {
+            ErrorExcerpt::None
+        };
+        self.error = Some(CLOSED_OUTPUT_RUNNING.to_string());
         self.dirty = true;
         self.end_driver(SessionEnd::AgentEnded, now_ms, Effects::default());
-        self.notice(NoticeKind::Error, self.error.clone().unwrap_or_default());
+        self.notice(
+            NoticeKind::Error,
+            self.runtime_error_detail(CLOSED_OUTPUT_RUNNING, excerpt),
+        );
     }
 
     /// How long until [`Self::settle_closed_output`] or
@@ -1806,7 +1832,10 @@ impl Core {
         self.error = Some(INPUT_CLOSED_BEFORE_OPENING.to_string());
         self.dirty = true;
         self.end_driver(SessionEnd::AgentEnded, now_ms, Effects::default());
-        self.notice(NoticeKind::Error, self.error.clone().unwrap_or_default());
+        self.notice(
+            NoticeKind::Error,
+            self.runtime_error_detail(INPUT_CLOSED_BEFORE_OPENING, ErrorExcerpt::None),
+        );
     }
 
     /// Give up on a protocol the agent broke ([`Effects::protocol_broken`]),
@@ -2121,10 +2150,10 @@ impl Core {
         self.report_losses(&[], None, true);
     }
 
-    /// `detail`, with the last lines the agent wrote to stderr, newest
-    /// last, within [`EXCERPT_BYTES`]. The newest line is always there, cut
-    /// to fit when it alone is too long: it is usually the error itself.
-    fn excerpt(&self, detail: &str) -> String {
+    /// The last lines the agent wrote, newest last. Separators count toward
+    /// [`EXCERPT_BYTES`] (R-J2H06). Keep the newest line even if it has to
+    /// be cut to fit, since it's usually the error itself.
+    fn stderr_excerpt(&self, separator: &str) -> Option<String> {
         let mut excerpt = String::new();
         for line in self.stderr_tail.iter().rev() {
             if excerpt.is_empty() {
@@ -2134,19 +2163,45 @@ impl Core {
                     excerpt = clamp_text(line, EXCERPT_BYTES);
                     break;
                 }
-            } else if excerpt.len() + line.len() + 1 > EXCERPT_BYTES {
+            } else if excerpt.len() + line.len() + separator.len() > EXCERPT_BYTES {
                 break;
             }
             excerpt = if excerpt.is_empty() {
                 line.clone()
             } else {
-                format!("{line}\n{excerpt}")
+                format!("{line}{separator}{excerpt}")
             };
         }
-        if excerpt.is_empty() {
-            detail.to_string()
-        } else {
-            format!("{detail}: {excerpt}")
+        (!excerpt.is_empty()).then_some(excerpt)
+    }
+
+    /// Keep the original format for driver errors and crash notices.
+    fn excerpt(&self, detail: &str) -> String {
+        match self.stderr_excerpt("\n") {
+            Some(output) => format!("{detail}: {output}"),
+            None => detail.to_string(),
+        }
+    }
+
+    /// Put Farhelm's advice ahead of any text the agent supplied. The launch
+    /// plan says what the user asked to continue, but only the session list
+    /// knows whether Restart is available now (R-46TP5).
+    fn runtime_error_detail(&self, reason: &str, excerpt: ErrorExcerpt) -> String {
+        if !matches!(
+            reason,
+            ENDED_BEFORE_OPENING | INPUT_CLOSED_BEFORE_OPENING | CLOSED_OUTPUT_RUNNING
+        ) {
+            return self.excerpt(reason);
+        }
+        let detail = format!("{reason}. Use Restart if it's available, or Replace to start over.");
+        let (prefix, separator) = match excerpt {
+            ErrorExcerpt::None => return detail,
+            ErrorExcerpt::StatusLine => (" Last error output: ", " | "),
+            ErrorExcerpt::TranscriptBlock => ("\n", "\n"),
+        };
+        match self.stderr_excerpt(separator) {
+            Some(output) => format!("{detail}{prefix}{output}"),
+            None => detail,
         }
     }
 
@@ -3329,14 +3384,14 @@ impl Core {
         // happened: the host reads the two pipes independently, so the
         // stderr a failing agent wrote last can arrive after the stdout
         // closure or exit that made it an error.
-        let error =
-            self.error
-                .as_deref()
-                .map(|reason| self.excerpt(reason))
-                .or(match &view.phase {
-                    DriverPhase::Failed(detail) => Some(detail.clone()),
-                    _ => None,
-                });
+        let error = self
+            .error
+            .as_deref()
+            .map(|reason| self.runtime_error_detail(reason, ErrorExcerpt::StatusLine))
+            .or(match &view.phase {
+                DriverPhase::Failed(detail) => Some(detail.clone()),
+                _ => None,
+            });
         let waiting = !view.pending_permissions.is_empty()
             || view.pending_questions.iter().any(|q| q.blocking);
         CoreStatus {
@@ -3361,7 +3416,10 @@ impl Core {
             conversation: view.conversation.filter(|_| !self.opening_unsaved()),
             yolo_latched: view.yolo_latched,
             permission_summary: self.listed_permissions(),
-            ended_before_opening: self.error.as_deref() == Some(ENDED_BEFORE_OPENING),
+            ended_before_opening: matches!(
+                self.error.as_deref(),
+                Some(ENDED_BEFORE_OPENING | LEGACY_ENDED_BEFORE_OPENING)
+            ),
         }
     }
 

@@ -680,7 +680,10 @@ fn stderr_is_shown_while_starting_and_excerpted_on_failure() {
     };
     match status.session_status() {
         SessionStatus::Error { detail, .. } => {
-            assert!(detail.contains("not signed in"), "{detail}");
+            assert_eq!(
+                detail,
+                "The agent quit while starting. Use Restart if it's available, or Replace to start over. Last error output: cloning repository | error: not signed in"
+            );
         }
         other => panic!("expected an error, got {other:?}"),
     }
@@ -2466,7 +2469,7 @@ fn a_stderr_line_past_the_line_bound_is_kept_as_its_marked_beginning() {
         assert!(cut.starts_with("fatal: eeee"), "{cut}");
         assert!(cut.ends_with("e … [cut]"), "{cut}");
         assert_eq!(short, "bye");
-        assert!(detail.ends_with(&format!(": {cut}\nbye")), "{detail}");
+        assert!(detail.ends_with(&format!(": {cut} | bye")), "{detail}");
         assert!(!detail.contains("bytes cut"), "{detail}");
     }
 
@@ -2477,7 +2480,7 @@ fn a_stderr_line_past_the_line_bound_is_kept_as_its_marked_beginning() {
     let line = format!("fatal: {}", "e".repeat(3 * 1024));
     let (notices, detail) = started(&[&format!("{line}\nbye\n")]);
     assert_eq!(notices, [line.clone(), "bye".to_owned()]);
-    let quoted = detail.strip_suffix("\nbye").expect("the short line last");
+    let quoted = detail.strip_suffix(" | bye").expect("the short line last");
     let (kept, cut) = quoted_and_cut(quoted);
     assert!(kept.starts_with("fatal: eeee"), "{detail}");
     assert_eq!(kept.len() + cut, line.len(), "{detail}");
@@ -2520,8 +2523,9 @@ fn only_a_committed_stop_suppresses_the_crash_notice() {
     }
 }
 
-/// A closed protocol has its own explanation. It quotes only the ready
-/// run's output and a later signal must not repeat the failure.
+/// A fresh launch can already have a conversation to resume. Offer both
+/// ways out, quoting only post-handshake output after the advice, and
+/// don't repeat the failure when the agent finally exits.
 #[test]
 fn a_closed_ready_stream_reports_its_tail_only_once() {
     let mut run = core();
@@ -2532,16 +2536,27 @@ fn a_closed_ready_stream_reports_its_tail_only_once() {
         b"startup banner\nstartup banner",
         1,
     );
-    stdout(&mut run, OPENED, 2);
-    run.on_output(run.offset(), Stream::Stderr, b"connection gone\n", 3);
+    stdout(
+        &mut run,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{\"sessionCapabilities\":{\"resume\":{}}}}}\n\
+          {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"sessionId\":\"s1\"}}\n",
+        2,
+    );
+    assert_eq!(run.plan.conversation, None);
+    assert_eq!(run.status().conversation.as_deref(), Some("s1"));
+    run.on_output(run.offset(), Stream::Stderr, b"connection gone\nbye\n", 3);
     run.on_stream_closed(Stream::Stdout, 4);
     run.settle_closed_output(4 + CLOSED_OUTPUT_GRACE_MS);
     let detail = run.status().error.expect("closed stdout");
-    assert!(
-        detail.contains("connection gone") && !detail.contains("startup banner"),
-        "{detail}"
+    let advice = "The agent stopped communicating while still running. Use Restart if it's available, or Replace to start over.";
+    assert_eq!(
+        detail,
+        format!("{advice} Last error output: connection gone | bye")
     );
-    run.take_fresh();
+    assert_eq!(
+        errors(&run.take_fresh()),
+        [format!("{advice}\nconnection gone\nbye")]
+    );
     run.on_exited(ChildExit::Code(2), 5 + CLOSED_OUTPUT_GRACE_MS, false);
     assert!(!run.take_fresh().iter().any(|event| matches!(
         event,
@@ -2550,6 +2565,62 @@ fn a_closed_ready_stream_reports_its_tail_only_once() {
             ..
         }
     )));
+}
+
+/// Check the error rows independently of startup rows quoting the same
+/// stderr. Seeing a line somewhere doesn't prove the failure reported it.
+fn errors(events: &[DirectAgentOutput]) -> Vec<&str> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::Error,
+                text,
+            } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A named create can fail before the agent confirms the conversation.
+/// Restart is conditional, and the transcript already shows the output
+/// that the session list has to include in its failure report.
+#[test]
+fn a_named_start_losing_stdout_does_not_repeat_startup_output() {
+    let mut run = core();
+    run.plan.conversation = Some("requested".into());
+    run.begin(1);
+    assert!(!run.plan.restart);
+    assert_eq!(run.status().phase, DriverPhase::Starting);
+    assert_eq!(run.status().conversation, None);
+    run.on_output(run.offset(), Stream::Stderr, b"sign in first\n", 2);
+    assert!(run.take_fresh().iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::Notice { kind: NoticeKind::CheckoutPrep, text } if text == "sign in first"
+    )));
+    run.on_stream_closed(Stream::Stdout, 3);
+    run.settle_closed_output(3 + CLOSED_OUTPUT_GRACE_MS);
+    let advice = "The agent stopped communicating while still running. Use Restart if it's available, or Replace to start over.";
+    assert_eq!(errors(&run.take_fresh()), [advice]);
+    assert_eq!(
+        run.status().error.unwrap(),
+        format!("{advice} Last error output: sign in first")
+    );
+    assert_eq!(
+        run.checkpoint_body().runtime.error.as_deref(),
+        Some(CLOSED_OUTPUT_RUNNING)
+    );
+}
+
+/// The status separator costs two bytes more than the transcript's.
+/// At the bound, only the status must drop the older line (R-J2H06).
+#[test]
+fn the_excerpt_budget_includes_the_whole_separator() {
+    let mut run = core();
+    let last = "x".repeat(EXCERPT_BYTES - 2);
+    run.stderr_tail = ["a".to_owned(), last.clone()].into();
+    assert_eq!(run.stderr_excerpt("\n"), Some(format!("a\n{last}")));
+    assert_eq!(run.stderr_excerpt(" | "), Some(last));
 }
 
 /// Once a session opens, only its own error output explains a crash.
@@ -4324,14 +4395,17 @@ fn a_start_whose_input_breaks_fails_unless_the_agent_ends() {
     alive.settle_lost_input(10 + CLOSED_OUTPUT_GRACE_MS);
     let failed = alive.status();
     assert!(matches!(failed.phase, DriverPhase::Failed(_)));
-    assert_eq!(failed.error.as_deref(), Some(INPUT_CLOSED_BEFORE_OPENING));
+    let advice = "The agent stopped taking input while starting. Use Restart if it's available, or Replace to start over.";
+    assert_eq!(failed.error.as_deref(), Some(advice));
     assert!(
         !failed.ended_before_opening,
         "no Stop outranks this failure"
     );
     assert!(matches!(status(&alive), SessionStatus::Error { .. }));
+    let fresh = alive.take_fresh();
+    assert_eq!(errors(&fresh), [advice]);
     assert!(
-        warnings(&alive.take_fresh())
+        warnings(&fresh)
             .iter()
             .any(|text| text.contains("\"early\"")),
         "the held prompt is said to be lost"
@@ -4358,7 +4432,7 @@ fn a_start_whose_input_breaks_fails_unless_the_agent_ends() {
     adopted.settle_lost_input(10 + CLOSED_OUTPUT_GRACE_MS);
     assert_eq!(
         adopted.status().error.as_deref(),
-        Some(INPUT_CLOSED_BEFORE_OPENING),
+        Some(advice),
         "an adoption learns the broken input from the host"
     );
 
@@ -14096,7 +14170,7 @@ async fn a_closed_protocol_stream_is_an_error_with_an_excerpt() {
         matches!(
             session(status),
             SessionStatus::Error { detail, .. }
-                if detail.contains("closed its output while still running")
+                if detail.starts_with(CLOSED_OUTPUT_RUNNING)
                     && detail.contains("auth failed")
         )
     })
@@ -14137,6 +14211,29 @@ async fn a_live_agent_that_stops_reading_its_input_fails_its_start() {
     .await;
     handle.close();
     drop(host.dir);
+}
+
+/// Exercise Stop precedence against the runtime's actual flag on adoption.
+/// Older supervisors saved different words for the same exit, and the
+/// status reader must recognize both before attaching stderr.
+pub(crate) fn adopted_early_ends() -> [CoreStatus; 2] {
+    let mut run = core();
+    run.begin(1);
+    run.on_output(run.offset(), Stream::Stderr, b"zsh: terminated\n", 2);
+    run.on_exited(ChildExit::Signal(15), 3, false);
+    assert_eq!(run.error.as_deref(), Some(ENDED_BEFORE_OPENING));
+    [ENDED_BEFORE_OPENING, LEGACY_ENDED_BEFORE_OPENING].map(|reason| {
+        let mut body = run.checkpoint_body();
+        body.runtime.error = Some(reason.to_owned());
+        let status = from_checkpoint(body, run.offset()).status();
+        assert!(status.ended_before_opening, "{reason}");
+        let detail = status.error.as_deref().expect("startup error");
+        assert!(
+            detail.starts_with(reason) && detail.ends_with("zsh: terminated"),
+            "{detail}"
+        );
+        status
+    })
 }
 
 /// Why: a user's Stop during startup ends the agent the same way an agent

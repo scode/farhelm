@@ -48,8 +48,9 @@ use super::view::{
     ASK_BLOCKED_TEXT, ASK_COPY_ID, ASK_DETAILS_ID, ASK_GUARD, ASK_KEYS_ID, ASK_OPTIONS_ID,
     ATTACHMENT_NOTE_ID, CLEAR_REFUSAL_ID, COMPOSER_ID, CONNECTING_ID, CONNECTING_TEXT, Counts,
     ENDED_ID, ENDED_TEXT, EXPERIMENTAL_NOTICE, FAILED_TEXT, HandedBack, LATE_PASTE_ID,
-    LATE_PASTE_TEXT, LOST_TEXT, NOT_READY_TEXT, NOT_SHOWN_TEXT, NOTE_ID, POSSIBLE_TEXT, REFUSAL_ID,
-    RETRACTED_TEXT, STATUS_ID, TRANSCRIPT_STOP_ID, UNSENT_TEXT, VIEW_ID, elapsed,
+    LATE_PASTE_TEXT, LOST_REPLACE_TEXT, LOST_RESTART_TEXT, NOT_READY_TEXT, NOT_SHOWN_TEXT, NOTE_ID,
+    POSSIBLE_TEXT, REFUSAL_ID, RETRACTED_TEXT, STATUS_ID, TRANSCRIPT_STOP_ID, UNSENT_TEXT, VIEW_ID,
+    elapsed,
 };
 use super::{DirectAgentTarget, DirectAgentView, DraftKind, OpenDirectAgent};
 use crate::session::Connection;
@@ -4678,7 +4679,7 @@ fn a_closed_snapshot_keeps_the_history_count_without_up_even_before_replay_ends(
         h.present();
         assert_eq!(h.read(|view, _| view.is_live()), live);
         assert!(!h.has_element(COMPOSER_ID));
-        assert!(h.paints(LOST_TEXT));
+        assert!(h.paints(LOST_RESTART_TEXT));
         assert!(h.paints(count), "{:?}", h.painted().0);
         assert_eq!(
             h.exposed(NOTE_ID),
@@ -33424,7 +33425,7 @@ fn a_closed_surface_names_its_state_and_announces_why_the_editor_went(cx: &mut T
             "connection lost",
             phase_changed(DirectAgentPhase::SessionLost),
             ACTIVITY_LOST.words,
-            LOST_TEXT,
+            LOST_RESTART_TEXT,
         ),
         (
             "ended",
@@ -33463,6 +33464,34 @@ fn a_closed_surface_names_its_state_and_announces_why_the_editor_went(cx: &mut T
         );
         app.quit();
     }
+}
+
+/// A lost agent won't reconnect on its own. The session list can withdraw Restart without another event from
+/// that agent, so both the visible status and its announcement must switch to Replace on the row update alone.
+#[gpui::test]
+fn a_lost_connection_names_the_current_way_forward(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    assert!(h.has_element(COMPOSER_ID));
+    h.send(phase_changed(DirectAgentPhase::SessionLost));
+    let check = |h: &mut Harness<'_>, action: &str, line: &str| {
+        let (role, words) = h.exposed(ENDED_ID).expect("closed status");
+        assert_eq!(role, Some(gpui::Role::Status));
+        let words = words.expect("announced status");
+        assert!(
+            words.contains("can't reconnect") && words.contains(action),
+            "{words}"
+        );
+        assert_eq!(words, line);
+        assert!(
+            h.paints(&words),
+            "{words:?} missing from {:?}",
+            h.painted().0
+        );
+    };
+    check(&mut h, "Use Restart to continue", LOST_RESTART_TEXT);
+    h.offer_restart("no_resume_command");
+    check(&mut h, "Use Replace to start over", LOST_REPLACE_TEXT);
 }
 
 /// Why: R-0STE1. That the agent takes prompts has to look the same before the first turn and after it, and never while
@@ -34520,7 +34549,10 @@ fn a_closed_reattach_keeps_a_prompt_on_its_way_in_history(cx: &mut TestAppContex
     assert_eq!(h.read(|view, _| view.sending()), None);
     assert!(!h.has_element(COMPOSER_ID));
     let (texts, labels) = h.painted();
-    assert!(texts.iter().any(|text| text == LOST_TEXT), "{texts:?}");
+    assert!(
+        texts.iter().any(|text| text == LOST_RESTART_TEXT),
+        "{texts:?}"
+    );
     assert!(
         texts.iter().any(|text| *text == ACTIVITY_LOST.shown()),
         "{texts:?}"
@@ -36831,8 +36863,8 @@ fn a_closed_surface_shows_both_the_recovered_prompt_and_the_file_refusal() {
             &nodes,
             ATTACHMENT_NOTE_ROW_ID,
             ATTACHMENT_NOTE_ID,
-            LOST_TEXT,
-            LOST_TEXT,
+            LOST_RESTART_TEXT,
+            LOST_RESTART_TEXT,
         );
         let closed = test_support::bounds(h.cx, ENDED_ID);
         assert!(dropped.bottom() <= refused.top() || refused.bottom() <= dropped.top());
@@ -36840,7 +36872,7 @@ fn a_closed_surface_shows_both_the_recovered_prompt_and_the_file_refusal() {
         assert!(
             crate::session_list::tests::texts_within(&nodes, ENDED_ID)
                 .iter()
-                .any(|line| line.text.as_ref() == LOST_TEXT)
+                .any(|line| line.text.as_ref() == LOST_RESTART_TEXT)
         );
     });
 }
