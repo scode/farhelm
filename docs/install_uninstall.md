@@ -214,6 +214,9 @@ also remain untouched. Project directories, agent tools and their data, programs
 files, and shared directories such as `~/.local/bin` and `~/Applications` are preserved. There is no purge option.
 Uninstalling a helm does not remove remote installations or stop sessions on remote hosts.
 
+If you used managed checkouts, Farhelm leaves any spare repository copies in hidden `.farhelm-spares` folders inside
+your checkout folders. You can delete those hidden folders by hand after uninstalling.
+
 If you let Farhelm install its hooks for Grok or Antigravity, those files stay too, and the agent keeps running them.
 The output names the ones it finds, and you delete them by hand. It looks in `~/.grok/hooks/farhelm.json` (and under
 `GROK_HOME`, if your shell sets it) and `~/.gemini/config/plugins/farhelm`. The plan shown before uninstalling a remote

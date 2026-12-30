@@ -626,7 +626,8 @@ impl ProvisioningPlan {
                  connected, set GitHub token, Claude Code and Codex to None in Host settings → \
                  Credentials. Save and look for “Credentials saved and sent to this host”. If you can’t \
                  save or confirm delivery, check the folder on the host and remove any remaining copies by \
-                 hand.",
+                 hand. If you used managed checkouts, any hidden .farhelm-spares folders stay inside your \
+                 checkout folders and you can delete them by hand after uninstalling.",
                 self.state_dir.display()
             );
             for (kind, path) in &self.kept_hooks {

@@ -103,9 +103,10 @@ uninstall command's own contract (`crates/farhelm/src/uninstall/CONTRACT.md`) an
 - R-6G602: Uninstall stops, disables and removes no systemd user service, including units the removed
   `farhelm helm setup` wrote, and examines no processes on Linux; docs say how to remove the units by hand.
 - R-S2GM6: Uninstall retains persistent user data and the hook files Farhelm set up for Grok and Antigravity (list in
-  detail), reports known retained data folders (including none, exclusions and preview wording in detail), names
-  discovered hook files (real directories only for hook folders) with deletion instructions in both preview and
-  completion (gap in detail), and never presents itself as erasing all traces.
+  detail), reports known retained data folders (including none, exclusions and preview wording in detail), explains
+  without looking for them that hidden `.farhelm-spares` folders may remain in checkout folders and can be deleted by
+  hand after uninstalling, names discovered hook files (real directories only for hook folders) with deletion
+  instructions, all in both preview and completion (gap in detail), and never presents itself as erasing all traces.
 - R-YRHPX: There is no `--purge` in this first version of uninstall (accepted).
 - R-E9EEE: Uninstall leaves project directories, agent harness installations and data, independent dependencies and
   unrelated files untouched, and never removes or re-permissions shared parent directories.
@@ -522,7 +523,9 @@ must not be presented as erasing all traces of Farhelm.
 
 The preview and completion name the data folders uninstall knows, the one the shell selects and the default one, that
 exist when it makes its plan. When neither exists, it says so. Checkout folders are not named, and the preview says that
-other custom locations are untouched.
+other custom locations are untouched. Both the preview and completion say that, if managed checkouts were used, hidden
+`.farhelm-spares` folders inside checkout folders stay too and can be deleted by hand after uninstalling. Uninstall does
+not look for them.
 
 The hook files Farhelm set up for Grok and Antigravity (R-HR0F4) also stay. When uninstall finds them, the preview and
 completion name them and say how to delete them. It looks in their standard places and, for Grok, under the `GROK_HOME`

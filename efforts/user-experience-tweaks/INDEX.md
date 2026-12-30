@@ -11,7 +11,7 @@
 - [Dictation](#dictation) (1)
 - [Files and attachments](#files-and-attachments) (3)
 - [Host setup and connections](#host-setup-and-connections) (28)
-- [Installation and updates](#installation-and-updates) (7)
+- [Installation and updates](#installation-and-updates) (6)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (5)
 - [Launch templates](#launch-templates) (8)
 - [Launcher](#launcher) (32)
@@ -387,10 +387,6 @@
 - [`update-reminder-cannot-be-snoozed.md`](update-reminder-cannot-be-snoozed.md) — Once an update waits, the version
   pill flashes and an arrow bounces every 15 minutes of active use until the user restarts. Opening the menu doesn't
   count as having seen it, and there is no Later or setting.
-
-- [`uninstall-hides-spare-repository-copies.md`](uninstall-hides-spare-repository-copies.md) — Farhelm keeps a ready
-  clone of each repository in a hidden folder inside the checkout folder. Both uninstalls name only the data folder as
-  kept, so these copies, possibly gigabytes, stay unnoticed with nothing left to clean them up.
 
 - [`same-version-reinstall-called-update.md`](same-version-reinstall-called-update.md) — A user who runs the installer
   to make sure they have the latest version is told that Farhelm is ready and to quit and reopen it to finish updating,
