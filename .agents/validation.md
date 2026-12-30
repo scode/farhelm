@@ -1,11 +1,10 @@
 # Validation: choosing and running checks
 
-The full "Finishing work" text from the root `AGENTS.md`, moved here with its references rewritten: how to choose
-checks, the inventory of every CI-equivalent check and what it covers, reuse after a rebase, CI and the release
-workflow. Read `## Finishing work` and only the check sections relevant to your change before choosing validation,
-running any runtime test, creating or updating a PR, merging one, or reporting work as done (`AGENTS.md`, "Tests and
-validation"). The principles that apply to every task are also in that root section, word for word; when you change one
-copy, change both.
+How to choose checks, the inventory of every CI-equivalent check and what it covers, reuse after a rebase, PR landing
+authorization, CI, and the release workflow. Read `## Finishing work` and only the check sections relevant to your
+change before choosing validation, running any runtime test, creating or updating a PR, merging one, or reporting work
+as done (`AGENTS.md`, "Tests and validation"). Root `AGENTS.md` keeps only the short fence and read triggers; this file
+is authoritative for the details.
 
 NOTE: This file is a ~160 KB lookup inventory. Do not read unrelated check sections end to end, especially after context
 compaction — read `## Finishing work` plus only the sections covering the crates, scripts, or workflows the change
@@ -54,6 +53,16 @@ that leaves a material gap. Resolve uncertainty by inspecting the diff before de
 interrupted, poorly identified runs, or runs whose coverage no longer applies are not evidence of a pass. Report checks
 run now; checks reused, with the covered revision and why their coverage still applies; and checks skipped, with the
 reason.
+
+The CI workflow runs ONLY on demand: it has no push or pull-request trigger (removed 2026-09-12), so neither a PR, a
+`gh pr ready`, nor a merge to main starts a run. PRs open as drafts and are marked ready only when the user asks to
+publish them, or as part of landing them, never on the agent's own initiative. Landing is authorized only when the user
+asks or where a flow's own file says so: plan landing, approved planning PRs, plan-review follow-ups and abandoned-plan
+source updates, release fix forward, stable changelog/finalization PRs, its screenshot PR once the maintainer confirms
+release, stable re-cut changelog PRs, RC announcements PRs, run-all-tests fixes, council records, and the todo flow.
+
+When changing CI or release workflows, a check or test script, or the deflake sweep, update the inventory in
+`.agents/validation.md` and the lists in `.agents/run-all-tests.md` in the same change.
 
 Rustup reads the exact compiler version, rustfmt and clippy from `rust-toolchain.toml` for local, CI and release builds.
 Bump that file's version in a deliberate PR. Purpose-specific targets are added to that toolchain by their scripts;

@@ -1,10 +1,11 @@
 # Sharing the machine, scratch space and Claude Code shell commands
 
-The root `AGENTS.md` sections on sharing the machine, agent scratch space, and Claude Code shell commands, moved here
-unchanged. The root keeps the rules every task needs, word for word; this file has the rest: the isolation mechanisms,
-the full list of what stays where it already goes, docker naming, and the history behind each rule. Read it before
-creating anything outside the checkout, installing a tool environment, allocating a build directory, using docker, or
-cleaning up. When you change a sentence that also appears in the root, change both.
+The full rules for sharing the machine, agent scratch space, and Claude Code shell commands. For agent scratch space,
+root `AGENTS.md` keeps only the short fence and read trigger while this file is authoritative: it holds the isolation
+mechanisms, the full list of what stays where it already goes, docker and podman naming, and the history behind each
+rule. Read it before creating anything outside the checkout, installing a tool environment, allocating a build
+directory, using docker or podman, or cleaning up. For sentences still shared with root `AGENTS.md`, update both copies
+together.
 
 ## Sharing the machine with other agents
 

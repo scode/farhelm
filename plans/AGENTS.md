@@ -313,6 +313,7 @@ Before the clean-main boundary's starting check, read these in full:
 - `releasing/.agents/changelog.md`, "Format" and "Plans' release notes", and `releasing/EDITORIAL_GUIDANCE.md` (every
   plan's release note question)
 - `AGENTS.md`, "Talking to the user", "Agent scratch space", "TODO.md and FLAKES.md" and "Tests and validation" (root)
+- `.agents/todo.md`
 - the `scode-build-goal`, `jjstack` and `interactive-artifact` skills, as `plans/.agents/planning.md` uses them
 
 Fence: the up-front questions use the `interactive-artifact` skill (`plans/.agents/planning.md`, "Asking the up-front
@@ -362,8 +363,10 @@ Before step 1 of `plans/.agents/executing.md`, "Executing one plan" (reading the
   watchdog status file's directory from
 
 Phase files: at step 5, the plan file itself, read from the freshly fetched `main@origin` with its `## Decisions`, and
-every file it names as binding; it is the goal that step 8 runs. Before the plan's first slow build or test, when the
-settings give this slot boats or the SSH test worker: `.agents/boat.md` or `.agents/test-worker.md`.
+every file it names as binding; it is the goal that step 8 runs. Before writing or editing a PR's changelog fragment
+(step 8): `releasing/.agents/changelog-fragments.md` and `releasing/EDITORIAL_GUIDANCE.md`. Before the plan's first slow
+build or test, when the settings give this slot boats or the SSH test worker: `.agents/boat.md` or
+`.agents/test-worker.md`.
 
 Fence: before every push of a plan bookmark, run `queue status` and confirm the line still carries your claim id (step
 9); stay on the step-6 base without rebasing onto `main@origin` mid-stack or before delivery (steps 6, 8 and 11); an
@@ -396,6 +399,7 @@ Before reading the monitor log, read these in full:
 - `plans/.agents/maintainer-writing.md`
 - `AGENTS.md`, "Unattended runs", "Talking to the user", "Agent scratch space", "TODO.md and FLAKES.md" and "Tests and
   validation" (root)
+- `.agents/todo.md`
 - `.agents/careful-rebase.md`
 - `.agents/validation.md`
 - `.agents/test-evidence.md`
@@ -425,6 +429,7 @@ Before reading the monitor's status, read these in full:
 - `plans/.agents/landing.md` and `plans/.agents/release-help.md` (what the flags `queue status` raises mean, and their
   remedies)
 - `AGENTS.md`, "Talking to the user", "Agent scratch space" and "TODO.md and FLAKES.md" (root)
+- `.agents/todo.md`
 - `product-council/AGENTS.md`, `product-council/PRINCIPLES.md`, `product-council/.agents/convening.md` and
   `product-council/.agents/reviewing.md` (the council's opinion on landed plans with leftovers; not needed for blocked
   plans alone)

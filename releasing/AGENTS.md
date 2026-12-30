@@ -92,8 +92,9 @@ inside another PR (a squash merge of a PR stacked on a bump commit does exactly 
 says plainly that it is not a release; the root `Cargo.toml` explains what a release number on main would break.
 
 When making a PR whose title type is `feat`, `fix`, `perf`, `style` or `revert`, or carries `!`, or whose change has a
-user-facing effect, read `AGENTS.md`, "Changelog fragments", before committing the change. Fence: the fragment is added
-in the same commit as the change.
+user-facing effect, read `AGENTS.md`, "Changelog fragments", `releasing/.agents/changelog-fragments.md` and
+`releasing/EDITORIAL_GUIDANCE.md` before committing the change. Fence: the fragment is added in the same commit as the
+change.
 
 Before changing a release workflow, read `releasing/AGENTS.md`, "Release workflow edits".
 
@@ -249,6 +250,7 @@ Before step 1 of `releasing/.agents/stable.md`, "Cutting a stable release" (the 
 - `releasing/.agents/stable.md`
 - the `interactive-artifact` skill
 - `releasing/.agents/changelog.md`
+- `releasing/.agents/changelog-fragments.md`
 - `releasing/EDITORIAL_GUIDANCE.md`
 - `releasing/.agents/risk-report.md`
 - `releasing/.agents/build-outputs.md`
@@ -280,7 +282,9 @@ Before settling the base and version, read these in full:
 - `.agents/validation.md`
 - `.agents/test-evidence.md` and `docs/test-run-evidence.md`
 
-Phase files: on reproducing a failed pre-tag check or gate failure, read `.agents/narrow-tests.md`.
+Phase files: on reproducing a failed pre-tag check or gate failure, read `.agents/narrow-tests.md`. On committing a PR
+that requires a changelog fragment, read `releasing/.agents/changelog-fragments.md` and
+`releasing/EDITORIAL_GUIDANCE.md`.
 
 Fence: every rule in `releasing/AGENTS.md`, "Rules for every release". The bump PR is closed without merging, and agents
 never run the maintainer-owned signing, publication or installation steps.
@@ -301,7 +305,9 @@ read these in full:
 - `.agents/validation.md`
 - `.agents/test-evidence.md` and `docs/test-run-evidence.md`
 
-Phase files: on reproducing a failed pre-tag check or gate failure, read `.agents/narrow-tests.md`.
+Phase files: on reproducing a failed pre-tag check or gate failure, read `.agents/narrow-tests.md`. On committing a PR
+that requires a changelog fragment, read `releasing/.agents/changelog-fragments.md` and
+`releasing/EDITORIAL_GUIDANCE.md`.
 
 Fence: as for an RC. Ask for the dev version unless the request states it or a fix forward settled it.
 
@@ -314,8 +320,8 @@ release kind in progress:
 - `AGENTS.md`, "Tests and validation" (root), and `.agents/validation.md`
 - `.agents/test-evidence.md` and `.agents/narrow-tests.md`
 - for a stable release: `releasing/.agents/stable.md` (the next attempt follows `releasing/.agents/stable.md`,
-  "Re-cutting a stable release"), `releasing/.agents/changelog.md`, `releasing/EDITORIAL_GUIDANCE.md` and
-  `releasing/.agents/risk-report.md`
+  "Re-cutting a stable release"), `releasing/.agents/changelog.md`, `releasing/.agents/changelog-fragments.md`,
+  `releasing/EDITORIAL_GUIDANCE.md` and `releasing/.agents/risk-report.md`
 
 Fence: a fix that needs a design decision, grows in scope, changes product behavior the specs do not settle, or has more
 than one reasonable answer goes to the maintainer; a pushed tag's name is spent and is never reused or deleted.
@@ -345,6 +351,7 @@ Keep the tag workflow the sole publisher. Update the inventories in `.agents/val
 Outside a stable release, before editing `CHANGELOG.md`, read these in full:
 
 - `releasing/.agents/changelog.md`
+- `releasing/.agents/changelog-fragments.md`
 - `releasing/EDITORIAL_GUIDANCE.md`
 - `releasing/.agents/stable.md` (curation is its steps 1 to 4, and the changelog rules cite it)
 - the `interactive-artifact` skill
@@ -393,6 +400,7 @@ Before editing `releasing/check-changelog.py`, `releasing/finalize-release-notes
 `releasing/candidate.py` or `releasing/EDITORIAL_GUIDANCE.md`, read these in full:
 
 - `releasing/.agents/changelog.md` (the checker must stay compatible with older sections)
+- `releasing/.agents/changelog-fragments.md`
 - `releasing/.agents/stable.md` (the steps these scripts serve)
 - `AGENTS.md`, "Tests and validation" (root), and `.agents/validation.md` (their self-tests)
 

@@ -175,10 +175,10 @@ def resolve(root: pathlib.Path, source: str, ref: str, top_level: set[str],
         return root / ref
     if (base_dir / ref).exists():
         return base_dir / ref
-    if "/" not in ref and (ref in basenames or ref in {"CLAUDE.md", "CLAUDE.local.md"}):
+    if "/" not in ref and (ref in basenames or ref in {"AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md"}):
         # A bare name such as `INDEX.md` is written in the context of its own directory tree (`plans/queue/INDEX.md`
         # from `plans/.agents/`); any tracked file of that name satisfies it, and only a name matching no file at all
-        # is a typo. The Claude instruction names are mentioned as files that must not exist.
+        # is a typo. The forbidden instruction filenames are mentioned as files that must not exist.
         return None
     if ref.split("/")[0] in top_level or is_definite_path(ref):
         return root / ref
@@ -213,7 +213,10 @@ def check(root: pathlib.Path, files: list[str]) -> tuple[list[str], list[str]]:
     else:
         size = len(root_md.read_bytes())
         if size > ROOT_LIMIT:
-            errors.append(f"AGENTS.md: {size} bytes, over the {ROOT_LIMIT}-byte budget")
+            errors.append(
+                f"AGENTS.md: {size} bytes, over the {ROOT_LIMIT}-byte budget "
+                "(do not drive-by squeeze unrelated sections; see .agents/editing-instructions.md)"
+            )
         found = HEADING.findall(strip_fences(root_md.read_text()))
         if not found or f"# {found[-1]}" != SENTINEL or not texts.get("AGENTS.md", "").rstrip().endswith(SENTINEL):
             errors.append(f"AGENTS.md: must end with the heading '{SENTINEL}'")
@@ -364,15 +367,15 @@ def self_test() -> int:
     }
     case("well-formed tree passes", good, None)
     case("root over budget", {**good, "AGENTS.md": GOOD_ROOT.replace("# End", "x" * ROOT_LIMIT + "\n\n# End")},
-         "over the")
+         f"over the {ROOT_LIMIT}-byte budget (do not drive-by squeeze unrelated sections; see .agents/editing-instructions.md)")
     case("missing sentinel", {**good, "AGENTS.md": "# Root\n\nRead `.agents/a.md` and `sub/AGENTS.md`.\n"},
          "must end with")
     case("override file", {**good, "AGENTS.override.md": "x"}, "AGENTS.override.md")
     case("nested CLAUDE.md", {**good, "sub/CLAUDE.md": "x"}, "CLAUDE.md stops")
     case("root CLAUDE.local.md", {**good, "CLAUDE.local.md": "x"}, "CLAUDE.local.md stops")
     case("nested CLAUDE.local.md", {**good, "sub/CLAUDE.local.md": "x"}, "CLAUDE.local.md stops")
-    case("prohibiting an absent Claude local file is not a missing pointer",
-         {**good, ".agents/a.md": good[".agents/a.md"] + "Never add `CLAUDE.local.md`.\n"}, None)
+    case("prohibiting absent forbidden filenames is not a missing pointer",
+         {**good, ".agents/a.md": good[".agents/a.md"] + "Never add `CLAUDE.local.md` or `AGENTS.override.md`.\n"}, None)
     case("pointer to missing file", {**good, ".agents/a.md": "# A\n\nRead `sub/.agents/gone.md`.\n"},
          "does not exist")
     case("unreachable detail file", {**good, "sub/.agents/orphan.md": "# Orphan\n"}, "orphan.md: no instruction")

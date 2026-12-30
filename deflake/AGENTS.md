@@ -20,12 +20,13 @@ Before running `deflake/bin/deflake start`, read these in full:
 - `deflake/SPEC.md`
 - `AGENTS.md`, "TODO.md and FLAKES.md" and "Conventional Commits" (root, already in context for agents started at the
   checkout root)
-- the header of `FLAKES.md`, and `.agents/test-evidence.md` for its entry format
+- `.agents/todo.md`
+- the header of `FLAKES.md`, and `.agents/test-evidence.md`
 - the `jjstack` skill
 
 Phase files: on deciding to make a fix PR for a `deterministic` failure, read `AGENTS.md`, "Tests and validation" and
-"Changelog fragments", and `.agents/validation.md`, before the fix; if the fix changes tests, also
-`.agents/test-authoring.md`.
+"Changelog fragments", `releasing/.agents/changelog-fragments.md`, `releasing/EDITORIAL_GUIDANCE.md`, and
+`.agents/validation.md`, before the fix; if the fix changes tests, also `.agents/test-authoring.md`.
 
 Keep a working log in the records, at `farhelm/flows/deflake/<checkout>/log.md` in the checkout's attended clone, where
 `<checkout>` is the checkout directory's name. Before creating or writing it, read `.agents/agent-records.md`, "Attended
@@ -40,11 +41,17 @@ never open a PR for review or merge one.
 
 ### Changing the deflake tooling (before changing `deflake/bin/deflake`, `deflake/AGENTS.md`, or the recorder interfaces the driver depends on)
 
-A change to the driver or to `deflake/AGENTS.md` is validated with the end-to-end procedure in `deflake/EVAL.md`, a few
-minutes with a low-power delegate. Read `deflake/EVAL.md` and `deflake/SPEC.md` in full before making the change. Raise
-the driver's base floor when its phases, preparation steps or required recorder interface make older bases incompatible.
+Validate changes to the driver, the recorder interfaces it depends on, or the loop, waiting, or event-handling behavior
+in `deflake/AGENTS.md` with the end-to-end procedure in `deflake/EVAL.md`, a few minutes with a low-power delegate.
+Routine non-behavioral edits to `deflake/AGENTS.md` (such as updating reading-list paths, cross-references, or wording
+clarifications that do not alter the protocol) do not require `deflake/EVAL.md`; validate them with the usual doc checks
+(`dprint check`, `scripts/check-agents-md.py`) per `AGENTS.md`, "Tests and validation". Read `deflake/EVAL.md` and
+`deflake/SPEC.md` in full before making a behavioral change. Raise the driver's base floor when its phases, preparation
+steps or required recorder interface make older bases incompatible. When changing the deflake sweep's phases, update
+`.agents/validation.md` and `.agents/run-all-tests.md` in the same change.
 
-Fence: validate such a change with `deflake/EVAL.md` before calling it done.
+Fence: validate driver changes and behavioral changes to `deflake/AGENTS.md` with `deflake/EVAL.md` before calling them
+done.
 
 ## Before starting
 

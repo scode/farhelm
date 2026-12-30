@@ -274,6 +274,7 @@ Before creating the first change, read these in full:
 - the `jjstack` skill
 - `AGENTS.md`, "Tests and validation", "Changelog fragments" and "Conventional Commits" (root, already in context for
   agents started at the checkout root)
+- `releasing/.agents/changelog-fragments.md` and `releasing/EDITORIAL_GUIDANCE.md`
 - `.agents/validation.md`
 - `.agents/test-evidence.md`
 - for each outcome: its feedback file and the rules it concerns, found with `scripts/spec-for` as for triage

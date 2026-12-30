@@ -1,10 +1,10 @@
 # Test evidence: the recorder, retained failures and flake records
 
-The root `AGENTS.md` sections "Reproducing failures: narrow tests first" and "FLAKES.md", moved here unchanged: running
-tests through the recorder, keeping failed runs, reporting across runs, and how a FLAKES.md entry is written. Read it
-before running any runtime test, and before retrying, deleting or reporting on test runs (`AGENTS.md`, "Tests and
-validation"). The rules that apply to every task are also in the root, word for word; when you change one copy, change
-both.
+The full rules for running tests through the recorder, keeping failed runs, reporting across runs, and writing or
+closing `FLAKES.md` entries. Read it before running any runtime test, before retrying, deleting, or reporting on test
+runs (`AGENTS.md`, "Tests and validation"), and before adding or closing a flake entry (`AGENTS.md`, "TODO.md and
+FLAKES.md"). Root `AGENTS.md` keeps only the short fence and read triggers; this file is the single source of truth for
+the details.
 
 ## Reproducing failures: narrow tests first
 
