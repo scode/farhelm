@@ -8,10 +8,12 @@ what each kind of card shows is the product part's.
 **Cards**
 
 - R-4VRJV: Any change to the waiting list's IDs, to the expanded request (including the Stop target's displayed status,
-  tab count or freshness, or a custom agent's displayed name) or to where its answer bar is drawn (scrolling of the
-  region aside) restarts the 700 ms answer pause, and a newer pause replaces an older one.
-- R-CA3FM: The From line keeps requester host, title and shortened ID as separate host-text elements; the ID is cut only
-  between whole escape spellings, hover and accessible text keep it complete, and target IDs stay full.
+  tab count or freshness, a custom agent's displayed name or the requesting host's displayed name) or to where its
+  answer bar is drawn (scrolling of the region aside) restarts the 700 ms answer pause, and a newer pause replaces an
+  older one.
+- R-CA3FM: The From line keeps requester host, title and shortened ID separate. The host is a host sentence when a
+  session-owned environment asks (R-FAE6X). The ID is cut only between whole escape spellings, hover and accessible text
+  keep it complete, and target IDs on the expanded card stay full.
 - R-XCBG6: Launch and restart permission chips take their drawing and warning from the session list's shield and never
   classify command strings again; stored workspace trust and permission flags stay separate facts.
 - R-XKQCM: Beyond R-G4PW5, no dialog waits for the dialog slot yet, so a refused open is not queued.
@@ -28,7 +30,8 @@ what each kind of card shows is the product part's.
   fixed while text boxes shrink to two lines before the body scrolls. Waiting headers scroll in their own list and the
   late notice sits fixed above the card.
 - R-83KZX: When the measured fixed parts cannot fit below the anchor the region takes the whole window, and below that
-  it scrolls as a whole rather than clip answers.
+  it scrolls as a whole rather than clip answers. The minimum height always includes the line above the answers that
+  reports hidden content, even when that line is blank.
 
 **The tunnel warning**
 
@@ -41,13 +44,14 @@ what each kind of card shows is the product part's.
 ### R-4VRJV: The answer pause follows every change
 
 Beyond R-6DGH0 (the 700 ms pause on every change), an older pause never arms the buttons after a more recent switch. A
-change in the Stop information or in a custom agent's displayed name restarts the pause even when the buttons stay put.
-The bar's place is compared as drawn, whatever moved it, less the region's own scroll offset, so neither the user's
-scrolling nor a scroll Farhelm makes to show a card's button that gets focus back starts a pause. A change in how far
-the region can scroll counts as a move too, since it can change that offset without anything scrolling the region. The
-Add host dialog shares the pause (R-3YG60), so it pauses too.
+change in the Stop information, in a custom agent's displayed name or in the requesting host's displayed name restarts
+the pause even when the buttons stay put. The bar's place is compared as drawn, whatever moved it, less the region's own
+scroll offset, so neither the user's scrolling nor a scroll Farhelm makes to show a card's button that gets focus back
+starts a pause. A change in how far the region can scroll counts as a move too, since it can change that offset without
+anything scrolling the region. The Add host dialog shares the pause (R-3YG60), so it pauses too.
 
-enforced_by: test:answers_tests.rs::the_answer_bar_pauses_after_every_change_and_only_the_newest_pause_arms_it,
+enforced_by: test:region_tests.rs::a_requesting_host_rename_pauses_answers_without_moving_the_bar,
+test:answers_tests.rs::the_answer_bar_pauses_after_every_change_and_only_the_newest_pause_arms_it,
 test:answers_tests.rs::only_a_move_of_the_expanded_requests_bar_pauses_the_answers,
 test:region_tests.rs::stop_facts_pause_every_answer_without_moving_the_bar,
 test:region_tests.rs::a_custom_agent_rename_pauses_answers_without_moving_the_bar,
@@ -58,6 +62,9 @@ test:region_tests.rs::a_taller_window_pauses_the_answers_of_a_scrolled_region,
 test:region_tests.rs::a_moving_card_pauses_the_add_host_dialog_too
 
 ### R-CA3FM: From line parts and ID shortening
+
+For a session-owned environment the host is one host sentence holding its label and its exact name or alias (R-FAE6X),
+with each host value isolated on its own (R-N9C6S, R-V21EK).
 
 Beyond R-3PVQA (what the From line shows), the parts keep accessible labels of their own, and shortening is host text's
 abbreviated identity spelling (`HostText::identity_abbreviated`), while hover and accessible text use the strict

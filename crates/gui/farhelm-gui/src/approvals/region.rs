@@ -50,7 +50,7 @@ use super::model::{self, Card, TunnelOffer};
 use super::tunnel;
 use crate::components::{Button, HoverHelp, Role, Tier};
 use crate::focus::{self, Mark};
-use crate::host_text::{self, HostSentence, HostText};
+use crate::host_text::{HostSentence, HostText, Line};
 use crate::hosts::add::{ANOTHER_REQUEST_OPEN, NotOpened};
 use crate::layers::{self, Anchor};
 use crate::notices::{self, Notice};
@@ -71,7 +71,7 @@ const CAP_SHARE: f32 = 0.75;
 /// The gap between the region's occupants (`.approval-cards`' `gap: 8px`).
 const GAP: f32 = 8.;
 
-/// The waiting list's height before it scrolls, about three headers (`.approval-waiting-list`'s `max-height: 108px`).
+/// About three one-line headers. Wrapped headers scroll within the same budget (R-ZGZWJ).
 const WAITING_MAX: f32 = 108.;
 
 /// The gap between waiting headers (`.approval-waiting-list`'s `gap: 6px`).
@@ -460,8 +460,7 @@ impl Region {
             .unwrap_or_default()
     }
 
-    /// Reconcile the choice and refusal with the waiting requests. A catalog push can change the expanded
-    /// card's name without changing the pushed request, so check the name on every store update (R-4VRJV).
+    /// Host and agent registry updates can change a displayed name without changing the request (R-4VRJV).
     fn observe(&mut self, cx: &mut Context<Self>) {
         let waiting = Self::waiting(cx);
         self.last_stop_tabs.retain(|id, _| super::waiting(id, cx));
@@ -486,9 +485,19 @@ impl Region {
             let store = session::current_store(cx)?;
             model::custom_agent_name(&approval.action, store.read(cx).collections())
         });
+        let requesting_host = selected.and_then(|approval| {
+            let store = session::current_store(cx)?;
+            // The element ID participates in sentence equality. Keep it stable across store pushes.
+            Some(model::requesting_host(
+                SharedString::from(format!("approval-{}-origin", approval.id)),
+                approval.host_id,
+                &approval.host_name,
+                store.read(cx).collections(),
+            ))
+        });
         let ids = waiting.into_iter().map(|approval| approval.id).collect();
         self.arming.update(cx, |arming, cx| {
-            arming.observe_card(ids, expanded, stop, custom_agent_name, cx)
+            arming.observe_card(ids, expanded, stop, custom_agent_name, requesting_host, cx)
         });
         cx.notify();
     }
@@ -858,8 +867,7 @@ impl Region {
         }
     }
 
-    /// The other waiting requests, as headers that open their card (`.approval-waiting-list`): about three show, and
-    /// the list scrolls within itself beyond that.
+    /// The list scrolls independently so wrapped headers don't push the answer bar off screen.
     fn waiting_list(
         &mut self,
         others: &[&PendingApproval],
@@ -867,6 +875,9 @@ impl Region {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let region = cx.weak_entity();
+        let Some(store) = session::current_store(cx) else {
+            return div().into_any_element();
+        };
         let list = div()
             .id("approval-waiting-list")
             .role(Role::Group)
@@ -883,7 +894,7 @@ impl Region {
                 let id = approval.id.clone();
                 let handle =
                     focus::control_handle(format!("approval-{id}-waiting-focus"), window, cx);
-                waiting_header(approval, cx)
+                waiting_header(approval, store.read(cx).collections(), cx)
                     .focus(&handle)
                     .on_click(move |_, window, cx| {
                         let id = id.clone();
@@ -893,6 +904,9 @@ impl Region {
                     })
             }))
             .child(height_tracker(self.pinned.list.clone()));
+        // Tab can reveal only the start of a header taller than the list. Its keys must
+        // reach the host name at the bottom even when the whole region also scrolls.
+        let list = crate::components::scroll_from_controls(list, &self.list_scroll);
         // The help edge sits on a wrapper that does not scroll. GPUI moves a scrolling element's children by its
         // scroll offset, so an edge drawn inside the list would follow its content upward, and a header's help
         // would fall back to covering the header above it once the list scrolled.
@@ -1017,7 +1031,7 @@ impl Render for Region {
                     .when(place.scrolls, |slot| slot.flex_none())
                     .when(!place.scrolls, |slot| slot.flex_shrink_1())
                     // Copy ID sits outside the body. Let the keys reach the notes beyond its last
-                    // control from there too. In a tiny window only the outer region can move (R-W4PPP).
+                    // control from there too. In a tiny window the outer region scrolls the card (R-W4PPP).
                     .when_some(
                         self.open.as_ref().filter(|_| !place.scrolls),
                         |slot, open| {
@@ -1046,23 +1060,53 @@ fn stop_reading(approval: &PendingApproval) -> Option<&StopFacts> {
     }
 }
 
-/// One waiting request's header (`.approval-waiting`): what it asks, bold, then "From host" and the host as host text.
-/// Its accessible name says both, the host escaped as everywhere. Choosing it takes it out of the list, so a press must
-/// not give it focus (R-EN4P4). [`Region::choose`] handles a header that already holds focus.
-fn waiting_header(approval: &PendingApproval, cx: &App) -> Button {
-    let palette = theme::palette(cx);
+/// Distinguish requests before opening them. Each field supplies both the drawing and its part of the
+/// button's name. An abbreviated identity already names the complete reference (R-9KBGZ).
+/// Choosing a header removes it, so a press must leave focus alone (R-EN4P4).
+fn waiting_header(
+    approval: &PendingApproval,
+    collections: &farhelm_helm_client::Collections,
+    cx: &App,
+) -> Button {
+    let id = |part: &str| SharedString::from(format!("approval-{}-waiting-{part}", approval.id));
     let summary = model::sentence_case(&model::summary(&approval.action));
-    let host = HostText::from_host(approval.host_name.as_str());
-    let name = HostSentence::new(SharedString::from(format!(
-        "approval-{}-waiting-name",
-        approval.id
-    )))
-    .text(format!("{summary}, from host "))
-    .host(&host)
-    .accessible_name();
+    let from = model::Requester::of(
+        approval.host_id,
+        &approval.host_name,
+        &approval.session,
+        collections,
+    );
+    let target = model::waiting_target(&approval.action).map(|fact| {
+        let field = HostSentence::new(id("target")).text(format!("{}: ", fact.label()));
+        match fact {
+            model::Fact::Value("title" | "session", title) => {
+                field.text("“").host(&title).text("”")
+            }
+            model::Fact::Value(_, value) => field.host(&value),
+            model::Fact::Identity("session ID", reference) => {
+                field.mono(&HostText::identity_abbreviated(reference))
+            }
+            model::Fact::Identity(_, value) => field.host(&HostText::identity(value)),
+            _ => unreachable!("waiting targets are values or identities"),
+        }
+    });
+    let session = HostSentence::new(id("session"));
+    let session = match from.title.filter(|title| !title.raw().is_empty()) {
+        Some(title) => session.text("From session: “").host(&title).text("”"),
+        None => session
+            .text("From session ID: ")
+            .mono(&HostText::identity_abbreviated(from.id)),
+    };
+    let host = HostSentence::new(id("host"))
+        .text("From host: ")
+        .line(&Line::Sentence(from.host));
+    let mut name = HostSentence::new(id("name")).text(summary.clone());
+    for field in target.iter().chain([&session, &host]) {
+        name = name.text(", ").line(&Line::Sentence(field.clone()));
+    }
     Button::new(
         SharedString::from(format!("approval-{}-waiting", approval.id)),
-        name,
+        name.accessible_name(),
         HoverHelp::tooltip("Switch to this approval dialog").beside_list(false),
         Role::Button,
     )
@@ -1084,18 +1128,19 @@ fn waiting_header(approval: &PendingApproval, cx: &App) -> Button {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(summary),
             )
+            // Titles and paths can dwarf the whole list. Let the host wrap instead of dropping
+            // the end of a resource name, where two instances of the same recipe differ.
+            .children(
+                target
+                    .into_iter()
+                    .chain([session])
+                    .map(|field| div().min_w_0().truncate().child(field.named_by_parent())),
+            )
             .child(
                 div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
                     .min_w_0()
-                    .child(
-                        div()
-                            .text_color(theme::color(palette.fg_dim))
-                            .child("From host"),
-                    )
-                    .child(host_text::element(&host)),
+                    .text_color(theme::color(theme::palette(cx).fg_dim))
+                    .child(host.named_by_parent()),
             ),
     )
 }

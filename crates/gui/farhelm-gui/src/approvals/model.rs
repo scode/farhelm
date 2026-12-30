@@ -1,4 +1,4 @@
-//! What an approval card shows and offers, given a pending request and the current custom agent registrations.
+//! What an approval card shows and offers, given a pending request and the current host and custom agent registries.
 //!
 //! CONTRACT/agent-cli-approvals.md says what every card kind names; this module turns the helm's [`PendingApproval`]
 //! into that content: the heading, the From line's parts, the labelled facts in the old app's order, the explanatory
@@ -26,10 +26,13 @@ use farhelm_proto::approvals::{
 };
 use farhelm_proto::custom_agents::CustomAgent;
 use farhelm_proto::launcher::{TemplateDestination, TemplateFields, TemplateNameKind};
+use farhelm_proto::ui_channel::HostView;
 use farhelm_proto::{DeleteGuard, LaunchPermission, SessionLaunch};
+use gpui::{ElementId, SharedString};
 
 use crate::environment_ui::{AgentLaunchPlace, CreationSummary, ProviderUi};
-use crate::host_text::HostText;
+use crate::host_text::{HostSentence, HostText};
+use crate::hosts::identity;
 use crate::permission::words;
 use crate::permission::{self, Shield};
 use crate::session_list;
@@ -133,7 +136,7 @@ impl StopTabSummary {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Requester {
     /// The host whose connection carried the request.
-    pub host: HostText,
+    pub host: HostSentence,
     /// The asking session's title, when the helm knows it; drawn quoted and ellipsized, its full text on hover.
     pub title: Option<HostText>,
     /// The complete entry-prefixed reference, raw. The line shows its bare ID shortened (host text's abbreviated
@@ -159,7 +162,7 @@ pub enum LeadNote {
     /// Opening a remote loopback link directly reaches the viewer's computer on either platform.
     RemoteLoopback {
         port: u16,
-        host: HostText,
+        host: HostSentence,
         tunnel: TunnelOffer,
     },
     /// Other local-network links need their own host permission.
@@ -217,11 +220,17 @@ impl Card {
         let (boxes, facts) = facts(action, collections)
             .into_iter()
             .partition(|fact| matches!(fact, Fact::Box(..)));
+        let from = Requester::of(
+            approval.host_id,
+            &approval.host_name,
+            &approval.session,
+            collections,
+        );
         let lead_note = match (remote_port, action) {
             (Some(port), _) => Some(LeadNote::RemoteLoopback {
                 port,
                 tunnel,
-                host: HostText::from_host(approval.host_name.as_str()),
+                host: from.host.clone(),
             }),
             (
                 None,
@@ -237,7 +246,8 @@ impl Card {
             id: approval.id.clone(),
             kind: kind(action),
             heading: summary(action),
-            from: Requester::of(&approval.host_name, &approval.session),
+            answers: answers(approval, remote_port.map(|_| tunnel), &from.host),
+            from,
             facts,
             boxes,
             lead_note,
@@ -254,7 +264,6 @@ impl Card {
                 _ => "",
             },
             stop_tab_summary: StopTabSummary::for_action(action),
-            answers: answers(approval, remote_port.map(|_| tunnel)),
         }
     }
 
@@ -266,11 +275,49 @@ impl Card {
     }
 }
 
+/// The request pins the exact name. Only the environment description comes from the live registry.
+/// Target facts have no such lookup since a target session carries no host ID.
+pub(super) fn requesting_host(
+    id: impl Into<ElementId>,
+    host_id: i64,
+    host_name: &str,
+    collections: &Collections,
+) -> HostSentence {
+    let id = id.into();
+    let exact = HostText::from_host(host_name);
+    collections
+        .get::<HostView>(&HostView::key(host_id))
+        .and_then(|host| identity::environment_with_exact(id.clone(), host, &exact))
+        .unwrap_or_else(|| HostSentence::new(id).host(&exact))
+}
+
 impl Requester {
-    /// The From line's parts for a request from `host` by `session`.
-    pub(super) fn of(host: &str, session: &ApprovalSession) -> Self {
+    /// The From line and the waiting header share the same reading of the asking session.
+    pub(super) fn of(
+        host_id: i64,
+        host_name: &str,
+        session: &ApprovalSession,
+        collections: &Collections,
+    ) -> Self {
+        let id = SharedString::from(format!("approval-requester-{}", session.id));
+        Self::with_host(
+            requesting_host(id, host_id, host_name, collections),
+            session,
+        )
+    }
+
+    /// Only ordinary hosts can reach the Add host dialog (R-DFYFM).
+    pub(super) fn plain(host_name: &str, session: &ApprovalSession) -> Self {
+        Self::with_host(
+            HostSentence::new("add-host-origin").host(&HostText::from_host(host_name)),
+            session,
+        )
+    }
+
+    /// Keep the raw reference for Copy even when the session has a title.
+    fn with_host(host: HostSentence, session: &ApprovalSession) -> Self {
         Requester {
-            host: HostText::from_host(host),
+            host,
             title: session.title.as_deref().map(HostText::from_host),
             id: session.id.clone(),
         }
@@ -430,6 +477,7 @@ pub enum Fact {
     /// write goes in [`Fact::Value`] or [`Fact::Box`] instead, which escape it (R-07RYQ).
     Composed(&'static str, String),
     /// A link's site, a template's host install or a custom agent's registration ID, in strict identity spelling.
+    /// Waiting headers also use this for an untitled target, with the abbreviated drawing and no Copy.
     Identity(&'static str, String),
     /// A full session reference: drawn in the strict identity spelling, in full, with a Copy button that copies the
     /// raw reference.
@@ -544,6 +592,64 @@ pub fn sentence_case(words: &str) -> String {
     shown
 }
 
+/// Choose one labelled fact to distinguish otherwise similar requests before opening a card.
+/// A session ID here has no Copy button. The expanded card still offers the whole reference.
+pub fn waiting_target(action: &ApprovalAction) -> Option<Fact> {
+    use ApprovalAction::*;
+    Some(match action {
+        OpenUrl { url, .. } => return site(url),
+        Rename { target, .. }
+        | Stop { target, .. }
+        | Prompt { target, .. }
+        | Delete { target, .. }
+        | Restart { target, .. }
+        | RestartWithGoal { target, .. } => match &target.title {
+            Some(title) if !title.is_empty() => value("session", title),
+            _ => Fact::Identity("session ID", target.id.clone()),
+        },
+        Launch {
+            title, repo, cwd, ..
+        }
+        | LaunchWithPrompt {
+            title, repo, cwd, ..
+        }
+        | LaunchWithAgentWrapper {
+            title, repo, cwd, ..
+        }
+        | LaunchWithConversation {
+            title, repo, cwd, ..
+        }
+        | LaunchWithGoal {
+            title, repo, cwd, ..
+        } => match (title, repo) {
+            (Some(title), _) if !title.is_empty() => value("title", title),
+            (_, Some(repo)) if !repo.is_empty() => value("checkout", repo),
+            _ => value("folder", cwd),
+        },
+        LaunchEnvironment { scope, .. } => value("recipe", &scope.recipe),
+        TemplateWrite { name, .. }
+        | TemplateWriteWithShortcuts { name, .. }
+        | TemplateDelete { name, .. } => value("template", name),
+        HostAdd {
+            alias, destination, ..
+        } => value(
+            "host",
+            alias
+                .as_deref()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(destination),
+        ),
+        HostEdit { host_name, .. } | HostRemove { host_name, .. } => value("host", host_name),
+    })
+}
+
+/// Both the header and the card need the browser's ASCII host. Credentials before an @,
+/// a backslash or a look-alike Unicode host can make the URL read as a different site.
+fn site(url: &str) -> Option<Fact> {
+    let parsed = url::Url::parse(url).ok()?;
+    Some(Fact::Identity("site", parsed.host_str()?.to_owned()))
+}
+
 /// A named launch always identifies the conversation separately, including when the same card needs approval
 /// for a wrapper or shows an initial prompt. A command card explains the goal check before it runs. Only
 /// the separate goal card can ask to resume with an active or unknown goal.
@@ -582,15 +688,7 @@ pub fn facts(action: &ApprovalAction, collections: &Collections) -> Vec<Fact> {
     }
     match action {
         ApprovalAction::OpenUrl { url, .. } => {
-            // The site the browser will actually contact, parsed the way the browser parses it and spelled in ASCII:
-            // credentials before an `@`, a backslash or a look-alike Unicode host can make the URL read as a
-            // different site than the one it opens.
-            if let Some(site) = url::Url::parse(url)
-                .ok()
-                .and_then(|parsed| parsed.host_str().map(str::to_owned))
-            {
-                facts.push(Fact::Identity("site", site));
-            }
+            facts.extend(site(url));
             facts.push(value("URL", url));
         }
         ApprovalAction::Launch {
@@ -1603,9 +1701,9 @@ pub struct Answer {
 pub enum AnswerLabel {
     Words(&'static str),
     /// "Always allow on <host> only" ([`ON_HOST_ONLY`] around the host).
-    OnHostOnly(HostText),
+    OnHostOnly(HostSentence),
     /// "Always allow from <host>" ([`FROM_HOST`] before the host).
-    FromHost(HostText),
+    FromHost(HostSentence),
 }
 
 /// The narrow grant's label around the requesting host's name.
@@ -1626,7 +1724,7 @@ pub enum AnswerHelp {
     Words(&'static str),
     /// The narrow grant's help, which names the requesting host twice ([`OWN_HOST_HELP`] around it), so a reader
     /// learns that it covers session actions on that host alone.
-    OwnHost(HostText),
+    OwnHost(HostSentence),
 }
 
 /// Help for the answers that send Allow immediately. Adding a host first opens the Add host dialog.
@@ -1640,7 +1738,11 @@ pub const TUNNEL_HELP: &str = "Open this remote port in your browser through a t
 /// Build the buttons in display order (R-KWAT6). Put an eligible host-only grant
 /// before the fleet-wide one. A host add's Allow opens the add dialog.
 /// A remote loopback request offers one-time answers even without a tunnel (R-HEH9R).
-fn answers(approval: &PendingApproval, loopback: Option<TunnelOffer>) -> Vec<Answer> {
+fn answers(
+    approval: &PendingApproval,
+    loopback: Option<TunnelOffer>,
+    host: &HostSentence,
+) -> Vec<Answer> {
     let tunnel_offered = loopback == Some(TunnelOffer::Offered);
     let action = &approval.action;
     let preapproved = matches!(
@@ -1673,7 +1775,6 @@ fn answers(approval: &PendingApproval, loopback: Option<TunnelOffer>) -> Vec<Ans
         primary: !tunnel_offered,
     });
     if !preapproved && loopback.is_none() && !action.requires_direct_allow() {
-        let host = HostText::from_host(approval.host_name.as_str());
         if approval.own_host_session_action {
             answers.push(Answer {
                 answer: ApprovalAnswer::AlwaysAllowOwnHost,
@@ -1684,7 +1785,7 @@ fn answers(approval: &PendingApproval, loopback: Option<TunnelOffer>) -> Vec<Ans
         }
         answers.push(Answer {
             answer: ApprovalAnswer::AlwaysAllow,
-            label: AnswerLabel::FromHost(host),
+            label: AnswerLabel::FromHost(host.clone()),
             help: AnswerHelp::Words(always_allow_help(action)),
             primary: false,
         });

@@ -25,11 +25,12 @@ use super::model::{
     ALLOW_HELP, Answer, AnswerHelp, AnswerLabel, COPY, COPY_HELP, COPY_ID, Card, ChipKind, Chips,
     DENY_HELP, FROM_COPY_NAME, FROM_HOST, FROM_ID_LABEL, Fact, LeadNote, ON_HOST_ONLY,
     OWN_HOST_HELP, Shape, TRUSTED_WORKSPACE, TUNNEL_HELP, TunnelOffer, count, custom_agent_name,
-    kind, selected, summary,
+    kind, selected, summary, waiting_target,
 };
 use crate::host_text::HostText;
 use crate::permission::Shield;
 use crate::session_list::delete::MANAGED_CHECKOUT;
+use crate::session_list::environment_tests::{Provider, connected, environment_host, registry};
 
 // ---- Fixtures -------------------------------------------------------------------------------------------------------
 
@@ -407,13 +408,118 @@ fn the_from_line_keeps_its_parts_apart_and_the_full_reference_raw() {
         launch_kind: None,
     };
     let from = card_of(&approval, TunnelOffer::NotOffered).from;
-    assert_eq!(from.host, HostText::from_host("build\u{202e}host"));
+    assert_eq!(from.host.accessible_name().as_ref(), "build<U+202E>host");
     assert_eq!(from.title, Some(HostText::from_host("“quoted” title")));
     assert_eq!(from.id, reference("1234567\u{200b}middle\u{202e}"));
 
     approval.session = unknown("not a reference");
     let from = card_of(&approval, TunnelOffer::NotOffered).from;
     assert_eq!((from.title, from.id.as_str()), (None, "not a reference"));
+}
+
+/// The header has room for one target. Use the existing session title even for Rename,
+/// and prefer a launch's intended title to the checkout or folder it will use.
+#[test]
+fn waiting_targets_distinguish_every_kind_of_request() {
+    for request in super::region_tests::every_kind() {
+        let expected = match request.id.as_str() {
+            "launch" => value("title", "child"),
+            "launch-with-prompt"
+            | "launch-with-agent-wrapper"
+            | "launch-with-goal"
+            | "launch-with-conversation" => {
+                value("folder", &format!("/srv/{}", "nested-folder/".repeat(12)))
+            }
+            "launch-environment-v2" => value("recipe", "dev"),
+            "rename" | "stop" | "prompt" | "delete" | "restart" | "restart-with-goal" => {
+                value("session", "target title")
+            }
+            "template-write" | "template-write-with-shortcuts" | "template-delete" => {
+                value("template", "t")
+            }
+            "host-add" => value("host", "new"),
+            "host-edit" | "host-remove" => value("host", "build-box"),
+            "open-url" => Fact::Identity("site", "example.com".into()),
+            other => panic!("missing expected target for {other}"),
+        };
+        assert_eq!(
+            waiting_target(&request.action),
+            Some(expected),
+            "{}",
+            request.id
+        );
+    }
+    let mut launch = create(command("build", false, None));
+    if let ApprovalAction::Launch { repo, title, .. } = &mut launch {
+        *title = None;
+        *repo = Some("owner/project".into());
+    }
+    assert_eq!(
+        waiting_target(&launch),
+        Some(value("checkout", "owner/project"))
+    );
+    assert_eq!(
+        waiting_target(&ApprovalAction::HostAdd {
+            alias: None,
+            destination: "builder".into(),
+            tailscale: false
+        }),
+        Some(value("host", "builder"))
+    );
+    let mut target = unknown(&reference("bare"));
+    target.title = Some(String::new());
+    assert_eq!(
+        waiting_target(&ApprovalAction::Stop {
+            target,
+            facts: None
+        }),
+        Some(Fact::Identity("session ID", reference("bare")))
+    );
+}
+
+/// Decode the live registry independently of a card's frozen request name. In particular, a new
+/// alias in the registry must not replace the one carried by the request.
+pub(super) fn environment_catalog(provider: Provider) -> Collections {
+    let host = environment_host(provider, connected());
+    let mut collections = Collections::default();
+    collections
+        .install(&[farhelm_helm_client::collections::decode_state(registry(&host)).unwrap()]);
+    collections
+}
+
+/// Only the requesting host has a registry ID. Even when a target's alias matches,
+/// the target fact must keep the exact name alone.
+#[test]
+fn environment_requests_keep_their_exact_name_and_target_facts() {
+    let mut target = unknown(&reference("target"));
+    target.host_name = Some("original alias".into());
+    let mut approval = request(
+        "r",
+        "original alias",
+        ApprovalAction::Stop {
+            target,
+            facts: None,
+        },
+    );
+    approval.host_id = 2;
+    for (provider, expected) in [
+        (Provider::Sandbox, "dev sandbox (original alias)"),
+        (
+            Provider::Container,
+            "dev container on Build machine (original alias)",
+        ),
+    ] {
+        let card = Card::of(
+            &approval,
+            TunnelOffer::NotOffered,
+            &environment_catalog(provider),
+        );
+        assert_eq!(card.from.host.accessible_name().as_ref(), expected);
+        assert!(
+            card.facts
+                .contains(&value("session's host", "original alias"))
+        );
+    }
 }
 
 // ---- Permission chips -----------------------------------------------------------------------------------------------
@@ -2236,17 +2342,21 @@ fn host_cards_offer_allow_or_deny_only_and_say_why() {
 #[test]
 fn a_link_card_names_the_site_it_opens() {
     let site_of = |url: &str| {
-        facts(&ApprovalAction::OpenUrl {
+        let action = ApprovalAction::OpenUrl {
             url: url.into(),
             local_network: false,
             preapproved: false,
             tunnel_available: false,
-        })
-        .into_iter()
-        .find_map(|fact| match fact {
+        };
+        let site = facts(&action).into_iter().find_map(|fact| match fact {
             Fact::Identity("site", site) => Some(site),
             _ => None,
-        })
+        });
+        assert_eq!(
+            waiting_target(&action),
+            site.clone().map(|site| Fact::Identity("site", site))
+        );
+        site
     };
     assert_eq!(
         site_of("https://accounts.google.com@evil.example/").as_deref(),
@@ -2366,7 +2476,7 @@ fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
         Some(LeadNote::RemoteLoopback {
             port: 8123,
             tunnel: TunnelOffer::Offered,
-            host: HostText::from_host("remote\u{202e}")
+            host: tunnel.from.host.clone()
         })
     );
     assert_eq!(tunnel.answers[2].label, AnswerLabel::Words("Deny"));
@@ -2379,7 +2489,7 @@ fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
         Some(LeadNote::RemoteLoopback {
             port: 80,
             tunnel: TunnelOffer::Offered,
-            host: HostText::from_host("remote\u{202e}")
+            host: default_port.from.host.clone()
         })
     );
 
@@ -2393,7 +2503,7 @@ fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
             linux.lead_note,
             Some(LeadNote::RemoteLoopback {
                 port,
-                host: HostText::from_host("remote\u{202e}"),
+                host: linux.from.host.clone(),
                 tunnel: TunnelOffer::NotOffered,
             }),
             "{url}"
@@ -2524,15 +2634,15 @@ fn session_cards_offer_the_own_host_grant_only_when_eligible() {
             );
             assert_eq!(
                 card.answers[own].label,
-                AnswerLabel::OnHostOnly(HostText::from_host(host))
+                AnswerLabel::OnHostOnly(card.from.host.clone())
             );
             assert_eq!(
                 card.answers[own].help,
-                AnswerHelp::OwnHost(HostText::from_host(host))
+                AnswerHelp::OwnHost(card.from.host.clone())
             );
             assert_eq!(
                 card.answers[own + 1].label,
-                AnswerLabel::FromHost(HostText::from_host(host))
+                AnswerLabel::FromHost(card.from.host.clone())
             );
             assert!(matches!(card.answers[own + 1].help, AnswerHelp::Words(help)
                 if help.contains("sessions on any host") && help.contains("sandbox or container")));
