@@ -13,6 +13,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   warning from the old Delete under the restored recipe. In review of #7217 the maintainer accepted clearing old recipe
   messages even when the import reply is lost. If the import did nothing, retrying can show the error again.
 
+## Local prompt file names
+
+- 2026-12-30 (R-039HR, R-CJ1T5) The maintainer confirmed a narrow exception to the 2026-10-01 refusal. On Unix
+  `--prompt-file` opens the exact local path and requires UTF-8 text. Errors can display distinct names alike. Source is
+  the review of `agent-cli-errors-and-help` in `efforts/user-experience-tweaks.md`.
+
 ## Dismissing tab close messages
 
 - 2026-12-30 (R-W9PAV, R-6V6DF) A double-click on Dismiss could reach a terminal or another control after the line
