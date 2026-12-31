@@ -340,6 +340,7 @@ impl Request {
             "Glob" | "Grep" => return self.search(),
             "Bash" => return self.bash(),
             "NotebookEdit" => return self.notebook_edit(),
+            "WebSearch" | "WebFetch" => return self.web(),
             _ => {}
         }
         if !matches!(input.get("file_path"), Some(Json::Text(path)) if path.starts_with('/') && !path.contains('\0'))
@@ -366,6 +367,51 @@ impl Request {
                 }),
             _ => false,
         }
+    }
+
+    /// Decide whether we can offer the literal web request for approval.
+    /// Claude interprets search filters and fetches pages. Preserve the
+    /// filters as supplied, even when a list is explicitly empty.
+    fn web(&self) -> bool {
+        let input = &self.input;
+        let supplied = |value: &Json| matches!(value, Json::Text(s) if !s.trim().is_empty() && !s.contains('\0'));
+        if self.name == "WebFetch" {
+            return input.get("prompt").is_some_and(supplied)
+                && matches!(input.get("url"), Some(Json::Text(url)) if Self::fetch_url(url))
+                && match (input.len(), input.get("offset")) {
+                    (2, None) => true,
+                    (3, Some(Json::Number(n))) => n.is_u64(),
+                    _ => false,
+                };
+        }
+
+        // Don't guess which filter wins when both have entries.
+        input.get("query").is_some_and(supplied)
+            && !matches!((input.get("allowed_domains"), input.get("blocked_domains")),
+                (Some(Json::List(a)), Some(Json::List(b))) if !a.is_empty() && !b.is_empty())
+            && input
+                .iter()
+                .all(|(key, value)| match (key.as_str(), value) {
+                    ("query", _) => true,
+                    ("allowed_domains" | "blocked_domains", Json::List(domains)) => {
+                        domains.iter().all(supplied)
+                    }
+                    _ => false,
+                })
+    }
+
+    /// Check only the scheme and authority as a base URL. A page URL
+    /// can also have a Unicode path, query and fragment. Show all of
+    /// those verbatim without parsing, resolving or opening the link.
+    fn fetch_url(url: &str) -> bool {
+        let Some((_, rest)) = url.split_once("://") else {
+            return false;
+        };
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let origin = &url[..url.len() - rest.len() + end];
+        !url.contains(['\\', ' '])
+            && !url.contains(char::is_control)
+            && farhelm_proto::recipes::check_base_url(origin).is_ok()
     }
 
     /// Only insertion has a defined target without a cell ID (the
@@ -827,6 +873,126 @@ mod tests {
                 "{ask}"
             );
             ask["mcpServer"] = json!({"source":"project","name":"files"});
+            assert!(!parse(ask).unwrap().supported_action());
+        }
+    }
+
+    /// An incomplete web request or a server tool with a familiar name
+    /// mustn't get the built-in's one-time approval. In particular, a
+    /// malformed domain filter mustn't silently turn into no filter.
+    #[farhelm_testtrace::test]
+    fn web_approval_requires_the_full_request() {
+        for (name, input, expected) in [
+            ("WebSearch", json!({"query":"rust"}), true),
+            (
+                "WebSearch",
+                json!({"query":"rust","blocked_domains":["example.org"]}),
+                true,
+            ),
+            ("WebSearch", json!({"query":" "}), false),
+            ("WebSearch", json!({"query":"a\0b"}), false),
+            ("WebSearch", json!({"query":"rust","other":true}), false),
+            (
+                "WebSearch",
+                json!({"query":"rust","allowed_domains":"example.org"}),
+                false,
+            ),
+            (
+                "WebSearch",
+                json!({"query":"rust","blocked_domains":null}),
+                false,
+            ),
+            (
+                "WebSearch",
+                json!({"query":"rust","blocked_domains":[" "]}),
+                false,
+            ),
+            (
+                "WebSearch",
+                json!({"query":"rust","allowed_domains":["a\0b"]}),
+                false,
+            ),
+            ("WebSearch", json!({"allowed_domains":[]}), false),
+            (
+                "WebSearch",
+                json!({"query":"rust","allowed_domains":["example.org",null]}),
+                false,
+            ),
+            (
+                "WebSearch",
+                json!({"query":"rust","blocked_domains":["example.org/blog"],"allowed_domains":[]}),
+                true,
+            ),
+            (
+                "WebSearch",
+                json!({"query":"rust","allowed_domains":["a"],"blocked_domains":["b"]}),
+                false,
+            ),
+            (
+                "WebFetch",
+                json!({"url":"http://example.org","prompt":"read"}),
+                true,
+            ),
+            ("WebFetch", json!({"url":"https://example.org"}), false),
+            (
+                "WebFetch",
+                json!({"url":"https://example.org","prompt":" "}),
+                false,
+            ),
+            ("WebFetch", json!({"prompt":"read"}), false),
+            (
+                "WebFetch",
+                json!({"url":"https://example.org","prompt":"a\0b"}),
+                false,
+            ),
+            (
+                "WebFetch",
+                json!({"url":"https://?q=x","prompt":"read"}),
+                false,
+            ),
+            (
+                "WebFetch",
+                json!({"url":"https://example.org/?q=\n","prompt":"read"}),
+                false,
+            ),
+            (
+                "WebFetch",
+                json!({"url":"file:///a","prompt":"read"}),
+                false,
+            ),
+            (
+                "WebFetch",
+                json!({"url":"https://user@example.org","prompt":"read"}),
+                false,
+            ),
+            (
+                "WebFetch",
+                json!({"url":"https://example.org?q=x","prompt":"read"}),
+                true,
+            ),
+            (
+                "WebFetch",
+                json!({"url":"https://example.org#x","prompt":"read"}),
+                true,
+            ),
+            (
+                "WebFetch",
+                json!({"url":"https://example.org","prompt":"read","offset":-1}),
+                false,
+            ),
+            (
+                "WebFetch",
+                json!({"url":"https://example.org","prompt":"read","headers":{}}),
+                false,
+            ),
+        ] {
+            let mut ask = json!({"name":name,"input":input});
+            assert_eq!(
+                parse(ask.clone()).unwrap().supported_action(),
+                expected,
+                "{ask}"
+            );
+            ask["mcpServer"] = json!({"source":"project","name":"web"});
             assert!(!parse(ask).unwrap().supported_action());
         }
     }

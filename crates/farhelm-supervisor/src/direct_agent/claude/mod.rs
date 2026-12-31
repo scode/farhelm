@@ -1060,6 +1060,14 @@ pub(crate) mod tests {
             ("Grep", json!({"pattern":"x","-C":0})),
             ("Grep", json!({"pattern":"x","context":2})),
             (
+                "WebSearch",
+                json!({"query":"a\nb","allowed_domains":["example.org/blog","example.net"],"blocked_domains":[]}),
+            ),
+            (
+                "WebFetch",
+                json!({"url":"https://example.org/é%20b?q=1#x","prompt":"Read\nthis","offset":12}),
+            ),
+            (
                 "NotebookEdit",
                 json!({"notebook_path":"/work/a.ipynb","edit_mode":"insert",
                 "cell_type":"markdown","new_source":"# Title\nBody"}),

@@ -1630,6 +1630,12 @@ default) and deletion need a cell ID. Insertion needs a cell type and can omit t
 only `code` or `markdown` when a type is supplied. A supplied ID must be nonempty, free of control characters and at
 most 256 bytes.
 
+WebSearch needs a query. Its allowed and blocked domain filters are lists of strings. At most one can have entries.
+WebFetch needs a prompt and an HTTP or HTTPS URL without spaces, control characters or backslashes. Require a valid host
+and optional port without userinfo as in `check_base_url`. Keep the path, query and fragment. The optional offset is a
+nonnegative integer. Require nonblank strings without NUL for the search query, filter entries and fetch prompt. Show
+the exact input without opening the URL.
+
 Built-in Bash needs a nonblank command without NUL. Accept an optional description, background flag and positive integer
 timeout in milliseconds up to 600000 (7200000 in the background). Decline requests to disable the sandbox or allow
 additional domains. Explain that the command may run outside the session folder.
@@ -1858,6 +1864,7 @@ test:claude/mod.rs::root_approval_joins_the_start_in_either_order,
 test:claude/mod.rs::approval_keeps_the_complete_input, test:claude/requests.rs::bash_approval_requires_a_known_shape,
 test:claude/requests.rs::bash_refusal_keeps_domains_private,
 test:claude/requests.rs::notebook_approval_requires_a_target,
+test:claude/requests.rs::web_approval_requires_the_full_request,
 test:claude/requests.rs::file_approval_requires_a_known_shape,
 test:claude/requests.rs::search_approval_requires_a_known_shape,
 test:claude/mod.rs::retiring_root_approval_preserves_child, test:claude/mod.rs::root_denials_precede_the_next_prompt,
