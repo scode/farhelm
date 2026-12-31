@@ -4,5 +4,5 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight 64ca7c] `sleeping-host-yolo-answers.md` — Stop unseen sleeping-host wakes in YOLO Restart with…/Replace with… and let waiting-template Guarded clicks switch cleanly
 - [in-flight 82105e] `disable-starting-marked-restart.md` — Disable marked Restart/Replace while every eligible marked session is already starting
-- [pending] `credential-save-and-close-guards.md` — Disable blank credential replacements, keep and name delivery warnings, and guard editor Saves during Settings save loops
+- [in-flight 5cb43f] `credential-save-and-close-guards.md` — Disable blank credential replacements, keep and name delivery warnings, and guard editor Saves during Settings save loops
 - [pending] `duplicate-host-refusal-lookup.md` — Look up current Farhelm ID holder and render visibly-escaped IDs on Uninstall, session/checkout-cache, and container refusals
