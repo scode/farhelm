@@ -148,7 +148,8 @@ actions and ordinary answers.
 
 The child roster carries current observations only. Each row gives the child's key within this run, label, optional
 assignment, state (running, waiting, unknown, interrupted or failed) and optional start of the current interval, dated
-like other live observations. The key conveys no authority to address the child. `overflow` counts additional rows.
+like other live observations. The assignment can include the latest reported progress for that run, even when the
+original assignment is unknown. The key conveys no authority to address the child. `overflow` counts additional rows.
 `background_count` counts confirmed running children, including hidden ones, and commands that outlived their turn. A
 waiting child alone contributes nothing. With `incomplete` set, zero confirmed workers cannot establish inactivity.
 
@@ -216,6 +217,8 @@ no `if_waiting`, a waiting prompt and the older turn are both left alone. When `
 unanswered steer, stop that turn regardless of whether the steer is accepted.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::permission_choices_belong_to_one_live_offer,
+test:crates/farhelm-supervisor/src/direct_agent/claude/tasks.rs::progress_belongs_to_one_run,
+test:crates/farhelm-supervisor/src/direct_agent/claude/tasks.rs::progress_without_an_assignment,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::selection_labels_are_optional_on_snapshots_and_live_updates,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::ask_content_excludes_only_the_observation,
@@ -292,6 +295,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::carried_commands_k
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_call_started_again_with_its_ending_is_not_cancelled_with_its_turn,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_start_is_the_running_call_again_or_a_new_call_once_it_ended,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_before_its_calls_start_names_the_call_the_start_joins,
+test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::root_approval_joins_the_start_in_either_order,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_after_its_call_ended_names_a_call_of_its_own,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_a_call_farhelm_ended_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::runs_with_their_own_tags_never_share_a_stream_id,

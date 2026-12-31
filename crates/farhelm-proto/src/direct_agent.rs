@@ -829,6 +829,9 @@ pub struct Subagents {
 pub struct Subagent {
     pub key: u64,
     pub label: String,
+    /// What this run was asked to do, for display only. A roster update
+    /// can add or replace a progress report here. When the assignment
+    /// is unknown, the report can be the entire text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignment: Option<String>,
     pub state: SubagentState,

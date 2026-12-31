@@ -812,6 +812,31 @@ mod tests {
         }
     }
 
+    /// Progress can be the only clue to what a child is doing. Keep it
+    /// visible when the start description is empty.
+    #[farhelm_testtrace::test]
+    fn progress_without_an_assignment() {
+        let mut tasks = Tasks::default();
+        let mut out = Effects::observed(10);
+        let start = json!({"subtype":"task_started","task_id":"a","run_id":"1",
+            "task_type":"local_agent","description":""});
+        tasks.observe(&start, &mut out).unwrap();
+        assert_eq!(tasks.snapshot().rows[0].assignment, None);
+
+        let progress = json!({"subtype":"task_progress","task_id":"a","run_id":"1",
+            "description":"Checking links","tool_uses":1,"duration_ms":10});
+        let mut out = Effects::observed(20);
+        tasks.observe(&progress, &mut out).unwrap();
+        let view = tasks.snapshot();
+        assert_eq!(
+            view.rows[0].assignment.as_deref(),
+            Some("1 tool call · Checking links")
+        );
+        assert!(
+            matches!(out.events.last(), Some(DirectAgentOutput::SubagentsUpdated(v)) if *v == view)
+        );
+    }
+
     /// The last reported tool isn't necessarily still running. Keep
     /// its attribution through adoption, but never across a new run.
     #[farhelm_testtrace::test]
