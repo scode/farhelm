@@ -7,6 +7,7 @@ import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { once } from "node:events";
+import { isDeepStrictEqual } from "node:util";
 
 const limit = 1024 * 1024;
 const callbacks = new Map();
@@ -53,8 +54,17 @@ process.on("SIGHUP", () => stop(0));
 /** Rust cannot decode unpaired surrogates, even escaped in JSON. Never
  * silently change a key or value on its way to an approval dialog. */
 function encode(frame) {
-  return JSON.stringify({ v: 1, ...frame }, (key, value) => {
+  const parents = [];
+  return JSON.stringify({ v: 1, ...frame }, function (key, value) {
     if (!key.isWellFormed() || (typeof value === "string" && !value.isWellFormed())) throw Error();
+    // The replacer's receiver is the containing object. Track just the
+    // current path so even a wide input costs little to check. Refuse
+    // locally before serde_json's 128th container would end the Query.
+    if (value !== null && typeof value === "object") {
+      while (parents.length && parents.at(-1) !== this) parents.pop();
+      if (parents.length >= 127) throw Error();
+      parents.push(value);
+    }
     return value;
   }) + "\n";
 }
@@ -223,6 +233,13 @@ async function* prompts() {
   }
 }
 
+/** JSON can silently drop a property, turn negative zero into zero or
+ * replace a non-finite number with null. Only absent optional fields may disappear.
+ * Check again on reply since the SDK still owns the objects it passed. */
+function matchesRequest(request, sent) {
+  return Object.entries(request).every(([key, value]) => isDeepStrictEqual(value, sent[key]));
+}
+
 /** Bind each one-shot reply to the exact invocation, even if the SDK
  * reuses a tool ID. An abort and an answer race on the same map entry. */
 function canUseTool(
@@ -254,6 +271,7 @@ function canUseTool(
     try {
       line = encode(request);
       if (Buffer.byteLength(line) > limit) reason = "size";
+      else if (!matchesRequest(request, JSON.parse(line))) reason = "encoding";
     } catch {
       reason = "encoding";
     }
@@ -276,13 +294,20 @@ function canUseTool(
     function finish(action, answers) {
       callbacks.delete(id);
       signal.removeEventListener("abort", abort);
+      // Return a private copy of what was shown. A later SDK mutation
+      // mustn't change what the approval covers, even after resolve().
+      const sent = action === "deny" ? undefined : JSON.parse(line);
+      if (!sent || !matchesRequest(request, sent)) {
+        resolve(denied);
+        return "deny";
+      }
       if (action === "allow" && name !== "AskUserQuestion") {
-        resolve({ behavior: "allow", updatedInput: input });
+        resolve({ behavior: "allow", updatedInput: sent.input });
       } else if (
         action === "answer" && name === "AskUserQuestion" && agentID === undefined && !mcpServer &&
         answers && typeof answers === "object" && !Array.isArray(answers) && Object.keys(answers).length
       ) {
-        resolve({ behavior: "allow", updatedInput: { ...input, answers } });
+        resolve({ behavior: "allow", updatedInput: { ...sent.input, answers } });
       } else {
         resolve(denied);
         return "deny";
@@ -594,7 +619,7 @@ function eventLine(event) {
     const line = encode(frame);
     if (Buffer.byteLength(line) <= limit) return line;
   } catch {
-    // Tool inputs can contain strings that have no UTF-8 representation.
+    // A tool input can be too deeply nested or contain invalid Unicode.
   }
   for (const block of event.blocks ?? []) {
     if (block.type === "tool_use") {

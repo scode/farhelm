@@ -138,10 +138,29 @@ export function query({ prompt, options }) {
           yield {type:"result",origin:{kind:"task-notification"},result_index:3};
           continue;
         }
+        if (message.message.content === "exact") {
+          const ask = input => options.canUseTool("Write", input, {
+            signal:new AbortController().signal, toolUseID:"w", requestId:"r"
+          });
+          for (const input of [{nested:{lost:undefined}}, {list:[Infinity]}, {offset:-0}]) {
+            yield {type:"result",subtype:(await ask(input)).behavior};
+          }
+          for (const change of [true,false]) {
+            const input = {nested:{path:"shown"}};
+            const pending = ask(input);
+            if (change) input.nested.path = "changed";
+            const result = await pending;
+            input.nested.path = "later";
+            yield {type:"result",subtype:result.behavior,
+              is_error:result.behavior==="allow" && result.updatedInput.nested.path!=="shown"};
+          }
+          continue;
+        }
         if (message.message.content === "limits") {
           const control = new AbortController();
           const ask = (toolUseID,input) => options.canUseTool("Write",input,{signal:control.signal,toolUseID});
-          for (const input of [{data:"x".repeat(1048576)},{"\\ud800":1},{data:"\\ud800"}]) {
+          const deep = Array.from({length:128}).reduce(value => [value], "nested");
+          for (const input of [{data:"x".repeat(1048576)},{"\\ud800":1},{data:"\\ud800"},{deep}]) {
             yield {type:"assistant",message:{content:[{type:"tool_use",name:"Write",id:"w",input}]}};
             yield {type:"result",subtype:(await ask("w",input)).behavior};
           }
@@ -153,8 +172,10 @@ export function query({ prompt, options }) {
         }
         if (message.message.content === "questions") {
           for (const agentID of [undefined,undefined,undefined,"child"]) {
-            const result = await options.canUseTool("AskUserQuestion",{questions:[{question:"Which?"}]},
+            const input = {questions:[{question:"Which?"}]};
+            const result = await options.canUseTool("AskUserQuestion",input,
               {signal:new AbortController().signal,toolUseID:"q",agentID});
+            input.questions[0].question = "changed";
             yield {type:"result",subtype:result.behavior,is_error:result.behavior==="allow" &&
               (result.updatedInput.answers["Which?"]!=="A" || result.updatedInput.questions[0].question!=="Which?")};
           }
@@ -568,7 +589,7 @@ test("only reply text crosses the partial message stream", { timeout: 5000 }, as
 // omission must neither end the Query nor authorize a partial input.
 test("reject unrepresentable and excess requests", { timeout: 5000 }, async (t) => {
   const f = await scenario(t, "limits");
-  for (const reason of ["size", "encoding", "encoding"]) {
+  for (const reason of ["size", "encoding", "encoding", "encoding"]) {
     assert.deepEqual((await f.next()).event.blocks, [{ type: "tool_use", id: "w", name: "Write", omitted: true }]);
     assert.deepEqual(await f.next(), { v: 1, type: "refused", reason, toolUseID: "w" });
     assert.equal((await f.next()).event.subtype, "deny");
@@ -581,6 +602,24 @@ test("reject unrepresentable and excess requests", { timeout: 5000 }, async (t) 
   assert.deepEqual(await f.next(), { v: 1, type: "refused", reason: "count", toolUseID: "16" });
   assert.equal((await f.next()).event.subtype, "deny");
   for (let i = 0; i < 16; i++) assert.equal((await f.next()).type, "withdraw");
+});
+
+// A one-time grant covers only the input that made it across the pipe.
+// Check both the adapter receipt and what the SDK sees after mutation.
+test("permission input survives JSON and stays fixed through approval", { timeout: 5000 }, async (t) => {
+  const f = await scenario(t, "exact");
+  for (let i = 0; i < 3; i++) {
+    assert.deepEqual(await f.next(), { v: 1, type: "refused", reason: "encoding", toolUseID: "w" });
+    assert.equal((await f.next()).event.subtype, "deny");
+  }
+  for (const behavior of ["deny", "allow"]) {
+    const request = await f.next();
+    assert.equal(request.type, "request");
+    assert.deepEqual(request.input, { nested: { path: "shown" } });
+    f.send("reply", { id: request.id, action: "allow" });
+    assert.deepEqual(await f.next(), { v: 1, type: "reply", id: request.id, found: true, behavior });
+    assert.deepEqual((await f.next()).event, { type: "result", subtype: behavior, is_error: false });
+  }
 });
 
 // A generic permission grant carries no answer. Even a real answer is
