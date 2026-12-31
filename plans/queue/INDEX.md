@@ -15,6 +15,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 92ad00] `marked-session-clicks.md` — Require a fresh click when marked session actions change.
 - [in-flight 909b89] `rename-keeps-session-warnings.md` — Keep lost status and permission warnings through Rename.
 - [pending] `cancelled-composition-and-literal-prompts.md` — Keep returned and recalled messages literal after cancelling composition.
-- [pending] `host-identity-and-retry-guidance.md` — Explain duplicate host IDs and pin the existing Retry schedule.
+- [in-flight 4c93c1] `host-identity-and-retry-guidance.md` — Explain duplicate host IDs and pin the existing Retry schedule.
 - [pending] `agent-prompt-path-and-retry.md` — Document local prompt files and retries after lost replies.
 - [pending] `settings-save-and-warning-feedback.md` — Keep credential delivery warnings visible and clarify Settings feedback.
