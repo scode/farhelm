@@ -661,8 +661,22 @@ pub(crate) fn session_gone(id: RecordingId, cx: &mut App) {
 
 /// Hide the notice until the recording stops again, saving it first fails or Farhelm restarts.
 /// The recording stays. If its session goes away, the notice is the only way back and can't be hidden.
-pub(crate) fn dismiss(id: RecordingId, cx: &mut App) {
-    change(id, cx, |recording| recording.dismissed = true);
+/// A failed write can reach the holder before the window redraws. In that interval even a press
+/// on the last frame shown would hide a warning the user hasn't seen.
+pub(crate) fn dismiss(id: RecordingId, shown_saved: bool, cx: &mut App) {
+    change(id, cx, |recording| {
+        if recording.saved == shown_saved {
+            recording.dismissed = true;
+        }
+    });
+}
+
+/// Let a test deliver the writer's first failure before GPUI gets a chance to redraw.
+#[cfg(test)]
+pub(crate) fn report_save_failure(id: RecordingId, cx: &mut App) {
+    holder(cx)
+        .unwrap()
+        .update(cx, |holder, cx| holder.not_saved(id.0, cx));
 }
 
 /// The user pressed Discard on a kept recording. The button can be a frame behind a Send or a Continue, so this does

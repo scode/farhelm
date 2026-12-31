@@ -58,12 +58,14 @@ connection for dictation.
   was recovered and audio may be missing. With several, the one shown stays until the user deals with it, and later ones
   wait behind it. While that isn't shown, a window notice names it and gives the same warning. Hide notice lasts until
   the recording stops again (including a cancelled continuation), saving it first fails or Farhelm restarts, unless the
-  session is gone. If the session is gone, the notice still warns and offers to send it to the open session if its agent
-  accepts dictation. A kept recording is never sent unasked. Later clicks of a double-click cannot operate kept Discard,
-  Continue or Send, or live Send or Cancel while opening the microphone or listening. A continued recording also stays
-  local at ten minutes of audio, with no further continuation (R-MC1DX). If saving fails, say that quitting loses the
-  recording, on the bar also for one it isn't showing. Farhelm saves it privately on this computer until delivery or
-  discard.
+  session is gone. Hide notice requires a press begun on the same recording with its current save status already shown.
+  If saving fails before release, even before the next redraw, require a fresh press after the warning appears. Keep
+  keyboard focus on Hide notice if it was there. If the session is gone, the notice still warns and offers to send it to
+  the open session if its agent accepts dictation. A kept recording is never sent unasked. Later clicks of a
+  double-click cannot operate kept Discard, Continue or Send, or live Send or Cancel while opening the microphone or
+  listening. A continued recording also stays local at ten minutes of audio, with no further continuation (R-MC1DX). If
+  saving fails, say that quitting loses the recording, on the bar also for one it isn't showing. Farhelm saves it
+  privately on this computer until delivery or discard.
 - R-MC1DX: Send closes the microphone and uploads a WAV as a temporary prompt attachment. Until delivery, keep the local
   recording under R-3J7J9. If a listening microphone doesn't close within ten seconds of Send, send nothing, keep the
   recording and say so (R-3J7J9). If the upload fails, keep the recording with the reason, Send to retry and Discard. If
@@ -377,7 +379,9 @@ the reason, with Open session, Discard and, set apart from it, Hide notice. Open
 Leave it out when that is already open, as behind an unavailable card. Hide notice discards nothing. It hides the notice
 until the recording stops again, saving it first fails or Farhelm restarts. Cancelling a continuation counts as stopping
 again. After that first failure the notice returns with the warning that quitting loses the recording, and can be hidden
-again.
+again. Hide notice requires a press begun on the same recording with its current save status already shown. If saving
+fails before release, even before the next redraw, require a fresh press after the warning appears. Keep keyboard focus
+on Hide notice if it was there.
 
 If the session is gone, nothing else can show the recording. The notice says so, comes back even after Hide notice, and
 can't be hidden. It offers Discard and to send the recording to the open session, by its title if any. With no running
@@ -416,6 +420,8 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_choice_continues_
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_continue_adds_to_a_kept_recording,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_brings_back_a_hidden_notice,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_failed_save_brings_back_a_hidden_notice_once,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hide_checks_for_failure_before_redraw,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hide_requires_a_new_press_after_redraw,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_discarding_deletes_the_recording_from_disk,
 test:crates/gui/farhelm-gui/src/bootstrap.rs::quit_stops_recording_before_host_cleanup,
 test:crates/gui/farhelm-gui/src/voice/tests.rs::quit_finishes_discard_in_order,

@@ -39,7 +39,7 @@ pub struct KeptRecording {
     /// `None` for a session without a title.
     title: Option<HostText>,
     length: Duration,
-    saved: bool,
+    pub(crate) saved: bool,
     incomplete: bool,
     place: Place,
 }
@@ -182,7 +182,12 @@ fn send_to(sentence: HostSentence, title: &HostText) -> HostSentence {
 
 /// Once the session is gone nothing else shows the recording, so the notice can't be hidden. On either notice,
 /// the next recording can slide under the pointer between clicks. Guard the actions on the recording (R-6V6DF).
-pub(crate) fn banner(kept: &KeptRecording, words: HostSentence) -> Banner {
+/// The main view supplies `hide` because it knows which save status the window showed before the press.
+pub(crate) fn banner(
+    kept: &KeptRecording,
+    words: HostSentence,
+    hide: impl Fn(&mut App) + 'static,
+) -> Banner {
     let id = kept.id;
     let button = |action: &str, label: &'static str, help: &'static str| {
         Button::new(
@@ -220,7 +225,7 @@ pub(crate) fn banner(kept: &KeptRecording, words: HostSentence) -> Banner {
                     "Hide notice",
                     "Hide this notice and keep the recording in its session",
                 )
-                .on_click(move |_, _, cx| recordings::dismiss(id, cx)),
+                .on_click(move |_, _, cx| hide(cx)),
             )
         }
         Place::Gone {
