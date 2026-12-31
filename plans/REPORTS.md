@@ -6,3 +6,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`safe-return-to-chat-and-dictation`](reports/safe-return-to-chat-and-dictation.report.md) landed 2026-12-31 in #7496, #7500: Return safely from approvals and keep new dictation failures visible.
 - [`clear-stale-recipe-messages`](reports/clear-stale-recipe-messages.report.md) landed 2026-12-31 in #7497: Clear obsolete recipe messages after import.
 - [`verify-app-after-reboot`](reports/verify-app-after-reboot.report.md) landed 2026-12-31 in #7494: Check the Mac app after reboot before manual removal.
+- [`show-setup-before-launch`](reports/show-setup-before-launch.report.md) landed 2026-12-31 in #7499: Show filled setups and tab changes before a separate launch.

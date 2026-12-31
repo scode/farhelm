@@ -50,3 +50,27 @@ and for custom agents. The recheck found no remaining product issue. I made the 
 a change from a default folder cannot mask the bug. I skipped the wording review because no in-app text changed.
 Whole-stack spec review covered both shards at 865ee1fe. I corrected three missing rule references and a test comment
 locally, verified the final routing and reran formatting and spec checks. No runtime behavior changed after review.
+
+### Landing
+
+The rebase kept the new Claude folder checks and the wait for the filled form to appear. Changing the folder, choosing a
+recent setup and switching tabs all invalidate a press begun on the old form. Clearing a stale recipe message after
+import still works independently. No further fix was needed.
+
+This round covered approval and dictation controls, recipe imports, Mac removal advice, launcher setup, marked actions,
+CLI prompt paths and retries, and Settings feedback. I ran full independent spec reviews on each rebased plan and
+checked how the changes work together, including the Claude work on main.
+
+On Linux x86-64, `python3 scripts/record-test-run.py` recorded two runs of
+`cargo nextest run --locked -p farhelm-supervisor -p farhelm-gui --lib -E '<selection>'` with four slots and no retries.
+The first passed 3,164 tests at `bc1cf4b5` (run `77397d34-388d-4e55-9790-4f4e453e532e`). After the landing fixes I reran
+the selection and added permission Copy, steering and chat questions. All 3,270 passed at `aed379d0`, the same tree as
+`04224be1` (run `210e074d-c9fb-43fb-a439-078cff66e761`). No selected test skipped at runtime. The final selection was
+
+`test(/^installation::/) | test(/^settings::/) | test(/^launcher::/) | test(/^operations::/) | test(/^session_list::bulk/) | test(/^session_list::marking_tests::/) | test(/^approvals::/) | test(/^session_pane::/) | test(/^voice::/) | test(/^focus/) | test(/^layers::/) | test(enter_on_a_recent_setup) | test(approval) | test(dictation) | test(credential_delivery) | test(recording) | test(return_focus) | test(permission_copy) | test(steering) | test(/^direct_agent::tests::questions::/)`
+
+The final tree passed `git diff --check`, `cargo fmt --all -- --check`, `dprint check` on changed Markdown, the test
+delay, instruction, TODO and changelog checks and `scripts/spec-for check` (370 warnings, no errors). I used no earlier
+test results in place of these runs. I skipped unrelated suites and screenshots because the fixes concern input timing
+and a warning outside the captured scenes. The Mac change is advice only, so I didn’t install or reboot. The CLI plan
+changed only written rules.
