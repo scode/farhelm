@@ -16,7 +16,8 @@ use super::draft::LaunchDraft;
 use super::launch_tests::creates;
 use super::view_tests::{
     Field, answer_catalog, click_in_body, codex, draft, field_words, fixture_hosts, focused,
-    has_node, launch_help, launcher_on, model_catalog, model_text, name_of, shown_refusal,
+    has_node, launch_help, launcher_on, model_catalog, model_text, name_of, selected_state,
+    shown_refusal,
 };
 use crate::test_support::{self, keys, settle};
 
@@ -67,9 +68,7 @@ fn new_form(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
 /// A Clone of a Guarded Codex session on gpt-5, the model catalog read: a complete draft with a model already in it,
 /// so a launch that leaves the typed one out is seen to send gpt-5.
 fn clone_form(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
-    let source =
-        super::draft_tests::session(codex(Some("gpt-5"), None, Some(LaunchPermission::Guarded)));
-    let (mut helm, cx) = launcher_on(cx, LaunchDraft::clone_of(&source, Some(1)));
+    let (mut helm, cx) = clone_with_id(cx, "gpt-5");
     answer_catalog(&mut helm, cx, Some(model_catalog()));
     assert_eq!(
         model_text(cx),
@@ -794,7 +793,10 @@ fn typing_again_replaces_the_model_shown(cx: &mut TestAppContext) {
             match first {
                 "click" => {
                     click_in_body(cx, "launcher-model");
-                    assert_eq!(model_text(cx), "", "a click empties the field");
+                    assert_eq!(
+                        model_text(cx),
+                        if ended_by == "enter" { "first" } else { "" }
+                    );
                     assert!(has_node(cx, "launcher-model-list"), "and opens its list");
                 }
                 "home" => keys(cx, "home"),
@@ -816,6 +818,117 @@ fn typing_again_replaces_the_model_shown(cx: &mut TestAppContext) {
             );
         }
     }
+}
+
+/// Open a Clone with an applied Codex id before the model list answers. This lets the test decide when an id
+/// becomes known to the launcher without typing it as a query first.
+fn clone_with_id<'a>(
+    cx: &'a mut TestAppContext,
+    id: &str,
+) -> (FakeHelm, &'a mut VisualTestContext) {
+    let source =
+        super::draft_tests::session(codex(Some(id), None, Some(LaunchPermission::Guarded)));
+    let (helm, cx) = launcher_on(cx, LaunchDraft::clone_of(&source, Some(1)));
+    assert_eq!(model_text(cx), id);
+    (helm, cx)
+}
+
+/// A custom id has no row to pick again. Focusing Model selects it for Copy without filtering the rows, then
+/// Left, Right or another click places the caret for a correction without retyping the rest of the id.
+#[gpui::test]
+fn an_applied_custom_id_can_be_copied_and_edited(cx: &mut TestAppContext) {
+    for (place, expected) in [("left", "xmine"), ("right", "minex"), ("click", "minex")] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = clone_with_id(&mut app, "mine");
+        answer_catalog(&mut helm, cx, Some(model_catalog()));
+        click_in_body(cx, "launcher-model");
+        assert!(focused(cx, Field::Model));
+        assert_eq!(model_text(cx), "mine");
+        assert!(has_node(cx, "launcher-model-option-Codex-gpt-5"));
+        cx.update(|window, cx| window.dispatch_action(Box::new(gpui_component::input::Copy), cx));
+        settle(cx);
+        let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(copied.as_deref(), Some("mine"));
+        if place == "click" {
+            // The middle of the field is beyond the end of this short id.
+            click_in_body(cx, "launcher-model");
+        } else {
+            keys(cx, place);
+        }
+        cx.simulate_input("x");
+        settle(cx);
+        keys(cx, "enter");
+        assert_eq!(draft(cx).agent.model.as_deref(), Some(expected), "{place}");
+    }
+}
+
+/// A stored id can happen to be a family word. Enter without an edit must keep that literal choice even when
+/// the launcher couldn't yet turn a typed family word into a model.
+#[gpui::test]
+fn a_kept_family_word_never_waits_for_the_catalog(cx: &mut TestAppContext) {
+    for failed in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = clone_with_id(&mut app, "sol");
+        if failed {
+            answer_catalog(&mut helm, cx, None);
+            assert!(has_node(cx, "launcher-catalog-error"));
+        }
+        click_in_body(cx, "launcher-model");
+        assert!(focused(cx, Field::Model) && has_node(cx, "launcher-model-list"));
+        assert_eq!(model_text(cx), "sol");
+        assert_eq!(
+            name_of(cx, "launcher-model-hint").as_deref(),
+            Some("0 for Codex")
+        );
+        keys(cx, "enter");
+        assert_eq!(reason(cx), None);
+        assert!(!has_node(cx, "launcher-model-list"));
+        assert_eq!(draft(cx).agent.model.as_deref(), Some("sol"));
+    }
+}
+
+/// A late catalog can identify a kept id as a catalog model. It must leave both the initial selection and a caret
+/// the user has already moved intact, or the next edit could apply a different model.
+#[gpui::test]
+fn a_catalog_answer_leaves_the_kept_ids_selection_alone(cx: &mut TestAppContext) {
+    for (move_caret, expected) in [(false, "x"), (true, "xgpt-5")] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = clone_with_id(&mut app, "gpt-5");
+        click_in_body(cx, "launcher-model");
+        assert!(focused(cx, Field::Model));
+        assert_eq!(model_text(cx), "gpt-5");
+        if move_caret {
+            keys(cx, "left");
+        }
+        answer_catalog(&mut helm, cx, Some(model_catalog()));
+        assert!(has_node(cx, "launcher-model-option-Codex-gpt-5-mini"));
+        assert_eq!(model_text(cx), "gpt-5");
+        cx.simulate_input("x");
+        settle(cx);
+        assert_eq!(model_text(cx), expected);
+    }
+}
+
+/// A kept id is no query, but Enter still acts on an explicit highlight. If that row vanished, report the loss
+/// and keep the original id editable instead of quietly closing the list.
+#[gpui::test]
+fn a_vanished_highlight_is_reported_over_a_kept_id(cx: &mut TestAppContext) {
+    let (mut helm, cx) = clone_with_id(cx, "mine");
+    answer_catalog(&mut helm, cx, Some(model_catalog()));
+    click_in_body(cx, "launcher-model");
+    assert!(focused(cx, Field::Model));
+    keys(cx, "down down");
+    let row = "launcher-model-option-Codex-gpt-5";
+    assert_eq!(selected_state(cx, row), Some(true));
+    super::folder_default_tests::edit_draft(cx, |draft| {
+        draft.agent.harness = Some(LaunchHarness::Claude);
+    });
+    assert!(has_node(cx, "launcher-model-list") && !has_node(cx, row));
+    keys(cx, "enter");
+    assert_eq!(reason(cx).as_deref(), Some(ROW_GONE));
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("mine"));
+    assert_eq!(model_text(cx), "mine");
+    assert!(has_node(cx, "launcher-model-list"));
 }
 
 /// A message is about a row or a text, and goes with it. With nothing left in the field to correct it would refuse
@@ -1272,7 +1385,7 @@ fn another_app_and_back_leaves_the_field_as_it_was(cx: &mut TestAppContext) {
 /// Coming back to another control is leaving the field, though the field gets no focus event for it: the text is settled
 /// (R-BFTM7), and the next visit to the field is an ordinary one. Specified, in a Clone of a gpt-5 session: `my-model`
 /// typed, another app, and the window active again with focus in the name field chooses `my-model` and closes the list; a
-/// click on the model field then empties it and opens the list. Both for a click on the name field that brings the
+/// click on the model field then keeps the custom ID and opens the list. Both for a click on the name field that brings the
 /// window back, and for focus that moved there without a press, which only the row's own check can notice.
 #[gpui::test]
 fn coming_back_to_another_control_leaves_the_field(cx: &mut TestAppContext) {
@@ -1307,7 +1420,7 @@ fn coming_back_to_another_control_leaves_the_field(cx: &mut TestAppContext) {
         assert_eq!(model_text(cx), "my-model");
         assert!(!has_node(cx, "launcher-model-list"));
         click_in_body(cx, "launcher-model");
-        assert_eq!(model_text(cx), "");
+        assert_eq!(model_text(cx), "my-model");
         assert!(has_node(cx, "launcher-model-list"));
     }
 }

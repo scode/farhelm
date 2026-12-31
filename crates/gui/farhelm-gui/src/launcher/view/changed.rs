@@ -61,17 +61,20 @@ impl Launcher {
         };
         let words = HostSentence::new(field.id()).text("● Changed");
         let words = match (&restart.baseline, field) {
-            (RestartBaseline::Agent(stored), Changed::Model) => {
-                (self.draft.agent.model != stored.model).then(|| {
+            (RestartBaseline::Agent(stored), Changed::Model) => self
+                .held_marker(field)
+                .unwrap_or(self.draft.agent.model != stored.model)
+                .then(|| {
                     let words = words.text(" · was ");
                     match &stored.model {
                         Some(model) => words.host(&HostText::from_host(model.as_str())),
                         None => words.text("default"),
                     }
-                })?
-            }
-            (RestartBaseline::Agent(stored), Changed::Effort) => {
-                (self.draft.agent.effort_value() != stored.effort).then(|| {
+                })?,
+            (RestartBaseline::Agent(stored), Changed::Effort) => self
+                .held_marker(field)
+                .unwrap_or_else(|| self.draft.agent.effort_value() != stored.effort)
+                .then(|| {
                     let words = words.text(" · was ");
                     match stored.effort.as_ref() {
                         Some(value) if stored.harness.uses_custom_catalog() => {
@@ -81,8 +84,7 @@ impl Launcher {
                             words.text(effort_word(previous.and_then(|value| value.known())))
                         }
                     }
-                })?
-            }
+                })?,
             (RestartBaseline::Agent(stored), Changed::Permissions) => {
                 (self.draft.agent.permissions != stored.permissions).then(|| {
                     words.text(format!(" · was {}", permission_word(stored.permissions)))

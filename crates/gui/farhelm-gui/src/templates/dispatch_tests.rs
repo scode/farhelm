@@ -1953,6 +1953,49 @@ fn a_templates_model_shows_in_the_emptied_field(cx: &mut TestAppContext) {
     assert_eq!(launcher::view_tests::field_words(cx), ["gpt-x"]);
 }
 
+/// A shortcut leaves focus in the open Model field. Once it changes the model, the next keystroke must replace
+/// the template's custom id or start in an empty field showing its catalog choice as a placeholder.
+#[gpui::test]
+fn a_template_replaces_a_kept_custom_id_in_the_open_list(cx: &mut TestAppContext) {
+    use launcher::view_tests::{Field, click_in_body, draft, field_words, focused, model_text};
+
+    for (id, editable) in [("gpt-x", ""), ("other-id", "other-id")] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window(&mut app, Some("replacement"));
+        push(
+            &mut helm,
+            cx,
+            templates_with(template(
+                "replacement",
+                TemplateFields {
+                    model: Some(Some(id.into())),
+                    ..Default::default()
+                },
+            )),
+        );
+        open_new(&mut helm, cx);
+        test_support::click(cx, "launcher-harness-Codex");
+        click_in_body(cx, "launcher-model");
+        assert!(focused(cx, Field::Model));
+        cx.simulate_input("mine");
+        settle(cx);
+        keys(cx, "enter");
+        assert_eq!(draft(cx).agent.model.as_deref(), Some("mine"));
+        click_in_body(cx, "launcher-model");
+        assert!(cx.debug_bounds("launcher-model-list").is_some());
+        assert_eq!(model_text(cx), "mine");
+        chord(cx);
+        assert!(focused(cx, Field::Model));
+        assert!(cx.debug_bounds("launcher-model-list").is_some());
+        assert_eq!(draft(cx).agent.model.as_deref(), Some(id));
+        assert_eq!(field_words(cx), [id]);
+        assert_eq!(model_text(cx), editable);
+        cx.simulate_input("next");
+        settle(cx);
+        assert_eq!(model_text(cx), "next");
+    }
+}
+
 /// Choosing a custom agent by template gives it the model text that had no agent to go to (R-VBXRE, R-BFTM7).
 /// Specified, in New with `my-model` typed, refused for want of an
 /// agent type: a template that only names a registered custom agent gives that agent `my-model`; one that also names a
