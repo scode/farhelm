@@ -13,7 +13,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `show-setup-before-launch.md` — Show filled setups and tab changes before a separate launch.
 - [complete] `marked-session-clicks.md` — Require a fresh click when marked session actions change.
 - [blocked] `rename-keeps-session-warnings.md` — Keep lost status and permission warnings through Rename.
-- [pending] `cancelled-composition-and-literal-prompts.md` — Keep returned and recalled messages literal after cancelling composition.
+- [in-flight 3b71a0] `cancelled-composition-and-literal-prompts.md` — Keep returned and recalled messages literal after cancelling composition.
 - [in-flight 4c93c1] `host-identity-and-retry-guidance.md` — Explain duplicate host IDs and pin the existing Retry schedule.
 - [complete] `agent-prompt-path-and-retry.md` — Document local prompt files and retries after lost replies.
 - [complete] `settings-save-and-warning-feedback.md` — Keep credential delivery warnings visible and clarify Settings feedback.
