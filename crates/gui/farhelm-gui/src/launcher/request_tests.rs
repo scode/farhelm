@@ -1008,8 +1008,8 @@ fn a_named_conversation_alone_restarts_the_stored_launch() {
     assert_eq!(body.conversation.as_deref(), Some("named-conversation"));
 }
 
-/// Restart with refuses an edited command the shared rule refuses, but only once something was edited; and its host
-/// reasons name the held source host rather than asking for another (the old app's words).
+/// Restart with has two command fields. An edit must get the shared validator's reason for the right one,
+/// unless the held host itself is unavailable. An untouched launch still asks for an edit first.
 #[test]
 fn restart_with_names_its_command_and_host_problems() {
     let hosts = hosts();
@@ -1033,12 +1033,20 @@ fn restart_with_names_its_command_and_host_problems() {
             .as_deref(),
         Some("Change a setting before restarting")
     );
+    draft.edit_command("claude".into());
+    assert_eq!(
+        draft
+            .refusal(target(&hosts, None), Some(&launch))
+            .as_deref(),
+        Some("Command must contain {farhelm_args} as a whole argument")
+    );
+    draft.edit_command("claude {farhelm_args}".into());
     draft.edit_command_resume("claude --resume '{conversation}' {farhelm_args}".into());
     assert_eq!(
         draft
             .refusal(target(&hosts, None), Some(&launch))
             .as_deref(),
-        Some("Correct the command before restarting")
+        Some("Resume command: write {conversation} unquoted as its own word")
     );
 
     draft.host = Some(2);

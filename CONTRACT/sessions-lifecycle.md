@@ -546,6 +546,7 @@ An invalid edit leaves the agent running.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::restart_with_refuses_a_bundle_loading_would_refuse_and_stops_nothing,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_explains_each_command_mistake_before_stopping,
 review
 
 ### R-QV5GD: The held folder and the folder default
