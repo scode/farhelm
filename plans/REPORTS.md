@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`idle-chat-stop-reject-message`](reports/idle-chat-stop-reject-message.report.md) landed 2026-12-29 in #7273: Reject incoming chat messages once Stop passes its idle check.
 - [`voice-upload-in-prompt-history`](reports/voice-upload-in-prompt-history.report.md) landed 2026-12-29 in #7279: Keep a voice recording on the saved-recording bar when its owning draft moved into prompt history before upload finished.
 - [`ime-cancel-upload-returned-clear`](reports/ime-cancel-upload-returned-clear.report.md) landed 2026-12-29 in #7280: Keep returned /clear messages literal when an upload finishes during IME composition.
 - [`host-takeover-mid-clear-hold`](reports/host-takeover-mid-clear-hold.report.md) landed 2026-12-29 in #7283: Return /clear-held chat prompts as unsent drafts when another Farhelm installation takes over a host.
