@@ -316,36 +316,61 @@ Keep the heading and enforcement.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-31 (claim 909b89).
+### 2026-12-31: answer to a blocked question
 
-### When Rename and Restart with disagree about permissions
+The question, as the executor put it:
 
-Today a delayed **Rename** reply can turn the session's shield green, suggesting permission checks are on when the agent
-may bypass them. The draft fixes that but has a problem in the other direction.
+> Blocked on 2026-12-31 (claim 909b89).
+>
+> ### When Rename and Restart with disagree about permissions
+>
+> Today a delayed **Rename** reply can turn the session's shield green, suggesting permission checks are on when the
+> agent may bypass them. The draft fixes that but has a problem in the other direction.
+>
+> You switch a session from YOLO to Guarded with **Restart with**. An older **Rename** reply arrives afterward. The
+> draft keeps the warning by putting the old YOLO settings back in the session list. If you open **Clone** before the
+> next successful check, the launcher can suggest the old command and YOLO again. The open form keeps those settings
+> even after the list corrects itself. Rename changes no running permissions. You can close and reopen Clone after the
+> list updates, or correct the settings before launching.
+>
+> The helm sees exactly the same pair of settings if you switch from Guarded to YOLO and Rename reports the new launch
+> first. Neither reply tells the helm which launch came later. Always keeping the settings already on file would leave a
+> terminal session's shield green in that case, possibly through several failed checks. Recording a screen observation
+> would falsely say the agent had shown YOLO on screen.
+>
+> Should the app warn separately while the two launches disagree? I recommend yes. Keep the recorded command and
+> settings for Clone, Replace with and Restart with. Show the warning shield on the session row with hover and screen
+> reader text like “Permission settings disagree. Check the launch settings before continuing.” This adds no prompt and
+> leaves existing launch confirmations in place. A Guarded session could show a warning through repeated failed checks.
+> In the reverse case the launcher could still suggest Guarded for a YOLO session. Check the fields before submitting,
+> or reopen the form after a fresh list or Restart reply settles the conflict. This needs a separate flag in both caches
+> and the data sent to the app, plus a change to the terminal shield. The plan currently excludes those changes.
+>
+> The narrower alternative keeps the recorded settings and accepts that green can linger when only Rename reports a YOLO
+> launch. It still preserves screen and direct agent warnings in either order. That weakens the approved rule “Missing
+> or conflicting evidence cannot establish Guarded” (R-86HKJ). I would keep that rule and add “If Rename and the
+> recorded launch disagree about bypassing permission checks, warn separately without replacing the recorded launch.”
+> Leaving the draft as it stands risks reusing an old command.
 
-You switch a session from YOLO to Guarded with **Restart with**. An older **Rename** reply arrives afterward. The draft
-keeps the warning by putting the old YOLO settings back in the session list. If you open **Clone** before the next
-successful check, the launcher can suggest the old command and YOLO again. The open form keeps those settings even after
-the list corrects itself. Rename changes no running permissions. You can close and reopen Clone after the list updates,
-or correct the settings before launching.
+The maintainer's answer:
 
-The helm sees exactly the same pair of settings if you switch from Guarded to YOLO and Rename reports the new launch
-first. Neither reply tells the helm which launch came later. Always keeping the settings already on file would leave a
-terminal session's shield green in that case, possibly through several failed checks. Recording a screen observation
-would falsely say the agent had shown YOLO on screen.
+The landing monitor is answering on the maintainer's behalf. The
+[product council](https://github.com/scode/farhelm/blob/d40900af1f5e158f20f89ffd2d5719c49689b320/product-council/decisions/2026-12-30-rename-and-terminal-permissions.md)
+was confident. Identify the launch in terminal replies too. Use the newest known launch for both the shield and the
+settings offered by Clone, Replace with and Restart with. An older Rename still supplies the title. Keep warnings
+observed during the same launch. Preserve the separate lost-status protections and prompt refresh with retries.
 
-Should the app warn separately while the two launches disagree? I recommend yes. Keep the recorded command and settings
-for Clone, Replace with and Restart with. Show the warning shield on the session row with hover and screen reader text
-like “Permission settings disagree. Check the launch settings before continuing.” This adds no prompt and leaves
-existing launch confirmations in place. A Guarded session could show a warning through repeated failed checks. In the
-reverse case the launcher could still suggest Guarded for a YOLO session. Check the fields before submitting, or reopen
-the form after a fresh list or Restart reply settles the conflict. This needs a separate flag in both caches and the
-data sent to the app, plus a change to the terminal shield. The plan currently excludes those changes.
+This expands the plan beyond the helm. Extend the ordering that landed for direct agents in #7484 to terminal sessions,
+including the supervisor and protocol changes needed to supply the launch number. Update the affected rules, tests and
+versions. Keep terminal observations distinct from direct evidence. Where conflicting older records cannot be ordered,
+warn and withhold disputed defaults until a fresh check resolves them. Do not change an open form's choices underneath
+the user.
 
-The narrower alternative keeps the recorded settings and accepts that green can linger when only Rename reports a YOLO
-launch. It still preserves screen and direct agent warnings in either order. That weakens the approved rule “Missing or
-conflicting evidence cannot establish Guarded” (R-86HKJ). I would keep that rule and add “If Rename and the recorded
-launch disagree about bypassing permission checks, warn separately without replacing the recorded launch.” Leaving the
-draft as it stands risks reusing an old command.
+The cost is a host update and possibly a delay reusing older settings when a host is unavailable. How often users hit
+this race is unknown. Choosing the riskier command could offer YOLO again after a switch to Guarded. Keeping the
+recorded command and warning separately could still suggest stale settings. Check the original assumptions against
+current main, which already addresses the direct-agent race and serializes publication in both caches.
+
+Include the original block, this choice and the tradeoff in the report as an FYI or possible follow-up.
