@@ -164,3 +164,128 @@ Recorded on Ubuntu 24.04 x86-64. Each count is for its own selection.
 Opus High reviewed each draft. The whole stack was reviewed, then verified via delta review. The final wording and
 matching test and screenshot updates were fixed and verified locally. Neon High found 17 wording issues, all addressed.
 The approved first-use disclosure is unchanged.
+
+### Landing
+
+#### Possible follow-up
+
+When a Claude (Farhelm) subagent waits for approval, the main conversation can still be working. If no other subagent or
+background command is running, Farhelm can show Waiting and let Stop or Restart interrupt that work without asking. The
+same gap was accepted for Codex (Farhelm) in [#7247](https://github.com/scode/farhelm/pull/7247/changes). The maintainer
+chose to revisit Claude after landing. One option is to track the main turn separately while a subagent waits. This
+finding comes from code review. We haven't verified it with live Claude subagents.
+
+#### What changed during landing
+
+A full independent review of the rebased stack and four rounds of focused review covered the fixes below. Reviewers also
+compared the combined changes with intervening work on main. The earlier review of the delivered stack and its tests did
+not count toward these checks.
+
+- After a reset, reconnecting cannot send a held prompt to the wrong conversation. A second reset preserves the
+  outstanding prompt record. A Guarded run still interrupts on a permission mismatch when the model is wrong too.
+- After Restart, a delayed Create, retry, Rename or permission reply could replace the new launch details or change its
+  warning. The supervisor now identifies the launch before the first mode report. Both helm caches use that information
+  to order replies. A later Rename can still supply the title. The helm also finishes publishing a refresh before a
+  competing change can write to the same cache.
+- Settings now explains which folders each Claude integration can trust. Restart with explains what to do when the model
+  or effort cannot be changed there. The wording received a separate review. We checked the updated pictures in both
+  themes and closed the reference updates and final line wrapping locally.
+
+Main also gained changes to the review page for completed efforts, follow-up items and Mac update guidance. They didn't
+affect Claude. The check inventory and TODO keep both sides.
+
+#### Checks before the first merge
+
+All of these ran on `aec6ebe0a5d29731fc65a852c8a3c9331697e4b6`. The worker ran Ubuntu 24.04 on Linux x86-64 with systemd
+and SSH to itself. The Node adapter tests ran locally.
+
+- `python3 -B scripts/claude-host-proof/run.py --driver` passed both isolated driver cases with the real SDK, the local
+  scripted provider and external networking disabled. Run `cffa8feb-c8fa-4aed-b701-872386067eae`.
+- `python3 -B probe404.py` (private desktop probe, supplied as inline Python) passed locally on the worker and over SSH
+  to that worker. With the stand-in adapter, enabling Claude created exactly one session. The first Guarded prompt got a
+  visible reply. The SSH launch restored the chosen endpoint and token after shell startup and showed the reply. Run
+  `9377a6ad-60d3-4680-a0e0-b40e9fa98139`.
+
+`cargo nextest run --locked -p farhelm-supervisor -p farhelm-helm -p farhelm-proto -p farhelm-gui -p farhelm --lib --bin farhelm -E '<focused selection>'`
+
+The Rust selection passed all 2,344 selected tests. These covered Claude's `/clear`, Restart, consent, trust, a new
+managed checkout, symlinks, a trailing slash on a folder alias and regressions for terminal Claude, Codex (Farhelm) and
+Antigravity (Farhelm). No selected test skipped at runtime. Run `6654c5e5-d704-4baf-8b06-c98fc82d50e0`.
+
+- `node --test crates/farhelm-supervisor/src/direct_agent/claude-v1.test.mjs` passed all 47 adapter tests. Run
+  `70c451b3-e418-49d6-a0bc-cf5146a41d7c`.
+- `python3 scripts/check-gui-goldens.py --jobs 16` passed all eight comparison jobs. The local collector stopped early.
+  The worker completed the run and its saved output confirmed all eight results. Run
+  `3aa3f82f-8ff8-418f-aecc-5c8fea1013ce`.
+- Spec routing, test delay rationales, agent instructions, TODO, changelog, Rust and Markdown formatting and whitespace
+  checks passed. The spec checker reported 370 warnings and the instruction checker reported two existing heading
+  warnings. No new routing warning blocked the changes.
+
+#### Checks on the final PR head
+
+Each squash merge changes the parent of the remaining PRs. Before merging
+[#7484](https://github.com/scode/farhelm/pull/7484/changes) we ran the same required checks again on its exact head,
+`00d30704d630e9874de64bcc4eac93c9ec5cddf2`.
+
+- Both isolated SDK driver cases passed. Run `1aeec3db-e6e4-4b62-ac1c-00a47fb07a7a`.
+- Both desktop launches passed with the stand-in adapter, locally and over SSH. Run
+  `9988d35a-eaa7-467a-9b64-9cc3e05720f4`.
+- All 2,344 selected Rust tests passed again, including the scenarios listed above. No selected test skipped. The worker
+  finished after its local connection closed. We verified its revision, exit status and complete output. Run
+  `2e51dfab-5c1c-4252-b4c4-c6d41b20744d`.
+- All 47 Node adapter tests passed. Run `12105092-c5de-42a4-81d9-100f2f6e3812`.
+- Static checks passed again with 370 spec warnings and no agent instruction warnings. We reused the screenshot
+  comparison because no rendering code, assets or references changed. A change to the landing helper on main sped up the
+  claim check and left the product unchanged.
+
+After all 68 merges, main at `8a609aff58a320743a42720e738552d83c95797a` matched the tested final tree exactly.
+
+#### Earlier checks
+
+- A compile-only test build on `683983f609819d587ffa2b179427669611c25aae` exposed a missing folder in a Restart fixture.
+  We corrected it and rebuilt. An earlier warmup was interrupted and supplied no test evidence.
+- The initial focused Rust checks passed 46 tests on `ff1e278d2a7e2a1fe115b182084288c5b36f353c` (run
+  `1e90bdd2-0d9e-4764-966d-1fd2a7178e32`) and 2,328 on `44984135ad5202435a99ff17bb766629e7b4c53e` (run
+  `f72c18fd-0037-47d4-a2dd-3bda35d8e86e`). The later selection above supersedes both.
+- `python3 scripts/check-gui-goldens.py --jobs 16 --update` passed on `4d79e4027a67c4e689cf1a02786c1e3ca6693c52` (run
+  `b0716f5d-1634-4fdb-b14b-f1e6c6f47831`, 80 changed pictures) and `cce98ce0a5b17c6115974a7fdb96ecb724fe9352` (run
+  `83a78e81-7b7c-45f6-9ad2-f7d0c95c0a44`, two Settings pictures). These established the references for the separate
+  comparison above.
+
+The focused checks cover the changed integrations. We skipped the full workspace suite, hosted CI and paid live-agent
+tests. We didn't use the maintainer's installation.
+
+#### Where the rebase needed judgment
+
+This was the only plan in the round. Main had changed how Farhelm confirms destructive actions, handles unfinished
+messages, checks the host and displays permission requests. The conflicts and the changes that merged cleanly needed the
+same checks.
+
+- Restart keeps main's check for work before approval and the supervisor's final check before stopping. A recovered chat
+  can reconnect and report that it is working even if checking the saved Claude conversation fails. The same session,
+  connection, launch settings and folder must still match after approval. Allowing the SDK grants no permission to stop
+  work.
+- The launcher checks the host before it offers Claude, even when the press also chooses a model. It keeps main's
+  protections against changing the target or granting more access between drawing the button and acting on the press.
+  Replace also checks the resolved folder. A new recovery copy during account setup requires a fresh press.
+- Settings keeps the reason a save failed. The list of agents that can report waiting for input now includes Claude
+  (Farhelm) alongside terminal Claude. Alerts still distinguish those waits from an agent reporting a block.
+- Voice keeps main's protections for an editor locked by Replace. Neither starting dictation nor sending a kept
+  recording is available for Claude (Farhelm). Supported destinations still check attachment space and retain audio they
+  cannot deliver.
+- The shared agent pane keeps main's blocking questions, text input and undo behavior, and history recovery during
+  Replace. Recalling a message preserves whether another agent supplied it. Claude model and effort changes still point
+  to Restart with…, and typing a slash alone cannot select Clear.
+- The supervisor keeps main's transcript limits, startup warnings, stop checks and terminal recovery. Claude uses its
+  own rules for prompt echoes and saved conversations. A missing Claude conversation points to a new session so Replace
+  won't discard the old history. The readiness check and launch now agree on terminal environment variables even after
+  shell startup.
+- Main still used protocol 129 and helm schema 120. The stack's protocol versions 130 and 131 and helm schema 121 were
+  free. The supervisor schema stays at 47. Protocol 131 also tells a reconnecting desktop when an independent reset
+  opened the current conversation. The desktop returns messages held for a different Clear instead of sending them
+  there.
+
+#### What remains unproven
+
+These checks do not establish real-account behavior, how live Claude subagents behave, whether the safety check in
+Guarded mode works in practice, or operation on session hosts other than Linux x86-64.
