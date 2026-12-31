@@ -436,8 +436,7 @@ consequences.
   (`launcher/view/search/start.rs:451`).
 
 - [`slash-text-becomes-unusable-folder.md`](slash-text-becomes-unusable-folder.md) — Typing `feat/login` as a session
-  name, or `acme/widgets`, and pressing Enter replaces the chosen folder with that text; the launch is then refused as
-  'not absolute' (`launcher/search.rs:515`).
+  name, or `acme/widgets`, and pressing Enter replaces the chosen folder with that text before flagging it as invalid.
 
 - [`launch-ignores-unconfirmed-search-text.md`](launch-ignores-unconfirmed-search-text.md) — Typing a name,
   `host:build-box` or `guarded` in the launcher and clicking Launch starts the session without it and says nothing; only
@@ -2249,8 +2248,8 @@ consequences.
   (`launcher/search.rs:634`).
 
 - [`pasted-github-address-offered-as-folder.md`](pasted-github-address-offered-as-folder.md) — Pasting
-  `https://github.com/acme/widgets` or a `git@` address into the launcher preselects 'Use this path'; the launch is
-  refused as 'not absolute', and `gh:` before the address finds nothing (`launcher/search.rs:515`).
+  `https://github.com/acme/widgets` or a `git@` address into the launcher preselects 'Use this path'. The address
+  replaces the folder and triggers a warning. Adding `gh:` before the address finds nothing.
 
 - [`command-launches-missing-from-recents.md`](command-launches-missing-from-recents.md) — A user who launches their own
   command from New's Command tab finds it neither in the Recent list nor under `recent:`, with no hint that Clone or a

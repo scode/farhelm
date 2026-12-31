@@ -2544,10 +2544,9 @@ fn the_clone_header_names_its_mode_and_keeps_focus(cx: &mut TestAppContext) {
 /// until the next press (launcher-enter.spec's "launcher ${attempt} explains an incomplete setup beside Launch"). Why:
 /// Launch stays pressable while refused, so that a press can say why (`Button::refused`), and its hover help is how a
 /// user learns the reason without trying, as the old `aria-disabled` button's tooltip was. The refused look follows the
-/// same refusal and is not read here. Specified: New with no agent type gives "Choose a structured harness before
-/// launching" as Launch's help and says nothing beside it; a press says it after "Not launched."; an edit of the folder
-/// takes it away and Enter there says it again; once Codex completes the draft, Launch's help is its own, "Launch:
-/// start the session".
+/// same refusal and is not read here. New with no agent type gives the reason in Launch's help. A press
+/// shows it beside Launch, a valid folder edit clears it and Enter there brings it back. Choosing Codex
+/// then completes the draft and restores Launch's ordinary help.
 #[gpui::test]
 fn a_refused_press_says_why_beside_the_main_action(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
@@ -2566,11 +2565,16 @@ fn a_refused_press_says_why_beside_the_main_action(cx: &mut TestAppContext) {
         folder_focused(cx),
         "the premise: the click focused the folder field"
     );
-    keys(cx, "x");
+    // Appending a letter to ~ would introduce a second refusal for a named home (R-S6C04).
+    test_support::select_all_text(cx);
+    cx.simulate_input("/src");
+    settle(cx);
+    assert_eq!(draft(cx).folder.value(), "/src");
     assert_eq!(shown_refusal(cx), None, "an edit takes the reason away");
     keys(cx, "enter");
-    assert!(
-        shown_refusal(cx).is_some(),
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Not launched. Choose an agent or shell before launching"),
         "Enter in a single-line field presses the main action"
     );
     test_support::click(cx, "launcher-harness-Codex");

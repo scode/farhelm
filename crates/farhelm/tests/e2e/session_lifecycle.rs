@@ -1280,8 +1280,11 @@ async fn create_with_relative_cwd_is_rejected() {
         .expect_err("create should reject a relative cwd");
     let message = err.to_string();
     assert!(
-        message.contains("crates") && message.contains("absolute"),
-        "the refusal must name the offending path and explain the absoluteness requirement: {message}"
+        message.contains("crates")
+            && message.contains("absolute path starting with /")
+            && message.contains("~/")
+            && !message.contains("supervisor process"),
+        "the refusal must name the folder and show how to write it: {message}"
     );
     assert_eq!(
         err.downcast_ref::<SupervisorError>()
@@ -1397,9 +1400,8 @@ async fn create_with_tilde_cwd_expands_against_the_supervisors_home() {
     );
 }
 
-/// A `~user` cwd is refused with a message naming the supported forms —
-/// not mangled into a bogus expansion, and not the generic "not absolute"
-/// refusal that would send the user hunting for a typo.
+/// A `~user` refusal must explain which home paths work. A generic
+/// relative-path error leaves the user guessing what went wrong with `~`.
 #[farhelm_testtrace::test]
 async fn create_with_tilde_user_cwd_is_rejected() {
     let h = harness().await;
@@ -1410,7 +1412,9 @@ async fn create_with_tilde_user_cwd_is_rejected() {
         .expect_err("a ~user cwd must be refused");
     let message = err.to_string();
     assert!(
-        message.contains("~other") && message.contains("~/path"),
+        message.contains("~other/ws")
+            && message.contains("use ~ or ~/path or an absolute path")
+            && !message.contains("supervisor's own home"),
         "the refusal must name the offending path and the supported forms: {message}"
     );
     assert_eq!(

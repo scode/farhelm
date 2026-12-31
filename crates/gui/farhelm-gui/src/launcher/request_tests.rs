@@ -1,8 +1,8 @@
 //! Tests of a draft's launch check and request bodies, without a window.
 //!
-//! The wording oracle is the old app's at reference commit `24bc0580` (`LaunchPrerequisites::refusal` and the
-//! submit-time checks in `create_form.rs`); the body oracle is its `create_body` and `restart_request_body` (`api.rs`),
-//! less the retry keys the GUI no longer sends.
+//! For refusals inherited from the old app, see `LaunchPrerequisites::refusal` and the submit-time checks in
+//! `create_form.rs` at reference commit `24bc0580`. The body oracle is its `create_body` and `restart_request_body`
+//! (`api.rs`), less the retry keys the GUI no longer sends.
 
 use farhelm_proto::launcher::LaunchCatalogModel;
 use farhelm_proto::ui_channel::{HostStateView, HostView};
@@ -127,6 +127,55 @@ fn refusals_name_the_first_thing_to_fix() {
     );
     draft.edit_wrapper(String::new());
     assert_eq!(draft.refusal(target(&hosts, None), None), None);
+}
+
+/// A path the host cannot accept needs a remedy before any create can go out. Keep the path literal, even a
+/// leading space before a slash. The host still decides whether an absolute or home-relative folder exists.
+#[test]
+fn invalid_folders_refuse_launch_before_create() {
+    let hosts = hosts();
+    let target = target(&hosts, None);
+    let mut draft = draft();
+    draft.choose_harness(LaunchHarness::Claude, None, None);
+    assert!(draft.create_body(target).is_some(), "otherwise ready");
+    for (folder, reason) in [
+        ("", "Choose a folder"),
+        (
+            " /src",
+            "Start the folder with / or ~/, for example ~/projects/app",
+        ),
+        (
+            "~other/src",
+            "~user isn't supported. Use ~, or start the folder with / or ~/",
+        ),
+    ] {
+        draft.edit_folder(folder.into());
+        assert_eq!(draft.refusal(target, None).as_deref(), Some(reason));
+        assert!(draft.create_body(target).is_none(), "{folder:?}");
+    }
+    for folder in ["~", "~/src", "/src "] {
+        draft.edit_folder(folder.into());
+        assert_eq!(draft.create_body(target).unwrap().cwd, folder);
+    }
+}
+
+/// New usually waits on `~`, which passes the syntax check anyway. Use an empty placeholder to prove the
+/// check waits for the actual choice. An edit counts immediately unless put aside for a managed checkout.
+#[test]
+fn folder_validation_follows_the_active_destination() {
+    use super::draft::{DestinationKind, FolderDefault};
+
+    let mut draft = LaunchDraft::new(Some(1), String::new(), None);
+    draft.folder_default = FolderDefault::Pending;
+    assert!(draft.folder_default_waiting());
+    assert_eq!(draft.folder_path_issue(), None);
+    draft.edit_folder("app".into());
+    assert!(draft.folder_path_issue().is_some());
+    draft.choose_destination(DestinationKind::Checkout);
+    assert_eq!(draft.folder.value(), "app");
+    assert_eq!(draft.folder_path_issue(), None);
+    draft.choose_destination(DestinationKind::Folder);
+    assert!(draft.folder_path_issue().is_some());
 }
 
 /// A valid folder launch can start preparing on a resumable environment. A create still needs a fresh connection,

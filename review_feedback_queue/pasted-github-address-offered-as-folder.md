@@ -6,8 +6,8 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 
 The launcher hints "gh:owner/repo clone a repo". A user copies a repository's address from the browser or GitHub's clone
 button and pastes it into the command box. The highlighted offer is "Use this path: https://github.com/acme/widgets", so
-Enter replaces their folder with the web address, and launching fails with words about absolute paths. Typing "gh:"
-before the address gives "No repository matches. Type owner/repo directly."; they have to trim the address by hand.
+Enter replaces their folder with the web address. The launcher flags the invalid folder locally. Typing "gh:" before the
+address gives "No repository matches. Type owner/repo directly."; they have to trim the address by hand.
 
 ## Details
 
@@ -15,8 +15,8 @@ before the address gives "No repository matches. Type owner/repo directly."; the
 so the whole address is unlabelled text. `path_shaped` (crates/gui/farhelm-gui/src/launcher/search.rs:515-517) is true
 for anything with a slash, which offers the two path rows (crates/gui/farhelm-gui/src/launcher/search.rs:808-811). Under
 `gh:`, `repository_choices` (crates/gui/farhelm-gui/src/launcher/view/checkout.rs:254) relies on `parse_github_repo`
-(crates/farhelm-proto/src/github_checkout.rs:214), which accepts exactly `owner/name`. The refusal the user finally sees
-comes from crates/farhelm-supervisor/src/service/core.rs:4396 and does not mention repositories.
+(crates/farhelm-proto/src/github_checkout.rs:214), which accepts exactly `owner/name`. The local folder warning does not
+tell the user how to open the repository.
 
 To verify, call `search` with both address forms, with and without `gh:`.
 

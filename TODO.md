@@ -204,13 +204,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Farhelm under `R-0E2HJ`). Separately decide whether plain printed (non-OSC 8) URLs wrapped across box-drawn table
     cells also warrant multi-row reconstruction. Printed URLs already stop at box-drawing and block characters.
 
-- **Actionable launcher model, command, and folder validation.** Trim spaces around pasted model IDs (including hand-off
-  to a custom agent) and catch invalid model syntax or unsupported OpenCode provider prefixes under Model (explaining to
-  leave Model blank via Agent default to use the user's OpenCode setup), show the exact command or resume-command
-  validation error in Restart with…, and validate empty, relative, and `~user` folders locally in plain words without
-  internal supervisor jargon. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/launcher-validation-errors.md`.
-
 - - **Launcher search matching, dropdown focus, and app-switch list preservation.** Reopen focused Folder and Repository
     dropdowns on click (and Repository on Up/Down), keep open launcher search results and dropdown lists intact across
     app switches, explain missing controls in empty search messages, match displayed words and `~/` paths under

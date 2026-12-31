@@ -1,18 +1,22 @@
 //! Tests of the launcher's folder check in the real main view over the helm client's fake: when it asks, what it sends,
 //! what it says under the folder field, and which answers it ignores; plus the same marking for a refused launch.
 //!
-//! The launcher opens on New on host1 (connected) in `/nope`, a Command tab draft so that a press can launch. The fake
+//! The launcher opens on New with a complete Command tab draft so that only the destination can hold up Launch. The fake
 //! answers only when told, so each test holds the check's answer until it has set up the moment it arrives in.
 
 use std::time::Duration;
 
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
+use farhelm_proto::ui_channel::HostStateView;
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::json;
 
 use super::draft::{LaunchDraft, Tab};
 use super::folder_default_tests::push_host;
-use super::view_tests::{answer_catalog, launcher_on, name_of, shown_refusal};
+use super::view_tests::{
+    Field, answer_catalog, click_in_body, draft, fixture_hosts, focused, launcher_on,
+    launcher_with_hosts, name_of, read, shown_refusal,
+};
 use crate::layers;
 use crate::test_support::{self, settle};
 
@@ -53,12 +57,83 @@ fn edit_folder(cx: &mut VisualTestContext, text: &str) {
     settle(cx);
 }
 
-/// R-6S59J: the launcher checks the folder "150 ms after the host or path stops changing", and "a missing folder, or a
-/// path that is not a directory, marks the field and says so underneath, naming the host", and R-WEB5Y: "the folder
-/// warning is advisory and never disables Launch". Specified: nothing is asked within 100 ms of opening; by 160 ms one
-/// membership-only check of `/nope` on host1 went out; its "does not exist" refusal puts "⚠ This folder does not exist
-/// on host1." under the field; Launch still sends a create; refused for another reason, the launcher comes back still
-/// marked, and editing the folder then takes the line away at once.
+/// Enter can launch the typed path while the suggestions are open. The remedy must already be visible and
+/// accessible then, even offline. The launcher must send no folder check until the path is corrected, even
+/// after the deadline, and only a connected host gets that check (R-S6C04, R-E2B4V).
+#[gpui::test]
+fn invalid_folder_edits_warn_without_checking_the_host(cx: &mut TestAppContext) {
+    for (host, connected) in [(1, true), (3, false)] {
+        let mut window = cx.new_app();
+        let mut opened = draft_in("/src");
+        opened.host = Some(host);
+        let (mut helm, cx) = launcher_with_hosts(&mut window, opened, fixture_hosts(&[0, 2]));
+        answer_catalog(&mut helm, cx, Some(json!([])));
+        assert_eq!(
+            read(cx, |launcher, _, cx| {
+                let chosen = launcher.chosen_host(cx).unwrap();
+                (
+                    chosen.id,
+                    matches!(chosen.state, HostStateView::Connected { .. }),
+                )
+            }),
+            (host, connected)
+        );
+        click_in_body(cx, "launcher-folder");
+        let left = test_support::bounds(cx, "launcher-folder-list").left();
+        for (path, warning) in [
+            ("", "⚠ Choose a folder"),
+            (
+                "app",
+                "⚠ Start the folder with / or ~/, for example ~/projects/app",
+            ),
+            (
+                "~other",
+                "⚠ ~user isn't supported. Use ~, or start the folder with / or ~/",
+            ),
+        ] {
+            assert!(focused(cx, Field::Folder));
+            test_support::select_all_text(cx);
+            if path.is_empty() {
+                test_support::keys(cx, "backspace");
+            } else {
+                cx.simulate_input(path);
+                settle(cx);
+            }
+            assert_eq!(draft(cx).folder.value(), path);
+            let nodes = test_support::frame(cx);
+            let line = nodes
+                .iter()
+                .find(|n| n.element_id.as_deref() == Some("launcher-folder-problem"))
+                .expect("the warning is drawn before advancing time");
+            assert_eq!(line.role, Some(gpui::Role::Label));
+            assert_eq!(test_support::spoken(line), Some(warning));
+            let list = test_support::bounds(cx, "launcher-folder-list");
+            assert_eq!(list.left(), left, "suggestions moved sideways for {path:?}");
+            assert!(
+                !list.intersects(&line.bounds),
+                "suggestions cover {warning}"
+            );
+            test_support::advance(cx, Duration::from_millis(160));
+            assert!(checks(&mut helm, cx).is_empty(), "{path:?}");
+        }
+        assert!(focused(cx, Field::Folder));
+        test_support::select_all_text(cx);
+        cx.simulate_input("~/app");
+        settle(cx);
+        assert_eq!(draft(cx).folder.value(), "~/app");
+        assert_eq!(problem(cx), None);
+        test_support::advance(cx, Duration::from_millis(160));
+        let sent = checks(&mut helm, cx);
+        assert_eq!(sent.len(), usize::from(connected));
+        if connected {
+            assert_eq!(sent[0].body.as_ref().unwrap()["cwd"], json!("~/app"));
+        }
+    }
+}
+
+/// A host can report a missing folder that the user is about to create. The check waits for edits to settle,
+/// names the host under the field and still lets Launch try (R-6S59J, R-WEB5Y). A refusal for another reason
+/// leaves the mark in place until the next folder edit.
 #[gpui::test]
 fn a_missing_folder_is_said_under_the_field(cx: &mut TestAppContext) {
     let (mut helm, cx) = launcher_on(cx, draft_in("/nope"));
@@ -193,9 +268,8 @@ fn an_inconclusive_answer_says_nothing(cx: &mut TestAppContext) {
     assert_eq!(problem(cx), None, "a timeout is inconclusive");
 }
 
-/// R-6F1W6: "a folder refusal also marks the folder field and says so under it, naming the host", whatever the check
-/// said before (the folder can go between the check and the press). Specified: with the check answered usable (nothing
-/// said), a create the helm refuses as "is not a directory" brings the launcher back with the line naming host1.
+/// A folder can disappear between a successful check and a launch. A host's refusal at launch must mark
+/// the field and name the host even when the earlier check found a usable folder (R-6F1W6).
 #[gpui::test]
 fn a_folder_refusal_marks_the_field(cx: &mut TestAppContext) {
     let (_helm, cx) = refused_for_its_folder(cx);
@@ -205,11 +279,9 @@ fn a_folder_refusal_marks_the_field(cx: &mut TestAppContext) {
     );
 }
 
-/// A folder refusal marks the folder only on the connection the launch went out on (R-6F1W6: "for as long as the form
-/// names that host, connection and folder"). Why: a reconnect can bring the same folder back in order, for
-/// example after a restart mounted it, and the old mark would then stay over a folder the new check found usable,
-/// until the user edited the form or pressed Launch again. Specified: host1 reconnects after the refusal; the mark goes
-/// at once and stays away once the new check finds the folder; the refusal beside Launch stays (R-Q8HQG).
+/// The host's refusal belongs to one connection. A restart could have mounted the folder again, so reconnecting
+/// clears the mark at once and a successful check leaves it clear. The refusal beside Launch still explains
+/// what happened to that launch (R-6F1W6, R-Q8HQG).
 #[gpui::test]
 fn a_folder_refusals_mark_ends_with_the_connection(cx: &mut TestAppContext) {
     let (mut helm, cx) = refused_for_its_folder(cx);

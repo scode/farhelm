@@ -3995,6 +3995,8 @@ impl Render for Launcher {
         // A new environment's folder is its home, shown as a held destination is (R-G5A4N: "Folder is fixed to the
         // home, without Browse or recents").
         let managed_checkout = self.draft.checkout.is_some();
+        let invalid_path = self.draft.folder_path_issue().is_some();
+        let mut warning_anchor = None;
         let folder = if managed_checkout {
             None
         } else if self.draft.holds(Field::Destination) || self.draft.target.is_some() {
@@ -4013,11 +4015,18 @@ impl Render for Launcher {
                     .into_any_element(),
             )
         } else {
-            // The folder list opens under the field (`folder_list`), as wide as it.
+            // The list normally opens immediately under the input. While typing an invalid path that would
+            // cover the remedy, so include the warning in the anchor in that case.
             let tracker = self
                 .folder_list
                 .list
                 .track_anchor("launcher-folder-anchor", window, cx);
+            let tracker = if invalid_path {
+                warning_anchor = Some(tracker);
+                None
+            } else {
+                Some(tracker)
+            };
             let on_arrow = weak.clone();
             Some(div()
                 .relative()
@@ -4038,7 +4047,7 @@ impl Render for Launcher {
                             .update(cx, |launcher, cx| launcher.folder_arrow(arrow, window, cx));
                     }),
                 )
-                .child(tracker)
+                .children(tracker)
                 .into_any_element())
         };
         // An unnamed managed checkout's name field reserves the placeholder for the `<repo>-N` it will get.
@@ -4195,7 +4204,7 @@ impl Render for Launcher {
                     .into_any_element()
             }
         } else if let Some(folder) = folder {
-            let invalid = self.folder_problem(cx).is_some();
+            let invalid = invalid_path || self.folder_problem(cx).is_some();
             let focused = !self.draft.holds(Field::Destination)
                 && self.folder.focus_handle(cx).is_focused(window);
             let ink = if invalid {
@@ -4214,6 +4223,24 @@ impl Render for Launcher {
                 ink,
                 palette,
             )
+            .when(invalid_path, |address| {
+                address.child(
+                    div()
+                        .relative()
+                        .children(self.folder_problem_line(palette, cx))
+                        .children(warning_anchor.map(|tracker| {
+                            // Extend from the input through the whole remedy, even if it wraps.
+                            // Keep the list aligned with Folder as the user edits a partial path.
+                            div()
+                                .absolute()
+                                .left(px(ADDRESS_HOST_WIDTH + 1.))
+                                .right(px(1.))
+                                .top(px(1. - LABEL_GAP) - ADDRESS_HEIGHT)
+                                .bottom_0()
+                                .child(tracker)
+                        })),
+                )
+            })
             .into_any_element()
         } else {
             let ink = if self.checkout.repository.focus_handle(cx).is_focused(window) {
@@ -4323,7 +4350,9 @@ impl Render for Launcher {
             .children(setup)
             .children(empty_recipes)
             .children(recipe_builds)
-            .children(self.folder_problem_line(palette, cx))
+            .when(!invalid_path, |section| {
+                section.children(self.folder_problem_line(palette, cx))
+            })
             // Keep warnings beside the fields they describe even with 200 folders open below them.
             .children(self.browse_listing(palette, window, cx));
         let (on_tab, on_tab_enter) = (weak.clone(), weak.clone());

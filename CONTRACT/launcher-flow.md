@@ -92,11 +92,15 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 
 **The folder check**
 
+- R-S6C04: In plain-folder mode the launcher itself refuses an empty folder, a relative path and a `~<user>` path: it
+  marks the field at once, says under it what to write instead, and refuses Launch, without asking a host or needing a
+  connection.
 - R-6S59J: In plain-folder mode on a connected host the launcher checks the folder 150 ms after edits stop and marks a
   missing or non-directory path.
-- R-WEB5Y: The folder warning is advisory and never disables Launch; the supervisor still validates the folder at
-  launch.
-- R-E2B4V: The folder check does not run for managed-checkout paths or on a disconnected host.
+- R-WEB5Y: The host folder check's warning is advisory and never disables Launch (a folder the launcher itself refuses
+  does, R-S6C04); the supervisor still validates the folder at launch.
+- R-E2B4V: The host folder check does not run for managed-checkout paths, on a disconnected host, or for a folder the
+  launcher itself refuses (R-S6C04).
 - R-X1DWV: Inconclusive folder-check answers (permission, timeout, busy) show no warning; stale answers for an earlier
   host, connection or path are discarded.
 
@@ -516,6 +520,18 @@ test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::typing_filters_re
 
 enforced_by: review
 
+### R-S6C04: Folders the launcher refuses itself
+
+These are the spellings R-JH3ZF and R-A9P49 refuse on every host. The check waits while New's folder default is
+undecided (R-XH3G1) and does not apply to a managed checkout or a new environment. The supervisor still refuses the same
+paths for Browse, the command line and agents.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/folder_check_tests.rs::invalid_folder_edits_warn_without_checking_the_host,
+test:crates/gui/farhelm-gui/src/launcher/request_tests.rs::invalid_folders_refuse_launch_before_create,
+test:crates/farhelm-proto/src/launcher.rs::folder_paths_are_checked_as_typed,
+test:crates/farhelm-supervisor/src/service/core.rs::browse_and_launch_refuse_relative_and_empty_folders_alike
+
 ### R-6S59J: The automatic folder check
 
 In plain-folder mode on a connected host, the launcher checks the folder 150 ms after the host or path stops changing. A
@@ -531,15 +547,16 @@ enforced_by: review
 
 ### R-E2B4V: Where the folder check does not run
 
-Managed-checkout mode, or a disconnected host, withdraws the check: no check runs and no warning shows.
+Managed-checkout mode, or a disconnected host, withdraws the host check: no check runs and none of its warnings shows.
+R-S6C04's warning still shows on a disconnected host.
 
 enforced_by: review
 
 ### R-X1DWV: Inconclusive and stale answers
 
-Only a missing folder or a non-directory produces a warning. Permission errors, timeouts, busy hosts and other
-inconclusive answers show none. A folder-check answer is used for neither completing a check nor display unless the
-host, raw path, target installation and connection are all still current.
+Of the host's answers, only a missing folder or a non-directory produces a warning. Permission errors, timeouts, busy
+hosts and other inconclusive answers show none. A folder-check answer is used for neither completing a check nor display
+unless the host, raw path, target installation and connection are all still current.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/folder_check_tests.rs::an_inconclusive_answer_says_nothing,
 test:crates/gui/farhelm-gui/src/launcher/folder_check_tests.rs::checks_are_serial_and_a_stale_answer_is_discarded
