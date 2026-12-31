@@ -783,19 +783,19 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 - R-ZE9PQ: Take the snapshot, prompt record and undelivered list under the attachments lock that replaces the old
   viewer. Replace or withdraw an entire reply or thought by ID. Match Claude text by message and block order and mark
-  incomplete replies. Join Claude tool results by scope and call ID (detail). Withhold restricted Codex answers,
-  including their questions. Show up to three linked workers and an overflow count outside history. Attach serves one
-  snapshot, the record and list in `Prompts` messages, `ReplayComplete`, then live events, only while connected to the
-  host (refused before takeover otherwise, with the link's reason, or as not found with the way out once the host is
-  gone, and refused to retry while a cleared conversation, a change of root confirmation, a queue removal or prompt
-  return awaits publication). Detach viewers on re-adoption, a host refused for good or gone, Restart, transcript
-  replacement or a refusal that won't fit the backlog. `PromptsSaved` is live only. Phase, queue, pending-change and
-  turn uncertainty changes are live only. The snapshot supplies all four, including lost continuity even without a
-  retained gap. Keep the uncertain turn's start for identity and omit elapsed time through its end. Pass over stdout and
-  gaps after the exit, or once the protocol stream closed or was given up on with an Error (ordering in detail). In
-  snapshots and live metadata, drop context before it costs any other data. Omit it from both and skip usage-only
-  updates unless the full metadata fits a live update with the largest pair (detail). Withhold viewer events and refuse
-  attachment for retry during live permission publication.
+  incomplete replies. Withhold raw Claude thinking, signatures and encrypted blocks. Join Claude tool results by scope
+  and call ID (detail). Withhold restricted Codex answers, including their questions. Show up to three linked workers
+  and an overflow count outside history. Attach serves one snapshot, the record and list in `Prompts` messages,
+  `ReplayComplete`, then live events, only while connected to the host (refused before takeover otherwise, with the
+  link's reason, or as not found with the way out once the host is gone, and refused to retry while a cleared
+  conversation, a change of root confirmation, a queue removal or prompt return awaits publication). Detach viewers on
+  re-adoption, a host refused for good or gone, Restart, transcript replacement or a refusal that won't fit the backlog.
+  `PromptsSaved` is live only. Phase, queue, pending-change and turn uncertainty changes are live only. The snapshot
+  supplies all four, including lost continuity even without a retained gap. Keep the uncertain turn's start for identity
+  and omit elapsed time through its end. Pass over stdout and gaps after the exit, or once the protocol stream closed or
+  was given up on with an Error (ordering in detail). In snapshots and live metadata, drop context before it costs any
+  other data. Omit it from both and skip usage-only updates unless the full metadata fits a live update with the largest
+  pair (detail). Withhold viewer events and refuse attachment for retry during live permission publication.
 - R-HCKBW: Hold the attachments lock from ownership check through delivery, and refuse input from an attachment made
   before the runtime last rebuilt its state from a checkpoint or a clear last opened a conversation (a stop aimed at a
   queued prompt from one does nothing, silently). Runtime refusals go to that viewer alone, naming the prompt, the
@@ -2907,6 +2907,9 @@ SDK event IDs Claude supersedes or retracts. A fallback alone doesn't identify t
 retry, which ends the current preview, from a subagent retry, which leaves it alone. Explain when Claude reports waiting
 for a usage limit to reset. Omit the account details.
 
+Keep raw thinking, signatures and encrypted blocks out of the Claude adapter's output, even in partial messages. Only an
+identifiable reasoning summary can become a thought. A token estimate alone supplies no text.
+
 Show a root tool from its complete assistant block. A reservation for an earlier permission request (R-5B6V2) cannot
 start a row or match a task. A result before the start releases the ID without showing a finish. Only a root result for
 that open ID or a matching notification as described below can finish it. Ignore duplicate result envelopes in the
@@ -3064,14 +3067,16 @@ test:claude/tasks.rs::bounded_task_activity, test:claude/tasks.rs::progress_belo
 test:claude/mod.rs::waiting_child_preserves_sibling_activity, test:claude/mod.rs::approval_between_child_runs,
 test:claude/mod.rs::child_retry_preserves_root_preview, test:claude/replies.rs::retry_retires_the_partial,
 test:claude/replies.rs::completions_follow_text_openings, test:claude/replies.rs::fallback_withdraws_only_named_replies,
-test:claude/mod.rs::unfinished_reply_precedes_turn_end, test:claude/tools.rs::reused_call_after_adoption,
-test:claude/tools.rs::early_request_keeps_the_call_id, test:claude/tools.rs::unstarted_call_has_no_transcript,
-test:claude/tools.rs::background_flags_belong_to_the_tool, test:claude/tools.rs::foreground_agent_report,
-test:claude/tools.rs::agent_completion_without_text, test:claude/tools.rs::edit_results_keep_their_status_and_counts,
-test:claude/tools.rs::unavailable_edit_preview, test:claude-v1.test.mjs::file changes stay with one result and retain
-counts across cuts, test:claude/mod.rs::background_receipt_across_adoption,
-test:claude/tasks.rs::task_links_are_run_scoped, test:claude/tools.rs::withdraw_open_calls_by_message,
-test:claude/tools.rs::ambiguous_results_and_refused_agent, test:claude/mod.rs::root_tool_survives_until_gap_or_exit,
+test:claude-v1.test.mjs::only reply text crosses the partial message stream, test:claude-v1.test.mjs::completed replies
+omit thinking, signatures and redacted data, test:claude/mod.rs::unfinished_reply_precedes_turn_end,
+test:claude/tools.rs::reused_call_after_adoption, test:claude/tools.rs::early_request_keeps_the_call_id,
+test:claude/tools.rs::unstarted_call_has_no_transcript, test:claude/tools.rs::background_flags_belong_to_the_tool,
+test:claude/tools.rs::foreground_agent_report, test:claude/tools.rs::agent_completion_without_text,
+test:claude/tools.rs::edit_results_keep_their_status_and_counts, test:claude/tools.rs::unavailable_edit_preview,
+test:claude-v1.test.mjs::file changes stay with one result and retain counts across cuts,
+test:claude/mod.rs::background_receipt_across_adoption, test:claude/tasks.rs::task_links_are_run_scoped,
+test:claude/tools.rs::withdraw_open_calls_by_message, test:claude/tools.rs::ambiguous_results_and_refused_agent,
+test:claude/mod.rs::root_tool_survives_until_gap_or_exit,
 test:transcript.rs::fitting_keeps_selection_ids_until_their_options_are_cut,
 test:codex/children.rs::early_activity_requires_ancestry_and_keeps_the_first_clock,
 test:codex/children.rs::only_linked_children_compete_for_pins,
