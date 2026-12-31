@@ -25,13 +25,15 @@ python3 -B scripts/run-harness-drift.py --no-upgrade --category wrapper_prefix
 python3 -B scripts/run-harness-drift.py --no-upgrade --category declared_command
 python3 -B scripts/run-harness-drift.py --no-upgrade --category acp_base --category acp_mid_turn_prompt
 python3 -B scripts/run-harness-drift.py --no-upgrade --category codex_direct
+python3 -B scripts/run-harness-drift.py --no-upgrade --category claude_direct
 python3 -B scripts/run-harness-drift.py --upgrade-only
 ```
 
 With no selection the runner upgrades and checks every harness in the `base` category. Use `--category <name>` to select
 a category, repeat it to select several, or pass `--category all` to run every discovered category. Combine it with
 `--harness <name>` to narrow the selection. Each named harness must have a case in at least one selected category. Each
-selected binary upgrades once, even when you select both the terminal and direct integrations for Codex or Antigravity.
+selected binary upgrades once, even when you select both the terminal and direct integrations for Claude, Codex or
+Antigravity.
 
 The default `base` checks agents that run in a terminal. For Antigravity (Farhelm), select `--harness antigravity_acp`
 with either ACP category or `--category all`. Both cases run the installed `agy acp` through Farhelm's supervisor and
@@ -53,6 +55,20 @@ and Guarded permissions in a temporary workspace. It checks that Codex sees the 
 thread. While a shell command waits for the test to release it, the test sends a random label into the running turn.
 Codex must reply with the label after release, then recall it after Restart into the same thread. This spends two turns.
 The runner's harness name is `codex_direct`, and it shares the `codex` upgrade with terminal Codex.
+
+For Claude (Farhelm), use `--category claude_direct`. The Claude Agent SDK loads a project's settings without a trust
+prompt, so Farhelm's folder trust setting is what keeps a project's code from running. The case sends every Start and
+Restart through a private helm, where that setting is checked. The workspace has a project hook that writes a file when
+it runs. With trust off, Start and Restart must be refused without running the hook, and the refused Restart must leave
+the session running. With trust on, both must run it. Claude must repeat a random label, then recall it after Restart
+into the same conversation. This spends two turns on Sonnet at low effort with your existing sign-in and Guarded
+permissions. It needs Linux x86-64, Node.js 20 or later and the Claude Agent SDK installed globally with npm
+(`npm install -g @anthropic-ai/claude-agent-sdk`). The case reports COULD NOT RUN when Node.js, the SDK or the CLI is
+missing or too old, or when Claude Code is signed out. It looks for them in the environment you start the runner from.
+An installed SDK or CLI that Farhelm can't use is a failure. Farhelm withholds Claude's own error text, so an expired
+sign-in can still read as a failed turn. The hook can't run if your Claude Code settings or an organization policy turn
+project hooks off, and the case then fails and says to check them. The runner's harness name is `claude_direct`, and it
+shares the `claude` upgrade with terminal Claude. The upgrade step doesn't touch the SDK package.
 
 Use `--harness grok` for Grok Build 2.x. This is the drift runner's name. Farhelm's launch choice is
 `--agent grok-build`. To check all Grok cases on the installed version, run
@@ -120,11 +136,11 @@ terminal. Without a systemd user manager to contain the private server, the case
 server's scope ends itself when the case reaches 1800 seconds, the runner's time limit for this case, counted from the
 case's start rather than the server's, so a run cut short by that limit leaves it running for seconds at most, and one
 cut short by Ctrl-C leaves it for no longer than the rest of that time. Each case has up to 1000 seconds, including
-startup, checks and cleanup, except where its steps need more. Both `acp_base` and `codex_direct` get 1200 seconds, and
-`acp_mid_turn_prompt` gets 1800. The Codex base case gets 1800, Antigravity's `permission_modes` case 1500, and the
-`conversation_rotation`, `subagent_rejection`, `named_conversation`, `initial_prompt`, `prompt_delivery`,
-`screen_status` and `capture_timing_hooks` categories between 1080 and 3720 (`scripts/run-harness-drift.py` lists each
-case's limit and how it was counted).
+startup, checks and cleanup, except where its steps need more. The `acp_base`, `claude_direct` and `codex_direct`
+categories get 1200 seconds each, and `acp_mid_turn_prompt` gets 1800. The Codex base case gets 1800, Antigravity's
+`permission_modes` case 1500, and the `conversation_rotation`, `subagent_rejection`, `named_conversation`,
+`initial_prompt`, `prompt_delivery`, `screen_status` and `capture_timing_hooks` categories between 1080 and 3720
+(`scripts/run-harness-drift.py` lists each case's limit and how it was counted).
 
 The `browser_opener` category checks what happens to a login link in a remote session. It runs `codex login` and
 `claude auth login` in private, empty homes. Neither case spends a model turn or completes the login. The test enables

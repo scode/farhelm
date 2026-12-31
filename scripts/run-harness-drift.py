@@ -148,6 +148,10 @@ DEFAULT_CASE_BUDGET = 1000
 CATEGORY_BUDGETS = {
     # Allow a fresh handshake and a Restart handshake, each with a turn and a wait for its result.
     "acp_base": 1200,
+    # The host's prerequisites (30 s), the helm's start, its connection to the supervisor and its stop (90 s each), two
+    # startups with a 90 s attach, two prompts (30 s each) and two replies (180 s each) take up to 900 s before the
+    # launches themselves and cleanup.
+    "claude_direct": 1200,
     # Two startups, four turn waits (first start, command heartbeat and both replies), three writes and a steer
     # acknowledgement take up to 1020 s before cleanup.
     "codex_direct": 1200,

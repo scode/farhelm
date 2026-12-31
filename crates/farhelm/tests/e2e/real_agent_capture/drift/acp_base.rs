@@ -21,7 +21,9 @@ drift_cases! {
 fn every_direct_agent_has_a_base_case() {
     for &harness in LaunchHarness::BUILT_INS {
         assert_eq!(
-            HARNESSES.contains(&harness) || codex_direct::covers(harness),
+            HARNESSES.contains(&harness)
+                || claude_direct::covers(harness)
+                || codex_direct::covers(harness),
             !drifts_in_a_terminal(harness),
             "{harness:?}"
         );

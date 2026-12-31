@@ -1368,9 +1368,11 @@ systemd or SSH substrate ran.
   recipes change. Seconds and zero vendor turns. The non-ignored e2e tests in `real_agent_capture::drift::tests` check
   the reply and recall lines, fresh accepted hook evidence, matching resume arguments, captured conversation selectors,
   and cleanup after a panicking check without starting a vendor CLI. The base module checks that only offered terminal
-  agents have live profiles. The `acp_base` guard checks coverage of directly integrated agents across `acp_base` and
-  `codex_direct`. The latter also checks that the trust evidence predates thread creation and that Restart names the
-  original root. The supervisor's status-line fixtures still exercise retired agents' permission warnings. Tests in
+  agents have live profiles. The `acp_base` guard checks coverage of directly integrated agents across `acp_base`,
+  `claude_direct` and `codex_direct`. The `codex_direct` tests also check that the trust evidence predates thread
+  creation and that Restart names the original root. The `claude_direct` tests check that only a resume of the original
+  conversation counts as Restart and that an unmet prerequisite, but not an unusable SDK or CLI, leaves the case without
+  a verdict. The supervisor's status-line fixtures still exercise retired agents' permission warnings. Tests in
   `real_agent_capture::drift::private_config::tests` check the private copy of a vendor's configuration (hook files and
   the directories above them private, everything else linked, rewritten files copied back only over an unchanged
   original, unconfirmed teardown skips write-back, and a failed replacement leaves later copies eligible but fails the
@@ -1413,6 +1415,10 @@ systemd or SSH substrate ran.
 - `python3 -B scripts/run-harness-drift.py --no-upgrade --category codex_direct` — check workspace trust before thread
   creation, steering during a command and recall after Restart in Codex (Farhelm). Spends two real vendor turns using
   the existing sign-in. The harness name is `codex_direct`.
+- `python3 -B scripts/run-harness-drift.py --no-upgrade --category claude_direct` — check through a private helm that
+  Claude (Farhelm) refuses Start and Restart while folder trust is off, that project hooks run only once it is on, and
+  recall after Restart. Spends two real vendor turns using the existing sign-in. Needs Linux x86-64, Node.js 20 or later
+  and a global install of the Claude Agent SDK. The harness name is `claude_direct`.
 - `python3 -B scripts/run-harness-drift.py --no-upgrade --category acp_base` — check the installed Antigravity (Farhelm)
   handshake and recall across Restart. Spends two real vendor turns using the existing login. The harness name is
   `antigravity_acp`.

@@ -361,12 +361,14 @@ drift_cases! {
 }
 
 /// Every trust setting needs a live check. A direct agent has no terminal
-/// composer, so the Codex app-server case reads the effective configuration.
+/// composer, so the Codex app-server case reads the effective configuration
+/// and the Claude Agent SDK case checks that the helm refuses to launch.
 #[farhelm_testtrace::test]
 fn workspace_trust_cases_cover_the_harnesses_that_offer_the_setting() {
     for &harness in LaunchHarness::BUILT_INS {
         assert_eq!(
             HARNESSES.iter().filter(|&&case| case == harness).count()
+                + usize::from(claude_direct::covers(harness))
                 + usize::from(codex_direct::covers(harness)),
             usize::from(harness.offers_workspace_trust())
         );

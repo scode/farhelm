@@ -398,6 +398,8 @@ fn auth_block(text: &str) -> Option<&'static str> {
         "finish signing in",
         // Grok Build 2.0.15 offers an offline composer. It cannot perform the signed-in recall check.
         "continue signed out",
+        // Farhelm's own words in Claude (Farhelm), whose adapter withholds the vendor's error text.
+        "sign in to claude code on the session host",
     ]
     .into_iter()
     .find(|marker| text.contains(marker))
@@ -421,6 +423,9 @@ fn usage_block(text: &str) -> Option<&'static str> {
     [
         "not included in your weekly usage",
         "prepaid_balance_exhausted",
+        // Farhelm's words, as in `auth_block`.
+        "claude reached a usage limit",
+        "claude is waiting for a usage limit",
     ]
     .into_iter()
     .find(|marker| text.contains(marker))
@@ -2086,6 +2091,7 @@ mod acp_mid_turn_prompt;
 mod base;
 mod browser_opener;
 mod capture_timing_hooks;
+mod claude_direct;
 mod codex_direct;
 mod conversation_rotation;
 mod credential_delivery;

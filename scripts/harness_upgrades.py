@@ -57,11 +57,14 @@ class Recipe(NamedTuple):
 
 
 AGY_RECIPE = Recipe("agy", ("agy", "update"))
+CLAUDE_RECIPE = Recipe("claude", ("claude", "update"))
 CODEX_RECIPE = Recipe("codex", ("codex", "update"))
 
 # Each direct integration uses the same installation as its terminal counterpart.
 RECIPES: dict[str, Recipe] = {
-    "claude": Recipe("claude", ("claude", "update")),
+    "claude": CLAUDE_RECIPE,
+    # The Claude Agent SDK is a separate global npm package. The upgrade step leaves it alone.
+    "claude_direct": CLAUDE_RECIPE,
     "codex": CODEX_RECIPE,
     "codex_direct": CODEX_RECIPE,
     "antigravity": AGY_RECIPE,

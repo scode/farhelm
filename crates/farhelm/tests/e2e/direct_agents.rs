@@ -267,7 +267,7 @@ fn processes_naming(marker: &str) -> Vec<u32> {
 }
 
 /// The agent host sockets in `state`'s agent socket directory.
-fn agent_sockets(state: &Path) -> Vec<PathBuf> {
+pub(crate) fn agent_sockets(state: &Path) -> Vec<PathBuf> {
     match std::fs::read_dir(state.join("agents")) {
         Ok(entries) => entries.flatten().map(|entry| entry.path()).collect(),
         Err(_) => Vec::new(),
