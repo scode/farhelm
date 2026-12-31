@@ -776,6 +776,14 @@ fn split_fixture() -> Vec<u8> {
 /// instruction range on both recordings: only the waiting one pins the
 /// frozen driver encoding, the sent one uses the stream reader.
 fn written_fixtures() -> Vec<(&'static str, Vec<u8>)> {
+    let mut fixtures = pre_claude_fixtures();
+    fixtures.extend(crate::direct_agent::claude::tests::fixtures());
+    fixtures
+}
+
+/// Formats 13 and 14 share these cases except for permission history.
+/// Claude first appears in format 15.
+fn pre_claude_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     let mut fixtures = base_fixtures();
     fixtures.extend(clear_fixtures());
     fixtures.push(("switched", switched_fixture()));
@@ -967,13 +975,23 @@ fn restored(name: &str, blob: &[u8]) -> (DirectAgentOutput, String) {
     let restored = decode(blob).expect("a golden blob decodes");
     // As on adoption, the launch supplies the expected kind independently
     // of the protocol name the checkpoint claims.
-    let kind = if name.starts_with("codex-") {
-        AgentKind::CodexDirect
+    let (driver, protocol) = if name.starts_with("claude-") {
+        use crate::direct_agent::{PROTOCOL_CLAUDE, claude::Query, driver::DirectAgentDriver};
+        assert_eq!(restored.protocol, PROTOCOL_CLAUDE);
+        let query = Query::restore(restored.driver.clone()).expect("Claude driver");
+        (
+            Box::new(query) as Box<dyn DirectAgentDriver>,
+            PROTOCOL_CLAUDE,
+        )
     } else {
-        AgentKind::AntigravityAcp
+        let kind = if name.starts_with("codex-") {
+            AgentKind::CodexDirect
+        } else {
+            AgentKind::AntigravityAcp
+        };
+        restore_driver(kind, &restored.protocol, restored.driver.clone())
+            .expect("its driver restores")
     };
-    let (driver, protocol) = restore_driver(kind, &restored.protocol, restored.driver.clone())
-        .expect("its driver restores");
     let core = Core::restore(restored, 0, driver, protocol).expect("consistent prompt state");
     let status = core.status();
     (core.snapshot(), format!("{status:?}"))
@@ -1004,7 +1022,7 @@ const STREAM_TYPED: [(&str, &str); 4] = [
 /// A format 1 blob's header and body without its [`STREAM_TYPED`] parts:
 /// the checkpoint format's own fields, which never change once shipped.
 ///
-/// A delivery intent's `bytes` is compared as the JSON-RPC message it
+/// A delivery intent's `bytes` is compared as the JSON message it
 /// holds, not byte for byte. The driver builds those messages with
 /// `serde_json` objects, whose key order depends on a crate feature:
 /// `preserve_order` keeps insertion order, and without it keys sort. The
@@ -1012,7 +1030,7 @@ const STREAM_TYPED: [(&str, &str); 4] = [
 /// the desktop app's crates (`cargo nextest run --workspace`, say) writes
 /// the same message with its keys in another order. The agent reads either
 /// the same way. The format's own field is the base64 string, which this
-/// still requires to hold one JSON-RPC message ending in its newline.
+/// still requires to hold one JSON message ending in its newline.
 fn frozen_part(blob: &[u8]) -> (Vec<u8>, serde_json::Value) {
     use base64::Engine as _;
     let mut body = body_of(blob);
@@ -1036,7 +1054,7 @@ fn frozen_part(blob: &[u8]) -> (Vec<u8>, serde_json::Value) {
                 "an intent is one whole line ending in LF"
             );
             intent["bytes"] =
-                serde_json::from_slice(&bytes).expect("an intent holds one JSON-RPC message");
+                serde_json::from_slice(&bytes).expect("an intent holds one JSON message");
         }
     }
     (blob[..6].to_vec(), body)
@@ -1456,7 +1474,7 @@ fn format_twelve_blobs_match_the_golden_fixtures() {
 /// Changes to the stream encoding must preserve each saved view.
 #[test]
 fn format_thirteen_blobs_match_the_golden_fixtures() {
-    let written = written_fixtures();
+    let written = pre_claude_fixtures();
     let names = written
         .iter()
         .map(|(name, _)| *name)
@@ -1468,7 +1486,7 @@ fn format_thirteen_blobs_match_the_golden_fixtures() {
 /// Hosts upgraded from format 14 must keep their permission history.
 #[test]
 fn format_fourteen_blobs_match_the_golden_fixtures() {
-    let written = written_fixtures();
+    let written = pre_claude_fixtures();
     let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
     check_adopted(FORMAT_V14, &names);
 }
