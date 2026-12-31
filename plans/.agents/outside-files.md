@@ -38,7 +38,8 @@ write. A checkout that is not a slot cannot run an executor or the monitor: stop
   When one announces the wait, keep that same process and check on it at the longest interval the harness allows. If a
   command timeout or anything else kills it, run it again once; if that one is killed too, treat it as exit 1.
 - After a call that waited, repeat any check you made before it, above all that the claim is still yours
-  (`queue status`, your claim id), before the step the check was for. Someone may have released the claim meanwhile.
+  (`queue claim-check <slug> --claim <id>`), before the step the check was for. Someone may have released the claim
+  meanwhile.
 - When `path` or `push` prints `records: set aside local edits to <path> ...`, another slot changed a file this slot had
   unpushed edits to (normally leftovers from a claim this slot no longer holds). Record the line in the executor log;
   the saved copy is where the line says, for the maintainer.

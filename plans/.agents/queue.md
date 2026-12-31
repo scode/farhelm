@@ -96,10 +96,17 @@ landed. A plan that blocked while on hold (a held plan whose prerequisite was ab
 Blocked section opens "Blocked while on hold") goes back to `[held]` when answered, with or without `--hold`, so an
 answer the landing monitor gives on the maintainer's behalf never schedules work the maintainer parked.
 
-The read-only verbs: `status` (the queue with claims, claim times, open PRs, waiting dependencies, each eligible or
-blocked plan's pass count and whether it is overdue (`plans/.agents/executing.md`, "Picking: "pick a plan to execute",
-"execute the next plan""), and flags for what a person or the monitor should look at, then the landed plans awaiting
-review; it prints main's commit id first), `check` (the invariants of a local tree, or of a remote ref with `--ref`;
-with `--base <branch>`, also what a planning PR may not change), `check-slug <slug>`, `history <slug>` (the plan's
-recent commits under `plans/`, each with the claim id it carried), and `wake-check` (used by the watcher, with
+Before a push or merge, check your claim with `queue claim-check <slug> --claim <id>`. It reads only the queue's index,
+so it takes a second or two where `status` takes about ten. Exit 0 prints the plan's state and means the claim is still
+yours; 10 means it is not. Any other exit means the check was not made: do not push or merge, and do not treat the claim
+as released. Fix the command line on 2. On 3, run it up to three times, then follow your flow's rule for a failure that
+is not a decision, such as an expired login (`plans/.agents/executing.md`, "Executing one plan", after step 12;
+`plans/.agents/landing.md`, "A landing round", after step 7).
+
+The other read-only verbs: `status` (the queue with claims, claim times, open PRs, waiting dependencies, each eligible
+or blocked plan's pass count and whether it is overdue (`plans/.agents/executing.md`, "Picking: "pick a plan to
+execute", "execute the next plan""), and flags for what a person or the monitor should look at, then the landed plans
+awaiting review; it prints main's commit id first), `check` (the invariants of a local tree, or of a remote ref with
+`--ref`; with `--base <branch>`, also what a planning PR may not change), `check-slug <slug>`, `history <slug>` (the
+plan's recent commits under `plans/`, each with the claim id it carried), and `wake-check` (used by the watcher, with
 `--for executor`, `--for lander`, or `--for lander-blocks` for the monitor's watcher during a round).

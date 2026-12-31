@@ -167,6 +167,9 @@ class FakeGitHub:
     def blob(self, sha: str) -> str:
         return self.blobs[sha]
 
+    def file(self, commit_sha: str, path: str) -> str:
+        return self.commits[commit_sha]["files"][path]
+
     def create_tree(self, base_tree: str, entries: list[dict]) -> str:
         _, commit = base_tree.split(":", 1)
         files = dict(self.commits[commit]["files"])
@@ -1471,6 +1474,69 @@ class WakeCheckTest(QueueTestCase):
 
 
 # --- Status ----------------------------------------------------------------------------------------------------------
+
+
+class ClaimCheckTest(QueueTestCase):
+    """`claim-check` is the guard before every push and merge, so it must pass only for the exact claim on main."""
+
+    def test_only_the_exact_claim_on_a_claimed_plan_passes(self):
+        """Exit 0 and the state for an executor's or a monitor's own claim. Exit 10 for another id, for a plan that is
+        in the queue unclaimed, and for one that is gone. `foo` must not match `foo-bar`'s line."""
+        h = self.harness(
+            index(line("landing 0a1b2c", "foo-bar"), line("in-flight 3d4e5f", "b"), line("pending", "foo")),
+            foo_bar=plan(),
+            b=plan(),
+            foo=plan(),
+        )
+        self.assertEqual(h.run("claim-check", "foo-bar", "--claim", "0a1b2c")[:2], (0, "landing 0a1b2c\n"))
+        self.assertEqual(h.run("claim-check", "b", "--claim", "3d4e5f")[:2], (0, "in-flight 3d4e5f\n"))
+        for slug, claim in (("foo-bar", "0a1b2d"), ("foo", "0a1b2c"), ("gone", "0a1b2c")):
+            code, out, err = h.run("claim-check", slug, "--claim", claim)
+            self.assertEqual((code, out), (10, ""), slug)
+            self.assertIn(f"claim {claim} is no longer held", err)
+        self.assertEqual(h.run("claim-check", "foo-bar", "--claim", "nope")[0], 2)
+
+    def test_a_release_on_main_is_seen_by_the_next_check(self):
+        """The maintainer releasing the claim between two checks makes the second one fail."""
+        h = self.harness(index(line("in-flight 0a1b2c", "a")), a=plan())
+        self.assertEqual(h.run("claim-check", "a", "--claim", "0a1b2c")[0], 0)
+        self.assertEqual(h.run("release", "a")[0], 0)
+        self.assertEqual(h.run("claim-check", "a", "--claim", "0a1b2c")[0], 10)
+
+    def test_a_stale_read_is_checked_again_before_reporting_lost(self):
+        """A landing checks its claim right after taking it, so the first read may still show the plan as `complete`.
+        That must not be reported as a lost claim."""
+        h = self.harness(index(line("complete", "a")), a=plan())
+        before = h.fake.refs["main"]
+        h.fake.land("main", {pq.INDEX_PATH: index(line("landing 0a1b2c", "a"))})
+        h.fake.stale_heads = [before]
+        self.assertEqual(h.run("claim-check", "a", "--claim", "0a1b2c")[0], 0)
+        self.assertEqual(len(h.sleeps), 1)
+
+    def test_the_index_is_read_at_the_commit_and_never_as_empty(self):
+        """The real GitHub client asks for the file at the exact commit, which is what keeps the answer current, and
+        refuses a reply that left the content out (GitHub does that for large files)."""
+
+        class Canned(pq.GhApi):
+            def _call(self, endpoint, *args, **kwargs):
+                self.asked = endpoint
+                return json.dumps(self.reply)
+
+        gh = Canned("owner/name")
+        gh.reply = {"encoding": "base64", "content": "aGVs\nbG8=\n"}
+        self.assertEqual(gh.file("c0ffee", pq.INDEX_PATH), "hello")
+        self.assertEqual(gh.asked, f"contents/{pq.INDEX_PATH}?ref=c0ffee")
+        gh.reply = {"encoding": "none", "content": ""}
+        with self.assertRaises(pq.Failure):
+            gh.file("c0ffee", pq.INDEX_PATH)
+
+    def test_an_unreadable_line_is_an_error_not_a_lost_claim(self):
+        """Exit 10 makes a holder drop its work as released. A line the parser cannot read says nothing about the
+        claim, so it exits 3."""
+        h = self.harness(index("- [landing 0a1b2c] a.md, no backticks"), a=plan())
+        code, _, err = h.run("claim-check", "a", "--claim", "0a1b2c")
+        self.assertEqual(code, 3)
+        self.assertIn("cannot tell whether a is claimed", err)
 
 
 class StatusTest(QueueTestCase):

@@ -198,10 +198,10 @@ does not let the executor decide an unapproved change that needs the maintainer.
    unit of spec review is the finished plan. If a change needs an approval the plan lacks, block at step 10 as soon as
    you know.
 9. Before every push of a plan bookmark, apply step 11's repeat rule if the whole stack has already been reviewed and
-   has since changed. Run `queue status` and confirm the line still carries your claim id. If it does not, stop pushing
-   and treat the claim as released (step 1). Then push the records
-   (`cargo xtask records push plan/<slug> executor -m 'push <bookmark>'`), then the bookmark. After each push, record
-   the pushed commits in the working log.
+   has since changed. Run `queue claim-check <slug> --claim <id>` and go on only if it exits 0. If it exits 10, stop
+   pushing and treat the claim as released (step 1); for any other exit see `plans/.agents/queue.md`. Then push the
+   records (`cargo xtask records push plan/<slug> executor -m 'push <bookmark>'`), then the bookmark. After each push,
+   record the pushed commits in the working log.
 10. Blocking: when the remaining work waits on a decision only the maintainer can make (the goal file's unattended
     fallback), push everything that is consistent, then write the question for the Blocked section
     (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer"). Have a sub-agent cold-read it, asking whether

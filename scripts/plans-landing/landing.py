@@ -90,6 +90,10 @@ class Refusal(Exception):
     """A step failed or a guard refused; the message is printed and the command exits 1."""
 
 
+class ClaimLost(Refusal):
+    """The landing claim is no longer this monitor's, so the plan is to be treated as released."""
+
+
 # --- Paths, repository and monitor log ------------------------------------------------------------------------------
 
 
@@ -233,12 +237,6 @@ def tested_commit(path: pathlib.Path, bookmark: str) -> str:
     raise Refusal(f"{path} records no tested commit for {bookmark}")
 
 
-def claim_held(status: dict, slug: str, claim: str) -> bool:
-    """Whether `queue status --json` shows this plan in `landing` under exactly this claim id. Checked before every
-    push and merge: the maintainer may release a landing claim at any moment, and a released plan must not merge."""
-    return any(p["slug"] == slug and p["state"] == "landing" and p["claim"] == claim for p in status["plans"])
-
-
 # --- Running jj, gh and the queue -----------------------------------------------------------------------------------
 
 
@@ -338,6 +336,20 @@ class Ctx:
         if r.returncode != 0:
             raise Refusal(f"queue status failed ({r.returncode}): {r.stderr.strip()[-400:]}")
         return json.loads(r.stdout)
+
+    def claim_held(self, slug: str, claim: str) -> bool:
+        """Whether main shows this plan in `landing` under exactly this claim id. Checked before every push and merge:
+        the maintainer may release a landing claim at any moment, and a released plan must not merge.
+
+        Uses `queue claim-check`, not `queue status`, which takes about ten seconds and runs twice per PR here. A check
+        that could not be made raises: only exit 10 says the claim is gone."""
+        r = self.queue("claim-check", slug, "--claim", claim)
+        if r.returncode == 0:
+            # An `in-flight` line under this id would be an executor's claim, not a landing.
+            return r.stdout.strip() == f"landing {claim}"
+        if r.returncode == EXIT_SKIP:
+            return False
+        raise Refusal(f"queue claim-check failed ({r.returncode}): {r.stderr.strip()[-400:]}")
 
     def fetch(self) -> None:
         self.jj(*FETCH)
@@ -505,8 +517,8 @@ def merge_one(ctx: Ctx, slug: str, claim: str, pr: str, bm: str, want: str) -> s
     since `gh pr merge` can exit 0 without merging.
     """
     for attempt in range(1, 7):
-        if not claim_held(ctx.status(), slug, claim):
-            raise Refusal(f"claim {claim} lost before merging #{pr}")
+        if not ctx.claim_held(slug, claim):
+            raise ClaimLost(f"claim {claim} lost before merging #{pr}")
         view = ctx.run(["gh", "pr", "view", pr, "-R", ctx.repo, "--json", "state,baseRefName,headRefName,headRefOid"],
                        check=False)
         if view.returncode != 0:
@@ -556,8 +568,8 @@ def land_plan(ctx: Ctx, number: int, slug: str, claim: str, pairs: list[tuple[st
             base = ctx.gh_json("pr", "view", pr, "-R", ctx.repo, "--json", "baseRefName")["baseRefName"]
             if base != "main":
                 raise Refusal(f"retargeting #{pr} to main failed")
-        if not claim_held(ctx.status(), slug, claim):
-            raise Refusal(f"claim {claim} lost before pushing {bm}")
+        if not ctx.claim_held(slug, claim):
+            raise ClaimLost(f"claim {claim} lost before pushing {bm}")
         # The push's own exit is not trusted either way: the head check below is what decides.
         push = ctx.run(["jj", "-R", str(ctx.checkout), "git", "push", "--bookmark", f"exact:{bm}"], check=False)
         print((push.stdout + push.stderr).strip()[-300:])
@@ -636,6 +648,8 @@ def land_and_verify(ctx: Ctx, number: int, slug: str, claim: str, pairs: list[tu
     rd = ctx.round_dir(number)
     try:
         land_plan(ctx, number, slug, claim, pairs)
+    except ClaimLost as err:
+        raise ClaimLost(f"{err}\nlanding stopped for {slug}; treat it as released") from err
     except Refusal as err:
         raise Refusal(f"{err}\nlanding stopped for {slug}; claim {claim} still held") from err
     ctx.run(["jj", "-R", str(ctx.checkout), *FETCH], check=False)

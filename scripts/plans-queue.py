@@ -727,6 +727,9 @@ class GitHub(Protocol):
 
     def blob(self, sha: str) -> str: ...
 
+    # One file's text at a commit id. Give it a commit id, not a branch name, so what it answers is as fresh as `head`.
+    def file(self, commit_sha: str, path: str) -> str: ...
+
     def create_tree(self, base_tree: str, entries: list[dict]) -> str: ...
 
     def create_commit(self, message: str, tree: str, parent: str) -> str: ...
@@ -808,6 +811,14 @@ class GhApi:
 
     def blob(self, sha: str) -> str:
         data = self._json(f"git/blobs/{sha}")
+        return base64.b64decode(data["content"]).decode("utf-8")
+
+    def file(self, commit_sha: str, path: str) -> str:
+        data = self._json(f"contents/{path}?ref={commit_sha}")
+        # GitHub leaves `content` empty, with another `encoding`, for a file over 1 MB. An empty index would read as "no
+        # such plan", so that has to be an error.
+        if data.get("encoding") != "base64":
+            raise Failure(f"{path} at {commit_sha} came back without its content")
         return base64.b64decode(data["content"]).decode("utf-8")
 
     def create_tree(self, base_tree: str, entries: list[dict]) -> str:
@@ -1549,6 +1560,37 @@ class _IndexHistory:
                 self.exhausted = True
 
 
+def claim_check(gh: GitHub, branch: str, slug: str, claim: str, sleep: Callable[[float], None] = time.sleep) -> str:
+    """Confirm that a plan's line on `branch` still carries this claim, and return its state, such as `landing 0a1b2c`.
+
+    Claim holders ask this before every push and merge, because the maintainer may release a claim at any moment. It
+    reads main's head and `INDEX.md` there, two requests, where `status` makes over a dozen to gather PRs, claim ages
+    and pass counts. A landing checks twice per PR, so that difference was most of the time a long stack took to merge.
+
+    Raises Precondition when the claim is no longer held, but only after a second read agrees: as in `apply`, a read can
+    miss a commit made moments ago, and a holder told its claim is gone gives up its work. When the plan's line is
+    missing from an index with malformed lines, that is a Failure instead, since the line may be one of those.
+    """
+    try:
+        return _claim_state(gh, branch, slug, claim)
+    except Precondition:
+        sleep(2.0)
+        return _claim_state(gh, branch, slug, claim)
+
+
+def _claim_state(gh: GitHub, branch: str, slug: str, claim: str) -> str:
+    """One read of `claim_check`, with the same result and errors."""
+    index, problems = parse_index(gh.file(gh.head(branch), INDEX_PATH))
+    entry = index.find(slug)
+    if entry is None and problems:
+        raise Failure(f"cannot tell whether {slug} is claimed; {INDEX_PATH} has problems: " + "; ".join(problems))
+    if entry is None:
+        raise Precondition(f"{slug} is not in {INDEX_PATH}, so claim {claim} is no longer held")
+    if entry.state not in ("in-flight", "landing") or entry.claim != claim:
+        raise Precondition(f"{slug} is [{entry.state_text()}], so claim {claim} is no longer held")
+    return entry.state_text()
+
+
 def status(gh: GitHub, branch: str) -> dict:
     """The queue as executors, the monitor and review sessions start from it: one snapshot instead of each agent
     deriving its own.
@@ -1710,6 +1752,10 @@ def build_parser() -> argparse.ArgumentParser:
     cs = sub.add_parser("check-slug", help="refuse a slug that ever existed under plans/")
     cs.add_argument("slug")
 
+    cc = sub.add_parser("claim-check", help="confirm a plan still carries this claim (exit 10: it does not)")
+    cc.add_argument("slug")
+    cc.add_argument("--claim", required=True, help="the claim id you hold")
+
     hs = sub.add_parser("history", help="list the recent queue commits for one plan, newest first")
     hs.add_argument("slug")
     hs.add_argument("--limit", type=int, default=100, help="how many commits under plans/ to look through")
@@ -1841,6 +1887,9 @@ def main(
         claim = getattr(args, "claim", None)
         if claim is not None and not CLAIM_RE.match(claim):
             raise Usage(f"--claim must be six lowercase hex characters, got {claim!r}")
+        if args.verb == "claim-check":
+            print(claim_check(gh, args.branch, args.slug, claim, sleep))
+            return EXIT_OK
         text = None
         if getattr(args, "text_file", None) is not None:
             text = _read_input(args.text_file, "the input file")
