@@ -2563,6 +2563,19 @@ transitions (R-E7RV8). Keep automatic review out of Waiting.
 
 ### Pinned subagents without child history
 
+**2026-12-28.** A random nickname can hide the task name the parent chose. In direct Codex sessions prefer the supplied
+task path. Show `ui/review` for `/root/ui/review` so a second `host/review` stays distinct. Keep terse names as given.
+Use the nickname and role when the path is missing, then the numbered fallback. A name can improve after the row
+appears. Keep it across reconnects, without changing which child a permission request belongs to.
+
+Keep the compact rows and existing assignment text. Hover shows the supplied name and any assignment even if they don't
+fit in the row. The supervisor only keeps a bounded excerpt. Never fetch a child's conversation to fill in missing text.
+Stop at naming and passive hover. Check at plan review whether short task names still get in the way.
+
+**2026-12-31.** Claude's subagents now share these rows and get the same hover. Their text can include progress that
+changes every few seconds, so an open hover keeps the words it started with. Their names stay as they are. The rows show
+no hover while a permission request or form waits.
+
 A delegation call, the child thread and one run of that child have different lifetimes. Record a small current roster
 with a stable thread key and a separate run or observed interval. Take the parent link from `Thread.parentThreadId`, not
 the tree's shared session ID. Match only explicit edges from a known parent. A fork isn't a child. A send, wait or list
@@ -2583,7 +2596,7 @@ supplied.
 | `thread/started`, `thread/status/changed`, `thread/read` without turns | Confirm a known thread, role, nickname and current state where delivered. Active flags distinguish waiting for approval or user input. Idle is not proof of a successful assignment. `notLoaded` is not proof of death.                                 |
 | Root-visible request, state or progress with a reliable child link     | Attribute the action or decision and prioritize it. Never fetch child messages to fill a blank. Treat a status message as displayable only if documented as user-facing progress.                                                                       |
 
-Pin live rows above the composer in stable order. Show role or neutral label, known assignment, latest supplied action,
+Pin live rows above the composer in stable order. Show the preferred label, known assignment, latest supplied action,
 elapsed interval and status where known. Prioritize waiting and failed work, use the mock's three-row target and an
 accessible overflow count. Keep targets stable under the pointer. A confirmed child can remain active after a parent
 reply. Retire completed intervals to their known delegation or to a compact event at the observation point. A later
