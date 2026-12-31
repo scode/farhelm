@@ -35,6 +35,11 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan decisions to revisit
 
+- **Revisit how Rename handles conflicting terminal permissions.** On 2026-12-30 the landing monitor chose on the
+  maintainer’s behalf to use the newest known launch for the shield and launcher defaults. Warn and withhold disputed
+  defaults until a fresh check when older records cannot be ordered. The alternative was a separate warning while
+  keeping the recorded command, which could still offer stale YOLO settings. From plan `rename-keeps-session-warnings`.
+
 - **Revisit accepting existing lint failures for conversation tracking and shell help.** On 2026-12-29 the landing
   monitor decided on the maintainer's behalf to accept only the large enum and redundant test clone warnings verified on
   the base and both drafts. The alternative was to delay the help and Replace warnings until an unrelated cleanup made
