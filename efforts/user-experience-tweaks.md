@@ -595,3 +595,41 @@ Both views show retry progress and explain unavailable actions. Cleanup warnings
 you copy the folder path. Unknown sizes no longer look like measured totals.
 
 Approved 2026-12-30. No additional work requested.
+
+## Review of agent-prompt-path-and-retry
+
+[#7495](https://github.com/scode/farhelm/pull/7495/changes)
+
+Documented the local Unix exception for `--prompt-file` paths and separated lost-connection retry safety for listings,
+mutations, links, and blocked notifications without changing CLI behavior.
+
+Approved 2026-12-31. Leave Tailscale discovery with non-UTF-8 executable paths as is. Land a direct documentation-only
+fix aligning the remaining contradictory lost-reply claims in internal rules and comments (`R-66SF7`, `R-MBTTZ`, and
+relay comments).
+
+## Review of settings-save-and-warning-feedback
+
+[#7502](https://github.com/scode/farhelm/pull/7502/changes)
+
+Ordinary credential Save keeps a compact delivery-warning banner pinned above Credentials and restores focus to your
+previous control or edited row; Send test names "the saved topic"; and restoring session confirmations drops doubled
+punctuation on errors.
+
+Approved 2026-12-31. Leave the close-Settings wording on temp-copy cleanup warnings to the existing review-queue item.
+Requested follow-up in Plan follow-ups: disable Save while a replacement credential token is empty or whitespace-only,
+keep existing delivery warnings on Back and Cancel, identify which credential the warning report belongs to, and disable
+Save buttons inside open Settings editors while Settings is saving pending changes before closing.
+
+## Review of host-identity-and-retry-guidance
+
+[#7501](https://github.com/scode/farhelm/pull/7501/changes), [#7504](https://github.com/scode/farhelm/pull/7504/changes)
+
+Hosts, session cards, setup, and Update now check which entry currently holds a colliding Farhelm ID instead of calling
+two entries "the same machine", container identity checks point to the main window's Hosts panel, and tests and rules
+pin the connected Retry schedule.
+
+Approved 2026-12-31. Leave mid-series Retry restarting the one-minute sequence and vanished-host setup errors as is.
+Requested follow-up in Plan follow-ups: check who currently holds a colliding Farhelm ID on Uninstall and failed session
+or checkout-cache refusals, drop internal host IDs, never advise uninstalling or deleting another entry, and reword the
+remaining duplicate-ID container check in Settings to explain the matching ID and direct users to the main window's
+Hosts panel.
