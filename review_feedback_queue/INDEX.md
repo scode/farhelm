@@ -785,9 +785,6 @@ consequences.
 - [`failed-session-refresh-looks-healthy.md`](failed-session-refresh-looks-healthy.md) — A connected host can show
   outdated sessions without warning in the sidebar when the list fails to refresh.
 
-- [`recording-hide-before-failure.md`](recording-hide-before-failure.md) — A Hide press begun on “saved” can dismiss the
-  first failed-save warning unseen
-
 - [`codex-permission-echo.md`](codex-permission-echo.md) — Ignoring a Codex echo can lose Restart eligibility, prompt
   receipt and a simultaneous model confirmation
 

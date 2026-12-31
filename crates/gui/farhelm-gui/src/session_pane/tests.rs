@@ -4713,9 +4713,10 @@ mod voice {
             .center()
     }
 
-    /// Press the notice's button for `action` and let the presenter update the notices.
+    /// Press the presented notice's button for `action` and let the presenter update the notices.
     #[track_caller]
     fn press_notice(cx: &mut VisualTestContext, action: &str) {
+        test_support::show_next_frame(cx);
         let at = notice_button(cx, action);
         cx.simulate_click(at, gpui::Modifiers::none());
         settle(cx);
@@ -5040,6 +5041,75 @@ mod voice {
         assert!(kept_notices(fleet.cx).is_empty());
         rename(&mut fleet, "fix logout");
         assert!(kept_notices(fleet.cx).is_empty());
+    }
+
+    /// Hold Hide across the writer's first failure. GPUI may deliver the release to either
+    /// frame. Both must leave the warning up and the same button ready for a deliberate press.
+    fn hide_across_failure(cx: &mut TestAppContext, redraw_before_release: bool) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        fleet.cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        let _folder = save_recordings(fleet.cx);
+        lose_the_microphone(&mut fleet, &mic, 0);
+        let id = kept(&mut fleet).unwrap().id;
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        fleet.go_live(1);
+        let button = format!("voice-notice-dismiss-{id}");
+        test_support::focus_without_pressing(fleet.cx, &button);
+        assert!(kept_notices(fleet.cx)[0].contains("is saved on this computer."));
+        let at = notice_button(fleet.cx, "dismiss");
+        let (left, none) = (gpui::MouseButton::Left, gpui::Modifiers::none());
+        fleet.cx.simulate_mouse_down(at, left, none);
+        if redraw_before_release {
+            fleet
+                .cx
+                .update(|_, cx| recordings::report_save_failure(id, cx));
+            test_support::show_next_frame(fleet.cx);
+            assert!(kept_notices(fleet.cx)[0].contains("will be lost if Farhelm quits"));
+            // Release over Hide even if the longer sentence moved the button.
+            let end = notice_button(fleet.cx, "dismiss");
+            fleet.cx.simulate_mouse_move(end, left, none);
+            fleet.cx.simulate_mouse_up(end, left, none);
+        } else {
+            let [_, up] = test_support::click_at(at);
+            fleet.cx.update(|window, cx| {
+                recordings::report_save_failure(id, cx);
+                assert!(!recordings::is_saved(id, cx));
+                window.dispatch_event(up, cx);
+            });
+        }
+        test_support::show_next_frame(fleet.cx);
+        assert!(kept_notices(fleet.cx)[0].contains("will be lost if Farhelm quits"));
+        assert!(test_support::focus_in(fleet.cx, &button));
+
+        if redraw_before_release {
+            keys(fleet.cx, "enter");
+        } else {
+            // Redrawing the same warning must not restart its wait for a fresh press.
+            let at = notice_button(fleet.cx, "dismiss");
+            fleet.cx.simulate_mouse_down(at, left, none);
+            test_support::redraw(fleet.cx);
+            test_support::show_next_frame(fleet.cx);
+            assert_eq!(notice_button(fleet.cx, "dismiss"), at);
+            fleet.cx.simulate_mouse_up(at, left, none);
+        }
+        settle(fleet.cx);
+        assert!(kept_notices(fleet.cx).is_empty());
+        assert_eq!(kept(&mut fleet).unwrap().id, id);
+    }
+
+    /// The saved notice's old handler must see a write failure even before the presenter
+    /// replaces it. A later press can hide the warning across an unchanged redraw.
+    #[gpui::test]
+    fn voice_hide_checks_for_failure_before_redraw(cx: &mut TestAppContext) {
+        hide_across_failure(cx, false);
+    }
+
+    /// A release over an already presented failure still belongs to the press on “saved”.
+    /// Keep focus so Enter can then hide the warning deliberately.
+    #[gpui::test]
+    fn voice_hide_requires_a_new_press_after_redraw(cx: &mut TestAppContext) {
+        hide_across_failure(cx, true);
     }
 
     /// Without audio there is nothing to keep, and leaving is no news to the

@@ -741,6 +741,28 @@ pub(crate) fn notice_banners(
     crate::focus::scroll_region(scroll_from_controls(banners, &scroll), &scroll)
 }
 
+/// Keep Hide notice's focus across a save failure, but not a press begun before the warning
+/// appeared (R-3J7J9). Each recording has its own presentation history, so an unrelated redraw
+/// or a change to another recording doesn't interrupt a click.
+#[derive(IntoElement)]
+struct RecordingBanner(std::rc::Rc<notices::KeptRecording>, HostSentence);
+
+impl RenderOnce for RecordingBanner {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self(kept, words) = self;
+        let id = kept.id;
+        let key = SharedString::from(format!("voice-notice-save-status-{id}"));
+        let status = window
+            .use_keyed_state(key, cx, |_, _| ActionFrame::default())
+            .update(cx, |frame, _| frame.capture(kept.saved, (), window));
+        crate::voice::notice::banner(&kept, words, move |cx| {
+            if let Some(&saved) = status.shown_before_press(cx) {
+                crate::voice::recordings::dismiss(id, saved, cx);
+            }
+        })
+    }
+}
+
 /// One shared notice can change forms during a click. Keep one previous presentation so a held
 /// press can still reach its form across one change. After two changes neither snapshot qualifies.
 #[derive(Default)]
@@ -957,7 +979,7 @@ pub(crate) fn banner((sequence, notice): (u64, Notice)) -> AnyElement {
         // Only a session that still exists can show the recording again if we hide its notice.
         // Remember that choice with the recording.
         Notice::KeptRecording(kept) => {
-            return crate::voice::notice::banner(kept, words).into_any_element();
+            return RecordingBanner(kept.clone(), words).into_any_element();
         }
     };
     let dismiss = match &notice {
