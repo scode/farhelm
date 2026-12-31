@@ -478,6 +478,51 @@ class Notes(unittest.TestCase):
 
 
 class ReviewPage(unittest.TestCase):
+    choices = {
+        "blank": "Keep the current <scope>.",
+        "continue": "Draft <next> for approval.",
+        "reconsider": "Discuss which experiment to run first.",
+        "pause": "Defer the study until resumed.",
+        "finish": "Close the study and keep the results.",
+    }
+
+    def test_settled_effort_is_context_only(self):
+        """A prior decision needs no second vote, even when another effort still needs one.
+
+        Both reports keep independent approvals. Only the open question gets council feedback, and the
+        consequences of the offered actions stay visible even when their text contains markup.
+        """
+        plans = [{"slug": s, "prs": [1], "summary": s, "done": "Done", "leftovers": []} for s in ("a", "b")]
+        page = landing.review_page(
+            plans, {"a": "A", "b": "B"}, "o/n", "ok", "2", "",
+            efforts={"a": ("settled", "Settled"), "b": ("open", "Open")},
+            effort_summaries={
+                "settled": {"status": "Already <queued>"},
+                "open": {"recommendation": "Try the next experiment.",
+                         "choices": {"continue": self.choices["continue"], "blank": self.choices["blank"]}},
+            },
+            council={"effort:open": {"unavailable": "seat failed"}},
+        )
+        self.assertIn('id="effort-settled"', page)
+        self.assertIn("Already &lt;queued&gt;", page)
+        self.assertEqual(re.findall(r'data-pick="([^"]+)"', page), ["a", "b", "effort:open"])
+        self.assertEqual(page.count("<h3>What next for "), 1)
+        self.assertEqual(self._picker_choices(page, "effort:open"), [("continue", "Continue")])
+        self.assertIn("<strong>Continue</strong><span>Draft &lt;next&gt; for approval.</span>", page)
+        self.assertIn("<strong>Leave blank</strong> — Keep the current &lt;scope&gt;.", page)
+
+    def test_unexplained_effort_actions_are_refused(self):
+        """A missing explanation must never produce a generic button or silently drop a proposal."""
+        for choices in (None, {}, {"blank": "Wait"}, {"continue": "Plan it"},
+                        {"blank": "Wait", "other": "Plan it"}, {"blank": "Wait", "continue": " "}):
+            with self.subTest(choices=choices), self.assertRaisesRegex(landing.Refusal, "choices"):
+                landing._validate_effort_summaries({"e": "E"}, {"e": {"recommendation": "Plan", "choices": choices}})
+        with self.assertRaisesRegex(landing.Refusal, "require a continue choice"):
+            landing._validate_effort_summaries({"e": "E"}, {"e": {
+                "recommendation": "Pause", "choices": {"blank": "Wait", "pause": "Pause work"},
+                "proposed_todos": ["New work"],
+            }})
+
     def test_report_and_summary_text_is_escaped(self):
         """Reports and summaries carry untrusted text shown on an interactive page; none of it may become markup.
 
@@ -532,7 +577,7 @@ class ReviewPage(unittest.TestCase):
         self.assertIn('<span class="badge red">2 decisions</span>', page)
 
     def test_review_recovers_the_effort_after_the_source_is_gone(self):
-        """The effort decision must accompany approval even after the plan's source TODO was removed.
+        """An open effort question must survive removal of the source TODO when the work lands.
 
         Specified: `cmd_review_page` recovers the effort link from the plan file via `todo-picker.py efforts --review`,
         refuses to write the page when `--efforts` omits that effort, renders one `effort:<effort-slug>` picker with
@@ -576,6 +621,7 @@ class ReviewPage(unittest.TestCase):
                 "bigger": {
                     "status": "1 in flight (<next>)",
                     "recommendation": "Test <more> next.",
+                    "choices": self.choices,
                     "proposed_todos": ["Add <next> step"],
                 }
             }), encoding="utf-8")
@@ -612,7 +658,7 @@ class ReviewPage(unittest.TestCase):
             landing.require_review_record(ctx, "one")
 
     def test_multiple_landed_plans_for_one_effort_share_one_effort_decision(self):
-        """Multiple plans from one effort must share a single effort decision instead of duplicating pickers per plan.
+        """One open question shared across several reports should only need one answer.
 
         Specified: two landed plans linked to `bigger` sit together under one up-front effort `h2`, keep independent
         plan approval pickers, and end with exactly one `effort:bigger` picker and one recommendation callout; each
@@ -638,7 +684,7 @@ class ReviewPage(unittest.TestCase):
             summaries.write_text(json.dumps(plans), encoding="utf-8")
             efforts_file = root / "efforts.json"
             efforts_file.write_text(json.dumps({
-                "bigger": {"recommendation": "Both parts landed; move to wave 2."}
+                "bigger": {"recommendation": "Try another experiment.", "choices": self.choices}
             }), encoding="utf-8")
             council = root / "council.json"
             council.write_text(json.dumps({
@@ -664,7 +710,7 @@ class ReviewPage(unittest.TestCase):
                 re.findall(r'data-pick="([^"]+)"', page),
                 ["part-a", "part-b", "effort:bigger"],
             )
-            self.assertEqual(page.count("Both parts landed; move to wave 2."), 1)
+            self.assertEqual(page.count("Try another experiment."), 1)
             self.assertLess(page.index(effort_heading), page.index('<h3 id="plan-part-a">part-a</h3>'))
             self.assertLess(page.index('<h3 id="plan-part-a">part-a</h3>'), page.index('<h3 id="plan-part-b">part-b</h3>'))
             self.assertLess(page.index('data-pick="part-b"'), page.index("<h3>What next for "))
@@ -825,7 +871,7 @@ class ReviewPage(unittest.TestCase):
         as such, with nothing to pick. On the plan's own picker, a plan with an available opinion offers `approve`,
         `approve-follow-council` and `approve-follow-council-confident` with their labels, while a clean plan and a plan
         with `{"unavailable": ...}` offer only `approve`. A clean plan gets no council block, and an entry for one is
-        refused, since the council must not be run for it. Also refused: a plan with leftovers or an effort without an
+        refused, since the council must not be run for it. Also refused: a plan with leftovers or an open effort question without an
         entry, an unknown outcome, and a record that cannot be read or holds no answers.
         """
         opinion = {
@@ -855,7 +901,9 @@ class ReviewPage(unittest.TestCase):
             (root / "s.json").write_text(json.dumps(
                 [dict(slug=s, prs=[1], summary="s", done="d", leftovers=[{"text": t} for t in texts])
                  for s, texts in (("a", ["x"]), ("b", ["y"]), ("clean", []))]), encoding="utf-8")
-            (root / "e.json").write_text('{"big": {"recommendation": "go on"}}', encoding="utf-8")
+            (root / "e.json").write_text(json.dumps({
+                "big": {"recommendation": "Try another experiment.", "choices": self.choices},
+            }), encoding="utf-8")
             args = argparse.Namespace(parts=[root / "s.json"], efforts=root / "e.json", out=root / "page.html",
                                       monitor_status="ok", total="2", note="", council=root / "c.json")
 
@@ -1012,8 +1060,8 @@ class ReviewPage(unittest.TestCase):
             "beta-2": ("beta", "Beta"),
         }
         effort_summaries = {
-            "alpha": {"recommendation": "Keep Alpha going.", "status": "1 in flight"},
-            "beta": {"recommendation": "Pause Beta for walkthrough."},
+            "alpha": {"recommendation": "Extend Alpha.", "status": "1 in flight", "choices": self.choices},
+            "beta": {"recommendation": "Pause Beta for walkthrough.", "choices": self.choices},
         }
         page = landing.review_page(
             plans, reports, "o/n", "ok", "7", "",
@@ -1045,7 +1093,7 @@ class ReviewPage(unittest.TestCase):
         self.assertIn('<td><span class="muted">Standalone</span></td>', table_body)
         self.assertIn("<td>first &lt;solo&gt;</td>", table_body)
         # Reopened-review semantics: blank picker copy must keep the earlier-settled-decision caveat.
-        self.assertIn("keep an earlier settled decision", page)
+        self.assertIn("keeps any earlier decision in effect", page)
         # Top-level h2 sections start with "At a glance", then follow each top-level item's oldest plan.
         h2s = re.findall(r"<h2[^>]*>(.*?)</h2>", page)
         self.assertEqual(

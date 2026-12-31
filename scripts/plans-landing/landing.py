@@ -915,7 +915,8 @@ def _group_review_plans(
     return groups
 
 
-EFFORT_SUMMARY_KEYS = frozenset({"recommendation", "status", "proposed_todos"})
+EFFORT_SUMMARY_KEYS = frozenset({"recommendation", "status", "proposed_todos", "choices"})
+EFFORT_ACTIONS = ("continue", "reconsider", "pause", "finish")
 PLAN_SUMMARY_KEYS = frozenset({"slug", "prs", "summary", "done", "leftovers"})
 LEFTOVER_KEYS = frozenset({"text", "decision_needed"})
 COUNCIL_KEYS = frozenset({"record", "items", "why", "differed"})
@@ -1016,8 +1017,8 @@ def _validate_effort_summaries(
 ) -> dict[str, dict]:
     """Validate that `--efforts` covers exactly the effort slugs linked to plans on this page.
 
-    Failing closed before writing `page.html` prevents a typo in an effort slug or an omitted recommendation from
-    silently producing a broken or misleading decision section.
+    Status alone explicitly records that nothing is up for decision. Missing entries and incomplete proposals
+    must still fail before replacing a live page, where losing a picker could hide an outstanding answer.
     """
     if effort_summaries is None:
         raw: dict[str, dict] = {}
@@ -1038,9 +1039,6 @@ def _validate_effort_summaries(
         unknown_keys = sorted(set(entry) - EFFORT_SUMMARY_KEYS)
         if unknown_keys:
             raise Refusal(f"effort {effort_slug}: unknown field(s) in --efforts: {', '.join(unknown_keys)}")
-        rec = entry.get("recommendation")
-        if not isinstance(rec, str) or not rec.strip():
-            raise Refusal(f"effort {effort_slug}: include a non-empty recommendation via --efforts")
         status_val = entry.get("status")
         if status_val is not None and not isinstance(status_val, str):
             raise Refusal(f"effort {effort_slug}: status must be a string")
@@ -1053,16 +1051,33 @@ def _validate_effort_summaries(
                 if not isinstance(item, str) or not item.strip():
                     raise Refusal(f"effort {effort_slug}: each proposed_todos entry must be a non-empty string")
                 todos.append(item.strip())
+        status = status_val.strip() if status_val else ""
+        if set(entry) == {"status"} and status:
+            validated[effort_slug] = {"status": status}
+            continue
+
+        rec = entry.get("recommendation")
+        if not isinstance(rec, str) or not rec.strip():
+            raise Refusal(f"effort {effort_slug}: include a non-empty recommendation or status alone via --efforts")
+        choices = entry.get("choices")
+        if (not isinstance(choices, dict) or "blank" not in choices or len(choices) < 2
+                or set(choices) - {"blank", *EFFORT_ACTIONS}
+                or any(not isinstance(text, str) or not text.strip() for text in choices.values())):
+            raise Refusal(f"effort {effort_slug}: explain blank and each offered action in choices "
+                          "(offer at least one of continue, reconsider, pause, finish)")
+        if todos and "continue" not in choices:
+            raise Refusal(f"effort {effort_slug}: proposed_todos require a continue choice")
         validated[effort_slug] = {
             "recommendation": rec.strip(),
-            "status": status_val.strip() if status_val else "",
+            "choices": {key: text.strip() for key, text in choices.items()},
+            "status": status,
             "proposed_todos": todos,
         }
     return validated
 
 
 def _validate_council(council: object, expected: list[str], records: dict[str, str]) -> dict[str, dict]:
-    """Validate that `--council` has an entry for exactly the plans with leftovers and the efforts on this page.
+    """Require an opinion for each plan with leftovers and each open effort question only.
 
     `expected` holds those plan slugs and `effort:<effort-slug>` keys. A clean plan leaves nothing to decide, so the
     council is not asked about it and an entry for one is refused. A plan the council did not get to must say so with
@@ -1287,9 +1302,8 @@ def _render_plan(
 def effort_picker(repo: str, effort: str, title: str, summary: dict) -> str:
     """Render one consolidated effort decision block keyed by `effort:<effort-slug>`.
 
-    An effort has one status and direction regardless of how many plans from it landed in this batch, so the page asks
-    once per effort instead of repeating recommendations and pickers per plan. A colon cannot occur in a plan slug, so
-    `effort:<effort-slug>` stays disjoint from every plan picker.
+    Only the reviewer knows what work is already scheduled. Keep their explanation inside each click target
+    and the submitted value independent of edits to that explanation.
     """
     e = html.escape
     url = f"https://github.com/{e(repo)}/blob/main/efforts/{e(effort)}.md"
@@ -1297,21 +1311,18 @@ def effort_picker(repo: str, effort: str, title: str, summary: dict) -> str:
     if summary["proposed_todos"]:
         todo_items = "".join(f"<li>{e(item)}</li>" for item in summary["proposed_todos"])
         rec_body += f"<p><strong>Proposed TODOs if you pick Continue:</strong></p><ul>{todo_items}</ul>"
-    picker = (
-        f'<div data-pick="effort:{e(effort)}" data-label="Effort: {e(title)}" '
-        'data-placeholder="Adjust next steps, change direction, or ask a question">'
-        '<span data-value="continue">Continue</span>'
-        '<span data-value="reconsider">Reconsider</span>'
-        '<span data-value="pause">Pause</span>'
-        '<span data-value="finish">Finish</span></div>'
+    choices = summary["choices"]
+    cards = "".join(
+        f'<article class="option" data-value="{action}" data-label="{action.title()}">'
+        f'<strong>{action.title()}</strong><span>{e(choices[action])}</span></article>'
+        for action in EFFORT_ACTIONS if action in choices
     )
     return "\n".join([
         f'<h3>What next for <a href="{url}">{e(title)}</a>?</h3>',
         f'<div class="callout"><span class="title">Recommendation</span>{rec_body}</div>',
-        '<p class="muted">One decision for the whole effort. Leave blank to keep an earlier settled decision, or to '
-        "leave the effort open as-is with no new TODOs if none is settled (approving or holding back plans above "
-        "works either way).</p>",
-        picker,
+        f'<p><strong>Leave blank</strong> — {e(choices["blank"])}</p>',
+        f'<div data-pick="effort:{e(effort)}" data-label="Effort: {e(title)}" class="options" '
+        f'data-placeholder="Adjust next steps, change direction, or ask a question">{cards}</div>',
     ])
 
 
@@ -1324,13 +1335,13 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
 
     Multi-plan pages open with an "At a glance" summary table linking to each plan with Clean / FYI / Decision badges.
     Standalone plans get an `h2`; effort-linked plans are grouped up front under an effort `h2` (with the effort title,
-    brief link and optional queue status before any plan), then each plan as an `h3`, followed by one consolidated
-    effort decision block (`effort:<effort-slug>` picker).
+    brief link and status before any plan), then each plan as an `h3`. Only an unresolved effort question gets
+    an `effort:<effort-slug>` picker and its own council feedback.
 
     The reviewer supplies the plan summaries and one effort summary per effort via `--efforts`. The checkout supplies
     the effort links keyed by plan, so omitting an effort summary cannot silently drop a decision from the page.
 
-    `council` holds the product council's opinion per plan with leftovers and per effort, and `council_records` the text
+    `council` holds opinions on plan leftovers and open effort questions, and `council_records` the text
     of the decision records it names. `None` leaves the council off the page; the command line always asks for it. Plans
     with an available opinion (not `unavailable`) get two council-following choices alongside `Approve` in their own
     plan picker.
@@ -1346,9 +1357,10 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
     grouped = _group_review_plans(validated_plans, efforts)
     efforts_present = {effort[0]: effort[1] for effort, _ in grouped if effort is not None}
     validated_efforts = _validate_effort_summaries(efforts_present, effort_summaries)
+    questions = {slug for slug, summary in validated_efforts.items() if "choices" in summary}
     opinions: dict[str, dict] = {}
     if council is not None:
-        keys = [p["slug"] for p in validated_plans if p["leftovers"]] + [f"effort:{slug}" for slug in efforts_present]
+        keys = [p["slug"] for p in validated_plans if p["leftovers"]] + [f"effort:{slug}" for slug in sorted(questions)]
         opinions = _validate_council(council, keys, council_records or {})
 
     e = html.escape
@@ -1358,9 +1370,8 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
     if note:
         tldr += f"<p>{e(note)}</p>"
     effort_help = (
-        " For an effort, make one decision at the end of its section — leaving it blank keeps an earlier settled "
-        "decision, or leaves the effort open as-is with no new TODOs if none is settled."
-        if has_efforts else ""
+        " Effort questions cover separate decisions. Leaving one blank keeps any earlier decision in effect."
+        if questions else ""
     )
     council_help = (
         "<details><summary>How council choices work</summary><p>When a plan has a council opinion, its picker also offers "
@@ -1414,7 +1425,7 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
             if opinion is not None:
                 parts.append(_render_council(plan["slug"], opinion))
             parts.append("</section>")
-        if effort is not None:
+        if effort is not None and effort_slug in questions:
             parts.append(effort_picker(repo, effort_slug, title, effort_summary))
             if opinions:
                 parts.append(_render_council(f"effort:{effort_slug}", opinions[f"effort:{effort_slug}"]))
@@ -1523,9 +1534,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--total", required=True, help="how many landed plans await review in all")
     p.add_argument("--note", default="", help="one more sentence for the page's summary box")
     p.add_argument("--efforts", type=pathlib.Path,
-                   help="JSON object keyed by effort slug with {recommendation, status?, proposed_todos?}")
+                   help="Per effort, supply {status} or {recommendation, choices, status?, proposed_todos?}")
     p.add_argument("--council", type=pathlib.Path, required=True,
-                   help="JSON object keyed by the slug of each plan with leftovers and by effort:<slug>, with "
+                   help="JSON object keyed by each plan with leftovers and effort:<slug> for open questions, with "
                         "{record, items, why, differed} or {unavailable}; records are paths in the checkout")
     p.add_argument("parts", nargs="+", metavar="SUMMARIES_JSON")
     return parser
