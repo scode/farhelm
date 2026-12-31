@@ -98,6 +98,80 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
+- **Returning to chat.** Leaving an approval or its warning can put Enter on Submit or an unfinished prompt when the
+  previous button disappears or is skipped. Land on the question frame or transcript instead. Move back to send. A
+  still-available editor you came from keeps your cursor. Terminal sessions still return to the terminal, where Enter
+  can run a command. From plan `safe-session-focus`. Plan: `plans/queue/safe-return-to-chat-and-dictation.md`.
+- **Live dictation.** Returning from an approval or warning can focus Cancel and let Enter erase new speech. Skip Cancel
+  on return. Deliberate clicks and Escape still discard speech. From plan `safe-session-focus`. Plan:
+  `plans/queue/safe-return-to-chat-and-dictation.md`.
+- **Add host.** Cancelling Add host or its setup confirmation opened from an approval can return to Discard. Skip
+  Discard and Stop turn when restoring focus, including on expiry or reopening. If the previous control is unsafe,
+  return to the question frame or transcript in chat, or the terminal in a terminal session. Selecting Discard again
+  costs a step. In a rare dialog timing case Tab still gets you back to its controls. From plan `safe-session-focus`.
+  Plan: `plans/queue/safe-return-to-chat-and-dictation.md`.
+- **Hide notice.** A click begun while the recording looked saved can hide a new failure. Require a fresh press after
+  the warning appears, keeping keyboard focus on Hide notice. Close the existing feedback item with the fix. You can
+  still hide the warning deliberately and lose unsaved speech on Quit. From plan `protect-dictated-speech`. Plan:
+  `plans/queue/safe-return-to-chat-and-dictation.md`.
+- **Restored recipes.** Previous errors can tell you to delete a restored recipe again. Clear settled recipe messages in
+  Settings and New sandbox when import succeeds or may have succeeded. Keep them on cancellation or definite refusal. An
+  uncertain import can lose a useful error, but retrying can show it again. Close the existing finding with this fix.
+  From plan `import-waits-for-recipe-delete`. Plan: `plans/queue/clear-stale-recipe-messages.md`.
+- **Check the Mac app after rebooting.** When an update refuses an old installation or cannot read its version and
+  uninstall cannot finish the job, tell the user to verify the app before deleting it by hand. Update the guide, rule
+  and regression test together. From plan `uninstall-manual-advice`. Plan: `plans/queue/verify-app-after-reboot.md`.
+- **Recent setups.** A separate Enter or Launch click can start a filled setup before you see it. Ignore that press
+  until the new form appears. Press again if needed. Direct Enter on a highlighted recent in the starting list still
+  launches immediately. Long details can still cut off Custom. From plan `launcher-yolo-visible-before-enter`. Plan:
+  `plans/queue/show-setup-before-launch.md`.
+- **Agent and Command.** Undo on a permission warning or a search pick can run the other tab before it appears. Require
+  a fresh Enter or Launch click once the new tab is visible, even if permissions didn’t increase. From plan
+  `launcher-yolo-visible-before-enter`. Plan: `plans/queue/show-setup-before-launch.md`.
+- **Marked sessions.** The marked bar and menu can act on changes during a click. Require a fresh click if the action,
+  targets, availability or consequences change, including the first terminal opening. Cover Stop, Delete,
+  Restart/Replace and environment actions. Even a changed title may cost a click. Address the queued Stop finding here.
+  From plan `held-click-consent-changes`. Plan: `plans/queue/marked-session-clicks.md`.
+- **Lost status.** A late Rename can show Idle and drop the extra Delete or Replace question. Apply the title, preserve
+  existing status loss and request a fresh check immediately. Keep asking until it succeeds, even if the agent really is
+  idle. From plan `rename-preserves-status-loss`. Plan: `plans/queue/rename-keeps-session-warnings.md`.
+- **Permission shield.** A late Rename can turn the shield green. Preserve permission warnings and refresh promptly as
+  part of the same fix. Resolve the queued shield finding. A temporary warning can linger during the check. Actual
+  permissions stay unchanged. From plan `rename-preserves-status-loss`. Plan:
+  `plans/queue/rename-keeps-session-warnings.md`.
+- **Keep a returned /clear literal after cancelling composition.** Preserve the message when the next edit leaves the
+  first word alone. Test this and intentional replacement of that word in returned and recalled messages. From plan
+  `ime-cancel-upload-returned-clear`. Plan: `plans/queue/cancelled-composition-and-literal-prompts.md`.
+- **Container host checks.** Two identity errors point to “Hosts”, which can mean Settings → Hosts. Name the main
+  window’s Hosts panel for Retry and Adopt. You still leave Settings to get there. From plan `settings-and-ntfy-ux`.
+  Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/host-identity-and-retry-guidance.md`.
+- **Connected Retry.** Correct the written rule and test a failed first attempt with a simulated clock. The app stays
+  the same. Retry on a connected host can make up to six extra attempts over a little more than a minute before
+  returning to 45-second checks. That small extra load buys faster recovery. An already unreachable host gets one
+  immediate try before slow checks. From plan `host-connection-and-ssh-diagnostics`. Effort:
+  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/host-identity-and-retry-guidance.md`.
+- **Duplicate entries.** Today Farhelm can call two entries the same machine and recommend removing the working one. In
+  Hosts, session cards, setup and Update, explain the matching Farhelm ID. Verify who still holds it before naming an
+  entry. If unconfirmed, suggest only Retry. For two SSH entries offer correcting the address or removing whichever
+  entry you don’t want. Keep local and disposable host protections. From plan `host-connection-and-ssh-diagnostics`.
+  Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/host-identity-and-retry-guidance.md`.
+- **Document prompt file names and lost replies.** Keep the CLI unchanged. Document the local Unix exception for
+  --prompt-file and distinguish safe listings from possible duplicate effects after connection loss. From plan
+  `agent-cli-errors-and-help`. Effort: `efforts/user-experience-tweaks.md`. Plan:
+  `plans/queue/agent-prompt-path-and-retry.md`.
+- **Credential delivery.** Ordinary Save can focus Add and scroll a missed delivery warning out of sight. Keep a compact
+  warning above the list, make affected hosts and reasons reachable, and restore focus to the edited row or previous
+  control. Keep the save-on-close behavior. Long lists still need scrolling. Reconnect unreachable hosts and restart
+  agents to pick up changed values. From plan `settings-navigation-and-validation`. Effort:
+  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/settings-save-and-warning-feedback.md`.
+- **Test alert.** Say “the saved topic” instead of “this topic” on success. Send test still uses the saved settings.
+  Save edits to test them. Acceptance still doesn’t prove the phone received it. From plan
+  `settings-navigation-and-validation`. Effort: `efforts/user-experience-tweaks.md`. Plan:
+  `plans/queue/settings-save-and-warning-feedback.md`.
+- **Confirmations.** Remove doubled punctuation when restoring confirmations fails. Keep the failure reason followed by
+  the warning that confirmations may still be off. From plan `settings-navigation-and-validation`. Effort:
+  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/settings-save-and-warning-feedback.md`.
+
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to
