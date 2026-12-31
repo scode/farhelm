@@ -52,10 +52,10 @@ While a request waits:
 - If no Farhelm window is open when the request arrives, Farhelm refuses it immediately and tells the agent to have you
   open Farhelm and retry.
 - Waiting for approval leaves terminals and the rest of the app usable, except that permission requests and
-  question-form submissions in [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) and **Codex
-  (Farhelm)** sessions are held back (`Answer the approval above first`) until all waiting approval dialogs are
-  answered. The asking session also cannot queue a second change until its current one is answered. Link requests do not
-  block other session commands.
+  question-form submissions in [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm), **Claude
+  (Farhelm)**, and **Codex (Farhelm)** sessions are held back (`Answer the approval above first`) until all waiting
+  approval dialogs are answered. The asking session also cannot queue a second change until its current one is answered.
+  Link requests do not block other session commands.
 - A session cannot delete itself through the agent CLI (it can stop itself, and restarting itself warns that its own CLI
   reply may be cut off).
 - When an agent asks to **Stop** a session, the approval dialog shows the session's live status and how many terminal
@@ -110,7 +110,11 @@ launch.
 
 Non-YOLO agent launches, [Bash and Zsh shells](/docs/agents/shells/), and plain restarts of existing sessions (including
 YOLO ones, because Restart only re-runs the session's already-saved launch — except a **Codex (Farhelm)** session with
-an active or unknown goal, which always asks) pass this check and follow the host's normal approval rules.
+an active or unknown goal, which always asks) pass this check and follow the host's normal approval rules. Agent
+requests to start or restart **Claude (Farhelm)** also require a Linux x86-64 SSH host (never a sandbox or container)
+and require **Allow Claude (Farhelm)** and Claude's folder-trust switch to already be turned on in
+[Settings](/docs/using/settings/) — approving an agent request never enables either setting, and `--conversation` is
+refused.
 
 [Agent wrappers](/docs/agents/agent-wrappers/) have one extra safeguard on hosts that ask before YOLO launches. A
 wrapper prefix coming from a launch template you configured counts as yours and follows the host's normal approval

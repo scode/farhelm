@@ -21,6 +21,6 @@ you add. Also where each one runs, and that the supervisor on your Mac keeps run
 one Farhelm manages each host at a time, and how
 [taking a host over](/docs/using/manage-hosts/#take-over-a-host-from-another-farhelm) moves it. And the small Farhelm
 processes the supervisor starts on its host to keep each terminal running, and each
-[Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) or
-[Codex (Farhelm)](/docs/agents/codex/#codex-farhelm) agent with its transcript, while the supervisor itself restarts or
-updates.
+[Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm),
+[Claude (Farhelm)](/docs/agents/claude/#claude-farhelm), or [Codex (Farhelm)](/docs/agents/codex/#codex-farhelm) agent
+with its transcript, while the supervisor itself restarts or updates.

@@ -50,11 +50,12 @@ everything Farhelm appends after it. For a wrapped session to behave normally:
 - **Keep the session environment intact.** Farhelm passes session markers and integration settings through the
   environment. Clearing the environment (for example with `env -i`) breaks
   [conversation tracking](/docs/how-it-works/agent-hook-injection/) and weakens process cleanup.
-- **Keep standard output clean for [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) and Codex
-  (Farhelm).** Farhelm speaks the agent protocol over the process's standard output, so anything your wrapper prints to
-  stdout breaks startup. Write any wrapper diagnostics to stderr instead.
+- **Keep standard output clean for [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm), Claude
+  (Farhelm), and Codex (Farhelm).** Farhelm speaks the agent protocol over the process's standard output, so anything
+  your wrapper prints to stdout breaks startup. Write any wrapper diagnostics to stderr instead.
 
-Two agent-specific details are worth knowing if you wrap [Codex](/docs/agents/codex/) or OpenCode:
+Three agent-specific details are worth knowing if you wrap [Codex](/docs/agents/codex/),
+[Claude (Farhelm)](/docs/agents/claude/#claude-farhelm), or OpenCode:
 
 - When a terminal Codex launch uses Farhelm's [per-session profile](/docs/agents/codex/#the-profile-farhelm-writes)
   (such as Guarded mode, effort, folder trust, or hooks), Farhelm runs your wrapper once before the session starts —
@@ -63,6 +64,10 @@ Two agent-specific details are worth knowing if you wrap [Codex](/docs/agents/co
   a password (such as `sudo`) or other interactive input during that check; use a
   [custom command](/docs/agents/custom-commands/) declaring Codex if your wrapper needs interactive input. (**Codex
   (Farhelm)** does not use a per-session profile or run that check.)
+- Before creating or restarting a **Claude (Farhelm)** session, Farhelm runs your wrapper non-interactively to verify
+  that `node` (20 or later), `npm`, `claude`, and the global `@anthropic-ai/claude-agent-sdk` package are available on
+  the host. Your wrapper runs before launch as well as for the session, cannot ask for interactive input, and must
+  expose `npm` and `claude` on absolute paths outside the project folder.
 - When you pick an explicit OpenCode model in the launcher, Farhelm sets `OPENCODE_CONFIG_CONTENT` after your wrapper
   runs and refuses to start if your wrapper (or login shell) already set that variable. Leave **Model** blank if your
   wrapper sets `OPENCODE_CONFIG_CONTENT` itself.

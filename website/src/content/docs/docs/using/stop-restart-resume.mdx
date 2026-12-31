@@ -78,7 +78,7 @@ specific reason:
 - **Custom command sessions** only offer **Restart** when you declared an agent and configured a resume command for the
   session.
 
-One narrow exception for Claude Code: once Claude has finished a turn in the conversation, **Restart** resumes by ID
+One narrow exception for terminal Claude Code: once Claude has finished a turn in the conversation, **Restart** resumes by ID
 without checking for the transcript file (so if Claude itself cannot find it, Claude exits with an error until you
 **Replace**). Before a finished turn is recorded, if Farhelm finds no saved transcript file on disk, **Restart** starts
 a fresh conversation and adds a notice on the session's bell naming the dropped conversation ID and how to try reopening
@@ -93,9 +93,12 @@ before resuming.
 
 The agent, host, folder, and session title stay fixed in **Restart with…**—to switch agents in place use **Replace
 with…**, and to start in another folder or on another host use **Clone**. Farhelm validates your edited settings before
-stopping the running agent, so an invalid change leaves the session untouched. Even when plain **Restart** is greyed out
-because no conversation has been recorded yet, its hover help points to **Restart with…** whenever the agent can resume
-a conversation you name by ID or session file path.
+stopping the running agent (naming which command or field needs fixing and why), so an invalid change leaves the session
+untouched. Even when plain **Restart** is greyed out because no conversation has been recorded yet, its hover help
+points to **Restart with…** whenever the agent can resume a conversation you name by ID or session file path (naming the
+ID or file needed, and noting that starting over with **Replace** deletes the current session). **Claude (Farhelm)**
+does not accept a manual conversation ID and requires a confirmed conversation for both **Restart** and **Restart
+with…**.
 
 ## Replace and clone
 
@@ -132,9 +135,9 @@ environment or its files. **Clone** starts a fresh sandbox or container from the
   alt="A session's actions menu opened from the session list, with callouts on Stop and Delete explaining that Stop ends the agent and its terminal tabs while keeping the session, and Delete removes the session altogether."
 />
 
-Use **Stop** when you want the agent out of the way without throwing away the session. **Stop** ends the agent (or
-shell) together with its process tree—dev servers and other background jobs it spawned, even if the agent or shell has
-already exited—and closes any open terminal tabs. It asks first when ending a working agent, a live shell, or open
+Use **Stop** when you want the agent out of the way without throwing away the session. **Stop** ends the agent, shell,
+or command together with its process tree—dev servers and other background jobs it spawned, even if the agent or shell
+has already exited—and closes any open terminal tabs. It asks first when ending a working agent, a live shell, or open
 terminal tabs. The session remains in the list with its main terminal viewable, so you can read its final output, open a
 shell tab later, or **Restart** it to resume the conversation. For Bash and Zsh sessions, Farhelm sends a hangup signal
 first so the shell has a chance to save its command history.
@@ -149,9 +152,10 @@ disconnect error.
 - **Existing folders**: deleting a session never deletes a folder you pointed Farhelm at.
 - **Managed checkouts on your Mac or a remote host**: deleting the last session using a managed checkout moves that
   folder to [trash](/docs/using/session-list/#managed-checkout-trash) so you can clean it up from the session list. If
-  moving it to trash fails for any reason, Delete still removes the session and tells you where the folder was left
-  behind. Late Delete or Replace failures, unconfirmed outcomes, and leftover-checkout notices arriving after the
-  20-second wait—or from an agent-requested Delete—land in the navigation rail's bell.
+  moving it to trash fails for any reason, Delete still removes the session and reports the session, host, and leftover
+  folder path with a **Copy path** button (both in the notice and in **Notifications**). Late Delete or Replace
+  failures, unconfirmed outcomes, and leftover-checkout notices arriving after the 20-second wait—or from an
+  agent-requested Delete—land in the navigation rail's bell.
 - **Sandbox and container sessions**: deleting the last session in a
   [Tensorlake sandbox](/docs/using/tensorlake-sandboxes/) or [container session](/docs/agents/containerized-sessions/)
   removes the sandbox or container along with all of its files. On a sandbox session, **Stop and suspend** replaces
@@ -174,12 +178,13 @@ the switch on, Farhelm still asks before:
 - deleting or replacing a session whose status Farhelm has permanently lost,
 - deleting a single stuck session when Farhelm cannot verify what is running or cannot read its launch record (offers a
   warned delete starting on **Cancel**; does not apply to bulk Delete or sandbox/container sessions),
-- replacing an [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) or **Codex (Farhelm)** session
-  that has a visible unsent draft or active recovery notice (messages available only through `Up` prompt history do not
-  trigger Replace or Quit warnings),
+- replacing an [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm), **Claude (Farhelm)**, or **Codex
+  (Farhelm)** session that has a visible unsent draft or active recovery notice (messages available only through `Up`
+  prompt history do not trigger Replace or Quit warnings),
 - deleting a sandbox or container session,
 - host-wide activity or mixed-selection checks on **Suspend** and **Stop and suspend** (the switch skips Stop warnings
   about busy agents, live shells, and open tabs there),
+- restarting a **Claude (Farhelm)** session while **Allow Claude (Farhelm)** is turned off in Settings,
 - resuming a **Codex (Farhelm)** conversation when a goal is active or Farhelm cannot tell,
 - pressing `Cmd+W` immediately after a visible terminal tab closes on its own (until another key or click), and
 - confirming a [YOLO launch](/docs/using/start-a-session/#confirm-a-yolo-launch).
@@ -194,11 +199,10 @@ or container, freezing any unmarked sessions on that host (keeping the host up i
 asking and starts stopped containers without restoring their processes. **Restart/Replace** appears once every marked
 session has ended or been interrupted: it restarts each session Farhelm can resume and replaces the ones it cannot,
 asking once before replacing any marked sessions (keeping a summary above the list of how many may still be running,
-will lose open terminal tabs, or will lose visible unsent drafts or recovery notices, while skipping replacements that
-would stop a running agent, **Codex (Farhelm)** sessions needing goal confirmation, and **Antigravity (Farhelm)** or
-**Codex (Farhelm)** sessions whose last reply may be unread after losing contact during reconnect). Even with **Skip
-session confirmations** on, it still asks before replacing sessions with open terminal tabs, lost status, or visible
-unsent drafts or recovery notices.
+will lose open terminal tabs, or will lose visible unsent drafts or recovery notices, while skipping replacements that would stop a running agent, **Codex (Farhelm)** sessions needing goal confirmation, and
+**Antigravity (Farhelm)**, **Claude (Farhelm)**, or **Codex (Farhelm)** sessions whose last reply may be unread after
+losing contact during reconnect). Even with **Skip session confirmations** on, it still asks before replacing sessions
+with open terminal tabs, lost status, or visible unsent drafts or recovery notices.
 
 ## After a reboot
 
@@ -222,23 +226,27 @@ the reboot, though the agent's conversation on disk did. From there you can:
 If you open an interrupted session and leave it without clicking anything, it stays **Interrupted** until you decide
 what to do with it.
 
-## Restart an Antigravity (Farhelm) or Codex (Farhelm) session
+## Restart an Antigravity (Farhelm), Claude (Farhelm), or Codex (Farhelm) session
 
-[Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) and
+[Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm), [Claude (Farhelm)](/docs/agents/claude/#claude-farhelm), and
 [Codex (Farhelm)](/docs/agents/codex/#codex-farhelm) are experimental modes that render their own transcript and prompt
 editor instead of running inside a terminal, so a few lifecycle details work differently:
 
 - **After Stop or exit**: the transcript stays readable in the session view, with a quiet status line replacing the
   prompt editor. Shell tabs still close on **Stop** and stay open across **Restart**, just like any other session.
-- **Conversation tracking**: both report and resume their conversations natively over their protocols—no hooks are
+- **Conversation tracking**: all three report and resume their conversations natively over their protocols—no hooks are
   involved.
-- **What Restart keeps and resets**: plain **Restart** keeps any `/model` or `/effort` choice you made during the run
-  (even after a host reboot; in **Codex (Farhelm)**, only once a turn has confirmed the choice) as long as the restarted
-  conversation still offers it; otherwise Farhelm warns and keeps the agent's own setting. **Restart with…** opens on
-  the session's original launch settings and clears any saved mid-session `/model` or `/effort` choices when you submit
-  it (the session row and details bar still show the original launch settings). Your previous transcript stays visible
-  above a separator line—with any unfinished tool calls marked cancelled—or is replaced by the agent's own replay of the
-  conversation if it reloads rather than resuming in place.
+- **What Restart keeps and resets**: in **Antigravity (Farhelm)** and **Codex (Farhelm)**, plain **Restart** keeps any
+  `/model` or `/effort` choice you made during the run (even after a host reboot; in **Codex (Farhelm)**, only once a
+  turn has confirmed the choice) as long as the restarted conversation still offers it; otherwise Farhelm warns and
+  keeps the agent's own setting. **Restart with…** opens on the session's original launch settings and clears any saved
+  mid-session `/model` or `/effort` choices when you submit it (the session row and details bar still show the original
+  launch settings). In **Claude (Farhelm)**, model, effort, and permissions are launch settings only—use **Restart
+  with…** to change them. Your previous transcript stays visible above a separator line—with any unfinished tool calls
+  marked cancelled—or is replaced by the agent's own replay of the conversation if it reloads rather than resuming in
+  place. After a host reboot (when Farhelm has no transcript to carry), **Restart** in **Antigravity (Farhelm)** asks
+  Antigravity to replay earlier messages when available, falling back to resuming without history if loading fails or
+  hangs and you click **Restart** again.
 - **Drafts and queued prompts**: **Restart** keeps your current draft in the prompt editor (and if the agent exited
   while you were typing, you can still copy your draft). While **Replace** is running or waiting on a YOLO confirmation,
   the prompt editor stays visible and read-only so you can still select and copy your draft without losing new writing
@@ -248,13 +256,21 @@ editor instead of running inside a terminal, so a few lifecycle details work dif
   and voice recordings (naming any missing files so you can attach them again). After a host reboot, while Farhelm stays
   open, the interrupted session keeps the last queue the app saw so you can copy those messages before restarting or
   replacing.
+- **Claude (Farhelm) consent, folder trust, and Restart**: every start and resume requires **Allow Claude (Farhelm)**
+  and Claude's folder-trust switch to be on in **Settings → Agents → Claude Code** (turning **Allow Claude (Farhelm)**
+  off leaves running sessions alone, but blocks resumes until you consent again — even with **Skip session
+  confirmations** on). **Restart** help and confirmations warn that Claude may continue work and incur charges when
+  resuming, and **Claude (Farhelm)** cannot resume a manually entered conversation ID (after a fresh start or `/clear`,
+  wait until Claude confirms a prompt before **Restart** or **Restart with…** becomes available).
 - **Codex (Farhelm) active-goal check and Restart with…**: before stopping or resuming a **Codex (Farhelm)**
   conversation, Farhelm checks whether a goal is active; if active or unknown, it asks for explicit confirmation
   (starting on **Cancel**; skipped by bulk **Restart/Replace**) because Codex may start work and spend money before your
   first message. **Restart with…** accepts only a root conversation saved by **Codex (Farhelm)** on that host in the
   same folder (unlike Antigravity (Farhelm), which can open any conversation ID over its protocol).
 - **When Restart is unavailable**: if Farhelm does not have a resumable conversation for the session yet, you can still
-  open **Restart with…** to resume an eligible conversation by ID, or use **Replace** to start fresh.
+  open **Restart with…** to resume an eligible conversation by ID (for **Antigravity (Farhelm)** and **Codex
+  (Farhelm)**), or use **Replace** to start fresh. **Claude (Farhelm)** does not accept a manual conversation ID, so
+  both **Restart** and **Restart with…** require a confirmed conversation after a prompt.
 
 ## Where to go next
 

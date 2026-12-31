@@ -198,17 +198,23 @@ Here is what works differently from standard Antigravity:
 The agent runs on the session's host, so active turns and pending permission prompts survive closing the desktop app or
 restarting Farhelm on the host (see [What survives what](/docs/how-it-works/what-survives-what/)). The host keeps the
 transcript in memory up to a fixed limit — very long sessions can trim older output and show a notice where lines were
-dropped, and the transcript does not survive a host reboot. When the agent exits or is stopped, the transcript stays
-viewable and a status line replaces the prompt editor (an unexpected crash appends the agent's last error output just
-before the exit). While **Replace** is running or waiting on a YOLO confirmation, the prompt editor stays visible and
-read-only so you can still select and copy your draft (with a **Cancel** button beside it during YOLO confirmation to
-resume editing).
+dropped, and the in-memory transcript does not survive a host reboot. After a reboot (when Farhelm has no conversation
+to carry), **Restart** asks Antigravity to replay earlier messages when available, though Antigravity may return only
+part of the conversation. If loading history fails — or hangs and you click **Restart** again while the host still
+remembers the interrupted load — Farhelm falls back to resuming without history if Antigravity offers it and warns you
+once ready; once you have restarted and exchanged new messages, later **Restart**s keep those messages and will not fill
+in the older gap. When the agent exits or is stopped, the transcript stays viewable and a status line replaces the
+prompt editor (an unexpected crash appends the agent's last error output just before the exit). While **Replace** is
+running or waiting on a YOLO confirmation, the prompt editor stays visible and read-only so you can still select and
+copy your draft (with a **Cancel** button beside it during YOLO confirmation to resume editing).
 
 ### Transcript layout and timing
 
 - **Activity line and settings strip**: Short conversations sit right above the prompt until they fill the pane; once a
-  conversation overflows, a scrollbar and a **↓ Latest** button (counting new lines while scrolled up) let you navigate,
-  and dragging a selection holds the text in place even while new output arrives. One activity line pinned above the
+  conversation overflows, a scrollbar and a **↓ Latest** button (counting new lines while scrolled up) let you navigate.
+  Drag over any part of a reply or table cell to select and copy text by character (double-click selects a word,
+  triple-click selects a line or cell, and dragging holds the text in place even while new output arrives); work-group
+  headings still copy as a whole summary, and **Copy table** copies the entire table. One activity line pinned above the
   prompt editor appears while the agent is busy or waiting, showing `Sending`, the latest unfinished tool call (with its
   own elapsed time after 5 seconds and `(+N more)` when several are open), `Thinking`, `Working`, plan progress, and
   elapsed turn time, or `Not connected` when the connection stops and will not return on its own. When a ready agent is
@@ -232,11 +238,11 @@ resume editing).
   terminal color and cursor codes and collapses progress rewrites in startup notices, error output, and command output,
   while leaving permission requests raw.
 - **Reply ages and elapsed durations**: Completed replies show how long ago they arrived (hover for the exact local
-  time; ages are left out when you copy a reply). Finished turn durations appear on the settled work-group row (plain
-  replies with no work show no turn duration, and overtaken turns omit turn duration); activity-line turn and tool times
-  use compact units (`1m 5s`, `38s`), while open tool drawers and permission waits use `m:ss` or `h:mm:ss`. Times are
-  left blank when Farhelm lacks live observations, such as replies loaded from earlier conversations or across output
-  gaps.
+  time; separate timestamps and status labels stay out of copied text). Finished turn durations appear on the settled
+  work-group row (plain replies with no work show no turn duration, and overtaken turns omit turn duration);
+  activity-line turn and tool times use compact units (`1m 5s`, `38s`), while open tool drawers and permission waits use
+  `m:ss` or `h:mm:ss`. Times are left blank when Farhelm lacks live observations, such as replies loaded from earlier
+  conversations or across output gaps.
 - **Prompt history, undelivered recall, and uploads**: Walking prompt history with `Up` recalls each prompt together
   with its attached files and voice recordings (even prompts sent with only files; missing files are named so you can
   attach them again), while `Down` returns the draft, attachments, cursor, and selection you set aside (or saves an

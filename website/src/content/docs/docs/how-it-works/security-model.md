@@ -24,7 +24,9 @@ without asking**. The narrower **Manage sessions on this host without asking** c
 host, including a copy's source; it grants no authority over other hosts or templates. Both choices still need Farhelm
 to be open, because the [helm](/docs/how-it-works/the-pieces/) runs inside the app. Host changes (adding, editing or
 removing a host) and resuming a **Codex (Farhelm)** conversation with an active or unknown goal always need your
-approval ([Approve what agents do](/docs/using/approve-agent-requests/)). The SSH prerequisite for adding a host is in
+approval ([Approve what agents do](/docs/using/approve-agent-requests/)). Agent requests to start or restart **Claude
+(Farhelm)** require a Linux x86-64 SSH host and require **Allow Claude (Farhelm)** and Claude's folder-trust switch to
+already be enabled (approving a request never turns either switch on). The SSH prerequisite for adding a host is in
 [Add a remote host](/docs/get-started/add-a-remote-host/). It will also cover
 [SSH sign-in](/docs/using/manage-hosts/#sign-in-to-a-host): answers you type go straight to SSH and are never stored or
 logged (though if SSH itself prints an answer in its error text, that message can appear locally in **Hosts**). That a
@@ -60,18 +62,24 @@ access and other programs using the tunnel
 credentials live inside, with the host's home and checkout kept outside. Rootless Podman supplies containment. Farhelm
 leaves network access, CPU and memory use unrestricted.
 
-It will also cover [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) and
-[Codex (Farhelm)](/docs/agents/codex/#codex-farhelm) sessions. A terminal shows what its program prints, but the
-transcript of such a session is Farhelm's own drawing of what the agent sent, so Farhelm shows invisible and
-direction-changing characters in it as visible escapes (while keeping real emoji intact), as it does for other text from
-your hosts, in the agent's replies, changes, question forms, and approval requests (for startup notices, error output,
-and non-approval command output — never permission requests — the host first removes standard terminal color, cursor,
-and erase codes and collapses overwritten progress updates, leaving other control and invisible characters escaped in
-the app). Selecting and copying from the transcript copies the displayed escaped text, whereas **Copy** on a waiting
-permission request copies the agent's original raw text — including any hidden characters — and warns on hover when
-hidden characters are present. Farhelm offers those agents no terminal and no file reading or writing through the
-protocol: the agent runs commands and edits files with its own tools under your account on the host, as it would in a
-terminal, and Farhelm adds no access of its own. For **Codex (Farhelm)**, Farhelm never sends a Codex API endpoint,
+It will also cover [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm),
+[Claude (Farhelm)](/docs/agents/claude/#claude-farhelm), and [Codex (Farhelm)](/docs/agents/codex/#codex-farhelm)
+sessions. A terminal shows what its program prints, but the transcript of such a session is Farhelm's own drawing of
+what the agent sent, so Farhelm shows invisible and direction-changing characters in it as visible escapes (while
+keeping real emoji intact), as it does for other text from your hosts, in the agent's replies, changes, question forms,
+and approval requests (for startup notices, error output, and non-approval command output — never permission requests —
+the host first removes standard terminal color, cursor, and erase codes and collapses overwritten progress updates,
+leaving other control and invisible characters escaped in the app). Selecting and copying from the transcript copies the
+displayed escaped text, whereas **Copy** on a waiting permission request copies the agent's original raw text —
+including any hidden characters — and warns on hover when hidden characters are present. Farhelm offers those agents no
+terminal and no file reading or writing through the protocol: the agent runs commands and edits files with its own tools
+under your account on the host, as it would in a terminal, and Farhelm adds no access of its own. For **Claude
+(Farhelm)**, the integration is off by default behind per-helm consent (**Allow Claude (Farhelm)**), runs only on Linux
+x86-64 SSH hosts (never sandboxes or containers), requires Claude's folder-trust switch on every start and Restart
+without editing `~/.claude.json` (pinning the resolved folder and refusing your home folder and its parents), requires
+verified auto mode in Guarded launches (failing closed if auto mode is lost), offers one-time inline approvals for
+supported built-in tools while declining MCP tools, sandbox exceptions, and credential-looking questions, and inherits a
+Farhelm-configured Claude API endpoint on SSH hosts. For **Codex (Farhelm)**, Farhelm never sends a Codex API endpoint,
 refuses command approvals, and warns that with automatic folder trust off Codex itself can still save trust for a new
 project before the first message. Mid-session permission changes require live consent to the shown offer without
 changing launch settings (switching modes in **Antigravity (Farhelm)** never removes a YOLO launch bypass, and `/clear`
@@ -90,12 +98,12 @@ so delete them there or revoke them with the vendor. It will also cover the
 [configuration export](/docs/using/settings/#export--import), which leaves secrets out unless you check **Include
 credentials (unencrypted)** (in which case it holds them in plain text and should be deleted once imported), leaves SSH
 host outbound tunnels out unless you check **Include SSH host outbound tunnels**, and leaves your pinned microphone
-choice and kept voice recordings local. Farhelm never stores Claude Code or Codex subscription logins or sends them to
-your hosts; the only agent credentials it supplies are API endpoints, streamed directly from memory to sandboxes and
-containers without creating a local temporary staging file on your Mac. When a host or recipe has a chosen GitHub token,
-Farhelm passes it to Git for `github.com` over HTTPS through the process environment (without editing Git configuration
-files on SSH hosts), replacing your own Git credential helpers for `github.com` and preventing Git from handing the
-token to other helpers to save. A recipe's
+choice, **Allow Claude (Farhelm)** consent, and kept voice recordings local. Farhelm never stores Claude Code or Codex
+subscription logins or sends them to your hosts; the only agent credentials it supplies are API endpoints, streamed
+directly from memory to sandboxes and containers without creating a local temporary staging file on your Mac. When a
+host or recipe has a chosen GitHub token, Farhelm passes it to Git for `github.com` over HTTPS through the process
+environment (without editing Git configuration files on SSH hosts), replacing your own Git credential helpers for
+`github.com` and preventing Git from handing the token to other helpers to save. A recipe's
 [tunnels to your side](/docs/using/tensorlake-sandboxes/#tunnels-to-your-side) — and SSH host outbound tunnels
 configured in Host settings → **Tunnels** — bind `127.0.0.1` ports on the remote host while connected and let anything
 running there (including other users on a shared SSH host) reach the configured services through the helm's machine.

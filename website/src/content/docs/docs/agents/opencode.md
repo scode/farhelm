@@ -12,10 +12,11 @@ without automatic conversation tracking or **Restart**.
 
 Open the [session launcher](/docs/using/start-a-session/#choose-the-agent-and-how-it-runs) and pick **OpenCode**:
 
-- **Model**: Optional. Leave it blank to use OpenCode's own configured default. When you choose a model explicitly,
-  Farhelm suggests OpenCode Zen models (`opencode/...`) and also accepts any custom Zen model name — either
-  `opencode/<model>` or a bare `<model>` name, which Farhelm qualifies as `opencode/<model>`. Other provider prefixes
-  are refused.
+- **Model**: Optional. Leave it blank (**Agent default**) to use OpenCode's own configured default or a provider from
+  your own OpenCode configuration. When you choose a model explicitly, Farhelm suggests OpenCode Zen models
+  (`opencode/...`) and also accepts any custom Zen model name — either `opencode/<model>` or a bare `<model>` name,
+  which Farhelm qualifies as `opencode/<model>`. An empty `opencode/` prefix or any other provider prefix is refused
+  under **Model** before launch.
 - **Effort**: Not offered for OpenCode.
 - **Permissions**: **YOLO** only. Farhelm passes `--auto`, which auto-approves permissions that are not explicitly
   denied, and asks you to [confirm the launch](/docs/using/start-a-session/#confirm-a-yolo-launch) unless confirmations
