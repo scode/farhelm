@@ -551,7 +551,7 @@ test("task updates, replacement and bounded tool output", { timeout: 5000 }, asy
 
 // A successful turn can still report a missing safety verdict. Keep
 // the evidence separate from the provider's potentially sensitive input.
-test("result denials keep bounded call IDs and safety outcomes", { timeout: 5000 }, async (t) => {
+test("result denials keep safety outcomes without call IDs or inputs", { timeout: 5000 }, async (t) => {
   const f = await scenario(t, "denials");
   assert.deepEqual((await f.next()).event, { type: "result" });
   assert.deepEqual((await f.next()).event, {
@@ -563,7 +563,7 @@ test("result denials keep bounded call IDs and safety outcomes", { timeout: 5000
   // Only the omitted call lacked a verdict.
   assert.deepEqual((await f.next()).event, {
     type: "result",
-    permission_denials: Array.from({ length: 256 }, (_, i) => ({ tool_use_id: String(i) })),
+    permission_denials: Array.from({ length: 256 }, () => ({})),
     denials_omitted: 1,
     unchecked_omitted: true,
   });
@@ -572,11 +572,11 @@ test("result denials keep bounded call IDs and safety outcomes", { timeout: 5000
     subtype: "success",
     is_error: true,
     permission_denials: [
-      { tool_use_id: "a", auto_mode_unchecked: "no_verdict" },
+      { auto_mode_unchecked: "no_verdict" },
       { auto_mode_unchecked: "unknown" },
-      { tool_use_id: "c", auto_mode_unchecked: "no_check_in_session" },
-      { tool_use_id: "d", auto_mode_unchecked: "nobody_to_ask" },
-      ...Array.from({ length: 252 }, (_, i) => ({ tool_use_id: String(i) })),
+      { auto_mode_unchecked: "no_check_in_session" },
+      { auto_mode_unchecked: "nobody_to_ask" },
+      ...Array.from({ length: 252 }, () => ({})),
     ],
     denials_omitted: 1,
     unchecked_omitted: false,

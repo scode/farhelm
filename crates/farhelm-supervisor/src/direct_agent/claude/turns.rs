@@ -372,6 +372,51 @@ impl Turns {
     }
 }
 
+/// A hook can deny a call without an interactive request. Use the
+/// result's own report, without assigning it to a particular row.
+/// The SDK supplies no agent ID on a denial and children can reuse
+/// root tool IDs. Keep the notice bounded even for a long list.
+fn denial_notice(event: &Value) -> Option<(String, bool)> {
+    let calls = event["permission_denials"].as_array()?;
+    let omitted = event["denials_omitted"].as_u64().unwrap_or_default();
+    if calls.is_empty() && omitted == 0 {
+        return None;
+    }
+    let mut text = String::from("Claude reported that one or more tool calls were denied.");
+    let mut unchecked = event["unchecked_omitted"] == true;
+    let mut session = false;
+    let mut missing = false;
+    let mut nobody = false;
+    for reason in calls
+        .iter()
+        .filter_map(|call| call.get("auto_mode_unchecked"))
+    {
+        unchecked = true;
+        match reason.as_str() {
+            Some("no_check_in_session") => session = true,
+            Some("no_verdict") => missing = true,
+            Some("nobody_to_ask") => nobody = true,
+            _ => {}
+        }
+    }
+    if unchecked && !(session || missing || nobody) {
+        text.push_str(" At least one call was refused without a safety verdict.");
+    }
+    if session {
+        text.push_str(" Claude's automatic safety check was unavailable for this session.");
+    }
+    if missing {
+        text.push_str(" The safety check returned no verdict.");
+    }
+    if nobody {
+        text.push_str(" Claude couldn't ask anyone for approval.");
+    }
+    if omitted > 0 {
+        text.push_str(" Some details were omitted.");
+    }
+    Some((text, unchecked))
+}
+
 /// A successful SDK envelope can still describe a failed model call.
 /// Never quote raw errors or claim an execution failure was the user's stop.
 fn outcome(
@@ -381,7 +426,37 @@ fn outcome(
 ) -> Result<StopReason, &'static str> {
     let error = event["is_error"].as_bool().ok_or(INVALID)?;
     let subtype = event["subtype"].as_str().ok_or(INVALID)?;
-    let message = match event["terminal_reason"].as_str() {
+    let terminal = event["terminal_reason"].as_str();
+    let reply = subtype == "success"
+        && matches!(
+            terminal,
+            Some("completed" | "background_requested" | "conversation_ended") | None
+        );
+    let mut unchecked_error = false;
+    if let Some((text, unchecked)) = denial_notice(event) {
+        // A denial can be the viewer's own choice. Only a missing
+        // safety verdict warrants a warning on its own.
+        unchecked_error = unchecked && error && reply;
+        let kind = if unchecked_error {
+            NoticeKind::Error
+        } else if unchecked {
+            NoticeKind::Warning
+        } else {
+            NoticeKind::Info
+        };
+        out.notice(kind, text);
+    }
+    // A reply can carry is_error solely because of a missing verdict.
+    // Keep any independent evidence that the reply was cut short.
+    if reply && (!error || unchecked_error) {
+        return Ok(match event["stop_reason"].as_str() {
+            Some("max_tokens") => StopReason::MaxTokens,
+            Some("refusal") => StopReason::Refusal,
+            _ if unchecked_error => StopReason::Error,
+            _ => StopReason::EndTurn,
+        });
+    }
+    let message = match terminal {
         Some("aborted_streaming" | "aborted_tools") if interrupted => {
             return Ok(StopReason::Cancelled);
         }
@@ -397,15 +472,6 @@ fn outcome(
         _ if subtype == "error_max_turns" => return Ok(StopReason::MaxTurnRequests),
         _ if subtype == "error_max_budget_usd" => "Claude reached its spending limit.",
         Some("completed") if error => "Claude finished the turn with an error.",
-        Some("completed" | "background_requested" | "conversation_ended") | None
-            if subtype == "success" && !error =>
-        {
-            return Ok(match event["stop_reason"].as_str() {
-                Some("max_tokens") => StopReason::MaxTokens,
-                Some("refusal") => StopReason::Refusal,
-                _ => StopReason::EndTurn,
-            });
-        }
         _ => "Claude couldn't finish the turn.",
     };
     out.notice(NoticeKind::Error, message.into());
@@ -640,6 +706,81 @@ mod tests {
         assert!(message.contains("configuration"));
         assert!(!message.contains("private"));
         assert!(out.is_empty());
+    }
+
+    /// A missing safety verdict can be the only evidence behind a
+    /// successful reply's error flag. Never identify a tool by an
+    /// ambiguous ID or repeat a provider's unknown reason.
+    #[farhelm_testtrace::test]
+    fn unchecked_refusals_explain_result_errors() {
+        for (reason, detail) in [
+            ("no_check_in_session", "unavailable for this session"),
+            ("no_verdict", "returned no verdict"),
+            ("nobody_to_ask", "ask anyone"),
+            ("private", "without a safety verdict"),
+        ] {
+            let mut event = result(0);
+            event["is_error"] = json!(true);
+            event["permission_denials"] =
+                json!([{"tool_use_id":"private","auto_mode_unchecked":reason}]);
+            let mut out = Effects::default();
+            assert_eq!(outcome(&event, false, &mut out), Ok(StopReason::Error));
+            assert!(
+                matches!(&out.events[..], [Event::Notice { kind: NoticeKind::Error, text }]
+                if text.contains(detail) && !text.contains("private"))
+            );
+        }
+    }
+
+    /// Denials can accompany either a normal end or an unrelated
+    /// failure. Even a truncated list must preserve that distinction.
+    #[farhelm_testtrace::test]
+    fn denial_results_preserve_terminal_cause() {
+        let mut event = result(0);
+        event["permission_denials"] = json!([]);
+        assert_eq!(denial_notice(&event), None);
+        event["permission_denials"] = json!([{}]);
+        let mut out = Effects::default();
+        assert_eq!(outcome(&event, false, &mut out), Ok(StopReason::EndTurn));
+        assert!(
+            matches!(&out.events[..], [Event::Notice { kind: NoticeKind::Info, text }]
+            if text.contains("denied") && !text.contains("safety"))
+        );
+        event["terminal_reason"] = json!("aborted_tools");
+        let mut out = Effects::default();
+        assert_eq!(outcome(&event, true, &mut out), Ok(StopReason::Cancelled));
+        assert!(matches!(
+            &out.events[..],
+            [Event::Notice {
+                kind: NoticeKind::Info,
+                ..
+            }]
+        ));
+        event["denials_omitted"] = json!(1);
+        event["unchecked_omitted"] = json!(true);
+        event["is_error"] = json!(true);
+        for (terminal, stop, expected) in [
+            ("background_requested", "end_turn", StopReason::Error),
+            ("conversation_ended", "end_turn", StopReason::Error),
+            ("completed", "max_tokens", StopReason::MaxTokens),
+            ("completed", "refusal", StopReason::Refusal),
+        ] {
+            event["terminal_reason"] = json!(terminal);
+            event["stop_reason"] = json!(stop);
+            let mut out = Effects::default();
+            assert_eq!(outcome(&event, false, &mut out), Ok(expected));
+            assert!(
+                matches!(&out.events[..], [Event::Notice { kind: NoticeKind::Error, text }]
+                if text.contains("without a safety verdict"))
+            );
+        }
+        event["terminal_reason"] = json!("api_error");
+        let mut out = Effects::default();
+        assert_eq!(outcome(&event, false, &mut out), Ok(StopReason::Error));
+        assert!(matches!(&out.events[..], [
+            Event::Notice { kind: NoticeKind::Warning, text },
+            Event::Notice { kind: NoticeKind::Error, text: error }
+        ] if text.contains("without a safety verdict") && text.contains("omitted") && error.contains("model")));
     }
 
     /// The success subtype alone can't distinguish a clean end from
