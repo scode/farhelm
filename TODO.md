@@ -98,22 +98,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Returning to chat.** Leaving an approval or its warning can put Enter on Submit or an unfinished prompt when the
-  previous button disappears or is skipped. Land on the question frame or transcript instead. Move back to send. A
-  still-available editor you came from keeps your cursor. Terminal sessions still return to the terminal, where Enter
-  can run a command. From plan `safe-session-focus`. Plan: `plans/queue/safe-return-to-chat-and-dictation.md`.
-- **Live dictation.** Returning from an approval or warning can focus Cancel and let Enter erase new speech. Skip Cancel
-  on return. Deliberate clicks and Escape still discard speech. From plan `safe-session-focus`. Plan:
-  `plans/queue/safe-return-to-chat-and-dictation.md`.
-- **Add host.** Cancelling Add host or its setup confirmation opened from an approval can return to Discard. Skip
-  Discard and Stop turn when restoring focus, including on expiry or reopening. If the previous control is unsafe,
-  return to the question frame or transcript in chat, or the terminal in a terminal session. Selecting Discard again
-  costs a step. In a rare dialog timing case Tab still gets you back to its controls. From plan `safe-session-focus`.
-  Plan: `plans/queue/safe-return-to-chat-and-dictation.md`.
-- **Hide notice.** A click begun while the recording looked saved can hide a new failure. Require a fresh press after
-  the warning appears, keeping keyboard focus on Hide notice. Close the existing feedback item with the fix. You can
-  still hide the warning deliberately and lose unsaved speech on Quit. From plan `protect-dictated-speech`. Plan:
-  `plans/queue/safe-return-to-chat-and-dictation.md`.
 - **Restored recipes.** Previous errors can tell you to delete a restored recipe again. Clear settled recipe messages in
   Settings and New sandbox when import succeeds or may have succeeded. Keep them on cancellation or definite refusal. An
   uncertain import can lose a useful error, but retrying can show it again. Close the existing finding with this fix.

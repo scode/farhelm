@@ -171,12 +171,15 @@ bell, the host rail's notices and downloads panels, status sounds).
   (R-613A0), or a layer opened from a focused card control closes after that card has gone, focus returns to the topmost
   open dialog or menu, or with none open to where the user came from or home, never to a destructive control (detail).
   When a return skips an editor’s discard action, focus lands on a field or neutral control where Enter neither submits
-  nor discards edits. If Enter at home would submit or discard the writing or an unsent answer, use a neutral control in
-  the same editor. Provide a neutral target for the group containing Stop turn outside the form frame too, even when the
-  only answer is a choice. When a dialog or warning opened from a card closes over a confirmation or menu, follow the
-  same safe order (including R-BTVHC for inline questions), even if the card remains or never held focus, however opened
-  or closed (R-DK175). Use the same safe order when a warning opened from a card would return to a control that discards
-  unsaved work, withdraws unsent answers or deletes a kept recording, including in an editor or on the page.
+  nor discards edits. On a page fallback from a card or its dialog or warning, keep the editor’s neutral return if
+  available. Otherwise, with a missing or skipped control in chat, use the neutral question frame for a question the
+  user took up, or the transcript for a draft or untouched open question. Provide a neutral target for the group
+  containing Stop turn outside the form frame too, even when the only answer is a choice. When a dialog or warning
+  opened from a card closes over a confirmation or menu, follow the same safe order (including R-BTVHC for inline
+  questions), even if the card remains or never held focus, however opened or closed (R-DK175). For any card dialog or
+  warning, including Add host, its setup confirmation and a reopened Add host, also protect returns to controls that
+  discard work, withdraw unsent answers, cancel live dictation or delete a kept recording in an editor or on the page.
+  Apply the page fallback when the prior control disappears, including on the first frame after closing.
 - R-P1QYF: Escape on an approval card returns focus to where the user came from, or to a safe control or home when that
   is gone or destructive (R-EN4P4), without answering a card or closing a layer behind it. Without a focus-taking layer,
   active dictation still takes Escape first (R-X7RG1).
@@ -747,15 +750,19 @@ questions), then the closest qualifying control. A named replacement goes ahead 
 editor marks it as neutral. Only if none qualifies does focus go to the container.
 
 With no such layer, focus returns to the page control the user came from, or home when that control is gone or
-destructive. When skipping a control that discards writing or withdraws an unsent answer, use a neutral control in the
-same editor if Enter at home would submit or discard the writing or an unsent answer. Provide a neutral target for the
-group containing Stop turn outside the form frame too, even when the only answer is a choice.
+destructive. Keep a still-available safe control, including the editor or answer field the user left. When skipping a
+destructive control, prefer its own editor’s neutral return. If a missing or skipped control would otherwise send focus
+home in chat, use the neutral question frame for an open question the user took up, or the transcript for a draft or
+untouched open question. Enter there sends nothing even after the guard expires. Keep ordinary home elsewhere, including
+the terminal. Provide a neutral target for the group containing Stop turn outside the form frame too, even when the only
+answer is a choice.
 
 When a dialog or warning opened from a card closes over a confirmation or menu, follow the same safe order (including
-R-BTVHC for inline questions), even if the card remains or never held focus, however opened or closed (R-DK175). Use the
-same safe order when a warning opened from a card would return to a control that discards unsaved work, withdraws unsent
-answers or deletes a kept recording, including in an editor or on the page. Keep a safe opener, including a control on
-the card itself if it is still there and ordinary return to it is safe.
+R-BTVHC for inline questions), even if the card remains or never held focus, however opened or closed (R-DK175). For any
+card dialog or warning, including Add host, its setup confirmation and a reopened Add host, also protect returns to
+controls that discard work, withdraw unsent answers, cancel live dictation or delete a kept recording in an editor or on
+the page. Apply the page fallback when the prior control disappears, including on the first frame after closing. Keep a
+safe opener, including a control on the card itself if it is still there and ordinary return to it is safe.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_on_an_approval_card_answers_it_and_leaves_the_quick_switcher_open,
@@ -766,6 +773,10 @@ test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::card_warning_skips
 test:crates/gui/farhelm-gui/src/layers_tests.rs::card_warning_keeps_a_focused_card_over_an_editor,
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_card_warning_skips_delete_in_an_edited_template,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::card_warning_skips_recording_discard,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::card_return_skips_delete_without_sending_the_draft,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::card_warning_loses_its_opener_over_review,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::card_return_waits_for_the_first_drawn_chat_home,
+test:crates/gui/farhelm-gui/src/approvals/host_add_tests.rs::agent_add_and_its_replacements_skip_discard,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::card_warning_skips_unconfirmed_marked_actions,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::card_warning_skips_unconfirmed_header_actions,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::card_warning_protects_both_recording_and_review,

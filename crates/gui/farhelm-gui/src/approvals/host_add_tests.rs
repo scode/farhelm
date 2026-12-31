@@ -99,7 +99,7 @@ fn never_ask() -> CollectionState {
     }
 }
 
-/// The root view: a control standing in for the card's Add host action, which gets focus back when the dialog closes.
+/// Stand-ins for the card's Add host action and a page control a card click leaves focused.
 struct Card {
     root: root::Attachment,
     opener: FocusHandle,
@@ -107,15 +107,29 @@ struct Card {
 
 impl Render for Card {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = div().size_full().p(px(20.)).child(
-            Button::new(
-                "card-open-add",
-                "Open add dialog",
-                HoverHelp::tooltip("Open add dialog: review the host in the Add host dialog"),
-                Role::Button,
+        let content = div()
+            .size_full()
+            .p(px(20.))
+            .child(
+                Button::new(
+                    "card-open-add",
+                    "Open add dialog",
+                    HoverHelp::tooltip("Open add dialog: review the host in the Add host dialog"),
+                    Role::Button,
+                )
+                .focus(&self.opener),
             )
-            .focus(&self.opener),
-        );
+            // A card click can leave the page focused on the action that loses work.
+            .child(
+                Button::new(
+                    "page-discard",
+                    "Discard",
+                    HoverHelp::tooltip("Discard the recording"),
+                    Role::Button,
+                )
+                .discards(true)
+                .on_click(|_, _, _| panic!("discarded on return from an agent's host request")),
+            );
         root::wrap(content, &self.root, window, cx)
     }
 }
@@ -903,6 +917,59 @@ fn offer(f: &mut Fixture<'_>, from_agent: bool) -> setup::Offer {
         },
         mark: Mark::take(cx),
     })
+}
+
+/// The card can be gone by the time Add host closes. The same protection must follow
+/// the confirmation and the reopened editor even though neither needs an approval
+/// answer anymore. An ordinary setup still returns to the page control the user left.
+#[gpui::test]
+fn agent_add_and_its_replacements_skip_discard(cx: &mut TestAppContext) {
+    for step in ["expired", "confirmation", "refused", "ordinary"] {
+        let mut app = cx.new_app();
+        let mut f = fixture(&mut app, Vec::new());
+        f.cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
+        test_support::focus_without_pressing(f.cx, "page-discard");
+        match step {
+            "expired" => {
+                f.open().expect("opened");
+                assert!(any_open(f.cx));
+                f.request_ends();
+            }
+            "refused" => {
+                let offer = offer(&mut f, true);
+                f.cx.update(|window, cx| setup::submit(offer, window.window_handle(), cx));
+                settle(f.cx);
+                let (provision, _) = one_command(&mut f.helm, Method::Post, "/api/hosts/provision");
+                f.helm
+                    .reply(provision, 409, Some(json!("the plan was already used")));
+                settle(f.cx);
+                assert_eq!(destination(f.cx), "ops@new.example");
+                click(f.cx, "add-host-cancel");
+            }
+            "confirmation" | "ordinary" => {
+                let offer = offer(&mut f, step == "confirmation");
+                f.cx.update(|window, cx| setup::confirm(offer, window, cx));
+                settle(f.cx);
+                assert_eq!(focused_id(f.cx).as_deref(), Some("prompt-cancel"));
+                keys(f.cx, "escape");
+            }
+            _ => unreachable!(),
+        }
+        settle(f.cx);
+        assert!(!any_open(f.cx), "{step}");
+        if step == "ordinary" {
+            assert!(test_support::focus_in(f.cx, "page-discard"));
+        } else {
+            // This test page has no session home. Normal page fallback is the root.
+            let root =
+                f.cx.update(|window, cx| focus::root_handle(window, cx).unwrap());
+            assert!(focused(f.cx, &root), "{step}");
+            test_support::advance(f.cx, ARM_DELAY);
+            keys(f.cx, "enter");
+            assert!(f.helm.commands().is_empty());
+        }
+        app.quit();
+    }
 }
 
 /// Open a dialog unrelated to the add, with its one control focused, and no press or key: where focus is when a layer

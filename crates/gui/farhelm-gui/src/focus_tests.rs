@@ -508,6 +508,86 @@ fn focus_goes_home_when_nothing_holds_it_and_never_takes_it_from_a_control(
     );
 }
 
+/// An upload can finish while an approval closes. Home is already on screen,
+/// but the first uncovered frame supplies the neutral destination for the new draft.
+#[gpui::test]
+fn card_return_rechecks_a_visible_home_after_the_draft_changes(cx: &mut TestAppContext) {
+    let page = Rc::new(RefCell::new(
+        None::<(FocusHandle, FocusHandle, FocusHandle)>,
+    ));
+    let drawn = page.clone();
+    let draft = Rc::new(Cell::new(false));
+    let ready = draft.clone();
+    let cx = open(cx, move |window, cx| {
+        let Some((home, neutral, opener)) = drawn.borrow().clone() else {
+            return div().into_any_element();
+        };
+        let page = div().child(button("home", &home));
+        if ready.get() {
+            focus::card_home(&home, &neutral, window, cx);
+            page.child(button("neutral", &neutral)).into_any_element()
+        } else {
+            focus::card_home(&home, &home, window, cx);
+            page.child(button("opener", &opener)).into_any_element()
+        }
+    });
+    let (home, neutral, opener) = (handle(cx), handle(cx), handle(cx));
+    page.replace(Some((home.clone(), neutral.clone(), opener.clone())));
+    redraw(cx);
+    cx.update(|window, cx| focus::set_home(Some(&home), window, cx));
+    request_focus(cx, &opener);
+    let warning = crate::layers_tests::open_card_warning(cx);
+    page.replace(Some((home.clone(), neutral.clone(), handle(cx))));
+    redraw(cx);
+    draft.set(true);
+    cx.update(|window, cx| {
+        assert_eq!(focus::drawn_home(window, cx), Some(home.clone()));
+        layers::close(warning, window, cx);
+        focus::set_home(Some(&home), window, cx);
+    });
+    settle(cx);
+    assert!(focused(cx, &neutral));
+}
+
+/// A card dialog can close after its opener vanished but before the new chat drew
+/// its draft. The root holds focus until that frame. Ordinary home would then send
+/// Enter to the draft, so the first frame must honor the chat's neutral return.
+#[gpui::test]
+fn card_return_waits_for_the_first_drawn_chat_home(cx: &mut TestAppContext) {
+    let opener = Rc::new(RefCell::new(None::<FocusHandle>));
+    let previous = opener.clone();
+    let page = Rc::new(RefCell::new(None::<(FocusHandle, FocusHandle)>));
+    let drawn = page.clone();
+    let cx = open(cx, move |window, cx| {
+        if let Some(handle) = previous.borrow().as_ref() {
+            return button("opener", handle).into_any_element();
+        }
+        let Some((home, neutral)) = drawn.borrow().clone() else {
+            return div().into_any_element();
+        };
+        focus::card_home(&home, &neutral, window, cx);
+        div()
+            .child(button("home", &home))
+            .child(button("neutral", &neutral))
+            .into_any_element()
+    });
+    let (home, neutral, control) = (handle(cx), handle(cx), handle(cx));
+    opener.replace(Some(control.clone()));
+    redraw(cx);
+    request_focus(cx, &control);
+    let warning = crate::layers_tests::open_card_warning(cx);
+    opener.take();
+    redraw(cx);
+    page.replace(Some((home.clone(), neutral.clone())));
+    cx.update(|window, cx| {
+        focus::set_home(Some(&home), window, cx);
+        assert!(focus::drawn_home(window, cx).is_none());
+        layers::close(warning, window, cx);
+    });
+    settle(cx);
+    assert!(focused(cx, &neutral));
+}
+
 /// A home the frame on screen does not draw counts as no home, and focus reaches it once a frame draws it. Focus given
 /// to an undrawn handle takes no keys: GPUI reports it focused, so nothing recovers it, and key dispatch starts above
 /// the root's key context. Desktop-integration found that with New as home while New was disabled during a launch, or

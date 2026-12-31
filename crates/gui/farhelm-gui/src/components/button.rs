@@ -517,7 +517,7 @@ impl Button {
         self
     }
 
-    /// Mark immediate loss of work even on a danger button (R-XY93X). A card's warning
+    /// Mark immediate loss of work even on a danger button (R-XY93X). A card's dialog or warning
     /// distinguishes this from a Delete that asks first. Tab reach stays the same.
     pub(crate) fn discards(mut self, discards: bool) -> Self {
         self.discards = discards;
