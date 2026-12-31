@@ -23,14 +23,17 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 - R-RW2E7: Editing a credential opens in place with Back, Name, a write-only secret field, Delete, Cancel and Save.
   Delete always asks in place, starting on Cancel, whether or not session confirmations are skipped.
 - R-N95H3: The credential editor keeps its fields in one card.
-- R-4G1V6: An empty credential replacement keeps the saved value, and Settings never returns a saved secret except in an
-  explicit opt-in configuration export with credentials included.
+- R-4G1V6: An empty replacement in the helm API keeps the saved value without attempting delivery. Settings disables
+  Save for empty or whitespace-only replacements and refuses whitespace-only text on closing Save. Settings never
+  returns a saved secret except in an explicit opt-in configuration export with credentials included.
 - R-87W6Z: A failed credential save keeps the draft and shows its reason; closing Settings counts the credential draft
   as unsaved.
-- R-JTP60: A successful credential save that missed hosts closes and clears the editor. Keep a compact warning visible
-  above the scrolling Credentials overview and make each affected host and reason reachable by keyboard and pointer.
-  After ordinary Save, return focus to the previous control or edited row if the user waited. A close that sent or
-  awaits the save follows R-MBG7X.
+- R-JTP60: A successful credential save that missed hosts closes and clears the editor. Name the credential in the
+  compact warning pinned above the scrolling Credentials overview and in each host's line. Make every host and reason
+  reachable by keyboard and pointer. Explain both ways to retry. Within one Settings opening and configuration
+  (R-YBFYG), keep the report until that credential is replaced without failures or deleted, or another save reports
+  missed hosts. After ordinary Save, return focus to the previous control or edited row if the user waited. A close that
+  sent or awaits the save follows R-MBG7X.
 - R-CQFT2: Credential Delete is unavailable while a recipe or ordinary SSH host uses it, naming the recipes and hosts;
   reference changes refresh an open editor without losing its unsaved text.
 - R-YX7JW: Credentials includes the Tensorlake API key form (Save, Test, Clear), labelled **Tensorlake API key** there
@@ -166,8 +169,13 @@ enforced_by: review
 
 ### R-4G1V6: Secrets are write-only
 
+The helm makes no delivery attempt for an empty replacement. To avoid making that look like a successful retry, the
+editor asks for a new token and never sends a blank replacement. If the user typed only whitespace and chooses Save when
+closing Settings, keep the draft and show "a credential value is required" (R-87W6Z).
+
 enforced_by: test:crates/farhelm-helm/src/credentials_tests.rs::replacement_keeps_identity_and_blank_keeps_revision,
-test:crates/farhelm-helm/src/credentials_tests.rs::routes_never_return_secrets_and_refuse_identity_changes
+test:crates/farhelm-helm/src/credentials_tests.rs::routes_never_return_secrets_and_refuse_identity_changes,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::blank_replacements_disable_save_and_whitespace_blocks_close
 
 ### R-87W6Z: A failed save and closing Settings
 
@@ -180,13 +188,23 @@ test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::two_drafts_on_cred
 
 ### R-JTP60: A save whose deliveries failed
 
+The Credentials overview reports what happened during that save (R-GS2BM). Explain that the user can replace the
+credential again or choose **Retry** from the affected host's menu in the main window's **Hosts** panel. Reconnecting
+can change the host's warning (R-JP9V3) without changing the report in Settings.
+
+Keep one report in the open Settings dialog. Back, Cancel and adding a credential leave it intact. Deleting a credential
+or replacing it without delivery failures clears the report only if it names that credential. Any replacement that
+misses hosts supersedes the whole report, even for a different credential.
+
 Returning focus can scroll a long list past every failure. Keep the warning in view while the list scrolls. For ordinary
 Save, follow R-DK175 and R-V4P1S. When Settings is closing, keep the missed-host lines in view if the user waited
 (R-MBG7X).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_replacement_sends_only_the_secret_and_shows_the_hosts_it_did_not_reach,
-test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::ordinary_missed_delivery_returns_to_edit_with_a_visible_warning
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::ordinary_missed_delivery_returns_to_edit_with_a_visible_warning,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::only_resolving_the_reported_credential_clears_its_warning,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::cancelling_another_edit_preserves_the_delivery_report_during_a_closing_save
 
 ### R-CQFT2: Delete while a recipe or host uses a credential
 

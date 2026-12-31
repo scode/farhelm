@@ -19,7 +19,7 @@ use gpui::{
 
 use super::super::choices;
 use super::{
-    Credentials, Group, delivery_failures, in_use, malformed, save_command, storage_warning, usage,
+    Credentials, EditorClose, Group, in_use, malformed, save_command, storage_warning, usage,
 };
 use crate::components::{Button, HoverHelp, TextInput, TextInputEvent, TextInputState, Tier};
 use crate::drafts::DraftInput;
@@ -32,13 +32,6 @@ use crate::theme;
 
 /// `.credential-editor`'s gap between its parts.
 const EDITOR_GAP: f32 = 12.;
-
-/// Either refusal can stop Close, but the sidebar's save warning only describes one of them.
-#[derive(Clone, Copy)]
-pub(in crate::settings) enum FailedAction {
-    Save,
-    Delete,
-}
 
 /// One credential's editor (see the parent module's docs). A view of its own, dropped by Back, Cancel, a done save or
 /// delete, or the dialog closing. Back and Cancel are unavailable while a save or the Delete is out (R-32JTB:
@@ -59,9 +52,9 @@ pub(in crate::settings) struct Editor {
     /// stood then. Shown while the secret is unchanged ([`Editor::error`]), so an edit of the secret drops it as the old
     /// editor's `oninput` did; an edit of the name drops it outright. Replaced by the next Save or Delete.
     error: Option<(HostText, String)>,
-    /// An unchanged replacement or a Delete can fail with no dirty draft to stop Close. Keep the
-    /// refusal outstanding until either the editor or the overview draws it in the pinned frame.
-    unseen: std::cell::Cell<Option<FailedAction>>,
+    /// A refused Delete can leave no draft to stop Close. Remember it until the
+    /// editor or overview draws the reason, even if search hides both for a while.
+    unseen_delete: std::cell::Cell<bool>,
     /// Whether the editor's Delete is out.
     deleting: bool,
     /// The Delete question, while it is up in the footer's place, frozen on the credential's name.
@@ -106,7 +99,7 @@ impl Editor {
             existing,
             name,
             error: None,
-            unseen: Default::default(),
+            unseen_delete: Default::default(),
             deleting: false,
             delete_question: None,
             delete_focus: cx.focus_handle().tab_stop(true),
@@ -114,7 +107,7 @@ impl Editor {
         }
     }
 
-    /// An empty masked entry field with a placeholder that explains what a blank replacement means.
+    /// The placeholder distinguishes a saved token from an empty new entry without revealing the token.
     fn secret_input(replacing: bool, window: &mut Window, cx: &mut Context<Self>) -> DraftInput {
         let state = TextInputState::new_masked(window, cx);
         let placeholder = if replacing {
@@ -140,22 +133,21 @@ impl Editor {
     }
 
     /// Record `words` as why the last action did not happen, against the secret as it stands now.
-    fn fail(&mut self, action: FailedAction, words: HostText) {
-        self.unseen.set(Some(action));
+    fn fail(&mut self, words: HostText) {
+        self.unseen_delete.set(false);
         self.error = Some((words, self.secret_value().to_owned()));
     }
 
     /// A new attempt or an edit can retire the error before the next draw.
-    pub(in crate::settings) fn unseen_error(&self) -> Option<FailedAction> {
-        self.error()?;
-        self.unseen.get()
+    pub(in crate::settings) fn unseen_delete_refusal(&self) -> bool {
+        self.unseen_delete.get() && self.error().is_some()
     }
 
     /// Search can leave the editor behind the overview. Both pages have room for the same
     /// refusal, even though only the editor gets its actions.
     pub(in crate::settings) fn draw_error(&self, cx: &App) -> Option<AnyElement> {
         let reason = self.error()?;
-        self.unseen.set(None);
+        self.unseen_delete.set(false);
         Some(choices::failure_outcome("credential-error", reason, cx).into_any_element())
     }
 
@@ -246,7 +238,7 @@ impl Editor {
         let name = self.name(cx);
         let kind = self.kind;
         if let Some(problem) = malformed(&name, kind, replacing, &secret) {
-            self.fail(FailedAction::Save, HostText::from_host(problem));
+            self.fail(HostText::from_host(problem));
             cx.notify();
             return false;
         }
@@ -267,14 +259,21 @@ impl Editor {
                 editor.save_receipt.settle(&settled.outcome, cx);
                 match &settled.outcome {
                     Outcome::Done(body) => {
-                        let undelivered = delivery_failures(replacing, body.clone());
+                        // Creation has no delivery report. An unreadable acknowledgement
+                        // doesn't establish that a previous delivery problem cleared either.
+                        let reason = if replacing {
+                            body.clone()
+                                .and_then(|body| serde_json::from_value(body).ok())
+                                .map(EditorClose::Replaced)
+                                .unwrap_or(EditorClose::SavedWithoutReport)
+                        } else {
+                            EditorClose::SavedWithoutReport
+                        };
                         let _ = editor.parent.update(cx, |parent, cx| {
-                            parent.close_editor(group, None, undelivered, closing, &mark, None, cx)
+                            parent.close_editor(group, reason, closing, &mark, None, cx)
                         });
                     }
-                    Outcome::Refused(refusal) => {
-                        editor.fail(FailedAction::Save, refusal.words.clone())
-                    }
+                    Outcome::Refused(refusal) => editor.fail(refusal.words.clone()),
                     Outcome::Accepted(_) => {}
                 }
             },
@@ -376,8 +375,7 @@ impl Editor {
                         let _ = parent.update(cx, |parent, cx| {
                             parent.close_editor(
                                 group,
-                                Some(&deleted),
-                                Vec::new(),
+                                EditorClose::Deleted(deleted),
                                 None,
                                 &mark,
                                 None,
@@ -388,7 +386,8 @@ impl Editor {
                     Outcome::Refused(refusal) => {
                         let _ = editor.update(cx, |editor, cx| {
                             editor.deleting = false;
-                            editor.fail(FailedAction::Delete, refusal.words);
+                            editor.fail(refusal.words);
+                            editor.unseen_delete.set(true);
                             cx.notify();
                         });
                     }
@@ -413,10 +412,8 @@ impl Editor {
         cx.notify();
     }
 
-    /// Back and Cancel: drop the editor and its text, restoring focus to the opener or row; the overview's
-    /// delivery-failure lines go and the catalog is read again, as the old editor's `on_done(Vec::new())` did. Nothing
-    /// while a save or the Delete is out: the editor waits for the helm's answer, whose done reply closes it with that
-    /// save's delivery failures and whose refusal keeps the draft with the helm's words.
+    /// Back and Cancel discard only the draft. Once a write starts, its reply decides
+    /// whether to close the editor or keep the draft for correction (R-PEX44).
     fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy() {
             return;
@@ -424,7 +421,7 @@ impl Editor {
         let mark = Mark::take(cx);
         let group = self.group;
         let _ = self.parent.update(cx, |parent, cx| {
-            parent.close_editor(group, None, Vec::new(), None, &mark, Some(window), cx)
+            parent.close_editor(group, EditorClose::Left, None, &mark, Some(window), cx)
         });
     }
 
@@ -478,11 +475,16 @@ impl Editor {
             Role::Button,
         )
         .tier(Tier::Primary)
-        .disabled(!replacing && this.secret_value().trim().is_empty())
+        .disabled(this.secret_value().trim().is_empty())
         // Busy, not disabled, while saving, so a clicked Save keeps focus (R-7P3DR).
         .busy(busy)
         .on_click(move |_, window, cx| {
-            let _ = weak.update(cx, |editor, cx| editor.save(window, cx));
+            // The field can be cleared before the disabled button is drawn.
+            let _ = weak.update(cx, |editor, cx| {
+                if !editor.secret_value().trim().is_empty() {
+                    editor.save(window, cx);
+                }
+            });
         });
 
         // The pinned action row sizes its children by their contents. Give the whole question the available width so
@@ -604,7 +606,7 @@ impl Render for Editor {
                 self.secret.input(),
                 "Token",
                 HoverHelp::tooltip(if replacing {
-                    "Paste a new token to replace the saved one, or leave empty to keep the current one"
+                    "Paste a new token to replace the saved one"
                 } else {
                     "Paste the value to save; Farhelm never shows it again"
                 }),

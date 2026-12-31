@@ -16,9 +16,8 @@
 //!   later one, and the old app's generation check has nothing to guard. A failed read keeps the last good list and
 //!   shows the helm's reason with "Retry loading".
 //! - **One editor in place.** Add or Edit replaces the overview with an [`Editor`] (Back, Name, the secret, Delete,
-//!   Cancel and Save). A name and a kind are fixed once created: replacing sends only the new secret, and a blank one
-//!   keeps the saved value (R-4G1V6: "An empty credential replacement keeps the saved value"). The secret is never
-//!   returned, so the editor of a saved credential starts empty. Back and Cancel drop the editor and its text without a
+//!   Cancel and Save). Replacing sends only the new secret. The field starts empty and Save needs a value.
+//!   A blank replacement wouldn't retry delivery (R-4G1V6). Back and Cancel drop the editor and its text without a
 //!   question, and are unavailable while a save or the Delete is out; closing Settings asks about an unsaved draft with
 //!   the dialog's other drafts. The editor checks the name's grammar and the secret's shape before sending, as the old
 //!   one did, and says why it sent nothing; the helm checks both again.
@@ -31,7 +30,7 @@
 //!   reach the overview.
 //! - **Delivery failures after a save.** A replacement the helm committed but could not deliver everywhere still closes
 //!   the editor (the value is saved; R-JTP60), and the overview then lists each host it did not reach with the helm's
-//!   reason, until the next editor closes (Back and Cancel clear them, as the old app's did).
+//!   reason. The report belongs to that credential and survives unrelated edits (R-JTP60).
 //! - **Who uses it, and Delete.** Each row and the open editor name the recipes and the ordinary SSH hosts that use the
 //!   credential (R-8C32M); host names are the hosts' own text, so they are drawn as host text (R-BHA03, R-07RYQ),
 //!   while recipe names are the user's own catalog entries. Delete is unavailable while either uses it (R-CQFT2): the
@@ -65,7 +64,7 @@ use crate::layers;
 use crate::local_time::{self, Zone};
 use crate::operations::{Command, Work};
 use crate::theme::{self, metrics};
-pub(super) use editor::{Editor, FailedAction};
+pub(super) use editor::Editor;
 
 /// `.host-settings-section`'s gap between a group's rows.
 const GROUP_GAP: f32 = 14.;
@@ -92,7 +91,7 @@ fn command(method: Method, path: ApiPath, body: Option<serde_json::Value>) -> Co
 }
 
 /// What Save sends: `POST /api/credentials` with the name, kind and secret for a new credential, `PUT
-/// /api/credentials/<name>` with only the secret for a saved one (the helm keeps the saved value for a blank one).
+/// /api/credentials/<name>` with only the secret for a saved one.
 /// Turning either into JSON cannot fail (strings and an enum); if it ever did, the request would go without a body
 /// and the helm would refuse it with its own words.
 fn save_command(
@@ -122,17 +121,6 @@ fn save_command(
             serde_json::to_value(body).ok(),
         ))
     }
-}
-
-/// What a done save reports as not delivered: a replacement's acknowledgement lists them, a creation has none (no
-/// recipe can use a name that did not exist).
-fn delivery_failures(replacing: bool, body: Option<serde_json::Value>) -> Vec<DeliveryFailure> {
-    if !replacing {
-        return Vec::new();
-    }
-    body.and_then(|body| serde_json::from_value::<SavedCredential>(body).ok())
-        .map(|saved| saved.delivery_failures)
-        .unwrap_or_default()
 }
 
 /// Whether a recipe or an ordinary SSH host uses `credential`, which makes its Delete unavailable (R-CQFT2).
@@ -194,9 +182,8 @@ fn saved_status(credential: &Credential, zone: Zone) -> String {
     )
 }
 
-/// What the editor checks before sending, as the old one did: a new credential's name against the recipe-name grammar,
-/// and the secret's shape unless a saved credential's replacement is blank (which keeps the saved value). `None` when
-/// both pass; the helm checks both again.
+/// Closing Save bypasses the footer, so check for a blank token here too (R-4G1V6).
+/// Only a new credential has an editable name.
 fn malformed(
     name: &str,
     kind: CredentialKind,
@@ -205,9 +192,6 @@ fn malformed(
 ) -> Option<&'static str> {
     if !replacing && farhelm_proto::recipes::check_recipe_name(name).is_err() {
         return Some(NAME_RULE);
-    }
-    if replacing && secret.trim().is_empty() {
-        return None;
     }
     check_secret(kind, secret).err()
 }
@@ -293,6 +277,22 @@ impl Group {
 
 // ---- The overview -------------------------------------------------------------------------------------------------
 
+/// The last replacement that missed hosts in this dialog. Only the name and failures
+/// belong here. The editor drops the token when it closes.
+struct DeliveryReport {
+    name: String,
+    failures: Vec<DeliveryFailure>,
+}
+
+/// Leaving and creating tell us nothing about delivery. Only a replacement reply
+/// can report fresh failures, and only a deletion removes a focus target.
+enum EditorClose {
+    Left,
+    SavedWithoutReport,
+    Replaced(SavedCredential),
+    Deleted(String),
+}
+
 /// The Credentials section, a view of its own that Settings makes the first time the section shows in an opening and
 /// keeps until the dialog closes (see the module docs).
 pub(super) struct Credentials {
@@ -304,8 +304,7 @@ pub(super) struct Credentials {
     editor: Option<Entity<Editor>>,
     /// Search or a failed key save can bring the overview forward without dropping the credential draft.
     key_revealed: bool,
-    /// The hosts the last done replacement did not reach, until the next editor closes (Back and Cancel included).
-    undelivered: Vec<DeliveryFailure>,
+    undelivered: Option<DeliveryReport>,
     /// How many times in this opening an editor closed with hosts it did not reach: a close of Settings compares it to
     /// tell a fresh report, which keeps Settings open on this overview, from one already seen.
     delivery_generation: u64,
@@ -339,7 +338,7 @@ impl Credentials {
             unreadable: None,
             editor: None,
             key_revealed: false,
-            undelivered: Vec::new(),
+            undelivered: None,
             delivery_generation: 0,
             key,
             linked: None,
@@ -358,10 +357,21 @@ impl Credentials {
         self.delivery_generation
     }
 
-    /// A report can disappear before the closing Save reaches its last form. Cancelling a
-    /// later edit clears the list without undoing the earlier delivery attempt.
+    /// A clean replacement or deletion can resolve a report without changing its generation.
     pub(super) fn has_delivery_failures(&self) -> bool {
-        !self.undelivered.is_empty()
+        self.undelivered.is_some()
+    }
+
+    /// Pin the warning only when the overview with its details is showing.
+    pub(super) fn delivery_warning(&self) -> Option<String> {
+        if self.visible_editor().is_some() {
+            return None;
+        }
+        let report = self.undelivered.as_ref()?;
+        Some(format!(
+            "Saved {} with delivery warnings. See details at the top of this page.",
+            report.name
+        ))
     }
 
     /// The open editor counts for closing even while the overview is showing a key error.
@@ -502,31 +512,41 @@ impl Credentials {
     /// waited, return to the opener or the nearest row, except when a closing save missed hosts and focus
     /// needs to stay clear of the page (see below).
     ///
-    /// `undelivered` replaces the overview's delivery failures. Back and Cancel clear them. Read the catalog
-    /// again so a deleted or created entry shows as it is now. Only a direct press supplies `window`.
+    /// Read the catalog again so a deleted or created entry shows as it is now. Only a direct press supplies `window`.
     /// For a reply, use the section's window.
     ///
     /// The editor that calls this is always the open one: Back and Cancel are unavailable while its save or Delete is
     /// out, and Add is unavailable while an editor is open, so no other editor can open before the reply.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "Delete and replacement carry different results, but share the same focus and close guards"
-    )]
     fn close_editor(
         &mut self,
         group: Group,
-        deleted: Option<&str>,
-        undelivered: Vec<DeliveryFailure>,
+        reason: EditorClose,
         closing: Option<Mark>,
         mark: &Mark,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        let missed_hosts = !undelivered.is_empty();
-        if missed_hosts {
-            self.delivery_generation += 1;
+        // Only a fresh failure affects focus and a waiting Close. A report retained
+        // from an earlier edit is still useful, but didn't result from this save.
+        let mut deleted = None;
+        let mut missed_hosts = false;
+        match reason {
+            EditorClose::Replaced(saved) if !saved.delivery_failures.is_empty() => {
+                missed_hosts = true;
+                self.delivery_generation += 1;
+                self.undelivered = Some(DeliveryReport {
+                    name: saved.credential.name,
+                    failures: saved.delivery_failures,
+                });
+            }
+            EditorClose::Replaced(saved) => self.clear_report(&saved.credential.name),
+            EditorClose::Deleted(name) => {
+                self.clear_report(&name);
+                deleted = Some(name);
+            }
+            EditorClose::Left | EditorClose::SavedWithoutReport => {}
         }
-        self.undelivered = undelivered;
+        let deleted = deleted.as_deref();
         self.read(cx);
         self.editor = None;
         self.key_revealed = false;
@@ -583,6 +603,11 @@ impl Credentials {
             focus::focus_after_editor_close(&target, &press, window, self.window, cx);
         }
         cx.notify();
+    }
+
+    /// A successful write to another credential says nothing about the reported one (R-JTP60).
+    fn clear_report(&mut self, name: &str) {
+        self.undelivered.take_if(|report| report.name == name);
     }
 
     /// One list: its heading with Add, then a row per credential with Edit, or "None saved.".
@@ -741,27 +766,25 @@ impl Credentials {
     /// list of delivery failures. A closing Save drops the editor, leaving those failures first.
     fn overview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let palette = theme::palette(cx);
-        let mut parts: Vec<AnyElement> = self
-            .undelivered
-            .iter()
-            .enumerate()
-            .map(|(index, failure)| {
+        let mut parts = Vec::new();
+        if let Some(report) = &self.undelivered {
+            for (index, failure) in report.failures.iter().enumerate() {
                 let id = format!("credentials-undelivered-{index}");
                 let sentence = HostSentence::new(ElementId::Name(id.clone().into()))
-                    .text("Saved, but couldn't deliver to ")
+                    .text(format!("Saved {}, but couldn't deliver to ", report.name))
                     .host(&HostText::from_host(failure.host.clone()))
                     .text(": ")
                     .host(&HostText::from_host(failure.reason.clone()));
-                choices::outcome_line(id, Role::Status, theme::color(palette.warn_bright))
-                    .aria_label(sentence.accessible_name())
-                    .child(sentence)
-                    .into_any_element()
-            })
-            .collect();
-        // Bare help text has no accessibility node. Both the retry instructions and the
-        // reminder to restart running agents belong with the report for screen readers.
-        if self.has_delivery_failures() {
-            const RETRY: &str = "Farhelm retries delivery when a host reconnects. To retry now, edit the credential, enter the token again, and save.";
+                parts.push(
+                    choices::outcome_line(id, Role::Status, theme::color(palette.warn_bright))
+                        .aria_label(sentence.accessible_name())
+                        .child(sentence)
+                        .into_any_element(),
+                );
+            }
+            // Bare help text has no accessibility node. Both the retry instructions and the
+            // reminder to restart running agents belong with the report for screen readers.
+            const RETRY: &str = "Farhelm retries delivery when a host reconnects. To retry now, replace the credential again or choose Retry from the host's menu in the main window's Hosts panel.";
             parts.push(
                 choices::help(RETRY, cx)
                     .id("credentials-delivery-retry")
