@@ -2387,6 +2387,77 @@ pub(crate) mod tests {
         assert!(q.failure.is_some() && restore(&q).view().yolo_latched);
     }
 
+    /// A .wav file is an ordinary attachment until the sender marks it
+    /// as dictation. Admission builds a prompt with an empty recording
+    /// list before deciding whether to send it now or queue it. A missed
+    /// refusal would silently turn dictation into a file in either case.
+    #[farhelm_testtrace::test]
+    fn recordings_are_refused_before_dispatch_or_queueing() {
+        use farhelm_proto::direct_agent::{DirectAgentOutput, PromptRecording};
+
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        let paths = vec![
+            String::from("/folder/note.wav"),
+            "/folder/a \"quote\".png".into(),
+        ];
+        let prompt = |id: &str, recordings| Input::SendPrompt {
+            text: String::new(),
+            attachments: paths.clone(),
+            recordings,
+            prompt_id: id.into(),
+            intent: Default::default(),
+            steer_turn: None,
+        };
+        let refuse = |q: &mut Query, id: &str, now| {
+            let recording = PromptRecording {
+                attachment: 0,
+                duration_ms: 1000,
+                instruction: None,
+            };
+            let mut out = Effects::observed(now);
+            let error = q
+                .input(prompt(id, vec![recording]), now, &mut out)
+                .unwrap_err();
+            assert!(error.contains("recordings"), "{error}");
+            assert!(out.events.is_empty() && out.outbound.is_empty() && q.queue.is_empty());
+        };
+        assert!(q.available());
+        refuse(&mut q, "idle", 40);
+        assert!(q.available());
+
+        // With no typed text, the first path starts the message. The
+        // echo still carries the original attachments and empty text.
+        let mut out = Effects::observed(41);
+        q.input(prompt("files", vec![]), 41, &mut out).unwrap();
+        assert_eq!(out.outbound.len(), 1);
+        let send: Value = serde_json::from_slice(&out.outbound[0].bytes).unwrap();
+        assert_eq!(
+            send["text"],
+            r#"Attached file path: "/folder/note.wav"
+Attached file path: "/folder/a \"quote\".png""#
+        );
+        let Some(DirectAgentOutput::UserPrompt {
+            text,
+            attachments,
+            recordings,
+            ..
+        }) = out.events.first()
+        else {
+            panic!("expected the prompt echo before the turn started");
+        };
+        assert_eq!(attachments, &paths);
+        assert!(text.is_empty() && recordings.is_empty());
+
+        assert!(!q.available());
+        refuse(&mut q, "busy", 42);
+        assert!(!q.available());
+    }
+
     /// A discarded interrupt has no future receipt. Keep the queue
     /// retractable until the turn ends and the next handoff is attempted.
     #[farhelm_testtrace::test]

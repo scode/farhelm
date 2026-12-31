@@ -26,6 +26,10 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   approval card waits. The helm needs to recognize that refusal across builds to suggest `--stop-if-running` without
   depending on the wording of a `Conflict`. Source is the `agent-cli-ergonomics` plan.
 
+- 2026-12-28 (R-MQ6EB, R-Q6JN1) The `claude-conversation` plan keeps host path attachments for Claude (Farhelm). Passing
+  a path says nothing about whether the model can interpret an image or a recording. The plan defers native image input
+  and dictation.
+
 - 2026-12-29 (R-BHMV9) Protocol 130 distinguishes `claude-direct` from terminal `claude`. An older helm can't decode
   that kind in a session list. Reusing `claude` would tell it to attach a terminal to an agent stream.
 
