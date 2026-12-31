@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`save-template-recreated-original`](reports/save-template-recreated-original.report.md) landed 2026-12-29 in #7254: Detach an open template draft as a new template once its original disappears from the catalog.
 - [`launcher-yolo-visible-before-enter`](reports/launcher-yolo-visible-before-enter.report.md) landed 2026-12-29 in #7240, #7259: Keep higher permission modes visible in the launcher's fixed footer and wait for presentation after any agent pick before Enter launches.
 - [`stop-card-pinned-tab-summary`](reports/stop-card-pinned-tab-summary.report.md) landed 2026-12-29 in #7256: Pin a compact live tab-closing summary directly above the answer bar on agent Stop approval cards.
 - [`held-click-consent-changes`](reports/held-click-consent-changes.report.md) landed 2026-12-29 in #7260, #7261, #7262, #7263: Ignore held mouse clicks across state changes on launcher Restart/Replace, session lifecycle controls, and Settings Custom agents Save again.
