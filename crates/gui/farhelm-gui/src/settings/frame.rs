@@ -494,6 +494,13 @@ impl SettingsDialog {
         } else {
             scope_line
         };
+        // The report can span several screens. Keep only its summary outside the scroll
+        // area, and show it only alongside the overview that contains the host details.
+        let missed_hosts = *section == Section::Credentials
+            && self.credentials.as_ref().is_some_and(|credentials| {
+                let page = credentials.read(cx);
+                page.visible_editor().is_none() && page.has_delivery_failures()
+            });
         heading_band(&self.page_scroll, palette)
             .items_center()
             .gap(px(12.))
@@ -536,6 +543,19 @@ impl SettingsDialog {
                                 .text_color(theme::color(palette.fg_1))
                                 .truncate()
                                 .child(description),
+                        )
+                    })
+                    .when(missed_hosts, |heading| {
+                        let warning =
+                            "Credential saved with delivery warnings. See details at the top of this page.";
+                        heading.child(
+                            super::choices::outcome_line(
+                                "credentials-delivery-warning",
+                                Role::Status,
+                                theme::color(palette.warn_bright),
+                            )
+                            .aria_label(warning)
+                            .child(warning),
                         )
                     }),
             )

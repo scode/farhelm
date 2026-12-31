@@ -536,9 +536,8 @@ impl Credentials {
         // there, and so does the closest remaining control when the coordinator's recovery (R-KR9GC) picks one for
         // focus the closing editor took with it (Escape pressed in its secret field, say). So that save leaves focus
         // where the close question left it while that control is still drawn (the Close that asked, say), and otherwise
-        // asks recovery for the footer's Close, which sits outside the scrolling page. An ordinary Save that missed hosts
-        // still falls back to Add to keep those lines nearby (R-JTP60). When Edit held focus this remains a
-        // gap against R-DK175 under R-R42A3.
+        // asks recovery for the footer's Close, which sits outside the scrolling page. For an ordinary Save the pinned
+        // warning stays visible even when returning focus scrolls the report away (R-JTP60).
         //
         // Use the latest close press for both moves. A close can come after the editor's own Save, or well
         // before this save if another form went first. Input since the close rules out both the preference
@@ -568,9 +567,6 @@ impl Credentials {
                     })
                 })
                 .or_else(|| {
-                    if missed_hosts {
-                        return None;
-                    }
                     // The reread has not answered yet. Exclude only a confirmed deletion from the last catalog.
                     let edited = self.edited.as_deref()?;
                     let names = self
@@ -762,7 +758,25 @@ impl Credentials {
                     .into_any_element()
             })
             .collect();
-        parts.push(choices::help(INTRO, cx).into_any_element());
+        // Bare help text has no accessibility node. Both the retry instructions and the
+        // reminder to restart running agents belong with the report for screen readers.
+        if self.has_delivery_failures() {
+            const RETRY: &str = "Farhelm retries delivery when a host reconnects. To retry now, edit the credential, enter the token again, and save.";
+            parts.push(
+                choices::help(RETRY, cx)
+                    .id("credentials-delivery-retry")
+                    .role(Role::Note)
+                    .aria_label(RETRY)
+                    .into_any_element(),
+            );
+        }
+        parts.push(
+            choices::help(INTRO, cx)
+                .id("credentials-intro")
+                .role(Role::Note)
+                .aria_label(INTRO)
+                .into_any_element(),
+        );
         if let Some(editor) = self.editor.as_ref().filter(|_| self.key_revealed) {
             let target = editor.read(cx).start(cx);
             let weak = cx.weak_entity();

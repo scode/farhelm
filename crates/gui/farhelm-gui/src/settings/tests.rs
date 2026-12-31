@@ -3053,15 +3053,26 @@ fn restoring_confirmations_keeps_the_warning_after_the_escaped_reason(cx: &mut T
     );
     open_settings(cx);
     let choice = Choice::SkipSessionConfirmations;
-    click(cx, choice.id());
-    let (id, body) = one_save(&mut helm);
-    assert_eq!(body, json!({"skip_session_confirmations": false}));
-    helm.reply(id, 503, Some(json!("disk\u{202e}full")));
-    settle(cx);
-    assert_eq!(
-        label_of(cx, &choice.error_id()).as_deref(),
-        Some("Could not save: disk<U+202E>full. Confirmations may still be off for this helm.")
-    );
+    // Each refusal restores the switch, so the next attempt exercises the same warning.
+    for (reason, shown) in [
+        ("disk\u{202e}full", "disk<U+202E>full."),
+        ("Disk full.", "Disk full."),
+        ("Try again!", "Try again!"),
+        // Trailing spaces in the reply must leave a single gap before the warning.
+        ("Offline?  ", "Offline?"),
+    ] {
+        click(cx, choice.id());
+        let (id, body) = one_save(&mut helm);
+        assert_eq!(body, json!({"skip_session_confirmations": false}));
+        helm.reply(id, 503, Some(json!(reason)));
+        settle(cx);
+        assert_eq!(
+            label_of(cx, &choice.error_id()),
+            Some(format!(
+                "Could not save: {shown} Confirmations may still be off for this helm."
+            ))
+        );
+    }
 }
 
 /// R-GP73S: a failed save puts back the saved choice and shows an adjacent error, and R-898GY rules out an
@@ -9481,7 +9492,7 @@ fn send_test_sends_nothing_of_the_form_and_reports_how_it_went(cx: &mut TestAppC
     assert_eq!(
         label_of(cx, "ntfy-tested").as_deref(),
         Some(
-            "The ntfy server accepted the test alert. If nothing arrived, check that your ntfy app is subscribed to this topic."
+            "The ntfy server accepted the test alert. If nothing arrived, check that your ntfy app is subscribed to the saved topic."
         )
     );
     assert_eq!(role_of(cx, "ntfy-tested"), Some(Role::Status));
@@ -9489,7 +9500,7 @@ fn send_test_sends_nothing_of_the_form_and_reports_how_it_went(cx: &mut TestAppC
     assert_eq!(
         label_of(cx, "ntfy-tested").as_deref(),
         Some(
-            "The ntfy server accepted the test alert. If nothing arrived, check that your ntfy app is subscribed to this topic."
+            "The ntfy server accepted the test alert. If nothing arrived, check that your ntfy app is subscribed to the saved topic."
         ),
         "the success stayed across sections"
     );
@@ -9593,15 +9604,15 @@ fn quiet_hours_save_with_the_form_and_send_test_says_what_they_did(cx: &mut Test
     for (outcome, line) in [
         (
             json!({ "priority": "high", "quiet_hours": "silenced" }),
-            "The ntfy server accepted the test alert (High \u{2014} quiet hours are active and set to Off, so real alerts are silenced). If nothing arrived, check that your ntfy app is subscribed to this topic.",
+            "The ntfy server accepted the test alert (High \u{2014} quiet hours are active and set to Off, so real alerts are silenced). If nothing arrived, check that your ntfy app is subscribed to the saved topic.",
         ),
         (
             json!({ "priority": "low", "quiet_hours": "active" }),
-            "The ntfy server accepted the test alert (Low \u{2014} quiet hours). If nothing arrived, check that your ntfy app is subscribed to this topic.",
+            "The ntfy server accepted the test alert (Low \u{2014} quiet hours). If nothing arrived, check that your ntfy app is subscribed to the saved topic.",
         ),
         (
             json!({ "priority": "urgent", "quiet_hours": "inactive" }),
-            "The ntfy server accepted the test alert (Urgent). If nothing arrived, check that your ntfy app is subscribed to this topic.",
+            "The ntfy server accepted the test alert (Urgent). If nothing arrived, check that your ntfy app is subscribed to the saved topic.",
         ),
     ] {
         reach(cx, "ntfy-send-test");

@@ -450,24 +450,124 @@ fn credential_click_returns_to_search(cx: &mut TestAppContext) {
     assert!(crate::test_support::focus_in(cx, "settings-search-field"));
 }
 
-/// Returning all the way down to Edit could hide a missed delivery. An ordinary save still
-/// returns to Add in this case, unlike a closing save which leaves the whole page alone.
+/// A tall report separates the first failure from the last and the controls below it.
+fn long_delivery_report() -> Value {
+    let mut report = missed_example_host();
+    report["delivery_failures"] = Value::Array(
+        (0..24)
+            .map(|i| json!({"host":format!("host-{i}"),"reason":"offline"}))
+            .collect(),
+    );
+    report
+}
+
+/// Finish the save through the catalog refresh. Replacing the row can move focus
+/// a second time, so an absent read would leave the regression untested.
+fn refresh_saved_token(helm: &mut FakeHelm, mut catalog: Value, report: &Value) {
+    let (read, _) = crate::test_support::one_command(helm, Method::Get, "/api/credentials");
+    let row = catalog
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["name"] == "ci-token")
+        .unwrap();
+    *row = report["credential"].clone();
+    helm.reply(read, 200, Some(catalog));
+}
+
+/// Save must respect Search both as the control focused before a click and as the
+/// user's new destination after a keyboard edit while the reply is outstanding.
 #[gpui::test]
-fn ordinary_missed_delivery_stays_off_the_distant_row(cx: &mut TestAppContext) {
+fn missed_delivery_respects_previous_and_newer_search_focus(cx: &mut TestAppContext) {
     let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    let catalog = json!([entry("ci-token", "github_token", 1, &[])]);
+    show_credentials(&mut helm, cx, catalog.clone());
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    for moved_on in [false, true] {
+        if moved_on {
+            press(cx, "credential-edit-ci-token");
+        } else {
+            click(cx, "settings-search-field");
+            super::tests::into_view(cx, "credential-edit-ci-token");
+            assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+            click(cx, "credential-edit-ci-token");
+        }
+        assert!(drawn(cx, "credential-editor"));
+        fill(cx, "credential-secret", "fixture");
+        press(cx, "credential-save");
+        let (id, _, _, _) = one_command(&mut helm);
+        if moved_on {
+            click(cx, "settings-search-field");
+            assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+        }
+        let mut report = missed_example_host();
+        report["credential"]["revision"] = json!(if moved_on { 3 } else { 2 });
+        helm.reply(id, 200, Some(report.clone()));
+        settle(cx);
+        refresh_saved_token(&mut helm, catalog.clone(), &report);
+        settle(cx);
+        assert!(drawn(cx, "credentials-delivery-warning"));
+        assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    }
+}
+
+/// Returning to a distant Edit scrolls the affected hosts off screen. The warning must
+/// survive both that focus handoff and the catalog refresh, with the details still reachable.
+#[gpui::test]
+fn ordinary_missed_delivery_returns_to_edit_with_a_visible_warning(cx: &mut TestAppContext) {
+    use super::tests::{DIALOG_BODY, into_view, shows_whole};
+    use crate::test_support::bounds;
+
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    settle(cx);
     let mut rows: Vec<_> = (0..20)
         .map(|i| entry(&format!("alpha-{i:02}"), "github_token", 1, &[]))
         .collect();
     rows.push(entry("ci-token", "github_token", 1, &[]));
-    show_credentials(&mut helm, cx, Value::Array(rows));
-    press(cx, "credential-edit-ci-token");
+    let catalog = Value::Array(rows);
+    show_credentials(&mut helm, cx, catalog.clone());
+    let edit = "credential-edit-ci-token";
+    press(cx, edit);
     fill(cx, "credential-secret", "fixture");
     press(cx, "credential-save");
     let (id, _, _, _) = one_command(&mut helm);
-    helm.reply(id, 200, Some(missed_example_host()));
+    let report = long_delivery_report();
+    helm.reply(id, 200, Some(report.clone()));
     settle(cx);
-    assert!(drawn(cx, "credentials-undelivered-0"));
-    assert_eq!(focused_id(cx).as_deref(), Some("credentials-add-github"));
+    refresh_saved_token(&mut helm, catalog, &report);
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some(edit));
+    assert!(shows_whole(cx, edit, DIALOG_BODY));
+    // Only the refreshed token has a revision above one. The old row also had Edit.
+    assert!(painted(cx).contains("Replaced "));
+    let first = "credentials-undelivered-0";
+    let warning = "credentials-delivery-warning";
+    assert!(bounds(cx, first).bottom() < bounds(cx, DIALOG_BODY).top());
+    let pinned = bounds(cx, warning);
+    assert!(pinned.bottom() <= bounds(cx, DIALOG_BODY).top());
+    assert_eq!(
+        label_of(cx, warning).as_deref(),
+        Some("Credential saved with delivery warnings. See details at the top of this page.")
+    );
+    assert_eq!(
+        label_of(cx, "credentials-delivery-retry").as_deref(),
+        Some(
+            "Farhelm retries delivery when a host reconnects. To retry now, edit the credential, enter the token again, and save."
+        )
+    );
+    assert_eq!(
+        label_of(cx, "credentials-intro").as_deref(),
+        Some(super::credentials::INTRO)
+    );
+    let before = bounds(cx, first).top();
+    keys(cx, "pageup");
+    assert!(bounds(cx, first).top() > before);
+    keys(cx, "home");
+    assert!(shows_whole(cx, first, DIALOG_BODY));
+    assert_eq!(bounds(cx, warning), pinned);
+    into_view(cx, "credentials-undelivered-23");
+    assert_eq!(bounds(cx, warning), pinned);
 }
 
 /// A second edit can cover the previous save's delivery report. When search uncovers that
@@ -483,16 +583,10 @@ fn resume_stays_above_retained_delivery_failures(cx: &mut TestAppContext) {
     fill(cx, "credential-secret", "fixture");
     press(cx, "credential-save");
     let (id, _, _, _) = one_command(&mut helm);
-    let mut report = missed_example_host();
-    report["delivery_failures"] = Value::Array(
-        (0..24)
-            .map(|i| json!({"host":format!("host-{i}"),"reason":"offline"}))
-            .collect(),
-    );
-    helm.reply(id, 200, Some(report));
+    let report = long_delivery_report();
+    helm.reply(id, 200, Some(report.clone()));
     settle(cx);
-    let reads = sent(&mut helm);
-    answer(&mut helm, reads, &catalog);
+    refresh_saved_token(&mut helm, catalog, &report);
     settle(cx);
     assert!(drawn(cx, "credentials-undelivered-23"));
     press(cx, "credential-edit-ci-token");
@@ -1449,8 +1543,8 @@ fn a_new_credential_saves_its_name_kind_and_secret_and_the_list_reads_again(
 }
 
 /// R-4G1V6: "Settings never returns a saved secret", the name and kind cannot change, "An empty replacement keeps the
-/// saved value", and R-JTP60: "A successful save with failed deliveries closes and clears the secret editor, and shows
-/// the delivery failures on the Credentials overview". Specified: Edit shows the name read-only and an empty secret;
+/// saved value". R-JTP60 requires a saved credential that missed hosts to leave the editor closed and cleared.
+/// Edit shows the name read-only and an empty secret;
 /// Save sends `PUT /api/credentials/ci-token` with only the typed secret; an answer listing a host it did not reach
 /// closes the editor and shows "Saved, but couldn't deliver to Example host: could not install the agent settings"; a
 /// second replacement left blank sends an empty secret (the helm keeps the saved value), and its answer with no
@@ -1520,6 +1614,7 @@ fn a_replacement_sends_only_the_secret_and_shows_the_hosts_it_did_not_reach(
         Some(json!({ "credential": replaced, "delivery_failures": [] })),
     );
     settle(cx);
+    assert!(!drawn(cx, "credentials-delivery-warning"));
     assert!(
         !drawn(cx, "credentials-undelivered-0"),
         "a delivered save clears the line"
