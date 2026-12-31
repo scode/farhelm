@@ -28,6 +28,8 @@ use super::transcript::{MAX_KEPT_LABEL, clamp_label, clamp_text};
 
 /// The harness-specific decisions the ACP driver asks of its adapter.
 pub(crate) trait AcpAdapter: Send + Sync {
+    /// Name the agent that supplied (or refused) the replay in Restart notices.
+    fn display_name(&self) -> &'static str;
     /// How this client names itself in `initialize`.
     fn client_name(&self) -> &'static str;
     /// The `_meta` sent with `session/new`, `session/load` and
@@ -103,6 +105,10 @@ fn bypass_offset(text: &str) -> Option<usize> {
 }
 
 impl AcpAdapter for AntigravityAcp {
+    fn display_name(&self) -> &'static str {
+        "Antigravity"
+    }
+
     fn client_name(&self) -> &'static str {
         "farhelm"
     }

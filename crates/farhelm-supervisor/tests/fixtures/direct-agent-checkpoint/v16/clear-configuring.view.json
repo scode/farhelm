@@ -1,0 +1,94 @@
+{
+  "snapshot": {
+    "conversation": 1,
+    "meta": {
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [
+            {
+              "id": "flash",
+              "name": "Flash"
+            },
+            {
+              "id": "pro",
+              "name": "Pro"
+            }
+          ],
+          "current": "flash",
+          "id": "model",
+          "name": "Model"
+        }
+      ],
+      "current_mode": "default",
+      "mid_turn_behavior": "split",
+      "modes": [
+        {
+          "id": "default",
+          "name": "Default"
+        },
+        {
+          "id": "auto",
+          "name": "Auto"
+        }
+      ],
+      "permissions": {
+        "binding": null,
+        "choices": [
+          {
+            "explanation": "Your permission rules still apply.",
+            "id": "default",
+            "name": "Default",
+            "risk": "restricted"
+          },
+          {
+            "explanation": "Allow edits and safe commands automatically. Your permission rules still apply.",
+            "id": "auto",
+            "name": "Auto",
+            "risk": "restricted"
+          }
+        ],
+        "clear_unavailable": "The conversation was not cleared: the agent has not finished setting up the new conversation. If it doesn't finish, take the queued prompts back with Escape, then use Restart.",
+        "current": "default",
+        "pending": null,
+        "restore_on_clear": {
+          "explanation": "Allow edits and safe commands automatically. Your permission rules still apply.",
+          "id": "auto",
+          "name": "Auto",
+          "risk": "restricted"
+        },
+        "scope": "immediately",
+        "summary": {
+          "accepted_unrestricted": false,
+          "launch_bypass": false,
+          "observed_unrestricted": false,
+          "pending_elevation": false,
+          "possible_bypass": false,
+          "risk": "restricted",
+          "source": "reported"
+        },
+        "unavailable": "Can't change permissions: the agent has not finished setting up the new conversation. If it doesn't finish, take the queued prompts back with Escape, then use Restart."
+      }
+    },
+    "pending": {
+      "id": 6,
+      "kind": {
+        "can_give_up": false,
+        "named": true,
+        "t": "clear"
+      }
+    },
+    "phase": "ready",
+    "queued_prompts": [
+      {
+        "checkpoint_bytes": 66,
+        "prompt_id": "prompt-1",
+        "text": "after the clear"
+      }
+    ],
+    "run": "unknown",
+    "t": "snapshot",
+    "unexpected_reset": false
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: None, waiting: false, exit: None, error: None, last_activity_ms: 1006, conversation: Some(\"conv-2\"), yolo_latched: false, permission_summary: Some(PermissionSummary { listed_generation: None, risk: Restricted, source: Reported, observed_unrestricted: false, accepted_unrestricted: false, possible_bypass: false, pending_elevation: false, launch_bypass: false }), ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false }"
+}

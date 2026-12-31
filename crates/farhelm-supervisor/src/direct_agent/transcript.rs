@@ -1568,6 +1568,44 @@ pub(crate) fn without_current_run_warnings(transcript: &Transcript) -> Vec<Direc
     kept
 }
 
+/// A Restart can replace bookkeeping with a replay, but must keep even
+/// a fragment of a conversation. The same test tells an empty replay
+/// from one containing only a thought, tool result or settled request.
+/// Snapshots and the separate prompt record aren't transcript entries.
+pub(super) fn is_conversation(event: &DirectAgentOutput) -> bool {
+    use DirectAgentOutput::*;
+    match event {
+        UserPrompt { .. }
+        | AssistantTextDelta { .. }
+        | ThoughtDelta { .. }
+        | ToolCallStarted { .. }
+        | ToolCallUpdated { .. }
+        | ToolCallFinished { .. }
+        | PermissionResolved { .. }
+        | QuestionResolved { .. } => true,
+        Snapshot(_)
+        | PermissionRequested(_)
+        | QuestionRequested(_)
+        | Prompts { .. }
+        | PromptsSaved { .. }
+        | PromptRefused { .. }
+        | ClearRefused { .. }
+        | PlanUpdated { .. }
+        | QuestionResponseRefused { .. }
+        | TurnStarted { .. }
+        | TurnUncertain { .. }
+        | TurnFinished { .. }
+        | SessionMetaUpdated(_)
+        | Notice { .. }
+        | OutputGap { .. }
+        | Exited { .. }
+        | PhaseChanged { .. }
+        | SubagentsUpdated(_)
+        | QueueUpdated { .. }
+        | PendingChanged { .. } => false,
+    }
+}
+
 /// A warning notice, the kind that must outlast a replay (R-ACCKR).
 fn is_warning(event: &DirectAgentOutput) -> bool {
     matches!(
@@ -1829,6 +1867,146 @@ mod tests {
         CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DirectAgentPhase, ModeInfo,
         NoticeKind, PlanStatus, QueuedPrompt, SessionMeta,
     };
+
+    /// A single surviving event can be all that keeps Restart from
+    /// replacing a trimmed transcript. A pending action or turn marker
+    /// by itself mustn't hide history the agent could return.
+    #[test]
+    fn restart_distinguishes_conversation_from_bookkeeping() {
+        use DirectAgentOutput::*;
+        use farhelm_proto::direct_agent::{
+            PermissionOption, PermissionOptionKind, PermissionOutcome, QuestionOutcome, StopReason,
+            ToolKind,
+        };
+        for event in [
+            UserPrompt {
+                synthetic: false,
+                text: "ask".into(),
+                prompt_id: None,
+                attachments: vec![],
+                recordings: vec![],
+            },
+            AssistantTextDelta {
+                item_id: "r".into(),
+                revision: 1,
+                replace: false,
+                text: "reply".into(),
+                observed_at_ms: None,
+            },
+            ThoughtDelta {
+                item_id: "t".into(),
+                revision: 1,
+                replace: false,
+                text: "thought".into(),
+            },
+            ToolCallStarted {
+                id: "c".into(),
+                kind: ToolKind::Execute,
+                title: "build".into(),
+                locations: vec![],
+                body: vec![],
+                started_at_ms: None,
+                diff_totals: None,
+                omitted_parts: 0,
+            },
+            ToolCallUpdated {
+                id: "c".into(),
+                title: Some("compile".into()),
+                locations: None,
+                body: None,
+                diff_totals: None,
+                omitted_parts: 0,
+            },
+            ToolCallFinished {
+                id: "c".into(),
+                finished_at_ms: None,
+                outcome: ToolOutcome::Completed,
+                exit_code: None,
+                body: None,
+                diff_totals: None,
+                omitted_parts: 0,
+            },
+            PermissionResolved {
+                request_id: "p".into(),
+                outcome: PermissionOutcome::Cancelled,
+                resolved_at_ms: None,
+            },
+            QuestionResolved {
+                request_id: "q".into(),
+                message: "name?".into(),
+                outcome: QuestionOutcome::Declined,
+                tool_call: None,
+                resolved_at_ms: None,
+            },
+        ] {
+            assert!(is_conversation(&event), "{event:?}");
+        }
+        for event in [
+            QuestionRequested(padded_question("q", 8192)),
+            PermissionRequested(PermissionRequest {
+                child: false,
+                request_id: "p".into(),
+                requested_at_ms: None,
+                tool_call: None,
+                title: "build".into(),
+                locations: vec![],
+                body: vec![],
+                options: vec![PermissionOption {
+                    id: "allow".into(),
+                    label: "Allow".into(),
+                    kind: PermissionOptionKind::AllowOnce,
+                }],
+            }),
+            TurnStarted {
+                turn: 1,
+                started_at_ms: 1,
+            },
+            TurnUncertain { turn: 1 },
+            TurnFinished {
+                turn: 1,
+                stop_reason: StopReason::EndTurn,
+                finished_at_ms: None,
+            },
+            Notice {
+                kind: NoticeKind::Error,
+                text: "failed".into(),
+            },
+            Notice {
+                kind: NoticeKind::CheckoutPrep,
+                text: "progress".into(),
+            },
+            PromptRefused {
+                prompt_id: "a".into(),
+                text: "busy".into(),
+            },
+            ClearRefused {
+                text: "busy".into(),
+            },
+            QuestionResponseRefused {
+                request_id: "b".into(),
+                submission_id: "c".into(),
+                text: "late".into(),
+            },
+            QueueUpdated {
+                prompts: vec![],
+                retracted: None,
+            },
+            PhaseChanged {
+                phase: DirectAgentPhase::Ready,
+            },
+            PendingChanged { pending: None },
+            SubagentsUpdated(Default::default()),
+            SessionMetaUpdated(Default::default()),
+            PlanUpdated { entries: vec![] },
+            OutputGap { omitted: None },
+            Exited {
+                code: Some(1),
+                signal: None,
+            },
+        ] {
+            assert!(!is_conversation(&event), "{event:?}");
+        }
+    }
 
     /// An unchanged completion must leave the streamed row alone, even
     /// when a single replacement couldn't carry it all. Interleaved

@@ -158,8 +158,8 @@ create is unwound, and how the next start converges after a crash are in this mo
 - R-KTME5: Beyond R-8Y3CF, only a running runtime gives a terminal's seed: a terminal session whose host ended while the
   supervisor ran, or with no old runtime, restarts with an empty terminal. A directly integrated agent's transcript can
   also come, after an unconfirmed launch no runtime caught up with, from the newest recorded host still running
-  (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). Its prompt record and undelivered list survive
-  the loss of its host while the supervisor still holds them.
+  (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). Its prompt record, undelivered list and the ID
+  of any interrupted preferred load survive the loss of its host while the supervisor still holds them.
 - R-J75PP: A viewer of the old host is detached before the relaunch ("session restarted"; a Restart refused before then
   keeps it attached) and reattaches to the new host's stream (grid, or a directly integrated agent's direct-agent
   stream); nothing streams from the old host afterwards.
@@ -634,9 +634,11 @@ supervisor ever caught up with that launch's host, from the newest recorded host
 ending it (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). With neither, the new agent host starts
 with no carried transcript and no separator. It still carries the prompt record and undelivered list a runtime here kept
 when the host went, with a warning for each undelivered or possibly undelivered prompt, including those settled before
-the host went (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR). Keep that copy across failed Restarts
-even if there is no runtime left or the replacement never answers. Prompts held only by a host that is gone and that
-this supervisor never adopted (after a reboot, say) go with that host, unnamed.
+the host went (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR). It also carries the ID of the
+conversation whose preferred load was interrupted, so the next Restart can try resume first (R-A6JEC). Keep that
+information across failed Restarts even if there is no runtime left or the replacement never answers. Once the host is
+gone, a supervisor restart or reboot loses it. Prompts held only by a host that is gone and that this supervisor never
+adopted (after a reboot, say) go with that host, unnamed.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_after_the_host_is_gone,
@@ -644,6 +646,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_r
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::only_an_unconfirmed_launch_nothing_followed_reads_an_older_host,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_reader_woken_by_a_gone_host_never_finds_its_run,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_lost_host_leaves_the_interrupted_load_for_restart,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_read_keeps_an_interrupted_load_even_after_exit,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last_did,
 review
 

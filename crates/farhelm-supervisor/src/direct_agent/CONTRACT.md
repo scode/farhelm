@@ -604,6 +604,11 @@ path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v15/"
 tag = "permanent"
 reason = "checkpoint format 15 goldens and their expected views (permanent surface, never regenerated)"
 
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v16/"
+tag = "permanent"
+reason = "checkpoint format 16 goldens and their expected views (permanent surface, never regenerated)"
+
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
@@ -668,10 +673,11 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   Format 13 adds optional Codex context for the current run, conversation and model. Refuse the field under earlier
   headers even if null. Discard an unusable reading without losing the session. Preserve whether lost output or an early
   resumed goal could hide a turn-only reroute. Refuse this flag under earlier headers even if false or null (detail).
-  Format 14 adds optional run-scoped permission history. Write format 15. Only format 15 can name Claude or record a
-  prompt's source on launch, in the Claude queue or in the undelivered list. Preserve the adapter version, setup,
-  session, mode evidence, queue, SDK input UUIDs, reply and tool identities across adoption. Check writes before replay
-  (detail).
+  Format 14 adds optional run-scoped permission history. Format 15 adds Claude and a prompt's source on launch, in the
+  Claude queue or in the undelivered list. Preserve the adapter version, setup, session, mode evidence, queue, SDK input
+  UUIDs, reply and tool identities across adoption. Check writes before replay (detail). Write format 16. It adds the
+  ACP choice to load first, the attempted load and bounded error on fallback, and the ID of an interrupted preferred
+  load. Refuse these under earlier headers even if false or null. Keep all previous readers.
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
   without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
   or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
@@ -740,9 +746,11 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   IDs replace both launch selectors (an absent ID leaves that setting to the agent), and a fallback at Restart or
   `/clear` updates it only when setup finishes normally. Warn when any setting answer, the user's own included, reports
   another value or omits the requested choice, or, for the user's own mode change, does not say which mode is active. A
-  named start continues by resume or load or fails (uncontinuable runs capture nothing new and withdraw Restart of that
-  launch; unusable or >128 B opening IDs, a resume or load answered with another conversation, and a protocol version
-  other than 1 fail; load replay, superseded changes and answer order in detail).
+  named start or Restart continues by resume or load or fails. A Restart with no conversation content to carry tries
+  load first when available, unless retrying by resume after an interruption (replay, fallback and warnings in detail).
+  Uncontinuable runs capture nothing new and withdraw Restart of that launch. Unusable or >128 B opening IDs, a resume
+  or load answered with another conversation, and a protocol version other than 1 fail (superseded changes and answer
+  order in detail).
 - R-GB1W8: Codex keeps client and server IDs separate and fails on ambiguous messages or unanswered setup requests. Keep
   routine MCP startup quiet. Show failures once per attempt and root warnings safely. For unknown root updates give one
   compatibility notice and log only a safe method identifier (detail). Codex accepts only a consistent latest-call
@@ -1007,6 +1015,13 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_stderr_line_
 
 ### R-AE47K: Checkpoints are read for good
 
+Format 16 keeps the ACP opening choice even before initialization, the ID of an interrupted preferred load separately
+from outstanding calls, and whether a resume follows a rejected load, with the first error (R-A6JEC). Bound that error
+on restore as on save, just as for a load after a failed resume. Check raw field presence in both named and positional
+encodings. Refuse these additions under earlier headers, even if false or null, and in other drivers. Earlier
+checkpoints keep the preference for resume. Adoption continues the saved exchange without repeating a call the host
+already accepted (R-650Q4).
+
 Format 15 adds `claude` and the prompt source. Refuse source fields on launch, queued and undelivered prompts under
 every earlier header, even when false. Only a Claude launch with an initial prompt may mark it as agent-supplied. ACP
 and Codex queues never carry a source field. Keep the running adapter's version, launch paths, session UUID and
@@ -1027,8 +1042,8 @@ renamed, retyped or removed, and a change that cannot keep that is a new format 
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
-This build writes format 15. The launch kind selects the driver. Its protocol must match the checkpoint's, and only
-formats 11 through 15 can name `codex`. Keep the run tag, request counter and outstanding calls with their absolute
+This build writes format 16. The launch kind selects the driver. Its protocol must match the checkpoint's, and only
+formats 11 through 16 can name `codex`. Keep the run tag, request counter and outstanding calls with their absolute
 deadlines, provider ID, root and confirmation state, active turn ID, initial prompt ID, failure and warning state and
 YOLO latch across adoption. Refuse inconsistent setup phases and repeated outstanding request IDs. Continue from the
 saved step, even partway through an opening reply. Never initialize an established connection again.
@@ -1130,7 +1145,7 @@ what viewers see; and in the record of unwritten messages, the user's response t
 question in the transcript or `set_aside` is an ordinary event. Check the three fields' presence in raw JSON and refuse
 each under formats 1–7, even when null, false, zero or empty, and refuse that message kind there too (R-HADPJ). Adopting
 formats 1–7 starts with no forms offered and no question waiting: such a connection was never told that it may ask, and
-an adoption never tells it. Under formats 8–15 the waiting questions are held to the stream's bounds and to the rest of
+an adoption never tells it. From format 8 on, the waiting questions are held to the stream's bounds and to the rest of
 the state. A question on a connection never offered forms, outside the ready session's open turn or after that turn's
 cancel, with an ID this run did not mint for it, or sharing the agent's request ID with another question or a permission
 request makes the checkpoint unreadable (R-HADPJ).
@@ -1155,24 +1170,24 @@ the call's whole action again (R-2G0T3).
 
 Format 7 also keeps the ID the app gave a waiting prompt (`crates/farhelm-proto/src/direct_agent/CONTRACT.md`, R-QEZRK),
 optional, as a frozen field of `AcpState.queued`'s entries. Under formats before 7 refuse even a null one on a waiting
-prompt (R-HADPJ), and derive the missing IDs as above. On a waiting prompt under formats 7–15, an ID that isn't a valid
-stream ID makes the checkpoint unreadable (R-HADPJ). In the transcript and `set_aside` it is an ordinary part of the
-event, so an event with such an ID counts as one that can't be read (R-HADPJ).
+prompt (R-HADPJ), and derive the missing IDs as above. From format 7 on, a waiting prompt's ID that isn't a valid stream
+ID makes the checkpoint unreadable (R-HADPJ). In the transcript and `set_aside` it is an ordinary part of the event, so
+an event with such an ID counts as one that can't be read (R-HADPJ).
 
 Format 6 is still read and adopted. Its only addition to format 5's frozen state is the optional recording list
 (R-Q6JN1) on each waiting prompt in `AcpState.queued`, in a frozen type of the driver's own (R-FTVTY). Under formats 1–5
 refuse even an empty or null list on a waiting prompt (R-HADPJ), and restore waiting prompts without recordings. The
 transcript's `UserPrompt` events and those in `set_aside` carry the list as a tolerant part. Drop it there when reading
 formats 1–5, and in any format when it can't be read or doesn't fit its prompt, and keep the prompt. On a waiting prompt
-under formats 6–15, such a list makes the checkpoint unreadable (R-HADPJ).
+from format 6 on, such a list makes the checkpoint unreadable (R-HADPJ).
 
 Format 5 is still read and adopted. Its only addition to format 4's frozen state is optional `requested_at_ms` on each
 `PermissionWait` in `AcpState.permissions`. Under formats 1–4 refuse even a null field of that name in a wait (R-HADPJ)
 and restore waits with unknown start times. In both the transcript and the copy set aside during a load (`set_aside`),
 clear `TurnFinished.finished_at_ms` to `None` when reading formats 1–4. Earlier writers could date old output at
-reconnect. Formats 5–15 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. An orderly
-stop saves again only for outstanding input or changes to the undelivered list (R-4TAK1), so observations since the last
-checkpoint can disappear on adoption. Never date them again from the replay.
+reconnect. From format 5 on, keep the observations in the embedded events (R-FTVTY). Tool starts live only there. An
+orderly stop saves again only for outstanding input or changes to the undelivered list (R-4TAK1), so observations since
+the last checkpoint can disappear on adoption. Never date them again from the replay.
 
 Format 4 is still read and adopted. It extends format 3 with `LaunchPlan`'s flag distinguishing exact model and effort
 IDs from launch selectors, `AcpState`'s saved pair and pending fallback, and the category of a pending explicit switch
@@ -1180,7 +1195,7 @@ IDs from launch selectors, `AcpState`'s saved pair and pending fallback, and the
 in such a run is indistinguishable from the opening defaults, so only a new switch can save a pair for Restart.
 
 Check field presence in the raw JSON. Refuse format 4's fields in either `plan` or `driver` under a format 1–3 header,
-even when false or null. Refuse `open_tools` from formats 1 and 2 under formats 3–15. Override IDs in either object must
+even when false or null. From format 3 on, refuse `open_tools` from formats 1 and 2. Override IDs in either object must
 fit the stream's ID bound. Format 4's optional `accepted_at` on the driver requires a saved pair and cannot exceed the
 checkpoint's output offset. Its absence means zero. Violations make the checkpoint unreadable (R-HADPJ).
 
@@ -1256,7 +1271,15 @@ test:checkpoint/tests.rs::format_eleven_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::format_twelve_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::format_thirteen_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::format_fourteen_blobs_match_the_golden_fixtures,
+test:checkpoint/tests.rs::permission_history_requires_format_fourteen,
+test:runtime/tests.rs::format_fourteen_acp_golden_checkpoints_are_adopted,
+test:runtime/tests/codex.rs::format_fourteen_codex_golden_checkpoints_are_adopted,
 test:checkpoint/tests.rs::format_fifteen_blobs_match_the_golden_fixtures,
+test:checkpoint/tests.rs::format_16_writes_and_adopts_its_goldens,
+test:checkpoint/tests.rs::restart_history_fields_require_format_16,
+test:runtime/tests.rs::format_sixteen_acp_golden_checkpoints_are_adopted,
+test:runtime/tests.rs::format_sixteen_claude_golden_checkpoints_are_adopted,
+test:runtime/tests/codex.rs::format_sixteen_codex_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_fifteen_acp_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_fifteen_claude_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_fifteen_claude_active_turn_is_adopted,
@@ -2144,33 +2167,59 @@ The initial prompt is the protocol's first turn, never an argument. Antigravity 
 through its system-prompt extension unless agent instructions are off (R-035YF, R-2353K).
 
 A launch that names a conversation, a named start (`--conversation`, R-JE2Q9) or a Restart, continues it by
-`session/resume` when the agent advertises that, and otherwise, or when the resume fails, by `session/load`. When
-neither is advertised, or the one tried last fails, the conversation cannot be continued. Nor can it when the answer to
-either names another conversation: the start fails at once, with no `session/load` tried after such an answer to
-`session/resume`. The error names both conversations. Farhelm sends the other one nothing and never reports it for
-capture, so an earlier capture stays and Restart stays offered on it. An answer that omits the conversation ID or gives
-JSON `null` continues the one asked for. An explicit non-text value fails the start (below). Neither launch then opens a
-new conversation in its place: a named start asks for that conversation (R-JE2Q9), and Restart always preserves it
-(R-75ND8, R-3XDE5). The run ends as a failed start (R-N0Z5E) whose error names the conversation, says why it could not
+`session/resume` when the agent advertises that, and otherwise, or when the resume fails, by `session/load`.
+
+The exception is a Restart with no conversation content in the carried transcript, as after a reboot. This includes
+Restart with… naming a conversation. Count a prompt, reply, thought, tool call or settled permission request or form
+from any conversation. Nothing else counts, even a warning about an undelivered prompt or the prompt record itself.
+Decide when creating the run, before adding local warnings, and keep the choice through adoption (R-AE47K).
+
+On such a Restart try `session/load` first if offered, even if the agent also offers `session/resume`. If the agent
+answers that load with an error and offers resume, discard the partial replay and any calls, requests and settings that
+belonged to it, restore the transcript and warnings and try resume once for that same ID. Warn once that Farhelm
+couldn't show any earlier messages only if the resume reaches readiness, before dispatching held input. If both fail,
+report both errors together instead. Never return to the method tried first. A successful load ends the choice, even if
+it returned no conversation content. Only on a Restart with no conversation content to carry, say once when the replay
+itself held none.
+
+For any load, take the opening model and effort choices only from the load answer. Discard menus from a failed resume or
+the replay itself, including when adopting a run during the load.
+
+An unanswered preferred load can keep a user out of the conversation indefinitely. If it is interrupted, including by
+Restart, exit, lost output or an unusable or wrong ID, abandon the attempt. While Farhelm remembers the interruption for
+that ID, the next Restart tries resume first if offered, with the usual fallback to load on an error. If resume reaches
+readiness, warn once before dispatching held input that the attempt to show earlier messages was interrupted. Forget the
+interruption on readiness or an ordinary load answer. Never carry it across a clear or use it to pick the conversation.
+
+When neither is advertised, or the one tried last fails, the conversation cannot be continued. Nor can it when the
+answer to either names another conversation. The start fails at once, with no attempt to use the other method. The error
+names both conversations. Farhelm sends the other one nothing and never reports it for capture, so an earlier capture
+stays and Restart stays offered on it. An answer that omits the conversation ID or gives JSON `null` continues the one
+asked for. An explicit non-text value fails the start (below). Neither launch then opens a new conversation in its
+place: a named start asks for that conversation (R-JE2Q9), and Restart always preserves it (R-75ND8, R-3XDE5). When
+continuation fails, the run ends as a failed start (R-N0Z5E) whose error names the conversation, says why it could not
 be continued and that Replace starts the session over (a named start's, also that its initial prompt was not sent, when
-it had one); the session list keeps showing that error after the agent's process ends. A carried transcript stays, a
-failed load's included, and so does one whose load never finishes because the agent ends, its output is lost or a
-Restart interrupts it. When restoring the transcript set aside for a load, append the warnings given during the replay,
-including warnings about input lost on recovery. The next Restart carries the original transcript and the warnings
-carried into or given by the run, once each, without any partial replay. The warnings stay below the newest separator
-until the agent is ready in the conversation it was continuing (`CONTRACT/sessions-restart.md`, R-TK73X). When the host
-is gone, only the prompts are accounted for (R-KTME5). A load's replay takes the carried transcript's place only after
-the current run's checkout-preparation notices, which stay while the transcript has room for them (R-20EX4, R-PS4ZX). A
-permission request still waiting when the load is sent, one the agent made while a resume that then failed was out, is
-answered cancelled before it, with a warning: the agent could not resume the conversation the request was made in, so
-what it asks about cannot be established. The replay is the earlier run's history, and the tool calls in it run nowhere
-now: a permission request the agent makes while it replays is answered cancelled, with a warning, and once the load
-finishes the run forgets the replayed calls, reporting any left running as cancelled. A form (R-FW5K0) is answered
-cancelled during setup, a resume that then fails included, and during a load's replay. A later start or permission
-request under one of their agent IDs names a new call, an update reaches only a call this run started under that ID
-(otherwise it is dropped), and none shows a replayed call's command, paths or diff (R-2G0T3, R-5B6V2). A resume or load
-that fails may pass on another try, so the session's captured conversation is untouched and Restart stays offered, as
-after R-816JY's read failure.
+it had one). The session list keeps showing that error after the agent's process ends.
+
+A load that ends the run in failure leaves the carried transcript intact. So does one whose replay the agent's exit,
+lost output or a Restart interrupts. When restoring the transcript set aside for a load, append the warnings given
+during the replay, including warnings about input lost on recovery. If the run ends before readiness, the next Restart
+carries the successful replay if there was one, otherwise the transcript the run kept before any replay. Either way it
+carries the warnings brought into or given by the run once each. The warnings stay below the newest separator until the
+agent is ready in the conversation it was continuing (`CONTRACT/sessions-restart.md`, R-TK73X). When the host is gone,
+only the prompts and an interrupted preferred load are accounted for (R-KTME5).
+
+A load's replay takes the carried transcript's place only after the current run's checkout-preparation notices, which
+stay while the transcript has room for them (R-20EX4, R-PS4ZX). A permission request still waiting when the load is
+sent, one the agent made while a resume that then failed was out, is answered cancelled before it, with a warning: the
+agent could not resume the conversation the request was made in, so what it asks about cannot be established. The replay
+is the earlier run's history, and the tool calls in it run nowhere now: a permission request the agent makes while it
+replays is answered cancelled, with a warning, and once the load finishes the run forgets the replayed calls, reporting
+any left running as cancelled. A form (R-FW5K0) is answered cancelled during setup, a resume that then fails included,
+and during a load's replay. A later start or permission request under one of their agent IDs names a new call, an update
+reaches only a call this run started under that ID (otherwise it is dropped), and none shows a replayed call's command,
+paths or diff (R-2G0T3, R-5B6V2). A resume or load that fails may pass on another try, so the session's captured
+conversation is untouched and Restart stays offered, as after R-816JY's read failure.
 
 The runtime reports the conversation it opened for capture (R-K32D7) only when the agent's `initialize` advertised
 resume or load, so an agent that can continue no conversation is never captured (R-3XDE5). A capture an earlier run made
@@ -2316,6 +2365,10 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_agent_speaking_
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_opening_keeps_the_capture_and_records_none,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::no_instructions_means_no_meta,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_named_start_continues_by_resume_or_load_and_fails_when_it_cannot,
+test:acp/tests.rs::rejected_cold_load_resumes_once_and_warns_only_at_readiness,
+test:acp/tests.rs::rejected_cold_load_and_resume_report_both_errors,
+test:acp/tests.rs::interrupted_cold_load_prefers_resume_once_for_the_same_id,
+test:crates/farhelm/tests/e2e/direct_agents.rs::restart_after_reboot_keeps_the_viewers_model_and_effort,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restart_whose_agent_cannot_continue_opens_no_conversation_and_fails,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restart_whose_resume_and_load_fail_opens_no_conversation_and_fails,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_agent_that_cannot_continue_a_conversation_reports_none_for_capture,

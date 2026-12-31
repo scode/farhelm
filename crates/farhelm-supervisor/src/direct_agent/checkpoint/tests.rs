@@ -780,6 +780,61 @@ fn split_fixture() -> Vec<u8> {
 /// instruction range on both recordings: only the waiting one pins the
 /// frozen driver encoding, the sent one uses the stream reader.
 fn written_fixtures() -> Vec<(&'static str, Vec<u8>)> {
+    let mut fixtures = format_fifteen_fixtures();
+    // Once the host has accepted an opening request the next supervisor
+    // owes only its reply. Pin both sides of the change in direction.
+    let mut core = adopted(&cold_restart());
+    assert!(core.begin(1));
+    assert_eq!(write_one(&mut core)["method"], "initialize");
+    offer_resume_and_load(&mut core);
+    let load = write_one(&mut core);
+    assert_eq!(load["method"], "session/load");
+    assert_eq!(load["params"]["sessionId"], "conv-1");
+    fixtures.push(("restart-loading", encode(core.checkpoint_body())));
+    stdout(
+        &mut core,
+        &line(json!({"jsonrpc":"2.0","id":load["id"],
+            "error":{"code":-32000,"message":"cannot replay"}})),
+        3,
+    );
+    let resume = write_one(&mut core);
+    assert_eq!(resume["method"], "session/resume");
+    assert_eq!(resume["params"]["sessionId"], "conv-1");
+    fixtures.push(("restart-resuming", encode(core.checkpoint_body())));
+    fixtures
+}
+
+/// A Restart after a reboot still has the conversation ID, even though
+/// no earlier messages survived locally. Use the launch path that makes
+/// the opening decision before the first supervisor adopts the host.
+fn cold_restart() -> Vec<u8> {
+    initial_checkpoint(
+        AgentKind::AntigravityAcp,
+        None,
+        LaunchPlan {
+            initial_prompt: None,
+            restart: true,
+            ..fixture_plan()
+        },
+        Vec::new(),
+        crate::direct_agent::TEST_RUN_TAG,
+    )
+    .expect("a direct kind")
+}
+
+/// With both methods available the first request identifies the policy
+/// that survived adoption.
+fn offer_resume_and_load(core: &mut Core) {
+    stdout(
+        core,
+        &line(json!({"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,
+            "agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}}})),
+        2,
+    );
+}
+
+/// The last format without a choice of how to open a cold Restart.
+fn format_fifteen_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     let mut fixtures = pre_claude_fixtures();
     fixtures.extend(crate::direct_agent::claude::tests::fixtures());
     fixtures
@@ -1138,6 +1193,11 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
         // fields. Among those formats only 10 recorded the count,
         // and only clear-configuring has passed the opening step.
         let mut expected = view["snapshot"].clone();
+        // Frozen views predate the required reset flag. None of these
+        // conversations reset, so check its value on adoption too.
+        if format < FORMAT_V16 {
+            expected["unexpected_reset"] = json!(false);
+        }
         // Before steering, the only way to accept a message mid-turn
         // was to split the turn. Preserve that promise in old views.
         if expected["meta"]["mid_turn_prompts"] == true {
@@ -1209,6 +1269,14 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
                 1,
             );
         }
+        // Generation belongs to the session listing, never to a
+        // driver's own permission summary. Older views predate it.
+        if matches!(format, FORMAT_V14 | FORMAT_V15) {
+            expected = expected.replace(
+                "PermissionSummary { risk:",
+                "PermissionSummary { listed_generation: None, risk:",
+            );
+        }
         if skip {
             expected = expected.replace(
                 "permission_summary: None",
@@ -1244,7 +1312,7 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
 /// never written again.
 ///
 /// Despite its name, which R-AE47K cites, this test no longer compares
-/// what this build writes with the goldens (only format 15's test does):
+/// what this build writes with the goldens (only the current format's test does):
 /// it checks adoption alone.
 ///
 /// Specified: [`check_adopted`] for format 1's fixtures in `v1/`.
@@ -1362,7 +1430,7 @@ fn format_five_blobs_match_the_golden_fixtures() {
 }
 
 /// A format 6 host still returns the recordings of its waiting and sent
-/// prompts after an upgrade (R-AE47K), though this build writes format 15.
+/// prompts after an upgrade (R-AE47K).
 #[test]
 fn format_six_blobs_match_the_golden_fixtures() {
     let mut names = V2_NAMES.to_vec();
@@ -1371,8 +1439,8 @@ fn format_six_blobs_match_the_golden_fixtures() {
 }
 
 /// A format 7 host still knows after an upgrade that its agent's output was
-/// lost, and which prompts are waiting (R-AE47K), though this build writes
-/// format 15. [`PROMPT_IDS`] was written after the other goldens, once
+/// lost, and which prompts are waiting (R-AE47K).
+/// [`PROMPT_IDS`] was written after the other goldens, once
 /// waiting prompts kept the ID they were sent with.
 #[test]
 fn format_seven_blobs_match_the_golden_fixtures() {
@@ -1489,33 +1557,29 @@ fn format_fourteen_blobs_match_the_golden_fixtures() {
     check_adopted(FORMAT_V14, &names);
 }
 
-/// Pin the writer as well as adoption. Changing a saved field could
-/// strand a host when the next supervisor tries to continue the turn.
+/// Keep the first Claude checkpoints adoptable along with both older
+/// protocols, including ACP runs without an explicit replay policy.
 #[test]
 fn format_fifteen_blobs_match_the_golden_fixtures() {
+    let written = format_fifteen_fixtures();
+    let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+    check_adopted(FORMAT_V15, &names);
+}
+
+/// Pin the writer as well as adoption. Changing a saved field could
+/// strand a host waiting for a load or its fallback resume.
+#[test]
+fn format_16_writes_and_adopts_its_goldens() {
     let written = written_fixtures();
     let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-    let goldens = check_adopted(FORMAT_V15, &names);
+    let goldens = check_adopted(FORMAT_V16, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
-        let (_, mut golden_body) = frozen_part(&golden);
-        // The frozen host still carries the startup line and the old
-        // counter. Check both old values before comparing the new writer's
-        // ready-only tail and reserved zero in those same slots (R-8SQ2T).
-        if matches!(name, "mid-turn" | "permission-history") {
-            let runtime = &mut golden_body["runtime"];
-            assert_eq!(runtime["stderr_notices"], json!(1));
-            assert_eq!(
-                runtime["stderr_tail"],
-                json!(["Preparing checkout", "agent log line"])
-            );
-            runtime["stderr_notices"] = json!(0);
-            runtime["stderr_tail"] = json!(["agent log line"]);
-        }
+        let (_, golden_body) = frozen_part(&golden);
         assert_eq!(
             written_header,
-            header(FORMAT_V15),
-            "this build writes format 15"
+            header(FORMAT_V16),
+            "this build writes format 16"
         );
         assert_eq!(
             written_body, golden_body,
@@ -1548,7 +1612,7 @@ fn claude_adoption_requires_the_matching_launch_kind() {
     ));
 }
 
-/// Writes format 15's golden fixtures that do not exist yet. Run by hand
+/// Writes format 16's golden fixtures that do not exist yet. Run by hand
 /// when adding a fixture or a format; never to make a failing comparison
 /// pass. It only creates files: an existing fixture is the record of bytes
 /// that running hosts hold. It never writes an older format's directory:
@@ -1558,7 +1622,7 @@ fn claude_adoption_requires_the_matching_launch_kind() {
 #[ignore = "writes tests/fixtures/direct-agent-checkpoint; run by hand only when adding fixtures"]
 fn write_golden_fixtures() {
     use std::io::Write as _;
-    let dir = golden_dir(FORMAT_V15);
+    let dir = golden_dir(FORMAT_V16);
     std::fs::create_dir_all(&dir).expect("fixture directory");
     for (name, blob) in written_fixtures() {
         let mut view = serde_json::to_vec_pretty(&restored_view(name, &blob)).expect("encodes");
@@ -1781,7 +1845,7 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
 fn a_clear_in_flight_restores_to_the_same_checkpoint() {
     let mut core = clearing_core(true);
     let blob = encode(core.checkpoint_body());
-    assert_eq!(blob[..6], header(FORMAT_V15)[..], "written in format 15");
+    assert_eq!(blob[..6], header(FORMAT_V16)[..], "written in format 16");
     let restored = decode(&blob).expect("decodes");
     let (driver, protocol) = restore_driver(
         AgentKind::AntigravityAcp,
@@ -2332,7 +2396,7 @@ fn switch_checks_require_format_twelve() {
     assert!(sent.remove("before").is_some());
     assert!(sent.remove("check").is_some());
     assert!(decode(&blob_in(FORMAT_V11, &body)).is_ok());
-    for format in [FORMAT_V12, FORMAT_V13, FORMAT_V14, FORMAT_V15] {
+    for format in FORMAT_V12..=FORMAT_V16 {
         assert!(
             decode(&blob_in(format, &body)).is_err(),
             "format {format} must name the check"
@@ -2564,6 +2628,7 @@ fn permission_history_requires_format_fourteen() {
     assert_eq!(decode(&bytes).unwrap().permission_history, Some(history));
     let mut body = body_of(&bytes);
     // Isolate the history gate from the driver's own format-14 gate.
+    remove_replay_policy(&mut body);
     body["driver"].as_object_mut().unwrap().remove("live_modes");
     assert!(decode(&blob_in(FORMAT_V13, &body)).is_err());
     body["runtime"]["permission_history"] = json!(null);
@@ -2586,6 +2651,7 @@ fn permission_history_requires_format_fourteen() {
 #[test]
 fn launch_prompt_source_requires_format_fifteen() {
     let mut body = body_of(&encode(mid_turn_core().checkpoint_body()));
+    remove_replay_policy(&mut body);
     assert!(decode(&blob_in(FORMAT_V14, &body)).is_ok());
     for value in [false, true] {
         body["plan"]["synthetic_prompt"] = json!(value);
@@ -2618,11 +2684,125 @@ fn launch_prompt_source_requires_format_fifteen() {
     assert!(decode(&blob_of(&codex)).is_err());
 
     let mut old = body_of(&encode(mid_turn_core().checkpoint_body()));
+    remove_replay_policy(&mut old);
     old["runtime"]["undelivered"] =
         json!([{"prompt_id":"lost","text":"a","attachments":[],"uncertain":true,"after":"First"}]);
     assert!(decode(&blob_in(FORMAT_V14, &old)).is_ok());
     old["runtime"]["undelivered"][0]["synthetic"] = json!(false);
     assert!(decode(&blob_in(FORMAT_V14, &old)).is_err());
+}
+
+/// The old opening order is part of the run, even on a host that
+/// hasn't yet sent initialize. A new supervisor must not infer a
+/// different policy from the empty transcript of an older run.
+#[test]
+fn adopting_an_old_cold_restart_still_prefers_resume() {
+    let mut body = body_of(&cold_restart());
+    remove_replay_policy(&mut body);
+    let mut core = adopted(&blob_in(FORMAT_V15, &body));
+    assert!(core.begin(1));
+    assert_eq!(write_one(&mut core)["method"], "initialize");
+    offer_resume_and_load(&mut core);
+    let request = write_one(&mut core);
+    assert_eq!(request["method"], "session/resume");
+    assert_eq!(request["params"]["sessionId"], "conv-1");
+}
+
+/// Pin the format 16 spelling independently of the current writer.
+/// The interrupted policy must survive before initialize, when there
+/// is no pending opening call to show which method to try first.
+#[test]
+fn format_16_remembers_an_interruption_before_initialize() {
+    let mut body = body_of(&cold_restart());
+    body["driver"]["replay_policy"] = json!("interrupted");
+    body["driver"]["interrupted_load"] = json!("conv-1");
+    let mut core = adopted(&blob_in(FORMAT_V16, &body));
+    // A warm retry also resumes first. Only a cold one asks for a
+    // notice if the fallback replay comes back empty.
+    assert_eq!(
+        core.checkpoint_body().driver["replay_policy"],
+        "interrupted"
+    );
+    assert!(core.begin(1));
+    assert_eq!(write_one(&mut core)["method"], "initialize");
+    offer_resume_and_load(&mut core);
+    let request = write_one(&mut core);
+    assert_eq!(request["method"], "session/resume");
+    assert_eq!(request["params"]["sessionId"], "conv-1");
+    // Confirm Guarded without offering a model switch that would keep
+    // setup pending. The warning belongs to readiness, not the RPC.
+    stdout(
+        &mut core,
+        &line(json!({"jsonrpc":"2.0","id":request["id"],"result":{
+            "configOptions":[fixture_options("auto")[0]]
+        }})),
+        3,
+    );
+    assert_eq!(
+        core.status().phase,
+        crate::direct_agent::driver::DriverPhase::Ready
+    );
+    assert!(warned(&core.take_fresh(), "interrupted"));
+}
+
+/// A default, null or positional field still claims a newer format.
+/// Start with a readable blob of each version so another field cannot
+/// account for the rejection.
+#[test]
+fn restart_history_fields_require_format_16() {
+    for format in FORMAT_V1..FORMAT_V16 {
+        let blob = std::fs::read(golden_dir(format).join("initial.blob")).unwrap();
+        let original = body_of(&blob);
+        assert!(decode(&blob_in(format, &original)).is_ok());
+        for (field, value) in [
+            ("replay_policy", json!("ordinary")),
+            ("replay_policy", json!(false)),
+            ("interrupted_load", Value::Null),
+        ] {
+            let mut body = original.clone();
+            body["driver"][field] = value;
+            assert!(
+                decode(&blob_in(format, &body)).is_err(),
+                "{format}: {field}"
+            );
+        }
+        let mut body = original;
+        body["driver"]["requests"] = json!([{"id":1,"call":{"t":"resume_session"}}]);
+        assert!(decode(&blob_in(format, &body)).is_ok());
+        for request in [
+            json!({"id":1,"call":{"t":"resume_session","after_load":null}}),
+            json!([1,{"t":"resume_session","after_load":null}]),
+            json!([1, ["resume_session", null]]),
+        ] {
+            body["driver"]["requests"][0] = request;
+            assert!(
+                decode(&blob_in(format, &body)).is_err(),
+                "{format}: after_load"
+            );
+        }
+    }
+}
+
+/// Advancing the shared header doesn't let ACP fields into the other
+/// drivers. Their frozen state must still refuse unknown fields.
+#[test]
+fn only_acp_can_hold_restart_history_state() {
+    for (kind, name) in [
+        (AgentKind::CodexDirect, "codex-initial"),
+        (AgentKind::ClaudeDirect, "claude-initial"),
+    ] {
+        let blob = std::fs::read(golden_dir(FORMAT_V16).join(format!("{name}.blob"))).unwrap();
+        let saved = decode(&blob).unwrap();
+        assert!(restore_driver(kind, &saved.protocol, saved.driver.clone()).is_ok());
+        for (field, value) in [
+            ("replay_policy", json!("ordinary")),
+            ("interrupted_load", Value::Null),
+        ] {
+            let mut driver = saved.driver.clone();
+            driver[field] = value;
+            assert!(restore_driver(kind, &saved.protocol, driver).is_err());
+        }
+    }
 }
 
 /// A blob's body as JSON (every format's body is one JSON object).
@@ -2632,7 +2812,7 @@ fn body_of(blob: &[u8]) -> serde_json::Value {
 
 /// `body` under the header of the format this build writes.
 fn blob_of(body: &serde_json::Value) -> Vec<u8> {
-    blob_in(FORMAT_V15, body)
+    blob_in(FORMAT_V16, body)
 }
 
 /// `body` under format `format`'s header, whatever the body holds.
@@ -2643,15 +2823,29 @@ fn blob_in(format: u16, body: &serde_json::Value) -> Vec<u8> {
     blob
 }
 
-/// Remove only the fields a pre-10 checkpoint couldn't contain, so
-/// testing an older format's constraints still reaches those checks.
-fn remove_prompt_record(body: &mut Value) {
-    // Neither side of a pre-10 save knew about live mode changes.
+/// Older writers didn't save the choice of opening method. The tests
+/// using this helper never have a fallback resume outstanding.
+fn remove_replay_policy(body: &mut Value) {
+    let driver = body["driver"].as_object_mut().unwrap();
+    driver.remove("replay_policy");
+    driver.remove("interrupted_load");
+}
+
+/// Older permission fixtures predate both live mode tracking and
+/// the choice of opening method. Their prompt support varies by header.
+fn remove_permission_history(body: &mut Value) {
+    remove_replay_policy(body);
     body["driver"].as_object_mut().unwrap().remove("live_modes");
     body["runtime"]
         .as_object_mut()
         .unwrap()
         .remove("permission_history");
+}
+
+/// Remove only the fields a pre-10 checkpoint couldn't contain, so
+/// testing an older format's constraints still reaches those checks.
+fn remove_prompt_record(body: &mut Value) {
+    remove_permission_history(body);
     let runtime = body["runtime"].as_object_mut().unwrap();
     for field in ["record", "undelivered", "conversation"] {
         runtime.remove(field);
@@ -2666,6 +2860,18 @@ fn remove_prompt_record(body: &mut Value) {
     if let Some(turn) = body["driver"]["turn"].as_object_mut() {
         turn.remove("prompt_id");
     }
+}
+
+/// These ACP writers saved the prompt record but neither permission
+/// history nor an opening policy. Strip both before changing the header.
+pub(in crate::direct_agent) fn before_permission_history(
+    body: CheckpointV1Out,
+    format: u16,
+) -> Vec<u8> {
+    assert!(matches!(format, FORMAT_V10 | FORMAT_V11));
+    let mut saved = body_of(&encode(body));
+    remove_permission_history(&mut saved);
+    blob_in(format, &saved)
 }
 
 /// Write the same run as formats 8 and 9 would have, so adoption tests
@@ -2801,7 +3007,7 @@ type Break = Box<dyn Fn(&mut serde_json::Value)>;
 ///
 /// Specified: short, foreign, newer-format, non-object, unknown-field,
 /// over-bound, overlapping and non-base64 blobs are each `Unreadable`; only
-/// a format past 15 counts as a newer Farhelm's (format 0 is corruption).
+/// a format past 16 counts as a newer Farhelm's (format 0 is corruption).
 #[test]
 fn malformed_blobs_are_unreadable() {
     let good = encode(mid_turn_core().checkpoint_body());
@@ -2809,12 +3015,12 @@ fn malformed_blobs_are_unreadable() {
     assert!(matches!(decode(b"FHD"), Err(Unreadable::Short(3))));
     assert!(matches!(decode(b"FHTS\x00\x01{}"), Err(Unreadable::Magic)));
     let mut newer = good.clone();
-    newer[5] = 16;
+    newer[5] = 17;
     let Err(refusal) = decode(&newer) else {
-        panic!("format 16 is unknown");
+        panic!("format 17 is unknown");
     };
-    assert_eq!(refusal, Unreadable::Format(16));
-    assert!(refusal.is_newer_format(), "format 16 is a newer writer's");
+    assert_eq!(refusal, Unreadable::Format(17));
+    assert!(refusal.is_newer_format(), "format 17 is a newer writer's");
     let mut ancient = good.clone();
     ancient[5] = 0;
     let Err(refusal) = decode(&ancient) else {
@@ -2923,7 +3129,7 @@ fn unreadable_events_become_one_notice_and_the_rest_are_kept() {
     let mut body = body_of(&encode(mid_turn_core().checkpoint_body()));
     // A snapshot that is valid on its own, so that it is the transcript's
     // rule against snapshots that turns it into a notice, not a decode error.
-    let snapshot = json!({ "t": "snapshot", "phase": "starting", "run": "unknown", "conversation": 0, "meta": {} });
+    let snapshot = json!({ "t": "snapshot", "phase": "starting", "run": "unknown", "conversation": 0, "meta": {}, "unexpected_reset": false });
     let decoded: DirectAgentOutput =
         serde_json::from_value(snapshot.clone()).expect("the snapshot decodes on its own");
     decoded
@@ -3699,7 +3905,7 @@ fn transcript_recordings_require_format_six_and_valid_metadata() {
         recordings,
         prompt_id: None,
     };
-    for format in FORMAT_V1..=FORMAT_V15 {
+    for format in FORMAT_V1..=FORMAT_V16 {
         let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).expect("golden");
         let mut body = body_of(&golden);
         let mut check = |list: Value, expected| {
@@ -3766,8 +3972,11 @@ fn a_failed_load_restores_only_known_finish_times() {
     // Give the two histories different turn IDs so the replacement
     // stays observable even when both timestamps disappear.
     body["runtime"]["transcript"] = json!([finish(2, Some(61))]);
-    for format in FORMAT_V1..=FORMAT_V15 {
+    for format in FORMAT_V1..=FORMAT_V16 {
         let mut body = body.clone();
+        if format < FORMAT_V16 {
+            remove_replay_policy(&mut body);
+        }
         if format < FORMAT_V10 {
             remove_prompt_record(&mut body);
         }
@@ -3849,7 +4058,7 @@ fn an_exact_fit_pair_survives_adoption() {
     let mut core = adopted(&blob_of(&body));
     assert_eq!(snapshot_of(&core).pending_permissions, expected);
     let next = encode(core.checkpoint_body());
-    assert_eq!(next[..6], header(FORMAT_V15)[..]);
+    assert_eq!(next[..6], header(FORMAT_V16)[..]);
     assert_eq!(snapshot_of(&adopted(&next)).pending_permissions, expected);
 }
 
@@ -4071,7 +4280,7 @@ fn a_driver_state_must_fit_its_headers_format() {
 /// running and a permission request pending about it, restores with the
 /// request still naming `call-1`; the agent's update completing `call-1`
 /// then finishes it under `call-1`; and the checkpoint this build writes
-/// next is in format 15 and remembers `call-1` under its own ID, ended.
+/// next is in format 16 and remembers `call-1` under its own ID, ended.
 #[test]
 fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
     let golden = std::fs::read(golden_dir(FORMAT_V2).join("mid-turn.blob")).expect("golden");
@@ -4115,7 +4324,7 @@ fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
         )]
     );
     let written = encode(core.checkpoint_body());
-    assert_eq!(written[..6], header(FORMAT_V15)[..]);
+    assert_eq!(written[..6], header(FORMAT_V16)[..]);
     assert_eq!(
         body_of(&written)["driver"]["calls"],
         json!([{ "key": "call-1", "id": "call-1", "running": false }])
@@ -5191,7 +5400,7 @@ fn an_older_certain_turn_keeps_its_calls_without_their_saved_actions() {
 ///
 /// Spec: the golden mid-turn checkpoint of format 9 with a reading added is
 /// adopted with that reading and its one sent prompt still unread, and both
-/// survive a second adoption, now from format 15.
+/// survive a second adoption, now from format 16.
 #[test]
 fn a_format_9_context_reading_survives_beside_an_open_prompt() {
     let mut body = golden_mid_turn(FORMAT_V9, false);

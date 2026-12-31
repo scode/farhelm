@@ -1275,7 +1275,7 @@ pub(crate) mod tests {
         let (mut core, _, _) = assigned_launch();
         let mut blob = checkpoint::encode(core.checkpoint_body());
         let saved = checkpoint::decode(&blob).unwrap();
-        assert_eq!(saved.format, checkpoint::FORMAT_V15);
+        assert_eq!(saved.format, checkpoint::FORMAT_V16);
         for old in 1..checkpoint::FORMAT_V15 {
             blob[4..6].copy_from_slice(&old.to_be_bytes());
             assert!(checkpoint::decode(&blob).is_err());

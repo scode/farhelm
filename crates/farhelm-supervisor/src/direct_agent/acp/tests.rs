@@ -38,6 +38,10 @@ struct BetweenTurnsOnly;
 static BETWEEN_TURNS: BetweenTurnsOnly = BetweenTurnsOnly;
 
 impl AcpAdapter for BetweenTurnsOnly {
+    fn display_name(&self) -> &'static str {
+        ADAPTER.display_name()
+    }
+
     fn client_name(&self) -> &'static str {
         ADAPTER.client_name()
     }
@@ -903,6 +907,428 @@ fn a_restart_whose_resume_and_load_fail_opens_no_conversation_and_fails() {
     ] {
         assert!(errors[0].contains(part), "{part}: {}", errors[0]);
     }
+}
+
+/// Simulate the supervisor taking over the same host. A request already
+/// in the journal must keep its ID and wait for its reply, even if the
+/// new supervisor tries to start the driver.
+fn adopt_opening(agent: &mut Agent) {
+    let sent = agent.sent.len();
+    agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("adopt opening");
+    agent.begin();
+    assert_eq!(agent.sent.len(), sent, "no request sent twice");
+}
+
+/// Both ways of opening c-42 are available. Round-trip the decision before
+/// the handshake, while a successor still has no capabilities to go by.
+fn restart_with_both(plan: LaunchPlan, has_conversation: bool, interrupted: Option<&str>) -> Agent {
+    let mut agent = Agent::new(plan);
+    agent
+        .driver
+        .prepare_restart(has_conversation, interrupted.map(str::to_owned));
+    agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("adopt before begin");
+    agent.begin();
+    agent.answer(
+        "initialize",
+        json!({"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}}),
+    );
+    agent
+}
+
+/// A successful load can be empty. Only the runtime has the transcript to
+/// decide that. Hand the decision to it once, even after adoption, and
+/// never follow a successful reply with a resume. A warm Restart still
+/// resumes and can load if that fails.
+#[test]
+fn a_cold_restart_requests_history_only_when_available() {
+    let mut cold = restart_with_both(continuing(true), false, None);
+    assert_eq!(cold.methods(), ["initialize", "session/load"]);
+    assert_eq!(
+        cold.sent[1]["params"],
+        json!({"sessionId":"c-42","cwd":"/work","mcpServers":[],
+               "_meta":{"antigravity":{"systemPrompt":{"append":"read the farhelm instructions"}}}})
+    );
+    adopt_opening(&mut cold);
+    cold.answer("session/load", json!({}));
+    assert_eq!(cold.methods(), ["initialize", "session/load"]);
+    assert_eq!(
+        cold.rehydrate,
+        [Rehydrate::Begin, Rehydrate::History("Antigravity")]
+    );
+    assert_eq!(cold.driver.view().phase, DriverPhase::Ready);
+    assert_eq!(cold.driver.view().conversation.as_deref(), Some("c-42"));
+    assert_eq!(cold.driver.interrupted_load(), None);
+
+    let mut warm = restart_with_both(continuing(true), true, None);
+    warm.fail("session/resume", "expired");
+    warm.answer("session/load", json!({}));
+    assert_eq!(
+        warm.methods(),
+        ["initialize", "session/resume", "session/load"]
+    );
+    assert_eq!(warm.rehydrate, [Rehydrate::Begin, Rehydrate::Done]);
+
+    let mut resume_only = Agent::new(continuing(true));
+    resume_only.driver.prepare_restart(false, None);
+    resume_only.open(
+        json!({"sessionCapabilities":{"resume":{}}}),
+        json!({"sessionId":"c-42"}),
+    );
+    assert_eq!(resume_only.methods(), ["initialize", "session/resume"]);
+    assert_eq!(resume_only.driver.view().phase, DriverPhase::Ready);
+    assert!(warnings(&resume_only).is_empty());
+
+    let mut load_only = Agent::new(continuing(true));
+    load_only.driver.prepare_restart(false, None);
+    load_only.begin();
+    load_only.answer(
+        "initialize",
+        json!({"agentCapabilities":{"loadSession":true}}),
+    );
+    load_only.fail("session/load", "no history");
+    assert_eq!(load_only.methods(), ["initialize", "session/load"]);
+    assert!(matches!(
+        load_only.driver.view().phase,
+        DriverPhase::Failed(_)
+    ));
+    assert_eq!(load_only.driver.interrupted_load(), None);
+}
+
+/// A historical model menu must neither satisfy a saved choice nor cause
+/// a switch. Even a supervisor adopting an older writer's mid-load menu
+/// needs fresh choices from the opening reply.
+#[test]
+fn replayed_settings_are_not_an_opening_menu() {
+    for current in ["flash", "pro"] {
+        let mut agent = restart_with_both(
+            LaunchPlan {
+                model: Some("pro".into()),
+                ..continuing(true)
+            },
+            false,
+            None,
+        );
+        let options = config_at(current, "high");
+        agent.line(update_in(
+            "c-42",
+            json!({
+                "sessionUpdate":"config_option_update","configOptions":options
+            }),
+        ));
+        assert!(agent.driver.view().meta.config_options.is_empty());
+        agent.driver.state.meta.config_options = config_options(options.as_array().unwrap(), None);
+        assert!(!agent.driver.state.meta.config_options.is_empty());
+        adopt_opening(&mut agent);
+        assert!(agent.driver.view().meta.config_options.is_empty());
+        agent.answer("session/load", json!({}));
+        assert_eq!(agent.methods(), ["initialize", "session/load"]);
+        assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
+        assert!(agent.driver.view().meta.config_options.is_empty());
+        assert!(!warnings(&agent).is_empty());
+    }
+}
+
+/// A refused resume's menu belongs to the failed opening. The fallback
+/// must discard it even when no supervisor restart intervenes.
+#[test]
+fn a_refused_resumes_menu_cannot_supply_the_loads_model() {
+    for adopt in [false, true] {
+        let mut agent = restart_with_both(
+            LaunchPlan {
+                model: Some("pro".into()),
+                ..continuing(true)
+            },
+            false,
+            Some("c-42"),
+        );
+        agent.line(update_in(
+            "c-42",
+            json!({
+                "sessionUpdate":"config_option_update","configOptions":config()
+            }),
+        ));
+        assert!(!agent.driver.view().meta.config_options.is_empty());
+        agent.fail("session/resume", "try load");
+        assert!(agent.driver.view().meta.config_options.is_empty());
+        if adopt {
+            adopt_opening(&mut agent);
+        }
+        agent.answer("session/load", json!({}));
+        assert_eq!(
+            agent.methods(),
+            ["initialize", "session/resume", "session/load"]
+        );
+        assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
+        assert!(agent.driver.view().meta.config_options.is_empty());
+        assert!(warnings(&agent).iter().any(|text| text.contains("pro")));
+    }
+}
+
+/// A fallback must identify the requested conversation. Reject a bad
+/// answer once and explain both failures even after adoption.
+#[test]
+fn rejected_load_and_unusable_resume_report_both_failures() {
+    for id in [json!("other"), json!(42), json!(""), json!("bad\n")] {
+        let mut agent = restart_with_both(continuing(true), false, None);
+        agent.fail("session/load", "load refused");
+        adopt_opening(&mut agent);
+        agent.answer("session/resume", json!({"sessionId":id}));
+        assert_eq!(
+            agent.methods(),
+            ["initialize", "session/load", "session/resume"]
+        );
+        let DriverPhase::Failed(detail) = agent.driver.view().phase else {
+            panic!("accepted {id}");
+        };
+        assert!(
+            detail.contains("load refused") && detail.contains("c-42"),
+            "{detail}"
+        );
+        assert!(
+            detail.contains(if id == "other" { "other" } else { "ID" }),
+            "{detail}"
+        );
+        assert_eq!(errors(&agent), [detail]);
+        assert!(agent.driver.view().conversation.is_none());
+    }
+}
+
+/// A second Restart can carry output from an unanswered resume. The ID
+/// still warrants a warning on resume, but a successful fallback replay
+/// now replaces conversation content and gets no cold-start notice.
+#[test]
+fn interrupted_retry_with_content_keeps_only_the_resume_warning() {
+    let mut retry = restart_with_both(continuing(true), true, Some("c-42"));
+    retry.answer("session/resume", json!({}));
+    assert!(
+        warnings(&retry)
+            .iter()
+            .any(|text| text.contains("interrupted"))
+    );
+    let mut fallback = restart_with_both(continuing(true), true, Some("c-42"));
+    fallback.fail("session/resume", "try load");
+    fallback.answer("session/load", json!({}));
+    assert_eq!(fallback.rehydrate, [Rehydrate::Begin, Rehydrate::Done]);
+    assert_eq!(fallback.driver.interrupted_load(), None);
+}
+
+/// A permission in partial replay must never become live, even if the
+/// agent reuses its tool ID on the next turn. Abandon the replay before
+/// resuming the same ID. Keep the queued prompt behind Guarded and warn
+/// once about missing history before its echo.
+#[test]
+fn rejected_cold_load_resumes_once_and_warns_only_at_readiness() {
+    let mut agent = restart_with_both(
+        LaunchPlan {
+            guarded: true,
+            ..continuing(true)
+        },
+        false,
+        None,
+    );
+    let load = agent.expect_request("session/load");
+    agent.input(prompt("continue")).expect("queued");
+    agent.line(update_in("c-42", mode_update("yolo")));
+    agent.line(update_in(
+        "c-42",
+        json!({
+            "sessionUpdate": "tool_call", "toolCallId": "t", "title": "Old action",
+            "kind": "edit", "status": "in_progress", "locations": [{"path": "/work/old"}]
+        }),
+    ));
+    assert_eq!(tool_events(&agent.events), [("start", call(0))]);
+    let mut request = ask("old", json!({"toolCallId":"t","title":"Edit"}));
+    request["params"]["sessionId"] = json!("c-42");
+    agent.line(request.clone());
+    assert!(answered_cancelled(&agent, "old"));
+    assert!(agent.driver.view().pending_permissions.is_empty());
+    adopt_opening(&mut agent);
+    agent.line(json!({"jsonrpc":"2.0","id":load,"error":{"code":-32000,"message":"cannot load"}}));
+    assert_eq!(agent.rehydrate, [Rehydrate::Begin, Rehydrate::Failed]);
+    assert_eq!(
+        agent.methods(),
+        ["initialize", "session/load", "<reply>", "session/resume"]
+    );
+    assert_eq!(agent.sent[3]["params"], agent.sent[1]["params"]);
+    assert_eq!(agent.driver.interrupted_load(), None);
+    adopt_opening(&mut agent);
+    agent.answer(
+        "session/resume",
+        json!({"configOptions":[mode_option("default")]}),
+    );
+    assert_eq!(agent.driver.view().phase, DriverPhase::Starting);
+    assert_eq!(agent.driver.queued_prompts(), listed(&["continue"]));
+    assert!(prompts_sent(&agent).is_empty());
+    assert!(!agent.driver.view().yolo_latched);
+    let missing = |event: &DirectAgentOutput| {
+        matches!(
+            event,
+            DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
+                if text.contains("earlier messages")
+        )
+    };
+    assert!(!agent.events.iter().any(missing));
+    adopt_opening(&mut agent);
+    confirm_auto(&mut agent);
+    assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
+    assert_eq!(prompts_sent(&agent), ["continue"]);
+    assert_eq!(agent.sent.last().unwrap()["params"]["sessionId"], "c-42");
+    let echo = agent
+        .events
+        .iter()
+        .position(|event| {
+            matches!(event, DirectAgentOutput::UserPrompt { text, .. } if text == "continue")
+        })
+        .expect("echo");
+    assert!(agent.events[..echo].iter().any(missing));
+    request["id"] = json!("new");
+    agent.line(request);
+    let pending = agent.driver.view().pending_permissions;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].tool_call, Some(call(1)));
+    assert!(pending[0].locations.is_empty());
+    assert_eq!(
+        agent.events.iter().filter(|event| missing(event)).count(),
+        1
+    );
+}
+
+/// A broken ID in a successful load reply must not redirect the session.
+/// Name the requested conversation so the user knows which Restart failed.
+#[test]
+fn a_cold_load_with_an_unusable_id_names_the_requested_conversation() {
+    for id in [
+        String::new(),
+        "bad\nname".into(),
+        "x".repeat(MAX_SENT_CONVERSATION_ID + 1),
+    ] {
+        let mut agent = restart_with_both(continuing(true), false, None);
+        agent.answer("session/load", json!({"sessionId": id}));
+        let DriverPhase::Failed(detail) = agent.driver.view().phase else {
+            panic!("an unusable ID cannot open a conversation");
+        };
+        assert!(detail.contains("c-42"), "{detail}");
+        assert!(agent.driver.view().conversation.is_none());
+        assert_eq!(agent.methods(), ["initialize", "session/load"]);
+    }
+}
+
+/// A failed fallback ends the attempt. Preserve the bounded first error
+/// across adoption, give the user one explanation and let a later Restart
+/// try loading again.
+#[test]
+fn rejected_cold_load_and_resume_report_both_errors() {
+    let mut agent = restart_with_both(continuing(true), false, None);
+    agent.fail(
+        "session/load",
+        &format!("load refused {}", "x".repeat(5000)),
+    );
+    assert_eq!(
+        agent.methods(),
+        ["initialize", "session/load", "session/resume"]
+    );
+    let mut saved = agent.driver.save();
+    let reason = saved["requests"][0]["call"]["after_load"]
+        .as_str()
+        .expect("load reason");
+    assert!(reason.starts_with("load refused"));
+    assert!(reason.len() <= MAX_KEPT_LABEL);
+    // Restoring a longer reason must apply the same bound, while
+    // preserving enough of it for the combined error below.
+    saved["requests"][0]["call"]["after_load"] =
+        json!(format!("load refused {}", "x".repeat(5000)));
+    let restored = AcpDriver::restore(&ADAPTER, saved).expect("restore long reason");
+    assert!(
+        restored.save()["requests"][0]["call"]["after_load"]
+            .as_str()
+            .unwrap()
+            .len()
+            <= MAX_KEPT_LABEL
+    );
+    adopt_opening(&mut agent);
+    agent.fail("session/resume", "resume refused");
+    assert_eq!(
+        agent.methods(),
+        ["initialize", "session/load", "session/resume"]
+    );
+    assert!(warnings(&agent).is_empty());
+    let DriverPhase::Failed(detail) = agent.driver.view().phase else {
+        panic!("both attempts failed");
+    };
+    for part in ["c-42", "load refused", "resume refused"] {
+        assert!(detail.contains(part), "{detail}");
+    }
+    assert_eq!(errors(&agent), [detail]);
+    assert!(agent.driver.view().conversation.is_none());
+    assert_eq!(agent.driver.interrupted_load(), None);
+    let mut retry = restart_with_both(continuing(true), false, agent.driver.interrupted_load());
+    retry.answer("session/load", json!({}));
+    assert_eq!(retry.driver.view().phase, DriverPhase::Ready);
+    assert!(warnings(&retry).is_empty());
+}
+
+/// An agent that hangs or exits loading a particular ID shouldn't keep
+/// the user out of that chat. Try resume next time, keep the usual load
+/// fallback, and forget the interruption when the agent is ready. An
+/// unusable reply doesn't authorize opening anything else in this run.
+#[test]
+fn interrupted_cold_load_prefers_resume_once_for_the_same_id() {
+    for interruption in ["hung", "exit", "gap", "wrong", "malformed"] {
+        let mut agent = restart_with_both(continuing(true), false, None);
+        agent.expect_request("session/load");
+        match interruption {
+            "hung" => (),
+            "exit" => agent.end(),
+            "gap" => agent.gap(),
+            "wrong" => agent.answer("session/load", json!({"sessionId":"other"})),
+            "malformed" => agent.answer("session/load", json!({"sessionId":42})),
+            _ => unreachable!(),
+        }
+        if interruption != "hung" {
+            assert!(matches!(agent.driver.view().phase, DriverPhase::Failed(_)));
+            assert_eq!(agent.rehydrate, [Rehydrate::Begin, Rehydrate::Failed]);
+        }
+        assert_eq!(agent.methods(), ["initialize", "session/load"]);
+        assert_eq!(agent.driver.view().conversation, None);
+        assert_eq!(
+            agent.driver.interrupted_load(),
+            Some("c-42"),
+            "{interruption}"
+        );
+    }
+
+    let mut retry = restart_with_both(continuing(true), false, Some("c-42"));
+    assert_eq!(retry.methods(), ["initialize", "session/resume"]);
+    assert_eq!(retry.sent[1]["params"]["sessionId"], "c-42");
+    assert!(warnings(&retry).is_empty());
+    adopt_opening(&mut retry);
+    assert_eq!(retry.driver.interrupted_load(), Some("c-42"));
+    retry.answer("session/resume", json!({}));
+    assert_eq!(retry.driver.view().phase, DriverPhase::Ready);
+    let notices = warnings(&retry);
+    assert!(
+        matches!(notices.as_slice(), [text] if text.contains("interrupted")
+        && text.contains("earlier messages")),
+        "{notices:?}"
+    );
+    assert_eq!(retry.driver.interrupted_load(), None);
+    let again = restart_with_both(continuing(true), false, retry.driver.interrupted_load());
+    assert_eq!(again.methods(), ["initialize", "session/load"]);
+
+    let mut fallback = restart_with_both(continuing(true), false, Some("c-42"));
+    fallback.fail("session/resume", "try load");
+    fallback.answer("session/load", json!({}));
+    assert_eq!(
+        fallback.methods(),
+        ["initialize", "session/resume", "session/load"]
+    );
+    assert_eq!(fallback.driver.view().phase, DriverPhase::Ready);
+    assert_eq!(fallback.driver.interrupted_load(), None);
+    assert!(
+        !warnings(&fallback)
+            .iter()
+            .any(|text| text.contains("interrupted"))
+    );
 }
 
 /// Why: an agent asked to continue one conversation may answer that it opened
@@ -12640,8 +13066,10 @@ fn pair(model: Option<&str>, effort: Option<&str>) -> Option<DirectConfigOverrid
 /// the mark that forms were offered, which no older header may hold.
 fn saved_before_forms(agent: &Agent) -> Value {
     let mut saved = agent.driver.save();
-    // A pre-8 writer could not include the mode evidence added in format 14.
-    saved.as_object_mut().unwrap().remove("live_modes");
+    // A pre-8 writer knew neither live mode changes nor replay policy.
+    for field in ["live_modes", "replay_policy", "interrupted_load"] {
+        saved.as_object_mut().unwrap().remove(field);
+    }
     saved
         .as_object_mut()
         .expect("a driver object")

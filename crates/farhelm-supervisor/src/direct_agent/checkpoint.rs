@@ -114,6 +114,10 @@
 //! and undelivered prompts. A prompt carries the SDK UUID alongside
 //! the viewer's ID, reusing the field Codex introduced in format 11.
 //!
+//! Format 16 keeps the ACP Restart's choice of opening method, the ID
+//! of a load in progress or interrupted, and the load error on a fallback
+//! resume. A supervisor adopting an older run keeps its resume-first order.
+//!
 //! ## Restored blobs are untrusted
 //!
 //! The blob comes back from a process on the same machine that the
@@ -194,6 +198,9 @@ pub(crate) const FORMAT_V14: u16 = 14;
 /// First format with Claude SDK query state and prompt UUIDs.
 pub(crate) const FORMAT_V15: u16 = 15;
 
+/// First format with ACP's choice of how to recover conversation history.
+pub(crate) const FORMAT_V16: u16 = 16;
+
 /// The most a checkpoint this build writes may hold. Well under the agent
 /// host's `MAX_CHECKPOINT` (16 MiB): the budgets below keep a checkpoint
 /// far smaller in practice. An encoder that exceeds it sheds context,
@@ -226,12 +233,12 @@ pub(crate) const MAX_INTENT_BYTES: usize = 2 * 1024 * 1024;
 /// The most stderr lines kept for an error excerpt.
 pub(crate) const MAX_STDERR_TAIL: usize = 5;
 
-// ---- Formats 1 to 15 --------------------------------------------------------------
+// ---- Formats 1 to 16 --------------------------------------------------------------
 //
 // Frozen: R-AE47K. Fields are never renamed, retyped or removed, and none
 // is added without a new format. The outer body keeps format 1's shape.
 
-/// The common body, as this build writes it (in format 15).
+/// The common body, as this build writes it (in format 16).
 #[derive(Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CheckpointV1Out {
@@ -453,12 +460,12 @@ impl Unreadable {
     /// newer build that writes a format this one knows keeps its frozen
     /// fields as they were (R-AE47K), so this build still reads it.
     pub(crate) fn is_newer_format(&self) -> bool {
-        matches!(self, Self::Format(format) if *format > FORMAT_V15)
+        matches!(self, Self::Format(format) if *format > FORMAT_V16)
     }
 }
 
 /// Encode a body as a checkpoint of the format this build writes,
-/// [`FORMAT_V15`]. Over [`CHECKPOINT_BUDGET`], omit the optional context
+/// [`FORMAT_V16`]. Over [`CHECKPOINT_BUDGET`], omit the optional context
 /// reading, then the set-aside transcript of an interrupted history load,
 /// then the oldest transcript events, marking the drop.
 ///
@@ -467,7 +474,7 @@ pub(crate) fn encode(mut body: CheckpointV1Out) -> Vec<u8> {
     loop {
         let mut blob = Vec::with_capacity(64 * 1024);
         blob.extend_from_slice(&MAGIC);
-        blob.extend_from_slice(&FORMAT_V15.to_be_bytes());
+        blob.extend_from_slice(&FORMAT_V16.to_be_bytes());
         serde_json::to_writer(&mut blob, &body).expect("a checkpoint body always encodes");
         if blob.len() <= CHECKPOINT_BUDGET {
             return blob;
@@ -522,7 +529,7 @@ pub(crate) fn decode(blob: &[u8]) -> Result<Restored, Unreadable> {
             .and_then(only_format_one)
             .and_then(|restored| intents_fit(FORMAT_V1, restored))
             .and_then(|restored| driver_fits(FORMAT_V1, restored)),
-        FORMAT_V2..=FORMAT_V15 => decode_body(version, &blob[6..])
+        FORMAT_V2..=FORMAT_V16 => decode_body(version, &blob[6..])
             .and_then(|restored| intents_fit(version, restored))
             .and_then(|restored| driver_fits(version, restored)),
         other => Err(Unreadable::Format(other)),

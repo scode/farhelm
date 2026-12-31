@@ -902,6 +902,13 @@ async fn format_fifteen_codex_golden_checkpoints_are_adopted() {
     adopts_context_and_switch(15).await;
 }
 
+/// An ACP-only change advances the header for Codex too. Its switch
+/// and context must survive without a fresh exchange with the agent.
+#[tokio::test]
+async fn format_sixteen_codex_golden_checkpoints_are_adopted() {
+    adopts_context_and_switch(16).await;
+}
+
 /// A silent host cannot supply fresh evidence. Everything visible here
 /// must come from the saved turn and its original settings.
 async fn adopts_context_and_switch(format: u16) {

@@ -55,9 +55,11 @@ part.
 - R-TK73X: Restart's new terminal starts with the old one's scrollback above a blank screen in default modes, trimmed
   oldest-first to the new terminal's limits (accepted gap in detail); a directly integrated agent's Restart keeps the
   old transcript above a separator (tool calls it left unfinished shown cancelled), or replaces it with the agent's own
-  replay of the conversation. After either come the new run's warnings and those from earlier attempts that never got
-  the agent ready in that conversation (lost host and clear exceptions in detail). Even without a transcript, Restart
-  carries messages the agent didn't get or may not have got and warns about them (R-ACCKR).
+  replay of the conversation. When there's no conversation content to carry, as after a reboot, Antigravity (Farhelm)
+  asks for that replay if available, unless retrying by resume after an interruption (refusal, empty replay and retry in
+  detail). After either come the new run's warnings and those from earlier attempts that never got the agent ready in
+  that conversation (lost host and clear exceptions in detail). Even without a transcript, Restart carries messages the
+  agent didn't get or may not have got and warns about them (R-ACCKR).
 - R-KZ016: If the new terminal does not start, a failed start Farhelm confirms has ended keeps the previous terminal for
   another Restart; an unconfirmed one leaves the session with no terminal; a directly integrated agent's next Restart
   still brings the old conversation back while the process holding it runs (exceptions in detail).
@@ -365,18 +367,28 @@ earlier output could not be recovered.
 Accepted gap: the new terminal starts with its default palette, so a program's palette changes can leave its old lines
 looking different after Restart.
 
-A directly integrated agent has no terminal to replace. When its protocol can resume the conversation, the previous
-run's transcript stays and a subtle separator line marks where the new run begins; a tool call the previous run left
-unfinished shows as cancelled above it, since the process that ran it is gone. When it can only load the conversation,
-the agent replays the conversation itself, and that replay replaces the carried transcript, separator included, so
-nothing shows twice. A Restart that interrupts such a replay carries the transcript the replay was replacing, not the
-partial replay, and then shows the interrupted run's own warnings, below the new separator when there is a transcript to
-separate. The same holds after a failed reload or an exit during one. Warnings carried into or given by a run that was
-continuing a conversation stay below the newest separator, once each, until a Restart gets the agent ready in that
-conversation. With no history to separate, the warnings stand alone. This covers a failed resume and setup that failed
-after a successful load. Once `/clear` opens another conversation, the run's warnings stay with its transcript. A run
-with undelivered messages still carries its warnings below the separator. A run whose host is gone hands on only what it
-says about its prompts (R-KTME5).
+A directly integrated agent has no terminal to replace. When its protocol can resume the conversation and the previous
+run's transcript holds conversation content, that transcript stays and a subtle separator line marks where the new run
+begins. A tool call the previous run left unfinished shows as cancelled above it, since the process that ran it is gone.
+When the agent can only load the conversation, or a resume fails and it can load, its own replay replaces the carried
+transcript, separator included, so nothing shows twice.
+
+Antigravity (Farhelm) also asks for a replay first when the agent can load and there's no conversation content to carry
+(R-A6JEC). The replay may be incomplete. On such a Restart Farhelm says once if the replay returned no earlier messages.
+If the agent refuses the load but can resume, Farhelm tries to resume the same conversation. If Farhelm still knows the
+previous attempt to load this conversation was interrupted, it tries resume first when available, so a load that hangs
+can't keep the user out of the conversation. In either case, when the resumed conversation is ready, Farhelm warns that
+it couldn't show any earlier messages. Once there's new conversation content to carry, restarting again can leave that
+older gap in place.
+
+A Restart that interrupts a replay carries the transcript the replay was replacing, not the partial replay, and then
+shows the interrupted run's own warnings, below the new separator when there is a transcript to separate. The same holds
+after a failed reload or an exit during one. Warnings carried into or given by a run that was continuing a conversation
+stay below the newest separator, once each, until a Restart gets the agent ready in that conversation. With no history
+to separate, the warnings stand alone. This covers a failed resume and setup that failed after a successful load. Once
+`/clear` opens another conversation, the run's warnings stay with its transcript. A run with undelivered messages still
+carries its warnings below the separator. A run whose host is gone hands on only what it says about its prompts and
+whether its attempt to load the conversation was cut short (R-KTME5).
 
 Codex (Farhelm) resumes without a replay. Keep this session's previous transcript above the separator even when Restart
 with names another captured root. The new run resumes only the named conversation. Recovering from missing output during
@@ -387,8 +399,8 @@ The new run's own warnings from before the replay, such as those naming messages
 not have got, those carried from a run that never got the agent ready, or input lost while Farhelm recovered the run,
 show again after the replay, ahead of anything the new run then sends. A failed replay restores the old transcript with
 the warnings issued during the replay. A previous run that left no transcript but had undelivered or possibly
-undelivered messages carries only those and their warnings, with no separator above them. The messages remain available
-under Up independently of the transcript (R-ATSYP).
+undelivered messages carries those and their warnings, with no separator above them. The messages remain available under
+Up independently of the transcript (R-ATSYP).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_after_the_host_is_gone,
@@ -401,6 +413,9 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::only_the_initi
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restarts_carried_transcript_matches_what_it_resumes,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_starts_a_new_host_that_keeps_the_history_on_a_blank_screen,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_resumes_with_session_resume_keeping_the_carried_transcript,
+test:crates/farhelm/tests/e2e/direct_agents.rs::restart_after_reboot_keeps_the_viewers_model_and_effort,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::rejected_cold_load_resumes_once_and_warns_only_at_readiness,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_second_restart_resumes_after_an_interrupted_load,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_falls_back_to_session_load_when_resume_is_not_advertised,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_seed_holds_the_history_and_gives_the_emulator_back,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates,
@@ -415,9 +430,9 @@ The previous terminal is kept with its agent stopped. A session left with no ter
 Restart. After a directly integrated agent's failed Restart, the next one shows the old conversation while the process
 holding it runs. If Farhelm can't read it, Restart is refused with nothing stopped, saying what to do, rather than start
 without it. Exception: if Farhelm had caught up with the new agent and the process holding that agent has since ended,
-the next Restart starts without the old conversation
-(`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-NKQG2). Farhelm knows this only until it
-restarts on that host: after that, the next Restart shows the old conversation, without what the new agent added
+the next Restart has no old transcript to carry (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`,
+R-NKQG2). See R-TK73X for Antigravity replay. Farhelm knows the process has ended only until it restarts on that host:
+after that, the next Restart shows the old conversation, without what the new agent added
 (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
 
 enforced_by:
@@ -431,7 +446,8 @@ test:crates/farhelm/tests/e2e/host_relaunches.rs::an_unusable_replacement_host_i
 
 If the old scrollback cannot be read or copied, Restart starts the new terminal empty and records a log entry. The old
 terminal is gone when the process that kept it ended or the host rebooted. A directly integrated agent's Restart is
-refused instead while its old conversation is still there but cannot be read (R-KZ016).
+refused instead while its old conversation is still there but cannot be read (R-KZ016). A directly integrated agent's
+transcript is lost with its host too (see R-TK73X for Antigravity replay).
 
 Accepted gap: the scrollback is lost in those cases.
 

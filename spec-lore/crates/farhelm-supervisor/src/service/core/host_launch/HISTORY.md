@@ -2,6 +2,13 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Restart without a transcript
+
+- 2026-12-30 (R-KTME5) A replacement host can disappear before it answers a request for earlier messages. Forgetting
+  which conversation was loading would send the next Restart straight back into a load that might never answer. The
+  supervisor keeps that ID alongside the prompt record for as long as it can still help a retry. See plan
+  `antigravity-restart-history`.
+
 ## Chat diagnostics
 
 - 2026-12-29 (R-C1KZ2) The maintainer confirmed that a directly integrated agent runs over pipes and gets neither `TERM`

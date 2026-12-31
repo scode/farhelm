@@ -291,8 +291,18 @@ pub(crate) fn initial_checkpoint(
     carried: impl Into<runtime::CarriedRun>,
     run_tag: u64,
 ) -> Option<Vec<u8>> {
-    let (driver, protocol) = new_driver(kind, installation, run_tag)?;
+    let (mut driver, protocol) = new_driver(kind, installation, run_tag)?;
     let mut run = carried.into();
+    // Only the transcript chosen at close belongs to this Restart. The
+    // supervisor can retain prompts after losing the host and its replies.
+    if plan.restart
+        && let Some(id) = &plan.conversation
+    {
+        driver.prepare_restart(
+            run.transcript.iter().any(transcript::is_conversation),
+            run.interrupted_load.filter(|previous| previous == id),
+        );
+    }
     run.transcript.extend(run.warnings);
     let mut core = runtime::Core::fresh(plan, protocol, driver, run.transcript);
     if let Some((record, list)) = run.prompts {

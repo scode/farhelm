@@ -867,7 +867,9 @@ async fn wait_for_saved_pair(h: &Harness, id: &str) {
 
 /// After a reboot there is no live driver or checkpoint to ask. The
 /// supervisor can recover the pair only from the session row, and only
-/// if the ticker committed it before the machine went away.
+/// if the ticker committed it before the machine went away. The row has
+/// the conversation ID but no transcript. Even though this peer offers
+/// resume, Restart must load that ID to show the exchange again (R-TK73X).
 #[farhelm_testtrace::test]
 async fn restart_after_reboot_keeps_the_viewers_model_and_effort() {
     let seams = |boot: &'static str| SupervisorSeams {
@@ -877,8 +879,12 @@ async fn restart_after_reboot_keeps_the_viewers_model_and_effort() {
     let h = harness_with_seams(SupervisorTimeouts::default(), seams("before")).await;
     let serving = crate::hook_identity::ServeTask::spawn(&h.sup, h.state.path()).await;
     let fake = FakeAcp::new();
-    let session = create(&h, &fake, fake.launch(&[]), "text first-answer").await;
-    pick_pro_high(&h, &session.id).await;
+    let history = fake.work.path().join("exchange.json");
+    let launch = fake.launch(&["--replay-text", history.to_str().unwrap()]);
+    let session = create(&h, &fake, launch, "text first-answer").await;
+    let original = pick_pro_high(&h, &session.id).await;
+    assert_eq!(said(original.on(2)), "first-answer");
+    drop(original);
     wait_for_saved_pair(&h, &session.id).await;
     serving.stop().await;
     let h = h
@@ -918,10 +924,74 @@ async fn restart_after_reboot_keeps_the_viewers_model_and_effort() {
         .unwrap();
     let row = snapshot_of(&h, &session.id).await;
     assert_eq!(row.restart_offer, RestartOffer::Resume);
-    let restarted = restart_and_attach(&h, &session).await;
+    let before = fake.received();
+    let mut restarted = restart_and_attach(&h, &session).await;
     assert_settings(&restarted, 5, "pro", Some("high"));
-    assert_eq!(fake.calls("session/resume"), 1, "{}", fake.received());
-    assert!(!restarted.text(5).contains("first-answer"));
+    // The prompt itself contains the answer. Count each side in its
+    // own events so the echoed prompt alone can't satisfy both checks.
+    let replay = &restarted.snapshot_at_attach(5).transcript;
+    let prompts: Vec<_> = replay
+        .iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::UserPrompt { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(prompts, ["text first-answer"]);
+    assert_eq!(said(replay), "first-answer");
+
+    restarted
+        .input(5, &prompt_input("text next-answer", &[]))
+        .await;
+    restarted
+        .until("the next turn in the loaded conversation", |viewer| {
+            viewer.turns_finished(5) == 1
+        })
+        .await;
+    assert_eq!(
+        said(&restarted.on(5)[restarted.replayed[&5]..]),
+        "next-answer"
+    );
+
+    // The answer puts all the setup and prompt calls in the agent's
+    // log. Check the whole sequence so a second open or an automatic
+    // resend can't pass on the strength of the recovered display.
+    let received = fake.received();
+    let calls: Vec<serde_json::Value> = received
+        .strip_prefix(&before)
+        .expect("the fake appends across processes")
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        calls
+            .iter()
+            .map(|call| (
+                call["method"].as_str().unwrap(),
+                call["params"]["configId"].as_str()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("initialize", None),
+            ("session/load", None),
+            ("session/set_config_option", Some("mode")),
+            ("session/set_config_option", Some("model")),
+            ("session/set_config_option", Some("thinking")),
+            ("session/prompt", None),
+        ],
+        "{received}"
+    );
+    for call in &calls[1..] {
+        assert_eq!(call["params"]["sessionId"], fake.marker, "{call}");
+    }
+    assert_eq!(calls[2]["params"]["value"], "auto");
+    assert_eq!(
+        fake.prompts(),
+        [
+            ("text first-answer".to_string(), vec![]),
+            ("text next-answer".to_string(), vec![])
+        ]
+    );
 }
 
 /// A missing effort option drops only the saved effort. Both ways of

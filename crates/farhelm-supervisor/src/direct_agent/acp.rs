@@ -15,10 +15,13 @@
 //!    (R-KT45S/R-BN9KY). An answer with another protocol version fails the
 //!    run before anything is opened (`other_protocol_version`).
 //! 2. **Open**: `session/new`, or for a launch that continues a
-//!    conversation, `session/resume` when the agent advertises it,
+//!    conversation, normally `session/resume` when the agent advertises it,
 //!    `session/load` when it advertises that instead or the resume fails
 //!    (its history replay is the transcript, so the runtime sets a carried
-//!    transcript aside for it). The replay is the earlier run's: requests
+//!    transcript aside for it). A Restart without conversation content
+//!    tries load first, then resume on refusal. After an interrupted load
+//!    it tries resume first so a hung load cannot lock the user out.
+//!    The replay is the earlier run's: requests
 //!    held when the load is sent (made while a failed resume was out) and
 //!    any made while it runs are answered cancelled, and the tool calls it
 //!    showed are forgotten once it finishes, those left running reported
@@ -166,7 +169,7 @@ use serde_json::{Value, json};
 use super::antigravity::AcpAdapter;
 use super::checkpoint::{
     FORMAT_V1, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT_V8, FORMAT_V9,
-    FORMAT_V10, FORMAT_V14,
+    FORMAT_V10, FORMAT_V14, FORMAT_V16,
 };
 use super::driver::{
     DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OpenWork, OutboundKind,
@@ -549,7 +552,8 @@ impl LiveModes {
 }
 
 /// The ACP driver's checkpointed state. Part of checkpoint formats 1 to
-/// 15. Format 14 adds live mode evidence. Each format stays frozen,
+/// 16. Format 14 adds live mode evidence. Format 16 records whether a
+/// Restart asks for history and how far it got. Each format stays frozen,
 /// so a new variant of one of its enums or a new field needs a new format
 /// (`super::checkpoint`; format 2 added [`Phase::Clearing`] and
 /// [`Call::NewConversation`]; format 3 replaced `open_tools` with
@@ -699,6 +703,28 @@ pub(crate) struct AcpState {
     /// The forms waiting for the user, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     questions: Vec<QuestionWait>,
+    /// Format 16. Adoption before initialize must make the same choice,
+    /// and adoption during configuration must preserve any notice owed.
+    #[serde(default)]
+    replay_policy: ReplayPolicy,
+    /// Set before sending the preferred load. An exit or lost reply
+    /// consumes pending requests but must leave the next Restart a way in.
+    #[serde(default)]
+    interrupted_load: Option<String>,
+}
+
+/// Only a Restart without conversation content asks for history first.
+/// Older checkpoints retain the opening order their writer chose.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ReplayPolicy {
+    #[default]
+    Ordinary,
+    PreferLoad,
+    /// The agent refused the replay and we are trying resume once.
+    Refused,
+    /// A previous run never finished loading this ID. Try resume first.
+    Interrupted,
 }
 
 /// How Farhelm lost track of the agent's tool calls
@@ -951,7 +977,12 @@ enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after_resume: Option<String>,
     },
-    ResumeSession,
+    ResumeSession {
+        /// Preserve both the reason and the fact that load has already
+        /// failed. A rejected resume must not bounce back to it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after_load: Option<String>,
+    },
     Prompt {
         turn: u64,
     },
@@ -1401,6 +1432,8 @@ impl AcpState {
             forms_offered: false,
             next_question: 0,
             questions: Vec::new(),
+            replay_policy: ReplayPolicy::Ordinary,
+            interrupted_load: None,
         }
     }
 }
@@ -1711,6 +1744,13 @@ impl AcpDriver {
         // include private text from the checkpoint, even in a field name.
         let mut state: AcpState = serde_json::from_value(saved)
             .map_err(|error| format!("ACP state JSON error ({:?})", error.classify()))?;
+        if state
+            .interrupted_load
+            .as_deref()
+            .is_some_and(|id| !sendable_conversation(id))
+        {
+            return Err("invalid interrupted conversation ID".to_string());
+        }
         let bounds = [
             (
                 "pending requests",
@@ -1790,7 +1830,7 @@ impl AcpDriver {
                 | Call::NewSession
                 | Call::NewConversation
                 | Call::LoadSession { .. }
-                | Call::ResumeSession
+                | Call::ResumeSession { .. }
                 | Call::Prompt { .. } => {}
             }
         }
@@ -1838,6 +1878,9 @@ impl AcpDriver {
         for request in &mut state.requests {
             if let Call::LoadSession {
                 after_resume: Some(why),
+            }
+            | Call::ResumeSession {
+                after_load: Some(why),
             } = &mut request.call
                 && why.len() > MAX_KEPT_LABEL
             {
@@ -2005,6 +2048,15 @@ impl AcpDriver {
                     != 1)
         {
             return Err("a live permission change without its mode request".into());
+        }
+        // Earlier writers could have saved a replayed menu as current.
+        // Discard it before even the first viewer can see the adopted run.
+        if state
+            .requests
+            .iter()
+            .any(|rpc| matches!(rpc.call, Call::LoadSession { .. }))
+        {
+            state.meta.config_options.clear();
         }
         Ok(AcpDriver {
             initial_id: format!("initial-{:016x}", state.run_tag),
@@ -2244,7 +2296,14 @@ impl AcpDriver {
                 );
                 return;
             }
-            Some(_) if self.state.resume => Call::ResumeSession,
+            Some(id)
+                if self.state.load_session
+                    && self.state.replay_policy == ReplayPolicy::PreferLoad =>
+            {
+                self.state.interrupted_load = Some(id.clone());
+                Call::LoadSession { after_resume: None }
+            }
+            Some(_) if self.state.resume => Call::ResumeSession { after_load: None },
             Some(_) if self.state.load_session => Call::LoadSession { after_resume: None },
             Some(_) => {
                 self.cannot_continue(
@@ -2307,12 +2366,12 @@ impl AcpDriver {
 
     fn open_with(&mut self, call: Call, plan: &LaunchPlan, out: &mut Effects) {
         let method = match call {
-            Call::ResumeSession => "session/resume",
+            Call::ResumeSession { .. } => "session/resume",
             Call::LoadSession { .. } => "session/load",
             _ => "session/new",
         };
         let mut params = json!({ "cwd": plan.cwd, "mcpServers": [] });
-        if matches!(call, Call::ResumeSession | Call::LoadSession { .. }) {
+        if matches!(call, Call::ResumeSession { .. } | Call::LoadSession { .. }) {
             params["sessionId"] = json!(plan.conversation);
         }
         if let Some(meta) = self.adapter.session_meta(plan) {
@@ -2375,6 +2434,9 @@ impl AcpDriver {
         }
         self.withdraw_permissions(true, out);
         self.state.calls.clear();
+        // A failed resume may already have advertised choices. Withdraw
+        // them before viewers reattach, even if the load never answers.
+        self.state.meta.config_options.clear();
     }
 
     /// The session is open: record what it advertises, then queue the
@@ -2392,17 +2454,33 @@ impl AcpDriver {
     /// before the run takes that conversation as its own, so nothing is sent
     /// there and nothing is reported for capture: an earlier capture stays,
     /// and Restart can still continue it (R-A6JEC, R-H4XZZ).
-    fn opened(&mut self, result: SessionResult, plan: &LaunchPlan, now_ms: u64, out: &mut Effects) {
+    fn opened(
+        &mut self,
+        result: SessionResult,
+        after_load: Option<String>,
+        plan: &LaunchPlan,
+        now_ms: u64,
+        out: &mut Effects,
+    ) {
+        // A successful RPC can still name the wrong conversation. Keep the
+        // first refusal until we know the fallback opened the requested ID.
+        let previous = after_load.as_ref().map_or_else(|| {
+            plan.conversation.as_deref().map_or_else(String::new, |id| {
+                format!("Could not continue conversation {}. ", clamp_label(id))
+            })
+        }, |reason| {
+            format!(
+                "The agent couldn't load conversation {} ({reason}). Farhelm then tried to resume it. ",
+                clamp_label(plan.conversation.as_deref().unwrap_or(""))
+            )
+        });
         let conversation = match result.session_id {
             OpeningId::Text(id) => Some(id),
             OpeningId::Unreadable => {
                 take_back_load(out);
-                let action = plan.conversation.as_deref().map_or_else(String::new, |id| {
-                    format!("Could not continue conversation {}. ", clamp_label(id))
-                });
                 return self.fail(
                     format!(
-                        "{action}The agent returned an unreadable conversation ID, so the session did not start. \
+                        "{previous}The agent returned an unreadable conversation ID, so the session did not start. \
                          No prompt was sent. Replace starts the session over."
                     ),
                     out,
@@ -2432,8 +2510,8 @@ impl AcpDriver {
             take_back_load(out);
             self.fail(
                 format!(
-                    "{why}, so the session did not start and no prompt was sent; Replace starts \
-                     the session over"
+                    "{previous}{why}, so the session did not start and no prompt was sent. Replace starts \
+                     the session over."
                 ),
                 out,
             );
@@ -2445,9 +2523,9 @@ impl AcpDriver {
             take_back_load(out);
             self.fail(
                 format!(
-                    "The agent opened a conversation whose ID is {} bytes, longer than the \
+                    "{previous}The agent opened a conversation whose ID is {} bytes, longer than the \
                      {MAX_SENT_CONVERSATION_ID} bytes Farhelm sends to the agent, so the session \
-                     did not start and no prompt was sent; Replace starts the session over",
+                     did not start and no prompt was sent. Replace starts the session over.",
                     id.len()
                 ),
                 out,
@@ -2461,12 +2539,23 @@ impl AcpDriver {
             // the agent has just opened the wrong conversation, and asking
             // again would rest on a guess.
             take_back_load(out);
-            let why = format!(
-                "the agent opened conversation {} instead, and Farhelm didn't send anything to it",
-                clamp_label(opened)
-            );
+            let opened = clamp_label(opened);
+            let why = match after_load {
+                Some(load) => format!(
+                    "the agent couldn't load it ({load}), and resuming opened conversation {opened} instead. Farhelm didn't send anything to it"
+                ),
+                None => format!(
+                    "the agent opened conversation {opened} instead, and Farhelm didn't send anything to it"
+                ),
+            };
             self.cannot_continue(why, plan, out);
             return;
+        }
+        // Only an accepted ID settles a replay. An unusable reply must
+        // leave the interruption visible even after the RPC is gone.
+        if out.rehydrate == Some(Rehydrate::Done) {
+            self.state.interrupted_load = None;
+            self.state.replay_policy = ReplayPolicy::Ordinary;
         }
         self.state.session_id = conversation;
         self.apply_opening_config(result.config_options.as_deref(), false, plan.guarded);
@@ -2760,7 +2849,7 @@ impl AcpDriver {
         }
         loop {
             let Some(step) = self.state.startup.pop_front() else {
-                self.setup_finished();
+                self.setup_finished(out);
                 self.send_queued(now_ms, out);
                 return;
             };
@@ -2774,7 +2863,7 @@ impl AcpDriver {
                     // sent, configuring is done. Prompts that arrived while the
                     // session started follow it at once to an agent that takes a
                     // prompt mid-turn; to any other, when its turn ends.
-                    self.setup_finished();
+                    self.setup_finished(out);
                     self.send_prompt(
                         text,
                         Vec::new(),
@@ -2828,7 +2917,20 @@ impl AcpDriver {
     /// by lost output (unless that fails a Guarded run) or broken stdin
     /// also reaches Ready, but we don't know what the agent kept in that
     /// case.
-    fn setup_finished(&mut self) {
+    fn setup_finished(&mut self, out: &mut Effects) {
+        // The opening reply alone doesn't mean the user can continue. In
+        // particular Guarded setup can still fail. Consume the notice here
+        // so it precedes held input and can't recur on a later clear.
+        match std::mem::take(&mut self.state.replay_policy) {
+            ReplayPolicy::Refused => out.notice(NoticeKind::Warning, format!(
+                "{} resumed the conversation, but Farhelm couldn't show any earlier messages.",
+                self.adapter.display_name()
+            )),
+            _ if self.state.interrupted_load.is_some() => out.notice(NoticeKind::Warning,
+                "The previous attempt to show earlier messages was interrupted. Farhelm resumed the conversation without them.".to_string()),
+            ReplayPolicy::Ordinary | ReplayPolicy::PreferLoad | ReplayPolicy::Interrupted => {}
+        }
+        self.state.interrupted_load = None;
         if std::mem::take(&mut self.state.config_fallback) {
             self.accept_pair(self.state.active_choices());
         }
@@ -4306,7 +4408,7 @@ impl AcpDriver {
                 out,
             ),
             (Call::NewSession, Ok(result)) => {
-                self.opened(session_result(result), plan, now_ms, out);
+                self.opened(session_result(result), None, plan, now_ms, out);
             }
             (Call::NewSession, Err(message)) => {
                 self.fail(
@@ -4329,16 +4431,20 @@ impl AcpDriver {
                 out,
             ),
             (Call::LoadSession { .. }, Ok(result)) => {
+                let requested_history = self.state.replay_policy != ReplayPolicy::Ordinary;
                 out.rehydrate = Some(Rehydrate::Done);
                 let ended = self.forget_replayed_calls();
                 let at = out.events.len();
-                self.opened(session_result(result), plan, now_ms, out);
+                self.opened(session_result(result), None, plan, now_ms, out);
                 // The replayed calls end in the replay they belong to, ahead
                 // of what the opening says. A start that fails here instead
                 // (`opened` refuses the conversation) puts the carried
                 // transcript back, which holds none of those calls, so their
                 // endings are not reported at all.
                 if out.rehydrate == Some(Rehydrate::Done) {
+                    if requested_history {
+                        out.rehydrate = Some(Rehydrate::History(self.adapter.display_name()));
+                    }
                     out.events.splice(at..at, ended);
                 }
             }
@@ -4346,7 +4452,28 @@ impl AcpDriver {
                 // The carried transcript goes back before anything else is
                 // said, so the notice below lands after it.
                 out.rehydrate = Some(Rehydrate::Failed);
+                self.state.interrupted_load = None;
                 let load = clamp_label(&message);
+                if after_resume.is_none()
+                    && self.state.resume
+                    && self.state.replay_policy == ReplayPolicy::PreferLoad
+                {
+                    // Replay permissions and forms have already been refused.
+                    // Drop the replay's drawers and presentation state with
+                    // its transcript. Keep the queue and monotonic IDs.
+                    self.state.calls.clear();
+                    self.state.plan.clear();
+                    self.state.meta = SessionMeta::default();
+                    self.state.replay_policy = ReplayPolicy::Refused;
+                    self.open_with(
+                        Call::ResumeSession {
+                            after_load: Some(load),
+                        },
+                        plan,
+                        out,
+                    );
+                    return;
+                }
                 let why = match after_resume {
                     Some(resume) => {
                         format!("the agent could not resume it ({resume}), nor load it: {load}")
@@ -4355,10 +4482,25 @@ impl AcpDriver {
                 };
                 self.cannot_continue(why, plan, out);
             }
-            (Call::ResumeSession, Ok(result)) => {
-                self.opened(session_result(result), plan, now_ms, out);
+            (Call::ResumeSession { after_load }, Ok(result)) => {
+                self.opened(session_result(result), after_load, plan, now_ms, out);
             }
-            (Call::ResumeSession, Err(message)) if self.state.load_session => {
+            (
+                Call::ResumeSession {
+                    after_load: Some(load),
+                },
+                Err(message),
+            ) => {
+                self.cannot_continue(
+                    format!(
+                        "the agent couldn't load it ({load}) or resume it ({})",
+                        clamp_label(&message)
+                    ),
+                    plan,
+                    out,
+                );
+            }
+            (Call::ResumeSession { after_load: None }, Err(message)) if self.state.load_session => {
                 let resume = clamp_label(&message);
                 out.notice(
                     NoticeKind::Warning,
@@ -4375,7 +4517,7 @@ impl AcpDriver {
                     out,
                 );
             }
-            (Call::ResumeSession, Err(message)) => self.cannot_continue(
+            (Call::ResumeSession { .. }, Err(message)) => self.cannot_continue(
                 format!("the agent could not resume it: {}", clamp_label(&message)),
                 plan,
                 out,
@@ -5366,6 +5508,9 @@ impl AcpDriver {
             // Dual-emitting agents may disagree across the two APIs.
             // The config option is authoritative.
             "current_mode_update" => {}
+            // A historical choice says nothing about what's offered now.
+            // Only the load answer can supply the opening menu.
+            "config_option_update" if self.loading() => {}
             "config_option_update" => {
                 if let Some(options) = update.get("configOptions").and_then(Value::as_array) {
                     self.reported_config_options(options, None, false, plan, out);
@@ -6108,6 +6253,35 @@ impl AcpDriver {
 }
 
 impl DirectAgentDriver for AcpDriver {
+    fn prepare_restart(&mut self, has_conversation: bool, interrupted_load: Option<String>) {
+        // A prior resume can itself have produced conversation content
+        // before readiness. Keep the interruption warning independent of
+        // whether a subsequent empty load warrants a notice.
+        self.state.replay_policy = if has_conversation {
+            ReplayPolicy::Ordinary
+        } else if interrupted_load.is_some() {
+            ReplayPolicy::Interrupted
+        } else {
+            ReplayPolicy::PreferLoad
+        };
+        self.state.interrupted_load = interrupted_load;
+    }
+
+    fn interrupted_load(&self) -> Option<&str> {
+        self.state.interrupted_load.as_deref()
+    }
+
+    fn keep_replay_notice(&self, text: &str) -> bool {
+        // Clearing unhandled would log the same kind twice (R-GB1W8).
+        // Keep only explanations the same record would suppress later.
+        self.state.replay_policy == ReplayPolicy::Refused
+            && self
+                .state
+                .unhandled
+                .iter()
+                .any(|kind| unhandled_notice(kind) == Some(text))
+    }
+
     fn config_accepted_at(&self) -> u64 {
         self.state.accepted_at
     }
@@ -6226,6 +6400,14 @@ impl DirectAgentDriver for AcpDriver {
                 self.on_cancel_request(message.get("params"), now_ms, out);
             }
             (Some("session/update"), None) => {
+                // A failed opening can leave the process replaying history after a gap.
+                // The load request is gone, so those chunks would look like live replies
+                // in the transcript we just restored. Requests still need cancellation.
+                if matches!(self.state.phase, Phase::Failed { .. })
+                    && self.state.session_id.is_none()
+                {
+                    return;
+                }
                 let params = message.get("params").cloned().unwrap_or(Value::Null);
                 let session_id = params.get("sessionId").and_then(Value::as_str);
                 let ours = match (session_id, &self.state.session_id) {
@@ -7430,7 +7612,8 @@ fn is_zero(position: &u64) -> bool {
 /// a permission request time before format 5, recordings before format 6,
 /// a lost-tool-state guard or a waiting prompt's ID before format 7,
 /// anything about form questions before format 8, a turn ID or a list
-/// of unread prompt requests before format 10, and
+/// of unread prompt requests before format 10, live mode evidence before
+/// format 14, a Restart's history recovery state before format 16, and
 /// under format 1 what only format 2 can hold ([`state_in_format_one`]).
 /// State that does not read at all is [`AcpDriver::restore`]'s to refuse.
 pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String> {
@@ -7441,6 +7624,27 @@ pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
     // the fourth, and the timestamp is the seventh field of PermissionWait.
     // AcpState itself needs no positional check: an array has none of the
     // named fields every format is required to hold below.
+    // PendingRpc's second field is its call. Inspect both encodings
+    // here, before a null optional field becomes an absent one.
+    let calls = || {
+        saved["requests"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|request| request.get("call").or_else(|| request.get(1)))
+    };
+    if format < FORMAT_V16
+        && (has("replay_policy")
+            || has("interrupted_load")
+            || calls().any(|call| {
+                // In a positional Call, resume used to be just a tag.
+                call.get("after_load").is_some()
+                    || (call.get(0).and_then(Value::as_str) == Some("resume_session")
+                        && call.get(1).is_some())
+            }))
+    {
+        return Err("Restart history recovery requires format 16".into());
+    }
     if format < FORMAT_V14 && has("live_modes") {
         return Err("live modes require format 14".into());
     }
@@ -7498,18 +7702,9 @@ pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
         if has("persisted_overrides") || has("config_fallback") || has("accepted_at") {
             return Err("saved configuration requires format 4".to_string());
         }
-        if let Some(requests) = saved.get("requests").and_then(Value::as_array)
-            && requests.iter().any(|request| {
-                request
-                    .get("call")
-                    // Serde also accepts a struct as a positional array.
-                    .or_else(|| request.get(1))
-                    .is_some_and(|call| {
-                        call.get("explicit_override").is_some()
-                            || call.get("effort_override").is_some()
-                    })
-            })
-        {
+        if calls().any(|call| {
+            call.get("explicit_override").is_some() || call.get("effort_override").is_some()
+        }) {
             return Err("a pending model or effort change requires format 4".to_string());
         }
     } else if let Some(pair) = saved.get("persisted_overrides")
@@ -8509,7 +8704,7 @@ fn consistency_refusal(state: &AcpState) -> Option<String> {
         // not tied to one beyond the run being alive.
         let (what, pending_in): (&str, &[Phase]) = match &request.call {
             Call::Initialize => ("the protocol's initialize", &[Phase::Initializing]),
-            Call::NewSession | Call::ResumeSession | Call::LoadSession { .. } => {
+            Call::NewSession | Call::ResumeSession { .. } | Call::LoadSession { .. } => {
                 ("the launch's opening", &[Phase::Opening])
             }
             Call::NewConversation => ("a conversation clear's request", &[Phase::Clearing]),
