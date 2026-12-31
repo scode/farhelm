@@ -327,6 +327,39 @@ impl Request {
         }
     }
 
+    /// Recognize the built-in file operations we can show in full.
+    /// Leave the SDK's input intact, including omitted defaults. For
+    /// instance an empty replacement deletes text, whereas a missing
+    /// replacement doesn't describe an edit we can approve.
+    fn file_action(&self) -> bool {
+        let input = &self.input;
+        if self.mcp_server.is_some()
+            || !matches!(input.get("file_path"), Some(Json::Text(path)) if path.starts_with('/') && !path.contains('\0'))
+        {
+            return false;
+        }
+        match self.name.as_str() {
+            "Write" => input.len() == 2 && matches!(input.get("content"), Some(Json::Text(_))),
+            "Edit" => {
+                matches!((input.get("old_string"), input.get("new_string")),
+                    (Some(Json::Text(old)), Some(Json::Text(new))) if old != new)
+                    && matches!(
+                        (input.len(), input.get("replace_all")),
+                        (3, None) | (4, Some(Json::Bool(_)))
+                    )
+            }
+            "Read" => input
+                .iter()
+                .all(|(key, value)| match (key.as_str(), value) {
+                    ("file_path", _) | ("allow_large", Json::Bool(_)) => true,
+                    ("offset" | "limit", Json::Number(n)) => n.is_u64(),
+                    ("pages", Json::Text(pages)) => !pages.is_empty(),
+                    _ => false,
+                }),
+            _ => false,
+        }
+    }
+
     /// What the viewer would have to show for a one-time tool decision.
     /// Passing this size check says nothing about whether the tool is
     /// supported or whether the other outstanding asks leave enough room.
@@ -477,7 +510,7 @@ impl Query {
         }
     }
 
-    /// Only admit a complete Write after setup. A child has
+    /// Only admit a complete file operation after setup. A child has
     /// no root transcript row, even if the SDK tool IDs coincide.
     /// Keep declining defaultToNo until the viewer can suppress its
     /// single-key approval shortcut.
@@ -509,13 +542,7 @@ impl Query {
             {
                 return Err(INVALID);
             }
-            if !action.default_to_no
-                && action.mcp_server.is_none()
-                && action.name == "Write"
-                && action.input.len() == 2
-                && matches!(action.input.get("file_path"), Some(Json::Text(path)) if path.starts_with('/') && !path.contains('\0'))
-                && matches!(action.input.get("content"), Some(Json::Text(_)))
-            {
+            if !action.default_to_no && action.file_action() {
                 if action.agent.is_none() && !self.turns.accepts_approvals() {
                     // A callback racing Escape gets the same quiet
                     // denial as one already waiting when Escape won.
@@ -531,13 +558,13 @@ impl Query {
                 let sdk = action.request_id.clone();
                 let agent = action.agent.clone();
                 let tool = action.tool.clone();
+                let name = action.name.clone();
                 let action = parsed.take().expect("checked above");
                 if let Some(mut request) = action.permission(&id, cwd) {
                     let run = if let Some(child) = &agent {
                         self.tasks.request_run(child)?
                     } else {
-                        let Some(link) = self.tools.approval_id(self.run_tag, &tool, "Write")
-                        else {
+                        let Some(link) = self.tools.approval_id(self.run_tag, &tool, &name) else {
                             return decline(
                                 &callback,
                                 "Farhelm couldn't match this request to a Claude tool call.",
@@ -560,7 +587,7 @@ impl Query {
                         let wait = self.requests.pending.last().expect("just inserted");
                         if !wait.request.child {
                             self.tools
-                                .commit_approval(self.run_tag, &tool, "Write", out)?;
+                                .commit_approval(self.run_tag, &tool, &name, out)?;
                         }
                         out.event(Event::PermissionRequested(wait.request.clone()));
                         self.tasks.publish(before, &self.requests, out);
@@ -630,6 +657,65 @@ mod tests {
 
     fn parse(extra: Value) -> Option<Request> {
         Request::parse(fields(extra))
+    }
+
+    /// Missing fields and lookalike server tools mustn't inherit the
+    /// built-in action's approval path. In particular, never guess the
+    /// scope of an edit from a malformed replace_all.
+    #[farhelm_testtrace::test]
+    fn file_approval_requires_a_known_shape() {
+        for (name, input, expected) in [
+            ("Other", json!({"file_path":"/a","content":"x"}), false),
+            ("Read", json!({"file_path":"/a"}), true),
+            (
+                "Read",
+                json!({"file_path":"/a","offset":0,"limit":0,"allow_large":false}),
+                true,
+            ),
+            ("Read", json!({"file_path":"/a","pages":""}), false),
+            ("Read", json!({"file_path":"a"}), false),
+            ("Read", json!({"file_path":"/a","offset":-1}), false),
+            ("Read", json!({"file_path":"/a","limit":1.5}), false),
+            ("Read", json!({"file_path":"/a","pages":null}), false),
+            (
+                "Read",
+                json!({"file_path":"/a","allow_large":"true"}),
+                false,
+            ),
+            ("Read", json!({"file_path":"/a","other":true}), false),
+            (
+                "Edit",
+                json!({"file_path":"/a","old_string":"x","new_string":""}),
+                true,
+            ),
+            ("Edit", json!({"file_path":"/a","old_string":"x"}), false),
+            (
+                "Edit",
+                json!({"file_path":"/a","old_string":"x","new_string":"y","replace_all":false}),
+                true,
+            ),
+            ("Edit", json!({"file_path":"/a","new_string":"x"}), false),
+            (
+                "Edit",
+                json!({"file_path":"/a","old_string":"x","new_string":"x"}),
+                false,
+            ),
+            (
+                "Edit",
+                json!({"file_path":"/a","old_string":"x","new_string":"y","replace_all":1}),
+                false,
+            ),
+            (
+                "Edit",
+                json!({"file_path":"/a","old_string":"x","new_string":"y","extra":false}),
+                false,
+            ),
+        ] {
+            let mut ask = json!({"name":name,"input":input});
+            assert_eq!(parse(ask.clone()).unwrap().file_action(), expected, "{ask}");
+            ask["mcpServer"] = json!({"source":"project","name":"files"});
+            assert!(!parse(ask).unwrap().file_action());
+        }
     }
 
     /// A prompt can claim a different action. Keep the tool and child

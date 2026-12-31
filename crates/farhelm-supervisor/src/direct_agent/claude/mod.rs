@@ -1034,6 +1034,69 @@ pub(crate) mod tests {
         }
     }
 
+    /// The row can have a shorter preview. A decision must show the
+    /// callback's entire action, including options that change its scope.
+    #[farhelm_testtrace::test]
+    fn file_approval_keeps_the_complete_input() {
+        use farhelm_proto::direct_agent::{DirectAgentOutput as Event, ToolBody};
+        for (name, input) in [
+            (
+                "Edit",
+                json!({"file_path":"/work/a","old_string":"a\nb","new_string":"c","replace_all":true}),
+            ),
+            (
+                "Read",
+                json!({"file_path":"/work/a","offset":1,"limit":20,"allow_large":true}),
+            ),
+            ("Read", json!({"file_path":"/work/book.pdf","pages":"2-3"})),
+        ] {
+            let (plan, mut q) = opening();
+            step(
+                &mut q,
+                &plan,
+                json!({"type":"mode","mode":"auto","refused":false}),
+            );
+            let session = q.session.clone();
+            let start = step(
+                &mut q,
+                &plan,
+                json!({"type":"event","event":{"type":"assistant",
+                "uuid":"a","session_id":session,"blocks":[{"type":"tool_use","id":"same","name":name}]}}),
+            );
+            let row = start
+                .events
+                .iter()
+                .find_map(|event| match event {
+                    Event::ToolCallStarted { id, .. } => Some(id),
+                    _ => None,
+                })
+                .unwrap();
+            let mut ask = root_write(1);
+            ask["name"] = json!(name);
+            ask["input"] = input.clone();
+            assert!(step(&mut q, &plan, ask).outbound.is_empty());
+            let wait = q.view().pending_permissions.pop().unwrap();
+            assert_eq!(wait.tool_call.as_ref(), Some(row));
+            assert_eq!(wait.title, format!("Tool: \"{name}\""));
+            let [ToolBody::Text { text }] = wait.body.as_slice() else {
+                panic!("expected exact input")
+            };
+            let shown = text
+                .lines()
+                .last()
+                .unwrap()
+                .strip_prefix("Input: ")
+                .unwrap();
+            assert_eq!(serde_json::from_str::<Value>(shown).unwrap(), input);
+            let mut out = Effects::default();
+            q.input(approve(&wait.request_id), 40, &mut out).unwrap();
+            assert_eq!(
+                wire::saved_line(&out.outbound[0].bytes),
+                Some(json!({"v":1,"op":"reply","id":root_write(1)["id"],"action":"allow"}))
+            );
+        }
+    }
+
     /// A root stop, retraction, eviction or result must deny only
     /// the stale root request. A child using the same ID still waits.
     #[farhelm_testtrace::test]
