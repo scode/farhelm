@@ -2780,15 +2780,9 @@ fn unrecorded_outcome(original: anyhow::Error, settle: anyhow::Error) -> anyhow:
     original.context(RequestError::new(ErrorKind::Internal, message))
 }
 
-/// One create's inputs, VALIDATED: the working directory exists, the
-/// invocation parsed, and the title has already been defaulted from the
-/// cwd if the caller omitted it.
-///
-/// Grouped rather than passed as six parameters because the idempotency
-/// state machine has to hand the same bundle to a launch from three
-/// different branches, and because the type is what says "these have been
-/// checked" — `Supervisor::launch_session` performs no validation of its
-/// own and would have no way to.
+/// The create paths converge here after validating the destination and
+/// command and choosing a title. [`Supervisor::launch_session`] still
+/// checks named conversations and host prerequisites before insertion.
 struct LaunchRequest {
     /// The create's host-wide hook opt-in, recovered from the accepted row when a keyed create is resumed.
     setup_persistent_hooks: bool,
@@ -2823,7 +2817,7 @@ struct LaunchRequest {
     /// The directory the host enters, which can differ from the one we record.
     ///
     /// Direct Codex and Claude use the same canonical spelling as Restart
-    /// even for a new conversation (see [`crate::direct_agent::uses_canonical_cwd`]).
+    /// even for a new conversation (see [`crate::direct_agent::create_launch_cwd`]).
     /// Other creates use the caller's spelling. A fresh checkout gets its
     /// launch directory when the supervisor allocates it.
     ///
@@ -2837,7 +2831,8 @@ struct LaunchRequest {
     /// a path with no symlinks left in it cannot be repointed out from
     /// under the launch.
     launch_cwd: String,
-    /// The start command to spawn, still holding its placeholders.
+    /// Readiness fills `{claude_adapter}` here. The stored `launch`
+    /// keeps the placeholder for the next start.
     argv: Vec<String>,
     title: String,
     cols: u16,
@@ -2862,17 +2857,6 @@ struct LaunchRequest {
     /// What the session runs, recorded with it. Owned because an
     /// inherited launch belongs to a parent row read during validation.
     launch: SessionLaunch,
-}
-
-/// Keep a conversation's directory consistent with the probes that
-/// check it. Only a fresh checkout lacks a canonical path, and
-/// allocation replaces its planned path before launch.
-fn create_launch_cwd(kind: AgentKind, cwd: &str, canonical: Option<&str>) -> String {
-    if crate::direct_agent::uses_canonical_cwd(kind) {
-        canonical.unwrap_or(cwd).to_owned()
-    } else {
-        cwd.to_owned()
-    }
 }
 
 /// The launch inputs retained after a create's wire shape is fingerprinted.
@@ -11284,7 +11268,11 @@ impl Supervisor {
             named: named_start.is_some(),
             named_conversation: named_start.as_ref().map(|named| named.conversation.clone()),
             destination,
-            launch_cwd: create_launch_cwd(launch.agent_kind(), &cwd, canonical_cwd.as_deref()),
+            launch_cwd: crate::direct_agent::create_launch_cwd(
+                launch.agent_kind(),
+                &cwd,
+                canonical_cwd.as_deref(),
+            ),
             cwd,
             argv,
             title,
@@ -12784,7 +12772,7 @@ impl Supervisor {
     /// decided, so nothing about it should be recorded.
     async fn launch_session(
         &self,
-        request: LaunchRequest,
+        mut request: LaunchRequest,
         reserved: Reserved,
         guards: &CreateGuards,
     ) -> anyhow::Result<SessionInfo> {
@@ -12797,7 +12785,18 @@ impl Supervisor {
             Ok(claim) => claim,
             Err(error) => return self.record_refused_create(&reserved, error).await,
         };
-        let result = self.launch_reserved(request, &reserved, guards).await;
+        // A missing host prerequisite is a refusal (R-WN0VK). Check it
+        // before inserting a launching row or taking over a stranded one.
+        let installation = match self.prepare_create_adapter(&mut request).await {
+            Ok(installation) => installation,
+            Err(message) => {
+                let error = RequestError::new(ErrorKind::Conflict, message);
+                return self.record_refused_create(&reserved, error.into()).await;
+            }
+        };
+        let result = self
+            .launch_reserved(request, &reserved, guards, installation)
+            .await;
         // The last crash window item 6 names, and the one acceptance 7
         // describes directly: the session durably exists, but the intent
         // table does not yet know it. Returning here — before the
@@ -12842,6 +12841,7 @@ impl Supervisor {
         request: LaunchRequest,
         reserved: &Reserved,
         _guards: &CreateGuards,
+        installation: Option<crate::direct_agent::claude::probe::Installation>,
     ) -> anyhow::Result<SessionInfo> {
         let LaunchRequest {
             setup_persistent_hooks,
@@ -13671,7 +13671,7 @@ impl Supervisor {
                 launch_scope.as_deref(),
                 preparation,
                 DirectStart {
-                    installation: None,
+                    installation,
                     config_overrides: None,
                     conversation: named_conversation.clone(),
                     initial_prompt: prompt.clone(),
@@ -35821,6 +35821,7 @@ exit 1
                 },
                 &Reserved::Retry(Box::new(reservation)),
                 &sup.admit_create(Some("key")).await.expect("admission"),
+                None,
             )
             .await
             .expect("the retry performs the create under the reserved identity");

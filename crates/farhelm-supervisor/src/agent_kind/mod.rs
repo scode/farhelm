@@ -166,8 +166,9 @@
 //!   such a kind uses (no `{farhelm_args}`, hooks or record parsing) and
 //!   [`PromptDelivery::Direct`] its prompt route. The session lifecycle
 //!   (`crate::service`'s `core::direct_agents`) starts it in an agent host
-//!   and drives it through [`direct_driver`]'s driver; it asks only
-//!   `stream_kind`. A new direct harness answers each of those methods and
+//!   and drives it through [`direct_driver`]'s driver. It asks
+//!   `stream_kind` for the host and [`crate::direct_agent::needs_claude_adapter`]
+//!   for readiness. A new direct harness answers each of those methods and
 //!   matches, and gets its `stream_kind` arm.
 //! - **Pure per-agent decisions in the supervisor.** This module: one
 //!   [`prompt_delivery`] strategy for supported running-agent prompts (today

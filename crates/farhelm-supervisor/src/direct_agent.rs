@@ -25,7 +25,7 @@
 //!
 //! Which driver and adapter a session gets is the per-kind decision
 //! `crate::agent_kind::direct_driver`. [`restore_driver`], [`new_driver`],
-//! [`uses_canonical_cwd`] and [`requires_session_uploads`] must agree on that choice.
+//! [`create_launch_cwd`], [`needs_claude_adapter`] and [`requires_session_uploads`] must agree on that choice.
 //!
 //! This module is the agent's side. The session's side lives in
 //! `crate::service`: the stream served to viewers (`direct_stream`), and the
@@ -65,11 +65,24 @@ static ANTIGRAVITY_ACP: antigravity::AntigravityAcp = antigravity::AntigravityAc
 
 /// Codex checks the thread's folder verbatim on resume. Claude needs the
 /// same resolved path for the readiness probe and the subsequent Query.
+/// Only fresh checkouts lack a canonical path. Allocation replaces their
+/// planned path before launch.
 #[warn(clippy::wildcard_enum_match_arm)]
-pub(crate) fn uses_canonical_cwd(kind: AgentKind) -> bool {
+pub(crate) fn create_launch_cwd(kind: AgentKind, cwd: &str, canonical: Option<&str>) -> String {
     match direct_driver(kind) {
-        Some(DirectDriver::CodexDirect | DirectDriver::ClaudeDirect) => true,
-        Some(DirectDriver::AntigravityAcp) | None => false,
+        Some(DirectDriver::CodexDirect | DirectDriver::ClaudeDirect) => canonical.unwrap_or(cwd),
+        Some(DirectDriver::AntigravityAcp) | None => cwd,
+    }
+    .to_owned()
+}
+
+/// Only Claude needs a supervisor-owned program and a verified host
+/// installation before the session can be created.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn needs_claude_adapter(kind: AgentKind) -> bool {
+    match direct_driver(kind) {
+        Some(DirectDriver::ClaudeDirect) => true,
+        Some(DirectDriver::AntigravityAcp | DirectDriver::CodexDirect) | None => false,
     }
 }
 

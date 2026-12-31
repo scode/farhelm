@@ -28,6 +28,180 @@ use farhelm_proto::{DetachCode, FrameKind, TerminalSelector};
 /// because each step is a round trip through a forked host and a shell.
 const WAIT: Duration = Duration::from_secs(30);
 
+/// The helm sends the approved canonical spelling. Replacing that
+/// folder with a link must not run login files at the new destination.
+/// Once restored, an SDK refusal must leave only a failed intent. A
+/// replay of that intent must not start the login shell again. A new
+/// intent after installation must reach the host with the checked paths.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn claude_create_refuses_before_recording_a_session() {
+    let state = StateDir::new();
+    let home = StateDir::new();
+    let cwd = state.path().canonicalize().unwrap();
+    let approved = cwd.join("approved");
+    let moved = cwd.join("moved");
+    std::fs::create_dir(&approved).unwrap();
+    let shell = executable(
+        &state,
+        "login",
+        r#"
+        echo login >> calls
+        unset BASH_ENV
+        export PATH="$PWD"
+        exec /bin/bash --noprofile --norc "$@"
+    "#,
+    );
+    // Publish output only after recording Load. The host journal then
+    // tells us when the file is complete. Leave the shim alive for Stop.
+    let programs = RestartPrograms::running(
+        &state,
+        r#"
+        IFS= read -r line || exit 1
+        printf '%s\n' "$line" > "$0.load" || exit 1
+        echo '{"v":1,"type":"loaded","version":"0.3.354"}'
+        /bin/cat > /dev/null
+    "#,
+    );
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        programs.shim,
+        SupervisorTimeouts::default(),
+        SupervisorSeams {
+            host_program: Some(programs.host),
+            user_home: Some(home.path().into()),
+            launch_shell: Some(shell.to_str().unwrap().into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let mut launch = direct_row("unused", 1).launch;
+    let SessionLaunch::Agent {
+        selection, start, ..
+    } = &mut launch
+    else {
+        unreachable!()
+    };
+    selection.harness = farhelm_proto::LaunchHarness::ClaudeDirect;
+    selection.workspace_trust = Some(true);
+    *start = farhelm_proto::launch::claude_adapter_command(None).unwrap();
+    launch.validate_new().unwrap();
+    let inputs = || CreateInputs {
+        setup_persistent_hooks: false,
+        prompt: Some("private prompt".into()),
+        extra_instructions: None,
+        named_start: None,
+        cwd: approved.to_str().unwrap(),
+        github_checkout: None,
+        launch: launch.clone(),
+        title: None,
+        cols: 80,
+        rows: 24,
+    };
+    std::fs::rename(&approved, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &approved).unwrap();
+    assert_eq!(approved.canonicalize().unwrap(), moved);
+    let error = sup.create_session(inputs(), None).await.unwrap_err();
+    assert!(error.to_string().contains("approved Claude"), "{error:#}");
+    assert!(!moved.join("calls").try_exists().unwrap());
+    std::fs::remove_file(&approved).unwrap();
+    std::fs::rename(&moved, &approved).unwrap();
+    assert_eq!(approved.canonicalize().unwrap(), approved);
+    executable(
+        &state,
+        "approved/node",
+        r#"
+        test "$1" = -- && test -f "$2" || exit 1
+        /bin/cat > request
+        echo '{"v":1,"type":"unavailable","reason":"sdk"}'
+    "#,
+    );
+    for _ in 0..2 {
+        let error = sup
+            .create_session(inputs(), Some(create_claim("sdk")))
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("Install Claude Agent SDK"),
+            "{error:#}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(approved.join("calls")).unwrap(),
+            "login\n"
+        );
+        let record = sup.store.reservation("sdk").await.unwrap().unwrap();
+        assert!(matches!(
+            record.outcome,
+            crate::store::ReservationOutcome::Failed { .. }
+        ));
+        assert!(
+            sup.store
+                .session(&record.session_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(sup.sessions.lock().await.is_empty());
+    }
+    let probe: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(approved.join("request")).unwrap()).unwrap();
+    assert_eq!(
+        probe,
+        serde_json::json!({"v":1,"op":"probe","cwd":approved})
+    );
+
+    executable(
+        &state,
+        "approved/node",
+        r#"
+        test "$1" = -- && test -f "$2" || exit 1
+        /bin/cat > /dev/null
+        echo '{"v":1,"type":"ready","node":"20.0.0","root":"/checked-sdk","cli":"/cli","cliVersion":"2.1.354","version":"0.3.354"}'
+    "#,
+    );
+    let created = sup
+        .create_session(inputs(), Some(create_claim("installed")))
+        .await
+        .unwrap();
+    let runtime = published_runtime(&sup, &created.id).await;
+    crate::direct_agent::runtime::tests::until_agent_host_has_output(runtime.socket()).await;
+    let spec = std::fs::read(crate::launch::spec_path_for_launch(
+        state.path(),
+        &created.id,
+        0,
+    ));
+    runtime.close();
+    sup.end_agent_host(runtime.socket(), &created.id)
+        .await
+        .unwrap();
+    let load: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(state.path().join("fake-farhelm.load")).unwrap())
+            .unwrap();
+    assert_eq!(
+        load,
+        serde_json::json!({"v":1,"op":"load","cwd":approved,"root":"/checked-sdk"})
+    );
+    let spec: crate::launch::LaunchSpec = serde_json::from_slice(&spec.unwrap()).unwrap();
+    let asset = state.path().join("integrations/claude/claude-v1.mjs");
+    assert_eq!(spec.argv, ["node", "--", asset.to_str().unwrap()]);
+
+    // Check the literal stored JSON. The host-specific path must never
+    // replace the placeholder, even if a reader could normalize it.
+    let saved: String = rusqlite::Connection::open(state.path().join("supervisor.db"))
+        .unwrap()
+        .query_row(
+            "SELECT session_launch FROM sessions WHERE id = ?1",
+            [&created.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&saved).unwrap(),
+        serde_json::to_value(launch).unwrap()
+    );
+}
+
 /// The wrapper must see exactly the adapter the session will run. Use
 /// a private Node stand-in so a missing substitution, a changed prefix
 /// or a collision on disk can't accidentally pass via an installed SDK.
@@ -16733,9 +16907,9 @@ fn a_resume_decision_covers_one_thread_and_both_launches() {
     }
 }
 
-/// A create through an alias must agree with the folder checked at
-/// readiness or Restart. Keep the original spelling for terminal agents
-/// and ACP, which have no such probe.
+/// The candidate path must agree with readiness or Restart. Claude
+/// separately rejects an alias at admission. Keep the original spelling
+/// for terminal agents and ACP, which have no such probe.
 #[farhelm_testtrace::test]
 fn direct_agents_start_in_the_directory_their_probes_check() {
     let cwd = "/alias";
@@ -16747,7 +16921,11 @@ fn direct_agents_start_in_the_directory_their_probes_check() {
         (AgentKind::Codex, cwd),
         (AgentKind::AntigravityAcp, cwd),
     ] {
-        assert_eq!(create_launch_cwd(kind, cwd, Some(canonical)), expected);
+        assert_eq!(
+            crate::direct_agent::create_launch_cwd(kind, cwd, Some(canonical)),
+            expected
+        );
+        assert_eq!(crate::direct_agent::create_launch_cwd(kind, cwd, None), cwd);
     }
 }
 
