@@ -1244,7 +1244,7 @@ impl OptionState {
 
     /// One plain radio, as the launcher's YOLO fieldset drew it: the platform's circle tinted with the accent (the old
     /// page's `accent-color`), filled with a dot in the inverse ink when chosen, then the words in the form's 12-pixel
-    /// secondary ink (`.create-session-form label`), a danger option's too, as the old YOLO radio's were. The words are
+    /// secondary ink, dimmed when unavailable. This applies to a danger option too. The words are
     /// part of the control, as the old `<label>` around the input made them, so a click on them chooses too. Its focus
     /// ring sits around the circle, as the old outline did.
     fn radio<V>(
@@ -1253,7 +1253,11 @@ impl OptionState {
         option: &RadioOption<V>,
         palette: &Palette,
     ) -> gpui::Stateful<gpui::Div> {
-        let ink = palette.fg_1;
+        let ink = if self.enabled {
+            palette.fg_1
+        } else {
+            palette.fg_2
+        };
         div()
             .id(ElementId::Name(id.clone()))
             .debug_selector(|| id.to_string())
@@ -1285,7 +1289,7 @@ impl OptionState {
             .border_1()
             .border_color(theme::color(edge))
             .bg(theme::color(fill))
-            // Only the circle dims when unavailable, as a native disabled radio did; its words keep their ink.
+            // The circle dims in every look. Each look chooses the ink for its own label.
             .when(!self.enabled, |circle| circle.opacity(0.5))
             .when(self.chosen, |circle| {
                 circle.child(

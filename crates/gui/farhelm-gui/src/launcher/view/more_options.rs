@@ -135,6 +135,16 @@ impl Launcher {
                     help_line(required_conversation_help(harness), palette).into_any_element(),
                 );
             }
+            if required && !waiting_for_registration {
+                fields.push(
+                    help_line(
+                        "If you don't have one, close Restart with… and choose Replace or Replace with… \
+                         to start a new conversation in the same folder. Both delete the current session.",
+                        palette,
+                    )
+                    .into_any_element(),
+                );
+            }
             let warn_about_capture = match harness.named_conversation_capture() {
                 NamedConversationCapture::Always | NamedConversationCapture::ExistingReporter => {
                     false
@@ -394,7 +404,8 @@ fn value_pill(id: &'static str, value: &HostText, mono: bool, palette: &theme::P
 /// same offer means different things for them.
 ///
 /// - A terminal agent's launch takes a named conversation through its stored resume command, and an offer other than
-///   `resume` means Farhelm captured nothing it can resume.
+///   `resume` means Farhelm captured nothing it can resume. Ask for the same thing the field names.
+///   A session file and a session ID aren't interchangeable.
 /// - A directly integrated agent resumes over its protocol and has no resume command (R-CWSC0). Its offer reads
 ///   `not_captured` in several states the offer cannot tell apart, among them: nothing is captured yet (the agent never
 ///   answered its first session request); the current run's agent can continue no conversation, so it captures none;
@@ -407,14 +418,15 @@ fn value_pill(id: &'static str, value: &HostText, mono: bool, palette: &theme::P
 ///   the ID that attempt used. A named Restart can have tried a different conversation from the one the session kept.
 ///
 /// Decided by stream kind, the one answer to whether an agent is directly integrated, so no harness is named here.
-fn required_conversation_help(harness: LaunchHarness) -> &'static str {
+fn required_conversation_help(harness: LaunchHarness) -> String {
     match harness.agent_kind().stream_kind() {
-        StreamKind::Grid => {
-            "Farhelm doesn't have a saved conversation to resume. Enter its ID or session file to restart it here."
-        }
+        StreamKind::Grid => format!(
+            "Farhelm doesn't have a saved conversation to resume. Enter the {} to restart this session.",
+            harness.conversation_field_name()
+        ),
         StreamKind::DirectAgent => {
             "Farhelm can't resume this session automatically. Enter a conversation ID to continue (if an earlier start \
-             or restart failed, check its error message for the ID)."
+             or restart failed, check its error message for the ID).".into()
         }
     }
 }

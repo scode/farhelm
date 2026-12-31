@@ -14,7 +14,7 @@
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (2)
 - [Launch templates](#launch-templates) (1)
-- [Launcher](#launcher) (14)
+- [Launcher](#launcher) (11)
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (5)
 - [Requests and approvals](#requests-and-approvals) (2)
@@ -222,14 +222,6 @@
   sandbox or container shows one fixed line for a wait that can pass two minutes, with no elapsed time, no session name
   and no cancel, so a slow resume looks the same as a stuck one.
 
-- [`custom-command-yolo-lock-unexplained.md`](custom-command-yolo-lock-unexplained.md) — In a command launch, setting
-  Agent type to a custom agent changes the user's 'Runs in YOLO mode: No' to Yes and makes No do nothing, with no reason
-  shown; the YOLO question then says 'You marked this command' as YOLO.
-
-- [`restart-with-id-request-lacks-guidance.md`](restart-with-id-request-lacks-guidance.md) — When Farhelm has no saved
-  conversation, Restart with asks for 'its ID or session file' but does not say where to find it, which of the two the
-  agent takes, or that Replace with works without one.
-
 - [`conversation-id-folder-requirement-unsaid.md`](conversation-id-folder-requirement-unsaid.md) — Pasting a Claude
   conversation ID while another folder is selected starts a session that ends with 'no conversation found', and neither
   the field nor the docs say the folder has to match.
@@ -237,10 +229,6 @@
 - [`yolo-answers-say-start-for-restart.md`](yolo-answers-say-start-for-restart.md) — After pressing Restart or Replace
   in the launcher, the YOLO question's answers say 'Start YOLO session anyway' and 'Start guarded session instead', as
   if a second session would start (`launcher/view/yolo_question.rs:301`).
-
-- [`templates-dead-while-saving-template.md`](templates-dead-while-saving-template.md) — While Save as template is open,
-  templates in the launcher's side list and search still look available, but a click or Enter on one does nothing and
-  gives no reason (`launcher/view/search.rs:443`, `search/start.rs:122`).
 
 - [`folder-field-never-completes-paths.md`](folder-field-never-completes-paths.md) — The Folder field opens a list that
   filters as the user types, but it knows only folders used before, so a new folder's whole path has to be typed from

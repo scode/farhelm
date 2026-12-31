@@ -448,6 +448,39 @@ fn row(edit: impl FnOnce(&mut Value)) -> SessionRow {
     serde_json::from_value(value).expect("the fixture still reads as a row")
 }
 
+/// Restart with can only continue a conversation. If the user can't supply the missing field,
+/// either way of starting over needs to make the loss of the current session clear.
+const REPLACE_HELP: &str = "If you don't have one, close Restart with… and choose Replace or Replace with… \
+    to start a new conversation in the same folder. Both delete the current session.";
+
+/// Ask for the selector this agent accepts. Suggesting an ID to someone who needs a file
+/// sends them looking for a value the agent can't use.
+#[gpui::test]
+fn required_conversation_help_names_the_agents_field_and_explains_replace(cx: &mut TestAppContext) {
+    use super::draft_tests::{agent_launch, selection, session};
+
+    for (harness, field) in [
+        (LaunchHarness::Pi, "session file"),
+        (LaunchHarness::Omp, "session file"),
+        (LaunchHarness::Goose, "session ID"),
+        (LaunchHarness::OpenCode, "session ID"),
+        (LaunchHarness::Claude, "conversation ID"),
+        (LaunchHarness::Codex, "conversation ID"),
+    ] {
+        let mut app = cx.new_app();
+        let mut source = session(agent_launch(selection(harness), true));
+        source.restart_offer = farhelm_proto::RestartOffer::default();
+        let restart = LaunchDraft::restart_with("missing", &source, Some(1)).unwrap();
+        let (_helm, cx) = super::view_tests::launcher_on(&mut app, restart);
+        assert!(draft(cx).requires_conversation(), "{harness:?}");
+        let help = format!(
+            "Farhelm doesn't have a saved conversation to resume. Enter the {field} to restart this session."
+        );
+        assert_eq!(name_of(cx, &help).as_ref(), Some(&help), "{harness:?}");
+        assert_eq!(name_of(cx, REPLACE_HELP).as_deref(), Some(REPLACE_HELP));
+    }
+}
+
 /// A relaunch can change why tracking was skipped without changing settings or the Restart offer. Refresh the
 /// required field's spoken help from the pushed row, including a listing that omits the cause.
 /// Neither the typing in progress nor the launch used to guard submission may follow those pushes.
@@ -496,6 +529,7 @@ fn required_conversation_help_follows_the_current_launch(cx: &mut TestAppContext
     assert!(restart_with(cx, "a"));
     assert!(draft(cx).requires_conversation());
     assert_eq!(name_of(cx, &host).as_ref(), Some(&host));
+    assert_eq!(name_of(cx, REPLACE_HELP).as_deref(), Some(REPLACE_HELP));
     click_in_body(cx, "launcher-conversation");
     assert!(focus_in(cx, "launcher-conversation"));
     cx.simulate_input("chat.jsonl");
@@ -532,7 +566,7 @@ fn required_conversation_help_follows_the_current_launch(cx: &mut TestAppContext
     assert_eq!(name_of(cx, &reporter).as_ref(), Some(&reporter));
     push(&mut helm, cx, &listing, None);
     assert!(!has_node(cx, &reporter));
-    let ordinary = "Farhelm doesn't have a saved conversation to resume. Enter its ID or session file to restart it here.";
+    let ordinary = "Farhelm doesn't have a saved conversation to resume. Enter the session file to restart this session.";
     assert_eq!(name_of(cx, ordinary).as_deref(), Some(ordinary));
 
     listing.upsert[0].value["launch"]["selection"]["model"] = json!("different");
@@ -1456,6 +1490,10 @@ fn assert_unread_registration_allows_entering_a_restart_conversation(
     });
     let draft = draft(cx);
     assert!(draft.requires_conversation() && draft.conversation.is_empty());
+    assert!(
+        !has_node(cx, REPLACE_HELP),
+        "the registration is still unread"
+    );
     assert!(test_support::drawn(cx, "launcher-conversation-row"));
     let reason = if availability.is_none() {
         "Loading custom agents…"
@@ -2935,13 +2973,16 @@ fn claude_restart_with_requires_capture_and_never_asks_for_an_id(cx: &mut TestAp
     assert!(!test_support::drawn(cx, "launcher-conversation-row"));
 }
 
-/// A captured Codex (Farhelm) thread gives the two fresh starts and the restart different consent rules.
-fn captured_codex(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+/// Vary only the offer so both the optional and required fields use the same direct launch.
+fn direct_codex<'a>(
+    cx: &'a mut TestAppContext,
+    offer: &str,
+) -> (FakeHelm, &'a mut VisualTestContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
     a_runs_integration(
         &mut helm,
         cx,
-        "resume",
+        offer,
         // A managed checkout would wait for a separate folder preview before Clone could launch.
         session("a").unmanaged().not_launched_as_checkout(),
         "codex-direct",
@@ -2953,6 +2994,28 @@ fn captured_codex(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext)
         }),
     );
     (helm, cx)
+}
+
+/// A captured Codex (Farhelm) thread gives the two fresh starts and the restart different consent rules.
+fn captured_codex(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    direct_codex(cx, "resume")
+}
+
+/// Codex (Farhelm) has its own restrictions on IDs. The way to start over must be visible
+/// alongside them when an ID is required, and absent when the saved thread will do.
+#[gpui::test]
+fn direct_codex_explains_replace_only_when_an_id_is_required(cx: &mut TestAppContext) {
+    for (offer, required) in [("not_captured", true), ("resume", false)] {
+        let mut app = cx.new_app();
+        let (_helm, cx) = direct_codex(&mut app, offer);
+        assert!(restart_with(cx, "a"));
+        assert_eq!(draft(cx).requires_conversation(), required);
+        if !required {
+            click_in_body(cx, "launcher-more-options");
+        }
+        assert!(has_node(cx, "launcher-conversation-row"));
+        assert_eq!(has_node(cx, REPLACE_HELP), required);
+    }
 }
 
 /// Clone and Replace with reuse the integration and its permissions, but starting a fresh thread must
@@ -3118,6 +3181,7 @@ fn a_direct_agents_restart_with_requires_a_conversation_while_none_can_be_resume
         name_of(cx, DIRECT_REQUIRED_HELP).as_deref(),
         Some(DIRECT_REQUIRED_HELP)
     );
+    assert_eq!(name_of(cx, REPLACE_HELP).as_deref(), Some(REPLACE_HELP));
     restarts(&mut helm, cx);
     test_support::click(cx, "launcher-launch");
     assert!(

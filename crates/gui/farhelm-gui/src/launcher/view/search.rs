@@ -26,6 +26,8 @@
 //! - **A `tl:` row** applies its template to the draft through the templates' own application path, as a template
 //!   shortcut's press in the open launcher does (`crate::templates::dispatch::search_row_batch`); a template that
 //!   does not apply changes nothing, and the launcher's refusal note says why below the field.
+//!   Save as template disables both lists' template rows. A missing template still gets the
+//!   vanished-choice warning, since closing the panel won't bring it back.
 //!   While the helm cannot give its templates, `tl:` shows the helm's words in
 //!   the results instead of rows.
 //!
@@ -158,6 +160,9 @@ const SEARCH_RESULTS: &str = "launcher-search-results";
 /// A row was offered when the user chose it, but that choice no longer exists.
 pub(super) const STALE_ROW: &str =
     "That option is no longer available. Pick another from the list.";
+/// Both template lists give this reason until the panel closes (R-B589R).
+pub(super) const TEMPLATE_SAVE_PANEL_OPEN: &str =
+    "Finish or cancel saving the template before applying one.";
 
 /// The right side still needs room for the address and several agent controls to share rows.
 const MIN_WIDE_FORM_WIDTH: f32 = 650.;
@@ -271,8 +276,8 @@ pub(super) struct SearchBox {
     pub(super) pane_revealed: Option<usize>,
     /// The setup or last template that filled the form. Hand edits leave its provenance visible until Reset.
     pub(super) source: Option<SetupSource>,
-    /// Why the last row taken changed nothing (a field this launcher holds fixed, or a setup that can no longer be
-    /// launched), said below the field until the next keystroke in it, the next row taken or Reset.
+    /// Why the last pick changed nothing, shown until another edit, pick or Reset. A reason
+    /// specific to Save as template also goes away when the panel closes.
     pub(super) refusal: Option<HostSentence>,
     /// A deliberate arrow pick survives live updates until Enter can take it or explain its disappearance.
     typed_choice: Option<SearchChoice>,
@@ -480,13 +485,10 @@ impl Launcher {
         let results = self.search_results(cx);
         if let Some(index) = self.search_highlight(&results, cx) {
             self.take_search_row(results.rows[index].clone(), window, cx);
-        } else if let Some(choice) = &self.search_box.typed_choice
-            && (self.save_panel.is_none() || !matches!(choice.row, Row::Template(_)))
-        {
+        } else if let Some(choice) = &self.search_box.typed_choice {
             let reason = self.withdrawn_row_reason(&choice.row, cx);
             self.refuse_stale_choice(reason, window, cx);
-        } else if self.search_box.typed_choice.is_none()
-            && let Some(row @ Row::Recent { .. }) = results.rows.first()
+        } else if let Some(row @ Row::Recent { .. }) = results.rows.first()
             && let Some(reason) = self.pick_refusal(row, cx)
         {
             // With only unavailable setups, nothing can be preselected. Explain
@@ -511,7 +513,7 @@ impl Launcher {
         let mut results = self.search_results(cx);
         if let Some(index) = picked.position(&results, self.chosen_host(cx)) {
             self.take_search_row(results.rows.swap_remove(index), window, cx);
-        } else if self.save_panel.is_none() || !matches!(picked.row, Row::Template(_)) {
+        } else {
             let reason = self.withdrawn_row_reason(&picked.row, cx);
             self.refuse_stale_choice(reason, window, cx);
         }
@@ -544,14 +546,9 @@ impl Launcher {
         cx.notify();
     }
 
-    /// Take `row`, from Enter or a click: refuse it below the field when it would change a field this launcher holds
-    /// fixed, else make its one edit, empty the box, close the results and keep focus in the box (Custom's flags take
-    /// it instead).
+    /// Refuse an unavailable pick below the field. A successful pick empties the box, closes
+    /// the results and keeps focus in the box (Custom's flags take it instead).
     fn take_search_row(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
-        // A template pick under the save panel leaves the query and focus alone, just like a template shortcut.
-        if self.save_panel.is_some() && matches!(row, Row::Template(_)) {
-            return;
-        }
         if let Some(refusal) = self.pick_refusal(&row, cx) {
             self.search_box.refusal = Some(refusal);
             // The results would cover the reason; closing them keeps the query, and Enter opens them again.
@@ -630,17 +627,23 @@ impl Launcher {
         stale.then(|| STALE_ROW.to_owned())
     }
 
-    /// Show a disabled choice with the existing refusal. A template can still repeat a held value as a no-op.
+    /// Both lists use the same refusal for hover, assistive technology and Enter. The save panel
+    /// blocks every template, even one that would repeat a held value as a no-op.
     fn row_disabled(&self, row: &Row, cx: &App) -> Option<HostSentence> {
-        if let Row::Template(name) = row
-            && self.draft.holds(Field::Host)
-        {
-            return crate::templates::dispatch::held_row_refusal(
-                &self.draft,
-                name,
-                &self.hosts(cx),
-                cx,
-            );
+        if let Row::Template(name) = row {
+            if self.save_panel.is_some() {
+                return Some(
+                    HostSentence::new("launcher-refusal-reason").text(TEMPLATE_SAVE_PANEL_OPEN),
+                );
+            }
+            if self.draft.holds(Field::Host) {
+                return crate::templates::dispatch::held_row_refusal(
+                    &self.draft,
+                    name,
+                    &self.hosts(cx),
+                    cx,
+                );
+            }
         }
         self.held_row_reason(row)
             .map(|words| HostSentence::new("launcher-held-choice").text(words))

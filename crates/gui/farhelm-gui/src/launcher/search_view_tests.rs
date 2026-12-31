@@ -1966,7 +1966,11 @@ fn clicking_a_withdrawn_template_warns_in_both_lists(cx: &mut TestAppContext) {
     }
 }
 
-/// Save as template shows a captured draft. A click on a visible template must leave both the draft and name field alone.
+/// A disabled row's help and the refusal shown on Enter have to give the same remedy.
+const SAVING_TEMPLATE: &str = "Finish or cancel saving the template before applying one.";
+
+/// Save as template shows a captured draft. A click on a visible template must explain
+/// why the row is unavailable without moving focus away from the name being entered.
 #[gpui::test]
 fn a_template_click_leaves_the_save_panel_and_draft_untouched(cx: &mut TestAppContext) {
     let mut launch = LaunchDraft::new(Some(1), "~".into(), None);
@@ -1987,8 +1991,98 @@ fn a_template_click_leaves_the_save_panel_and_draft_untouched(cx: &mut TestAppCo
     );
     let before = draft(cx);
     test_support::click(cx, "launcher-template-partial");
+    assert_eq!(
+        cx.update(|window, cx| layers::shown_tooltip(window, cx))
+            .map(|help| help.text.to_string())
+            .as_deref(),
+        Some(SAVING_TEMPLATE)
+    );
+    assert!(read(cx, |launcher, _, _| launcher.save_panel_open()));
     assert_eq!(draft(cx), before);
     assert!(name_has_focus(cx));
+}
+
+/// Both lists have a keyboard path to a disabled template. The user needs its reason
+/// without hovering, and Cancel must remove that reason as soon as the row works again.
+#[gpui::test]
+fn enter_explains_unavailable_templates_until_save_is_canceled(cx: &mut TestAppContext) {
+    for query in ["", "tl:partial"] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = new_launcher_with_templates(&mut app, None);
+        answer_catalog(&mut helm, cx, Some(serde_json::json!([])));
+        cx.simulate_accessibility_activation();
+        test_support::redraw(cx);
+        test_support::click(cx, "launcher-save-template");
+        assert!(read(cx, |launcher, _, _| launcher.save_panel_open()));
+        let before = draft(cx);
+        test_support::click(cx, "launcher-search-box");
+        assert!(search_focused(cx));
+        let id = if query.is_empty() {
+            keys(cx, "down");
+            "launcher-template-partial"
+        } else {
+            type_in(cx, query);
+            search_option(cx, 0)
+        };
+        let nodes = test_support::frame(cx);
+        let row = nodes
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(id))
+            .unwrap();
+        assert_eq!(row.label.as_deref(), Some("Template: partial"));
+        assert_eq!(row.selected, Some(true));
+        assert!(row.disabled && !row.flags.click);
+        let tree = test_support::accessibility_tree(cx);
+        let spoken = tree.iter().find(|node| node["element_id"] == id).unwrap();
+        assert_eq!(spoken["aria"]["description"], SAVING_TEMPLATE);
+        assert_eq!(recent_help(cx, id).as_deref(), Some(SAVING_TEMPLATE));
+        assert!(search_focused(cx));
+        keys(cx, "enter");
+        assert_eq!(
+            name_of(cx, "launcher-search-refusal").as_deref(),
+            Some(SAVING_TEMPLATE)
+        );
+        assert!(!results_shown(cx));
+        assert_eq!(search_text(cx), query);
+        assert_eq!(draft(cx), before);
+        assert!(read(cx, |launcher, _, _| launcher.save_panel_open()));
+
+        click_in_body(cx, "save-template-cancel");
+        assert!(!read(cx, |launcher, _, _| launcher.save_panel_open()));
+        assert_eq!(name_of(cx, "launcher-search-refusal"), None);
+        assert_eq!(draft(cx), before);
+    }
+}
+
+/// A withdrawn choice still cannot apply after the panel closes. Keep that warning
+/// distinct from the temporary refusal for a template that's still in the list.
+#[gpui::test]
+fn closing_save_keeps_a_withdrawn_template_warning(cx: &mut TestAppContext) {
+    for query in ["", "tl:partial"] {
+        let mut app = cx.new_app();
+        let (_helm, cx) = new_launcher_with_templates(&mut app, None);
+        test_support::click(cx, "launcher-save-template");
+        assert!(read(cx, |launcher, _, _| launcher.save_panel_open()));
+        test_support::click(cx, "launcher-search-box");
+        assert!(search_focused(cx));
+        let id = if query.is_empty() {
+            "launcher-template-partial"
+        } else {
+            type_in(cx, query);
+            search_option(cx, 0)
+        };
+        // Down wraps the single result to itself, making it an explicit pick.
+        keys(cx, "down");
+        assert_eq!(selected_state(cx, id), Some(true));
+        cx.update(|_, cx| withdraw_presented_choice::<LaunchTemplate>("partial", cx));
+        settle(cx);
+        assert_eq!(name_of(cx, id), None);
+        keys(cx, "enter");
+        assert_stale_choice(cx, query);
+        keys(cx, "escape");
+        assert!(!read(cx, |launcher, _, _| launcher.save_panel_open()));
+        assert_stale_choice(cx, query);
+    }
 }
 
 /// Clearing the keyboard highlight uses one Escape press. Its repeats must leave the editable launcher open.

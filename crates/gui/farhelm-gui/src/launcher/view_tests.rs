@@ -7221,6 +7221,70 @@ fn home_end_up_and_space_in_the_host_list(cx: &mut TestAppContext) {
 
 // ---- The Command tab's declared agent type -----------------------------------------------------------------------------
 
+/// Custom supplies Yes without overwriting an explicit No. Both the question and its
+/// disabled answer need to explain the lock until the user changes the declaration.
+#[gpui::test]
+fn a_custom_command_explains_the_yolo_lock_and_keeps_the_users_answer(cx: &mut TestAppContext) {
+    use gpui::Toggled;
+
+    let reason = "Custom agents always count as YOLO.";
+    let no = "launcher-yolo-No";
+    let yes = "launcher-yolo-Yes (YOLO)";
+    let (_helm, cx) = launcher_on(cx, super::launch_tests::command_draft());
+    cx.simulate_accessibility_activation();
+    test_support::redraw(cx);
+    let description = |cx: &mut VisualTestContext, id: &str| {
+        test_support::accessibility_tree(cx)
+            .into_iter()
+            .find(|node| node["element_id"] == id)
+            .unwrap_or_else(|| panic!("missing {id}"))["aria"]["description"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let question = description(cx, "launcher-yolo");
+    let answer = description(cx, no);
+    let affirmative = description(cx, yes);
+    assert!(affirmative.contains("skips approval prompts"));
+    assert!(question.contains("trusts your answer"));
+    assert!(answer.contains("keeps safety checks"));
+    for (choice, agent) in [("c o d", Some(LaunchHarness::Codex)), ("n", None)] {
+        assert_eq!(toggled(cx, no), Some(Toggled::True));
+        click_in_body(cx, "launcher-command-agent");
+        keys(cx, "c u s");
+        keys(cx, "enter");
+        assert_eq!(draft(cx).command.agent, Some(LaunchHarness::Custom));
+        assert_eq!(toggled(cx, yes), Some(Toggled::True));
+        assert_eq!(test_support::label(cx, reason).as_deref(), Some(reason));
+        assert_eq!(description(cx, "launcher-yolo"), reason);
+        assert_eq!(description(cx, no), reason);
+        assert_eq!(description(cx, yes), reason);
+        assert!(
+            test_support::frame(cx)
+                .iter()
+                .any(|node| { node.element_id.as_deref() == Some(no) && node.disabled })
+        );
+        click_in_body(cx, no);
+        assert_eq!(toggled(cx, yes), Some(Toggled::True));
+        assert_eq!(draft(cx).command.yolo, Some(false));
+
+        click_in_body(cx, "launcher-command-agent");
+        keys(cx, choice);
+        keys(cx, "enter");
+        assert_eq!(draft(cx).command.agent, agent);
+        assert!(!has_node(cx, reason));
+        assert_eq!(description(cx, "launcher-yolo"), question);
+        assert_eq!(description(cx, no), answer);
+        assert_eq!(description(cx, yes), affirmative);
+        assert_eq!(toggled(cx, no), Some(Toggled::True));
+        assert!(
+            test_support::frame(cx)
+                .iter()
+                .any(|node| { node.element_id.as_deref() == Some(no) && !node.disabled })
+        );
+    }
+}
+
 /// The Command tab's agent type says which agent the command runs, so Farhelm can track and resume it (R-FZ2CQ: the
 /// optional declared agent type); declaring one offers the `{farhelm_args}` hint and Resume, and None takes them away
 /// again. With None selected, the visible note must explain why Resume is missing. Leaving it on screen after
