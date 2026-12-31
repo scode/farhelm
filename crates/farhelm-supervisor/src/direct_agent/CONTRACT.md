@@ -2501,6 +2501,7 @@ until the turn is stopped. The same goes for a form in lost output, a line dropp
 An answered question is kept in the transcript with its answers.
 
 enforced_by: test:claude/requests.rs::claude_form_keeps_keys_and_labels,
+test:claude/requests.rs::claude_form_answers_follow_handles,
 test:claude/requests.rs::claude_form_rejects_ambiguous_or_incomplete_input,
 test:codex/requests/tests.rs::explicit_submit_maps_choices_and_custom_answers,
 test:codex/requests/tests.rs::secret_ambiguous_and_oversized_forms_are_refused_whole,
