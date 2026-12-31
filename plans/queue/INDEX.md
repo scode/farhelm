@@ -2,7 +2,7 @@
 
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
-- [in-flight 44bc83] `claude-conversation.md` — Use Claude Code in the Farhelm agent pane.
+- [complete] `claude-conversation.md` — Use Claude Code in the Farhelm agent pane.
 - [pending] `launcher-validation-errors.md` — Trim pasted model IDs (including custom-agent hand-off), validate model syntax and OpenCode providers early, show exact Restart with command errors, and validate relative, empty, and ~user folders locally with plain wording. (after `launcher-recents-and-waits.md`)
 - [pending] `antigravity-restart-history.md` — Recover earlier Antigravity messages on Restart when Farhelm has no conversation to carry.
 - [pending] `launcher-search-and-lists-polish.md` — Reopen focused Folder and Repository lists on click (and Repository on Up/Down), preserve launcher search and dropdown state across app switches, improve search empty reasons, recent-setup/agent/host matching, sandbox recipe hover sizes, and Host picker wrapping, and fix the managed-checkout guide's repository suggestions description. (after `launcher-validation-errors.md`)
