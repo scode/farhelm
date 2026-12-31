@@ -242,7 +242,8 @@ A missing Bash at the shim still produces its exec sentinel (an **error** classi
 
 enforced_by:
 test:crates/farhelm/tests/e2e/command_shell.rs::a_missing_command_program_exits_127_without_an_exec_failure_sentinel,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::claude_readiness_binds_the_wrapped_command
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::claude_readiness_binds_the_wrapped_command,
+test:crates/farhelm-proto/src/launch.rs::claude_adapter_command_reserves_one_whole_argument
 
 ### R-TP897: One launch path
 

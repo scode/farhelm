@@ -1364,6 +1364,25 @@ pub fn check_wrapper_prefix_shape(words: Option<&[String]>) -> Result<(), String
     Ok(())
 }
 
+/// The literal command the helm can show for approval and the supervisor
+/// can reconstruct before filling the last word (R-9GVWJ). Model, effort
+/// and permissions travel over the adapter protocol.
+///
+/// Only this command reserves the adapter slot. Reserving it in the
+/// general wrapper check could break an unrelated saved launch. Callers
+/// composing a new launch still apply [`check_wrapper_prefix`]'s limits.
+pub fn claude_adapter_command(prefix: Option<&[String]>) -> Result<Vec<String>, String> {
+    const SLOT: &str = "{claude_adapter}";
+    check_wrapper_prefix_shape(prefix)?;
+    let words = prefix.unwrap_or_default();
+    if words.iter().any(|word| word == SLOT) {
+        return Err("wrapper prefix cannot contain {claude_adapter}".into());
+    }
+    let mut argv = words.to_vec();
+    argv.extend(["node", "--", SLOT].map(String::from));
+    Ok(argv)
+}
+
 /// Keep the editor's literal shape oracle separate from raw spelling recovery.
 ///
 /// NUL must be checked before parsing: a comment can remove it from the literal words.
@@ -2041,6 +2060,33 @@ mod tests {
             );
             super::check_wrapper_prefix(Some(&raw)).unwrap();
         }
+    }
+
+    /// The wrapper is raw shell source. Only the final argument belongs
+    /// to the supervisor, even when the wrapper mentions the same text.
+    #[test]
+    fn claude_adapter_command_reserves_one_whole_argument() {
+        use super::claude_adapter_command;
+
+        let prefix = ["LABEL='{claude_adapter}'".into(), "wrap".into()];
+        assert_eq!(
+            claude_adapter_command(Some(&prefix)).unwrap(),
+            [
+                "LABEL='{claude_adapter}'",
+                "wrap",
+                "node",
+                "--",
+                "{claude_adapter}"
+            ]
+        );
+        assert_eq!(
+            claude_adapter_command(None).unwrap(),
+            ["node", "--", "{claude_adapter}"]
+        );
+        let ambiguous = ["wrap".into(), "{claude_adapter}".into()];
+        super::check_wrapper_prefix(Some(&ambiguous)).unwrap();
+        assert!(claude_adapter_command(Some(&ambiguous)).is_err());
+        assert!(claude_adapter_command(Some(&[])).is_err());
     }
 
     /// Why: an oversized prefix saved by a live helm would make its own configuration export
