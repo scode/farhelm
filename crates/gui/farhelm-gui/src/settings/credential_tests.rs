@@ -272,6 +272,7 @@ fn credential_edit_returns_to_the_row_or_its_neighbour(cx: &mut TestAppContext) 
     show_credentials(&mut helm, cx, catalog(&names));
     for exit in ["credential-back", "credential-cancel", "credential-save"] {
         press(cx, "credential-edit-beta");
+        fill(cx, "credential-secret", "fixture");
         press(cx, exit);
         if exit == "credential-save" {
             let (id, method, _, _) = one_command(&mut helm);
@@ -395,10 +396,10 @@ fn a_hidden_delete_refusal_stops_close_without_a_save_warning(cx: &mut TestAppCo
     assert_eq!(label_of(cx, "credential-error").as_deref(), Some(reason));
 }
 
-/// A failed Save with a blank replacement leaves no draft to mark. The sidebar warns until
-/// Close shows the error, even if nobody returned to Credentials after the reply.
+/// A blank replacement can look like a delivery retry (R-4G1V6). The editor must disable
+/// Save, and the close question's separate Save must refuse a whitespace draft locally.
 #[gpui::test]
-fn close_reveals_a_clean_credential_refusal_behind_search(cx: &mut TestAppContext) {
+fn blank_replacements_disable_save_and_whitespace_blocks_close(cx: &mut TestAppContext) {
     let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
     show_credentials(
         &mut helm,
@@ -406,28 +407,26 @@ fn close_reveals_a_clean_credential_refusal_behind_search(cx: &mut TestAppContex
         json!([entry("alpha", "github_token", 1, &[])]),
     );
     press(cx, "credential-edit-alpha");
-    press(cx, "credential-save");
-    let (id, method, _, _) = one_command(&mut helm);
-    assert_eq!(method, Method::Put);
-    click(cx, "settings-search-field");
-    cx.simulate_input("github tokens");
-    settle(cx);
-    assert!(drawn(
-        cx,
-        "settings-result-credentials-credentials-add-github"
-    ));
-    let reason = "alpha no longer exists";
-    helm.reply(id, 409, Some(json!(reason)));
-    settle(cx);
+    assert_eq!(available(cx, "credential-save"), Some(false));
+    click(cx, "credential-save");
+    assert_eq!(sent(&mut helm), []);
+    fill(cx, "credential-secret", "fixture");
+    assert_eq!(available(cx, "credential-save"), Some(true));
+    fill(cx, "credential-secret", "   ");
+    assert_eq!(secret(cx).1, "   ");
+    assert_eq!(available(cx, "credential-save"), Some(false));
+    click(cx, "credential-save");
+    assert_eq!(sent(&mut helm), []);
     assert!(!drawn(cx, "credential-error"));
-    let row = section_button(Section::Credentials);
-    let warning = label_of(cx, row).expect("Credentials matches the search");
-    assert!(warning.ends_with(", save failed)"), "{warning}");
-    click(cx, "settings-footer-close");
-    assert_eq!(label_of(cx, "credential-error").as_deref(), Some(reason));
-    assert_eq!(label_of(cx, row).as_deref(), Some("Credentials"));
-    click(cx, "settings-footer-close");
-    assert!(!drawn(cx, "settings-footer-close"));
+
+    super::tests::ask_to_close_over_a_draft(cx);
+    click(cx, "prompt-confirm");
+    assert_eq!(sent(&mut helm), []);
+    assert_eq!(
+        label_of(cx, "credential-error").as_deref(),
+        Some("a credential value is required")
+    );
+    assert_eq!(secret(cx).1, "   ", "the refused draft stays open");
 }
 
 /// A click that did not take keyboard focus must not steal it on return (R-DK175).
@@ -548,12 +547,12 @@ fn ordinary_missed_delivery_returns_to_edit_with_a_visible_warning(cx: &mut Test
     assert!(pinned.bottom() <= bounds(cx, DIALOG_BODY).top());
     assert_eq!(
         label_of(cx, warning).as_deref(),
-        Some("Credential saved with delivery warnings. See details at the top of this page.")
+        Some("Saved ci-token with delivery warnings. See details at the top of this page.")
     );
     assert_eq!(
         label_of(cx, "credentials-delivery-retry").as_deref(),
         Some(
-            "Farhelm retries delivery when a host reconnects. To retry now, edit the credential, enter the token again, and save."
+            "Farhelm retries delivery when a host reconnects. To retry now, replace the credential again or choose Retry from the host's menu in the main window's Hosts panel."
         )
     );
     assert_eq!(
@@ -605,6 +604,10 @@ fn resume_stays_above_retained_delivery_failures(cx: &mut TestAppContext) {
 }
 
 // ---- Closing while work is out -------------------------------------------------------------------------------------
+
+/// The overview must identify the token even when its pinned warning is out of the reader's context.
+const MISSED_EXAMPLE_LINE: &str =
+    "Saved ci-token, but couldn't deliver to Example host: could not install the agent settings";
 
 /// The answer a replacement of `ci-token` gets when the helm saved it but could not deliver it to Example host.
 fn missed_example_host() -> Value {
@@ -670,10 +673,10 @@ fn a_later_credential_save_leaves_focus_in_search(cx: &mut TestAppContext) {
     assert_eq!(sent(&mut helm), []);
 }
 
-/// A later editor can retire the delivery report while the last approved write is still out.
-/// The missed delivery still prevents closing, but pointing to an empty list would be misleading.
+/// A close that missed hosts has to stay open even if the user cancels another edit
+/// while the last approved write is out. The overview must still explain why.
 #[gpui::test]
-fn cancelling_another_edit_retires_the_delivery_report_during_a_closing_save(
+fn cancelling_another_edit_preserves_the_delivery_report_during_a_closing_save(
     cx: &mut TestAppContext,
 ) {
     use crate::test_support::{meta, one_command};
@@ -716,8 +719,8 @@ fn cancelling_another_edit_retires_the_delivery_report_during_a_closing_save(
     press(cx, "credentials-add-endpoint");
     press(cx, "credential-cancel");
     let (refresh, _) = one_command(&mut helm, Method::Get, "/api/credentials");
-    // Cancel clears the list immediately. Its catalog refresh queues behind Add.
-    assert!(!drawn(cx, "credentials-undelivered-0"));
+    // The report must already be back while the catalog refresh queues behind Add.
+    assert!(drawn(cx, "credentials-undelivered-0"));
     let body = add.body.clone().expect("registration");
     let id = body["id"].as_str().expect("agent id");
     helm.push(CollectionChanges {
@@ -732,10 +735,17 @@ fn cancelling_another_edit_retires_the_delivery_report_during_a_closing_save(
     helm.reply(add.id, 201, Some(body));
     settle(cx);
     assert!(any_open(cx));
-    assert!(!drawn(cx, "settings-close-outcome"));
+    // Cancel counts as moving on. The closing Save can still point to the
+    // report, even though the catalog refresh hasn't come back yet.
+    let outcome = super::tests::close_outcome(cx);
+    assert!(
+        outcome.contains("Credentials") && outcome.contains("hosts"),
+        "{outcome}"
+    );
     helm.reply(refresh, 200, Some(catalog));
     settle(cx);
-    assert!(!drawn(cx, "settings-close-outcome"));
+    assert_eq!(super::tests::close_outcome(cx), outcome);
+    assert!(drawn(cx, "credentials-undelivered-0"));
     assert_eq!(sent(&mut helm), []);
 }
 
@@ -782,7 +792,7 @@ fn missed_hosts_do_not_interrupt_search(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "credential-editor"));
     assert_eq!(
         label_of(cx, "credentials-undelivered-0").as_deref(),
-        Some("Saved, but couldn't deliver to Example host: could not install the agent settings")
+        Some(MISSED_EXAMPLE_LINE)
     );
     assert_eq!(sent(&mut helm), []);
 }
@@ -1542,13 +1552,9 @@ fn a_new_credential_saves_its_name_kind_and_secret_and_the_list_reads_again(
     assert!(painted(cx).contains("ci-token"));
 }
 
-/// R-4G1V6: "Settings never returns a saved secret", the name and kind cannot change, "An empty replacement keeps the
-/// saved value". R-JTP60 requires a saved credential that missed hosts to leave the editor closed and cleared.
-/// Edit shows the name read-only and an empty secret;
-/// Save sends `PUT /api/credentials/ci-token` with only the typed secret; an answer listing a host it did not reach
-/// closes the editor and shows "Saved, but couldn't deliver to Example host: could not install the agent settings"; a
-/// second replacement left blank sends an empty secret (the helm keeps the saved value), and its answer with no
-/// failures clears the line; with the line shown again, Edit and Back clear it too.
+/// Replacing a token sends only the new secret, and even a
+/// save that missed a host clears the editor. Back from a second edit leaves the
+/// warning intact until a replacement of that credential reports no failures (R-JTP60).
 #[gpui::test]
 fn a_replacement_sends_only_the_secret_and_shows_the_hosts_it_did_not_reach(
     cx: &mut TestAppContext,
@@ -1582,77 +1588,148 @@ fn a_replacement_sends_only_the_secret_and_shows_the_hosts_it_did_not_reach(
         (Method::Put, "/api/credentials/ci-token")
     );
     assert_eq!(body, json!({ "secret": "fictional-replacement" }));
-    let replaced = entry("ci-token", "github_token", 2, &[]);
-    helm.reply(
-        id,
-        200,
-        Some(json!({ "credential": replaced, "delivery_failures": [
-            { "host": "Example host", "reason": "could not install the agent settings" }] })),
-    );
+    helm.reply(id, 200, Some(missed_example_host()));
     settle(cx);
     assert!(!drawn(cx, "credential-editor"));
+    let replaced = entry("ci-token", "github_token", 2, &[]);
+    refresh_catalog(&mut helm, cx, json!([replaced]));
     assert_eq!(
         label_of(cx, "credentials-undelivered-0").as_deref(),
-        Some("Saved, but couldn't deliver to Example host: could not install the agent settings")
+        Some(MISSED_EXAMPLE_LINE)
     );
-    let (id, _, _, _) = one_command(&mut helm);
-    helm.reply(id, 200, Some(json!([replaced.clone()])));
-    settle(cx);
 
     press(cx, "credential-edit-ci-token");
-    reach(cx, "credential-save");
-    keys(cx, "space");
-    let (id, _, _, body) = one_command(&mut helm);
-    assert_eq!(
-        body,
-        json!({ "secret": "" }),
-        "a blank replacement keeps the saved value"
-    );
-    helm.reply(
-        id,
-        200,
-        Some(json!({ "credential": replaced, "delivery_failures": [] })),
-    );
-    settle(cx);
-    assert!(!drawn(cx, "credentials-delivery-warning"));
-    assert!(
-        !drawn(cx, "credentials-undelivered-0"),
-        "a delivered save clears the line"
-    );
-    let (id, _, _, _) = one_command(&mut helm);
-    helm.reply(id, 200, Some(json!([replaced.clone()])));
-    settle(cx);
-
-    // Lines shown again, then Edit and Back: closing an editor clears them, as the old app's Back did.
-    press(cx, "credential-edit-ci-token");
-    reach(cx, "credential-save");
-    keys(cx, "space");
-    let (id, _, _, _) = one_command(&mut helm);
-    helm.reply(
-        id,
-        200,
-        Some(
-            json!({ "credential": replaced.clone(), "delivery_failures": [
-            { "host": "Example host", "reason": "could not install the agent settings" }] }),
-        ),
-    );
-    settle(cx);
-    assert!(
-        drawn(cx, "credentials-undelivered-0"),
-        "the premise: the line shows again"
-    );
-    let (id, _, _, _) = one_command(&mut helm);
-    helm.reply(id, 200, Some(json!([replaced.clone()])));
-    settle(cx);
-    press(cx, "credential-edit-ci-token");
+    assert_eq!(secret(cx), (String::new(), String::new()));
     press(cx, "credential-back");
-    let (id, _, _, _) = one_command(&mut helm);
-    helm.reply(id, 200, Some(json!([replaced])));
-    settle(cx);
-    assert!(
-        !drawn(cx, "credentials-undelivered-0"),
-        "Back cleared the line"
+    refresh_catalog(&mut helm, cx, json!([replaced]));
+    assert_eq!(
+        label_of(cx, "credentials-undelivered-0").as_deref(),
+        Some(MISSED_EXAMPLE_LINE)
     );
+    assert!(drawn(cx, "credentials-delivery-warning"));
+
+    press(cx, "credential-edit-ci-token");
+    fill(cx, "credential-secret", "fictional-retry");
+    press(cx, "credential-save");
+    let (id, body) =
+        crate::test_support::one_command(&mut helm, Method::Put, "/api/credentials/ci-token");
+    assert_eq!(body, json!({"secret": "fictional-retry"}));
+    let delivered = entry("ci-token", "github_token", 3, &[]);
+    helm.reply(
+        id,
+        200,
+        Some(json!({"credential": delivered, "delivery_failures": []})),
+    );
+    settle(cx);
+    refresh_catalog(&mut helm, cx, json!([delivered]));
+    assert!(!drawn(cx, "credentials-delivery-warning"));
+    assert!(!drawn(cx, "credentials-undelivered-0"));
+}
+
+/// Every return to the overview reads the catalog again. Check the report after
+/// that read so a refresh that accidentally drops the warning fails the test.
+fn refresh_catalog(helm: &mut FakeHelm, cx: &mut VisualTestContext, catalog: Value) {
+    let (read, _) = crate::test_support::one_command(helm, Method::Get, "/api/credentials");
+    helm.reply(read, 200, Some(catalog));
+    settle(cx);
+    assert!(!drawn(cx, "credential-editor"));
+}
+
+/// A successful write to another credential says nothing about the missed hosts.
+/// A new failure supersedes the whole report, including which Delete clears it.
+#[gpui::test]
+fn only_resolving_the_reported_credential_clears_its_warning(cx: &mut TestAppContext) {
+    use crate::test_support::one_command;
+
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    show_credentials(
+        &mut helm,
+        cx,
+        json!([entry("ci-token", "github_token", 1, &[])]),
+    );
+    press(cx, "credential-edit-ci-token");
+    fill(cx, "credential-secret", "fixture");
+    press(cx, "credential-save");
+    let (save, _) = one_command(&mut helm, Method::Put, "/api/credentials/ci-token");
+    let report = missed_example_host();
+    let ci = &report["credential"];
+    helm.reply(save, 200, Some(report.clone()));
+    settle(cx);
+    refresh_catalog(&mut helm, cx, json!([ci]));
+    // The banner and the only host line must agree even after another credential
+    // takes over the report. Appending the new failure would leave a stale line.
+    let check_report = |cx: &mut VisualTestContext, name: &str, line: &str| {
+        assert_eq!(
+            label_of(cx, "credentials-undelivered-0").as_deref(),
+            Some(line)
+        );
+        assert!(!drawn(cx, "credentials-undelivered-1"));
+        assert!(
+            label_of(cx, "credentials-delivery-warning")
+                .unwrap()
+                .contains(name)
+        );
+    };
+    check_report(cx, "ci-token", MISSED_EXAMPLE_LINE);
+
+    press(cx, "credentials-add-github");
+    fill(cx, "credential-name", "other");
+    fill(cx, "credential-secret", "fixture");
+    press(cx, "credential-save");
+    let (add, _) = one_command(&mut helm, Method::Post, "/api/credentials");
+    let other = entry("other", "github_token", 1, &[]);
+    helm.reply(add, 201, Some(other.clone()));
+    settle(cx);
+    refresh_catalog(&mut helm, cx, json!([ci, other]));
+    check_report(cx, "ci-token", MISSED_EXAMPLE_LINE);
+
+    press(cx, "credential-edit-other");
+    fill(cx, "credential-secret", "replacement");
+    press(cx, "credential-save");
+    let (save, _) = one_command(&mut helm, Method::Put, "/api/credentials/other");
+    let other = entry("other", "github_token", 2, &[]);
+    helm.reply(
+        save,
+        200,
+        Some(json!({"credential": other, "delivery_failures": []})),
+    );
+    settle(cx);
+    refresh_catalog(&mut helm, cx, json!([ci, other]));
+    check_report(cx, "ci-token", MISSED_EXAMPLE_LINE);
+
+    press(cx, "credential-edit-other");
+    fill(cx, "credential-secret", "next");
+    press(cx, "credential-save");
+    let (save, _) = one_command(&mut helm, Method::Put, "/api/credentials/other");
+    let other = entry("other", "github_token", 3, &[]);
+    helm.reply(
+        save,
+        200,
+        Some(json!({"credential": other, "delivery_failures": [
+            {"host": "Second host", "reason": "offline"}
+        ]})),
+    );
+    settle(cx);
+    refresh_catalog(&mut helm, cx, json!([ci, other]));
+    let second = "Saved other, but couldn't deliver to Second host: offline";
+    check_report(cx, "other", second);
+
+    press(cx, "credential-edit-ci-token");
+    delete_credential(cx);
+    let (delete, _) = one_command(&mut helm, Method::Delete, "/api/credentials/ci-token");
+    helm.reply(delete, 200, Some(json!({})));
+    settle(cx);
+    refresh_catalog(&mut helm, cx, json!([other]));
+    check_report(cx, "other", second);
+
+    press(cx, "credential-edit-other");
+    delete_credential(cx);
+    let (delete, _) = one_command(&mut helm, Method::Delete, "/api/credentials/other");
+    helm.reply(delete, 200, Some(json!({})));
+    settle(cx);
+    refresh_catalog(&mut helm, cx, json!([]));
+    assert!(!drawn(cx, "credentials-delivery-warning"));
+    assert!(!drawn(cx, "credentials-undelivered-0"));
 }
 
 /// Reading the end of a refusal by keyboard must leave the write-only token
@@ -2142,7 +2219,7 @@ fn back_and_cancel_wait_for_a_save_or_delete(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "credential-editor"), "the done save closes it");
     assert_eq!(
         label_of(cx, "credentials-undelivered-0").as_deref(),
-        Some("Saved, but couldn't deliver to Example host: could not install the agent settings"),
+        Some(MISSED_EXAMPLE_LINE),
         "and its delivery failures reach the overview"
     );
     let (read, _, _, _) = one_command(&mut helm);

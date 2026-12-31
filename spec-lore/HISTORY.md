@@ -7,6 +7,15 @@ removing a cited rule; nothing here is a current rule.
 The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
 where a later entry describes one of those decisions at more length, it repeats the date.
 
+## Credential delivery reports in Settings
+
+- 2026-12-31 (R-4G1V6, R-JTP60, R-GS2BM) An empty replacement could look like a successful retry because it cleared the
+  warning without sending anything to the hosts. The maintainer confirmed blocking blank replacements in Settings while
+  keeping the helm API unchanged. The report stays until that credential is deleted or replaced without failures, or a
+  newer report takes its place. Since it can outlast unrelated edits, the maintainer wanted the credential named in the
+  banner and each host's line, with help explaining both ways to retry (replace it again or choose Retry in Hosts). See
+  plan `credential-save-and-close-guards`.
+
 ## Recipe messages after configuration import
 
 - 2026-12-31 (R-5YFKT, R-YBFYG) An import can restore a deleted recipe without going through the editor, leaving a

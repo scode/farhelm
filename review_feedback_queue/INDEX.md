@@ -1607,10 +1607,6 @@ consequences.
   connected host, no message names the way to resend them, Save is unavailable, and the host's Credentials page shows
   nothing wrong.
 
-- [`blank-credential-save-looks-like-retry.md`](blank-credential-save-looks-like-retry.md) — A replaced token that
-  missed a host leaves a line that doesn't name the token. Pressing Save again with the field empty closes as success
-  and sends nothing.
-
 - [`saved-secret-cannot-be-checked.md`](saved-secret-cannot-be-checked.md) — The credential, Tensorlake key and ntfy
   token fields show only dots with no Show button, so a wrong paste is noticed only when an agent fails; the SSH sign-in
   box has one.

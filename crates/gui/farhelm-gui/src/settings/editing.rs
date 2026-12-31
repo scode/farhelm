@@ -1490,19 +1490,6 @@ impl SettingsDialog {
             .iter()
             .find(|r| &r.section == section && self.needs_warning(r, cx))
             .cloned()
-            .or_else(|| {
-                // Navigation is built before the footer clears the mark. Don't show a warning
-                // in the very frame that shows the reason. Close still waits for the actual draw.
-                if *section != Section::Credentials
-                    || (self.shown == Section::Credentials && !self.search.active())
-                {
-                    return None;
-                }
-                match self.unseen_credential_refusal(cx)? {
-                    (credentials::FailedAction::Save, refusal) => Some(refusal),
-                    (credentials::FailedAction::Delete, _) => None,
-                }
-            })
     }
 
     /// The reload can leave the draft clean. Discard or a later save can also do that without drawing
@@ -1525,23 +1512,16 @@ impl SettingsDialog {
             .iter()
             .find(|r| self.needs_warning(r, cx))
             .cloned()
-            .or_else(|| {
-                self.unseen_credential_refusal(cx)
-                    .map(|(_, refusal)| refusal)
-            })
+            .or_else(|| self.unseen_credential_refusal(cx))
     }
 
-    /// Direct Save and Delete bypass the page save loop. Both the sidebar and Close need to
-    /// check the editor itself when search can hide the reply and there's no draft to mark.
-    fn unseen_credential_refusal(
-        &self,
-        cx: &App,
-    ) -> Option<(credentials::FailedAction, CloseRefusal)> {
+    /// A refused Save leaves a draft. Delete can fail on a clean editor hidden
+    /// behind search, so Close still needs to reveal that error (R-NS0X3).
+    fn unseen_credential_refusal(&self, cx: &App) -> Option<CloseRefusal> {
         let editor = self.credentials.as_ref()?.read(cx).editor()?;
         let view = editor.read(cx);
-        let action = view.unseen_error()?;
-        (view.edit_state(cx) == EditState::Clean)
-            .then(|| (action, CloseRefusal::edit(&Edit::Credential(editor))))
+        (view.unseen_delete_refusal() && view.edit_state(cx) == EditState::Clean)
+            .then(|| CloseRefusal::edit(&Edit::Credential(editor)))
     }
 
     /// The shown page is being drawn, not covered by search results, so a refusal waiting on it counts as seen. Called
