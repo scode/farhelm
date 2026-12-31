@@ -86,6 +86,10 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Show context after compaction.** Refresh the context meter as soon as `/compact` finishes without another model
+  turn. Follow [Context after compaction](efforts/direct-agent-experience.md#context-after-compaction). Effort:
+  `efforts/direct-agent-experience.md`. Plan: `plans/queue/context-after-compact.md`.
+
 ## Plan follow-ups
 
 - **Sleeping-host YOLO answers in Restart with…/Replace with… and waiting templates.** In Restart with… and Replace
