@@ -63,12 +63,12 @@ pub(super) struct Query {
 impl Query {
     /// The host has resolved these paths before handing the initial
     /// checkpoint to the runtime. Don't look them up again on adoption.
-    pub(super) fn new(run_tag: u64, cli: String, npm_root: String) -> Self {
+    pub(super) fn new(run_tag: u64, installation: probe::Installation) -> Self {
         Self {
             adapter_version: wire::VERSION,
             run_tag,
-            cli,
-            npm_root,
+            cli: installation.cli,
+            npm_root: installation.root,
             initial_id: None,
             queue: Default::default(),
             session: String::new(),
@@ -317,7 +317,7 @@ impl Query {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::direct_agent::driver::DirectAgentDriver;
     use crate::direct_agent::{
@@ -342,6 +342,68 @@ pub(super) mod tests {
         }
     }
 
+    /// Keep these paths stable across runs of the fixture writer.
+    fn installation() -> probe::Installation {
+        probe::Installation {
+            cli: "/bin/claude".into(),
+            root: "/global".into(),
+        }
+    }
+
+    /// The service's login wrapper can select different programs from
+    /// the supervisor's PATH. Restore the runtime before Load and
+    /// inspect both writes to catch a second lookup or swapped paths.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn check_probed_start(
+        plan: LaunchPlan,
+        found: probe::Installation,
+        root: &str,
+        cli: &str,
+    ) {
+        let driver = Box::new(Query::new(1, found));
+        let mut core = Core::fresh(plan, PROTOCOL_CLAUDE, driver, vec![]);
+        let blob = checkpoint::encode(core.checkpoint_body());
+        let saved = checkpoint::decode(&blob).unwrap();
+        let driver = Box::new(Query::restore(saved.driver.clone()).unwrap());
+        let mut next = Core::restore(saved, 0, driver, PROTOCOL_CLAUDE).unwrap();
+        assert!(next.begin(10));
+        assert!(next.assign(0));
+        let (start, bytes) = next.next_unsent().unwrap();
+        let load: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(load["op"], "load");
+        assert_eq!(load["root"], root);
+        next.mark_sent(start);
+        checkpoint::tests::stdout(
+            &mut next,
+            b"{\"v\":1,\"type\":\"loaded\",\"version\":\"0.3.354\"}\n",
+            20,
+        );
+        assert!(next.assign(bytes.len() as u64));
+        let (_, bytes) = next.next_unsent().unwrap();
+        let open: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(open["op"], "open");
+        assert_eq!(open["cli"], cli);
+    }
+
+    /// The initial checkpoint has no journal entry to cross-check.
+    /// Neither path may point into the project on adoption.
+    #[farhelm_testtrace::test]
+    fn adoption_checks_installation_before_load() {
+        let mut core = launch_core(None);
+        let saved = checkpoint::decode(&checkpoint::encode(core.checkpoint_body())).unwrap();
+        assert!(saved.intents.is_empty());
+        Query::restore(saved.driver.clone())
+            .unwrap()
+            .restore_prompts(&mut saved.clone())
+            .unwrap();
+        for field in ["cli", "npm_root"] {
+            let mut changed = saved.clone();
+            changed.driver[field] = format!("{}/node_modules/tool", saved.plan.cwd).into();
+            let mut driver = Query::restore(changed.driver.clone()).unwrap();
+            assert!(driver.restore_prompts(&mut changed).is_err(), "{field}");
+        }
+    }
+
     /// A new conversation starts with a launch prompt. A resume
     /// must never replay one, even before the first checkpoint.
     fn launch_core(resume: Option<&str>) -> Core {
@@ -351,7 +413,7 @@ pub(super) mod tests {
             initial_prompt: resume.is_none().then(|| "fix the build".into()),
             ..fixture_plan()
         };
-        let driver = Query::new(1, "/bin/claude".into(), "/global".into());
+        let driver = Query::new(1, installation());
         Core::fresh(plan, PROTOCOL_CLAUDE, Box::new(driver), vec![])
     }
 
@@ -827,7 +889,7 @@ pub(super) mod tests {
             ..fixture_plan()
         };
         let mut out = Effects::observed(10);
-        let mut q = Query::new(1, "/bin/claude".into(), "/global".into());
+        let mut q = Query::new(1, installation());
         if plan.initial_prompt.is_some() {
             q.set_initial_id("launch".into());
         }

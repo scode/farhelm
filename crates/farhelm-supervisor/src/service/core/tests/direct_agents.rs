@@ -118,8 +118,12 @@ async fn claude_readiness_binds_the_wrapped_command() {
             .prepare_claude(&plan, wrapper, argv.clone(), deadline())
             .await
             .unwrap();
-        assert_eq!(found.cli, "/cli");
-        assert_eq!(found.root, "/global");
+        crate::direct_agent::claude::tests::check_probed_start(
+            plan.clone(),
+            found,
+            "/global",
+            "/cli",
+        );
         assert_eq!(filled[..filled.len() - 1], argv[..argv.len() - 1]);
         assert_eq!(filled.last().unwrap(), asset.to_str().unwrap());
         assert_eq!(

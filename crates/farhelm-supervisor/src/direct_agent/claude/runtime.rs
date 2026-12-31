@@ -317,7 +317,6 @@ impl Query {
         plan: &LaunchPlan,
         record: &PromptRecord,
     ) -> Result<(), String> {
-        let valid_path = |s: &str| s.starts_with('/') && s.len() <= 4096 && !s.contains('\0');
         let valid_session = match self.setup {
             Setup::NotStarted => self.session.is_empty(),
             _ => {
@@ -329,8 +328,8 @@ impl Query {
                         .is_none_or(|id| id == &self.session)
             }
         };
-        if !valid_path(&self.cli)
-            || !valid_path(&self.npm_root)
+        if !super::probe::valid_path(&plan.cwd, &self.cli)
+            || !super::probe::valid_path(&plan.cwd, &self.npm_root)
             || !valid_session
             || self
                 .failure

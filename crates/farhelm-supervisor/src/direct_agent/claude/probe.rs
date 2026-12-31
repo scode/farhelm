@@ -55,8 +55,29 @@ enum Reply {
 /// don't retain arbitrary output from the user's wrapper.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Installation {
-    pub(crate) cli: String,
-    pub(crate) root: String,
+    pub(super) cli: String,
+    pub(super) root: String,
+}
+
+/// Before the first write, the checkpoint alone supplies the paths
+/// for Load and Open. Require the same spelling readiness accepted,
+/// without consulting the current filesystem on adoption.
+pub(super) fn valid_path(cwd: &str, path: &str) -> bool {
+    let cwd = Path::new(cwd);
+    let p = Path::new(path);
+    // An ancestor's node_modules can supply project dependencies too.
+    p.is_absolute()
+        && path.len() <= 4096
+        && !path.chars().any(char::is_control)
+        && !path
+            .split('/')
+            .skip(1)
+            .any(|s| matches!(s, "" | "." | ".."))
+        && !p.starts_with(cwd)
+        && !cwd
+            .ancestors()
+            .skip(1)
+            .any(|dir| p.starts_with(dir.join("node_modules")))
 }
 
 /// Run only after destination trust and wrapper authorization. The
@@ -145,26 +166,8 @@ pub(super) fn check(plan: &LaunchPlan, bytes: &[u8]) -> Result<Installation, &'s
                     cwd,
                 },
             )?;
-            // Refuse project dependencies even for a session opened
-            // below the folder where npm installed them.
-            let cwd = Path::new(&plan.cwd);
-            for path in [&root, &cli] {
-                let p = Path::new(path);
-                if !p.is_absolute()
-                    || p.starts_with(cwd)
-                    || cwd
-                        .ancestors()
-                        .skip(1)
-                        .any(|dir| p.starts_with(dir.join("node_modules")))
-                    || path.len() > 4096
-                    || path.chars().any(char::is_control)
-                    || path
-                        .split('/')
-                        .skip(1)
-                        .any(|s| matches!(s, "" | "." | ".."))
-                {
-                    return Err(INVALID);
-                }
+            if !valid_path(&plan.cwd, &root) || !valid_path(&plan.cwd, &cli) {
+                return Err(INVALID);
             }
             Ok(Installation { cli, root })
         }
