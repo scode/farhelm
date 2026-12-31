@@ -717,7 +717,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   (R-HCKBW), keeping any possible bypass warning without confirming the mode (older checkpoints, title mismatch,
   post-gap read, and ignored `rawInput` and `_meta` in detail). Omit optional times before refusing an otherwise
   admissible request for size. On Claude (Farhelm) require the session folder, origin, exact tool and whole input to fit
-  together. Deny incomplete or oversized requests and fail on ambiguous SDK request IDs (details below).
+  together. Allow only the exact live call once. Withdraw on abort, lost output or exit. Deny incomplete or oversized
+  requests and fail on ambiguous SDK request IDs (supported actions and receipts in detail).
 
 **The protocol**
 
@@ -1608,6 +1609,14 @@ separate from the action. The rule can name an alias and come from a different s
 folder, requesting agent, tool, server details, blocked path, prompt, reason, rule and complete input together whenever
 supplied. Charge the quoted request against the pending permission budget. Never shorten it to fit.
 
+For a child Write require an absolute file path and the entire contents. No other input fields. Keep each request
+independent even when children share a tool ID. A child request alone leaves the root open to prompts. Deny other
+actions, requests requiring decline by default and requests before setup completes. Keep up to eight pending decisions
+and outstanding Allow receipts combined. Pending requests share 256 KiB. Only the live adapter callback can apply Allow
+once, with the unchanged input and no saved grants. A Stop targeting that request denies it alone. Checkpoint the choice
+with the reply (R-650Q4). Withdraw on callback cancellation, failure, lost output or exit. Warn if the adapter declines
+an approval or the exchange ends without confirming it. Receipt doesn't mean the tool ran.
+
 **Codex (Farhelm).** Keep one table of pending server requests per run, forms included (R-FW5K0). A second request with
 an outstanding server ID makes a reply ambiguous, even from another thread or for an unsupported method. Fail the
 exchange without answering it. Give each request a fresh local handle even if Codex reuses an ID after settlement.
@@ -1815,7 +1824,9 @@ test:claude/requests.rs::malformed_requests_remain_addressable,
 test:claude/requests.rs::server_names_do_not_identify_questions, test:claude/mod.rs::unchecked_call_is_denied_once,
 test:claude/requests.rs::permission_separates_action_from_prompt,
 test:claude/requests.rs::root_permission_keeps_the_rule_and_input,
-test:claude/requests.rs::permission_charges_the_displayed_action,
+test:claude/requests.rs::permission_charges_the_displayed_action, test:claude/mod.rs::independent_child_approvals,
+test:claude/mod.rs::child_approval_budget_and_gap, test:claude/mod.rs::adoption_preserves_the_assigned_approval,
+test:claude/mod.rs::approval_receipt_releases_one_slot, test:claude/mod.rs::child_write_requires_the_complete_action,
 test:claude/requests.rs::ask_rule_keeps_its_own_origin, test:claude-v1.test.mjs::ask rule context stays separate from
 the tool input, test:codex/recovery.rs::descending_pages_stop_at_the_open_turn_and_merge_by_both_ids,
 test:codex/recovery.rs::live_snapshots_win_except_for_a_withdrawal,

@@ -19,12 +19,12 @@ impl Query {
         out: &mut Effects,
     ) -> Result<(), String> {
         if self.failure.is_some() {
-            // The failed step already returned all waiters. A take-back
-            // racing with it has the same outcome as any other stale one.
+            // Failure returned the queue and withdrew every request.
+            // A Stop naming one of those targets has nothing left to do.
             if matches!(
                 input,
                 Input::Stop {
-                    target: StopTarget::Queued { .. }
+                    target: StopTarget::Queued { .. } | StopTarget::Request { .. }
                 }
             ) {
                 return Ok(());
@@ -61,13 +61,17 @@ impl Query {
                 }
                 Ok(())
             }
+            Input::RespondPermission {
+                request_id,
+                option_id,
+            } => self.requests.answer(&request_id, Some(option_id), out),
             Input::Stop { target } => self.stop(target, out),
             Input::SetMode { .. } | Input::SetConfigOption { .. } => {
                 Err("Use Restart with… to change Claude's launch settings.".into())
             }
-            Input::NewConversation
-            | Input::RespondPermission { .. }
-            | Input::RespondQuestion { .. } => Err("Claude isn't accepting that input.".into()),
+            Input::NewConversation | Input::RespondQuestion { .. } => {
+                Err("Claude isn't accepting that input.".into())
+            }
         }
     }
 
@@ -178,7 +182,10 @@ impl Query {
             },
             StopTarget::Prompt { prompt_id, .. } => self.turns.prompt_turn(&prompt_id),
             StopTarget::Turn { turn } => Some(turn),
-            StopTarget::Pending { .. } | StopTarget::Request { .. } => None,
+            StopTarget::Request { request_id } => {
+                return self.requests.answer(&request_id, None, out);
+            }
+            StopTarget::Pending { .. } => None,
         };
         if self
             .turns
