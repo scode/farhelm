@@ -382,6 +382,9 @@ impl Query {
             if kind == "user" || (system && event["subtype"] == "task_notification") {
                 self.tools.settle(self.run_tag, &self.tasks, out);
             }
+            if matches!(kind, "assistant" | "system" | "user" | "result") {
+                self.retire_requests(out);
+            }
         }
         Ok(())
     }
@@ -890,6 +893,304 @@ pub(crate) mod tests {
         json!({"v":1,"type":"request","id":uuid::Uuid::from_u128(n.into()).to_string(),
             "name":"Write","input":{"file_path":"/work/a","content":"new"},
             "agentID":format!("child-{n}"),"toolUseID":"same","requestId":format!("sdk-{n}")})
+    }
+
+    /// Keep the same SDK tool ID as the child fixture to exercise
+    /// collisions across scopes.
+    fn root_write(n: u64) -> Value {
+        let mut ask = child_write(n);
+        ask.as_object_mut().unwrap().remove("agentID");
+        ask
+    }
+
+    /// The permission callback is independent of the assistant
+    /// stream. A supervisor replacement between the two must leave
+    /// both the link and the original action intact.
+    #[farhelm_testtrace::test]
+    fn root_approval_joins_the_start_in_either_order() {
+        use farhelm_proto::direct_agent::{DirectAgentOutput as Event, ToolBody};
+        for early in [true, false] {
+            let (plan, mut q) = start(Some("first".into()));
+            step(
+                &mut q,
+                &plan,
+                json!({"type":"mode","mode":"auto","refused":false}),
+            );
+            assert_eq!(q.prompt_turn("launch"), Some(1));
+            q.on_prompt_written("other", None);
+            let denied = step(&mut q, &plan, root_write(1));
+            assert!(
+                matches!(denied.events.as_slice(), [Event::Notice{text,..}] if text.contains("active turn"))
+            );
+            assert_eq!(
+                wire::saved_line(&denied.outbound[0].bytes).unwrap()["action"],
+                "deny"
+            );
+            q.on_prompt_written("launch", None);
+            let start = json!({"type":"event","event":{"type":"assistant","uuid":"a",
+                "session_id":q.session,"blocks":[{"type":"tool_use","name":"Write","id":"same",
+                "input":{"file_path":"/work/preview"}}]}});
+            let ask = root_write(2);
+            let (first, second) = if early { (ask, start) } else { (start, ask) };
+            let mut events = step(&mut q, &plan, first).events;
+            let mut q = restore(&q);
+            q.validate_links().unwrap();
+            events.extend(step(&mut q, &plan, second).events);
+            let row = events
+                .iter()
+                .find_map(|e| match e {
+                    Event::ToolCallStarted { id, .. } => Some(id),
+                    _ => None,
+                })
+                .unwrap();
+            assert_ne!(row, "same");
+            let wait = q.view().pending_permissions.pop().unwrap();
+            assert!(!wait.child);
+            assert_eq!(wait.tool_call.as_ref(), Some(row));
+            assert!(
+                matches!(wait.body.as_slice(), [ToolBody::Text { text }] if text.contains("/work/a") && !text.contains("preview"))
+            );
+            let mut out = Effects::default();
+            q.input(approve(&wait.request_id), 40, &mut out).unwrap();
+            assert_eq!(
+                wire::saved_line(&out.outbound[0].bytes),
+                Some(json!({"v":1,"op":"reply","id":root_write(2)["id"],"action":"allow"}))
+            );
+            assert!(q.input(approve(&wait.request_id), 41, &mut out).is_err());
+        }
+    }
+
+    /// The host's receipt opens the approval window. A replacement
+    /// must require both halves of the link before exposing a decision.
+    #[farhelm_testtrace::test]
+    fn adoption_checks_root_approval() {
+        use agent_host::protocol::InputOutcome;
+        use farhelm_proto::direct_agent::DirectAgentOutput::Snapshot;
+        let (mut core, start, bytes) = assigned_launch();
+        core.mark_sent(start);
+        core.acknowledged(start + bytes.len() as u64, InputOutcome::Written);
+        let ask = root_write(1);
+        checkpoint::tests::stdout(&mut core, format!("{ask}\n").as_bytes(), 30);
+        let blob = checkpoint::encode(core.checkpoint_body());
+        let saved = checkpoint::decode(&blob).unwrap();
+        let adopt = |driver: Value| {
+            let mut saved = saved.clone();
+            saved.driver = driver;
+            let driver = Query::restore(saved.driver.clone()).unwrap();
+            Core::restore(saved, core.offset(), Box::new(driver), PROTOCOL_CLAUDE)
+        };
+        let next = adopt(saved.driver.clone()).unwrap();
+        let Snapshot(view) = next.snapshot() else {
+            panic!("expected snapshot")
+        };
+        assert_eq!(view.pending_permissions.len(), 1);
+        assert!(view.pending_permissions[0].tool_call.is_some());
+        let mut missing = saved.driver.clone();
+        missing["tools"]["open"] = json!([]);
+        assert!(adopt(missing).is_err());
+        let mut stopped = saved.driver.clone();
+        stopped["turns"]["open"]["interrupted"] = json!(true);
+        assert!(adopt(stopped).is_err());
+    }
+
+    /// A permission request cannot displace an existing call, even
+    /// if Claude reuses its ID for a different tool.
+    #[farhelm_testtrace::test]
+    fn root_request_cannot_replace_a_call() {
+        use farhelm_proto::direct_agent::DirectAgentOutput as Event;
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        let session = q.session.clone();
+        for n in 1..=256 {
+            let id = if n == 1 { "same".into() } else { n.to_string() };
+            step(
+                &mut q,
+                &plan,
+                json!({"type":"event","event":{"type":"assistant",
+                "uuid":id,"session_id":session,"blocks":[{"type":"tool_use","id":id,"name":"Read"}]}}),
+            );
+            if n == 1 || n == 256 {
+                assert_eq!(q.tools.last, n);
+                let before = serde_json::to_value(&q.tools).unwrap();
+                let mut ask = root_write(n);
+                if n == 256 {
+                    ask["toolUseID"] = json!("new");
+                }
+                let out = step(&mut q, &plan, ask);
+                assert_eq!(
+                    wire::saved_line(&out.outbound[0].bytes).unwrap()["action"],
+                    "deny"
+                );
+                assert!(
+                    matches!(out.events.as_slice(), [Event::Notice{text,..}] if text.contains("match"))
+                );
+                assert_eq!(serde_json::to_value(&q.tools).unwrap(), before);
+                assert!(q.requests.is_empty() && q.failure.is_none());
+            }
+        }
+    }
+
+    /// A root stop, retraction, eviction or result must deny only
+    /// the stale root request. A child using the same ID still waits.
+    #[farhelm_testtrace::test]
+    fn retiring_root_approval_preserves_child() {
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        let session = q.session.clone();
+        let assistant = |id: &str| {
+            json!({"type":"event","event":{"type":"assistant",
+            "uuid":id,"session_id":session,"blocks":[{"type":"tool_use","id":id,"name":"Write"}]}})
+        };
+        step(&mut q, &plan, assistant("same"));
+        step(&mut q, &plan, root_write(1));
+        step(&mut q, &plan, child_write(2));
+        let waits = q.view().pending_permissions;
+        assert_eq!(waits.len(), 2);
+        assert!(waits[0].tool_call.is_some() && waits[1].child);
+        for case in ["stop", "retract", "evict", "finish", "result"] {
+            let mut q = restore(&q);
+            let out = match case {
+                "stop" => {
+                    let mut out = Effects::default();
+                    q.input(
+                        Input::Stop {
+                            target: StopTarget::Turn { turn: 1 },
+                        },
+                        40,
+                        &mut out,
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        wire::saved_line(&out.outbound[0].bytes).unwrap()["op"],
+                        "interrupt"
+                    );
+                    let late = step(&mut q, &plan, root_write(3));
+                    assert!(late.events.is_empty());
+                    assert_eq!(
+                        wire::saved_line(&late.outbound[0].bytes).unwrap()["action"],
+                        "deny"
+                    );
+                    out
+                }
+                "retract" => step(
+                    &mut q,
+                    &plan,
+                    json!({"type":"event","event":{"type":"system",
+                    "session_id":session,"subtype":"model_refusal_fallback","retracted_message_uuids":["same"]}}),
+                ),
+                "evict" => {
+                    for i in 1..256 {
+                        step(&mut q, &plan, assistant(&i.to_string()));
+                    }
+                    assert_eq!(q.requests.len(), 2);
+                    step(&mut q, &plan, assistant("last"))
+                }
+                "finish" => step(
+                    &mut q,
+                    &plan,
+                    json!({"type":"event","event":{"type":"user",
+                    "session_id":session,"blocks":[{"type":"tool_result","tool_use_id":"same","is_error":true}]}}),
+                ),
+                _ => step(
+                    &mut q,
+                    &plan,
+                    json!({"type":"event","event":{"type":"result",
+                    "session_id":session,"result_index":0,"queued_turn_count":0,"is_error":false,"subtype":"success"}}),
+                ),
+            };
+            assert_eq!(
+                wire::saved_line(&out.outbound.last().unwrap().bytes),
+                Some(json!({"v":1,"op":"reply","id":root_write(1)["id"],"action":"deny"})),
+                "{case}"
+            );
+            assert_eq!(q.view().pending_permissions, waits[1..], "{case}");
+            assert!(
+                q.input(approve(&waits[0].request_id), 50, &mut Effects::default())
+                    .is_err()
+            );
+        }
+    }
+
+    /// Finishing a turn can require the full write budget. Settle
+    /// each outstanding promise before sending the waiting prompt,
+    /// without answering a callback the SDK already withdrew.
+    #[farhelm_testtrace::test]
+    fn root_denials_precede_the_next_prompt() {
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        let session = q.session.clone();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"event","event":{"type":"stream_event",
+            "session_id":session,"kind":"message_start","message_id":"m","uuid":"a"}}),
+        );
+        step(&mut q, &plan, root_write(9));
+        let withdrawn = q.view().pending_permissions.pop().unwrap();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"withdraw","id":root_write(9)["id"]}),
+        );
+        assert!(
+            q.input(approve(&withdrawn.request_id), 31, &mut Effects::default())
+                .is_err()
+        );
+        for i in 1..=8 {
+            let mut ask = root_write(i);
+            ask["toolUseID"] = json!(i.to_string());
+            assert!(step(&mut q, &plan, ask).outbound.is_empty());
+        }
+        assert_eq!(q.requests.len(), 8);
+        let before = q.tools.last;
+        let mut excess = root_write(10);
+        excess["toolUseID"] = json!("excess");
+        let denied = step(&mut q, &plan, excess);
+        assert_eq!(
+            wire::saved_line(&denied.outbound[0].bytes).unwrap()["action"],
+            "deny"
+        );
+        assert_eq!(q.tools.last, before);
+        let mut q = restore(&q);
+        q.requests.validate(q.run_tag).unwrap();
+        q.validate_links().unwrap();
+        q.input(send("next"), 32, &mut Effects::default()).unwrap();
+        assert!(q.queue.contains("next"));
+        let out = step(
+            &mut q,
+            &plan,
+            json!({"type":"event","event":{"type":"result",
+            "session_id":session,"result_index":0,"queued_turn_count":0,"is_error":false,"subtype":"success"}}),
+        );
+        assert_eq!(out.outbound.len(), 9);
+        assert!(out.outbound.len() <= q.step_bound().messages);
+        let (last, replies) = out.outbound.split_last().unwrap();
+        assert_eq!(wire::saved_line(&last.bytes).unwrap()["op"], "send");
+        for i in 1..=8 {
+            let expected = json!({"v":1,"op":"reply","action":"deny","id":root_write(i)["id"]});
+            assert!(
+                replies
+                    .iter()
+                    .any(|r| wire::saved_line(&r.bytes).as_ref() == Some(&expected))
+            );
+        }
+        assert!(q.requests.is_empty());
+        assert_ne!(
+            q.tools.approval_id(q.run_tag, "same", "Write"),
+            withdrawn.tool_call
+        );
     }
 
     /// Use a real viewer handle, including after adoption.

@@ -1000,7 +1000,8 @@ Format 15 adds `claude`. Refuse it under every earlier header. Keep the running 
 UUID and confirmation, setup phase and deadline, requested permissions and evidence of auto or bypass, turn and result
 counters, outstanding interrupt and prompt queue. Never reopen the Query on adoption. Keep the SDK input UUID in
 `client_user_message_id` on each Claude prompt. Check each saved command against the adapter version, operation, launch
-and any associated UUID before replay. Preserve its original bytes and input position.
+and any associated UUID before replay. Preserve its original bytes and input position. Keep the host write confirmation
+for a dispatched turn. Reject a pending root approval without its open call and eligible turn (R-2G0T3).
 
 Format 14 records the last request identity and run-long permission warnings separately from the viewer binding. Earlier
 formats cannot supply this history. Never reconstruct live authorization from storage alone.
@@ -1247,7 +1248,7 @@ test:runtime/tests/codex.rs::format_fifteen_codex_golden_checkpoints_are_adopted
 test:claude/mod.rs::adoption_preserves_the_assigned_open, test:claude/mod.rs::adoption_preserves_the_assigned_prompt,
 test:claude/mod.rs::failure_with_an_outstanding_write_survives_adoption,
 test:claude/mod.rs::inconsistent_claude_checkpoint_is_refused, test:claude/tools.rs::early_request_keeps_the_call_id,
-test:claude/tasks.rs::resumed_child_rejects_late_completion,
+test:claude/mod.rs::adoption_checks_root_approval, test:claude/tasks.rs::resumed_child_rejects_late_completion,
 test:checkpoint/tests.rs::codex_context_requires_format_thirteen,
 test:runtime/tests/codex.rs::codex_context_follows_the_retained_tail,
 test:runtime/tests.rs::format_thirteen_acp_golden_checkpoints_are_adopted,
@@ -1317,6 +1318,9 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restore_refuses_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restore_refuses_a_state_whose_parts_contradict_each_other
 
 ### R-PS4ZX: Compact checkpoints
+
+Reserve nine messages per Claude step. Allow one host input plus 1 KiB for up to eight denials when a turn ends or is
+interrupted.
 
 Keep at most 64 unread Claude input UUIDs, each paired with one sent, unread prompt in the record. Keep prompt text in
 the existing queue and journal. A saved adapter command must still fit one 1 MiB frame including its newline.
@@ -1450,6 +1454,7 @@ test:acp/tests.rs::unshown_tool_parts_preserve_only_known_diff_totals,
 test:acp/tests.rs::an_edit_with_an_overlong_path_still_counts_toward_the_total,
 test:transcript.rs::an_uncounted_diff_stays_uncounted_through_the_event_bound,
 test:claude/replies.rs::bounded_reply_history, test:claude/tools.rs::bounded_open_tools,
+test:claude/mod.rs::root_denials_precede_the_next_prompt, test:claude/mod.rs::root_request_cannot_replace_a_call,
 test:claude/tasks.rs::bounded_task_activity, test:claude/mod.rs::pending_approval_pins_task_identity,
 test:codex/requests/tests.rs::overflow_preserves_every_earlier_wait,
 test:transcript.rs::a_replacement_rewrites_only_its_item,
@@ -1613,13 +1618,17 @@ separate from the action. The rule can name an alias and come from a different s
 folder, requesting agent, tool, server details, blocked path, prompt, reason, rule and complete input together whenever
 supplied. Charge the quoted request against the pending permission budget. Never shorten it to fit.
 
-For a child Write require an absolute file path and the entire contents. No other input fields. Keep each request
-independent even when children share a tool ID. A child request alone leaves the root open to prompts. Deny other
-actions, requests requiring decline by default and requests before setup completes. Keep up to eight pending decisions
-and outstanding Allow receipts combined. Pending requests share 256 KiB. Only the live adapter callback can apply Allow
-once, with the unchanged input and no saved grants. A Stop targeting that request denies it alone. Checkpoint the choice
-with the reply (R-650Q4). Withdraw on callback cancellation, failure, lost output or exit. Warn if the adapter declines
-an approval or the exchange ends without confirming it. Receipt doesn't mean the tool ran.
+For Write require an absolute file path and the entire contents. No other input fields. A root request requires an
+uninterrupted turn and, for a dispatched prompt, confirmation of the host write. This doesn't establish pickup. Link by
+the supervisor's call ID (R-5B6V2). Refuse a name mismatch or a reservation without room. A withdrawal alone leaves the
+reservation for a possible start. Drop unstarted reservations when the turn ends. Deny pending root requests when the
+turn ends or is interrupted or when the linked call ends, is retracted or is evicted. Keep each request independent even
+when children share a tool ID. A child request alone leaves the root open to prompts. Deny other actions, requests
+requiring decline by default and requests before setup completes. Keep up to eight pending decisions and outstanding
+Allow receipts combined. Pending requests share 256 KiB. Only the live adapter callback can apply Allow once, with the
+unchanged input and no saved grants. A Stop targeting that request denies it alone. Checkpoint the choice with the reply
+(R-650Q4). Withdraw on callback cancellation, failure, lost output or exit. Warn if the adapter declines an approval or
+the exchange ends without confirming it. Receipt doesn't mean the tool ran.
 
 **Codex (Farhelm).** Keep one table of pending server requests per run, forms included (R-FW5K0). A second request with
 an outstanding server ID makes a reply ambiguous, even from another thread or for an unsupported method. Fail the
@@ -1829,6 +1838,9 @@ test:claude/requests.rs::server_names_do_not_identify_questions, test:claude/mod
 test:claude/requests.rs::permission_separates_action_from_prompt,
 test:claude/requests.rs::root_permission_keeps_the_rule_and_input,
 test:claude/requests.rs::permission_charges_the_displayed_action, test:claude/mod.rs::independent_child_approvals,
+test:claude/mod.rs::root_approval_joins_the_start_in_either_order,
+test:claude/mod.rs::retiring_root_approval_preserves_child, test:claude/mod.rs::root_denials_precede_the_next_prompt,
+test:claude/mod.rs::root_request_cannot_replace_a_call, test:claude/mod.rs::adoption_checks_root_approval,
 test:claude/mod.rs::child_approval_budget_and_gap, test:claude/mod.rs::adoption_preserves_the_assigned_approval,
 test:claude/mod.rs::approval_receipt_releases_one_slot, test:claude/mod.rs::child_write_requires_the_complete_action,
 test:claude/requests.rs::ask_rule_keeps_its_own_origin, test:claude-v1.test.mjs::ask rule context stays separate from

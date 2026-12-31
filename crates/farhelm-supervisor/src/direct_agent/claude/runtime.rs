@@ -154,9 +154,11 @@ impl DirectAgentDriver for Query {
         self.initial_id = Some(id);
     }
 
-    // Only the input UUID in a root reply confirms pickup. No timing
-    // inference from a write acknowledgment or a replay boundary.
-    fn on_prompt_written(&mut self, _id: &str, _through: Option<u64>) {}
+    // The write rules out a local handoff failure. Only the input
+    // UUID in a root reply confirms pickup.
+    fn on_prompt_written(&mut self, id: &str, _through: Option<u64>) {
+        self.turns.written(id);
+    }
     fn on_replay_start(&mut self, _end: u64) {}
     fn forget_prompt(&mut self, id: &str) {
         self.turns.inputs.forget(id);
@@ -178,11 +180,11 @@ impl DirectAgentDriver for Query {
         Ok(())
     }
 
-    /// Allow a short denial and a prompt on the same step. A callback
-    /// ID that doesn't fit a short denial is a protocol error.
+    /// One result can retire all eight requests and release a prompt.
+    /// Each denial names just a canonical UUID and fits in 128 bytes.
     fn step_bound(&self) -> StepBound {
         StepBound {
-            messages: 2,
+            messages: 1 + super::super::acp::MAX_PENDING_PERMISSIONS,
             bytes: agent_host::protocol::MAX_INPUT + 1024,
         }
     }
@@ -398,6 +400,7 @@ impl Query {
             return Err(INVALID.into());
         }
         self.requests.validate(self.run_tag)?;
+        self.validate_links()?;
         self.tasks.validate(self.tools.last)?;
         Ok(())
     }
