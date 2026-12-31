@@ -335,6 +335,51 @@ function hasClear(commands) {
   return commands.some((x) => x.name === "clear" && x.builtin === true);
 }
 
+/** Task labels are display text only. Share a budget across a membership
+ * snapshot so long descriptions can't crowd out later task identities. */
+function taskLabel(text, budget) {
+  if (typeof text !== "string") return undefined;
+  const n = Math.min(1024, budget.left);
+  if (!n) return undefined;
+  const kept = text.length > n ? text.slice(0, n - 1).replace(/[\uD800-\uDBFF]$/, "") + "…" : text;
+  budget.left -= kept.length;
+  return kept.toWellFormed();
+}
+
+/** Keep patches sparse. In particular an absent description doesn't
+ * clear the assignment that came with the start of this run. */
+function taskFields(e) {
+  const budget = { left: 64 * 1024 };
+  switch (e.subtype) {
+    case "background_tasks_changed":
+      return {
+        tasks: e.tasks.map(({ task_id, run_id, parent_task_id, ambient, task_type, subagent_type, description }) => ({
+          task_id, run_id, parent_task_id, ambient, task_type,
+          subagent_type: taskLabel(subagent_type, budget),
+          description: taskLabel(description, budget),
+        })),
+      };
+    case "task_updated":
+      return { description: taskLabel(e.patch?.description, budget) };
+    case "task_started":
+    case "task_progress":
+    case "task_notification":
+      return {
+        description: taskLabel(e.description, budget),
+        subagent_type: taskLabel(e.subagent_type, budget),
+        spawn_depth: e.spawn_depth,
+        last_tool_name: taskLabel(e.last_tool_name, budget),
+        // A failed task's summary may repeat the provider error.
+        summary: e.status === "failed" ? undefined : taskLabel(e.summary, budget),
+        tool_uses: e.usage?.tool_uses,
+        duration_ms: e.usage?.duration_ms ?? e.duration_ms,
+        reason: e.subtype === "task_notification" ? e.reason : undefined,
+      };
+    default:
+      return {};
+  }
+}
+
 /** Select fields rather than forwarding SDK messages. Even initialization
  * includes account data, and errors may quote provider responses. */
 function project(e) {
@@ -354,6 +399,7 @@ function project(e) {
         terminal_reason: e.terminal_reason,
         queued_turn_count: e.queued_turn_count,
         origin: e.origin?.kind,
+        origin_run_id: e.origin?.kind === "task-notification" ? e.origin.runId : undefined,
         result_index: e.result_index,
       };
     case "system":
@@ -379,13 +425,7 @@ function project(e) {
         is_backgrounded: subtype === "task_updated" ? e.patch?.is_backgrounded : e.is_backgrounded,
         task_type: e.task_type,
         tool_use_id: e.tool_use_id,
-        tasks: e.tasks?.map(({ task_id, run_id, parent_task_id, ambient, task_type }) => ({
-          task_id,
-          run_id,
-          parent_task_id,
-          ambient,
-          task_type,
-        })),
+        ...taskFields(e),
       };
     case "tool_progress": {
       // Progress can be a heartbeat or a child's retry. Neither
@@ -432,6 +472,7 @@ function project(e) {
         ...ids,
         message_id: e.message.id,
         origin: type === "user" ? e.origin?.kind : undefined,
+        origin_run_id: type === "user" && e.origin?.kind === "task-notification" ? e.origin.runId : undefined,
         error: e.error,
         synthetic: e.isSynthetic,
         supersedes: e.supersedes,
