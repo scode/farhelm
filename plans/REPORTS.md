@@ -8,3 +8,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`verify-app-after-reboot`](reports/verify-app-after-reboot.report.md) landed 2026-12-31 in #7494: Check the Mac app after reboot before manual removal.
 - [`show-setup-before-launch`](reports/show-setup-before-launch.report.md) landed 2026-12-31 in #7499: Show filled setups and tab changes before a separate launch.
 - [`marked-session-clicks`](reports/marked-session-clicks.report.md) landed 2026-12-31 in #7498: Require a fresh click when marked session actions change.
+- [`agent-prompt-path-and-retry`](reports/agent-prompt-path-and-retry.report.md) landed 2026-12-31 in #7495: Document local prompt files and retries after lost replies.
