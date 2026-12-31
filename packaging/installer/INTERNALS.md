@@ -7,8 +7,8 @@ that release's own installer, and how it compares versions. `scripts/test-instal
 
 **Refusing before anything changes**
 
-- R-79F3Y: The installer changes an existing `Farhelm.app` only when its ownership record names this installation's link
-  (old-layout exceptions in detail); anything else is refused first.
+- R-79F3Y: The installer requires a recognized bundle at `~/Applications/Farhelm.app` to update it. A current-layout
+  record may name a different Terminal link. Older layouts have separate checks below.
 - R-C22GX: Beyond R-8C7DA, the installer refuses a release without the icon, or whose desktop program lacks the
   side-by-side marker text, before anything installed changes (staging exception in R-8C7DA).
 
@@ -23,10 +23,13 @@ that release's own installer, and how it compares versions. `scripts/test-instal
 
 ### R-79F3Y: The ownership check
 
-The ownership record is `Contents/.farhelm-installation`, holding `farhelm-app-v2` and the terminal link's path. The
-one-time move from the older layout (which copied both binaries into `~/.local/bin` and the bundle) also accepts that
-layout's record naming this bin directory, or the recordless bundle installers built before records existed, and is done
-with Farhelm quit. Anything else is refused before anything changes.
+For the current layout the installer checks `Contents/.farhelm-installation` (R-P6SWG). The recorded Terminal link must
+be an absolute path ending in `/farhelm`. It need not match today's link, since the home folder may have moved. Even a
+copy from another account can pass this check. The update records the current home's link.
+
+The one-time move from the older layout (which copied both binaries into `~/.local/bin` and the bundle) also accepts
+that layout's record naming this bin directory, or the recordless bundle installers built before records existed, and is
+done with Farhelm quit. Anything else is refused before anything changes.
 
 enforced_by: check:scripts/test-install-sh.sh
 
