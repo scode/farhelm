@@ -63,3 +63,31 @@ Opus High caught a broken test reference and ambiguous retry guidance. Both were
 found that screen readers missed the retry instructions. An independent review of the fix passed. The final wording
 review led to two changes. The warning says some hosts missed delivery, and the retry instructions say to enter the
 token again. I verified those wording changes locally.
+
+### Landing
+
+The independent review found that a host can install a token and then fail to remove a temporary copy. The warning now
+says “Credential saved with delivery warnings” and points to the host details. A warning alone does not mean the host
+missed the update. The landing tests also check that Settings requests the catalog again and gets the saved revision.
+The approval focus changes in this round leave ordinary Save behavior alone. A separate review of the changes and the
+wording check passed. I then added a local assertion that the refreshed row says “Replaced” and verified it in the final
+run. This covers ordinary Save. The existing message when closing Settings can still describe a cleanup warning as a
+missed delivery. The plan kept that separate close behavior.
+
+This round covered approval and dictation controls, recipe imports, Mac removal advice, launcher setup, marked actions,
+CLI prompt paths and retries, and Settings feedback. I ran full independent spec reviews on each rebased plan and
+checked how the changes work together, including the Claude work on main.
+
+On Linux x86-64, `python3 scripts/record-test-run.py` recorded two runs of
+`cargo nextest run --locked -p farhelm-supervisor -p farhelm-gui --lib -E '<selection>'` with four slots and no retries.
+The first passed 3,164 tests at `bc1cf4b5` (run `77397d34-388d-4e55-9790-4f4e453e532e`). After the landing fixes I reran
+the selection and added permission Copy, steering and chat questions. All 3,270 passed at `aed379d0`, the same tree as
+`04224be1` (run `210e074d-c9fb-43fb-a439-078cff66e761`). No selected test skipped at runtime. The final selection was
+
+`test(/^installation::/) | test(/^settings::/) | test(/^launcher::/) | test(/^operations::/) | test(/^session_list::bulk/) | test(/^session_list::marking_tests::/) | test(/^approvals::/) | test(/^session_pane::/) | test(/^voice::/) | test(/^focus/) | test(/^layers::/) | test(enter_on_a_recent_setup) | test(approval) | test(dictation) | test(credential_delivery) | test(recording) | test(return_focus) | test(permission_copy) | test(steering) | test(/^direct_agent::tests::questions::/)`
+
+The final tree passed `git diff --check`, `cargo fmt --all -- --check`, `dprint check` on changed Markdown, the test
+delay, instruction, TODO and changelog checks and `scripts/spec-for check` (370 warnings, no errors). I used no earlier
+test results in place of these runs. I skipped unrelated suites and screenshots because the fixes concern input timing
+and a warning outside the captured scenes. The Mac change is advice only, so I didn’t install or reboot. The CLI plan
+changed only written rules.

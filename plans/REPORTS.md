@@ -9,3 +9,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`show-setup-before-launch`](reports/show-setup-before-launch.report.md) landed 2026-12-31 in #7499: Show filled setups and tab changes before a separate launch.
 - [`marked-session-clicks`](reports/marked-session-clicks.report.md) landed 2026-12-31 in #7498: Require a fresh click when marked session actions change.
 - [`agent-prompt-path-and-retry`](reports/agent-prompt-path-and-retry.report.md) landed 2026-12-31 in #7495: Document local prompt files and retries after lost replies.
+- [`settings-save-and-warning-feedback`](reports/settings-save-and-warning-feedback.report.md) landed 2026-12-31 in #7502: Keep credential delivery warnings visible and clarify Settings feedback.
