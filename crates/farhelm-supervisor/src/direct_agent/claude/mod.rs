@@ -335,6 +335,26 @@ impl Query {
                 self.clear_available = event["clear"].as_bool().ok_or(INVALID)?;
             }
         }
+        // Claude can report a child's retry on the root tool call.
+        // There's no run ID to tie it to a particular interval, and
+        // the root may still be streaming an unrelated answer.
+        if kind == "tool_progress"
+            && event["session_id"] == self.session
+            // A child notice with no usable ID can be dropped. Unlike
+            // a root retry, it can't invalidate a partial answer.
+            && event["uuid"].as_str().is_some_and(valid)
+            && event["subagent_retry"]["agent_id"]
+                .as_str()
+                .is_some_and(valid)
+        {
+            if self.replies.remember(&event)? {
+                out.notice(
+                    NoticeKind::Info,
+                    "A Claude subagent is retrying a request.".into(),
+                );
+            }
+            return Ok(());
+        }
         // A replayed assistant message after a result mustn't start
         // another autonomous turn. Emit new text after its turn clock.
         let root = root(&event, &self.session);
@@ -882,6 +902,54 @@ pub(crate) mod tests {
             &mut out,
         );
         assert_eq!(q.view().subagents, Default::default());
+    }
+
+    /// A child retry is informational even without a parent tool ID.
+    /// Don't use it to start a turn or interrupt the root's preview.
+    #[farhelm_testtrace::test]
+    fn child_retry_preserves_root_preview() {
+        use farhelm_proto::direct_agent::DirectAgentOutput as Event;
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        let session = q.session.clone();
+        let retry = |id: &str, parent: Option<&str>| {
+            json!({"type":"event","event":{
+                "type":"tool_progress","session_id":session,"uuid":id,"tool_use_id":"tool",
+                "parent_tool_use_id":parent,"subagent_retry":{"agent_id":"child","attempt":1,"max_retries":2}
+            }})
+        };
+        let first = step(&mut q, &plan, retry("first", None));
+        assert!(
+            matches!(&first.events[..], [Event::Notice { kind: NoticeKind::Info, text }] if text.contains("subagent"))
+        );
+        assert!(q.view().turn.is_none());
+        let stream = |id: &str, kind: &str| {
+            json!({"type":"event","event":{
+                "type":"stream_event","session_id":session,"uuid":id,"kind":kind,
+                "message_id":"m","index":0,"text":"part"
+            }})
+        };
+        step(&mut q, &plan, stream("a", "message_start"));
+        let preview = step(&mut q, &plan, stream("b", "content_block_start"));
+        assert!(matches!(
+            &preview.events[..],
+            [Event::AssistantTextDelta { .. }]
+        ));
+        assert!(step(&mut q, &plan, retry("", None)).is_empty());
+        let child = retry("second", Some("parent"));
+        let out = step(&mut q, &plan, child.clone());
+        assert_eq!(out.events, first.events);
+        let mut q = restore(&q);
+        assert!(step(&mut q, &plan, child).is_empty());
+        let next = step(&mut q, &plan, stream("c", "content_block_delta"));
+        assert!(matches!(
+            &next.events[..],
+            [Event::AssistantTextDelta { .. }]
+        ));
     }
 
     /// Ordinary heartbeats shouldn't consume the compatibility notice.

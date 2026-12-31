@@ -440,7 +440,7 @@ mod tests {
             (
                 "claude",
                 "claude-v1.mjs",
-                "0ffa8a160336ee6241d97123a1e9d85de7f452fd483fcb4604906c7787bed7be",
+                "c7600e23ac1c8de8901ae77dadd19af27fd614a0cb7f228013713cca07f40f58",
             ),
             (
                 "pi",

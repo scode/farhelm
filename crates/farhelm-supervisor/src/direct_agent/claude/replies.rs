@@ -94,9 +94,24 @@ impl Replies {
     /// Host replay uses byte positions. Also suppress recent SDK
     /// duplicates, including finals whose deltas have aged out.
     pub(super) fn accept(&mut self, e: &Value) -> Result<bool, &'static str> {
-        if !matches!(e["type"].as_str(), Some("assistant" | "stream_event")) {
+        let retry = e["type"] == "system" && e["subtype"] == "api_retry";
+        if !retry && !matches!(e["type"].as_str(), Some("assistant" | "stream_event")) {
             return Ok(true);
         }
+        // A replayed retry would retire the new attempt's preview.
+        if !self.remember(e)? {
+            return Ok(false);
+        }
+        // A trailing stop or delta can't establish a new turn.
+        Ok(retry
+            || e["type"] == "assistant"
+            || e["kind"] == "message_start"
+            || self.attempt.as_ref().is_some_and(|a| !a.stopped))
+    }
+
+    /// The SDK gives retry notices their own event IDs, including
+    /// child retries which never pass through the root text stream.
+    pub(super) fn remember(&mut self, e: &Value) -> Result<bool, &'static str> {
         let id = e["uuid"].as_str().filter(|s| valid(s)).ok_or(INVALID)?;
         if self.recent.iter().any(|s| s == id) || self.completed.iter().any(|c| c.uuid == id) {
             return Ok(false);
@@ -105,10 +120,7 @@ impl Replies {
             self.recent.pop_front();
         }
         self.recent.push_back(id.into());
-        // A trailing stop or delta can't establish a new turn.
-        Ok(e["type"] == "assistant"
-            || e["kind"] == "message_start"
-            || self.attempt.as_ref().is_some_and(|a| !a.stopped))
+        Ok(true)
     }
 
     /// Leave interrupted output readable but distinguish it from a
@@ -167,7 +179,12 @@ impl Replies {
             }
             Some("system") if e["subtype"] == "api_retry" => {
                 self.finish(out);
-                out.notice(NoticeKind::Info, "Claude is retrying the request.".into());
+                let message = if e["waiting_for_limit"] == true {
+                    "Claude is waiting for a usage limit to reset before it retries."
+                } else {
+                    "Claude is retrying the request."
+                };
+                out.notice(NoticeKind::Info, message.into());
             }
             _ => {}
         }
@@ -486,7 +503,8 @@ mod tests {
         let mut bad: Replies = serde_json::from_value(serde_json::to_value(&r).unwrap()).unwrap();
         bad.last = 0;
         assert!(bad.validate().is_err());
-        let retry = apply(&mut r, json!({"type":"system","subtype":"api_retry"}));
+        let event = json!({"type":"system","subtype":"api_retry","uuid":"retry"});
+        let retry = apply(&mut r, event.clone());
         assert!(matches!(
             retry.as_slice(),
             [
@@ -501,5 +519,24 @@ mod tests {
             ]
         ));
         assert!(!r.accept(&json!({"type":"stream_event","uuid":"c","kind":"content_block_delta","index":0,"text":"late"})).unwrap());
+        apply(
+            &mut r,
+            json!({"type":"stream_event","uuid":"d","kind":"message_start","message_id":"new"}),
+        );
+        apply(
+            &mut r,
+            json!({"type":"stream_event","uuid":"e","kind":"content_block_start","index":0,"text":"new"}),
+        );
+        let mut r: Replies = serde_json::from_value(serde_json::to_value(r).unwrap()).unwrap();
+        r.validate().unwrap();
+        assert!(apply(&mut r, event).is_empty());
+        assert_eq!(apply(&mut r, json!({"type":"stream_event","uuid":"f","kind":"content_block_delta","index":0,"text":" reply"})).len(), 1);
+        let wait = apply(
+            &mut r,
+            json!({"type":"system","subtype":"api_retry","uuid":"wait","waiting_for_limit":true}),
+        );
+        assert!(
+            matches!(wait.last(), Some(Event::Notice { kind: NoticeKind::Info, text }) if text.contains("usage limit"))
+        );
     }
 }
