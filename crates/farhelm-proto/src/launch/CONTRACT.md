@@ -68,9 +68,9 @@ rule here names the shared type or function every side uses, so no side keeps it
   fingerprints keep their bytes (R-KXF2K).
 - R-JQWJZ: For an agent create from launch flags, the helm resolves launcher edits (R-H2DPE) into a `LaunchRequest`. The
   agent never supplies composed argv. For inheritance the supervisor supplies the stored launch (R-N7W3Q).
-- R-CDEEH: No client supplies the structured launch snapshot as compiler input; the supervisor reads the stored
-  selection wherever its own work needs it. Terminal Codex and Codex (Farhelm) have distinct launch and session
-  identities. Old sessions without a selection stay without one.
+- R-CDEEH: No client supplies the structured launch snapshot as compiler input. The supervisor reads the stored
+  selection and checks Claude (Farhelm)'s command and choices (detail). Claude and Codex each have distinct terminal and
+  direct identities. Old sessions without a selection stay without one.
 - R-1JE66: A supervisor keeps the structured launch snapshot beside the resolved invocation, so an older peer that
   cannot decode a new enum value in it refuses the connection rather than silently losing the selection.
 - R-5XAQR: Stored `ContainerConfig`, including legacy `image_file`, stays decodable so sessions, templates, recent
@@ -227,12 +227,17 @@ invocation. Old sessions stay without one rather than being reconstructed from a
 stored selection wherever its own work needs it (for example the custom program, `{farhelm_args}` and terminal Codex's
 per-launch profile, R-46AQ9), and no client supplies it as compiler input.
 
+`claude` continues to mean terminal Claude. For Claude (Farhelm), check the exact wrapped adapter command, an explicit
+Guarded or YOLO mode, the shape of any model ID and the effort against Claude's five choices (R-01MKA). The command
+alone cannot establish what the supervisor will ask the SDK to do.
+
 `codex` continues to mean terminal Codex. Both the launch harness and the session kind reserve `codex-direct` for Codex
 (Farhelm), an experimental direct agent offered alongside terminal Codex. Its structured launch carries the protocol
 choices. There is no command declaration, CLI resume template or Custom permission mode. A configured Farhelm Codex
 endpoint precludes using this integration because it uses the host's own sign-in.
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::old_shape_session_info_rows_decode_with_defaulted_new_fields,
+test:crates/farhelm-proto/src/session_launch.rs::claude_checks_the_adapter_command_and_the_choices_it_cannot_show,
 test:crates/farhelm-proto/src/session_launch.rs::codex_direct_has_a_separate_launch_identity,
 test:crates/farhelm-proto/src/session_launch.rs::command_launches_refuse_direct_agents, review
 

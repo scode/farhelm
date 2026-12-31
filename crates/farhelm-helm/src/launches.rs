@@ -9,12 +9,13 @@
 
 use farhelm_proto::{
     SessionLaunch, StreamKind,
-    launch::{LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection},
+    launch::{
+        CLAUDE_EFFORTS, LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection,
+        validate_model_id,
+    },
     launcher::LaunchCatalogModel,
     session_launch::{CONVERSATION_PLACEHOLDER, FARHELM_ARGS_PLACEHOLDER},
 };
-
-const MAX_MODEL_ID_BYTES: usize = 256;
 
 /// A catalog entry whose ID has a known owning harness.
 ///
@@ -37,13 +38,6 @@ pub(crate) struct CatalogModel {
 /// presents a stable three-level subset for both suggested and custom models.
 const CODEX_EFFORTS: &[LaunchEffort] =
     &[LaunchEffort::Low, LaunchEffort::Medium, LaunchEffort::High];
-const CLAUDE_EFFORTS: &[LaunchEffort] = &[
-    LaunchEffort::Low,
-    LaunchEffort::Medium,
-    LaunchEffort::High,
-    LaunchEffort::Xhigh,
-    LaunchEffort::Max,
-];
 /// Ember's choices also apply to custom IDs and launches that leave the
 /// model to Muse. Its CLI accepts max even without an explicit model.
 const MUSE_EFFORTS: &[LaunchEffort] = &[
@@ -1719,25 +1713,6 @@ fn opencode_model_argument(model: &str) -> Result<String, String> {
             "OpenCode model {model:?} names provider {provider:?}; only the opencode provider is supported"
         )),
     }
-}
-
-fn validate_model_id(model: &str) -> Result<(), String> {
-    if model.is_empty() {
-        return Err("model id cannot be empty".to_string());
-    }
-    if model.len() > MAX_MODEL_ID_BYTES {
-        return Err(format!("model id exceeds {MAX_MODEL_ID_BYTES} bytes"));
-    }
-    if model.starts_with('-')
-        || model.contains(char::is_control)
-        || model.contains(char::is_whitespace)
-    {
-        return Err("model id must be one literal non-option argument without whitespace or control characters".to_string());
-    }
-    if farhelm_proto::session_launch::is_reserved_placeholder(model) {
-        return Err("model id cannot be a reserved launch placeholder".to_string());
-    }
-    Ok(())
 }
 
 fn harness_efforts(harness: LaunchHarness) -> &'static [LaunchEffort] {
