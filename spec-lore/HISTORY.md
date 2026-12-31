@@ -27,6 +27,14 @@ where a later entry describes one of those decisions at more length, it repeats 
   recovery still applies when an extra SSH entry holds the built-in entry's ID. Remove the extra entry and choose Retry
   on the built-in entry. See plan `host-identity-and-retry-guidance`.
 
+## Antigravity history after a reboot
+
+- 2026-12-30 (R-TK73X, R-KZ016, R-8Y3CF) After a reboot Antigravity could resume the conversation and answer questions
+  about it while showing none of the earlier messages. Plan `antigravity-restart-history` asks for the agent's replay
+  first when there's no conversation content left to carry. The 2026-12-08 choice still holds. Resume keeps the
+  transcript, load replaces it. Losing the process that kept the transcript needn't lose the agent's copy. An unreadable
+  process still blocks Restart.
+
 ## Dismissing tab close messages
 
 - 2026-12-30 (R-W9PAV, R-6V6DF) A double-click on Dismiss could reach a terminal or another control after the line

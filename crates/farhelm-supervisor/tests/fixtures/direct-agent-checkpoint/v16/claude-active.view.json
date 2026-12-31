@@ -1,0 +1,135 @@
+{
+  "snapshot": {
+    "conversation": 0,
+    "meta": {},
+    "pending_permissions": [
+      {
+        "body": [
+          {
+            "t": "text",
+            "text": "Session folder: \"/home/user/project\"\nSubagent: \"child-2\"\nInput: {\"content\":\"new\",\"file_path\":\"/work/a\"}"
+          }
+        ],
+        "child": true,
+        "options": [
+          {
+            "id": "deny",
+            "kind": "reject_once",
+            "label": "Deny"
+          },
+          {
+            "id": "allow",
+            "kind": "allow_once",
+            "label": "Allow once"
+          }
+        ],
+        "request_id": "p0000000000000001-00000000-0000-0000-0000-000000000002",
+        "requested_at_ms": 30,
+        "title": "Tool: \"Write\""
+      }
+    ],
+    "pending_questions": [
+      {
+        "fields": [
+          {
+            "description": " Which? ",
+            "id": "field-0",
+            "kind": {
+              "options": [
+                {
+                  "description": "First",
+                  "id": "option-0",
+                  "label": "A"
+                },
+                {
+                  "description": "Second",
+                  "id": "option-1",
+                  "label": " B "
+                }
+              ],
+              "other": true,
+              "t": "choice"
+            },
+            "required": true,
+            "title": "Style"
+          }
+        ],
+        "message": "Claude is asking for input.",
+        "request_id": "p0000000000000001-00000000-0000-0000-0000-000000000001",
+        "requested_at_ms": 30,
+        "submit_only": true,
+        "tool_call": "c0000000000000001-1"
+      }
+    ],
+    "phase": "ready",
+    "run": "unknown",
+    "subagents": {
+      "background_count": 0,
+      "incomplete": false,
+      "overflow": 0,
+      "rows": [
+        {
+          "key": 1,
+          "label": "Agent",
+          "started_at_ms": 30,
+          "state": "waiting"
+        }
+      ]
+    },
+    "t": "snapshot",
+    "transcript": [
+      {
+        "started_at_ms": 30,
+        "t": "turn_started",
+        "turn": 1
+      },
+      {
+        "item_id": "a0000000000000001-1",
+        "observed_at_ms": 30,
+        "replace": true,
+        "revision": 256,
+        "t": "assistant_text_delta",
+        "text": "part"
+      },
+      {
+        "id": "c0000000000000001-1",
+        "kind": "other",
+        "started_at_ms": 30,
+        "t": "tool_call_started",
+        "title": "AskUserQuestion"
+      },
+      {
+        "body": [
+          {
+            "t": "text",
+            "text": "Session folder: \"/home/user/project\"\nSubagent: \"child-2\"\nInput: {\"content\":\"new\",\"file_path\":\"/work/a\"}"
+          }
+        ],
+        "child": true,
+        "options": [
+          {
+            "id": "deny",
+            "kind": "reject_once",
+            "label": "Deny"
+          },
+          {
+            "id": "allow",
+            "kind": "allow_once",
+            "label": "Allow once"
+          }
+        ],
+        "request_id": "p0000000000000001-00000000-0000-0000-0000-000000000002",
+        "requested_at_ms": 30,
+        "t": "permission_requested",
+        "title": "Tool: \"Write\""
+      }
+    ],
+    "turn": {
+      "started_at_ms": 30,
+      "turn": 1,
+      "uncertain": false
+    },
+    "unexpected_reset": false
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 1, started_at_ms: 30, uncertain: false }), waiting: true, exit: None, error: None, last_activity_ms: 30, conversation: None, yolo_latched: false, permission_summary: None, ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false }"
+}

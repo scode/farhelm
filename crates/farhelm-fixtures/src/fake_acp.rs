@@ -119,6 +119,11 @@ pub struct Options {
     /// Append every message received to this file, one per line.
     #[arg(long)]
     pub log: Option<std::path::PathBuf>,
+    /// Save the latest single-line `text` exchange here for another
+    /// process to replay on load. The reboot test gives the agent its
+    /// own file so only the agent can supply the missing transcript.
+    #[arg(long)]
+    pub replay_text: Option<std::path::PathBuf>,
     /// The session id `session/new` answers with.
     #[arg(long, default_value = "fake-session-1")]
     pub session_id: String,
@@ -441,9 +446,20 @@ impl Agent {
                     }
                 }
                 if method == "session/load" {
+                    let (prompt, reply) = if let Some(path) = &self.options.replay_text {
+                        let (session, prompt, reply): (String, String, String) =
+                            serde_json::from_slice(&std::fs::read(path)?)?;
+                        anyhow::ensure!(
+                            self.session.as_ref() == Some(&session),
+                            "wrong conversation"
+                        );
+                        (prompt, reply)
+                    } else {
+                        ("earlier prompt".to_string(), "earlier reply".to_string())
+                    };
                     self.update(json!({ "sessionUpdate": "user_message_chunk",
-                                        "content": { "type": "text", "text": "earlier prompt" } }))?;
-                    self.say("earlier reply")?;
+                                        "content": { "type": "text", "text": prompt } }))?;
+                    self.say(&reply)?;
                 }
                 self.reply(&id, json!({ "configOptions": self.config() }))
             }
@@ -527,7 +543,13 @@ impl Agent {
             }
             let (word, rest) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
             match word {
-                "text" => self.say(rest)?,
+                "text" => {
+                    if let Some(path) = &self.options.replay_text {
+                        anyhow::ensure!(line == text, "replay expects a single text directive");
+                        std::fs::write(path, serde_json::to_vec(&(&self.session, &text, rest))?)?;
+                    }
+                    self.say(rest)?;
+                }
                 "think" => self.update(json!({ "sessionUpdate": "agent_thought_chunk",
                                                "content": { "type": "text", "text": rest } }))?,
                 "edit" => {

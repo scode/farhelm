@@ -3992,8 +3992,9 @@ fn a_restart_names_each_prompt_its_run_still_held() {
 }
 
 /// A clear completed while the earlier launches were being settled.
-/// The transcript must still match the chosen conversation. Keep the
-/// warning for the later prompt whether it waited until the close
+/// The transcript and any interrupted load must still match the
+/// chosen conversation. Keep the warning for the later prompt
+/// whether it waited until the close
 /// or an exit had already settled it in the discarded transcript.
 #[farhelm_testtrace::test]
 fn a_clear_racing_restart_changes_only_the_transcript_choice() {
@@ -4001,6 +4002,7 @@ fn a_clear_racing_restart_changes_only_the_transcript_choice() {
     use crate::service::core::direct_agents::{RunSource, carry_at_close, restart_carry};
     let mut first = recovery_with_prompt("old", "before").run;
     first.conversation = Some("one".into());
+    first.interrupted_load = Some("one".into());
     first.transcript.push(DirectAgentOutput::Notice {
         kind: NoticeKind::Info,
         text: "first conversation".into(),
@@ -4020,6 +4022,7 @@ fn a_clear_racing_restart_changes_only_the_transcript_choice() {
         closed.conversation = Some("two".into());
         let carried = carry_at_close(closed.clone(), decided.clone(), false, "one");
         assert_eq!(carried.transcript, decided.transcript);
+        assert_eq!(carried.interrupted_load.as_deref(), Some("one"));
         let named = undelivered(&carried.warnings);
         assert!(
             matches!(named.as_slice(), [one] if one.contains("after")),
@@ -4086,7 +4089,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
             owner,
             generation,
             "exit 127",
-            (cause != Stopped::MissingCheckpoint).then(|| b"FHDA\x00\x10from the future".to_vec()),
+            (cause != Stopped::MissingCheckpoint).then(|| b"FHDA\x00\x11from the future".to_vec()),
         )
         .await;
         let row = failed_direct_row(&socket);
@@ -4326,7 +4329,7 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
 
     let state = StateDir::new();
     let stored =
-        stored_direct_session(&state, b"FHDA\x00\x10from the future".to_vec(), Some("s1")).await;
+        stored_direct_session(&state, b"FHDA\x00\x11from the future".to_vec(), Some("s1")).await;
     let runtime = published_runtime(&stored.sup, &stored.id).await;
     until(&runtime, "the runtime to stop retrying", |status| {
         matches!(
@@ -5010,7 +5013,7 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
         )
     };
     let newer = refusal(
-        "the checkpoint is in format 16, which this build cannot read",
+        "the checkpoint is in format 17, which this build cannot read",
         Stopped::NewerCheckpoint,
     );
     assert!(
@@ -5146,11 +5149,11 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
     // The checkpoint decides these; the host carries this session's tag. The
     // first must stay a newer format than this build writes.
     assert!(matches!(
-        checkpoint_refusal(&Unreadable::Format(16)),
+        checkpoint_refusal(&Unreadable::Format(17)),
         Stopped::NewerCheckpoint
     ));
     for unreadable in [
-        Unreadable::Format(16),
+        Unreadable::Format(17),
         Unreadable::Format(12),
         Unreadable::Format(0),
         Unreadable::Format(9),
@@ -5250,7 +5253,7 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
                 "not json",
                 "too many modes",
                 "panic",
-                "format 16",
+                "format 17",
             ] {
                 assert!(!refusal.contains(diagnostic), "{what}: {refusal}");
             }
@@ -12739,7 +12742,7 @@ async fn check_delete_after_a_permanent_refusal(follow_up: bool) {
     use crate::service::status::entry_info;
     use farhelm_proto::DeleteGuard;
 
-    let newer = b"FHDA\x00\x10from the future".to_vec();
+    let newer = b"FHDA\x00\x11from the future".to_vec();
     for (generation, checkpoint, cause, reason) in [
         (
             1,
@@ -15409,7 +15412,7 @@ async fn an_unreadable_old_host_refuses_the_restart_and_delete_ends_it() {
     let left = FailedRestart::leaving(
         &state,
         &last_words_agent("last words"),
-        b"FHDA\x00\x10from the future".to_vec(),
+        b"FHDA\x00\x11from the future".to_vec(),
         "s1",
     )
     .await;
@@ -17036,22 +17039,57 @@ async fn a_chat_restart_after_undo_recovers_the_later_transcript_on_reload() {
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_failed_restart_keeps_the_history_of_a_session_the_start_could_not_judge() {
+    use crate::direct_agent::runtime::tests::{last_words_agent, run_checkpoint};
+    let transcript = retry_after_failed_start(
+        &last_words_agent("last words"),
+        run_checkpoint("sent", "waiting"),
+        true,
+    )
+    .await;
+    let above = above_the_separator(&transcript);
+    assert_eq!(prompts_in(above), 1, "{transcript:?}");
+    assert_eq!(said(above), "last words", "{transcript:?}");
+    // The failed Restart had already stopped the agent, so the carried part
+    // names the waiting prompt too, as any run whose agent ended does.
+    let named = undelivered(&transcript[above.len()..]);
+    assert!(
+        named.len() == 1 && named[0].contains("waiting"),
+        "{transcript:?}"
+    );
+}
+
+/// With no runtime and no messages, ending the sole host before the new
+/// launch succeeds would lose the interruption. A retry must still warn
+/// when it resumes the conversation without the missing history.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_restart_keeps_a_host_holding_only_an_interrupted_load() {
+    use crate::direct_agent::runtime::tests::unanswered_load_checkpoint;
+    let transcript =
+        retry_after_failed_start("exec cat >/dev/null", unanswered_load_checkpoint(), false).await;
+    assert!(transcript.iter().any(|event| matches!(event,
+        DirectAgentOutput::Notice {kind: NoticeKind::Warning, text} if text.contains("interrupted")
+    )), "{transcript:?}");
+}
+
+/// Make launch 0 the only source of recovery state. It must survive the
+/// failed launch, then end once the retry publishes its replacement.
+#[cfg(target_os = "linux")]
+async fn retry_after_failed_start(
+    script: &str,
+    checkpoint: Vec<u8>,
+    wait_for_output: bool,
+) -> Vec<DirectAgentOutput> {
     use crate::direct_agent::runtime::tests::{
-        agent_host_answers, agent_host_ended, agent_host_in, last_words_agent, run_checkpoint,
-        until_agent_host_has_output,
+        agent_host_answers, agent_host_ended, agent_host_in, until_agent_host_has_output,
     };
     let state = StateDir::new();
     let id = uuid::Uuid::new_v4().to_string();
-    let socket = agent_host_in(
-        state.path(),
-        &id,
-        0,
-        &last_words_agent("last words"),
-        run_checkpoint("sent", "waiting"),
-    )
-    .await;
-    until_agent_host_has_output(&socket).await;
-    write_agent_launch_record(&state, &id, 0, &socket);
+    let socket = agent_host_in(state.path(), &id, 0, script, checkpoint).await;
+    if wait_for_output {
+        until_agent_host_has_output(&socket).await;
+    }
+    let record = write_agent_launch_record(&state, &id, 0, &socket);
     let (_first_stage, starter) = running_first_stage();
     let later =
         write_agent_launch_record_from(&state, &id, 1, &unserved_agent_socket(&state), starter);
@@ -17084,23 +17122,15 @@ async fn a_failed_restart_keeps_the_history_of_a_session_the_start_could_not_jud
     );
     assert!(unread().await, "the session is still marked");
     assert!(agent_host_answers(&socket).await, "launch 0's host is left");
+    assert!(record.exists());
 
     std::fs::remove_file(&broken).unwrap();
     sup.restart_session(&id, true, None, None)
         .await
         .expect("the restart works");
     let transcript = shown_after_restart(&sup, &id).await;
-    let above = above_the_separator(&transcript);
-    assert_eq!(prompts_in(above), 1, "{transcript:?}");
-    assert_eq!(said(above), "last words", "{transcript:?}");
-    // The failed Restart had already stopped the agent, so the carried part
-    // names the waiting prompt too, as any run whose agent ended does.
-    let named = undelivered(&transcript[above.len()..]);
-    assert!(
-        named.len() == 1 && named[0].contains("waiting"),
-        "{transcript:?}"
-    );
     assert!(agent_host_ended(&socket).await, "launch 0's host ended");
+    transcript
 }
 
 /// A retried create never takes an older launch's host for a chat session

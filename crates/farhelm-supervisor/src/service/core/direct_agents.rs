@@ -1190,7 +1190,8 @@ fn separated(mut run: CarriedRun) -> CarriedRun {
 }
 
 /// The decision fixed the conversation. If a clear won the race with
-/// the close, keep that conversation's transcript. A prompt accepted
+/// the close, keep that conversation's transcript and what we knew
+/// about a load in progress when we chose it. A prompt accepted
 /// or taken back during the race must still have its fate at the close.
 pub(super) fn carry_at_close(
     mut closed: CarriedRun,
@@ -1206,6 +1207,7 @@ pub(super) fn carry_at_close(
                 .is_some_and(|id| id != conversation))
     {
         closed.transcript = decided.transcript;
+        closed.interrupted_load = decided.interrupted_load;
         closed.conversation = decided.conversation;
         closed.unconfirmed = decided.unconfirmed;
         closed
@@ -1564,12 +1566,10 @@ pub(crate) struct CarriedHost {
     /// connection, so if the host no longer answers when its turn comes, the
     /// verified signal may go to this process (R-FYA95).
     process: Option<HostProcess>,
-    /// Whether the run read there left anything to show: a transcript,
-    /// warnings, or prompts that never reached its agent. Only such a host is
-    /// worth keeping through the start. One without (a launch that failed
-    /// before its agent said anything) ends before the start like every other
-    /// settled host ([`Supervisor::end_earlier_agent_hosts`]).
-    has_history: bool,
+    /// A failed start can leave no runtime to consult on retry. Keep the
+    /// only source of history or an interrupted load until its replacement
+    /// has taken over, even if there is nothing to show the user yet.
+    keep_until_publish: bool,
 }
 
 /// How long a Restart may take to read an earlier host's transcript
@@ -3352,7 +3352,7 @@ impl Supervisor {
         // Tidied here already, so that a run holding only what a Restart
         // never shows (its metadata, say) counts as one without history.
         run.transcript = tidy_carried(run.transcript);
-        let has_history = run.has_history();
+        let keep_until_publish = run.has_history() || run.interrupted_load.is_some();
         // The old runtime may have accepted something this host never
         // saw. Count a prompt only once even if both copies have it.
         if let Some(prompts) = entry.previous_prompts() {
@@ -3364,7 +3364,7 @@ impl Supervisor {
             generation,
             socket,
             process,
-            has_history,
+            keep_until_publish,
         });
         Ok(Some((run, reading)))
     }
@@ -3606,7 +3606,7 @@ impl Supervisor {
         }
         // A host that was read but held nothing to carry goes now too. Its
         // kept connection is spent, so it is reached as a carried one is.
-        if let Some(host) = earlier.carried.take_if(|host| !host.has_history) {
+        if let Some(host) = earlier.carried.take_if(|host| !host.keep_until_publish) {
             match self
                 .end_agent_host_adopted(&host.socket, id, host.process, false)
                 .await
@@ -4758,9 +4758,9 @@ impl Supervisor {
             Self::take_restart_viewer(&mut attachments, &id)
         };
         Self::tell_restart_viewer(&id, viewer).await;
-        // Only the transcript can fall back to the decision. A host
-        // read without a runtime already includes the closed run's
-        // missing prompts. No one could take new input there.
+        // The transcript and any interrupted load can fall back to the
+        // decision. A host read without a runtime already includes the
+        // closed run's missing prompts. No one could take new input there.
         let carried = match &old {
             Some(old) if earlier.carried.is_none() => {
                 carry_at_close(old.carried_run(), decided, named_given, &conversation)

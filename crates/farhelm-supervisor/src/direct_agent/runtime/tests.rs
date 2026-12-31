@@ -13991,18 +13991,68 @@ async fn format_fifteen_acp_golden_checkpoints_are_adopted() {
     adopts_golden_mid_turn(15, "permission-history").await;
 }
 
+/// The host has already written each opening request. A silent peer
+/// cannot recreate a missing call, supply a forgotten error, or tell
+/// the new supervisor which method the old one tried first.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_sixteen_acp_golden_checkpoints_are_adopted() {
+    adopts_acp_goldens(16).await;
+    adopts_golden_mid_turn(16, "permission-history").await;
+    for (name, call) in [
+        ("restart-loading", "load_session"),
+        ("restart-resuming", "resume_session"),
+    ] {
+        let peer = host(READ_WITH_STDOUT_OPEN, golden_blob(16, name)).await;
+        let handle = DirectAgentHandle::start(peer.config.clone());
+        until(&handle, "the saved opening request", |s| {
+            s.link == Link::Connected
+        })
+        .await;
+        with_core(&handle, |core| {
+            let state = core.driver.save();
+            let pending = &state["requests"][0]["call"];
+            assert_eq!(pending["t"], call);
+            if name == "restart-loading" {
+                assert_eq!(state["interrupted_load"], "conv-1");
+            } else {
+                assert!(
+                    pending["after_load"]
+                        .as_str()
+                        .unwrap()
+                        .contains("cannot replay")
+                );
+            }
+        });
+        assert_eq!(close_runtime(&peer, &handle).await.input_accepted, 0);
+    }
+}
+
+/// The shared header advances for Claude too. Both an unfinished
+/// startup and an active turn must still settle from the original host.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_sixteen_claude_golden_checkpoints_are_adopted() {
+    adopts_claude_startup(16).await;
+    adopts_claude_active_turn(16).await;
+}
+
 /// The initial checkpoint still owes the host one Load. The opening
 /// checkpoint already spent its setup budget, so a replacement supervisor
 /// must return the prompt before either saved write reaches the host.
 #[tokio::test(flavor = "multi_thread")]
 async fn format_fifteen_claude_golden_checkpoints_are_adopted() {
+    adopts_claude_startup(15).await;
+}
+
+/// Only the initial checkpoint can still issue Load. An opening with
+/// an expired deadline must retire its writes before replay.
+async fn adopts_claude_startup(format: u16) {
     // The partial line acknowledges the file write without completing
     // an SDK reply that could advance setup. Keep stdout open in both
     // peers. Redirecting it to /dev/null would signal a protocol failure.
     let mut initial = host(
         r#"IFS= read -r line && printf '%s\n' "$line" >request && printf x
 while IFS= read -r line; do :; done"#,
-        golden_blob(15, "claude-initial"),
+        golden_blob(format, "claude-initial"),
     )
     .await;
     initial.config.kind = AgentKind::ClaudeDirect;
@@ -14019,7 +14069,7 @@ while IFS= read -r line; do :; done"#,
         serde_json::json!({"v":1,"op":"load","root":"/global","cwd":"/home/user/project"})
     );
 
-    let blob = golden_blob(15, "claude-opening");
+    let blob = golden_blob(format, "claude-opening");
     let saved = checkpoint::decode(&blob).unwrap();
     assert_eq!(saved.driver["setup"]["opening"]["deadline_ms"], 60020);
     let mut opening = host("while IFS= read -r line; do :; done", blob).await;
@@ -14048,9 +14098,15 @@ while IFS= read -r line; do :; done"#,
 /// answering either request or sending another setup command.
 #[tokio::test(flavor = "multi_thread")]
 async fn format_fifteen_claude_active_turn_is_adopted() {
+    adopts_claude_active_turn(15).await;
+}
+
+/// Both saved requests must survive a change of supervisor without a
+/// new command to the adapter.
+async fn adopts_claude_active_turn(format: u16) {
     let mut active = host(
         "while IFS= read -r line; do :; done",
-        golden_blob(15, "claude-active"),
+        golden_blob(format, "claude-active"),
     )
     .await;
     active.config.kind = AgentKind::ClaudeDirect;
@@ -14956,14 +15012,14 @@ async fn a_saved_switch_cannot_be_ahead_of_its_checkpoint() {
 async fn an_unreadable_checkpoint_leaves_the_host_alone() {
     let host = host(
         "exec cat >/dev/null",
-        b"FHDA\x00\x10from the future".to_vec(),
+        b"FHDA\x00\x11from the future".to_vec(),
     )
     .await;
     let handle = DirectAgentHandle::start(host.config.clone());
     until(&handle, "the refusal", |status| {
         matches!(
             &status.link,
-            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 16")
+            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 17")
         )
     })
     .await;
@@ -15185,7 +15241,7 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
     let stored = takeover
         .checkpoint(
             info.end,
-            b"FHDA\x00\x10from the future".to_vec(),
+            b"FHDA\x00\x11from the future".to_vec(),
             &mut |_| {},
         )
         .await
@@ -16177,13 +16233,7 @@ async fn an_unusable_saved_request_is_cancelled_before_the_first_snapshot() {
             let blob = if format < 10 {
                 checkpoint::tests::before_prompt_record(body, format)
             } else {
-                // No format 11 fields occur on this ACP launch. Neither
-                // writer stored the launch bypass separately from the plan.
-                let mut body = body;
-                body.runtime.permission_history = None;
-                let mut blob = checkpoint::encode(body);
-                blob[4..6].copy_from_slice(&format.to_be_bytes());
-                blob
+                checkpoint::tests::before_permission_history(body, format)
             };
             let host = host(READ_WITH_STDOUT_OPEN, blob).await;
             let (connection, info) =
@@ -16467,16 +16517,16 @@ async fn check_exit_before_or_during_load(during: bool) {
     );
 }
 
-/// Feed the new agent an empty replay. Anything recovered after this
-/// point came from the Restart's initial checkpoint.
-fn restart_from(run: CarriedRun) -> Core {
+/// Adopt the initial checkpoint before initialize. Leave the opening
+/// unanswered so a test can interrupt it or supply a replay.
+fn opening_restart(run: CarriedRun, target: &str, resume: bool) -> Core {
     let kind = AgentKind::AntigravityAcp;
     let blob = initial_checkpoint(
         kind,
         None,
         LaunchPlan {
             initial_prompt: None,
-            conversation: Some("c-1".into()),
+            conversation: Some(target.into()),
             guarded: false,
             model: None,
             effort: None,
@@ -16487,19 +16537,27 @@ fn restart_from(run: CarriedRun) -> Core {
         crate::direct_agent::fresh_run_tag(),
     )
     .unwrap();
-    let saved = checkpoint::decode(&blob).expect("valid initial checkpoint");
-    let (driver, protocol) =
-        crate::direct_agent::restore_driver(kind, &saved.protocol, saved.driver.clone()).unwrap();
-    let mut core =
-        Core::restore(saved, 0, driver, protocol).expect("restore the restart checkpoint");
-    core.begin(1);
+    let mut core = from_checkpoint_blob(&blob, 0);
+    core.after_supervisor_restart();
+    assert!(core.begin(1));
+    let mut capabilities = serde_json::json!({"loadSession":true});
+    if resume {
+        capabilities["sessionCapabilities"] = serde_json::json!({"resume":{}});
+    }
     stdout(
         &mut core,
-        &agent_line(
-            serde_json::json!({"jsonrpc":"2.0","id":0,"result":{"agentCapabilities":{"loadSession":true}}}),
-        ),
+        &agent_line(serde_json::json!({
+            "jsonrpc":"2.0","id":0,"result":{"agentCapabilities":capabilities}
+        })),
         2,
     );
+    core
+}
+
+/// Feed the new agent an empty replay. Anything recovered after this
+/// point came from the Restart's initial checkpoint.
+fn restart_from(run: CarriedRun) -> Core {
+    let mut core = opening_restart(run, "c-1", false);
     assert!(core.set_aside.is_some());
     stdout(
         &mut core,
@@ -16508,6 +16566,274 @@ fn restart_from(run: CarriedRun) -> Core {
     );
     assert_eq!(core.status().phase, DriverPhase::Ready);
     core
+}
+
+/// Leave a settled host with no prompts or messages to keep it alive.
+/// Its unanswered load alone must survive a failed replacement.
+#[cfg(target_os = "linux")]
+pub(crate) fn unanswered_load_checkpoint() -> Vec<u8> {
+    let mut core = check_restart_opening(CarriedRun::default(), "s1", "session/load");
+    let run = core.carried_run();
+    assert!(!run.has_history());
+    assert_eq!(run.interrupted_load.as_deref(), Some("s1"));
+    checkpoint::encode(core.checkpoint_body())
+}
+
+/// Make the choice observable on the wire. Either method can open the
+/// saved conversation, so readiness alone would miss a second load.
+fn check_restart_opening(run: CarriedRun, target: &str, method: &str) -> Core {
+    let mut core = opening_restart(run, target, true);
+    assert_eq!(core.intents.len(), 2, "initialize and one opening");
+    let request =
+        |i: usize| serde_json::from_slice::<serde_json::Value>(&core.intents[i].bytes).unwrap();
+    assert_eq!(request(0)["method"], "initialize");
+    let open = request(1);
+    assert_eq!(open["method"], method);
+    assert_eq!(open["params"]["sessionId"], target);
+    assert_eq!(open["id"], 1);
+    all_written(&mut core);
+    core
+}
+
+/// A refusal can arrive after the viewer has seen part of the replay.
+/// Reattach it to the original transcript, then adopt the host between
+/// resume and its answer. Neither a failed fallback nor its retry should
+/// say that resume succeeded. Only a ready fallback releases the prompt.
+#[test]
+fn a_refused_replay_restores_the_view_before_resume() {
+    let [_, _, separator, warning] = interrupted_history();
+    for success in [false, true] {
+        let run = CarriedRun {
+            transcript: vec![separator.clone()],
+            warnings: vec![warning.clone()],
+            ..Default::default()
+        };
+        let mut core = check_restart_opening(run, "c-1", "session/load");
+        assert!(core.take_reset_viewers());
+        replay_reply(&mut core, "partial");
+        core.on_input(identified("next"), 4).unwrap();
+        stdout(&mut core, OPEN_FAILED, 5);
+        assert!(core.take_reset_viewers());
+        assert_eq!(
+            core.transcript_events(),
+            [separator.clone(), warning.clone()]
+        );
+        assert_eq!(snapshot_queue(&core), ["go"]);
+        assert_eq!(core.intents.len(), 1);
+        let resume: serde_json::Value = serde_json::from_slice(&core.intents[0].bytes).unwrap();
+        assert_eq!(resume["method"], "session/resume");
+        assert_eq!(resume["params"]["sessionId"], "c-1");
+        all_written(&mut core);
+        let mut adopted = from_checkpoint(core.checkpoint_body(), core.offset());
+        adopted.after_supervisor_restart();
+        assert!(adopted.begin(6));
+        assert!(adopted.intents.is_empty());
+        let answer = if success {
+            serde_json::json!({"jsonrpc":"2.0","id":2,"result":{}})
+        } else {
+            serde_json::json!({"jsonrpc":"2.0","id":2,"error":{"code":-1,"message":"gone"}})
+        };
+        stdout(&mut adopted, &agent_line(answer), 7);
+        if !success {
+            assert!(matches!(adopted.status().phase, DriverPhase::Failed(_)));
+            assert!(adopted.undelivered.contains("next"));
+            adopted = check_restart_opening(adopted.carried_run(), "c-1", "session/load");
+            replay_reply(&mut adopted, "recovered");
+            stdout(
+                &mut adopted,
+                b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n",
+                8,
+            );
+            assert!(adopted.intents.is_empty());
+            assert!(adopted.undelivered.contains("next"));
+        }
+        let events = adopted.transcript_events();
+        assert_eq!(said(&events), if success { "" } else { "recovered" });
+        assert_eq!(events.iter().filter(|e| **e == warning).count(), 1);
+        assert_eq!(
+            warnings(&events)
+                .iter()
+                .filter(|s| s.contains("earlier messages"))
+                .count(),
+            usize::from(success)
+        );
+        assert_eq!(adopted.intents.len(), usize::from(success));
+    }
+}
+
+/// The first unsupported update spends a notice for the entire run.
+/// Refusing replay must neither lose that explanation nor allow a
+/// second copy when the same update comes through live.
+#[test]
+fn a_refused_replay_keeps_the_runs_compatibility_notice() {
+    let mut core = check_restart_opening(CarriedRun::default(), "c-1", "session/load");
+    let unknown = agent_line(serde_json::json!({
+        "jsonrpc":"2.0", "method":"session/update",
+        "params":{"sessionId":"c-1","update":{"sessionUpdate":"brand_new_thing"}}
+    }));
+    let image = agent_line(serde_json::json!({
+        "jsonrpc":"2.0", "method":"session/update",
+        "params":{"sessionId":"c-1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"image"}}}
+    }));
+    let updates = [unknown, image].concat();
+    stdout(&mut core, &updates, 3);
+    let notices = |core: &Core| {
+        core.transcript
+            .events()
+            .filter_map(|event| match event {
+                DirectAgentOutput::Notice {
+                    kind: NoticeKind::Info,
+                    text,
+                } => Some(text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let original = notices(&core);
+    assert_eq!(original.len(), 2);
+    assert_ne!(original[0], original[1]);
+    stdout(&mut core, OPEN_FAILED, 4);
+    assert_eq!(notices(&core), original);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}\n",
+        5,
+    );
+    assert_eq!(core.status().phase, DriverPhase::Ready);
+    stdout(&mut core, &updates, 6);
+    assert_eq!(notices(&core), original);
+}
+
+/// A prompt dispatched by the load reply mustn't mask an empty replay.
+/// Even a clear after a real turn leaves a conversation with no messages
+/// to carry. The prior transcript must not make that Restart resume.
+#[test]
+fn empty_history_is_reported_before_a_held_prompt() {
+    let mut old = idle_with_history();
+    old.on_input(DirectAgentInput::NewConversation, 5).unwrap();
+    all_written(&mut old);
+    stdout(&mut old, first_clear_answer(true), 6);
+    let mut core = check_restart_opening(old.carried_run(), "s2", "session/load");
+    core.on_input(identified("held"), 7).unwrap();
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n",
+        8,
+    );
+    let events = core.transcript_events();
+    let empty = |e: &DirectAgentOutput| matches!(e, DirectAgentOutput::Notice {kind: NoticeKind::Info, text} if text.contains("no earlier messages"));
+    let prompt = events
+        .iter()
+        .position(|e| matches!(e, DirectAgentOutput::UserPrompt { .. }))
+        .unwrap();
+    assert!(events[..prompt].iter().any(empty));
+    assert_eq!(events.iter().filter(|e| empty(e)).count(), 1);
+}
+
+/// A gap can fail a load while the agent is still replaying. Even after adoption,
+/// its late replies must never become live history. Otherwise a successful resume
+/// leaves the next Restart with a partial conversation and no reason to reload it.
+#[test]
+fn a_failed_opening_ignores_the_tail_of_an_interrupted_replay() {
+    let mut core = check_restart_opening(CarriedRun::default(), "c-1", "session/load");
+    replay_reply(&mut core, "partial");
+    let at = core.offset();
+    core.on_gap(at, at + 10, 4);
+    let late = agent_line(serde_json::json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": "c-1", "update": {
+            "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "late"}
+        }}
+    }));
+    stdout(&mut core, &late, 5);
+    assert!(matches!(core.status().phase, DriverPhase::Failed(_)));
+    assert!(said(&core.transcript_events()).is_empty());
+    let mut adopted = from_checkpoint(core.checkpoint_body(), core.offset());
+    adopted.after_supervisor_restart();
+    stdout(&mut adopted, &late, 6);
+    assert!(said(&adopted.transcript_events()).is_empty());
+    let mut retry = check_restart_opening(adopted.carried_run(), "c-1", "session/resume");
+    stdout(
+        &mut retry,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n",
+        7,
+    );
+    assert_eq!(retry.status().phase, DriverPhase::Ready);
+    check_restart_opening(retry.carried_run(), "c-1", "session/load");
+}
+
+/// A hung load must leave a way back into the same conversation. A
+/// second Restart tries resume even if a supervisor already took over
+/// the pending load. Once ready, another Restart with only warnings
+/// left should try for history again. Neither attempt resends the
+/// prompt that was still waiting when the first run closed.
+#[test]
+fn a_second_restart_resumes_after_an_interrupted_load() {
+    let mut loading = check_restart_opening(CarriedRun::default(), "c-1", "session/load");
+    replay_reply(&mut loading, "partial");
+    loading.on_input(identified("held"), 4).unwrap();
+    assert_eq!(snapshot_queue(&loading), ["go"]);
+    let mut adopted = from_checkpoint(loading.checkpoint_body(), loading.offset());
+    adopted.after_supervisor_restart();
+    assert!(adopted.begin(5));
+    assert!(adopted.intents.is_empty(), "the load was already written");
+    assert!(adopted.set_aside.is_some());
+    assert_eq!(said(&adopted.transcript_events()), "partial");
+    assert_eq!(snapshot_queue(&adopted), ["go"]);
+    let handle = serving(adopted);
+    let decision = handle.restart_decision();
+    assert_eq!(decision.interrupted_load.as_deref(), Some("c-1"));
+    assert!(said(&decision.transcript).is_empty());
+    handle.close();
+    let run = handle.carried_run();
+    assert_eq!(run.interrupted_load, decision.interrupted_load);
+    assert!(said(&run.transcript).is_empty());
+    let mut retry = check_restart_opening(run, "c-1", "session/resume");
+    assert!(retry.undelivered.contains("held"));
+    assert!(snapshot_queue(&retry).is_empty());
+    assert_eq!(retry.carried_run().interrupted_load.as_deref(), Some("c-1"));
+    let interruptions = |core: &Core| {
+        warnings(&core.transcript_events())
+            .iter()
+            .filter(|text| text.contains("interrupted"))
+            .count()
+    };
+    assert_eq!(interruptions(&retry), 0);
+    stdout(
+        &mut retry,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n",
+        3,
+    );
+    assert_eq!(retry.status().phase, DriverPhase::Ready);
+    assert_eq!(interruptions(&retry), 1);
+    assert!(retry.intents.is_empty());
+    assert!(retry.carried_run().interrupted_load.is_none());
+    let again = check_restart_opening(retry.carried_run(), "c-1", "session/load");
+    assert!(again.undelivered.contains("held"));
+}
+
+/// With the host gone even the set-aside transcript goes away. The
+/// recovery copy must still distinguish a load cut short for this ID
+/// from a named Restart into an unrelated conversation.
+#[test]
+fn a_lost_host_leaves_the_interrupted_load_for_restart() {
+    let mut loading = check_restart_opening(CarriedRun::default(), "c-1", "session/load");
+    replay_reply(&mut loading, "partial");
+    let handle = serving(loading);
+    retire(&handle.shared, Link::Gone);
+    assert_eq!(
+        handle.restart_decision().interrupted_load.as_deref(),
+        Some("c-1")
+    );
+    let run = handle.carried_run();
+    assert!(run.transcript.is_empty());
+    assert!(run.conversation.is_none());
+    assert!(!run.has_history());
+    assert_eq!(run.interrupted_load.as_deref(), Some("c-1"));
+    let fallback = handle.known_run().recovery.prompts_only().unwrap();
+    assert_eq!(fallback.run, run);
+    check_restart_opening(fallback.run, "c-1", "session/resume");
+    check_restart_opening(run, "other", "session/load");
 }
 
 /// Whether the host outlives the agent or goes too, loading the
@@ -16585,7 +16911,8 @@ fn a_second_restart_keeps_the_prompt_record_after_transcript_trim() {
 /// Specified: a host whose stored checkpoint has a `session/load` out gives
 /// the transcript the load set aside, and apart from it the run's warnings
 /// from before the load and since. That holds whether its agent still runs
-/// without answering or has ended.
+/// without answering or has ended. This run already has conversation
+/// history, so its load leaves no reason to change the next opening.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_host_read_during_a_load_gives_the_history_set_aside() {
     let [earlier, _, separator, warned] = interrupted_history();
@@ -16597,28 +16924,52 @@ async fn a_host_read_during_a_load_gives_the_history_set_aside() {
     core.notice(NoticeKind::Warning, "given during the load".to_string());
     all_written(&mut core);
     let stored = checkpoint::encode(core.checkpoint_body());
-    for (agent, ended) in [("exec cat >/dev/null", false), ("exit 0", true)] {
-        let host = host(agent, stored.clone()).await;
-        until_host_info(&host.config.socket, "the agent's state", |info| {
-            info.child_exit.is_some() == ended
-        })
-        .await;
-        let (connection, info) =
-            AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
-                .await
-                .expect("the host answers");
-        assert_eq!(info.child_exit.is_some(), ended, "premise for {agent}");
-        let (run, _) = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT, false)
-            .await
-            .expect("the host is read");
-        assert_eq!(
-            run.transcript,
-            [earlier.clone(), separator.clone()],
-            "{agent}"
-        );
-        assert_eq!(run.warnings, [warned.clone(), during.clone()], "{agent}");
-        drop(host.dir);
+    for ended in [false, true] {
+        let run = read_loading_host(stored.clone(), ended).await;
+        assert_eq!(run.transcript, [earlier.clone(), separator.clone()]);
+        assert_eq!(run.warnings, [warned.clone(), during.clone()]);
+        assert!(run.interrupted_load.is_none(), "ordinary load");
     }
+}
+
+/// The journal may end the agent before Restart reads the checkpoint.
+/// That exit retires the pending call but cannot turn a partial replay
+/// into a successful load or make another load the best way back in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_read_keeps_an_interrupted_load_even_after_exit() {
+    let mut loading = check_restart_opening(CarriedRun::default(), "c-1", "session/load");
+    replay_reply(&mut loading, "partial");
+    let stored = checkpoint::encode(loading.checkpoint_body());
+    for ended in [false, true] {
+        let run = read_loading_host(stored.clone(), ended).await;
+        assert_eq!(run.interrupted_load.as_deref(), Some("c-1"));
+        assert!(said(&run.transcript).is_empty());
+        check_restart_opening(run, "c-1", "session/resume");
+    }
+}
+
+/// Read the same saved load with and without an exit after the save.
+/// A live child leaves the opening unanswered until Restart reads it.
+async fn read_loading_host(stored: Vec<u8>, ended: bool) -> CarriedRun {
+    let agent = if ended {
+        "exit 0"
+    } else {
+        "exec cat >/dev/null"
+    };
+    let host = host(agent, stored).await;
+    until_host_info(&host.config.socket, "the agent's state", |info| {
+        info.child_exit.is_some() == ended
+    })
+    .await;
+    let (connection, info) =
+        AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
+            .await
+            .expect("the host answers");
+    assert_eq!(info.child_exit.is_some(), ended, "premise for {agent}");
+    let (run, _) = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT, false)
+        .await
+        .expect("the host is read");
+    run
 }
 
 /// Why: a Restart waits on this read with nothing stopped yet, so a host

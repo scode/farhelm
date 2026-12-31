@@ -305,9 +305,11 @@ pub(crate) enum Rehydrate {
     Begin,
     /// The replay finished: drop what was set aside.
     Done,
-    /// The replay failed: put back what was set aside, and drop whatever
-    /// the failed replay added. The calls still open in what comes back are
-    /// closed as cancelled, since the run is over.
+    /// As Done, but a Restart had no conversation to show. Tell the
+    /// viewer if the agent returned none either, before releasing input.
+    History(&'static str),
+    /// Restore the transcript and close any calls the driver forgot at
+    /// Begin. The agent may still resume without the replay.
     Failed,
 }
 
@@ -464,6 +466,22 @@ pub(crate) struct DriverView {
 /// clock). `now_ms` is Unix milliseconds, for the turn timestamps viewers
 /// show.
 pub(crate) trait DirectAgentDriver: Send {
+    /// Freeze the Restart decision before the host receives its initial
+    /// checkpoint. Only a driver that can request replay needs this.
+    fn prepare_restart(&mut self, _has_conversation: bool, _interrupted_load: Option<String>) {}
+
+    /// A preferred replay can outlive its pending request in the journal,
+    /// for example when the agent exits without answering.
+    fn interrupted_load(&self) -> Option<&str> {
+        None
+    }
+
+    /// An explanation shown once for the whole run must survive if a
+    /// rejected replay is discarded but that run continues.
+    fn keep_replay_notice(&self, _text: &str) -> bool {
+        false
+    }
+
     /// A partial reply can contain private fields the driver would never
     /// retain. These protocols rebuild the line from the host journal.
     fn replay_partial_stdout(&self) -> bool {

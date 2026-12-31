@@ -2944,7 +2944,7 @@ impl Core {
                 }
                 self.set_aside = Some(carried);
             }
-            Some(Rehydrate::Done) => {
+            Some(Rehydrate::Done | Rehydrate::History(_)) => {
                 // The replay took the carried transcript's place, and with it
                 // the warnings this run gave before the replay began: above
                 // all a Restart's, naming each prompt the old run still held
@@ -2961,14 +2961,35 @@ impl Core {
                 if let Some(carried) = self.set_aside.take() {
                     replaced_warnings = current_run_warnings(&carried);
                 }
+                // This step may also dispatch a held prompt. Inspect only
+                // the agent's replay before that prompt or our warnings
+                // can be mistaken for earlier messages.
+                if let Some(Rehydrate::History(agent)) = rehydrate
+                    && !self
+                        .transcript
+                        .events()
+                        .any(super::transcript::is_conversation)
+                {
+                    // Delivery warnings come first, even on empty replay.
+                    replaced_warnings.push(DirectAgentOutput::Notice {
+                        kind: NoticeKind::Info,
+                        text: format!("{agent} returned no earlier messages."),
+                    });
+                }
             }
             Some(Rehydrate::Failed) => {
                 if let Some(mut kept) = self.set_aside.take() {
                     replaced_warnings = self.replay_warnings();
+                    // Keep a run-wide compatibility notice with the
+                    // warnings. The driver won't issue it a second time.
+                    replaced_warnings.extend(self.transcript.events().filter(|event| {
+                        matches!(event, DirectAgentOutput::Notice {kind: NoticeKind::Info, text}
+                            if self.driver.keep_replay_notice(text))
+                    }).cloned());
                     // A call the agent started while a `session/resume` was
                     // out is still open in it: the driver forgot that call
-                    // when it went on to the load, and the run is over now,
-                    // so nothing else would end its drawer (R-MG4R6).
+                    // when it went on to the load. Even if startup continues,
+                    // nothing else would end its drawer (R-MG4R6).
                     let endings = open_call_endings(kept.events());
                     for ending in endings {
                         kept.push(ending);
@@ -3580,6 +3601,7 @@ impl Core {
         CarriedRun {
             transcript,
             conversation: self.driver.view().conversation,
+            interrupted_load: self.driver.interrupted_load().map(str::to_owned),
             unconfirmed: self.unconfirmed,
             ..Default::default()
         }
@@ -3609,6 +3631,7 @@ impl Core {
             transcript,
             warnings,
             conversation: self.driver.view().conversation,
+            interrupted_load: self.driver.interrupted_load().map(str::to_owned),
             unconfirmed: self.unconfirmed,
             saved_conversation: self.conversation,
             prompts: Some((record, list)),
@@ -3618,13 +3641,16 @@ impl Core {
     /// Only the private copy read from an old host can settle in place.
     /// Include its last open prompts in the same total as those settled
     /// by reconciliation or journal replay, even across an interrupted load.
+    /// The exit can replace the transcript and retire the pending call.
+    /// The driver still remembers which conversation it was loading, so
+    /// only the transcript and warnings need the copy from before the exit.
     fn finish_host_read(
         &mut self,
-        interrupted_load: Option<(Vec<DirectAgentOutput>, Vec<DirectAgentOutput>)>,
+        interrupted_history: Option<(Vec<DirectAgentOutput>, Vec<DirectAgentOutput>)>,
     ) -> CarriedRun {
         self.settle_prompts();
         let mut run = self.carried_run();
-        if let Some((transcript, warnings)) = interrupted_load {
+        if let Some((transcript, warnings)) = interrupted_history {
             run.transcript = transcript;
             run.warnings = warnings;
         }
@@ -4017,7 +4043,8 @@ pub(crate) struct Recovery {
 impl Recovery {
     /// A failed replacement can leave the previous host alive. Keep the
     /// unsaved prompts to check against that host, and the settled copy
-    /// in case it dies. Other input belongs only to a same-host reopen.
+    /// and unfinished load in case it dies. Other input belongs only to
+    /// a same-host reopen.
     pub(crate) fn prompts_only(mut self) -> Option<Self> {
         self.run.prompts.as_ref()?;
         self.unsaved.messages.clear();
@@ -4028,7 +4055,8 @@ impl Recovery {
 
 impl Core {
     fn recovery(&self) -> Recovery {
-        // Without a transcript only the prompts and their warnings carry (R-TK73X).
+        // Losing the transcript doesn't mean a load completed. Restart
+        // still needs to know if another load could hang again (R-TK73X).
         // Include losses on either side of an opening the host hadn't saved.
         let mut warnings = self
             .before_clear_list
@@ -4040,6 +4068,7 @@ impl Core {
         Recovery {
             run: CarriedRun {
                 prompts: Some((record, list)),
+                interrupted_load: self.driver.interrupted_load().map(str::to_owned),
                 unconfirmed: self.unconfirmed && !self.opening_unsaved(),
                 warnings,
                 ..Default::default()
@@ -4058,6 +4087,10 @@ pub(crate) struct CarriedRun {
     /// They follow the separator so a load in the new run repeats them.
     pub(crate) warnings: Vec<DirectAgentOutput>,
     pub(crate) conversation: Option<String>,
+    /// A load cut short can make the next Restart try resume first for
+    /// this ID. It says nothing about which conversation actually opened
+    /// and must never supply the Restart target.
+    pub(crate) interrupted_load: Option<String>,
     /// An older capture cannot stand in for this root, even while a
     /// Restart still holds a snapshot from before its withdrawal.
     pub(crate) unconfirmed: bool,
@@ -5764,6 +5797,7 @@ impl DirectAgentHandle {
             .as_ref()
             .map(Core::restart_decision)
             .unwrap_or_else(|| CarriedRun {
+                interrupted_load: state.recovery.run.interrupted_load.clone(),
                 unconfirmed: state.recovery.run.unconfirmed,
                 ..Default::default()
             })
@@ -5773,8 +5807,9 @@ impl DirectAgentHandle {
     /// state lock so the transcript is the conversation's it names: the
     /// transcript (empty with no core), the conversation the core is in
     /// (R-K32D7; a cleared one not yet saved included, [`Core::carried_run`]),
-    /// and the settled prompts, even after a host disappears or a
-    /// reopened runtime never adopts it ([`KnownRun::recovery`]).
+    /// and the settled prompts and any unfinished load, even after a
+    /// host disappears or a reopened runtime never adopts it
+    /// ([`KnownRun::recovery`]).
     /// A core still catching up with its host's tail is not the one read
     /// here: `serve` installs a core only once it has caught up, or once its
     /// output waits for room (`INTERNALS.md`, R-K32D7).
@@ -6238,8 +6273,8 @@ fn doubt_output(shared: &Shared) {
 ///
 /// What a later read still needs from the core is kept in [`SharedState`]:
 /// whether its agent continues no conversation, the prompts it still held
-/// for a Restart to name, the model and effort it had not yet had saved,
-/// the conversation it last named, whether it left output unread, and its
+/// for a Restart to name, any interrupted load, the unsaved model and
+/// effort, the conversation it last named, whether it left output unread, and its
 /// last error output. A clear lost with the host leaves the previous
 /// report for bulk Replace alone (R-05KGH, R-BWGME). Only the
 /// published status can still advance the capture
@@ -6769,14 +6804,14 @@ pub(crate) async fn read_host_run(
         let saved_conversation = core.conversation;
         core.prompt_warnings = Some(LossWarnings::default());
         core.reconcile(info);
-        let mut interrupted_load = None;
+        let mut interrupted_history = None;
         while !(core.deferred || core.caught_up_with(info)) {
             let event = connection
                 .next_event()
                 .await
                 .map_err(|error| Ended::replay_failed(connection.socket(), error))?;
             if matches!(event, AgentEvent::Exited { .. }) && core.set_aside.is_some() {
-                interrupted_load = Some(core.restart_transcript());
+                interrupted_history = Some(core.restart_transcript());
             }
             if let Some(ended) = apply_event(Some(&mut core), event, seq, now_ms(), user_ended) {
                 if let Ended::Lost(reason, _) = ended {
@@ -6787,7 +6822,7 @@ pub(crate) async fn read_host_run(
                 return Err(ended);
             }
         }
-        let mut run = core.finish_host_read(interrupted_load);
+        let mut run = core.finish_host_read(interrupted_history);
         run.saved_conversation = saved_conversation;
         // Deferred output can leave the exit event beyond our replay.
         // The host's own observation still settles whether consent is needed.

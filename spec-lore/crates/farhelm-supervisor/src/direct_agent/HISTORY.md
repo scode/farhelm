@@ -3,6 +3,17 @@
 Format changes and reconciliations behind the rules of the direct-agent runtime. Read before changing or removing a
 cited rule; nothing here is a current rule.
 
+## Restart without a transcript
+
+- 2026-12-30 (R-A6JEC, R-AE47K) Resuming an ACP conversation needn't return its earlier messages. Asking for a replay
+  first can recover them, but the user still needs a way in if the agent refuses the load or never answers. Format 16
+  keeps the opening choice and the first error on fallback so a supervisor restart can't change the choice or start the
+  exchange over. Earlier checkpoints keep resume first. See plan `antigravity-restart-history`.
+- 2026-12-30 (R-BQ832, R-05KGH) A failed run can have no calls outstanding and still have left a load unfinished. Keep
+  that ID with the transcript Restart chose, even across a racing clear, so the interruption can affect only the order
+  in which Farhelm tries to reopen that same conversation. The prompt record still comes from close. See plan
+  `antigravity-restart-history`.
+
 ## Chat diagnostics
 
 - 2026-12-29 (R-GB1W8) One notice for all missing reply parts hid gaps in later answers. Mark each missing reply or
