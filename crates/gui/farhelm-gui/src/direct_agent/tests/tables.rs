@@ -894,6 +894,32 @@ fn copy_table_copies_what_every_cell_shows(cx: &mut TestAppContext) {
     h.assert_table_copy("A\tB\tC\n1\t\tx\n2<U+0009>b\n| 3 | 4 | 5 | 6 |\nname\tp | q\t");
 }
 
+/// Copy can beat the frame that measures a resumed table. Confirm the
+/// bytes just written, then retire that confirmation when they change.
+#[gpui::test]
+fn a_table_copied_before_repaint_confirms_the_new_text(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![reply("| A | B |\n|---|---|\n| one | tw"), notice("after")],
+        None,
+        Vec::new(),
+    ));
+    let at = h.place("Copy table").center();
+    h.rest_on(at);
+    let view = h.view.clone();
+    h.cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.output_now(reply("o"), cx));
+        test_support::click_before_redraw(at, window, cx);
+    });
+    settle(h.cx);
+    assert_eq!(h.clipboard().as_deref(), Some("A\tB\none\ttwo"));
+    assert!(h.named(COPIED).is_some());
+    h.send(reply(" | "));
+    assert!(h.named(COPIED).is_some());
+    h.send(reply("\n| three | four |"));
+    assert!(h.named("Copy table").is_some());
+}
+
 /// Two tables can contain the same text. The reader needs to know which button
 /// they pressed, and it must stay under the pointer for a second click.
 /// Both the painted and accessible names change for 1.5 seconds from the last copy.
@@ -942,34 +968,255 @@ fn copy_table_confirms_only_the_table_copied(cx: &mut TestAppContext) {
     check(&mut h, false);
 }
 
-/// Why this matters: selecting rows is how everything else in the transcript is copied, and a panned table shows only
-/// some of what a row holds.
-///
-/// Specified: a drag from the heading to the last row of a panned table copies all of every row, the way Copy table
-/// spells them.
-#[gpui::test]
-fn a_selection_copies_whole_table_rows(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    h.attach(snapshot(
-        vec![reply(&wide(2)), notice("after")],
-        None,
-        Vec::new(),
-    ));
-    let at = h.place("Title 1: cell1x1").center();
-    h.swipe(at, -60., 0.);
-    let from = h.place("Title 2").center();
-    let to = h.place("Title 2: cell1x2").center();
-    h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
-    h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
-    h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
-    settle(h.cx);
-    let line = |cell: &dyn Fn(usize) -> String| (0..14).map(cell).collect::<Vec<_>>().join("\t");
-    let expected = [
-        line(&|column| format!("Title {column}")),
-        line(&|column| format!("cell0x{column}")),
-        line(&|column| format!("cell1x{column}")),
-    ];
-    assert_eq!(h.clipboard(), Some(expected.join("\n")));
+/// A cell's center can be empty padding. Aim at the indicated boundary in the
+/// painted text, including when the column is right aligned or has wrapped.
+fn cell_point(
+    h: &mut Harness<'_>,
+    row: usize,
+    column: usize,
+    byte: usize,
+) -> gpui::Point<gpui::Pixels> {
+    h.read(|view, _| view.selection_point(row, column, byte))
+        .unwrap_or_else(|| panic!("no painted boundary at row {row}, column {column}, byte {byte}"))
+}
+
+/// Reversing a drag gives the same clipboard contents. Count writes so a missed
+/// release can't pass by leaving the previous drag's text in place.
+fn assert_drag(
+    h: &mut Harness<'_>,
+    from: gpui::Point<gpui::Pixels>,
+    to: gpui::Point<gpui::Pixels>,
+    expected: &str,
+) {
+    h.rest_on(from);
+    let before = h.web_writes();
+    assert_eq!(drag_rows(h, from, to), before + 1);
+    assert_eq!(h.clipboard().as_deref(), Some(expected));
+}
+
+/// A drag can end inside the next value, even when it is flush right.
+/// Only the button copies the whole table after a partial selection.
+#[test]
+fn a_selection_copies_partial_cells() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let table = "| First | Second value | Third |\n|---|---:|---|\n| Alpha | Beta | Gamma |";
+        h.attach(snapshot(
+            vec![reply(table), notice("after")],
+            None,
+            Vec::new(),
+        ));
+        let beta = h.place("Second value: Beta");
+        let p = cell_point(&mut h, 1, 0, 2);
+        let be = cell_point(&mut h, 1, 1, 2);
+        assert!(be.x > beta.center().x, "the premise: Beta is flush right");
+        let a = cell_point(&mut h, 1, 0, 4);
+        assert_drag(&mut h, p, a, "ph");
+        assert_drag(&mut h, p, be, "pha\tBe");
+        assert_drag(&mut h, be, p, "pha\tBe");
+        h.assert_table_copy("First\tSecond value\tThird\nAlpha\tBeta\tGamma");
+        assert!(h.named(COPIED).is_some());
+    });
+}
+
+/// A later reply settles the table widths. Extending the earlier reply
+/// starts fresh measurements but keeps the same selected cell prefix.
+#[test]
+fn a_resumed_table_keeps_the_selected_prefix() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(
+            vec![
+                reply("| A | B | C |\n|---|---|---|\n| Alpha | Beta"),
+                reply_with_id("later", "after"),
+            ],
+            None,
+            Vec::new(),
+        ));
+        let start = cell_point(&mut h, 1, 0, 2);
+        let end = cell_point(&mut h, 1, 1, 2);
+        let before = h.place("C").left();
+        h.cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        h.cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::none());
+        h.send(reply("longenoughtomovethecolumn"));
+        h.send(reply(" | Gamma |"));
+        h.present();
+        h.place("C: Gamma");
+        assert_eq!(h.place("C").left(), before);
+        h.cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert_eq!(h.clipboard().as_deref(), Some("pha\tBe"));
+        assert!(h.place("C").left() > before, "the wider cell now counts");
+        let writes = h.web_writes();
+        h.copy_key();
+        assert_eq!(h.web_writes(), writes + 1);
+        assert_eq!(h.clipboard().as_deref(), Some("pha\tBe"));
+    });
+}
+
+/// A visual wrap inside a cell adds no separator. Check the actual fill on
+/// either side of both endpoints so a full-row tint with a correct copy fails.
+/// Word and cell clicks on that same text also stop at the column boundary.
+#[test]
+fn a_wrapped_cell_highlights_only_the_selected_text() {
+    use crate::theme;
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.table_cells(32);
+        let value = "left several words that wrap over multiple lines feature-sized";
+        let table = format!("| A | B |\n|---|---|\n| {value} | next |");
+        h.attach(snapshot(
+            vec![reply(&table), notice("after")],
+            None,
+            Vec::new(),
+        ));
+        let from = cell_point(&mut h, 1, 0, 2);
+        let end = value.len() - 2;
+        let to = cell_point(&mut h, 1, 0, end);
+        assert!(from.y < to.y, "the premise: the first cell wrapped");
+        assert_drag(&mut h, from, to, &value[2..end]);
+        h.present();
+        let half = gpui::point(px(h.cell() / 2.), px(0.));
+        let tint = theme::color(theme::TERMINAL.ansi[4]).opacity(0.35);
+        h.cx.update(|window, _| {
+            let boxes = test_support::painted_boxes(window);
+            for (at, selected) in [
+                (from - half, false),
+                (from + half, true),
+                (to - half, true),
+                (to + half, false),
+            ] {
+                let point = gpui::point(
+                    at.x.scale(window.scale_factor()),
+                    at.y.scale(window.scale_factor()),
+                );
+                assert_eq!(
+                    boxes
+                        .iter()
+                        .any(|b| b.fill == Some(tint.into()) && b.bounds.contains(&point)),
+                    selected,
+                    "at {at:?}"
+                );
+            }
+        });
+        let word = to + half;
+        h.rest_on(word);
+        h.click_times(word, 2);
+        assert_eq!(h.clipboard().as_deref(), Some("feature-sized"));
+        h.click_times(word, 3);
+        assert_eq!(h.clipboard().as_deref(), Some(value));
+    });
+}
+
+/// A paste into a spreadsheet depends on the distinction between empty cells
+/// and missing ones. Only explicit cells get tabs, including across a table
+/// boundary. A line with too many cells keeps its literal pipes.
+#[test]
+fn a_drag_through_a_table_keeps_its_explicit_cells() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let table = "before\n| A | B | C |\n|---|---|---|\n| Alpha | | Gamma |\n\
+                     | Ragged |\n| 1 | 2 | 3 | 4 |\n| Done | Last | |\nafter";
+        h.attach(snapshot(
+            vec![reply(table), notice("end")],
+            None,
+            Vec::new(),
+        ));
+        assert!(h.named("B: empty").is_some());
+        assert_eq!(h.each("C: empty").len(), 1);
+        let start = cell_point(&mut h, 2, 0, 2);
+        let missing = gpui::point(h.place("C").center().x, h.place("A: Ragged").center().y);
+        assert_drag(&mut h, start, missing, "pha\t\tGamma\nRagged");
+        let end = cell_point(&mut h, 5, 1, 2);
+        assert_drag(
+            &mut h,
+            start,
+            end,
+            "pha\t\tGamma\nRagged\n| 1 | 2 | 3 | 4 |\nDone\tLa",
+        );
+        let before = cell_point(&mut h, 0, 0, 2);
+        let after = cell_point(&mut h, 6, 0, 2);
+        assert_drag(
+            &mut h,
+            after,
+            before,
+            "fore\nA\tB\tC\nAlpha\t\tGamma\nRagged\n| 1 | 2 | 3 | 4 |\nDone\tLast\t\naf",
+        );
+    });
+}
+
+/// A missing cell follows every line of its neighbor. The pointer's height
+/// must not truncate the wrapped value or add a tab for the absent column.
+#[test]
+fn a_missing_column_follows_the_whole_wrapped_value() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.table_cells(32);
+        let value = "left several words that wrap over multiple lines feature-sized";
+        let table = format!("| A | B | C |\n|---|---|---|\n| {value} |");
+        h.attach(snapshot(
+            vec![reply(&table), notice("after")],
+            None,
+            Vec::new(),
+        ));
+        let start = cell_point(&mut h, 1, 0, 2);
+        let end = cell_point(&mut h, 1, 0, value.len() - 1);
+        assert!(start.y < end.y);
+        let missing = gpui::point(h.place("C").center().x, start.y);
+        assert_drag(&mut h, start, missing, &value[2..]);
+    });
+}
+
+/// A drag between clipped cells still starts and ends at the pointed characters.
+/// Dragging down to a later row also takes every intervening column, even those
+/// outside the viewport. Panning away afterwards must leave that copy intact.
+#[test]
+fn a_selection_in_a_panned_table_includes_unseen_columns() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(
+            vec![reply(&wide(2)), notice("after")],
+            None,
+            Vec::new(),
+        ));
+        // Leave three cells of room for column five, including its padding.
+        // The pan reveals more of it while hiding the start of column zero.
+        let width = h.columns(&["Title 0", "Title 1", "Title 2", "Title 3", "Title 4"]);
+        h.table_cells(width.iter().sum::<f32>() as u16 + 3);
+        let edge = h.place("Title 0").left();
+        let at = h.place("Title 1: cell1x1").center();
+        let cell = h.cell();
+        h.swipe(at, -3. * cell, 0.);
+        assert!(h.place("Title 0").left() < edge);
+        let last = h.named("Title 5: cell0x5").unwrap();
+        assert!(last.visible_bounds.right() < last.bounds.right());
+        let from = cell_point(&mut h, 0, 0, 4);
+        let to = cell_point(&mut h, 2, 0, 5);
+        assert!(from.x > edge && to.x > edge);
+        let left = cell_point(&mut h, 1, 0, 4);
+        let right = cell_point(&mut h, 1, 5, 3);
+        assert!(last.visible_bounds.contains(&right));
+        assert_drag(
+            &mut h,
+            left,
+            right,
+            "0x0\tcell0x1\tcell0x2\tcell0x3\tcell0x4\tcel",
+        );
+        let mut expected = vec!["e 0".to_owned()];
+        expected.extend((1..14).map(|column| format!("Title {column}")));
+        let middle = (0..14)
+            .map(|column| format!("cell0x{column}"))
+            .collect::<Vec<_>>();
+        let text = format!("{}\n{}\ncell1", expected.join("\t"), middle.join("\t"));
+        assert_drag(&mut h, from, to, &text);
+        h.swipe(at, -10000., 0.);
+        assert!(h.place("Title 0").right() < edge);
+        h.choose();
+        let writes = h.web_writes();
+        h.copy_key();
+        assert_eq!(h.web_writes(), writes + 1);
+        assert_eq!(h.clipboard(), Some(text));
+    });
 }
 
 impl Harness<'_> {
@@ -998,8 +1245,8 @@ impl Harness<'_> {
 
 /// The same source line can occur twice, with the same link twice on each line. Neither a line fold
 /// nor the URL alone identifies the address the user wanted to see. A drag from a disclosed label
-/// copies only the selected row. An early press reveals just one cell even if the hover is shown
-/// before release, and only that cell contributes an address to Copy table.
+/// copies just the crossed parts of both labels. An early press reveals just one cell even
+/// if the hover is shown before release. Only that cell adds an address to Copy table.
 #[test]
 fn only_the_clicked_cell_reveals_its_address() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -1014,13 +1261,18 @@ fn only_the_clicked_cell_reveals_its_address() {
         ));
         let name = format!("Second: docs ({url})");
         assert_eq!(h.each(&name).len(), 2);
-        let first = h.link_point(1, 0);
-        let second = h.link_point(1, 1);
+        let first = cell_point(&mut h, 1, 0, 1);
+        let second = cell_point(&mut h, 1, 1, 2);
         h.disclose_web_label(first, url);
-        assert_eq!(h.link_point(1, 1), second, "hover moved the next cell");
+        assert_eq!(
+            cell_point(&mut h, 1, 1, 2),
+            second,
+            "hover moved the next cell"
+        );
         let writes = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
         assert_eq!(drag_rows(&mut h, first, second), writes + 1);
-        assert_eq!(h.clipboard().as_deref(), Some("docs\tdocs"));
+        assert_eq!(h.clipboard().as_deref(), Some("ocs\tdo"));
+        h.assert_no_navigation();
         h.assert_table_copy("First\tSecond\ndocs\tdocs\ndocs\tdocs");
 
         let on = h.link_point(2, 1);
@@ -2219,7 +2471,7 @@ fn a_shrinking_table_disturbs_nothing_below() {
 /// not either, or the columns would move for no reason they can see.
 ///
 /// Specified: a line with too many cells, which is drawn across the pane, moves nothing however long it is, nor does a
-/// row without the cell in question. Rows selected before the columns move stay selected and copy the same text. A link
+/// row without the cell in question. Text selected before the columns move stays selected and copies as before. A link
 /// opened to its full destination makes no column wider, also when the text size changes and all is measured again.
 #[test]
 fn only_what_a_row_says_sizes_its_columns() {
@@ -2232,11 +2484,9 @@ fn only_what_a_row_says_sizes_its_columns() {
         h.send(reply(&format!("| {long} | {long} | {long} |\n|\n| |\n")));
         assert_eq!(h.place("B").left(), before, "a surplus and two sparse rows");
 
-        let (from, to) = (h.place("A: a1").center(), h.place("A: a3").center());
-        h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
-        h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
-        h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
-        settle(h.cx);
+        let from = cell_point(&mut h, 3, 0, 1);
+        let to = cell_point(&mut h, 5, 0, 1);
+        assert_drag(&mut h, from, to, "1\tb\nlabel\tb\na");
         let selected = h.read(|view, _| view.selected_rows());
         assert_eq!(selected, Some(3..=5), "the premise");
         let copied = h.clipboard();
@@ -2245,7 +2495,9 @@ fn only_what_a_row_says_sizes_its_columns() {
         assert!(moved > before);
         assert_eq!(h.read(|view, _| view.selected_rows()), selected);
         h.choose();
-        keys(h.cx, "ctrl-c");
+        let writes = h.web_writes();
+        h.copy_key();
+        assert_eq!(h.web_writes(), writes + 1);
         assert_eq!(h.clipboard(), copied);
 
         h.send(notice("after"));
@@ -2718,59 +2970,53 @@ fn a_link_behind_the_heading_cannot_be_clicked(cx: &mut TestAppContext) {
 /// far. The heading there belongs to the top of the table, so taking it at its word would copy rows by the dozen that
 /// the user never saw selected.
 ///
-/// Specified: a drag that ends on a pinned heading selects up to the first row below it. One that stays on the heading
-/// copies the titles, and one from the heading down copies the table from its top.
-#[gpui::test]
-fn a_drag_onto_a_pinned_heading_ends_below_it(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    let text = format!("{}\n{}", sized(60, 2), "line\n".repeat(80));
-    h.attach(snapshot(
-        vec![reply(&text), notice("after")],
-        None,
-        Vec::new(),
-    ));
-    h.choose();
-    keys(h.cx, "shift-tab home");
-    let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
-    h.swipe(view.center(), 0., -500.);
-    let heading = h.place("Title 0");
-    assert_eq!(heading.top(), view.top(), "the premise: pinned");
-    let nodes = test_support::frame(h.cx);
-    let row_at = |y: gpui::Pixels| -> usize {
-        let inside = |node: &&gpui::DriverNode| {
-            let Some(label) = node.label.as_deref() else {
-                return false;
-            };
-            label.starts_with("Title 0: ") && node.bounds.top() <= y && y < node.bounds.bottom()
-        };
-        let node = nodes.iter().find(inside).expect("a row");
-        let label = node.label.as_deref().unwrap_or_default();
-        let row = label.trim_start_matches("Title 0: cell");
-        row.trim_end_matches("x0").parse().expect("a row's number")
-    };
-    let on_heading = heading.center();
-    let first = row_at(heading.bottom() + px(4.));
-    assert!(first > 8, "the premise: rows are above the view");
-    let low = gpui::point(on_heading.x, heading.bottom() + px(100.));
-    let last = row_at(low.y);
-    let line = |row: usize| format!("cell{row}x0\tcell{row}x1");
-    let titles = "Title 0\tTitle 1".to_owned();
-    let up: Vec<String> = (first..=last).map(line).collect();
-    let down: Vec<String> = std::iter::once(titles.clone())
-        .chain((0..=last).map(line))
-        .collect();
-    let along = on_heading + gpui::point(px(30.), px(0.));
-    for (from, to, copied) in [
-        (low, on_heading, up),
-        (on_heading, along, vec![titles]),
-        (on_heading, low, down),
-    ] {
-        h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
-        h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
-        h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+/// A drag up to the heading stops at the start of the first readable row.
+/// Starting on the heading instead can select a part of it alone, or continue
+/// through the rows scrolled out of view.
+#[test]
+fn a_drag_onto_a_pinned_heading_ends_below_it() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let text = format!("{}\n{}", sized(60, 2), "line\n".repeat(80));
+        h.attach(snapshot(
+            vec![reply(&text), notice("after")],
+            None,
+            Vec::new(),
+        ));
+        h.choose();
+        keys(h.cx, "shift-tab home");
+        let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+        // Leave the first few pixels of row 20 covered. It still counts.
+        let top = view.top() + h.place("Title 0").size.height;
+        let by = h.place("Title 0: cell20x0").top() - top + px(3.);
+        h.swipe(view.center(), 0., -f32::from(by));
+        let heading = h.place("Title 0");
+        assert_eq!(heading.top(), view.top(), "the premise: pinned");
+        let first = h.place("Title 0: cell20x0");
+        assert!(first.top() < heading.bottom() && heading.bottom() < first.center().y);
+        let on_heading = cell_point(&mut h, 0, 0, 2);
+        let along = cell_point(&mut h, 0, 1, 3);
+        // Row zero is the heading. Body row numbers in the fixture start at zero too.
+        let low = cell_point(&mut h, 24, 0, 4);
+        let line = |row: usize| format!("cell{row}x0\tcell{row}x1");
+        let body = |first| (first..23).map(line).collect::<Vec<_>>().join("\n");
+        assert_drag(&mut h, low, on_heading, &format!("{}\ncell", body(20)));
+        // Without a move the release still hits the painted heading,
+        // not the body rows scrolled underneath it.
+        let writes = h.web_writes();
+        h.cx.simulate_mouse_down(on_heading, MouseButton::Left, Modifiers::none());
+        h.cx.simulate_mouse_up(along, MouseButton::Left, Modifiers::none());
         settle(h.cx);
-        assert_eq!(h.clipboard(), Some(copied.join("\n")));
-    }
+        assert_eq!(h.web_writes(), writes + 1);
+        assert_eq!(h.clipboard().as_deref(), Some("tle 0\tTit"));
+        assert_drag(&mut h, on_heading, along, "tle 0\tTit");
+        assert_drag(
+            &mut h,
+            on_heading,
+            low,
+            &format!("tle 0\tTitle 1\n{}\ncell", body(0)),
+        );
+    });
 }
 
 /// Why this matters: this is what "scrolling past a table feels like scrolling the transcript" means when measured. A
@@ -3017,7 +3263,7 @@ fn a_press_is_not_for_the_same_link_in_another_row(cx: &mut TestAppContext) {
 /// without a link no longer have. A press that reaches the frame from before a shell tab came in front must go on doing
 /// nothing there, and the same rows must go on working while they are on screen (R-NFHM0).
 ///
-/// Specified: in a transcript without a single link, no probe is made, and a drag over a line of prose, a click on a
+/// Specified: in a transcript without a single link, no link probe is made, and a drag over a line of prose, a click on a
 /// call, a drag of a wide table's scrollbar and clicks on its arrow and Copy table each do their work. Sent to the last
 /// frame right after a shell tab hid the transcript, the same events select, open, pan and copy nothing. The table
 /// buttons also ignore clicks after the transcript goes inert. Neither case may leave a copy confirmation behind.
@@ -3057,7 +3303,10 @@ fn rows_without_links_work_until_they_are_hidden(cx: &mut TestAppContext) {
         let (from, to) = match gesture {
             "prose" => {
                 let row = h.place("plain words");
-                (row.center(), row.center() + gpui::point(px(40.), px(0.)))
+                (
+                    gpui::point(row.left() + px(2.), row.center().y),
+                    gpui::point(row.left() + px(42.), row.center().y),
+                )
             }
             "call" => {
                 let nodes = test_support::frame(h.cx);
@@ -3094,7 +3343,8 @@ fn rows_without_links_work_until_they_are_hidden(cx: &mut TestAppContext) {
                 } else if surface == "inert" {
                     view.update(cx, |view, cx| view.set_inert(true, cx));
                 }
-                let [down, up] = test_support::click_at(from);
+                let [down, _] = test_support::click_at(from);
+                let [_, up] = test_support::click_at(to);
                 let moved = gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
                     position: to,
                     pressed_button: Some(MouseButton::Left),

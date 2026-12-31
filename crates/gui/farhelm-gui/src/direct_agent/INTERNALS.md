@@ -38,7 +38,7 @@ links are found and followed.
 - R-Q76YA: Bottom-align short transcripts above the prompt with a non-interactive leading gap (`max(0, V - H)` for
   viewport height V and content height H, vanishing on overflow without placing rows above offset zero, counted once in
   row layout). Follow newest rows via explicit state (bottom/clamp/End/pill/send/`/clear` sets, upward scroll clears). A
-  press that can select rows pauses following in an overflowing transcript without marking new output seen or showing
+  press that can select text pauses following in an overflowing transcript without marking new output seen or showing
   the pill. With following off, preserve the reader's row, offer `↓ Latest` above the bottom (2 px allowance) and count
   appended rows on `↓ N new lines`, excluding replacements, withdrawals, folds, expansion, regrouping, work-group label
   changes and turn settlement (gaps in detail). Opening a work group, or opening an exploration group, drawer or full
@@ -54,9 +54,13 @@ links are found and followed.
   excluding waiting permission requests). Count rows lost from the two-level grouped layout, never a header that
   survives, and prune both group folds with the members they are on. A closed work group is one row whose contents are
   not laid out. Rebuild rows on generation bumps, reusing unchanged index entries. A work-group header is the same row
-  only while everything it says is the same. Clock ticks leave generation, row identity and selection alone (detail).
-  Keep each row's exact height from frame to frame, apart from its content and from what is drawn, and measure it again
-  only once something it depends on may have changed (detail). While assistive technology is not active
+  only while everything it says is the same. Clock ticks leave generation and row identity alone. Reflow, clock updates
+  and appends below leave the selection intact unless a folded row's cut moves into selected text. Keep the visible end
+  with the height. An append to the last selected row preserves the span if item identity, displayed text through the
+  end, cell boundaries and both character boundaries remain intact. Replacement or withdrawal still invalidates it even
+  when spelled identically. Other edits through the last selected row drop it except a reworded work-group heading above
+  it (R-NZ6AQ). Keep each row's exact height from frame to frame, apart from its content and from what is drawn, and
+  measure it again only once something it depends on may have changed (detail). While assistive technology is not active
   (`!window.is_a11y_active()`) and no test driver looks (`!window.driver_enabled()`), leave out the rows, except a
   table's heading, that are out of reach and whose height is known, with blank space of exactly that height in their
   place. Within reach are one view's height beyond the view and whatever a pane that gets higher or wider could show in
@@ -176,16 +180,22 @@ links are found and followed.
 - R-04EA0: Track the instruction dictation inserts as a byte range of the draft or recalled entry it belongs to. An edit
   that touches it drops the range for good, and other edits, including escaping a first word ahead of it (R-3K9DF), move
   it (detail).
-- R-NZ6AQ: Select whole rows and copy displayed sentences (including the whole line of a cut folded row and a work-group
-  header's whole summary), stats and visible times other than a reply's age via tracked clipboard write (on a Mac from
-  anywhere in the surface, unless a drawn, focused editor has its own selection). Drop selection on rebuild, fold, going
-  inert, or edits up to the last selected row, except a new summary on a work-group header above it (detail). Use
-  R-Z6HX9's table spelling across all cells, including offscreen ones. Selection keeps the same stats and times. Neither
-  reflow nor an append below the selection changes it. Copy table writes the complete retained table including headings
-  without metadata through the same tracked writer, and its button says `✓ Copied` for 1.5 seconds without changing
-  width. Ignore clicks on vanished tables or hidden or inert surfaces. A settled form's row (R-YC4WY) copies as any
-  other, and an open form's text field has its own selection. A waiting permission request's Copy takes its raw text
-  instead (R-N40W8).
+- R-NZ6AQ: Select displayed text between character boundaries and copy its escaped spelling through a tracked clipboard
+  write. On a Mac copy from anywhere in the surface unless a drawn, focused editor has its own selection. Select
+  displayed text in a folded row by character. Omit the clipped tail and the pane's cut mark. Keep shortened paths as
+  shown. Work-group headings select and copy as one full summary. Never include hidden bodies. Select and copy the
+  displayed text without separate status or time labels, including on settled forms. Work-group counts remain part of
+  the summary. Copy the selected portions of the first and last cells and all explicit cells between them in reading
+  order, including those outside the viewport. Inside one cell copy only the selected text (R-Z6HX9). Drop selection on
+  a replacement snapshot, fold, unfold, address reveal, going inert or edits through the last selected row, with two
+  exceptions. Keep it when a work-group header above it changes summary. An append to the last selected row preserves
+  the span if item identity, displayed text through the end, cell boundaries and both character boundaries remain
+  intact. Replacement or withdrawal still invalidates it even when spelled identically. Reflow, clock updates and
+  appends below leave the selection intact unless a folded row's cut moves into selected text. Copy table writes the
+  complete retained table including headings without metadata through the same tracked writer, and its button says
+  `✓ Copied` for 1.5 seconds without changing width. Ignore clicks on vanished tables or hidden or inert surfaces. A
+  settled form's row (R-YC4WY) copies as any other, and an open form's text field has its own selection. A waiting
+  permission request's Copy takes its raw text instead (R-N40W8).
 
 **Links**
 
@@ -205,12 +215,13 @@ links are found and followed.
   disclosure presented. A clamped self-covering display is held back like a terminal's (R-8CCXS), and a refused click's
   explanation is raised above approval cards while its link is held back (cancellation, hold and tunnel rules in
   detail). Within tables recognize across styles only inside one cell, applying length limits to the original line.
-  Never link an altered target or fragment. Use clipped painted probes, only for rows and cells with a link, and require
-  the whole target in view. Discard stale hits, checks and presses on pan, reflow, replacement or withdrawal. Apply the
-  toggle hold to links moved under the pointer by table layout or pan, keeping ordinary vertical scroll hover refresh.
-  When the gap above a short transcript changes (R-Q76YA), drop a link press under way, a click that would open or close
-  a line, a drawer or a group, and a hover whose link left the pointer, but arm no hold: a link that new output brings
-  under a still pointer gets its hover.
+  Never link an altered target or fragment. Only linked text gets a link probe. Selection may use the same painted
+  layout for all visible selectable text. Drop it when no longer painted. Use clipped probes and require the whole
+  target in view. Discard stale hits, checks and presses on pan, reflow, replacement or withdrawal. Apply the toggle
+  hold to links moved under the pointer by table layout or pan, keeping ordinary vertical scroll hover refresh. When the
+  gap above a short transcript changes (R-Q76YA), drop a link press under way, a click that would open or close a line,
+  a drawer or a group, and a hover whose link left the pointer, but arm no hold: a link that new output brings under a
+  still pointer gets its hover.
 
 ## Rules
 
@@ -458,7 +469,7 @@ wheel over a transcript too short to scroll would otherwise read as a scroll up 
 the transcript is scrolled to its bottom on every frame, not only when rows are added, so a streaming reply that grows
 its last row by wrapping stays in view. Otherwise output never moves the reader.
 
-The exception is a press that can select rows. Until release or cancellation, an overflowing transcript keeps the
+The exception is a press that can select text. Until release or cancellation, an overflowing transcript keeps the
 reader's row in place so the selection stays on the text under the pointer. Skip both scrolling to the bottom and
 marking new output seen. A short transcript still lifts. The press alone leaves the following state unchanged, so
 following resumes on release or cancellation if still set. If the user scrolls up meanwhile, following clears and the
@@ -624,10 +635,12 @@ group lays out nothing but its header, and working out which items belong to whi
 retained items per change, not one per call or per frame. Every fold and every event except a live update to the session
 metadata or subagent list bumps the row generation. Reuse sentences and link targets for unchanged entries at the same
 index. A completed delimiter can also change the preceding row. Panning redraws without rebuilding row content. Keep
-sparse rows sparse and retire horizontal and sizing state with its table occurrence. The selection is dropped when one
-of its rows changes, or a row above it, since its indices could then name other rows. A work group's header above it is
-the exception: it changes with every call the agent makes, moves nothing, and the user may be copying from that very
-work.
+sparse rows sparse and retire horizontal and sizing state with its table occurrence.
+
+Drop the selection on edits through its last row, since its indices could then name other rows. A work group's header
+above it can change with every call without moving anything, so keep the selection across a change to that summary. An
+append to the last selected row preserves the span if item identity, displayed text through the end, cell boundaries and
+both character boundaries remain intact. Replacement or withdrawal still invalidates it even when spelled identically.
 
 What a table's rows say about its columns (R-PW8TS) is kept per table in `Sizes`. Measure each complete row once, at
 most 4,096 bytes of a cell, and keep only the widths of the pieces its lines can break into, never a `ShapedLine`. Keep
@@ -644,7 +657,12 @@ drops a selection that covers it. Only a reply's age is left out of the comparis
 without changing the first line the user selected.
 
 Keep the timing metadata on the stable row. Format ages and elapsed times at draw time outside `RowCache`. A clock tick
-redraws the visible values without bumping `Transcript::generation`, changing row identity or clearing selection.
+redraws the visible values without bumping `Transcript::generation` or changing row identity. Reflow, clock updates and
+appends below leave the selection intact unless a folded row's cut moves into selected text.
+
+Keep the visible end of a folded title with its measured height, even out of view. Refresh it when the cut can move,
+including when time changes width. Paint and copy agree without laying out rows on pointer movement or Copy. Keep only
+the text offset for the cut. A wider time can take room from a title even when the row stays one line high.
 
 Where every row is follows from the rows' heights, and those are kept from frame to frame (`Geometry`) so that it can be
 told without laying a row out. A height is measured once and holds until something it depends on changes: what the row
@@ -670,7 +688,7 @@ height for. Only the first frame of a pane with another width goes by the old wi
 view (below).
 
 Choose the rows before layout around the place the frame holds still. Use the end while following unless a press that
-can select rows holds the reader's place. In that case, as when following is off, use the reader's row and its inset
+can select text holds the reader's place. In that case, as when following is off, use the reader's row and its inset
 (R-Q76YA). Everything that moves the transcript (the wheel, the scrollbar, the scroll keys, End, a focus reveal) sets
 the offset before that, so a jump is drawn whole in its own frame (R-6A4K7). Go on for one view's height beyond the view
 in both directions, by its height in the last frame. Draw at least enough rows to fill the window if each were one line
@@ -703,7 +721,7 @@ test:transcript.rs::a_trim_keeps_the_reply_above_a_refusal,
 test:transcript/work.rs::a_cut_through_a_group_counts_only_what_left,
 test:transcript/work.rs::a_group_folds_to_one_row_and_opens_to_its_drawers,
 test:tests/work.rs::a_late_failure_changes_the_heading_and_drops_its_selection,
-test:tests.rs::a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_times,
+test:tests.rs::a_clock_tick_preserves_the_selection_without_copying_times,
 test:tests.rs::ready_regrouping_and_a_partial_group_trim_keep_the_reader_in_place,
 test:transcript.rs::a_trim_keeps_the_current_runs_startup_notices_while_they_show,
 test:tests.rs::a_selection_goes_when_the_rows_above_it_change,
@@ -1650,36 +1668,51 @@ test:tests.rs::voice_preserves_the_draft_set_aside_during_a_walk, test:view.rs::
 
 ### R-NZ6AQ: A copy is the drawn text
 
-Beyond R-Z6HX9: selection is by whole rows, by index into the view's cached rows, and is dropped when a snapshot
-rebuilds the rows, a fold opens or closes, the surface goes inert (R-NFHM0), or the rows it covers change (R-9AFFA). A
-replacement or withdrawal invalidates selection through the last selected row, even if a replacement happens to read the
-same. Recheck before copying from an older frame. The copy joins each selected row's sentence as
-`HostSentence::shown_text` gives it (the same builder the row draws with, so markdown markers are gone and host values
-are escaped), plus its stat and visible timing, except a reply's age, which would end up in a pasted command. A folded
-row cut at the pane's edge copies its whole sentence, without the edge's `…` but keeping the `…` in each shortened path
-(R-Z6HX9). Its stat is copied whole too, whatever a narrow pane cuts or leaves out of it (R-F20D9). A work-group header
-copies its full untruncated summary with the time it displays, even when a narrow pane shortens the counts, the label or
-the failures on screen, and never what the group holds. Use the row's timing metadata and the clock reading from the
-draw so a copy between ticks matches the display. Omit the gutter, disclosure marks, body rule and hover-only text.
-Write with `components::write_clipboard`, which counts the write (R-1JGRX).
+Anchor and moving end each identify a cached row, a text within the row and a character boundary in its escaped shown
+text. Keep direction until ordering the endpoints for drawing and copy. Use the same half-open span for the live
+highlight, release and later Copy (R-85GG7). Map the painted layout back to `HostSentence::shown_text`, accounting for
+wrapping, alignment, clipping and pan. Keep grapheme clusters and visible escapes whole, preserve reading order and omit
+drawing-only isolates and column breaks. Tint only the selected fragments without changing shaping or wrapping. Build
+the clipboard string only on copy.
 
-Use R-Z6HX9's table spelling across all cells, including offscreen ones, with `shown_text` giving each explicit cell.
-Selection keeps the same stats and times. Neither reflow nor an append below the selection changes it.
+Select displayed text in a folded row by character. Omit the clipped tail and the pane's cut mark. Keep shortened paths
+as shown. Work-group headings select and copy as one full summary. Never include hidden bodies. An open row copies just
+the selected text. Select an inner exploration heading by character. Only the outer summary is one unit, even when
+narrowed. Select and copy the displayed text without separate status or time labels, including on settled forms.
+Work-group counts remain part of the summary. Omit separate line and edit counts, status, approval waits, tool and turn
+times, reply and form ages, the gutter, added bullets, disclosure marks, rules and hover-only text. Keep times in the
+text itself, including a recording's duration, `Turn complete · 4s` or `Worked for 48s`.
+
+Copy the selected portions of the first and last cells and all explicit cells between them in reading order, including
+those outside the viewport. Inside one cell copy only the selected text. Use `shown_text` for each explicit cell. Keep
+tabs between cells and newlines between rows, including explicit empty cells. Omit padding, wraps and separators for
+untouched neighbours. Clamp missing cells to the end of the last explicit cell. Treat a surplus line as literal prose.
+Count a pinned heading once (R-PW8TS, R-Z6HX9).
+
+Drop the selection on a replacement snapshot, opening or closing a fold, revealing an address, going inert (R-NFHM0) or
+edits through the last selected row, except a new work-group summary above it and the following case (R-9AFFA). An
+append to the last selected row preserves the span if item identity, displayed text through the end, cell boundaries and
+both character boundaries remain intact. Replacement or withdrawal still invalidates it even when spelled identically.
+Reflow, clock updates and appends below leave the selection intact unless a folded row's cut moves into selected text.
+Refresh and recheck before every write, including a release from an older frame. Only one handler may finish a gesture.
+Write a completed nonempty selection once with `components::write_clipboard`, which counts the write (R-1JGRX).
 
 Copy table writes the complete retained table including headings without metadata through the same tracked writer, and
 each click that copies the table confirms locally on its button as `✓ Copied` for 1.5 seconds. The button keeps its
 width. A click on a table that is gone, or on an inert or hidden surface, writes nothing and says nothing.
 
-On a Mac, the Edit menu's Copy and Cmd+C copy them from anywhere in the surface (R-C65ZF, R-KJ5VF). Either copies the
-editor's own text selection instead while the editor is drawn, holds focus and has text selected. A selection Kit kept
-in an editor that lost focus or is not drawn never takes precedence.
+On Linux Ctrl+Shift+C copies the transcript selection. Ctrl+C keeps its editor and stop behavior (R-DBDAA). On a Mac,
+the Edit menu's Copy and Cmd+C copy the transcript selection from anywhere in the surface (R-C65ZF, R-KJ5VF). Either
+copies the editor's own text selection instead while the editor is drawn, holds focus and has text selected. A selection
+Kit kept in an editor that lost focus or is not drawn never takes precedence.
 
-The row of a settled form (R-YC4WY) copies what it shows, folded or open, with its age. A waiting form isn't in the
-transcript and can't be selected as rows. While its text field has focus, copying means that field's selection, as the
-editor's. A waiting permission request can't be selected as rows either. Its Copy button writes the raw text through the
+The row of a settled form (R-YC4WY) copies its selected text, folded or open, without separate status or time labels. A
+waiting form isn't in the transcript. While its text field has focus, copying means that field's selection, as the
+editor's. A waiting permission request is outside the transcript too. Its Copy button writes the raw text through the
 same tracked writer, an exception to copying what is drawn (R-N40W8).
 
 enforced_by: test:tests.rs::a_table_at_the_start_of_a_reply_copies_without_its_age,
+test:tests.rs::drag_copies_only_the_highlighted_characters,
 test:tests/tables.rs::copy_table_confirms_only_the_table_copied,
 test:tests/tables.rs::rows_without_links_work_until_they_are_hidden,
 test:tests.rs::permission_copy_preserves_raw_diff_and_patch_text,
@@ -1688,15 +1721,15 @@ test:tests/questions.rs::an_opened_row_shows_all_that_was_asked_and_sent,
 test:tests.rs::a_drag_across_rows_copies_what_they_show,
 test:tests/work.rs::a_narrow_heading_keeps_its_failures_and_copies_everything,
 test:tests/work.rs::a_selection_in_open_work_outlasts_the_calls_that_reword_its_heading,
-test:tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
-test:tests.rs::a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_times,
+test:tests.rs::a_cut_drawer_copies_only_visible_text_and_offers_no_links,
+test:tests.rs::a_clock_tick_preserves_the_selection_without_copying_times,
 test:tests.rs::a_selection_goes_when_the_rows_above_it_change,
 test:tests.rs::the_edit_menus_copy_copies_selected_rows_from_the_transcripts_stop,
 test:tests.rs::a_selection_left_in_a_hidden_editor_does_not_block_copying_the_rows,
 test:tests.rs::a_selection_left_in_an_unfocused_editor_does_not_block_copying_the_rows,
 test:tests/tables.rs::a_replacement_retires_link_presses_and_copy_ranges,
-test:tests/tables.rs::copy_table_copies_what_every_cell_shows,
-test:tests/tables.rs::a_selection_copies_whole_table_rows, test:tests/reach.rs::leaving_out_rows_shows_in_nothing
+test:tests/tables.rs::copy_table_copies_what_every_cell_shows, test:tests/tables.rs::a_selection_copies_partial_cells,
+test:tests/reach.rs::leaving_out_rows_shows_in_nothing
 
 ### R-NFHM0: How a row's links are found and followed
 
@@ -1747,37 +1780,39 @@ the accessible name exactly once, including when visible.
 
 The pointer is mapped to a link by the row's drawn text itself (`TextProbe`: the GPUI text layout of the last painted
 frame), never by measuring the monospace face, so wrapping and emphasis cannot shift a link from where it is drawn. A
-probe answers nothing until its row has been painted. Only a row or cell that holds a link gets a probe, and the links
-are kept only for the rows with one, by row index (`TranscriptLinks`), so looking for the link under the pointer never
-goes through a long transcript without links. A hover, a press and a refusal's hold are on the row by index and by
-identity (`RowIdentity`), the link's number in the row and what it does; a redraw in which that row does not hold that
-link at that number ends them. So does one that leaves the row out (R-9AFFA), which then has no probe and no link. A row
-that comes into reach asks about no file by that alone. Only a pointer on its link does. The display, and an Escape that
-puts it away, belong to that hovered copy, so another copy of the same address gets its own display. Scrolling,
-following new output and rows rebuilt in place move text under a pointer that has not moved, so after every paint, while
-the pointer rests over the transcript with no press or selection drag under way, the hover is looked up again where the
-pointer is: a link that moved away loses its hover and its display, and one that moved under the pointer gains them
-unless revealing an address, opening or closing a line, a drawer or a group, or a table's layout or pan, put it there
-(R-Q76YA's scrolling is untouched). A change of the gap above a short transcript (R-Q76YA) moves its rows too: new
-output, a fold, a resize. It drops a link press under way and keeps the release from opening or closing a line, a drawer
-or a group, since what the user pressed is elsewhere now, and a hover ends if its link left the pointer. It doesn't arm
-the hold: a link that new output brings under a resting pointer this way gets its usual hover. A fraction of a pixel, as
-a fractional display scale can produce with nothing changed, is no move. The same link found again keeps its hover, its
-check and any hold, except that all three go when the table under the pointer is panned, also by a wider pane that pulls
-its view back, or its columns or indentation change, or when the rows move because a pinned heading comes, goes or
-changes its height.
+probe answers nothing until its row has been painted. Only linked text gets a link probe. Selection may use the same
+painted layout for all visible selectable text. Drop it when no longer painted. Keep links only for rows with one, by
+row index (`TranscriptLinks`), so looking for the link under the pointer never goes through a long transcript without
+links. A hover, a press and a refusal's hold are on the row by index and by identity (`RowIdentity`), the link's number
+in the row and what it does; a redraw in which that row does not hold that link at that number ends them. So does one
+that leaves the row out (R-9AFFA), which then has no probe and no link. A row that comes into reach asks about no file
+by that alone. Only a pointer on its link does. The display, and an Escape that puts it away, belong to that hovered
+copy, so another copy of the same address gets its own display. Scrolling, following new output and rows rebuilt in
+place move text under a pointer that has not moved, so after every paint, while the pointer rests over the transcript
+with no press or selection drag under way, the hover is looked up again where the pointer is: a link that moved away
+loses its hover and its display, and one that moved under the pointer gains them unless revealing an address, opening or
+closing a line, a drawer or a group, or a table's layout or pan, put it there (R-Q76YA's scrolling is untouched). A
+change of the gap above a short transcript (R-Q76YA) moves its rows too: new output, a fold, a resize. It drops a link
+press under way and keeps the release from opening or closing a line, a drawer or a group, since what the user pressed
+is elsewhere now, and a hover ends if its link left the pointer. It doesn't arm the hold: a link that new output brings
+under a resting pointer this way gets its usual hover. A fraction of a pixel, as a fractional display scale can produce
+with nothing changed, is no move. The same link found again keeps its hover, its check and any hold, except that all
+three go when the table under the pointer is panned, also by a wider pane that pulls its view back, or its columns or
+indentation change, or when the rows move because a pinned heading comes, goes or changes its height.
 
-A primary link click needs one press and its matching release on the same link. The press also starts a row selection.
-Another press or a release of a different button anywhere in the window cancels both the pending click and the
-unfinished selection. So does the set choosing a shell tab, or the session pane parking the direct surface, with or
-without its shell tabs, for another session (R-CZFGC), which also withdraws the row probes and marks the transcript as
-not drawn until the next draw, so a press dispatched to the old frame starts nothing: no link, no selection, no fold, no
-opened line, no drag of a table's scrollbar and no Copy table, whether or not the row pressed has a link. The window
-losing focus cancels both as well, since the release can then go to another window. A completed selection survives
-either while its rows stay the same. A drag past the selection threshold, movement past the click jitter anywhere in the
-window or going inert cancels the click. Going inert also ends the selection and the link's hover, which closes its
-display and withdraws its check; while inert, a press or move that reaches the rows of the frame drawn before the veil
-starts no click, selection or hover, and a repaint looks no hover up.
+A primary link click needs one press and its matching release on the same link. The press can start text selection.
+Later clicks only select on unchanged text if earlier clicks in the series took no action. Crossing the drag threshold
+rules out a click through release, even if the selection empties or becomes invalid (R-85GG7). Another press or a
+release of a different button anywhere in the window cancels both the pending click and the unfinished selection. So
+does the set choosing a shell tab, or the session pane parking the direct surface, with or without its shell tabs, for
+another session (R-CZFGC), which also withdraws the row probes and marks the transcript as not drawn until the next
+draw, so a press dispatched to the old frame starts nothing: no link, no selection, no fold, no opened line, no drag of
+a table's scrollbar and no Copy table, whether or not the row pressed has a link. The window losing focus cancels both
+as well, since the release can then go to another window. A completed selection survives either while its text stays the
+same under R-NZ6AQ's append and invalidation rules. A drag past the selection threshold, movement past the click jitter
+anywhere in the window or going inert cancels the click. Going inert also ends the selection and the link's hover, which
+closes its display and withdraws its check; while inert, a press or move that reaches the rows of the frame drawn before
+the veil starts no click, selection or hover, and a repaint looks no hover up.
 
 On hover over a qualifying web label, judge the displayed label with the grid model's bounded warning checks (R-QFVNG,
 R-B0RDQ). Only a warning quote may be shortened (R-MFT3Y). Capture the first primary press before layer dismissal.
@@ -1880,7 +1915,7 @@ test:tests.rs::a_printed_url_keeps_its_underscores_on_click,
 test:tests.rs::only_plain_paths_shorten_and_later_links_keep_their_positions,
 test:view.rs::attachment_links_require_the_entire_filename, test:view.rs::an_opened_recording_keeps_its_whole_path,
 test:tests.rs::a_shortened_path_discloses_before_its_first_check, test:tests.rs::only_whole_disclosed_targets_link,
-test:tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
+test:tests.rs::a_cut_drawer_copies_only_visible_text_and_offers_no_links,
 test:tests.rs::markdown_styles_do_not_cut_web_addresses_or_paths_short,
 test:tests.rs::a_cmd_click_needs_the_whole_unescaped_markdown_address,
 test:tests.rs::a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here,

@@ -467,6 +467,19 @@ impl Sizing {
         sizing
     }
 
+    /// Interleaved output can extend the last value after the table settled.
+    /// Rebuild the aggregates from measured pieces without reshaping earlier
+    /// rows. Keep the displayed allocation until the hand and pan holds end.
+    pub(super) fn without_last_row(mut self) -> Self {
+        self.rows.pop();
+        let mut rebuilt = Self::new(self.heading);
+        for row in self.rows {
+            rebuilt.push(row);
+        }
+        rebuilt.shown = self.shown;
+        rebuilt
+    }
+
     /// Take in the next complete row. Cells the agent left out at its end aren't in it.
     pub(super) fn push(&mut self, row: Vec<Value>) {
         for (widest, value) in self.widest.iter_mut().zip(&row) {

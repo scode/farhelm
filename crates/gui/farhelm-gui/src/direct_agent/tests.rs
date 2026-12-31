@@ -4,7 +4,7 @@
 //! that never resends (R-PXT0D), sticky folds (R-P2FZ3), the ended state (R-0HQSX), and the catch-up's shape, whose
 //! breach restarts the stream as a terminal's protocol fault does. Part B's keys and extras follow: the ask's answer
 //! keys and their guard, the post-dialog Escape guard, the prompt history and kept draft, attachment admission and
-//! chips, markdown and row selection with its copy. The transcript's links use the terminal's rules for addresses and
+//! chips, Markdown and text selection with its copy. The transcript's links use the terminal's rules for addresses and
 //! files. Markdown web labels also need to show the address or reveal it inline before the user can open it.
 //!
 //! The fake stream (`farhelm_helm_client::fake::terminal::FakeDirectAgent`) lets a test pause delivery between
@@ -15015,8 +15015,8 @@ fn quoted_tilde_code_draws_and_copies_verbatim(cx: &mut TestAppContext) {
     );
 }
 
-/// Releasing a drag across a folded read and a dated reply copies the read's summary and stat and
-/// the reply's text without its markup or gutter. Copying the visible age as well would give the
+/// Releasing a drag across a folded read and a dated reply copies the title and reply without
+/// separate counts, markup or gutter. Copying the visible age as well would give the
 /// fenced command an extra argument (R-Z6HX9).
 #[gpui::test]
 fn a_drag_across_rows_copies_what_they_show(cx: &mut TestAppContext) {
@@ -15060,22 +15060,17 @@ fn a_drag_across_rows_copies_what_they_show(cx: &mut TestAppContext) {
         "the premise: the read is folded to one row below its work's heading: {rows:?}"
     );
     let writes = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
-    let from = test_support::center(h.cx, "direct-agent-select-1");
-    let to = test_support::center(h.cx, "direct-agent-select-3");
-    h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
-    h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
-    h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
-    settle(h.cx);
-    let stat = rows[1].stat_text().unwrap();
+    assert!(h.paints(&rows[1].stat_text().unwrap()));
+    h.drag_rows("read src/main.rs", "It works");
     let copied = h.cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(
         copied.as_deref(),
-        Some(format!("read src/main.rs  {stat}\ncargo test\nIt works").as_str())
+        Some("read src/main.rs\ncargo test\nIt works")
     );
-    assert_ne!(
+    assert_eq!(
         h.cx.update(|_, cx| crate::components::clipboard_writes(cx)),
-        writes,
-        "the copy went through the tracked write"
+        writes + 1,
+        "the row and window release handlers share one tracked write"
     );
 }
 
@@ -15102,6 +15097,322 @@ impl Harness<'_> {
             },
         );
     }
+}
+
+/// Selecting a phrase used to copy the entire paragraph. A reply's age could go with it.
+/// Select the same phrase in both directions, with a different wrap each time. Release, the
+/// copy shortcut and the menu should each write it once, even when the clipboard already holds it.
+#[test]
+fn drag_copies_only_the_highlighted_characters() {
+    for agent in [
+        LaunchHarness::AntigravityAcp,
+        LaunchHarness::CodexDirect,
+        LaunchHarness::ClaudeDirect,
+    ] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness_with_sessions(cx, direct_sessions_for(agent), vec![]);
+            let now = h.pin_timing();
+            let before = "Split the implementation into small independent pieces and review ";
+            let phrase = "feature-sized PRs";
+            let after = " before going on to the next step.";
+            let reply = DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: next_revision(),
+                replace: false,
+                observed_at_ms: Some(now - 60_000),
+                text: format!("{before}**feature-sized** PRs{after}"),
+            };
+            h.attach(snapshot(
+                vec![reply],
+                Some(ActiveTurn {
+                    turn: 1,
+                    started_at_ms: now - 90_000,
+                    uncertain: false,
+                }),
+                vec![],
+            ));
+            h.choose();
+            assert!(h.editor_focused());
+            let mut height = None;
+            for (width, backwards) in [(540., false), (320., true)] {
+                h.pane_width(width);
+                h.present();
+                assert!(h.paints("1m"));
+                let first = h.prose_point(0, 0);
+                let last = h.prose_point(0, before.len() + phrase.len() + after.len());
+                assert!(last.y > first.y);
+                assert_ne!(height, Some(last.y - first.y));
+                height = Some(last.y - first.y);
+                let start = h.prose_point(0, before.len());
+                let end = h.prose_point(0, before.len() + phrase.len());
+                let (from, to) = if backwards {
+                    (end, start)
+                } else {
+                    (start, end)
+                };
+                let writes = h.web_writes();
+                h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+                h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+                h.present();
+                assert!(h.read(|view, _| view.selected_rows().is_some()));
+                assert_eq!(h.web_writes(), writes);
+                h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+                settle(h.cx);
+                assert_eq!(h.web_writes(), writes + 1);
+                assert_eq!(h.clipboard_text().as_deref(), Some(phrase));
+                h.cx.write_to_clipboard(ClipboardItem::new_string("other".into()));
+                h.copy_key();
+                assert_eq!(h.web_writes(), writes + 2);
+                assert_eq!(h.clipboard_text().as_deref(), Some(phrase));
+                assert!(h.sent().is_empty(), "copy must not stop the turn");
+                h.cx.write_to_clipboard(ClipboardItem::new_string("other".into()));
+                if h.editor_focused() {
+                    keys(h.cx, "shift-tab");
+                }
+                assert_eq!(
+                    test_support::focused_id(h.cx).as_deref(),
+                    Some(TRANSCRIPT_STOP_ID)
+                );
+                assert!(h.edit_menu_copy());
+                assert_eq!(h.web_writes(), writes + 3);
+                assert_eq!(h.clipboard_text().as_deref(), Some(phrase));
+            }
+        });
+    }
+}
+
+/// Wrapping must add nothing to a copy. Keep hard breaks, blank lines and spaces,
+/// mixed scripts and escape tokens through reflow and a change of text size.
+#[test]
+fn a_cross_paragraph_drag_keeps_hard_breaks_and_escaped_text() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.pane_width(320.);
+        let middle = "wide 界 e\u{301} 🦀 שלום  and then enough words to wrap the line";
+        let text = format!("**prelude**\n> **prefix**  here\n\n{middle}\n\u{202e}failed again");
+        h.attach(snapshot(vec![web_reply(text, false)], None, vec![]));
+        h.choose();
+        assert_eq!(h.rows().len(), 5);
+        assert!(h.prose_point(3, 0).y < h.prose_point(3, middle.len()).y);
+        let from = h.prose_point(1, "pref".len());
+        let to = h.prose_point(4, "<U+202E>failed".len());
+        let expected = format!("ix  here\n\n{middle}\n<U+202E>failed");
+        for (a, b) in [(from, to), (to, from)] {
+            let before = h.web_writes();
+            assert_eq!(drag_rows(&mut h, a, b), before + 1);
+            assert_eq!(h.clipboard_text().as_deref(), Some(expected.as_str()));
+        }
+        h.pane_width(720.);
+        h.cx.update(|_, cx| text_size::step(2, cx));
+        h.present();
+        h.cx.write_to_clipboard(ClipboardItem::new_string("other".into()));
+        h.copy_key();
+        assert_eq!(h.clipboard_text(), Some(expected));
+    });
+}
+
+impl Harness<'_> {
+    /// Aim inside the indicated ASCII glyph. A caret boundary can belong to either
+    /// neighbour for a click, especially between a separator and a word.
+    fn glyph_middle(&mut self, row: usize, byte: usize) -> gpui::Point<gpui::Pixels> {
+        let a = self.prose_point(row, byte);
+        let b = self.prose_point(row, byte + 1);
+        assert_eq!(a.y, b.y, "choose a character away from the wrap");
+        gpui::point((a.x + b.x) / 2., a.y)
+    }
+
+    /// Deliver one press in a click series, optionally moving before release. A held
+    /// button can report zero on release on Mac, so only the press carries the count.
+    fn counted_drag(
+        &mut self,
+        from: gpui::Point<gpui::Pixels>,
+        to: gpui::Point<gpui::Pixels>,
+        click_count: usize,
+    ) {
+        self.cx.simulate_event(gpui::MouseDownEvent {
+            position: from,
+            button: MouseButton::Left,
+            modifiers: Modifiers::none(),
+            click_count,
+            first_mouse: false,
+        });
+        if from != to {
+            self.cx
+                .simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        }
+        self.cx.simulate_event(gpui::MouseUpEvent {
+            position: to,
+            button: MouseButton::Left,
+            modifiers: Modifiers::none(),
+            click_count: 0,
+        });
+        settle(self.cx);
+    }
+}
+
+/// A sideways jump can bypass all row listeners. The window must still
+/// select back to the line start, even with no further movement on release.
+#[test]
+fn a_drag_past_the_left_edge_copies_the_prefix() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(
+            vec![web_reply("sample text".into(), false)],
+            None,
+            vec![],
+        ));
+        let start = h.prose_point(0, 6);
+        let end = gpui::point(gpui::px(-10.), start.y);
+        let before = h.web_writes();
+        assert_eq!(drag_rows(&mut h, start, end), before + 1);
+        assert_eq!(h.clipboard_text().as_deref(), Some("sample"));
+    });
+}
+
+/// Slight movement within a letter changes the nearest caret but must
+/// not break a double-click on the same word.
+#[test]
+fn both_halves_of_a_letter_count_toward_a_double_click() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(
+            vec![web_reply("sample".into(), false)],
+            None,
+            vec![],
+        ));
+        let mid = h.glyph_middle(0, 5);
+        let left = gpui::point(mid.x - gpui::px(0.5), mid.y);
+        let right = gpui::point(mid.x + gpui::px(0.5), mid.y);
+        assert_eq!(
+            h.read(|v, _| (v.caret_at(0, left), v.caret_at(0, right))),
+            (Some(5), Some(6))
+        );
+        let before = h.web_writes();
+        h.counted_drag(left, left, 1);
+        h.counted_drag(right, right, 2);
+        assert_eq!(h.web_writes(), before + 1);
+        assert_eq!(h.clipboard_text().as_deref(), Some("sample"));
+    });
+}
+
+/// A correct clipboard can still leave the entire row tinted. Sample every glyph in
+/// the bold word and its neighbours during the drag, after release and after clearing.
+#[test]
+fn the_highlight_covers_only_the_selected_part_of_a_styled_word() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(
+            vec![web_reply("a **sample** z".into(), false)],
+            None,
+            vec![],
+        ));
+        let midpoints = (0.."a sample z".len())
+            .map(|byte| h.glyph_middle(0, byte))
+            .collect::<Vec<_>>();
+        let highlighted = |h: &mut Harness<'_>| {
+            h.present();
+            h.cx.update(|window, _| {
+                let tint = crate::theme::color(crate::theme::TERMINAL.ansi[4]).opacity(0.35);
+                let boxes = test_support::painted_boxes(window);
+                midpoints
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(byte, point)| {
+                        boxes
+                            .iter()
+                            .any(|b| {
+                                b.fill == Some(tint.into())
+                                    && b.bounds.contains(&point.scale(window.scale_factor()))
+                            })
+                            .then_some(byte)
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        let from = h.prose_point(0, 3);
+        let to = h.prose_point(0, 6);
+        h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        assert_eq!(highlighted(&mut h), [3, 4, 5]);
+        h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        assert_eq!(highlighted(&mut h), [3, 4, 5]);
+        assert_eq!(h.clipboard_text().as_deref(), Some("amp"));
+        h.click_at(from);
+        assert!(highlighted(&mut h).is_empty());
+    });
+}
+
+/// A double-click takes the terminal word even across a hyphen. The third press
+/// expands it to the logical line, including the part that wrapped. Dragging on
+/// either press must retain the original unit when extending it backwards.
+#[test]
+fn counted_clicks_select_terminal_words_and_logical_lines() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.pane_width(320.);
+        let line = "one feature-sized, two more words and another wrap";
+        h.attach(snapshot(
+            vec![web_reply(format!("above\n{line}\nbelow"), false)],
+            None,
+            vec![],
+        ));
+        assert!(h.prose_point(1, 0).y < h.prose_point(1, line.len()).y);
+        let word = h.glyph_middle(1, line.find("sized").unwrap() + 1);
+        let writes = h.web_writes();
+        h.click_at(word);
+        assert_eq!(h.web_writes(), writes);
+        test_support::click_again(h.cx, word);
+        assert_eq!(h.web_writes(), writes + 1);
+        assert_eq!(h.clipboard_text().as_deref(), Some("feature-sized"));
+        h.counted_drag(word, word, 3);
+        assert_eq!(h.web_writes(), writes + 2);
+        assert_eq!(h.clipboard_text().as_deref(), Some(line));
+
+        let comma = h.glyph_middle(1, line.find(',').unwrap());
+        h.click_at(comma);
+        test_support::click_again(h.cx, comma);
+        assert_eq!(h.clipboard_text().as_deref(), Some(","));
+        let space = h.glyph_middle(1, 3);
+        h.click_at(space);
+        test_support::click_again(h.cx, space);
+        assert_eq!(h.web_writes(), writes + 3);
+        h.counted_drag(space, space, 3);
+        assert_eq!(h.web_writes(), writes + 4);
+        assert_eq!(h.clipboard_text().as_deref(), Some(line));
+
+        let one = h.glyph_middle(1, 1);
+        h.click_at(word);
+        h.counted_drag(word, one, 2);
+        assert_eq!(h.clipboard_text().as_deref(), Some("one feature-sized"));
+        let above = h.glyph_middle(0, 2);
+        h.click_at(word);
+        test_support::click_again(h.cx, word);
+        h.counted_drag(word, above, 3);
+        assert_eq!(h.clipboard_text(), Some(format!("above\n{line}")));
+    });
+}
+
+/// A Mac activation can be followed by a double- or triple-click on the very
+/// same word. None of that series should replace the clipboard or leave a highlight.
+#[gpui::test]
+fn activation_and_the_rest_of_its_clicks_select_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    h.attach(snapshot(
+        vec![web_reply("one two three".into(), false)],
+        None,
+        vec![],
+    ));
+    let word = h.glyph_middle(0, 5);
+    let writes = h.web_writes();
+    test_support::activation_click(h.cx, word, word);
+    test_support::click_again(h.cx, word);
+    h.counted_drag(word, word, 3);
+    assert_eq!(h.web_writes(), writes);
+    assert!(h.read(|view, _| view.selected_rows().is_none()));
+    h.click_at(word);
+    test_support::click_again(h.cx, word);
+    assert_eq!(h.clipboard_text().as_deref(), Some("two"));
 }
 
 /// Heading levels must stay distinguishable without adding markers to the clipboard.
@@ -15197,12 +15508,109 @@ fn a_table_at_the_start_of_a_reply_copies_without_its_age(cx: &mut TestAppContex
     h.choose();
     assert!(h.editor_focused());
     assert!(h.paints("1m"), "the table heading has a visible reply age");
-    h.drag_rows("Step", "Step: Build");
+    let from = h.prose_point(0, 0);
+    let to = h
+        .read(|view, _| view.selection_point(1, 1, "make".len()))
+        .unwrap();
+    drag_rows(&mut h, from, to);
     let expected = "Step\tCommand\nBuild\tmake";
     assert_eq!(h.clipboard_text().as_deref(), Some(expected));
     h.cx.write_to_clipboard(ClipboardItem::new_string("other".into()));
     h.copy_key();
     assert_eq!(h.clipboard_text().as_deref(), Some(expected));
+}
+
+/// The tail of a reply can grow on every frame. An append during a drag and one
+/// after release must leave the same substring selected, even when it used to end the row.
+#[gpui::test]
+fn appending_to_the_last_selected_line_does_not_extend_the_copy(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![web_reply("take this".into(), false)],
+        None,
+        vec![],
+    ));
+    h.choose();
+    let from = h.prose_point(0, "take ".len());
+    let to = h.prose_point(0, "take this".len());
+    let writes = h.web_writes();
+    h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    assert!(h.read(|view, _| view.selected_rows().is_some()));
+    h.send(web_reply(" much".into(), false));
+    h.row_bounds("take this much");
+    assert_eq!(h.web_writes(), writes);
+    h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert_eq!(h.web_writes(), writes + 1);
+    assert_eq!(h.clipboard_text().as_deref(), Some("this"));
+    h.send(web_reply(" more".into(), false));
+    h.row_bounds("take this much more");
+    h.copy_key();
+    assert_eq!(h.web_writes(), writes + 2);
+    assert_eq!(h.clipboard_text().as_deref(), Some("this"));
+    // New path actions and closing Markdown can change the row's shape
+    // without changing the text up through the selection.
+    for (i, tail) in [" and/or **bold", "**"].into_iter().enumerate() {
+        h.send(web_reply(tail.into(), false));
+        settle(h.cx);
+        h.copy_key();
+        assert_eq!(h.web_writes(), writes + 3 + i as u64);
+        assert_eq!(h.clipboard_text().as_deref(), Some("this"));
+    }
+}
+
+/// A replacement invalidates even an identical spelling. Appending a combining
+/// mark or completing Markdown can also take away a boundary the user saw.
+/// Neither the pending release nor a later Copy may write the retired range.
+#[gpui::test]
+fn losing_a_selected_boundary_cancels_drag_and_copy(cx: &mut TestAppContext) {
+    for (original, update, replace) in [
+        ("take this", "take this", true),
+        ("take this", "", true),
+        ("take cafe", "\u{301}", false),
+        ("take **bold", "**", false),
+    ] {
+        for released in [false, true] {
+            let mut app = cx.new_app();
+            let mut h = harness(&mut app);
+            h.attach(snapshot(
+                vec![web_reply(original.into(), false)],
+                None,
+                vec![],
+            ));
+            h.choose();
+            h.row_bounds(original);
+            let from = h.prose_point(0, "take ".len());
+            let to = h.prose_point(0, original.len());
+            h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+            h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+            if released {
+                h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+                settle(h.cx);
+                assert_eq!(
+                    h.clipboard_text().as_deref(),
+                    Some(&original["take ".len()..])
+                );
+            }
+            assert!(h.read(|view, _| view.selected_rows().is_some()));
+            let writes = h.web_writes();
+            h.send(web_reply(update.into(), replace));
+            h.present();
+            if !released {
+                h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+                settle(h.cx);
+            }
+            h.copy_key();
+            assert_eq!(
+                h.web_writes(),
+                writes,
+                "{original:?} + {update:?}, released {released}"
+            );
+            assert!(h.read(|view, _| view.selected_rows().is_none()));
+            app.quit();
+        }
+    }
 }
 
 /// More text can change the first row's age without changing the selected words.
@@ -15259,7 +15667,7 @@ fn sealing_a_reply_preserves_the_selected_text(cx: &mut TestAppContext) {
     assert_ne!(count(&mut h), before);
 }
 
-/// Why: R-9AFFA and R-NZ6AQ: a selection is a range of row indices, so when rows above it change (a drawer opens as
+/// Why: R-9AFFA and R-NZ6AQ: a selection refers to rows by index, so when rows above it change (a drawer opens as
 /// its call fails) the same indices name other rows, and a copy would hold text the user never selected. The selection
 /// must go instead.
 ///
@@ -15326,9 +15734,21 @@ fn a_selection_goes_when_the_rows_above_it_change(cx: &mut TestAppContext) {
 }
 
 impl Harness<'_> {
+    /// Find a caret boundary in the first painted text of a row by byte offset in
+    /// the displayed spelling. The source Markdown and accessible label can both
+    /// name a different word at the same offset.
+    fn prose_point(&mut self, row: usize, byte: usize) -> gpui::Point<gpui::Pixels> {
+        self.read(|view, _| view.selection_point(row, 0, byte))
+            .unwrap_or_else(|| panic!("no painted point for row {row} at byte {byte}"))
+    }
+
     /// Leave the button down at the returned point so output or a wheel turn can arrive mid-selection.
     fn start_row_drag(&mut self, from: &str, to: &str) -> gpui::Point<gpui::Pixels> {
-        let (from, to) = (self.row_bounds(from).center(), self.row_bounds(to).center());
+        let (from, to) = (self.row_bounds(from), self.row_bounds(to));
+        // The label may name more than the user sees (e.g. a folded title). Drag all the way
+        // to the edges of its box and let the painted text determine how much is selectable.
+        let from = gpui::point(from.left() + px(1.), from.top() + px(1.));
+        let to = gpui::point(to.right() - px(1.), to.bottom() - px(1.));
         self.cx
             .simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
         self.cx
@@ -15830,8 +16250,9 @@ fn a_shortened_path_discloses_before_its_first_check() {
         h.rest_on(at);
         assert!(h.points_at(1));
         assert!(h.read(|view, cx| view.links.underlined(1, cx)).is_none());
-        let to = h.link_point(3, 0);
-        drag_rows(&mut h, at, to);
+        let from = h.prose_point(1, 0);
+        let to = h.prose_point(3, short.len());
+        drag_rows(&mut h, from, to);
         assert_eq!(
             h.clipboard_text(),
             Some(format!("attached {short}\n{short}\n{short}"))
@@ -15893,8 +16314,9 @@ fn a_shortened_tool_path_opens_its_drawer() {
         assert!(h.read(|view, _| view.links.on_link(1, at)));
         h.click_at(at);
         assert!(h.transfers.take().is_empty());
-        let to = h.link_point(2, 0);
-        drag_rows(&mut h, at, to);
+        let from = h.prose_point(1, 0);
+        let to = h.prose_point(2, path.len());
+        drag_rows(&mut h, from, to);
         let copied = h.clipboard_text().unwrap();
         assert!(
             copied.starts_with(&format!("read {path}")) && copied.ends_with(&format!("\n{path}")),
@@ -15927,7 +16349,10 @@ fn only_plain_paths_shorten_and_later_links_keep_their_positions(cx: &mut TestAp
     let at = h.link_point(3, 0);
     let web = h.link_point(3, 3);
     h.rest_on(at);
-    drag_rows(&mut h, at, web);
+    let from = h.prose_point(3, 0);
+    let end = h.read(|view, _| view.visible_end(3)).unwrap();
+    let to = h.prose_point(3, end);
+    drag_rows(&mut h, from, to);
     assert_eq!(
         h.clipboard_text().as_deref(),
         Some(
@@ -16039,12 +16464,11 @@ fn a_label_discloses_its_escaped_target_without_opening_it(cx: &mut TestAppConte
     assert!(!painted.iter().any(|text| text.contains("example.org")));
     let at = h.link_point(0, 0);
     h.rest_on(at);
-    let end = at + gpui::point(px(40.), px(0.));
-    h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    h.cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::none());
-    h.cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
-    settle(h.cx);
-    assert_eq!(h.clipboard_text().as_deref(), Some("notes/<U+202E>file"));
+    let from = h.prose_point(0, "notes/".len());
+    let end = h.prose_point(0, "notes/<U+202E>".len());
+    drag_rows(&mut h, from, end);
+    assert_eq!(h.clipboard_text().as_deref(), Some("<U+202E>"));
+    assert!(!h.transcript_ink().contains("example.org"));
     h.rest_on(at);
     h.click_with(at, cmd());
     assert!(
@@ -16342,6 +16766,7 @@ fn hide_chat_over_file(h: &mut Harness<'_>, queued: Option<gpui::Point<gpui::Pix
                 view.links.follow_hover(cx);
             }
             view.tab_hidden(cx);
+            assert!(view.selection_point(0, 0, 0).is_none());
         });
     });
     settle(h.cx);
@@ -19553,10 +19978,11 @@ fn web_label_pending_locality_reveals_only_the_pressed_occurrence(cx: &mut TestA
     h.assert_no_navigation();
 
     // Read the two rows through ordinary selection, independently of their accessible names.
-    let first = h.link_point(0, 0);
+    let first = h.prose_point(0, 0);
     h.rest_on(first);
-    drag_rows(&mut h, first, on);
     let short = "Open the picker or Open the picker";
+    let last = h.prose_point(1, format!("{short} ({PICKER_URL})").len());
+    drag_rows(&mut h, first, last);
     assert_eq!(
         h.clipboard_text(),
         Some(format!("{short}\n{short} ({PICKER_URL})"))
@@ -19605,6 +20031,10 @@ fn web_label_needs_a_presented_disclosure(cx: &mut TestAppContext) {
     assert_eq!(h.refusal(), None, "the address stands in for a refusal");
     test_support::click_again(h.cx, on);
     assert_eq!(h.transcript_ink().matches(url).count(), 1);
+    let writes = h.web_writes();
+    let end = h.prose_point(0, 0);
+    h.counted_drag(on, end, 3);
+    assert_eq!(h.web_writes(), writes);
     h.assert_no_navigation();
     let printed = h.link_point(0, 1);
     h.rest_on(printed);
@@ -19781,14 +20211,33 @@ fn web_label_wrapped_hit_returns_with_the_scroll() {
 #[gpui::test]
 fn web_label_drag_copies_only_the_label(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    let on = h.disclosed_picker();
-    let along = on + gpui::point(px(40.), px(0.));
+    h.disclosed_picker();
+    let on = h.prose_point(0, "serving Open ".len());
+    let along = h.prose_point(0, "serving Open the pick".len());
+    assert!(h.read(|view, _| view.links.on_link(0, on)));
     assert!(h.read(|view, _| view.links.on_link(0, along)));
     drag_rows(&mut h, on, along);
-    assert_eq!(
-        h.clipboard_text().as_deref(),
-        Some("serving Open the picker")
-    );
+    assert_eq!(h.clipboard_text().as_deref(), Some("the pick"));
+    assert!(!h.transcript_ink().contains(PICKER_URL));
+    h.assert_no_navigation();
+}
+
+/// Returning to the original position empties the selection. It cannot turn
+/// the gesture back into a link click, even on a label with its disclosure up.
+#[gpui::test]
+fn a_drag_back_to_its_anchor_neither_copies_nor_opens_the_label(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let at = h.disclosed_picker();
+    let away = at + gpui::point(px(30.), px(0.));
+    let writes = h.web_writes();
+    h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    h.cx.simulate_mouse_move(away, Some(MouseButton::Left), Modifiers::none());
+    assert!(h.read(|view, _| view.selected_rows().is_some()));
+    h.cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+    h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert!(h.read(|view, _| view.selected_rows().is_none()));
+    assert_eq!(h.web_writes(), writes);
     assert!(!h.transcript_ink().contains(PICKER_URL));
     h.assert_no_navigation();
 }
@@ -19807,10 +20256,7 @@ fn a_selection_drag_across_a_web_label_opens_no_display(cx: &mut TestAppContext)
         vec![],
     ));
     h.choose();
-    let (from, to) = (
-        h.row_bounds("first").center(),
-        h.row_bounds("third").center(),
-    );
+    let (from, to) = (h.prose_point(0, 0), h.prose_point(2, "third".len()));
     let label = h.link_point(1, 0);
     h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     h.cx.simulate_mouse_move(label, Some(MouseButton::Left), Modifiers::none());
@@ -19841,8 +20287,8 @@ fn a_selection_drag_along_a_web_label_shows_its_address_afterwards(cx: &mut Test
         vec![],
     ));
     h.choose();
-    let from = h.link_point(0, 0);
-    let to = from + gpui::point(px(40.), px(0.));
+    let from = h.prose_point(0, "Read ".len());
+    let to = h.prose_point(0, "Read all of".len());
     assert!(
         h.read(|view, _| view.links.on_link(0, to)),
         "the premise: the drag stays on the label"
@@ -19870,7 +20316,7 @@ fn a_selection_drag_along_a_web_label_shows_its_address_afterwards(cx: &mut Test
     settle(h.cx);
     h.present();
     test_support::show_next_frame(h.cx);
-    assert_eq!(h.clipboard_text().as_deref(), Some("Read all of the notes"));
+    assert_eq!(h.clipboard_text().as_deref(), Some("all of"));
     h.assert_no_navigation();
     h.assert_displayed_url(url);
     assert_eq!(h.hover_visibility(), Ok(()));
@@ -19933,8 +20379,8 @@ fn replay_before_a_plain_press_allows_dragging_across_a_web_label(cx: &mut TestA
         vec![],
     ));
     h.choose();
-    let from = h.row_bounds("second").center();
-    let to = h.link_point(0, 0);
+    let from = h.prose_point(1, "second".len());
+    let to = h.prose_point(0, 0);
     let before = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
     let view = h.view.clone();
     h.cx.update(|window, cx| {
@@ -19978,11 +20424,11 @@ fn drag_during_correction(cx: &mut TestAppContext, across: bool, replay: bool) {
         vec![],
     ));
     h.choose();
-    let from = h.link_point(0, 0);
+    let from = h.prose_point(0, 1);
     let to = if across {
-        h.row_bounds("second").center()
+        h.prose_point(1, "second".len())
     } else {
-        from + gpui::point(px(14.), px(0.))
+        h.prose_point(0, 3)
     };
     let before = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
     h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
@@ -20021,7 +20467,7 @@ fn drag_during_correction(cx: &mut TestAppContext, across: bool, replay: bool) {
         assert_eq!(writes, before + 1);
         assert_eq!(
             h.clipboard_text().as_deref(),
-            Some(if across { "Read\nsecond" } else { "Read" })
+            Some(if across { "ead\nsecond" } else { "ea" })
         );
     }
     h.assert_no_navigation();
@@ -22867,10 +23313,7 @@ fn a_drag_selects_the_rows_under_the_message_line(cx: &mut TestAppContext) {
     let file = h.link_points()[0];
     let _save = h.save_file_at(file);
     assert_eq!(h.file_status().as_deref(), Some("Downloading…"));
-    let (first, sixth) = (
-        h.row_bounds("first").center(),
-        h.row_bounds("sixth").center(),
-    );
+    let (first, sixth) = (h.prose_point(0, 0), h.prose_point(5, "sixth".len()));
     let line = test_support::bounds(h.cx, STATUS_LINE);
     assert!(
         line.contains(&first) && !line.contains(&sixth),
@@ -26928,12 +27371,15 @@ fn repeated_upload_dismiss_clicks_neither_open_nor_copy_the_chat_row() {
 
         h.rest_on(at);
         assert_eq!(drag_rows(&mut h, at, along), before + 1);
-        assert_eq!(h.clipboard_text(), Some(format!("updated {url}")));
+        let copied = h.clipboard_text().unwrap();
+        assert!(
+            !copied.is_empty() && url.contains(&copied) && copied.len() < url.len(),
+            "{copied:?}"
+        );
         h.rest_on(at);
         h.click_at(at);
         assert_eq!(h.cx.opened_url().as_deref(), Some(url.as_str()));
-        // The first click opens the link even if the guard never disarms.
-        // The second must reach the row too.
+        // A link click must not turn into a word selection on the second press.
         h.cx.simulate_event(gpui::MouseDownEvent {
             position: at,
             button: MouseButton::Left,
@@ -26941,8 +27387,10 @@ fn repeated_upload_dismiss_clicks_neither_open_nor_copy_the_chat_row() {
             click_count: 2,
             first_mouse: false,
         });
-        assert!(h.read(|view, _| view.pending_gestures().1));
         h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert_eq!(writes(&mut h), before + 1);
+        assert!(h.read(|view, _| view.selected_rows().is_none()));
     });
 }
 
@@ -35774,7 +36222,7 @@ fn an_excerpt_does_not_link_fragments() {
 
 /// Losing the word beside the totals would pass off an excerpt as the whole change. The folded row
 /// gives up the totals, then the number of parts. Even at maximum zoom it shows some of the cue.
-/// Only the complete row offers its link, and a copy and the spoken label always keep the full stat.
+/// Only the complete row offers its link. The spoken label always keeps the full stat and selection omits it.
 #[test]
 fn a_shortened_edit_keeps_its_cue_before_its_counts() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -35825,10 +36273,7 @@ fn a_shortened_edit_keeps_its_cue_before_its_counts() {
                 h.cx.update(|_, cx| crate::components::clipboard_writes(cx)),
                 writes
             );
-            assert_eq!(
-                h.clipboard_text(),
-                Some(format!("edit https://x.io  {full}\nline 1"))
-            );
+            assert_eq!(h.clipboard_text(), Some("edit https://x.io\nline 1".into()));
         }
         h.minimum_pane();
         h.cx.update(|_, cx| text_size::step(14, cx));
@@ -36259,11 +36704,11 @@ fn folded_running_call_leaves_the_clock_visible_at_maximum_zoom() {
 }
 
 /// A cut can hide the end of an address. Even the first, fully visible link must stay
-/// inert until the drawer opens. The copy keeps the shortened path beyond the cut.
+/// inert until the drawer opens. The copy must stop at the same escape as the drawing.
 /// Assistive technology gets the whole escaped title. Use real glyphs so the ellipsis
 /// and the wrap exercise the painted layout.
 #[test]
-fn a_cut_drawer_copies_its_whole_line_and_offers_no_links() {
+fn a_cut_drawer_copies_only_visible_text_and_offers_no_links() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
         h.cx.update(|_, cx| {
@@ -36289,17 +36734,18 @@ fn a_cut_drawer_copies_its_whole_line_and_offers_no_links() {
         assert_eq!(h.rows().len(), 3);
         let folded = h.row_bounds(&title);
         let drawn = h.painted().0;
-        let cut = drawn.iter().find(|line| line.contains(url)).unwrap();
+        let cut = drawn
+            .iter()
+            .find(|line| line.contains(url))
+            .unwrap()
+            .replace(['\u{2066}', '\u{2069}'], "");
         assert!(cut.ends_with('…'), "{cut:?}");
         assert!(!cut.replace("<U+202E>", "").contains('<'), "{cut:?}");
         assert!(h.read(|view, _| view.links.link_point(1, 0)).is_none());
         h.drag_rows(&title, "line 1");
         assert_eq!(
             h.cx.read_from_clipboard().and_then(|item| item.text()),
-            Some(format!(
-                "{}  5 lines\nline 1",
-                title.replace(path, "/wor…/voice-1.wav")
-            ))
+            Some(format!("{}\nline 1", cut.strip_suffix('…').unwrap()))
         );
         h.click_drawer(1);
         assert!(h.row_bounds(&title).size.height > folded.size.height);
@@ -36311,8 +36757,132 @@ fn a_cut_drawer_copies_its_whole_line_and_offers_no_links() {
     });
 }
 
-/// A collapsed exploration must copy only the summary. Disclosing it copies each visible drawer's title and
-/// stat, without the hidden output, and retires the old selection even when a copy key follows immediately.
+/// The command has no painted text after scrolling away. Re-copy still needs
+/// the same cut until a narrower pane hides some of what the drag selected.
+#[test]
+fn a_folded_command_keeps_its_cut_out_of_view() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.draw(super::view::Rendering::InReachForDriver);
+        h.pane_width(520.);
+        let title = format!("cargo test -- {}", "s".repeat(100));
+        h.attach(snapshot(
+            vec![running_command("a", &title, 1), long_reply(100)],
+            None,
+            vec![],
+        ));
+        h.choose();
+        h.open_work();
+        h.wheel(100_000.);
+        h.present();
+        assert_eq!(h.scroll().0, px(0.));
+        let full = format!("run {title}");
+        let end = h.read(|view, _| view.visible_end(1)).unwrap();
+        assert!(
+            ("run cargo test".len()..full.len()).contains(&end),
+            "cut at {end}"
+        );
+        assert!(
+            h.painted()
+                .0
+                .iter()
+                .any(|line| line.contains("cargo test") && line.contains('…'))
+        );
+        let from = h.prose_point(1, "run ".len());
+        let to = h.prose_point(1, "run cargo test".len());
+        drag_rows(&mut h, from, to);
+        assert_eq!(h.clipboard_text().as_deref(), Some("cargo test"));
+        assert!(!h.rows()[1].drawer.as_ref().unwrap().open);
+        let to = h.prose_point(2, "line 1".len());
+        let cut = h.prose_point(1, end);
+        drag_rows(&mut h, cut, to);
+        assert_eq!(h.clipboard_text().as_deref(), Some("line 1"));
+        // An untouched title must stay out of the copy even once the
+        // original endpoint has more visible text to its right.
+        h.pane_width(640.);
+        h.present();
+        assert!(h.read(|view, _| view.visible_end(1)).unwrap() > end);
+        let writes = h.web_writes();
+        h.copy_key();
+        assert_eq!(h.web_writes(), writes + 1);
+        assert_eq!(h.clipboard_text().as_deref(), Some("line 1"));
+        h.pane_width(320.);
+        h.present();
+        assert!(h.read(|view, _| view.visible_end(1)).unwrap() < end);
+        h.copy_key();
+        assert_eq!(h.web_writes(), writes + 2);
+        assert_eq!(h.clipboard_text().as_deref(), Some("line 1"));
+        h.pane_width(520.);
+        h.present();
+        h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        let expected = format!("{}\nline 1", &full["run ".len()..end]);
+        // Newly revealed text was never part of the gesture.
+        h.pane_width(640.);
+        h.present();
+        assert!(h.read(|view, _| view.visible_end(1)).unwrap() > end);
+        h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert_eq!(h.clipboard_text().as_deref(), Some(expected.as_str()));
+        h.pane_width(740.);
+        h.present();
+        h.copy_key();
+        assert_eq!(h.clipboard_text().as_deref(), Some(expected.as_str()));
+        h.wheel(-100_000.);
+        h.present();
+        assert!(h.read(|view, _| view.selection_point(1, 0, 0).is_none()));
+        h.cx.write_to_clipboard(ClipboardItem::new_string("other".into()));
+        h.copy_key();
+        assert_eq!(h.clipboard_text(), Some(expected));
+        let writes = h.web_writes();
+        h.pane_width(320.);
+        h.present();
+        assert!(h.read(|view, _| view.visible_end(1)).unwrap() < end);
+        h.copy_key();
+        assert_eq!(h.web_writes(), writes);
+    });
+}
+
+/// The timer grows from five characters to seven at an hour. The new cut
+/// must invalidate a selection right up to the old cut but spare a short prefix.
+#[test]
+fn a_wider_timer_only_drops_text_it_clips_away() {
+    for reaches_cut in [false, true] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.pane_width(560.);
+            let now = h.pin_timing();
+            let mut read = timed_read("a", now - 3_599_000);
+            if let DirectAgentOutput::ToolCallStarted { title, .. } = &mut read {
+                *title = "x".repeat(100);
+            }
+            h.attach(snapshot(vec![read], None, vec![]));
+            h.choose();
+            h.open_work();
+            assert!(h.paints("59:59"));
+            let cut = h.read(|view, _| view.visible_end(1)).unwrap();
+            assert!(cut > "read ".len() && cut < 100, "{cut}");
+            let from = h.prose_point(1, 0);
+            let to = h.prose_point(1, if reaches_cut { cut } else { "read".len() });
+            drag_rows(&mut h, from, to);
+            let copied = h.clipboard_text().unwrap();
+            assert_eq!(copied.len(), if reaches_cut { cut } else { "read".len() });
+            advance(h.cx, Duration::from_secs(1));
+            assert!(h.paints("1:00:00"));
+            let next = h.read(|view, _| view.visible_end(1)).unwrap();
+            assert!(next < cut && next >= "read".len(), "{cut} to {next}");
+            h.cx.write_to_clipboard(ClipboardItem::new_string("other".into()));
+            h.copy_key();
+            assert_eq!(
+                h.clipboard_text().as_deref(),
+                Some(if reaches_cut { "other" } else { &copied })
+            );
+        });
+    }
+}
+
+/// A collapsed exploration must copy only the summary. Disclosing it copies each visible drawer's title
+/// without counts or hidden output and retires the old selection even when a copy key follows immediately.
 #[gpui::test]
 fn a_group_copies_only_the_disclosed_rows(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -36349,7 +36919,7 @@ fn a_group_copies_only_the_disclosed_rows(cx: &mut TestAppContext) {
         h.cx.read_from_clipboard()
             .and_then(|item| item.text())
             .as_deref(),
-        Some("2 reads\nread the plan  5 lines\nread the plan  5 lines\nline 1")
+        Some("2 reads\nread the plan\nread the plan\nline 1")
     );
 }
 
@@ -36507,7 +37077,7 @@ fn a_command_copies_only_the_visible_body(cx: &mut TestAppContext) {
         h.cx.read_from_clipboard()
             .and_then(|item| item.text())
             .as_deref(),
-        Some("run command  13 lines · exit unknown\nline 1")
+        Some("run command\nline 1")
     );
 }
 
@@ -37836,7 +38406,7 @@ fn the_latest_reply_ages_while_a_tool_keeps_the_turn_open(cx: &mut TestAppContex
 /// The first second crosses the reply's minute boundary while a read and a permission request are open.
 /// The visible counts and their accessible names advance together. An immediate Enter still answers with the
 /// highlighted choice, since redrawing the wait must leave both the choice and its 400 ms guard alone.
-/// Once resolved the three durations stay frozen, including on the clipboard.
+/// Once resolved the three durations stay frozen. Only the work heading's own time belongs in the copy.
 #[gpui::test]
 fn elapsed_work_and_reply_age_are_readable_without_announcing_ticks(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -37933,9 +38503,7 @@ fn elapsed_work_and_reply_age_are_readable_without_announcing_ticks(cx: &mut Tes
         h.cx.read_from_clipboard()
             .and_then(|item| item.text())
             .as_deref(),
-        Some(
-            "I will check\nWorked for 1m 11s\nread the plan  5 lines  0:23\nasked: Run make → Reject  waited 0:04"
-        )
+        Some("I will check\nWorked for 1m 11s\nread the plan\nasked: Run make → Reject")
     );
     let age = h.row_bounds(&format!("Reply age 1m · {stamp}"));
     h.rest_on(age.center());
@@ -37947,9 +38515,9 @@ fn elapsed_work_and_reply_age_are_readable_without_announcing_ticks(cx: &mut Tes
 }
 
 /// A ticking row must keep its selection even when the reply above it crosses an age bucket. A fresh
-/// copy must include the updated tool duration while leaving out the reply age and hover text.
+/// copy must omit both the live duration and the reply age on either side of the redraw.
 #[gpui::test]
-fn a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_times(cx: &mut TestAppContext) {
+fn a_clock_tick_preserves_the_selection_without_copying_times(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let now = h.pin_timing();
     h.attach(snapshot(
@@ -37976,14 +38544,13 @@ fn a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_times(cx: &m
             .and_then(|item| item.text())
             .unwrap()
     };
-    assert_eq!(
-        copied(&mut h),
-        "The plan\n1 read\nread the plan  5 lines · running  0:09"
-    );
+    assert!(h.paints("0:09"));
+    let expected = "The plan\n1 read\nread the plan";
+    assert_eq!(copied(&mut h), expected);
     let generation = h.read(|view, _| view.transcript().generation());
     assert_eq!(h.clock_handles(), (1, 0), "the tool alone needs seconds");
-    // Cross the tool's whole-second boundary before the next draw. Reading the wall clock
-    // in the copy handler would put 0:10 on the clipboard while the screen still says 0:09.
+    // Cross the tool's whole-second boundary before the next draw. The copy must work
+    // even in the gap between the clock changing and the new frame appearing.
     h.cx.write_to_clipboard(ClipboardItem::new_string("other".into()));
     h.cx.update(|_, cx| crate::render_count::reset(cx));
     advance(h.cx, Duration::from_millis(1));
@@ -37992,19 +38559,15 @@ fn a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_times(cx: &m
         assert_eq!(crate::render_count::count("direct-agent", cx), 0);
         view.update(cx, |view, cx| view.copy_before_draw(cx));
     });
-    assert_eq!(
-        copied(&mut h),
-        "The plan\n1 read\nread the plan  5 lines · running  0:09"
-    );
+    assert_eq!(copied(&mut h), expected);
     advance(h.cx, Duration::from_millis(999));
     h.present();
     assert!(h.paints("1m"));
     assert_eq!(h.read(|view, _| view.transcript().generation()), generation);
+    assert!(h.paints("0:10"));
+    h.cx.write_to_clipboard(ClipboardItem::new_string("other".into()));
     h.copy_key();
-    assert_eq!(
-        copied(&mut h),
-        "The plan\n1 read\nread the plan  5 lines · running  0:10"
-    );
+    assert_eq!(copied(&mut h), expected);
 }
 
 /// A visible inactive window still needs fresh times. Check the actual subscriptions at every transition,
@@ -38152,10 +38715,8 @@ fn running_counts_stop_with_the_stream_and_reply_ages_go_on(cx: &mut TestAppCont
         assert_eq!(h.clock_handles(), (0, 1), "only the reply still ages");
         assert!(h.paints("<1m"));
         // Near the rows' left end: the reconnect card is drawn over their middle.
-        let [from, to] = ["I will check", "read the plan"].map(|row| {
-            let row = h.row_bounds(row);
-            gpui::point(row.left() + px(40.), row.center().y)
-        });
+        let from = h.prose_point(0, 0);
+        let to = h.prose_point(2, "read".len());
         drag_rows(&mut h, from, to);
         let copied = h.clipboard_text().unwrap();
         assert!(copied.starts_with("I will check\n"), "{copied:?}");
@@ -38261,8 +38822,9 @@ fn a_recording_beside_reply_ages_shares_the_one_second_clock(cx: &mut TestAppCon
     );
 }
 
-/// Two reads minutes apart must never give the intervening idle time to an exploration group. Only the
-/// disclosed calls show and copy their individual durations, and no frozen span should subscribe to a clock.
+/// Two reads minutes apart must never give the intervening idle time to an exploration group.
+/// Disclosing the calls shows their durations, but copying still omits them. Frozen durations
+/// need no clock subscription.
 #[gpui::test]
 fn only_disclosed_reads_show_their_durations(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -38311,7 +38873,7 @@ fn only_disclosed_reads_show_their_durations(cx: &mut TestAppContext) {
     h.drag_rows("2 reads", "line 1");
     assert_eq!(
         copied(&mut h),
-        "2 reads\nread the plan  5 lines  0:05\nread the plan  5 lines  0:07\nline 1"
+        "2 reads\nread the plan\nread the plan\nline 1"
     );
 }
 

@@ -5011,3 +5011,9 @@ retired: R-QKS1Y
 - 2026-12-30 (R-FEC0R) The maintainer required Claude (Farhelm) to stay in the approved folder through launch, including
   when the user starts it directly. The launcher can show the host's resolved path before the user confirms. A later
   lookup may refuse that destination but can't substitute another one.
+- 2026-12-30 (R-85GG7, R-Z6HX9, R-PW8TS) In `transcript-text-selection` the maintainer chose to copy the highlighted
+  span. Selecting a few words in a wrapped reply had copied the whole paragraph. This supersedes the 2026-12-21 and
+  2026-12-26 exceptions for clipped folded lines and the 2026-12-29 inclusion of separate tool and turn times, approval
+  waits and settled form ages. Keep reply ages out too. The 2026-12-23 exception for the outer work-group heading
+  stands. Its counts and any time in the summary itself still copy together, even where the heading has to fit in less
+  space. A selection across table cells follows reading order and takes only the selected parts at either end.

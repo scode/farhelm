@@ -47,8 +47,8 @@
 //!   moving the pointer, so after every paint the link under the pointer is looked up again
 //!   ([`TranscriptLinks::repainted`]); a display never stays over rows that scrolled past.
 //! - **A click needs a primary press and release on the same link** within the terminal's jitter (R-Y6G4A), with
-//!   no other press or release in between. A press on a link still starts a row selection (R-D132T). A drag from a
-//!   link selects rows and opens nothing. A hidden transcript misses moves and releases, so a switch to a shell tab
+//!   no other press or release in between. A press on a link can start a text selection (R-NZ6AQ). A drag from a
+//!   link selects text and opens nothing. A hidden transcript misses moves and releases, so a switch to a shell tab
 //!   ends any press.
 
 use std::cell::Cell;
@@ -1920,6 +1920,8 @@ impl TranscriptLinks {
                         let _ = up.update(cx, |view, cx| {
                             if event.button != MouseButton::Left {
                                 view.cancel_gesture(cx);
+                            } else {
+                                view.release_position(event.position, cx);
                             }
                             // Whatever this releases is let go of further along in the event, before the next draw.
                             view.redraw_held_tables(cx);
@@ -1931,6 +1933,9 @@ impl TranscriptLinks {
                     if phase == DispatchPhase::Bubble {
                         let _ = view.update(cx, |view, cx| {
                             let pressing = view.links.pressing();
+                            if event.pressed_button == Some(MouseButton::Left) {
+                                view.follow_selection(event.position, cx);
+                            }
                             view.links.press_moved(event.position);
                             if pressing && !view.links.pressing() {
                                 view.redraw_held_tables(cx);

@@ -67,8 +67,11 @@
 //! hides an escape and what a click acts on is exactly the text drawn. The sentence draws a link plain until its
 //! owner asks for the hovered one's underline, and reports which link lies under a point through a [`TextProbe`]; what
 //! a link does is the owner's business.
+//!
+//! Transcript selection uses the same layout. The owner keeps byte offsets in the escaped spelling
+//! ([`HostSentence::shown_text`]). Only this module sees the extra bytes used for shaping and wrapping.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::fmt;
 use std::ops::Range;
 use std::rc::Rc;
@@ -496,7 +499,7 @@ pub struct HostSentence {
     column: Option<u16>,
     /// How a screen reader is told of the sentence when it appears, if it is ([`HostSentence::announced`]).
     live: Option<Live>,
-    /// The sentence's links, boxed: most sentences have none, and a sentence is often carried in a `Result`'s error.
+    /// Optional drawing state, boxed since a sentence is often carried in a `Result`'s error.
     links: Option<Box<SentenceLinks>>,
 }
 
@@ -509,7 +512,7 @@ pub(crate) struct HostPart<'a> {
     pub styles: &'a [(Range<usize>, Emphasis)],
 }
 
-/// A [`HostSentence`]'s links ([`HostSentence::link`]) and how they are drawn and probed.
+/// Links and selection share a single layout, including on a folded transcript row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct SentenceLinks {
     /// A folded Markdown line still names each target, through the expanded sentence's escaped name.
@@ -518,8 +521,12 @@ struct SentenceLinks {
     ranges: Vec<(usize, Range<usize>)>,
     /// Which of `ranges` is drawn underlined, the owner's hovered one.
     underlined: Option<usize>,
-    /// Where the drawn sentence reports which link lies under a point, for the owner's pointer handling.
+    /// One slot for both kinds of hit test, refreshed at paint even when no link can act.
     probe: Option<TextProbe>,
+    /// Byte range in the shown spelling and the theme's selection tint.
+    selection: Option<(Range<usize>, gpui::Hsla)>,
+    /// A folded row keeps the cut with its height after the probe is gone.
+    cut: Option<Rc<Cell<Option<usize>>>>,
 }
 
 impl HostSentence {
@@ -820,10 +827,30 @@ impl HostSentence {
         self
     }
 
-    /// Report the drawn text's layout through `probe`, so its owner can ask which link lies under the pointer
-    /// ([`TextProbe::link_at`]) from the next event on.
+    /// Clear the link ranges while keeping the layout available for selection.
+    pub(crate) fn without_links(mut self) -> Self {
+        if let Some(links) = &mut self.links {
+            links.ranges.clear();
+        }
+        self
+    }
+
+    /// Report the drawn text's layout through `probe` for both link and selection hit testing.
     pub(crate) fn probe(mut self, probe: TextProbe) -> Self {
         self.links.get_or_insert_default().probe = Some(probe);
+        self
+    }
+
+    /// Tint just the selected bytes of [`Self::shown_text`]. The same range survives rewrapping.
+    pub(crate) fn selected(mut self, range: Range<usize>, color: gpui::Hsla) -> Self {
+        self.links.get_or_insert_default().selection = Some((range, color));
+        self
+    }
+
+    /// Have [`Self::folded_title`] report the visible prefix length in [`Self::shown_text`] bytes.
+    /// The row cache needs it even for a title measured offscreen and never painted.
+    pub(crate) fn record_cut(mut self, cut: Rc<Cell<Option<usize>>>) -> Self {
+        self.links.get_or_insert_default().cut = Some(cut);
         self
     }
 
@@ -831,8 +858,8 @@ impl HostSentence {
     /// titles use the terminal face throughout, with at most one host value at the end. Keep
     /// its isolate balanced and never show a partial escape, even when only the "<" would fit.
     ///
-    /// Only an uncut title fills the frame's fresh link probe. The accessible name and the
-    /// caller's cached sentence for copying always cover the entire title. As in [`RenderOnce::render`], a title
+    /// A cut title reports no links and excludes the cut mark from selection. Its accessible name
+    /// always covers the entire title. As in [`RenderOnce::render`], a title
     /// [`named_by_parent`](Self::named_by_parent) is drawn without a label of its own, or the row would be read twice.
     pub(crate) fn folded_title(
         self,
@@ -841,6 +868,12 @@ impl HostSentence {
         window: &Window,
     ) -> gpui::AnyElement {
         let (text, _, emphasized, _) = self.drawn_with_links();
+        let report = |end: usize| {
+            if let Some(cut) = self.links.as_ref().and_then(|links| links.cut.as_ref()) {
+                let hidden: usize = text[..end].matches(drawing_mark).map(str::len).sum();
+                cut.set(Some(end - hidden));
+            }
+        };
         let measured = |value: SharedString| {
             let run = gpui::TextStyle {
                 font_family: assets::TERMINAL_FONT.into(),
@@ -853,6 +886,7 @@ impl HostSentence {
                 .width
         };
         if measured(text.clone()) <= width {
+            report(text.len());
             return self.into_any_element();
         }
         // What a cut at `end` draws, and where in the title it really falls.
@@ -878,6 +912,7 @@ impl HostSentence {
         let ends: Vec<usize> = text.grapheme_indices(true).map(|(end, _)| end).collect();
         let fitting = ends.partition_point(|&end| measured(cut(end).1) <= width);
         let (end, shown) = cut(fitting.checked_sub(1).map_or(0, |last| ends[last]));
+        report(end);
         // Preserve the tint of a path's ellipsis even when the pane cuts
         // the title farther to the right and adds its own ellipsis.
         let highlights = emphasized
@@ -885,10 +920,13 @@ impl HostSentence {
             .filter(|(range, _)| range.end <= end)
             .map(|(range, style)| (range, style.highlight()));
         let name = (!self.named_by_parent).then(|| self.accessible_name());
+        let text = StyledText::new(shown).with_highlights(highlights);
+        let background = self.selection_layer(&text, Vec::new(), end);
         div()
             .id(self.id.clone())
             .when_some(name, |label, name| label.role(Role::Label).aria_label(name))
-            .child(StyledText::new(shown).with_highlights(highlights))
+            .children(background)
+            .child(text)
             .into_any_element()
     }
 
@@ -1137,9 +1175,8 @@ impl HostSentence {
     }
 }
 
-/// Where a drawn [`HostSentence`] reports its text's layout, so its owner can tell which of the sentence's links lies
-/// under a point: the owner makes one, hands it to the sentence with [`HostSentence::probe`] as it renders, and asks
-/// it from its pointer handlers.
+/// Where a drawn [`HostSentence`] reports its text's layout for links and selection. The owner
+/// hands it to the sentence with [`HostSentence::probe`] and queries it from pointer handlers.
 ///
 /// The probe holds the layout of the latest render, and answers only once that layout has been painted: GPUI's text
 /// layout panics when asked for a position before it was measured and placed, and a render the frame did not go on to
@@ -1152,6 +1189,10 @@ pub(crate) struct TextProbe(Rc<RefCell<Option<Probed>>>);
 struct Probed {
     layout: TextLayout,
     links: Vec<Range<usize>>,
+    /// The pane's cut mark and any balancing isolate added with it are outside this prefix.
+    selectable: usize,
+    /// Only a hit or a visible highlight needs to resolve grapheme positions.
+    selection: OnceCell<SelectionGeometry>,
     /// How that render was painted, once it was.
     painted: Rc<Cell<Option<Painted>>>,
 }
@@ -1239,7 +1280,264 @@ impl Probed {
     }
 }
 
+/// The only characters added for layout. A host's own instance of any of them
+/// reached this point as a visible escape.
+fn drawing_mark(ch: char) -> bool {
+    is_isolate(ch) || matches!(ch, ZERO_WIDTH_SPACE | WORD_JOINER)
+}
+
+/// The indivisible pieces of an escaped spelling, in reading order. A visible escape
+/// represents one character. Keep a combining mark on its closing bracket with it too.
+pub(crate) fn selection_units(text: &str) -> Vec<Range<usize>> {
+    let mut units: Vec<Range<usize>> = Vec::new();
+    let mut escape_end = 0;
+    for (start, grapheme) in text.grapheme_indices(true) {
+        let end = start + grapheme.len();
+        if start < escape_end
+            && let Some(unit) = units.last_mut()
+        {
+            unit.end = end;
+            continue;
+        }
+        // The shared notation uses four to six hex digits. Bound the search even for
+        // app words, where a literal "<U+" needn't introduce an escape.
+        if let Some(rest) = text[start..].strip_prefix("<U+") {
+            let digits = rest
+                .bytes()
+                .take(6)
+                .take_while(u8::is_ascii_hexdigit)
+                .count();
+            if digits >= 4 && rest[digits..].starts_with('>') {
+                escape_end = start + 4 + digits;
+            }
+        }
+        units.push(start..end);
+    }
+    units
+}
+
+/// Selection coordinates last only for the painted frame. A drag and the next frame's
+/// highlight carry just the byte boundaries in the shown spelling.
+struct SelectionGeometry {
+    lines: Vec<SelectionLine>,
+    shown: String,
+    units: Vec<Range<usize>>,
+}
+
+/// One visual line, after wrapping and alignment. Positions are in window coordinates.
+struct SelectionLine {
+    bounds: Bounds<Pixels>,
+    /// Visual order. Reading order can reverse within this line.
+    pieces: Vec<SelectionPiece>,
+}
+
+/// A grapheme or visible escape on one line. An escape can straddle a wrap.
+struct SelectionPiece {
+    bytes: Range<usize>,
+    x: Range<Pixels>,
+    rtl: bool,
+}
+
+impl SelectionLine {
+    /// A single logical range can cover disjoint parts of the same line where direction
+    /// changes. Join only neighbours on screen, so a tint with alpha is applied once.
+    fn highlight(&self, range: &Range<usize>) -> Vec<Bounds<Pixels>> {
+        let mut boxes: Vec<Bounds<Pixels>> = Vec::new();
+        for piece in &self.pieces {
+            if !range.contains(&piece.bytes.start) {
+                continue;
+            }
+            if let Some(last) = boxes.last_mut()
+                && last.right() >= piece.x.start
+            {
+                last.size.width = piece.x.end - last.left();
+            } else {
+                boxes.push(Bounds::from_corners(
+                    point(piece.x.start, self.bounds.top()),
+                    point(piece.x.end, self.bounds.bottom()),
+                ));
+            }
+        }
+        boxes
+    }
+}
+
+impl Probed {
+    /// Resolve direction and character boundaries once, and only for text that was painted.
+    fn selection_geometry(&self) -> Option<&SelectionGeometry> {
+        self.painted.get()?;
+        Some(self.selection.get_or_init(|| {
+            let drawn = self.layout.text();
+            let lines = self.lines().unwrap_or_default();
+            SelectionGeometry::new(&drawn, self.selectable, lines)
+        }))
+    }
+}
+
+impl SelectionGeometry {
+    /// Map each glyph's byte in the drawing to its unit in the shown text. The shaper
+    /// provides actual positions but omits direction, which decides which side of a
+    /// glyph means "before". Neighbouring indices can't tell us for a lone RTL letter.
+    fn new(drawn: &str, selectable: usize, lines: Vec<DrawnLine>) -> Self {
+        let mut shown = String::new();
+        let mut offsets = vec![usize::MAX; selectable];
+        for (byte, ch) in drawn
+            .char_indices()
+            .take_while(|(byte, _)| *byte < selectable)
+        {
+            if !drawing_mark(ch) {
+                offsets[byte] = shown.len();
+                shown.push(ch);
+            }
+        }
+        let units = selection_units(&shown);
+        let mut index = 0;
+        for offset in &mut offsets {
+            if *offset == usize::MAX {
+                continue;
+            }
+            while index < units.len() && units[index].end <= *offset {
+                index += 1;
+            }
+            *offset = index;
+        }
+        let bidi = unicode_bidi::BidiInfo::new(drawn, None);
+        // A ligature has one glyph position for several graphemes. Divide its actual
+        // advance among them. A hard break never belongs to the preceding glyph.
+        let mut starts = vec![false; units.len()];
+        for (byte, _) in lines.iter().flat_map(|line| &line.glyphs) {
+            if let Some(start) = offsets.get(*byte).and_then(|&i| starts.get_mut(i)) {
+                *start = true;
+            }
+        }
+        let mut result = Vec::with_capacity(lines.len());
+        for line in lines {
+            let mut pieces: Vec<SelectionPiece> = Vec::new();
+            for (byte, x) in line.glyphs {
+                let Some(&i) = offsets.get(byte) else {
+                    continue;
+                };
+                if i >= units.len() || x.is_empty() {
+                    continue;
+                }
+                let rtl = bidi.levels[byte].is_rtl();
+                let mut end = i + 1;
+                while end < units.len() && !starts[end] && &shown[units[end].clone()] != "\n" {
+                    end += 1;
+                }
+                let advance = (x.end - x.start) / (end - i) as f32;
+                for n in 0..end - i {
+                    let bytes = &units[if rtl { end - 1 - n } else { i + n }];
+                    let right = x.start + advance * (n + 1) as f32;
+                    if let Some(last) = pieces.last_mut()
+                        && &last.bytes == bytes
+                    {
+                        last.x.end = right;
+                    } else {
+                        pieces.push(SelectionPiece {
+                            bytes: bytes.clone(),
+                            x: x.start + advance * n as f32..right,
+                            rtl,
+                        });
+                    }
+                }
+            }
+            result.push(SelectionLine {
+                bounds: line.bounds,
+                pieces,
+            });
+        }
+        Self {
+            lines: result,
+            shown,
+            units,
+        }
+    }
+}
+
 impl TextProbe {
+    /// Locate a table column without building glyph maps for its neighbours.
+    /// Text boxes are in reading order even in a horizontally panned table.
+    pub(crate) fn text_bounds(&self) -> Option<Bounds<Pixels>> {
+        let slot = self.0.borrow();
+        let probe = slot.as_ref()?;
+        probe.painted.get()?;
+        Some(probe.layout.bounds())
+    }
+
+    /// Multi-click expansion needs the same spelling and atomic units as
+    /// pointer hits. Borrow them so extending a drag never flattens text again.
+    pub(crate) fn with_units<T>(&self, f: impl FnOnce(&str, &[Range<usize>]) -> T) -> Option<T> {
+        let slot = self.0.borrow();
+        let geometry = slot.as_ref()?.selection_geometry()?;
+        Some(f(&geometry.shown, &geometry.units))
+    }
+
+    /// Padding belongs to the nearest visual line for dragging, but a
+    /// double click only hits a character inside its painted bounds.
+    pub(crate) fn selection_hit(
+        &self,
+        position: Point<Pixels>,
+    ) -> Option<(usize, Option<Range<usize>>)> {
+        let probe = self.0.borrow();
+        let probe = probe.as_ref()?;
+        let painted = probe.painted.get()?;
+        let geometry = probe.selection_geometry()?;
+        let lines = &geometry.lines;
+        let line = lines
+            .get(lines.partition_point(|line| line.bounds.bottom() <= position.y))
+            .or_else(|| lines.last())?;
+        let pieces = &line.pieces;
+        // During a drag the pointer may leave a panned table. Keep the endpoint
+        // at the visible edge even if there are more letters beyond the clip.
+        let x = position
+            .x
+            .max(painted.clip.left())
+            .min(painted.clip.right());
+        let index = pieces.partition_point(|piece| piece.x.end <= x);
+        let Some(piece) = pieces.get(index).or_else(|| pieces.last()) else {
+            return Some((0, None));
+        };
+        let right = x - piece.x.start >= piece.x.end - x;
+        let boundary = if right != piece.rtl {
+            piece.bytes.end
+        } else {
+            piece.bytes.start
+        };
+        let hit = (line.bounds.contains(&position)
+            && piece.x.contains(&position.x)
+            && painted.clip.contains(&position))
+        .then(|| piece.bytes.clone());
+        Some((boundary, hit))
+    }
+
+    /// Point just inside the character starting at a shown byte, or at the trailing
+    /// edge of the last character. Prefer the new line at a wrap.
+    #[cfg(test)]
+    pub(crate) fn selection_point(&self, byte: usize) -> Option<Point<Pixels>> {
+        let probe = self.0.borrow();
+        let geometry = probe.as_ref()?.selection_geometry()?;
+        let mut fallback = None;
+        for line in &geometry.lines {
+            for piece in &line.pieces {
+                let inside = |end: bool| {
+                    let fraction = if piece.rtl != end { 0.8 } else { 0.2 };
+                    point(
+                        piece.x.start + (piece.x.end - piece.x.start) * fraction,
+                        line.bounds.center().y,
+                    )
+                };
+                if piece.bytes.start == byte {
+                    return Some(inside(false));
+                }
+                if piece.bytes.end == byte {
+                    fallback = Some(inside(true));
+                }
+            }
+        }
+        fallback
+    }
+
     /// The link (in [`HostSentence::link`] order) whose drawn glyphs lie under `position`, in window coordinates;
     /// `None` between links, past the end of a line, or before the sentence has been painted. A glyph counts by its
     /// whole advance, so the pointer may rest anywhere on a link's characters.
@@ -1323,11 +1621,14 @@ impl TextProbe {
         &self,
         layout: TextLayout,
         links: Vec<Range<usize>>,
+        selectable: usize,
         painted: Rc<Cell<Option<Painted>>>,
     ) {
         *self.0.borrow_mut() = Some(Probed {
             layout,
             links,
+            selectable,
+            selection: OnceCell::new(),
             painted,
         });
     }
@@ -1668,6 +1969,54 @@ fn with_overlays(
         .collect()
 }
 
+impl HostSentence {
+    /// Paint behind the text using its own layout. GPUI's range backgrounds advance through styles
+    /// in byte order. In a Hebrew word the last letter is painted first, so the painter would skip
+    /// a selection on the first letter. A wrapped background also resumes at the box's left edge
+    /// even when the next line is aligned right.
+    fn selection_layer(
+        &self,
+        text: &StyledText,
+        links: Vec<Range<usize>>,
+        selectable: usize,
+    ) -> Option<gpui::AnyElement> {
+        let state = self.links.as_ref()?;
+        let selection = state.selection.clone();
+        let probe = state
+            .probe
+            .clone()
+            .or_else(|| selection.as_ref().map(|_| TextProbe::default()))?;
+        let painted = Rc::new(Cell::new(None));
+        probe.fill(text.layout().clone(), links, selectable, painted.clone());
+        // Prepaint has placed every child by the time the first child paints, so the canvas
+        // can read the layout even though it paints before the glyphs.
+        Some(
+            canvas(
+                |_, _, _| (),
+                move |_, (), window, _| {
+                    painted.set(Some(Painted {
+                        clip: window.content_mask().bounds,
+                        align: window.text_style().text_align,
+                    }));
+                    if let Some((range, color)) = &selection
+                        && let Some(probed) = probe.0.borrow().as_ref()
+                        && let Some(geometry) = probed.selection_geometry()
+                    {
+                        for line in &geometry.lines {
+                            for bounds in line.highlight(range) {
+                                window.paint_quad(gpui::fill(bounds, *color));
+                            }
+                        }
+                    }
+                },
+            )
+            .absolute()
+            .size_0()
+            .into_any_element(),
+        )
+    }
+}
+
 impl RenderOnce for HostSentence {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let name = (!self.named_by_parent).then(|| self.accessible_name());
@@ -1677,29 +2026,14 @@ impl RenderOnce for HostSentence {
             links,
             runs,
         } = self.drawing();
+        let selectable = text.len();
         let text = StyledText::new(text)
             .with_highlights(runs)
             .with_font_family_overrides(
                 mono.into_iter()
                     .map(|range| (range, SharedString::from(assets::TERMINAL_FONT))),
             );
-        // A canvas drawn after the text tells the probe about it, so by then the text has been measured and placed and
-        // its layout can be asked about positions ([`TextProbe`] says why that matters).
-        let painted = self.links.and_then(|links| links.probe).map(|probe| {
-            let painted = Rc::new(Cell::new(None));
-            probe.fill(text.layout().clone(), links, painted.clone());
-            canvas(
-                |_, _, _| (),
-                move |_, (), window, _| {
-                    painted.set(Some(Painted {
-                        clip: window.content_mask().bounds,
-                        align: window.text_style().text_align,
-                    }));
-                },
-            )
-            .absolute()
-            .size_0()
-        });
+        let background = self.selection_layer(&text, links, selectable);
         // GPUI puts an element in the accessibility tree (and the bridge's record) only when it declares a role; a
         // div's label alone is dropped. `Label` is the role GPUI gives its own id-bearing text.
         //
@@ -1722,8 +2056,8 @@ impl RenderOnce for HostSentence {
             // long session title in a dialog summary ran past the dialog's edge and was cut off there, hiding the part
             // that tells two look-alike titles apart.
             .min_w_0()
+            .children(background)
             .child(text)
-            .children(painted)
     }
 }
 
@@ -2881,6 +3215,197 @@ pub(crate) mod tests {
         assert_eq!(line.text, "\u{2066}abe\u{301}e\u{301}");
     }
 
+    /// Selection can't offer the user the middle of an escape or leave half an emoji
+    /// behind. These are byte ranges in the same spelling that goes to the clipboard.
+    #[test]
+    fn selection_units_keep_escapes_and_graphemes_whole() {
+        let text = HostSentence::new("units")
+            .host(&HostText::from_host(
+                "e\u{301}❤\u{fe0f}🇸🇪中\t\u{301}\u{e0001}<U+",
+            ))
+            .shown_text();
+        let pieces: Vec<_> = selection_units(&text)
+            .into_iter()
+            .map(|r| &text[r])
+            .collect();
+        assert_eq!(
+            pieces,
+            [
+                "e\u{301}",
+                "❤\u{fe0f}",
+                "🇸🇪",
+                "中",
+                "<U+0009>\u{301}",
+                "<U+E0001>",
+                "<U+003C>",
+                "U",
+                "+"
+            ]
+        );
+    }
+
+    /// Draw through the same entry points as a right-aligned table cell and a folded title.
+    struct SelectionView(HostSentence, Option<Pixels>);
+
+    impl gpui::Render for SelectionView {
+        fn render(&mut self, window: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let view = div()
+                .w(px(PROBED_WIDTH))
+                .font_family(assets::TERMINAL_FONT)
+                .text_size(px(FLOW_SIZE))
+                .line_height(px(FLOW_LINE));
+            div().child(match self.1 {
+                Some(width) => {
+                    view.child(self.0.clone().folded_title(width, px(FLOW_SIZE), window))
+                }
+                None => view.text_align(TextAlign::Right).child(self.0.clone()),
+            })
+        }
+    }
+
+    /// GPUI snaps the four edges independently in device pixels. Comparing
+    /// unsnapped widths made harmless fractions of a pixel look like overpaint.
+    fn covers_glyphs(
+        actual: Bounds<gpui::ScaledPixels>,
+        expected: Bounds<gpui::ScaledPixels>,
+    ) -> bool {
+        [
+            (actual.left(), expected.left()),
+            (actual.right(), expected.right()),
+            (actual.top(), expected.top()),
+            (actual.bottom(), expected.bottom()),
+        ]
+        .into_iter()
+        .all(|(a, b)| (a.0 - b.0).abs() <= 0.5)
+    }
+
+    /// A selected part of a styled cell can wrap across a column break inserted only
+    /// for drawing. The painted tint must match exactly the linked letters on both
+    /// lines, including the shorter line's alignment, and never change their layout.
+    #[test]
+    fn a_wrapped_selection_covers_only_its_painted_letters() {
+        let value = "one_two_three_four_five_six_seven";
+        let selected = value.find("two").unwrap()..value.find("six").unwrap();
+        let sentence = HostSentence::new("cell")
+            .emphasized(
+                &HostText::from_host(value),
+                vec![(
+                    10,
+                    Some(Emphasis {
+                        strong: true,
+                        ..Default::default()
+                    }),
+                )],
+            )
+            .link(0, selected.clone())
+            .in_column(12);
+        assert!(sentence.drawn_text().contains(ZERO_WIDTH_SPACE));
+        let plain = TextProbe::default();
+        draw_real(linux_text_system(), || {
+            SelectionView(sentence.clone().probe(plain.clone()), None)
+        });
+        let expected = plain.link_boxes(0).unwrap();
+        assert!(expected.len() > 1, "the selected word has to wrap");
+        let probe = TextProbe::default();
+        let color = crate::theme::color(crate::theme::DARK.accent_fill).opacity(0.3);
+        let (mut cx, window, _) = draw_real(linux_text_system(), || {
+            SelectionView(
+                sentence
+                    .probe(probe.clone())
+                    .selected(selected.clone(), color),
+                None,
+            )
+        });
+        assert_eq!(probe.link_boxes(0).unwrap(), expected);
+        cx.update_window(window, |_, window, _| {
+            let fills: Vec<_> = crate::test_support::painted_boxes(window)
+                .into_iter()
+                .filter(|b| b.fill == Some(color.into()))
+                .map(|b| b.bounds)
+                .collect();
+            assert_eq!(fills.len(), expected.len(), "{fills:?}");
+            for part in expected {
+                assert!(
+                    fills
+                        .iter()
+                        .any(|b| covers_glyphs(*b, part.scale(window.scale_factor()))),
+                    "{part:?} {fills:?}"
+                );
+            }
+        })
+        .unwrap();
+        for byte in selected {
+            let point = probe.selection_point(byte).unwrap();
+            assert_eq!(
+                probe.selection_hit(point),
+                Some((byte, Some(byte..byte + 1)))
+            );
+        }
+    }
+
+    /// The earlier byte of a Hebrew letter is at its right edge even between two
+    /// English words. A highlight on that letter must leave its neighbour alone.
+    #[test]
+    fn selection_follows_reading_order_inside_a_right_to_left_run() {
+        let value = "abc אב end";
+        let probe = TextProbe::default();
+        let sentence = HostSentence::new("rtl")
+            .host(&HostText::from_host(value))
+            .link(0, 4..6)
+            .probe(probe.clone())
+            .selected(4..6, crate::theme::color(crate::theme::DARK.accent_fill));
+        let (mut cx, window, _) = draw_real(linux_text_system(), || SelectionView(sentence, None));
+        let letter = probe.link_boxes(0).unwrap()[0];
+        let hit = |x| probe.selection_hit(point(x, letter.center().y)).unwrap();
+        assert_eq!(hit(letter.right() - px(1.)).0, 4);
+        assert_eq!(hit(letter.left() + px(1.)).0, 6);
+        assert_eq!(hit(letter.left() - px(1.)).1, Some(6..8));
+        cx.update_window(window, |_, window, _| {
+            let color = crate::theme::color(crate::theme::DARK.accent_fill);
+            assert!(
+                crate::test_support::painted_boxes(window)
+                    .iter()
+                    .any(|b| b.fill == Some(color.into())
+                        && covers_glyphs(b.bounds, letter.scale(window.scale_factor())))
+            );
+        })
+        .unwrap();
+    }
+
+    /// The row cache, probe and actual title must agree after a cut. Only the title
+    /// that fits gets its link, and the pane's ellipsis never contributes a byte.
+    #[test]
+    fn a_folded_title_reports_just_its_selectable_prefix() {
+        for width in [90., PROBED_WIDTH] {
+            let probe = TextProbe::default();
+            let cut = Rc::new(Cell::new(None));
+            let value = "run abc…defghijk";
+            let sentence = HostSentence::new("title")
+                .host(&HostText::from_host(value))
+                .link(0, 0..3)
+                .probe(probe.clone())
+                .record_cut(cut.clone());
+            let (_, _, nodes) = draw_real(linux_text_system(), || {
+                SelectionView(sentence, Some(px(width)))
+            });
+            let (_, texts) = painted(&nodes, "title");
+            let shown = painted_words(&texts[0].text);
+            let fits = width == PROBED_WIDTH;
+            let prefix = if fits {
+                shown.as_str()
+            } else {
+                shown.strip_suffix('…').unwrap()
+            };
+            assert!(prefix.contains('…') && value.starts_with(prefix));
+            assert_eq!(cut.get(), Some(prefix.len()));
+            assert_eq!(probe.link_boxes(0).is_some(), fits);
+            let last = probe.selection_point(prefix.len()).unwrap();
+            assert_eq!(probe.selection_hit(last).unwrap().0, prefix.len());
+            let after = point(last.x + px(4.), last.y);
+            assert_eq!(probe.selection_hit(after).unwrap().1, None);
+        }
+    }
+
     /// A sentence with a link, in a box that can be aligned and cut off by the one around it.
     struct ProbedView {
         /// The sentence, with the link between brackets.
@@ -2975,6 +3500,18 @@ pub(crate) mod tests {
         );
         let cut = [0., PROBED_WIDTH - f32::from(part.right()) + 3.];
         assert!(!probed(text, TextAlign::Left, cut).shows_whole_link(0));
+
+        // A drag into the clipped part of a cell must stop at the visible edge,
+        // and a double click there mustn't find a hidden letter to expand.
+        let clipped = probed("[abcdefghij]", TextAlign::Left, [25., 0.]);
+        let hidden = clipped.selection_point(0).unwrap();
+        assert!(hidden.x < px(0.));
+        let (boundary, unit) = clipped.selection_hit(hidden).unwrap();
+        assert!(boundary > 0 && unit.is_none());
+        assert_eq!(
+            boundary,
+            clipped.selection_hit(point(px(0.), hidden.y)).unwrap().0
+        );
     }
 
     /// Why this matters: a link the user clicks, or one an approval is judged by, has to be found where it is drawn, and

@@ -3,6 +3,8 @@
 //! A row's height is only known once it has been laid out, but it doesn't change unless something it depends on does.
 //! So [`Geometry`] keeps every row's height with what it was measured under, and adds the heights up to places. That is
 //! enough to say where any row is without laying it out again.
+//! The same measurements refresh a folded title's visible byte limit in its cached sentence. A clock that grows
+//! wider can shorten the title without changing its height. Keep the limit across culling so Copy needs no layout.
 //!
 //! What a height depends on, and what forgets it when that changes:
 //!

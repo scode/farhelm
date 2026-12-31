@@ -11,11 +11,14 @@ reason = "what ends a printed address or path (R-D3RVW, R-E1B0S) and how the len
 
 # Grid model: contract
 
-What the GPUI terminal (`crates/gui/farhelm-gui/src/terminal`) may rely on when it asks this crate which links a screen
-holds and whether a hyperlink's text is honest about where it goes. The calling contract for the grid stream itself is
-in the crate's `README.md` and has no rules here yet.
+The GPUI terminal and the direct-agent pane use this crate to recognize links, check where they go and decide where a
+word ends. The calling contract for the grid stream itself is in the crate's `README.md` and has no rules here yet.
 
 ## Summary
+
+**Selection**
+
+- R-PDQXS: Terminal and direct-agent double-click share one exported set of word separators. Changing it changes both.
 
 **Printed file paths**
 
@@ -59,6 +62,14 @@ in the crate's `README.md` and has no rules here yet.
   nothing.
 
 ## Rules
+
+### R-PDQXS: Word separators
+
+Both the terminal and the direct-agent pane (R-85GG7) use `WORD_SEPARATORS`. Only the separators are shared. For
+example, double-clicking the opening parenthesis of `(foo)` selects `(foo` in a terminal and only `(` in a transcript.
+The transcript needs no grid state.
+
+enforced_by: test:tests/model.rs::selection_word_and_line_ranges_match_cell_owned_text, review
 
 ### R-NGDBY: Printed file paths come last and are recognized conservatively
 

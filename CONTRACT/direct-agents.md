@@ -147,6 +147,18 @@ in notifications-alerts.
   read-only (R-DEXZZ), Up and Down skip history. Copy a selection with Ctrl+C on Linux or Cmd+C on Mac. With no
   selection, Ctrl+C does nothing over draft text and keeps its usual stop behavior in an empty editor unless a blocking
   form waits.
+- R-85GG7: Drag to select displayed text by character in either direction across wraps, paragraphs and cells.
+  Double-click a word. Terminal word separators end it, so hyphens stay inside. Double-clicking a separator selects only
+  that character. Whitespace selects nothing. Triple-click a logical line or table cell. Keep grapheme clusters and
+  visible escapes whole. Dragging from a double- or triple-click extends by that unit and keeps the first unit.
+  Switching tabs or sessions or losing window focus cancels an unfinished gesture. Finish a nonempty selection to copy
+  it once and keep it highlighted for Copy. A drag never acts as a click. A click that acts on a control or link takes
+  precedence and later clicks in that series select nothing. Preserve the selected text through reflow and output
+  appended after it. Drop it on replacement, withdrawal, clipping away selected text or changes to rows above it except
+  a new work-group summary. Also drop it on folding, unfolding, address reveal, a replacement snapshot or the pane going
+  inert. Never copy stale text. Keep the selection on an append to its last row only if the item, displayed prefix
+  through the selection, cell boundaries and both character boundaries stay intact. See R-Z6HX9 for folded rows and
+  tables.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to destination disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the
   terminals' web link choice. Style reply heading levels 1 to 3 distinctly and levels 4 to 6 alike. Thoughts style only
@@ -158,16 +170,20 @@ in notifications-alerts.
   leaving qualifying labels alone. Name the full path or target to assistive technology even when closed. A link moved
   under the pointer by a reveal or toggle, or by opening or closing any other drawer, a work group or an inner
   exploration group, waits for pointer movement (whole-target and fold rules in detail). Keep an unfinished or
-  unsupported inline `[label](target)` literal, including the path. Copying gives what the surface shows, except that a
-  reply's age is left out, a folded row that doesn't fit the pane copies its whole line, counts and status with long
-  paths still shortened, and a folded or narrowed work-group header its full untruncated summary row with displayed
-  timing (never hidden bodies). While a folded row doesn't fit, its counts and status included, its links do nothing. In
-  a table (R-PW8TS), copy the displayed spelling across all columns, including those outside the viewport. Separate
-  explicit cells with tabs and rows with newlines. Keep explicit empties, omit implicit trailing cells, syntax, padding
-  and wraps, and copy a surplus line as one escaped literal line. Selection keeps stats and visible times other than a
-  reply's age. Copy table takes the completed table including headings without reply metadata. Neither includes a
-  destination hidden behind a closed label. Only fully visible table targets act. A link moved under the pointer by
-  table layout or panning waits for pointer movement too. Retire stale links and selections on a rewrite.
+  unsupported inline `[label](target)` literal, including the path. While a folded row doesn't fit, its counts and
+  status included, its links do nothing. Only fully visible table targets act. A link moved under the pointer by table
+  layout or panning waits for pointer movement too. Retire stale links and selections on a rewrite. Copying gives the
+  selected part of what the surface shows. Select displayed text in a folded row by character. Omit the clipped tail and
+  the pane's cut mark. Keep shortened paths as shown. Work-group headings select and copy as one full summary. Never
+  include hidden bodies. Select and copy the displayed text without separate status or time labels, including on settled
+  forms. Work-group counts remain part of the summary. In a table (R-PW8TS), copy the selected portions of the first and
+  last cells and all explicit cells between them in reading order, including those outside the viewport. Inside one cell
+  copy only the selected text. Separate explicit cells with tabs and rows with newlines. Keep explicit empties, omit
+  implicit trailing cells, syntax, padding and wraps, and treat a surplus line as escaped literal text. Copy table takes
+  the completed table including headings without reply metadata. Neither includes a destination hidden behind a closed
+  label. Keep the selection on an append within its last row only if the item, displayed prefix through the selection,
+  cell boundaries and both character boundaries stay intact. Drop it on other edits through that row except a reworded
+  work-group heading above it. Apply R-85GG7's clipping, fold, reveal, snapshot and inert surface rules too.
 - R-PW8TS: Only assistant replies render pipe tables. Require a complete matching header and delimiter in one quote
   context outside code, never joining across blocks or gaps. A table indented by four or more columns needs the same
   indentation on every line, and is drawn that far in (limit in detail). Keep streaming tails visible, absent trailing
@@ -186,7 +202,8 @@ in notifications-alerts.
   in reading order and column context even outside the view. Pin it to the top of the view while the table's rows scroll
   by, unless it is taller than a quarter of the view. It yields to the table end without taking space, hiding actions or
   changing how far the wheel moves the transcript. The page keys go less far where they have to, so that no row passes
-  behind it or the scrollbar unseen, and a drag onto it from elsewhere selects only to the first row below it.
+  behind it or the scrollbar unseen, and a drag onto it from elsewhere selects only to the start of the first readable
+  row below it.
 - R-TVR0D: Every piece of host or agent text in the surface, controls and transcript alike, is escaped (R-07RYQ). The
   host first removes terminal color and cursor codes, and progress text a carriage return overwrote, from the agent's
   stderr and from command output, never from permission requests, their drawers, pending calls or diffs. For ACP this
@@ -431,7 +448,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_to_an_idle_agent
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_waiting_request_stands_still_and_motion_resumes_with_the_turn,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_dots_go_round_through_a_quiet_stretch_and_move_nothing_else,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::motion_stops_with_the_stream_and_a_reconnect_does_not_bring_it_back,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_drawer_copies_only_visible_text_and_offers_no_links,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_stat_disables_a_fully_visible_link,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_resolved_hour_long_wait_fits_at_maximum_zoom,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::folded_running_call_leaves_the_clock_visible_at_maximum_zoom,
@@ -1049,6 +1066,50 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::queued_prompts_outlive_their_vie
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_retraction_takes_back_the_newest_prompt_and_a_stale_one_changes_nothing,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::held_keys_still_copy_a_selection_and_close_the_menu, review
 
+### R-85GG7: Selecting transcript text
+
+Drag either way across prompts, replies, thoughts, code, quotes, visible tool output, notices and settled forms.
+Highlight just the selected text as the pointer moves, even within a styled word or a wrapped line. Use the nearest
+boundary between user-perceived characters. Keep a visible escape whole. A drag across paragraphs takes the suffix of
+the first, everything between and the prefix of the last, in reading order. Keep spaces, hard breaks and blank lines.
+Wrapping adds nothing. The same applies across a table edge (R-Z6HX9). A pinned heading can start a selection. Dragging
+onto it from elsewhere stops at the start of the first readable row below it (R-PW8TS).
+
+Clamp a drag beyond the text to the corresponding end, including the start of the first row in the space above a short
+conversation. A press there starts nothing. A click in empty space selects nothing. Returning to the starting boundary
+empties an ordinary drag. Once the pointer crosses the 4 px drag threshold the gesture stays a drag, even on returning
+or losing the selection. Dragging on a link or control's text never opens, reveals, toggles, tunnels or invokes a menu.
+
+Use the platform's click count on ordinary text. Double-click selects a word up to a terminal word separator, hard break
+or cell edge. In `feature-sized` a double-click on `sized` takes the whole word. Double-clicking whitespace takes
+nothing and double-clicking another separator takes that character alone. Triple-click selects one logical line, even
+when it wraps, or one table cell. Dragging after either extends by the same unit and keeps the first unit selected. Link
+and disclosure clicks still act at once under R-Z6HX9. Judge each file click independently (R-M5XPE). Later clicks
+select only on the same text in the same place. After a click acts on a link or control, dismisses something or moves or
+reveals text, later clicks in that series start no selection or selection copy. A Mac activation click and the rest of
+its series do nothing in the transcript (R-RXA7R).
+
+On each release that completes a nonempty selection, copy it once to the system clipboard, even if the text is identical
+to the last copy. A triple-click can therefore copy a word on the second release and a line on the third. Keep the
+highlight for another Copy (Cmd+C or Edit → Copy on Mac, Ctrl+Shift+C on Linux). A focused editor's own selection takes
+priority on Mac. Ctrl+C keeps its editor and stop behavior (R-ATSYP). Empty, cancelled or stale selections leave the
+clipboard alone.
+
+During a drag and after release, keep the same span through reflow, panning, clock updates and output appended below
+unless a folded title's cut moves into it. An append to the last selected row preserves the span if item identity,
+displayed text through the end, cell boundaries and both character boundaries remain intact. Never grow it. Drop it if
+Markdown changes the selected spelling or a new character joins one across an endpoint. Otherwise an edit through the
+last selected row drops it, even replacement with identical text or withdrawal. A reworded work-group heading strictly
+above the selection is the exception. Folding, unfolding, revealing an address, replacing the snapshot or going inert
+also drops it. Switching tabs or sessions or losing window focus cancels an unfinished gesture (R-NFHM0).
+
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::drag_copies_only_the_highlighted_characters,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_selection_copies_partial_cells,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_drag_onto_a_pinned_heading_ends_below_it,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_replacement_retires_link_presses_and_copy_ranges,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cmd_press_dragged_off_the_rows_and_back_opens_nothing,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_selection_goes_when_the_view_goes_inert, review
+
 ### R-Z6HX9: Markdown and copy
 
 A replacement changes the rendered Markdown, row heights and accessible text together, even outside the viewport. A
@@ -1056,13 +1117,9 @@ replacement or withdrawal retires stale link targets, including a press awaiting
 the old text. The same holds on reattach.
 
 Headings (levels 1 to 3 each their own way and 4 to 6 alike), emphasis, quotes and code blocks are styled within the
-monospace grid, and web links and file paths are clickable. A folded row copies its whole summary line with long paths
-still shortened, even where the pane's edge cuts it. That includes its counts and status in full, also where a narrow
-pane cuts them or leaves some out (R-F20D9). A work group's row always copies its whole summary, also where a narrow
-pane shows a shorter one, and nothing the group holds. An open row copies its content. The gutter and a quote's rule are
-never copied. While the pane cuts a folded row, its counts or its status, or leaves some of them out, its links do
-nothing. They work once the row is open. An edit marked `shortened` or `partial` keeps its links as long as the row
-itself fits.
+monospace grid, and web links and file paths are clickable. While the pane cuts a folded row, its counts or its status,
+or leaves some of them out (R-F20D9), its links do nothing. They work once the row is open. An edit marked `shortened`
+or `partial` keeps its links as long as the row itself fits.
 
 In a reply, `*word*` and `_word_` give italics at word boundaries. Inside square brackets that start no link, a lone `*`
 or `_` is text, since it is often part of an address or a subscript. Bold and code there still format. A quiet rule
@@ -1117,15 +1174,31 @@ on the session's host and disclosed, clicked, refused, saved and copied exactly 
 text drawn as the agent wrote it links: an address or path that contains or touches a visible escape (R-TVR0D) stays
 plain text.
 
-A copy always holds escaped text (R-07RYQ), including the part of a folded row beyond the pane's edge.
+Copying gives the selected part of what the surface shows (R-85GG7), escaped (R-07RYQ). Select displayed text in a
+folded row by character. Omit the clipped tail and the pane's cut mark. Keep shortened paths as shown. Work-group
+headings select and copy as one full summary. Never include hidden bodies. An open row copies just the selected text.
+Only the outer heading is one unit, even when narrowed. Select an inner exploration heading by character.
 
-In a table (R-PW8TS), copy the displayed spelling across all columns, including those outside the viewport. Separate
-explicit cells with tabs and rows with newlines. Keep explicit empties, omit implicit trailing cells, syntax, padding
-and wraps, and copy a surplus line as one escaped literal line. Selection keeps stats and visible times other than a
-reply's age. Copy table takes the completed table including headings without reply metadata. Neither includes a
-destination hidden behind a closed label.
+Select and copy the displayed text without separate status or time labels, including on settled forms. Work-group counts
+remain part of the summary. Leave out separate line and edit counts, status, approval waits, tool and turn times, reply
+and form ages, the gutter, added bullets, disclosure marks, quote rules and padding. Keep words and times in the text
+itself, including a recording's duration, `Turn complete · 4s` and the full summary `3 reads · 1 failed · Turn 48s`.
+
+In a table (R-PW8TS), copy the selected portions of the first and last cells and all explicit cells between them in
+reading order, including those outside the viewport. Inside one cell copy only the selected text. Separate explicit
+cells with tabs and rows with newlines. Keep explicit empties, omit missing trailing cells, syntax, padding and wraps,
+and select a surplus line as escaped literal text. Add no separator for an untouched neighbour. Copy table independently
+takes the completed table including headings once without reply metadata. Neither includes a destination hidden behind a
+closed label.
+
+For tables and prose alike, keep the span on an append within its last row only under R-85GG7's identity, prefix, cell
+and character boundary checks. Drop it on other edits through that row except a reworded work-group heading above it.
+Clipping away selected text, folding, unfolding, revealing an address, a replacement snapshot or going inert also ends
+the selection.
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::heading_levels_survive_without_the_markers,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::drag_copies_only_the_highlighted_characters,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_selection_copies_partial_cells,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::thought_markup_starts_at_the_first_visible_line,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::thought_fences_keep_code_literal,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::heading_spacing_and_copy_preserve_the_reply_structure,
@@ -1143,7 +1216,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::quoted_tilde_code_draws_a
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_tilde_fence_keeps_blank_lines_and_pipe_tables_literal,
 test:crates/gui/farhelm-gui/src/direct_agent/view.rs::a_label_right_after_another_shortens_its_path,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drag_across_rows_copies_what_they_show,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_drawer_copies_only_visible_text_and_offers_no_links,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_printed_web_address_opens_on_click,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::web_label_pending_locality_reveals_only_the_pressed_occurrence,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::web_label_tunnels_only_after_consent,
@@ -1202,7 +1275,7 @@ move the columns only for a clearly shorter table or new row, ever more rarely a
 that arrive together. A late long value alone never makes a table wider than the pane. A wider character that can't be
 broken still widens its column at once, however recently the columns moved.
 
-Hold these moves back while the user holds on to something: in every table while rows are being selected or a link is
+Hold these moves back while the user holds on to something: in every table while text is being selected or a link is
 pressed, and in a table while its scrollbar is dragged or it is being panned, momentum included. Make up for them when
 that ends, is cancelled or the window loses focus, if the table is still there, at the width it has by then. A resized
 pane or another text size refits the columns at once and keeps the pan within the table. While an edge is dragged back
@@ -1226,8 +1299,9 @@ A table has one header, which assistive technology and the selection both see on
 with its column's title, also while it is outside the view. While rows of the table are in view, its header is pinned to
 the top of the view once it reaches it, unless it is taller than a quarter of the view. A pinned header yields to the
 end of the table. It takes no space, hides no action and doesn't change how far the wheel moves the transcript. What it
-covers can't be clicked, and a selection dragged onto it from elsewhere ends at the first row below it. The page keys go
-less far where they have to, so that no row passes behind the header or the scrollbar unseen. Copying is in R-Z6HX9.
+covers can't be clicked, and a selection dragged onto it from elsewhere ends at the start of the first readable row
+below it. The page keys go less far where they have to, so that no row passes behind the header or the scrollbar unseen.
+Copying is in R-Z6HX9.
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_reply_table_reads_as_columns,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::table_arrows_pan_without_taking_focus,

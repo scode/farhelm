@@ -1246,7 +1246,7 @@ fn a_narrow_heading_keeps_its_failures_and_copies_everything() {
 
 /// The whole URL fits, but the line count beside it doesn't. A click on the URL must open the drawer
 /// so the reader can see the rest of the row before following the link. The same cut must leave
-/// the full count in a drag from the heading's blank margin to the URL (R-Z6HX9).
+/// the count out of a drag from the heading's blank margin to the end of the URL (R-Z6HX9).
 #[test]
 fn a_click_on_a_visible_url_beside_a_cut_stat_opens_the_drawer() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -1282,10 +1282,13 @@ fn a_click_on_a_visible_url_beside_a_cut_stat_opens_the_drawer() {
         let view = test_support::bounds(h.cx, super::super::view::TRANSCRIPT_ID);
         let from = gpui::point(view.left() + px(2.), heading.center().y);
         h.rest_on(from);
-        super::drag_rows(&mut h, from, at);
+        let end = h
+            .read(|view, _| view.selection_point(1, 0, "run https://x.io".len()))
+            .unwrap();
+        super::drag_rows(&mut h, from, end);
         assert_eq!(
             h.clipboard_text().as_deref(),
-            Some("1 command\nrun https://x.io  1000 lines · running")
+            Some("1 command\nrun https://x.io")
         );
         assert!(!h.rows()[1].drawer.as_ref().unwrap().open);
         h.rest_on(at);
@@ -1707,8 +1710,8 @@ fn a_selection_in_open_work_outlasts_the_calls_that_reword_its_heading(cx: &mut 
     h.click_work(RETRY);
     let count = |h: &mut Harness<'_>| h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
     let from = h.row_bounds("cat: latest.log: No such file or directory");
-    let from = from.center();
-    let to = from + gpui::point(px(40.), px(0.));
+    let to = gpui::point(from.right() - px(1.), from.bottom() - px(1.));
+    let from = from.origin + gpui::point(px(1.), px(1.));
     h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
     h.send(running_read("another"));
@@ -1726,6 +1729,51 @@ fn a_selection_in_open_work_outlasts_the_calls_that_reword_its_heading(cx: &mut 
     let writes = count(&mut h);
     h.copy_key();
     assert_eq!(count(&mut h), writes);
+}
+
+/// A live heading keeps its control identity when a late failure changes its
+/// words. Retiring the drag's text must not turn release into an expansion.
+#[gpui::test]
+fn losing_the_dragged_summary_does_not_open_the_group(cx: &mut TestAppContext) {
+    for move_first in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(snapshot(
+            vec![
+                running_command("c1", "make", 2),
+                prompt("Go on"),
+                long_reply(1),
+            ],
+            None,
+            vec![],
+        ));
+        h.choose();
+        let heading = h.row_bounds("1 command, collapsed");
+        let from = heading.center();
+        let to = from + gpui::point(px(12.), px(0.));
+        let writes = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+        h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        if move_first {
+            h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+            assert!(h.read(|view, _| view.selected_rows().is_some()));
+        }
+        h.send(call_failed("c1"));
+        if !move_first {
+            h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        }
+        assert!(
+            h.row_bounds("1 command · 1 failed, collapsed")
+                .contains(&to)
+        );
+        assert!(h.read(|view, _| view.selected_rows().is_none()));
+        h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert!(!h.work_row("1 command · 1 failed").1);
+        assert_eq!(
+            h.cx.update(|_, cx| crate::components::clipboard_writes(cx)),
+            writes
+        );
+    }
 }
 
 /// Why: what a heading says can change long after its first call, and then it is no longer the text the user selected

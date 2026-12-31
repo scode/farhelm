@@ -1409,13 +1409,8 @@ consequences.
   while lines of an agent's conversation are highlighted clears the draft or, with an empty editor, stops the agent's
   turn, instead of copying the lines.
 
-- [`slipped-click-copies-whole-paragraph.md`](slipped-click-copies-whole-paragraph.md) — A click on an agent's
-  conversation that slips more than 4 pixels copies the whole line under it over what was on the clipboard, says
-  nothing, and does not open the row that was clicked.
-
-- [`growing-reply-drops-selection-silently.md`](growing-reply-drops-selection-silently.md) — If the user drags down to a
-  line the agent is still writing, the highlight vanishes when the line grows and the release copies nothing, so the
-  next paste is whatever was copied before.
+- [`slipped-click-copies-whole-paragraph.md`](slipped-click-copies-whole-paragraph.md) — A slipped click on a tool call
+  can still replace the clipboard with selected characters or a whole work summary and leave the row closed.
 
 - [`new-lines-button-undercounts-output.md`](new-lines-button-undercounts-output.md) — A reader who scrolled up in an
   agent's conversation is told `1 new line` when a whole paragraph has arrived.
@@ -3007,9 +3002,6 @@ consequences.
 - [`trailing-drawer-link-same-pixel.md`](trailing-drawer-link-same-pixel.md) — Moving away and returning to the same
   spot can leave a newly revealed address ignoring clicks until another movement inside the row.
 
-- [`trailing-upward-drag-misses-first-lines.md`](trailing-upward-drag-misses-first-lines.md) — A quick drag from the
-  bottom of a short reply to above its first line can copy only the lower part or leave the old clipboard untouched.
-
 - [`trailing-unreported-model-shown-active.md`](trailing-unreported-model-shown-active.md) — Users can see a model or
   effort the agent offered but never said it was using.
 
@@ -4267,9 +4259,6 @@ consequences.
 - [`trailing-work-folding-synthetic-font.md`](trailing-work-folding-synthetic-font.md) — The checks that folding work
   leaves a link inactive under a stationary pointer and keeps a panned table in place miss layout errors specific to the
   actual font.
-
-- [`trailing-work-heading-drag-click.md`](trailing-work-heading-drag-click.md) — Dragging across a busy work heading can
-  unexpectedly expand it and stop automatic scrolling when another call starts before release.
 
 - [`trailing-narrow-drawer-exit-unknown.md`](trailing-narrow-drawer-exit-unknown.md) — In a narrow pane a completed
   command with no output can show a shortened exit warning where one with output keeps the whole warning.

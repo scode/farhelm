@@ -244,23 +244,22 @@
 //!
 //! ## Selection and copy
 //!
-//! The transcript selects by whole rows: a drag across rows selects them and copies them as it ends (R-D132T), and the
+//! Dragging between character boundaries copies that span on release (R-85GG7). Double-click selects a word,
+//! triple-click a logical line or cell. The pointer and the tint use the same painted glyphs. The
 //! platform copy key copies them again. On Linux that is Ctrl+Shift+C, read anywhere in the surface. On a Mac the Edit
-//! menu's Copy copies the rows from anywhere in the surface, the transcript's stop and a closed surface included
+//! menu's Copy copies the selection from anywhere in the surface, the transcript's stop and a closed surface included
 //! (R-NZ6AQ, R-C65ZF), and so does Cmd+C, which GPUI Kit's window root binds to its Copy wherever focus is, so it
 //! reaches the surface as Kit's Copy from the editor and the transcript's stop alike. Either copies the editor's own
 //! selection instead while the editor is drawn, holds focus and has text selected. A selection Kit keeps
 //! in an editor that lost focus, or that a closed or inert surface no longer draws, never takes precedence. A copy is
-//! what the rows show: a folded drawer's entire summary even when cut to one line, an open drawer's lines,
-//! Markdown without its markers, host values escaped, paths as shortened, and stats and durations as of
-//! the last draw. A cut summary offers no links. The gutter and reply times stay out so a copied
+//! the selected portion of the displayed, escaped spelling. A folded title stops before the cut mark.
+//! Only a work heading selects as a unit, with its full counts. Separate stats, clocks and gutters stay out so a
 //! command gets no extra argument (R-NZ6AQ). A copy goes through the tracked clipboard write, so it supersedes a
 //! file copy still pending (R-1JGRX). Switching to a shell tab cancels an unfinished drag without copying. A completed
 //! selection survives the switch as long as its rows stay the same.
 //!
-//! A table's rows are selected like any others, and a copy of one has every cell, with tabs between them, however far
-//! the table is panned. Copy table over a finished table takes all of its rows and leaves out times. Both use the same
-//! spelling ([`RowSentence::shown_text`]), and an open row copies what it shows.
+//! Selection follows reading order through explicit cells, including panned columns. Only the endpoint cells
+//! can be partial. Copy table independently uses every row's full spelling ([`RowSentence::shown_text`]).
 //!
 //! ## Tables
 //!
@@ -311,7 +310,7 @@
 //! into the row's visible and copied spelling. Each row's sentence carries its links and, if
 //! it has any, a probe of its drawn text. The row's pointer handlers ask the probe which link is under the pointer, and
 //! the transcript draws the file display's anchor and the refusal or status line over its top. A press on a link still
-//! starts a row selection; a click on a link in a drawer's head is the link's, not a fold.
+//! can start a text selection; a click on a link in a drawer's head is the link's, not a fold.
 //!
 //! In a table each cell is matched and probed by itself. Panning can cut an address off so that the rest looks like a
 //! different one, so a link there acts only while all of it is in view. Panning also moves links under a pointer that
@@ -1601,7 +1600,7 @@ pub(crate) const ASK_GUARD: Duration = Duration::from_millis(400);
 /// card holds back an answer (R-N40W8, R-WSGMQ).
 pub(crate) const ASK_BLOCKED_TEXT: &str = "Answer the approval above first";
 
-/// How far, in pixels, a press must travel before it is a drag that selects rows rather than a click.
+/// How far, in pixels, a press must travel before it is a selection drag. Returning to the anchor cannot restore the click.
 const DRAG_SLOP: f32 = 4.;
 
 /// At most this many lines of a call fit above the permission buttons. Short panes can show fewer.
@@ -2263,6 +2262,9 @@ impl Closed {
 /// The transcript's rows as last laid out, with each row's sentence and link targets, valid while the model's
 /// generation is `generation` (see "The row cache" in the module docs).
 struct RowCache {
+    /// Bound append tracking to the lifetime of items in this layout.
+    /// A hidden tab can keep receiving new items without drawing again.
+    next_occurrence: u64,
     /// Input still reaches the last frame while corrections update the cache.
     /// Remember their effect on selection until the new listeners take over.
     edits: SelectionEdits,
@@ -2309,6 +2311,8 @@ struct WebMenu {
 
 /// What a row draws and copies, with its links found.
 pub(super) struct RowSentence {
+    /// Last visible byte measured with this folded title. Survives viewport culling.
+    cut: Rc<Cell<Option<usize>>>,
     /// Adaptive column sizing always reads compact cells, even when a label has its own address showing.
     pub(super) has_reveal: bool,
     /// Its texts in reading order, each with how many of the links are in it. Only a table row has more than one.
@@ -2320,6 +2324,7 @@ pub(super) struct RowSentence {
 impl RowSentence {
     fn one((sentence, targets): (HostSentence, Vec<LinkTarget>)) -> Self {
         Self {
+            cut: Rc::default(),
             has_reveal: false,
             texts: vec![(sentence, targets.len())],
             targets,
@@ -2335,6 +2340,18 @@ impl RowSentence {
             .map(|(text, _)| text.shown_text())
             .collect();
         texts.join("\t")
+    }
+}
+
+impl TableRows {
+    /// An update may arrive between drawing the button and copying. Use
+    /// the same spelling to check any still-visible confirmation.
+    pub(super) fn clipboard_text(&self, sentences: &[RowSentence]) -> String {
+        sentences[self.rows.clone()]
+            .iter()
+            .map(RowSentence::shown_text)
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 
@@ -2882,24 +2899,171 @@ fn put_back_gone(outbox: &mut Outbox<Message>) {
     }
 }
 
-/// The transcript rows a press selects, as row indices.
+/// Offsets refer to the escaped spelling, never the extra directional marks
+/// used for drawing. Logical order also spans unmounted rows and panned cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Boundary {
+    row: usize,
+    column: usize,
+    byte: usize,
+}
+
+/// Preserve the original word or line as a unit when the drag reverses.
 #[derive(Clone, Copy, Debug)]
 struct Selection {
-    anchor: usize,
-    head: usize,
-    /// Where the press began, for the drag's slop.
-    origin: Point<Pixels>,
-    /// The button is still down.
+    anchor: Boundary,
+    anchor_end: Boundary,
+    head: Boundary,
+    clicks: usize,
     dragging: bool,
-    /// The press travelled past the slop: a drag, which selects and copies, not a click.
     moved: bool,
 }
 
 impl Selection {
-    /// The selected rows, first to last.
-    fn rows(&self) -> std::ops::RangeInclusive<usize> {
-        self.anchor.min(self.head)..=self.anchor.max(self.head)
+    /// A backwards drag still includes the entire word or line first pressed.
+    fn ends(self) -> (Boundary, Boundary) {
+        (self.anchor.min(self.head), self.anchor_end.max(self.head))
     }
+
+    /// Even a row touched only at its edge must survive until release.
+    fn rows(self) -> std::ops::RangeInclusive<usize> {
+        let (start, end) = self.ends();
+        start.row..=end.row
+    }
+
+    /// The same half-open interval drives both the tint and the clipboard.
+    /// Intermediate cells include their entire explicit spelling, even offscreen.
+    fn part(self, row: usize, column: usize) -> Option<Range<usize>> {
+        let (start, end) = self.ends();
+        let key = (row, column);
+        let first = (start.row, start.column);
+        let last = (end.row, end.column);
+        if key < first || key > last {
+            return None;
+        }
+        Some(
+            (if first == key { start.byte } else { 0 })..if last == key {
+                end.byte
+            } else {
+                usize::MAX
+            },
+        )
+    }
+
+    /// An append can close Markdown syntax or join a combining mark to the
+    /// last selected character. Neither is a stable selection just because
+    /// the wire operation added bytes. Compare only the affected final row.
+    fn preserves_append(
+        self,
+        before: &Row,
+        after: &Row,
+        old: &RowSentence,
+        new: &RowSentence,
+    ) -> bool {
+        let (start, end) = self.ends();
+        // Plain prose acquires spans as soon as its first Markdown pair
+        // closes. A switch to table cells, by contrast, changes the units.
+        let prose = |text: &RowText| matches!(text, RowText::Host(_) | RowText::Markdown(_));
+        if RowIdentity::of(before) != RowIdentity::of(after)
+            || before.block != after.block
+            || before.mark != after.mark
+            || new.texts.len() <= end.column
+            || before.drawer.as_ref().map(|d| d.open) != after.drawer.as_ref().map(|d| d.open)
+            || (!(prose(&before.text) && prose(&after.text))
+                && std::mem::discriminant(&before.text) != std::mem::discriminant(&after.text))
+        {
+            return false;
+        }
+        // Later Markdown can complete a link or add another cell. Only
+        // spelling and boundaries through the selected end are relevant.
+        let boundary = |s: &str, byte| {
+            byte == 0
+                || crate::host_text::selection_units(s)
+                    .iter()
+                    .any(|r| r.end == byte)
+        };
+        for column in 0..=end.column {
+            let a = old.texts[column].0.shown_text();
+            let b = new.texts[column].0.shown_text();
+            if column < end.column && a != b {
+                return false;
+            }
+            if column == end.column
+                && (a.get(..end.byte).is_none()
+                    || a.get(..end.byte) != b.get(..end.byte)
+                    || !boundary(&b, end.byte))
+            {
+                return false;
+            }
+            if start.row == end.row && column == start.column && !boundary(&b, start.byte) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// A simple press can still open a disclosure. Even a drag has no
+    /// highlight or clipboard effect when it returns to an empty range.
+    fn active(self) -> bool {
+        let (a, b) = self.ends();
+        (self.moved || self.clicks > 1) && a != b
+    }
+}
+
+/// Prepaint is the first point at which a title knows its exact width.
+/// A shrinking cut must also retire selections that merely cross the row.
+/// Defer the update until layout finishes and leave any newer gesture alone.
+struct TitleSelection {
+    view: gpui::WeakEntity<DirectAgentView>,
+    cut: Rc<Cell<Option<usize>>>,
+    required: usize,
+    ends: (Boundary, Boundary),
+}
+
+impl TitleSelection {
+    fn check(self, cx: &mut App) {
+        if self.cut.get().is_some_and(|cut| cut < self.required) {
+            cx.defer(move |cx| {
+                let _ = self.view.update(cx, |view, cx| {
+                    if view.selection.is_some_and(|s| s.ends() == self.ends) {
+                        view.selection = None;
+                        cx.notify();
+                    }
+                });
+            });
+        }
+    }
+}
+
+/// A second press can select only where the previous press hit the same
+/// painted sentence. A new sentence gets a fresh token even for identical text.
+struct ClickSeries {
+    token: std::rc::Weak<Cell<Option<usize>>>,
+    column: usize,
+    glyph: Option<std::ops::Range<usize>>,
+    at: Point<Pixels>,
+}
+
+/// Expand the glyph under the pointer, not the insertion point beside it.
+/// Escapes and graphemes are indivisible even when their spelling spans bytes.
+fn selection_word(text: &str, units: &[Range<usize>], glyph: Range<usize>) -> Range<usize> {
+    let word = |unit: &Range<usize>| {
+        !text[unit.clone()]
+            .chars()
+            .any(|c| c.is_whitespace() || farhelm_grid_model::WORD_SEPARATORS.contains(c))
+    };
+    let mut range = glyph;
+    if !word(&range) {
+        return range;
+    }
+    let i = units.partition_point(|u| u.end <= range.start);
+    for unit in units[..i].iter().rev().take_while(|u| word(u)) {
+        range.start = unit.start;
+    }
+    for unit in units.iter().skip(i + 1).take_while(|u| word(u)) {
+        range.end = unit.end;
+    }
+    range
 }
 
 /// The prompt editor keeps its Enter and edit subscriptions for as long as it holds the draft.
@@ -3058,7 +3222,19 @@ pub struct DirectAgentView {
     /// [`Self::attachment_refusal`], because only a later offer or a submission may replace that one (R-1S9PD). Goes
     /// on Restart or the next edit, paste or prompt. Replace can fail before the user sees the note.
     late_paste: bool,
-    /// The selected transcript rows.
+    /// Only the mounted texts keep a layout. Retired rows retain a byte cutoff, never a probe.
+    painted_text: RefCell<BTreeMap<usize, Vec<TextProbe>>>,
+    series: Option<ClickSeries>,
+    /// Outlives a cancelled or empty span until GPUI dispatches the click.
+    dragged_text: bool,
+    // A changing summary can retire the range before the first move.
+    text_press: Option<(Point<Pixels>, Point<Pixels>)>,
+    /// Preserve the actual selected end of each crossed folded title. Widening
+    /// the pane cannot extend a finished selection beyond what was visible.
+    selected_cuts: BTreeMap<usize, usize>,
+    /// A drag can reach another painted row after its append arrives but before
+    /// the frame changes. Check the final endpoint when refreshing the cache.
+    appended_to: HashSet<u64>,
     selection: Option<Selection>,
     /// The transcript's web addresses and file paths, and the hover, press, display and refusal they drive
     /// ([`links`]).
@@ -3321,6 +3497,12 @@ impl DirectAgentView {
             paste_window: None,
             late_paste: false,
             selection: None,
+            painted_text: RefCell::default(),
+            series: None,
+            dragged_text: false,
+            text_press: None,
+            selected_cuts: BTreeMap::new(),
+            appended_to: HashSet::new(),
             web_menu: None,
             links,
             clear_refusal: None,
@@ -3466,6 +3648,7 @@ impl DirectAgentView {
         self.table_wake = None;
         self.slash.interrupt(cx);
         self.links.hidden(cx);
+        self.painted_text.get_mut().clear();
         self.clock = None;
         self.spinner = None;
         self.reconnect_busy = None;
@@ -4405,6 +4588,8 @@ impl DirectAgentView {
             self.tables.let_go();
             self.table_wake = None;
             self.links.hidden(cx);
+            self.painted_text.get_mut().clear();
+            self.appended_to.clear();
         }
         // Even two transitions that cancel each other can leave a recording
         // addressing a different turn. Keep the chip for manual review.
@@ -4423,7 +4608,14 @@ impl DirectAgentView {
             self.voice_generation = self.voice_generation.wrapping_add(1);
         }
         let trimmed = self.transcript.trimmed_rows();
-        self.transcript.apply(output);
+        if let Some(occurrence) = self.transcript.apply(output)
+            && self
+                .cache
+                .as_ref()
+                .is_some_and(|cache| occurrence < cache.next_occurrence)
+        {
+            self.appended_to.insert(occurrence);
+        }
         if !snapshot && trimmed != self.transcript.trimmed_rows() {
             self.recall
                 .borrow_mut()
@@ -8718,6 +8910,7 @@ impl DirectAgentView {
     /// A press can still become either a link click or a row selection. Cancel both without copying anything.
     /// Rows selected by a completed drag stay selected for Copy.
     pub(super) fn cancel_gesture(&mut self, cx: &mut Context<Self>) {
+        self.text_press = None;
         let pressed = self.links.dropped();
         let drag = self.selection.take_if(|selection| selection.dragging);
         if pressed || drag.is_some() {
@@ -8725,82 +8918,335 @@ impl DirectAgentView {
         }
     }
 
-    /// A press on row `index` starts a selection there; it selects only once it travels past [`DRAG_SLOP`].
+    /// Test pointers use the very layout that received the press, including pan and wrap.
+    #[cfg(test)]
+    pub(super) fn selection_point(
+        &self,
+        row: usize,
+        column: usize,
+        byte: usize,
+    ) -> Option<Point<Pixels>> {
+        self.painted_text
+            .borrow()
+            .get(&row)?
+            .get(column)?
+            .selection_point(byte)
+    }
+
+    #[cfg(test)]
+    /// Confirm a multi-click test really crosses a caret boundary within one glyph.
+    pub(super) fn caret_at(&self, row: usize, at: Point<Pixels>) -> Option<usize> {
+        self.hit_text(row, at, 1, true).map(|(lo, _)| lo.byte)
+    }
+
+    #[cfg(test)]
+    pub(super) fn visible_end(&self, row: usize) -> Option<usize> {
+        let s = self.cache.as_ref()?.sentences.get(row)?;
+        Some(
+            s.cut
+                .get()
+                .unwrap_or_else(|| s.texts[0].0.shown_text().len()),
+        )
+    }
+
+    /// Only measured, currently mounted text can supply a pointer position.
+    /// Column padding and missing cells clamp to the nearest explicit text.
+    fn hit_text(
+        &self,
+        row: usize,
+        at: Point<Pixels>,
+        clicks: usize,
+        pressing: bool,
+    ) -> Option<(Boundary, Boundary)> {
+        let cache = self.cache.as_ref()?;
+        let sentence = cache.sentences.get(row)?;
+        let boundary = |column, byte| Boundary { row, column, byte };
+        if matches!(cache.rows[row].text, RowText::Work(_)) {
+            return Some((boundary(0, 0), boundary(0, sentence.shown_text().len())));
+        }
+        let painted = self.painted_text.borrow();
+        let cells = painted.get(&row)?;
+        let next = cells.partition_point(|p| p.text_bounds().is_some_and(|b| b.right() < at.x));
+        let column = match (
+            next.checked_sub(1).and_then(|i| cells[i].text_bounds()),
+            cells.get(next).and_then(TextProbe::text_bounds),
+        ) {
+            (Some(left), Some(right)) if at.x - left.right() < right.left() - at.x => next - 1,
+            (Some(_), None) => next - 1,
+            _ => next,
+        };
+        let probe = cells.get(column)?;
+        // A missing column has no probe. Its neighbor may wrap, but the
+        // whole cell precedes the missing value, even on its first line.
+        if next == cells.len()
+            && matches!(cache.rows[row].text, RowText::Cells { .. })
+            && at.x >= probe.text_bounds()?.right() + self.metrics.char_width() * PADDING
+            && cache
+                .tables
+                .iter()
+                .any(|t| t.rows.contains(&row) && t.columns.len() > cells.len())
+        {
+            let end = boundary(column, sentence.texts[column].0.shown_text().len());
+            return (!pressing || clicks < 2).then_some((end, end));
+        }
+        let (byte, glyph) = probe.selection_hit(at)?;
+        let end = sentence.cut.get().unwrap_or(usize::MAX);
+        let byte = byte.min(end);
+        let caret = boundary(column, byte);
+        if clicks < 2 {
+            return Some((caret, caret));
+        }
+        let Some(glyph) = glyph.filter(|g| g.end <= end) else {
+            return (!pressing).then_some((caret, caret));
+        };
+        probe.with_units(|text, units| {
+            let range = if clicks >= 3 {
+                0..text.len()
+            } else if text.get(glyph.clone())?.trim().is_empty() {
+                return (!pressing).then_some((caret, caret));
+            } else {
+                selection_word(text, units, glyph)
+            };
+            Some((boundary(column, range.start), boundary(column, range.end)))
+        })?
+    }
+
+    /// Links and disclosure controls own their click series. Plain text may
+    /// promote a click to a word or line only on the same painted content.
     fn select_start(&mut self, index: usize, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        if self.links.context_press(event) {
+            return;
+        }
+        self.selected_cuts.clear();
+        let previous = self.series.take();
+        self.selection = None;
+        cx.notify();
+        if event.first_mouse {
+            return;
+        }
+        let at = event.position;
+        self.text_press = Some((at, at));
+        let on_link = self.links.on_link(index, at);
+        let clicks = event.click_count;
+        let Some((caret, _)) = self.hit_text(index, at, 1, true) else {
+            return;
+        };
+        let Some(sentence) = self.cache.as_ref().and_then(|c| c.sentences.get(index)) else {
+            return;
+        };
+        let token = Rc::downgrade(&sentence.cut);
+        // The two halves of one glyph give different insertion points.
+        // Count clicks on its ink together, not clicks across its edge.
+        let glyph = self
+            .painted_text
+            .borrow()
+            .get(&index)
+            .and_then(|cells| cells.get(caret.column))
+            .and_then(|probe| probe.selection_hit(at))
+            .and_then(|(_, glyph)| glyph);
+        if clicks > 1
+            && (on_link
+                || self.links.disturbed()
+                || !previous.is_some_and(|p| {
+                    let delta = at - p.at;
+                    p.token.ptr_eq(&token)
+                        && p.column == caret.column
+                        && p.glyph == glyph
+                        && f32::from(delta.x).abs() <= DRAG_SLOP
+                        && f32::from(delta.y).abs() <= DRAG_SLOP
+                }))
+        {
+            return;
+        }
+        // Whitespace has no word, but the third press still selects a line.
+        if !on_link && !self.links.disturbed() {
+            self.series = Some(ClickSeries {
+                token,
+                column: caret.column,
+                glyph,
+                at,
+            });
+        }
+        let Some((anchor, anchor_end)) = self.hit_text(index, at, clicks, true) else {
+            return;
+        };
         self.selection = Some(Selection {
-            anchor: index,
-            head: index,
-            origin: event.position,
+            anchor,
+            anchor_end,
+            head: anchor,
+            clicks,
             dragging: true,
             moved: false,
         });
-        cx.notify();
     }
 
-    /// The pointer moved over row `index` with the button down: extend the drag to it.
-    ///
-    /// A pinned heading is drawn next to rows it is far above in the transcript. A drag up to the first row in view
-    /// that goes a little too far ends on it, and would take in, and copy, every row in between that is out of view. So
-    /// a drag from elsewhere ends at the first readable row there. One that starts on the heading starts at the
-    /// heading's own place, rows out of view included, since it could not be selected at all otherwise.
-    fn select_over(&mut self, index: usize, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        if event.pressed_button != Some(MouseButton::Left) {
+    /// A pinned heading is adjacent on screen to rows far below it in
+    /// reading order. Crossing onto it must not select the intervening rows.
+    fn select_over(&mut self, index: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(selection) = self.selection.filter(|s| s.dragging) else {
+            return;
+        };
+        if !self.crossed_slop(at) {
             return;
         }
         let readable = self.tables.shown.readable_from();
-        let on_heading = event.position.y < self.scroll.bounds().top() + readable;
+        let y = at.y - self.scroll.bounds().top();
         let first = self.geometry.first_below(readable - self.scroll.offset().y);
-        let Some(selection) = &mut self.selection else {
-            return;
-        };
-        if !selection.dragging {
-            return;
-        }
-        let index = if on_heading && index != selection.anchor && self.geometry.top(first).is_some()
+        let head = if y < readable
+            && index != selection.anchor.row
+            && self.geometry.top(first).is_some()
         {
-            first
+            Boundary {
+                row: first,
+                column: 0,
+                byte: 0,
+            }
+        } else if let Some((lo, hi)) = self.hit_text(index, at, selection.clicks, false) {
+            if lo < selection.anchor { lo } else { hi }
         } else {
-            index
-        };
-        let travel = event.position - selection.origin;
-        let moved = selection.moved
-            || f32::from(travel.x).abs() > DRAG_SLOP
-            || f32::from(travel.y).abs() > DRAG_SLOP;
-        // A surviving link can still receive its click, but the rows between
-        // it and this old listener may now contain text nobody has seen.
-        let proposed = Selection {
-            head: index,
-            ..*selection
-        };
-        if !self
-            .cache
-            .as_ref()
-            .is_some_and(|cache| cache.edits.permits(proposed.rows()))
-        {
-            if moved {
+            // A replaced row has already lost its probe. Its old listener
+            // can still receive this move before the next frame draws.
+            if !self
+                .cache
+                .as_ref()
+                .is_some_and(|c| c.edits.permits(index..=index))
+            {
                 self.cancel_gesture(cx);
             }
             return;
-        }
-        if moved != selection.moved || index != selection.head {
-            if moved {
-                self.links.dropped();
+        };
+        self.extend_selection(selection, head, cx);
+    }
+
+    /// Both row hits and drags outside the transcript must reject stale geometry.
+    fn extend_selection(&mut self, selection: Selection, head: Boundary, cx: &mut Context<Self>) {
+        let proposed = Selection {
+            head,
+            moved: true,
+            ..selection
+        };
+        let Some(cache) = self
+            .cache
+            .as_ref()
+            .filter(|cache| cache.edits.permits(proposed.rows()))
+        else {
+            self.cancel_gesture(cx);
+            return;
+        };
+        if !selection.moved || selection.head != head {
+            // Freeze a title's visible end as soon as the drag crosses it.
+            // Only newly crossed rows need a lookup, even on a long drag.
+            let (start, end) = proposed.ends();
+            let (old_start, old_end) = selection.ends();
+            self.selected_cuts
+                .retain(|i, _| (start.row..end.row).contains(i));
+            for i in
+                (start.row..old_start.row.min(end.row)).chain(old_end.row.max(start.row)..end.row)
+            {
+                if let Some(cut) = cache.sentences[i].cut.get() {
+                    self.selected_cuts.insert(i, cut);
+                }
             }
-            selection.moved = moved;
-            selection.head = index;
+            self.selection = Some(proposed);
             cx.notify();
         }
     }
 
-    /// The button came up: a drag keeps its rows selected and copies them (R-D132T); a click selects nothing.
-    fn select_end(&mut self, cx: &mut Context<Self>) {
+    /// Crossing the slop outside a row still vetoes its click when the
+    /// pointer returns, even if an intervening update retired the range.
+    fn crossed_slop(&mut self, at: Point<Pixels>) -> bool {
+        let Some((origin, last)) = &mut self.text_press else {
+            return false;
+        };
+        *last = at;
+        let delta = at - *origin;
+        if !self.dragged_text
+            && (f32::from(delta.x).abs() > DRAG_SLOP || f32::from(delta.y).abs() > DRAG_SLOP)
+        {
+            self.links.dropped();
+            self.series = None;
+            self.dragged_text = true;
+        }
+        self.dragged_text
+    }
+
+    /// A single move can cross the spacer above a short conversation or
+    /// land in the editor below it without hitting another transcript row.
+    pub(super) fn follow_selection(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if !self.crossed_slop(at) {
+            return;
+        }
+        let Some(s) = self.selection.filter(|s| s.dragging) else {
+            return;
+        };
+        let Some(cache) = &self.cache else { return };
+        let Some(last) = cache.sentences.last() else {
+            return;
+        };
+        let row = cache.sentences.len() - 1;
+        let y = at.y - self.scroll.bounds().top() - self.scroll.offset().y;
+        let head = if self.geometry.top(0).is_some_and(|top| y < top) {
+            Boundary {
+                row: 0,
+                column: 0,
+                byte: 0,
+            }
+        } else if self
+            .geometry
+            .top(row)
+            .zip(self.geometry.height(row))
+            .is_some_and(|(top, height)| y >= top + height)
+        {
+            let Some((text, _)) = last.texts.last() else {
+                return;
+            };
+            Boundary {
+                row,
+                column: last.texts.len() - 1,
+                byte: last.cut.get().unwrap_or_else(|| text.shown_text().len()),
+            }
+        } else {
+            if !s.moved {
+                self.selection = Some(Selection { moved: true, ..s });
+                cx.notify();
+            }
+            // A sideways jump can miss every row listener. Resolve it now,
+            // while the geometry still describes the text under the drag.
+            let local = at.y - self.scroll.bounds().top();
+            let index = self
+                .tables
+                .shown
+                .heading_at(local)
+                .unwrap_or_else(|| self.geometry.first_below(y));
+            if self.geometry.top(index).is_some() {
+                self.select_over(index, at, cx);
+            }
+            return;
+        };
+        self.extend_selection(s, head, cx);
+    }
+
+    /// A release may be the first event at this position. Resolve its travel
+    /// before a row can act on the click. A stationary release after reflow
+    /// must keep the same text, even if a different line is under the pointer.
+    pub(super) fn release_position(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.text_press.is_some_and(|(_, last)| at != last) {
+            self.follow_selection(at, cx);
+        }
+    }
+
+    /// Both release paths can run. Only the first consumes the held gesture.
+    fn select_end(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        // The outside listener can run before the window capture listener.
+        self.release_position(at, cx);
+        self.text_press = None;
         let Some(selection) = &mut self.selection else {
             return;
         };
         if !std::mem::replace(&mut selection.dragging, false) {
             return;
         }
-        if selection.moved {
+        if selection.active() {
             self.links.drag_ended();
             self.copy_selection(cx);
         } else {
@@ -8826,7 +9272,7 @@ impl DirectAgentView {
     /// The rows a finished drag selected, if any.
     pub(super) fn selected_rows(&self) -> Option<std::ops::RangeInclusive<usize>> {
         self.selection
-            .filter(|selection| selection.moved)
+            .filter(|selection| selection.active())
             .map(|selection| selection.rows())
     }
 
@@ -8836,41 +9282,87 @@ impl DirectAgentView {
         // Rows changed since the last frame drop a selection they invalidate, so the rows are brought up to date before
         // the selection is read.
         self.refresh_rows();
-        let Some(selected) = self.selected_rows() else {
+        let Some(selection) = self.selection.filter(|s| s.active()) else {
             return;
         };
         let Some(cache) = &self.cache else {
             return;
         };
-        let text = cache
-            .rows
-            .iter()
-            .zip(&cache.sentences)
-            .enumerate()
-            .filter(|(index, _)| selected.contains(index))
-            .map(|(_, (row, sentence))| {
-                let mut line = sentence.shown_text();
-                if let Some(stat) = row.stat_text() {
-                    line.push_str("  ");
-                    line.push_str(&stat);
+        let mut lines = Vec::new();
+        for index in selection.rows() {
+            let sentence = &cache.sentences[index];
+            let mut cells = Vec::new();
+            for (column, (text, _)) in sentence.texts.iter().enumerate() {
+                let Some(part) = selection.part(index, column) else {
+                    continue;
+                };
+                let shown = text.shown_text();
+                let limit = sentence.cut.get().unwrap_or(shown.len());
+                let end = if part.end == usize::MAX {
+                    if sentence.cut.get().is_some() {
+                        *self.selected_cuts.entry(index).or_insert(limit)
+                    } else {
+                        limit
+                    }
+                } else {
+                    part.end
+                };
+                // A drag can start exactly at a title's old cut. No bytes
+                // from that title need to remain visible in a narrower pane.
+                if part.start == end && !shown.is_empty() {
+                    continue;
                 }
-                if let Some(text) = row
-                    .timing
-                    .filter(|time| !matches!(time, Timing::Reply(_)))
-                    .and_then(|time| self.time_shown(time))
-                {
-                    line.push_str("  ");
-                    line.push_str(&text);
+                if end > limit || part.start > limit {
+                    self.selection = None;
+                    return;
                 }
-                line
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        write_clipboard(ClipboardItem::new_string(text), cx);
+                let Some(value) = shown.get(part.start..end) else {
+                    return;
+                };
+                cells.push(value.to_owned());
+            }
+            if !cells.is_empty() {
+                lines.push(cells.join("\t"));
+            }
+        }
+        let text = lines.join("\n");
+        if !text.is_empty() {
+            write_clipboard(ClipboardItem::new_string(text), cx);
+        }
+    }
+
+    /// Link detection shares this text layout but keeps its own sparse registry.
+    /// Selection geometry is retired at the next render, even for unchanged rows.
+    fn selectable(
+        &self,
+        index: usize,
+        column: usize,
+        text: HostSentence,
+    ) -> (HostSentence, TextProbe) {
+        let probe = TextProbe::default();
+        self.painted_text
+            .borrow_mut()
+            .entry(index)
+            .or_default()
+            .push(probe.clone());
+        let text = if let Some(range) = self
+            .selection
+            .filter(|s| s.active())
+            .and_then(|s| s.part(index, column))
+        {
+            let end = self.selected_cuts.get(&index).copied().unwrap_or(range.end);
+            text.selected(
+                range.start..end,
+                theme::color(theme::TERMINAL.ansi[4]).opacity(0.35),
+            )
+        } else {
+            text
+        };
+        (text, probe)
     }
 
     /// Lay the transcript's rows out again if the model changed since they were (see "The row cache" in the module
-    /// docs). A selection survives only while its rows are what they were and still have the same indices. Any change
+    /// docs). Selection needs stable row indices. A growing final row can keep its selected prefix. Any change
     /// above it is taken to have moved them (a fold, a dropped oldest item), except that a work group's heading can say
     /// something else without moving anything ([`only_reworded`]).
     ///
@@ -8906,19 +9398,23 @@ impl DirectAgentView {
                 }
             }
         }
-        let (old_rows, old_sentences, mut previous, mut edits) =
+        let (old_rows, old_sentences, mut previous, mut frame) =
             self.cache.take().map_or_else(Default::default, |cache| {
                 (cache.rows, cache.sentences, cache.revealed, cache.edits)
             });
-        // A withdrawal need not leave a row for the comparison below.
-        edits.unchanged_until = edits.unchanged_until.min(rows.len());
+        // The existing span was checked at the previous refresh. Listeners
+        // on the painted frame still need every edit since the last draw.
+        let mut edits = SelectionEdits {
+            unchanged_until: rows.len(),
+            reworded: Vec::new(),
+        };
         // Move only surviving occurrences across. A trim can move an unchanged line to a new
         // index, and a streaming edit can leave its source in place but change the target.
         let mut revealed = BTreeMap::new();
         let clocks = Clocks::new(&rows, self.drawn_at, self.is_live());
         let unchanged = self.geometry.follow(&old_rows, &rows, &clocks);
         let mut old_sentences = old_sentences.into_iter().map(Some).collect::<Vec<_>>();
-        let sentences = rows
+        let sentences: Vec<RowSentence> = rows
             .iter()
             .enumerate()
             .map(|(index, row)| {
@@ -8936,6 +9432,9 @@ impl DirectAgentView {
                         edits.unchanged_until = index;
                     }
                 }
+                if !same {
+                    self.painted_text.get_mut().remove(&index);
+                }
                 let kept = same
                     .then(|| old_sentences.get_mut(index).and_then(Option::take))
                     .flatten();
@@ -8952,11 +9451,30 @@ impl DirectAgentView {
                 sentence
             })
             .collect();
-        self.selection = self
-            .selection
-            .filter(|selection| edits.permits(selection.rows()));
+        let append = std::mem::take(&mut self.appended_to);
+        self.selection = self.selection.filter(|s| {
+            let end = s.ends().1.row;
+            edits.permits(s.rows())
+                || (end == edits.unchanged_until
+                    && !append.is_empty()
+                    && !edits.reworded.iter().any(|i| s.rows().contains(i))
+                    && old_rows
+                        .get(end)
+                        .is_some_and(|r| r.source.is_some_and(|(id, _)| append.contains(&id)))
+                    && rows.get(end).is_some_and(|row| {
+                        old_sentences[end].as_ref().is_some_and(|old| {
+                            s.preserves_append(&old_rows[end], row, old, &sentences[end])
+                        })
+                    }))
+        });
+        self.painted_text
+            .get_mut()
+            .retain(|index, _| *index < rows.len());
+        frame.unchanged_until = frame.unchanged_until.min(edits.unchanged_until);
+        frame.reworded.extend(edits.reworded);
         self.cache = Some(RowCache {
-            edits,
+            next_occurrence: self.transcript.next_occurrence(),
+            edits: frame,
             revealed,
             generation,
             rows,
@@ -9364,6 +9882,7 @@ pub(super) fn row_sentence_revealed(
         targets.extend(found);
     }
     RowSentence {
+        cut: Rc::default(),
         has_reveal: has_reveal(&targets),
         texts,
         targets,
@@ -9692,6 +10211,7 @@ impl DirectAgentView {
         stat: Option<(RowStat, gpui::Stateful<gpui::Div>)>,
         probe: Option<TextProbe>,
         underline: Option<usize>,
+        selected: Option<TitleSelection>,
     ) -> AnyElement {
         let metrics = self.metrics;
         let secondary = self.secondary_size();
@@ -9746,10 +10266,14 @@ impl DirectAgentView {
                 }
                 let title = (bounds.size.width - gap - width).max(px(0.));
                 let sentence = if width < wanted {
-                    sentence
+                    probed(sentence.without_links(), probe)
                 } else {
                     probed(sentence, probe).underline_link(underline)
                 };
+                let label = sentence.folded_title(title, metrics.font_size(), window);
+                if let Some(selected) = selected {
+                    selected.check(cx);
+                }
                 let mut line = div()
                     .flex()
                     .size_full()
@@ -9759,11 +10283,7 @@ impl DirectAgentView {
                     .text_color(color)
                     .text_size(metrics.font_size())
                     .line_height(metrics.line_height())
-                    .child(div().flex_none().w(title).child(sentence.folded_title(
-                        title,
-                        metrics.font_size(),
-                        window,
-                    )))
+                    .child(div().flex_none().w(title).child(label))
                     .when_some(stat, |line, (_, label)| {
                         line.child(
                             label
@@ -9912,6 +10432,7 @@ impl DirectAgentView {
         cx: &mut Context<Self>,
     ) {
         if self.transcript.toggle_drawer(drawer) {
+            self.selection = None;
             self.following = false;
         }
         cx.notify();
@@ -10137,9 +10658,9 @@ impl DirectAgentView {
             )
     }
 
-    /// One transcript row: the gutter mark, the row's sentence ([`sentence`]), and its stat and time right-aligned, on
-    /// the selection's tint when selected and a faint well inside a code block, with the row's links as drawn. A press
-    /// starts a row selection; a drawer's head folds or opens its drawer on a click, but not at the end of a drag and
+    /// The row lays out the gutter, sentence and right-aligned stat and time.
+    /// The sentence paints the selected span over the code well when present. A press
+    /// can start a text selection; a drawer's head folds or opens its drawer on a click, but not at the end of a drag and
     /// not on a link, which the click belongs to. The pointer over a link follows it ([`links`]).
     ///
     /// The row's sentence and link targets are from the cache ([`DirectAgentView::refresh_rows`]). A drawer's head has
@@ -10148,15 +10669,20 @@ impl DirectAgentView {
         &self,
         index: usize,
         row: &Row,
-        RowSentence { texts, targets, .. }: &RowSentence,
+        RowSentence {
+            texts,
+            targets,
+            cut,
+            ..
+        }: &RowSentence,
         timing: Option<(Pixels, AnyElement)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, Option<RowLinks>) {
         tally::count(Stage::RowsBuilt, 1);
         let (sentence, _) = &texts[0];
-        // Only a link asks where the pointer is in the text.
-        let probe = (!targets.is_empty()).then(TextProbe::default);
+        let (sentence, layout) = self.selectable(index, 0, sentence.clone());
+        let probe = (!targets.is_empty()).then(|| layout.clone());
         tally::count(Stage::ProbesMade, usize::from(probe.is_some()));
         let underline = self.links.underlined(index, cx);
         let dim = tone_color(Tone::Dim);
@@ -10188,16 +10714,34 @@ impl DirectAgentView {
             self.work_title(index, summary)
         } else if folded {
             self.folded_title(
-                title_sentence,
+                title_sentence.record_cut(cut.clone()),
                 color,
                 row.stat
                     .as_ref()
                     .map(|stat| (stat.clone(), stat_label(row, stat))),
-                probe.clone(),
+                Some(layout),
                 underline,
+                self.selection.and_then(|s| {
+                    s.part(index, 0).map(|part| TitleSelection {
+                        view: cx.weak_entity(),
+                        cut: cut.clone(),
+                        required: if part.end == usize::MAX {
+                            self.selected_cuts
+                                .get(&index)
+                                .copied()
+                                .or_else(|| cut.get())
+                                .filter(|end| *end > part.start)
+                                .unwrap_or(0)
+                        } else {
+                            part.end
+                        },
+                        ends: s.ends(),
+                    })
+                }),
             )
         } else {
-            probed(title_sentence, probe.clone())
+            title_sentence
+                .probe(layout)
                 .underline_link(underline)
                 .into_any_element()
         };
@@ -10371,6 +10915,7 @@ impl DirectAgentView {
                                 // click to fold the drawer. A selection drag also leaves the drawer alone.
                                 if view.inert
                                     || !view.links.is_drawn()
+                                    || view.dragged_text
                                     || view.selected_rows().is_some()
                                     || view.links.on_link(index, event.position())
                                 {
@@ -10390,6 +10935,7 @@ impl DirectAgentView {
                                 // Any drawer can bring a link under the pointer by opening too, since in a short
                                 // transcript the heading moves up by what it shows (R-NFHM0).
                                 view.links.line_toggled(event.position(), cx);
+                                view.series = None;
                                 view.toggle_drawer(&drawer, cx);
                             },
                         ))),
@@ -10426,9 +10972,9 @@ impl DirectAgentView {
         line: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let selected = self
-            .selected_rows()
-            .is_some_and(|selected| selected.contains(&index));
+        // Only a work heading is indivisible, including when drawn in its shorter form.
+        let selected = matches!(row.text, RowText::Work(_))
+            && self.selected_rows().is_some_and(|s| s.contains(&index));
         let target = div()
             .id(row_id(SELECTION_ID, row))
             .debug_selector(move || format!("{SELECTION_ID}-{index}"))
@@ -10466,7 +11012,9 @@ impl DirectAgentView {
                 if view.inert {
                     return;
                 }
-                view.select_over(index, event, cx);
+                if event.pressed_button == Some(MouseButton::Left) {
+                    view.select_over(index, event.position, cx);
+                }
                 view.links.moved_over_row(index, event.position, cx);
             }))
             .on_mouse_up(
@@ -10549,7 +11097,11 @@ impl DirectAgentView {
                 }),
             Some(Rc::new(cx.listener(
                 move |view, event: &gpui::ClickEvent, _, cx| {
-                    if view.inert || !view.links.is_drawn() || view.selected_rows().is_some() {
+                    if view.inert
+                        || !view.links.is_drawn()
+                        || view.dragged_text
+                        || view.selected_rows().is_some()
+                    {
                         return;
                     }
                     if let gpui::ClickEvent::Mouse(click) = event
@@ -10559,6 +11111,7 @@ impl DirectAgentView {
                         return;
                     }
                     if view.links.toggles_line(index, event.position(), open) {
+                        view.series = None;
                         view.toggle_line(&key, open, event.position(), cx);
                     }
                 },
@@ -10594,6 +11147,7 @@ impl DirectAgentView {
             &cache.rows,
             &cache.sentences,
             self.table_room - px(2. * PANE_PADDING) - self.metrics.char_width() * 2.,
+            cache.edits.unchanged_until,
             &Face {
                 style: &style,
                 metrics: self.metrics,
@@ -10707,6 +11261,7 @@ impl DirectAgentView {
             .aria_column_count(grid.widths.len())
             .child(TableBlock {
                 id: grid.id,
+                heading_row: grid.rows.start,
                 tools,
                 head,
                 body,
@@ -10909,7 +11464,8 @@ impl DirectAgentView {
         let mut names = Vec::with_capacity(texts.len());
         let mut cells = Vec::with_capacity(texts.len());
         for (column, (text, count)) in texts.iter().enumerate() {
-            let probe = (*count > 0).then(TextProbe::default);
+            let (text, layout) = self.selectable(index, column, text.clone());
+            let probe = (*count > 0).then(|| layout.clone());
             linked.extend(probe.clone().map(|probe| (probe, *count)));
             let own = underline.filter(|link| link < count);
             underline = underline.and_then(|link| link.checked_sub(*count));
@@ -10918,7 +11474,7 @@ impl DirectAgentView {
                 Some(title) if in_grid && !heading => HostSentence::name_in_column(title, &value),
                 _ => value,
             };
-            let text = probed(text.clone().named_by_parent(), probe).underline_link(own);
+            let text = text.named_by_parent().probe(layout).underline_link(own);
             let drawn = div()
                 .id(ElementId::Name(format!("{id}-{column}").into()))
                 .py(px(3.))
@@ -11233,14 +11789,14 @@ impl DirectAgentView {
         let Some(cache) = &self.cache else {
             return;
         };
-        let Some(table) = cache.tables.iter().find(|table| table.id == id) else {
+        let Some(table) = cache
+            .tables
+            .iter()
+            .find(|table| table.id == id && table.complete)
+        else {
             return;
         };
-        let rows: Vec<String> = cache.sentences[table.rows.clone()]
-            .iter()
-            .map(RowSentence::shown_text)
-            .collect();
-        let copied = rows.join("\n");
+        let copied = table.clipboard_text(&cache.sentences);
         write_clipboard(ClipboardItem::new_string(copied.clone()), cx);
         feedback.update(cx, |feedback, cx| feedback.confirm(&copied, cx));
     }
@@ -12918,6 +13474,7 @@ impl DirectAgentView {
                 }),
                 None,
                 None,
+                None,
             ))
             .into_any_element()
     }
@@ -13953,6 +14510,7 @@ impl Render for DirectAgentView {
         }
         let reach = self.reach(tailing, anchor.as_ref(), window);
         let mut rows: Vec<AnyElement> = Vec::new();
+        self.painted_text.get_mut().clear();
         let mut row_links = BTreeMap::new();
         if let Some(cache) = &self.cache {
             let mut next = 0;
@@ -14136,6 +14694,12 @@ impl Render for DirectAgentView {
                     view.links.press_absorbed();
                     return;
                 }
+                if event.button == MouseButton::Left {
+                    view.dragged_text = false;
+                    if event.first_mouse || event.click_count <= 1 {
+                        view.series = None;
+                    }
+                }
                 view.links.capture_press(event, window, cx)
             }))
             .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, cx| {
@@ -14168,15 +14732,15 @@ impl Render for DirectAgentView {
             // standing here was released off every row.
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|view, _, _, cx| {
-                    view.select_end(cx);
+                cx.listener(|view, event: &MouseUpEvent, _, cx| {
+                    view.select_end(event.position, cx);
                     view.links.dropped();
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|view, _, _, cx| {
-                    view.select_end(cx);
+                cx.listener(|view, event: &MouseUpEvent, _, cx| {
+                    view.select_end(event.position, cx);
                     view.links.dropped();
                 }),
             )

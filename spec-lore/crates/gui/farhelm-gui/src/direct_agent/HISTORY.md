@@ -904,3 +904,9 @@ retired: R-89Q4W
   The earlier rule included every table without a recorded reason. Keep the 2026-12-25 choice to draw the tools, heading
   and scrollbar even offscreen. Only controls on visible tables and the focused control stay in Tab order. See the
   `chat-transcript-ergonomics` plan.
+- 2026-12-30 (R-NZ6AQ, R-F20D9, R-9AFFA, R-Q76YA, R-NFHM0) The maintainer's answers in `transcript-text-selection`
+  replace whole-row selection with the highlighted text, including in a folded title. This supersedes the 2026-12-21 and
+  2026-12-26 copy exceptions for clipped lines. A cut still disables links and the accessible name stays complete.
+  Separate counts, status and times stay out of the paste. The outer work-group summary stays whole. A streaming reply
+  can grow past the selection without changing what the user picked. A replacement can withdraw that text even if the
+  new spelling happens to match, so the distinction matters through release and later Copy.

@@ -8,7 +8,9 @@ use std::ops::Range;
 
 // Keep byte-identical to grid-buffer.js's pinned WORD_SEPARATORS (xterm's
 // default wordSeparator); adding punctuation changes double-click semantics.
-const WORD_SEPARATORS: &str = " ()[]{}',\"`";
+/// Terminal and agent transcript double-clicks share this word boundary policy.
+/// Neither surface needs the other's layout or selection state.
+pub const WORD_SEPARATORS: &str = " ()[]{}',\"`";
 
 /// A cell boundary on an absolute line, including the boundary after its end.
 ///

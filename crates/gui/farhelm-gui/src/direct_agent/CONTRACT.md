@@ -818,8 +818,8 @@ its counts without a word. Say `parts`, since one file can have several.
 
 If that doesn't fit a folded row's share, leave out the counts first, then the number of parts, then the word if a
 status remains. Only then cut what is left with `…`. Never drop it. A row with any of it cut or left out counts as cut
-for its links and its copy (R-Z6HX9), and its accessible name keeps everything. The words that open the rest of a
-preview carry `shortened` or `partial` too, because the lines they count are only those that are left.
+for its links (R-Z6HX9), and its accessible name keeps everything. The words that open the rest of a preview carry
+`shortened` or `partial` too, because the lines they count are only those that are left.
 
 In the open drawer, a note directly under each shortened file says that some of its changed text is missing, and a last
 line says how many parts were left out. Both are the app's own words and never links. An older edit keeps its one
@@ -1121,7 +1121,7 @@ test:tests/work.rs::the_whole_row_opens_work_and_reattach_keeps_the_reader_in_it
 test:tests/work.rs::a_heading_names_its_state_counts_and_failures,
 test:transcript.rs::an_answered_ask_leaves_one_record_line, test:tests.rs::waiting_recordings_name_the_users_text_first,
 test:tests.rs::a_recording_copies_only_what_it_discloses, test:tests.rs::a_shortened_tool_path_opens_its_drawer,
-test:tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
+test:tests.rs::a_cut_drawer_copies_only_visible_text_and_offers_no_links,
 test:tests.rs::a_cut_stat_disables_a_fully_visible_link, test:tests.rs::a_resolved_hour_long_wait_fits_at_maximum_zoom,
 test:tests.rs::folded_running_call_leaves_the_clock_visible_at_maximum_zoom,
 test:transcript.rs::turn_boundaries_only_draw_an_empty_or_an_exceptional_end,
