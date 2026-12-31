@@ -99,7 +99,8 @@ conversations are captured and resumed is the sessions-restart part.
 
 - R-EM332: Anything Farhelm attaches to a launch is invisible inside the session whether it works or fails: no terminal
   output, no non-zero exit, no agent-visible error (exceptions in detail, including the Claude Code endpoint warning in
-  R-8SJ0X).
+  R-8SJ0X). Claude (Farhelm) uses bounded startup notices for Farhelm's optional integration warnings and refuses to
+  proceed on a failed required check.
 - R-Z9T8Q: A hook that cannot do its job gives up silently within a bounded time (the bound covers payload read and
   report) and leaves diagnostics only in Farhelm's state directory.
 - R-T520N: Accepted exception to hook invisibility: a line the vendor prints because of a flag Farhelm passes (Codex's
@@ -108,12 +109,14 @@ conversations are captured and resumed is the sessions-restart part.
 **The instructions pointer**
 
 - R-ANJE2: A hook prints one line pointing the agent to `farhelm agent`, plus the blocked instruction when enabled
-  (exceptions R-035YF, R-B7TTN). Antigravity (Farhelm) gets them in its system prompt. Codex (Farhelm) gets them
-  appended to verified effective developer instructions at each open, clear or resume, omitted when uncertain. Nothing
-  reaches the user's terminal. Nothing reaches disk except in terminal Codex's profile (R-T7RS3) or the direct Codex
-  thread's history (compaction and child limits in detail).
+  (exceptions R-035YF, R-B7TTN). Antigravity (Farhelm) gets them in its system prompt. Claude (Farhelm) uses one ordered
+  append to the Claude Code preset at start and resume, without a terminal hook or prompt snapshot, and keeps it on
+  clear. Codex (Farhelm) gets them appended to verified effective developer instructions at each open, clear or resume,
+  omitted when uncertain. Nothing reaches the user's terminal. Nothing reaches disk except in terminal Codex's profile
+  (R-T7RS3) or the direct Codex thread's history (compaction and child limits in detail).
 - R-035YF: The instructions pointer is on by default. `FARHELM_AGENT_INSTRUCTIONS=off` in the supervisor's environment
-  withholds it without affecting identity capture or erasing Codex (Farhelm) history (R-ANJE2).
+  withholds it without affecting identity capture or erasing Codex (Farhelm) history (R-ANJE2). This removes the entire
+  Claude (Farhelm) append on the next Restart.
 - R-V10HW: A launch without a hook or direct protocol delivery has no instructions pointer.
 - R-ZJ8DX: The full agent instructions are printed only when `farhelm agent instructions` runs; a session that never
   mentions farhelm pays only the pointer line (and blocked instruction).
@@ -121,12 +124,13 @@ conversations are captured and resumed is the sessions-restart part.
 
 **The blocked-agent instruction**
 
-- R-0QJFB: **Blocked agents** has **Ask agents to notify when blocked**, naming those agents, and an optional **What
-  counts as blocked** field with Farhelm's wording shown read-only while empty and Reset to default.
+- R-0QJFB: **Blocked agents** has **Ask agents to notify when blocked**, naming the offered agents that receive the
+  instruction, and an optional **What counts as blocked** field with Farhelm's wording shown read-only while empty and
+  Reset to default.
 - R-B8NGY: Settings saved before the ask-when-blocked switch existed keep asking exactly when they did: while ntfy
   alerts and their blocked switch were both on.
 - R-WZ1M0: While Ask agents to notify when blocked is on, sessions started or restarted afterwards get the blocked-agent
-  instruction wherever the pointer is delivered, after it (Claude, both Codex launches, Muse, Goose, Pi, OMP,
+  instruction wherever the pointer is delivered, after it (both Claude and both Codex launches, Muse, Goose, Pi, OMP,
   Antigravity (Farhelm), subject to R-ANJE2).
 - R-MS2CB: The blocked-agent instruction asks an agent about to stop unfinished because it is blocked to run
   `farhelm agent notify` first instead of stopping silently, unless the user explicitly asks it not to notify (or to
@@ -484,8 +488,11 @@ the flag.
 The OpenCode model guard is also an exception. It exits with a terminal diagnostic if OPENCODE_CONFIG_CONTENT is already
 set or it cannot run OpenCode.
 
-If login shell startup clears the private handoff for a selected Claude Code endpoint, Farhelm prints a warning in the
-session terminal and continues the launch (R-8SJ0X).
+Claude (Farhelm) uses the Agent tab's startup notices (R-8SQ2T) for warnings Farhelm issues about optional integrations.
+A failed required check stops startup.
+
+If login shell startup clears the private handoff for a selected terminal Claude Code endpoint, Farhelm prints a warning
+in the session terminal and continues the launch (R-8SJ0X).
 
 Codex's per-session profile (R-T7RS3) can also fail a launch visibly: an unwritable Codex home (or, for an unprobed
 launch such as a command launch declared as Codex, a non-UTF-8 `$CODEX_HOME` or an unset/empty `$CODEX_HOME` with `HOME`
@@ -500,6 +507,8 @@ test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_outside_a_farhelm_session
 test:crates/farhelm/tests/e2e/structured_launches.rs::opencode_leaves_existing_configuration_to_an_omitted_model,
 test:crates/farhelm/tests/e2e/structured_launches.rs::missing_opencode_only_exits_once_the_model_guard_runs,
 test:crates/farhelm/tests/e2e/host_creates.rs::claude_endpoint_survives_shell_startup_and_refreshes_on_restart,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::stderr_is_shown_while_starting_and_excerpted_on_failure,
+test:crates/farhelm-supervisor/src/direct_agent/claude/setup.rs::incompatible_or_unexpected_replies_stop_setup,
 test:crates/farhelm-supervisor/src/service/core.rs::a_stored_codex_custom_profile_still_gets_farhelms_profile, review
 
 ### R-Z9T8Q: A failing hook gives up silently
@@ -527,6 +536,11 @@ prints exactly one line for the agent to read: that `$farhelm <request>` in the 
 blocked, the blocked-agent instruction follows it (R-WZ1M0). Directly integrated agents get the same text over their
 protocol. For Antigravity (Farhelm) the supervisor appends it to the system prompt.
 
+Terminal Claude gets the start hook. For Claude (Farhelm), use the Claude Code system preset with `snapshot: false` at
+start and resume. Otherwise Claude can reuse a previous launch's instructions even after the user turns them off. Append
+the pointer followed by any blocked-agent instruction and other extra instructions as a single block. `/clear` keeps
+that block for the new conversation without adding another copy.
+
 For Codex (Farhelm), read the effective `developer_instructions` with `config/read` for the session directory before
 each `thread/start` (including `/clear`) or `thread/resume`. The `developerInstructions` parameter replaces that value,
 so preserve the whole text and append the pointer and any extra launch instructions in order. An explicit null means
@@ -546,11 +560,14 @@ profile file (R-T7RS3) until the profile is unlinked.
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::an_announcing_hook_prints_exactly_the_pointer_line,
 test:crates/farhelm/src/hook.rs::announce_writes_one_line_and_nothing_else,
 test:crates/farhelm/src/hook.rs::an_announcing_hook_prints_extra_instructions_after_the_pointer,
+test:crates/farhelm-supervisor/src/direct_agent/claude-v1.test.mjs::fresh Claude Code preset on ${start},
 test:crates/farhelm-supervisor/src/direct_agent/codex/policy.rs::append_only_to_an_established_effective_value,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests/codex.rs::format_eleven_codex_adopts_an_unfinished_opening,
 review
 
 ### R-035YF: The pointer is on by default
+
+For Claude (Farhelm), turning instructions off leaves the Claude Code preset in place without Farhelm's append.
 
 For Codex (Farhelm), turning it off on Restart leaves Codex's own developer instructions in force. Earlier messages
 remain subject to R-ANJE2.
@@ -559,7 +576,8 @@ Why: an agent that has never heard of the CLI will not go looking for it.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/hook_identity.rs::farhelm_agent_instructions_off_suppresses_announce_through_the_real_cli,
-test:crates/farhelm-supervisor/src/agent_kind/mod.rs::agent_instructions_announces_only_when_on
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::agent_instructions_announces_only_when_on,
+test:crates/farhelm-supervisor/src/direct_agent/claude/setup.rs::resume_uses_only_the_current_append
 
 ### R-V10HW: No hook, no pointer
 
@@ -580,11 +598,11 @@ enforced_by: test:crates/farhelm/src/hook.rs::antigravity_hook_response_ignores_
 ### R-0QJFB: The Blocked agents settings
 
 The switch decides whether the agents Farhelm starts are asked to run `farhelm agent notify` instead of stopping
-silently (R-WZ1M0), and names those agents. While the **What counts as blocked** field is empty, Farhelm's own wording
-is shown read-only under it; **Reset to default** appears once the user has typed their own. It works with or without
-ntfy. A blocked session shows as waiting in the session list either way. The list names both direct integrations.
-Antigravity (Farhelm) gets the instruction in its system prompt. Codex (Farhelm) gets it when Farhelm can append to the
-effective developer instructions (R-ANJE2).
+silently (R-WZ1M0). It names only the agents the launcher offers that can receive the instruction. While the **What
+counts as blocked** field is empty, Farhelm's own wording is shown read-only under it; **Reset to default** appears once
+the user has typed their own. It works with or without ntfy. A blocked session shows as waiting in the session list
+either way. Antigravity (Farhelm) and Claude (Farhelm) get the instruction in their system prompts. Codex (Farhelm) gets
+it when Farhelm can append to the effective developer instructions (R-ANJE2).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::the_blocked_criteria_field_shows_the_default_and_resets_to_it,
@@ -600,12 +618,14 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::asking_agents_when_blocked_up
 
 Beyond R-0QJFB (the switch, under Settings → Notifications → Blocked agents, with or without ntfy): the instruction is
 delivered after the pointer wherever the pointer is delivered. Codex (Farhelm) gets both together or neither, with the
-same limits at resume, compaction and child creation (R-ANJE2). The switch names the offered agents from the same list
-the supervisor's delivery is tested against.
+same limits at resume, compaction and child creation (R-ANJE2). The switch uses each offered agent's instruction
+capability to build the list.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/hook_identity.rs::extra_instructions_reach_the_injected_claude_start_hook_and_print_after_the_pointer,
-test:crates/farhelm-supervisor/src/agent_kind/mod.rs::extra_instructions_ride_the_start_expansion_once_where_instructions_are_delivered
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::extra_instructions_ride_the_start_expansion_once_where_instructions_are_delivered,
+test:crates/farhelm-supervisor/src/direct_agent/claude-v1.test.mjs::fresh Claude Code preset on ${start},
+test:crates/farhelm-supervisor/src/direct_agent/claude/setup.rs::resume_uses_only_the_current_append
 
 ### R-MS2CB: What the instruction says
 
