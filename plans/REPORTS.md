@@ -3,7 +3,6 @@
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
 - [`claude-conversation`](reports/claude-conversation.report.md) landed 2026-12-31 in #7241, #7257, #7268, #7275, #7281, #7282, #7284, #7285, #7286, #7287, #7288, #7289, #7291, #7292, #7295, #7313, #7316, #7319, #7323, #7327, #7332, #7335, #7341, #7345, #7348, #7353, #7355, #7356, #7357, #7359, #7360, #7361, #7362, #7366, #7368, #7370, #7378, #7382, #7384, #7386, #7389, #7392, #7394, #7400, #7402, #7405, #7408, #7412, #7414, #7417, #7419, #7420, #7423, #7426, #7429, #7436, #7439, #7441, #7442, #7444, #7445, #7446, #7449, #7451, #7454, #7482, #7483, #7484: Use Claude Code in the Farhelm agent pane.
-- [`marked-session-clicks`](reports/marked-session-clicks.report.md) landed 2026-12-31 in #7498: Require a fresh click when marked session actions change.
 - [`agent-prompt-path-and-retry`](reports/agent-prompt-path-and-retry.report.md) landed 2026-12-31 in #7495: Document local prompt files and retries after lost replies.
 - [`settings-save-and-warning-feedback`](reports/settings-save-and-warning-feedback.report.md) landed 2026-12-31 in #7502: Keep credential delivery warnings visible and clarify Settings feedback.
 - [`host-identity-and-retry-guidance`](reports/host-identity-and-retry-guidance.report.md) landed 2026-12-31 in #7501, #7504: Explain duplicate host IDs and pin the existing Retry schedule.
