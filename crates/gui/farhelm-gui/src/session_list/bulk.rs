@@ -100,11 +100,12 @@
 //!   suspended, stopped or changing environment, [`ENVIRONMENT_FROZEN`], or, for a row that also needs a launch edit,
 //!   that environment state with the row's Replace with advice ([`frozen_needs_edit`]), since resuming would not let
 //!   the batch start it. Keep the drawn reason if it reconnected.
-//!   Other omissions include a row already starting (a second press), silently, and, at its turn, one whose
-//!   commands are refused ([`not_started`]), one that changed since the press ([`CHANGED_WHILE_WAITING`]), or any row
-//!   while a host change is in flight ([`super::menu::refuse_for_host_change`]). While a host change is in flight the
-//!   bar draws it busy with that reason ([`super::menu::launch_wait`]), and while no target could start it draws it
-//!   unavailable with the reason ([`DrawnStart::unavailable`]). An eligible session on a host the helm cannot reach
+//!   A press before redraw or with another free mark silently skips rows already starting.
+//!   At its turn a row can still be refused ([`not_started`]), have changed since the press
+//!   ([`CHANGED_WHILE_WAITING`]) or meet a host change in flight ([`super::menu::refuse_for_host_change`]).
+//!   During a host change the bar shows Restart/Replace as busy ([`super::menu::launch_wait`]). Otherwise, when no
+//!   target is free to start, both the bar and menu explain why ([`DrawnStart::unavailable`]).
+//!   An eligible session on a host the helm cannot reach
 //!   is still sent, as the open session's header sends it, and the helm's refusal stays on its row.
 //! - **Focus and marks.** A press from the keyboard that asks nothing hands focus to "N marked", since the button goes
 //!   once a restarted session lists as running; an answer moves focus there too. A Replace counts "moved on" from that
@@ -1028,6 +1029,10 @@ pub(super) const CHANGED_WHILE_WAITING: &str =
 pub(super) const CHANGED_WHILE_ASKING: &str =
     "Not started — this session changed while the dialog was open. Try again.";
 
+/// Some marks may be unavailable for other reasons. Only the eligible sessions are already starting.
+const MARKED_STARTING: &str = "The marked sessions that can start are already restarting, being replaced, \
+    or waiting their turn.";
+
 /// A mix of host and running-session refusals gives no reason to suggest editing a launch.
 pub(super) const NONE_CAN_START: &str = "None of the marked sessions can be started from here. Either they may still \
                                          be running (confirm Replace individually) or their host isn't ready.";
@@ -1102,7 +1107,7 @@ pub(super) fn startable(row: &SessionRow) -> bool {
 pub(super) struct DrawnStart {
     store: EntityId,
     targets: Vec<StartTarget>,
-    /// A marked Claude row that gets Replace won't resume a conversation.
+    /// Only warn about conversations this press can resume. A row already starting stays out of this press.
     pub(super) resumes_claude: bool,
 }
 
@@ -1136,12 +1141,14 @@ impl DrawnStart {
                     let start = Start::of(key, row, skipped, cx);
                     let environment_refusal =
                         Environment::of(row, collections).and_then(start_refusal);
-                    resumes_claude |= environment_refusal.is_none()
+                    let already_starting = StartTarget::starting(key, cx);
+                    resumes_claude |= !already_starting
+                        && environment_refusal.is_none()
                         && start.is_ok_and(|s| matches!(s.how, How::Restart { .. }))
                         && restart::uses_claude_sdk(&row.info);
                     StartTarget {
                         key: key.clone(),
-                        already_starting: StartTarget::starting(key, cx),
+                        already_starting,
                         target: start.map(|start| {
                             Target::starting(
                                 key,
@@ -1167,15 +1174,19 @@ impl DrawnStart {
         }
     }
 
-    /// One eligible row is enough to run the batch. If none can run, show the specific explanation when all
-    /// rows share it. The disabled control can't be pressed to see the per-row refusals. Keep looking
-    /// after two reasons differ, since a later row can still need Replace with… or enable the batch.
+    /// One free row enables the batch. If every eligible row is already starting, explain the wait even
+    /// when other rows have refusals. Only summarize refusals when no row qualifies at all.
     pub(super) fn unavailable(&self) -> Option<&'static str> {
+        let mut starting = false;
         let mut reason = None;
         let mut mixed = false;
         let mut needs_edit = false;
         for target in &self.targets {
             let why = match (target.environment_refusal, &target.target) {
+                (None, Ok(_)) if target.already_starting => {
+                    starting = true;
+                    continue;
+                }
                 (None, Ok(_)) => return None,
                 // Resuming won't fix a launch that needs editing. Deletion rules out both remedies.
                 (None | Some(ENVIRONMENT_FROZEN), Err(CannotStart::NeedsEdit(why))) => {
@@ -1188,6 +1199,9 @@ impl DrawnStart {
             };
             mixed |= reason.is_some_and(|previous| previous != why);
             reason = Some(why);
+        }
+        if starting {
+            return Some(MARKED_STARTING);
         }
         if mixed {
             return Some(if needs_edit {

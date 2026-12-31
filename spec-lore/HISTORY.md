@@ -5017,3 +5017,6 @@ retired: R-QKS1Y
   waits and settled form ages. Keep reply ages out too. The 2026-12-23 exception for the outer work-group heading
   stands. Its counts and any time in the summary itself still copy together, even where the heading has to fit in less
   space. A selection across table cells follows reading order and takes only the selected parts at either end.
+- 2026-12-31 (R-T6SEX, R-QJK5S) In the marked-session review the maintainer accepted disabling Restart/Replace while
+  every eligible session is already starting. A second press could otherwise appear to do nothing. When another mark is
+  free, the press still skips the sessions already starting.
