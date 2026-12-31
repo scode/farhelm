@@ -50,6 +50,17 @@ pub(super) struct Requests {
 }
 
 impl Requests {
+    /// Until the runtime assigns a position, the adapter cannot have
+    /// acknowledged this write. After assignment its receipt may
+    /// already have retired the callback, even while the write remains
+    /// in the supervisor's journal.
+    pub(super) fn permits_answer_replay(&self, id: &str, assigned: bool) -> bool {
+        self.answers.iter().any(|c| c == id)
+            || (assigned
+                && !self.grants.iter().any(|c| c == id)
+                && !self.pending.iter().any(|w| w.callback == id))
+    }
+
     /// Eviction would reset the run number under a pending request.
     pub(super) fn tracks(&self, agent: &str) -> bool {
         self.pending

@@ -135,6 +135,33 @@ pub(super) fn answer(
     ))
 }
 
+/// The form leaves the pending list on submission. We can still
+/// check the map's shape and the combined bound on question text,
+/// labels and typed answers. Only the live submission can check an
+/// option against the exact list that the viewer saw.
+pub(super) fn saved_answers(value: &Value) -> Option<BTreeMap<String, String>> {
+    use farhelm_proto::direct_agent::{
+        DIRECT_AGENT_MAX_PENDING_QUESTION_BYTES, DIRECT_AGENT_MAX_QUESTION_RESPONSE,
+    };
+    let map = value.as_object()?;
+    if !(1..=4).contains(&map.len())
+        || serde_json::to_vec(value).ok()?.len()
+            > DIRECT_AGENT_MAX_PENDING_QUESTION_BYTES + DIRECT_AGENT_MAX_QUESTION_RESPONSE
+    {
+        return None;
+    }
+    let mut keys = std::collections::HashSet::new();
+    let mut answers = BTreeMap::new();
+    for (question, answer) in map {
+        let answer = text(answer)?;
+        if question.trim().is_empty() || !keys.insert(question.trim()) {
+            return None;
+        }
+        answers.insert(question.clone(), answer.to_owned());
+    }
+    Some(answers)
+}
+
 /// Catch bare labels like "Password?" and "API key?" without
 /// reclassifying "Rotate the API key?" as a request for the key.
 fn credential_prompt(value: &str) -> bool {

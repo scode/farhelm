@@ -28,10 +28,6 @@ pub(super) enum Target<'a> {
 pub(super) enum Decision<'a> {
     Allow,
     Deny,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "v1 reserves answers for supported question forms")
-    )]
     Answer {
         answers: &'a BTreeMap<String, String>,
     },
