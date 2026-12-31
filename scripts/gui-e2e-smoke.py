@@ -2108,11 +2108,10 @@ class Smoke(unittest.TestCase):
     def test_69_the_headers_replace_with_and_clone_open_the_launcher(self) -> None:
         """The session header's Replace caret and Clone are the open session's ways into the launcher, which the app
         opens from the helm's live row of that session. Neither may start or replace a session by being opened.
-        Specified, with this step's own session open (titled with a per-run stamp): a click on Replace's caret opens its
-        menu (its "Start a fresh conversation" header), and a click on its Replace with… opens the launcher in its
-        Replace with mode (its summary ends with "start a new session, then delete the old one"); Escape closes it; a
-        click on the header's Clone opens the launcher with the session's title in its Name field; Escape closes it, and
-        the helm lists the same sessions as before."""
+        The fixture runs a plain command without a declared agent, so the Replace menu says "Start a fresh session".
+        Clicking Replace with… must open the launcher in Replace with mode (its summary ends with "start a new
+        session, then delete the old one"). Escape closes it. Clone opens the launcher with the session title in its
+        Name field. After Escape closes it, the helm must list the same sessions as before."""
         stamp = uuid.uuid4().hex[:8]
         fixtures = json.loads((RUN / "run.json").read_text())["binaries"]["fixtures"]
         title = f"Header launcher {stamp}"
@@ -2125,7 +2124,7 @@ class Smoke(unittest.TestCase):
         before = set(listed_titles())
 
         self.ok("click", "id:session-header-replace-options")
-        self.ok("wait", "--text", "Start a fresh conversation")
+        self.ok("wait", "--text", "Start a fresh session")
         self.ok("click", "id:session-header-replace-options-with")
         self.ok("wait", "--text", REPLACE_WITH_SUMMARY)
         self.ok("press", "escape")
