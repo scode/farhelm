@@ -9,13 +9,13 @@
 //!
 //! ## Layers
 //!
-//! These types are the general direct-integration layer, the only one on the wire. They name no protocol and no
-//! vendor: an ACP `session/update`, a Codex `app-server` notification or a Claude `stream-json` line would all map onto
+//! These types are the general direct-integration layer, the only one on the wire. An ACP
+//! `session/update`, a Codex `app-server` notification or a Claude `stream-json` line can all map onto
 //! the same events, and that mapping is the supervisor's (its protocol driver and harness adapter). The vocabulary
 //! includes keyed replies and thoughts, tool calls with a coarse [`ToolKind`] and diff, patch or text bodies,
 //! a plan, permission requests with option IDs, structured questions as forms
 //! ([`QuestionRequest`]), turns with a stop reason, the session's advertised modes, configuration choices and commands,
-//! and reported context usage.
+//! manual compaction and context usage. The source of an estimate tells the viewer how to qualify the reading.
 //!
 //! ## Framing and bounds
 //!
@@ -320,8 +320,10 @@ pub fn clear_refused(reason: &str) -> String {
 /// and the live-only [`DirectAgentOutput::PhaseChanged`], [`DirectAgentOutput::QueueUpdated`],
 /// [`DirectAgentOutput::SubagentsUpdated`], [`DirectAgentOutput::PendingChanged`], [`DirectAgentOutput::TurnUncertain`] and
 /// [`DirectAgentOutput::QuestionRequested`]. It excludes [`DirectAgentOutput::PromptRefused`],
-/// [`DirectAgentOutput::QuestionResponseRefused`], [`DirectAgentOutput::ClearRefused`] and a notice of the kind
+/// [`DirectAgentOutput::QuestionResponseRefused`], [`DirectAgentOutput::ClearRefused`],
+/// [`DirectAgentOutput::CompactRefused`] and a notice of the kind
 /// [`NoticeKind::InputRefused`] too, which answer one viewer and are no part of the conversation.
+/// An accepted Compact belongs to the snapshot's current metadata, never a metadata update in its transcript.
 ///
 /// Every answer to a [`DirectAgentInput::SendPrompt`] names the prompt by the `prompt_id` it was sent with: the
 /// queue's [`QueuedPrompt`], the [`DirectAgentOutput::UserPrompt`] and the refusal. That ID is how a viewer tells its
@@ -384,6 +386,9 @@ pub enum DirectAgentOutput {
     /// It is an event of its own because the app emptied its editor when it sent the command, and gives the command
     /// back on this. Live only and sent only to the viewer that asked (R-1RGP7).
     ClearRefused { text: String },
+    /// The supervisor declined this viewer's Compact before it started. The old reading still applies.
+    /// After acceptance, even failure belongs to [`SessionMeta::compact`] so a reconnect sees the outcome.
+    CompactRefused { request_id: String, text: String },
     /// A change to one visible reply. The supervisor mints the item ID, so a later run reusing the
     /// agent's own IDs cannot rewrite an earlier reply in the same transcript (R-5B6V2).
     AssistantTextDelta {
@@ -524,7 +529,8 @@ pub enum DirectAgentOutput {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         finished_at_ms: Option<u64>,
     },
-    /// Replace all session metadata, including clearing any context reading the update omits.
+    /// Replace all session metadata. A Compact outcome and its optional reading take effect together.
+    /// An omitted reading clears the old one.
     SessionMetaUpdated(SessionMeta),
     /// A line from Farhelm or the agent that is not part of the conversation.
     Notice { kind: NoticeKind, text: String },
@@ -1203,19 +1209,76 @@ pub enum StopReason {
     Error,
 }
 
-/// The last reported context window for the current run, conversation and model, in tokens.
+/// How the viewer should describe a context reading. Two samples with identical counts can differ here.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextSource {
+    /// An ordinary usage report. Saved readings without a source have this meaning.
+    #[default]
+    Reported,
+    /// The recomputed estimate from a manual compaction.
+    CodexEstimate,
+    /// The SDK estimate against Claude's effective window.
+    ClaudeEstimate,
+}
+
+impl ContextSource {
+    /// Keep the original two-field encoding for ordinary usage reports.
+    fn is_reported(&self) -> bool {
+        *self == Self::Reported
+    }
+}
+
+/// The latest context reading for the current run, conversation and model, in tokens.
 /// Both counts belong to the same observation. Usage can decrease between reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextUsage {
     pub used: u64,
     pub size: u64,
+    #[serde(default, skip_serializing_if = "ContextSource::is_reported")]
+    pub source: ContextSource,
 }
 
 impl ContextUsage {
+    /// Check an ordinary report. An estimate needs its source set separately.
     /// A window can be empty or full. A zero capacity or a count beyond capacity gives no usable reading.
     pub fn new(used: u64, size: u64) -> Option<Self> {
-        (size > 0 && used <= size).then_some(Self { used, size })
+        (size > 0 && used <= size).then_some(Self {
+            used,
+            size,
+            source: ContextSource::Reported,
+        })
     }
+
+    /// Size metadata against both maximum counts and the longest source tag. Otherwise a change in
+    /// source alone could displace a command from the next update (R-ZE9PQ).
+    pub const fn largest() -> Self {
+        Self {
+            used: u64::MAX,
+            size: u64::MAX,
+            source: ContextSource::ClaudeEstimate,
+        }
+    }
+}
+
+/// The accepted request a viewer can still stop or see the result of after reattaching.
+/// Only the viewer that submitted this ID can use it to settle its draft.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompactOperation {
+    pub request_id: String,
+    pub status: CompactStatus,
+}
+
+/// Only `Running` keeps submissions paused. Success can come without a usable context reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompactStatus {
+    Running,
+    Succeeded,
+    Failed,
+    /// The conversation may have changed. A retry could compact it a second time.
+    Uncertain,
+    Stopped,
 }
 
 /// How to label the pending model and effort together. An older supervisor may send the choices without a phase.
@@ -1237,7 +1300,7 @@ pub struct UnverifiedSelection {
     pub effort: Option<String>,
 }
 
-/// The session's current choices, commands, prompt policy and optional context reading.
+/// Current choices, commands, prompt policy, manual compaction and optional context reading.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionMeta {
     /// Present only when the running adapter provides permission evidence.
@@ -1260,10 +1323,18 @@ pub struct SessionMeta {
     /// may reach a different model, so the supervisor checks again on delivery.
     #[serde(default, skip_serializing_if = "is_false")]
     pub audio_supported: bool,
-    /// Display only. Older peers ignore this field, and the supervisor can omit it to fit the message.
+    /// The running adapter offers manual compaction. An agent command with that name proves nothing.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub compact_supported: bool,
+    /// The current operation or its last outcome, independent of whether the adapter still offers Compact.
+    /// Keep the outcome until the next accepted Compact, ordinary turn or reset (R-6A50T).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact: Option<CompactOperation>,
+    /// Display only. The supervisor can omit it to fit the message and must omit it during compaction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<ContextUsage>,
-    /// Display only. A newer unsent pick takes precedence over a switch still being checked.
+    /// A newer unsent pick takes precedence over a switch still being checked.
+    /// Either can block Compact but neither authorizes a send (R-MG4R6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selection_phase: Option<SelectionPhase>,
     /// Separate from current and pending so a reconnect cannot mistake an attempt for an acknowledgement.
@@ -1454,6 +1525,15 @@ impl DirectAgentOutput {
                         DirectAgentOutput::ClearRefused { .. } => {
                             return Err(bound!("a snapshot's transcript holds a clear refusal"));
                         }
+                        DirectAgentOutput::CompactRefused { .. } => {
+                            return Err(bound!("a snapshot's transcript holds a compact refusal"));
+                        }
+                        // A replayed operation could pause submissions again after the operation finished.
+                        DirectAgentOutput::SessionMetaUpdated(meta) if meta.compact.is_some() => {
+                            return Err(bound!(
+                                "a snapshot's transcript holds a compact operation"
+                            ));
+                        }
                         // The same for an input that had no ID to name.
                         DirectAgentOutput::Notice {
                             kind: NoticeKind::InputRefused,
@@ -1487,6 +1567,7 @@ impl DirectAgentOutput {
             DirectAgentOutput::PromptRefused { prompt_id, .. } => {
                 check_prompt_id(Some(prompt_id))?;
             }
+            DirectAgentOutput::CompactRefused { request_id, .. } => check_compact_id(request_id)?,
             DirectAgentOutput::AssistantTextDelta {
                 item_id, revision, ..
             }
@@ -1698,8 +1779,21 @@ impl PermissionRequest {
 }
 
 impl SessionMeta {
+    /// A completed operation stays visible for reattachment but no longer holds up submissions.
+    pub fn compacting(&self) -> bool {
+        self.compact
+            .as_ref()
+            .is_some_and(|op| op.status == CompactStatus::Running)
+    }
+
     /// Snapshots and live replacements must both be safe to use, including the denominator of the context gauge.
     fn validate(&self) -> Result<(), DirectAgentError> {
+        if let Some(operation) = &self.compact {
+            check_compact_id(&operation.request_id)?;
+        }
+        if self.compacting() && self.context.is_some() {
+            return Err(bound!("context reading during manual compaction"));
+        }
         if let Some(context) = self.context
             && ContextUsage::new(context.used, context.size).is_none()
         {
@@ -1868,6 +1962,13 @@ pub enum DirectAgentInput {
     /// or waits ([`DirectAgentOutput::ClearRefused`]). See R-BWGME for the driver's rules and R-QHC43 for the editor's
     /// handling of `/clear`.
     NewConversation,
+    /// Compact only the run and conversation the user saw. A fresh viewer UUID correlates this attempt
+    /// with its refusal or its accepted operation. The request carries no prompt or agent command text.
+    Compact {
+        request_id: String,
+        run: FailedRun,
+        conversation: u64,
+    },
     /// Submit a waiting form by its IDs, or decline or cancel it if [`QuestionRequest::submit_only`] is false.
     ///
     /// The supervisor takes at most one response per form. It answers this one with a
@@ -1911,6 +2012,8 @@ pub enum StopTarget {
     Request { request_id: String },
     /// The unanswered change shown under this ID ([`PendingChange::id`]).
     Pending { id: u64 },
+    /// Stop this manual compaction only, even if a later one is already running.
+    Compact { request_id: String },
 }
 
 /// The viewer hasn't seen whether its prompt started or joined a turn. A single stop lets the supervisor decide against
@@ -1931,6 +2034,7 @@ impl StopTarget {
                 check_prompt_id(Some(prompt_id))
             }
             StopTarget::Request { request_id } => check_id("permission request id", request_id),
+            StopTarget::Compact { request_id } => check_compact_id(request_id),
             StopTarget::Turn { .. } | StopTarget::Pending { .. } => Ok(()),
         }
     }
@@ -1966,6 +2070,7 @@ impl DirectAgentInput {
             | DirectAgentInput::RespondPermission { .. }
             | DirectAgentInput::SetConfigOption { .. }
             | DirectAgentInput::SetMode { .. }
+            | DirectAgentInput::Compact { .. }
             | DirectAgentInput::NewConversation => DIRECT_AGENT_MAX_INPUT_MESSAGE,
         }
     }
@@ -1990,6 +2095,14 @@ impl DirectAgentInput {
             }
             DirectAgentInput::Stop { target } => target.validate(),
             DirectAgentInput::NewConversation => Ok(()),
+            DirectAgentInput::Compact {
+                request_id, run, ..
+            } => {
+                if *run == FailedRun::Unknown {
+                    return Err(bound!("manual compaction requires a known run"));
+                }
+                check_compact_id(request_id)
+            }
             DirectAgentInput::RespondPermission {
                 request_id,
                 option_id,
@@ -2112,6 +2225,15 @@ fn check_id(name: &str, id: &str) -> Result<(), DirectAgentError> {
     }
     if id.chars().any(char::is_control) {
         return Err(bound!("{name} holds a control character"));
+    }
+    Ok(())
+}
+
+/// A Compact ID must also fit the state returned on attach. Apply the same tighter bound to every echo.
+fn check_compact_id(id: &str) -> Result<(), DirectAgentError> {
+    check_id("compact request id", id)?;
+    if id.len() > 64 {
+        return Err(bound!("compact request id of {} bytes, over 64", id.len()));
     }
     Ok(())
 }

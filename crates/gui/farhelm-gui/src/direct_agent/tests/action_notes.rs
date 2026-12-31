@@ -1,9 +1,11 @@
 //! What survived a broken attachment (R-A70GF). Exercise the real input path
 //! and the complete catch-up. A note alone would not prove we didn't retry.
 
+use super::super::slash::{self, Builtin, Entry};
 use super::super::view::{ACTION_NOTE_ID, SETTING_UNCONFIRMED_TEXT};
+use super::slash_menu::{compact_menu, compact_state, only_compact};
 use super::*;
-use farhelm_proto::direct_agent::DirectAgentOutput as Event;
+use farhelm_proto::direct_agent::{CompactStatus, DirectAgentOutput as Event};
 
 const STOP: &str = "The stop may not have gone through.";
 const MODEL: &str = "The model change may not have gone through.";
@@ -1568,6 +1570,62 @@ fn several_take_backs_share_one_note(cx: &mut TestAppContext) {
                 &mut h,
                 Some("2 messages already went to the agent: second · first"),
             );
+        }
+        app.quit();
+    }
+}
+
+/// Stop can beat the host's first word about a compaction. Metadata about
+/// something else must not settle it. Only the host naming the request can,
+/// and a refused request leaves no stop to claim another action's refusal.
+#[gpui::test]
+fn an_early_compact_stop_waits_for_its_own_request(cx: &mut TestAppContext) {
+    for refused in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.open_menu(compact_menu(), "/co");
+        h.menu_stands_still();
+        h.click_row(&slash::row_id(&Entry::Builtin(Builtin::Compact)));
+        let id = only_compact(&mut h);
+        h.present();
+        assert!(h.editor_focused());
+        keys(h.cx, "escape");
+        assert_eq!(
+            h.sent(),
+            [(
+                DirectAgentInput::Stop {
+                    target: StopTarget::Compact {
+                        request_id: id.clone()
+                    }
+                },
+                true
+            )]
+        );
+        h.send(Event::SessionMetaUpdated(compact_menu()));
+        let state = if refused {
+            h.send(Event::CompactRefused {
+                request_id: id.clone(),
+                text: "A form is waiting.".into(),
+            });
+            h.send(Event::Notice {
+                kind: NoticeKind::InputRefused,
+                text: "busy".into(),
+            });
+            compact_menu()
+        } else {
+            let state = compact_state(&id, CompactStatus::Running);
+            h.send(Event::SessionMetaUpdated(state.clone()));
+            state
+        };
+        cut(&mut h, false);
+        h.attach(advertising(snapshot(vec![], None, vec![]), state));
+        note(&mut h, (!refused).then_some(STOP));
+        if !refused {
+            h.send(Event::SessionMetaUpdated(compact_state(
+                &id,
+                CompactStatus::Stopped,
+            )));
+            note(&mut h, None);
         }
         app.quit();
     }

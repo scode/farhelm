@@ -48,10 +48,10 @@ in notifications-alerts.
   `Worked for <compact duration>` and split or cut-start work shows `Turn <compact duration>` on the last group
   (otherwise counts or `Thinking details` remain); a plain reply with no work leaves no completion row, and a normal
   stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact duration when known,
-  e.g. `Turn complete · 4s`) unless a prompt comes right after it. An overtaken turn leaves no completion row, keeps
-  neutral counts (or `Thinking details`) with no duration, keeps tools still running from it active rather than
-  `unfinished`, and updates them in place as results arrive, across reconnects too. Cancelled, refused, limited or
-  failed turns and a lost connection say what happened.
+  e.g. `Turn complete · 4s`) unless a prompt comes right after it. Manual compaction leaves no turn row (R-KYVNC). An
+  overtaken turn leaves no completion row, keeps neutral counts (or `Thinking details`) with no duration, keeps tools
+  still running from it active rather than `unfinished`, and updates them in place as results arrive, across reconnects
+  too. Cancelled, refused, limited or failed turns and a lost connection say what happened.
 - R-Z2PG9: Withhold the whole Codex (Farhelm) answer, questions included, for `hide`, `block` or an unrecognized
   moderation directive. Show it only for version 1 `show`, absent moderation metadata or an explicit report of no
   moderation without a directive. Withdraw any preview in the same update, including from copy, search and assistive
@@ -76,7 +76,7 @@ in notifications-alerts.
   unavailable starts, inverted completion times or tools first seen complete. Trimming a row alone never invalidates a
   retained start. Clock skew and unusable clocks are covered in detail.
 - R-0STE1: The surface shows connecting, starting, ready, or failed-to-start status with a distinct ready transition
-  (`/clear` and lost connection in detail).
+  (`/clear` and lost connection in detail). Manual compaction counts as work even without a prompt turn.
 - R-N40W8: A pending permission request pins above the editor or open form showing the exact untruncated action and
   options (details the agent puts only in its private fields are not shown; accepted, detail). Keys and clicks that
   answer act only on the shown request and option on the current connection after a 400 ms guard measured from an
@@ -98,55 +98,56 @@ in notifications-alerts.
   spoken names, leaving validation errors in place.
 - R-YC4WY: An agent can ask the user to fill in a form. The form takes the prompt editor's place, as escaped plain text
   without links, warns against secrets where it takes text, and offers only the actions that request supports. A
-  nonblocking form stays put away until opened and never causes Waiting or holds up input. A blocking form opens by
-  itself only over an empty editor that Replace hasn't made read-only (R-DEXZZ). It opens the first time it is in view,
-  uncovered, while focus is in that editor and the user has left it alone for 400 ms, or at once on switching to a
-  session whose form already waits and whose editor is empty and editable. What the user types before taking it up stays
-  their prompt. Otherwise the activity line offers Answer. While a permission request waits, a closed form stays closed
-  without Answer and any automatic opening decision waits. A permission request leaves an open form visible and
-  editable. Say how many lines remain below without moving the buttons. Each time the form opens or changes step, bring
-  an option already selected there into view once. Name only the keys that act where focus is. Hide the hint when focus
-  leaves a form the user has taken up. Tab reaches the permission answers. Escape there or answering returns to the same
-  field if still current, keeping newer edits. A choice with an independent optional text can send both. A write-in
-  alternative replaces a listed choice. A form that could grant access requires explicit selection, review of the full
-  scope and a separate Submit. Nothing is sent without an explicit action after R-N40W8's guard. One row that opens
-  keeps what was asked and answered. Keep partial answers across session switches while the same form waits. When a
-  form's text box opens with text in it, the agent's suggestion included, put the caret at the end. If quitting would
-  discard those answers, name their sessions and allow cancellation (R-WP6AH). Chat stays chat (detail).
+  nonblocking form stays put away until opened and never causes Waiting or holds up ordinary input. Any outstanding form
+  prevents manual compaction. A blocking form opens by itself only over an empty editor that Replace hasn't made
+  read-only (R-DEXZZ). It opens the first time it is in view, uncovered, while focus is in that editor and the user has
+  left it alone for 400 ms, or at once on switching to a session whose form already waits and whose editor is empty and
+  editable. What the user types before taking it up stays their prompt. Otherwise the activity line offers Answer. While
+  a permission request waits, a closed form stays closed without Answer and any automatic opening decision waits. A
+  permission request leaves an open form visible and editable. Say how many lines remain below without moving the
+  buttons. Each time the form opens or changes step, bring an option already selected there into view once. Name only
+  the keys that act where focus is. Hide the hint when focus leaves a form the user has taken up. Tab reaches the
+  permission answers. Escape there or answering returns to the same field if still current, keeping newer edits. A
+  choice with an independent optional text can send both. A write-in alternative replaces a listed choice. A form that
+  could grant access requires explicit selection, review of the full scope and a separate Submit. Nothing is sent
+  without an explicit action after R-N40W8's guard. One row that opens keeps what was asked and answered. Keep partial
+  answers across session switches while the same form waits. When a form's text box opens with text in it, the agent's
+  suggestion included, put the caret at the end. If quitting would discard those answers, name their sessions and allow
+  cancellation (R-WP6AH). Chat stays chat (detail).
 - R-ATSYP: While Antigravity (Farhelm) changes permissions, refuse new prompts before queueing, explain the wait and
   keep the draft, files and recordings without automatic submission. The host refuses new prompts while 64 or more sent
   prompts have no sign of a read (R-ACCKR). Prompts typed in a connected session go straight to the host's single prompt
-  queue, except while `/clear` opens a conversation. Then the app holds them for that conversation or gives them back
-  (closing the app loses them). The host's queue survives session switches, app restarts, disconnects and supervisor
-  restarts. Explain when queued messages await an answer to the main agent's permission request or the end of a turn
-  asked to stop, including after reconnect. Show a slow take-back as pending until settled. The host sends them in order
-  once the agent is ready or the turn ends, with two exceptions. Antigravity (Farhelm) takes a message at once and ends
-  its open turn (R-7SXR6). In Codex (Farhelm) Enter steers the open turn and Queue or Ctrl+Enter waits for a new one
-  (R-H7VBZ). A message for the open turn comes back if that turn ends before it goes out. From a focused permission
-  answer Escape only returns to the active form field or draft (R-N40W8). Otherwise Escape takes back the newest queued
-  prompt shown, with its available attachments, into an empty editable editor or otherwise into prompt history. A newer
-  prompt of the user's own still on its way comes first. Escape takes it back if waiting and stops its turn if running.
-  Skip prompts already asked for on this attachment. With none, Escape stops the agent, whatever the editor holds and
-  also while a form waits, one action per fresh press (`Ctrl+C` and edge cases in detail). Interrupting Claude (Farhelm)
-  can stop background agents but can leave commands running. Use Stop to end the session. A stop or take-back
-  interrupted by a reconnect leaves a note if the refreshed session doesn't show that it worked. The note stays until
-  the user acts or the session shows otherwise. Nothing is retried (exceptions in R-A70GF). When Escape or Ctrl+C tries
-  to stop work while disconnected, say this press did not stop the agent. Send nothing and never retry it. Keep any
-  separate note about an earlier stop. The built-in `/clear` refuses a nonempty queue (R-QHC43). These key actions apply
-  only to presses and repeats that dictation has not consumed under R-6VHWT. While a blocking form waits (R-YC4WY),
-  Enter keeps the draft and says why and Ctrl+C doesn't stop the turn. Escape puts an open form away first. A child
-  permission alone leaves root messages free to go out. Restart starts with an empty queue. The host warns about each
-  prompt the agent did not get or may not have got and keeps its text for Up, even across Restart, until a new
-  conversation opens or the oldest entries give way with a warning (128 prompts, 1 MiB encoded, exceptions in detail).
-  While a sent or returned message remains in history, Up restores its available files and recordings, even files alone.
-  It sets the draft and its files aside and sends nothing. Recalled and returned messages start with the caret at the
-  end. Up and Down move through wrapped rows before stepping through history, except that consecutive history steps keep
-  browsing until the user edits or moves the caret or selection. Stepping back out restores the draft's caret and
-  selection. Name each known missing file and count the rest. After a host reboot the app keeps the last queue it saw in
-  memory for copying, with delivery marked unknown when the host cannot settle it. While Replace holds the editor
-  read-only (R-DEXZZ), Up and Down skip history. Copy a selection with Ctrl+C on Linux or Cmd+C on Mac. With no
-  selection, Ctrl+C does nothing over draft text and keeps its usual stop behavior in an empty editor unless a blocking
-  form waits.
+  queue, except during manual compaction (refuse sends, steering and Queue, R-KYVNC) or while `/clear` opens a
+  conversation. In the latter case the app holds them for that conversation or gives them back (closing the app loses
+  them). The host's queue survives session switches, app restarts, disconnects and supervisor restarts. Explain when
+  queued messages await an answer to the main agent's permission request or the end of a turn asked to stop, including
+  after reconnect. Show a slow take-back as pending until settled. The host sends them in order once the agent is ready
+  or the turn ends, with two exceptions. Antigravity (Farhelm) takes a message at once and ends its open turn (R-7SXR6).
+  In Codex (Farhelm) Enter steers the open turn and Queue or Ctrl+Enter waits for a new one (R-H7VBZ). A message for the
+  open turn comes back if that turn ends before it goes out. From a focused permission answer Escape only returns to the
+  active form field or draft (R-N40W8). Otherwise Escape takes back the newest queued prompt shown, with its available
+  attachments, into an empty editable editor or otherwise into prompt history. A newer prompt of the user's own still on
+  its way comes first. Escape takes it back if waiting and stops its turn if running. Skip prompts already asked for on
+  this attachment. With none, Escape stops the agent, whatever the editor holds and also while a form waits, one action
+  per fresh press (`Ctrl+C` and edge cases in detail). Interrupting Claude (Farhelm) can stop background agents but can
+  leave commands running. Use Stop to end the session. A stop or take-back interrupted by a reconnect leaves a note if
+  the refreshed session doesn't show that it worked. The note stays until the user acts or the session shows otherwise.
+  Nothing is retried (exceptions in R-A70GF). When Escape or Ctrl+C tries to stop work while disconnected, say this
+  press did not stop the agent. Send nothing and never retry it. Keep any separate note about an earlier stop. The
+  built-in `/clear` refuses a nonempty queue (R-QHC43). These key actions apply only to presses and repeats that
+  dictation has not consumed under R-6VHWT. While a blocking form waits (R-YC4WY), Enter keeps the draft and says why
+  and Ctrl+C doesn't stop the turn. Escape puts an open form away first. A child permission alone leaves root messages
+  free to go out. Restart starts with an empty queue. The host warns about each prompt the agent did not get or may not
+  have got and keeps its text for Up, even across Restart, until a new conversation opens or the oldest entries give way
+  with a warning (128 prompts, 1 MiB encoded, exceptions in detail). While a sent or returned message remains in
+  history, Up restores its available files and recordings, even files alone. It sets the draft and its files aside and
+  sends nothing. Recalled and returned messages start with the caret at the end. Up and Down move through wrapped rows
+  before stepping through history, except that consecutive history steps keep browsing until the user edits or moves the
+  caret or selection. Stepping back out restores the draft's caret and selection. Name each known missing file and count
+  the rest. After a host reboot the app keeps the last queue it saw in memory for copying, with delivery marked unknown
+  when the host cannot settle it. While Replace holds the editor read-only (R-DEXZZ), Up and Down skip history. Copy a
+  selection with Ctrl+C on Linux or Cmd+C on Mac. With no selection, Ctrl+C does nothing over draft text and keeps its
+  usual stop behavior in an empty editor unless a blocking form waits.
 - R-85GG7: Drag to select displayed text by character in either direction across wraps, paragraphs and cells.
   Double-click a word. Terminal word separators end it, so hyphens stay inside. Double-clicking a separator selects only
   that character. Whitespace selects nothing. Triple-click a logical line or table cell. Keep grapheme clusters and
@@ -216,42 +217,49 @@ in notifications-alerts.
 - R-QHC43: When a clear would change permissions, name the restored setting in the built-in row. If unseen, Enter
   reveals it and only a fresh Enter proceeds. Name it again on opening. Keep Skip permissions visible beside
   Antigravity's mode and on every row, even without a current mode. Typing `/` at the start of a single-line prompt
-  opens a non-focusing menu above the editor and ask bar with built-ins (`/model`, `/effort`, `/permission`, `/clear`)
-  and agent commands (excluded names, Escape, fragment reopening and setting choices in detail). For Claude (Farhelm),
-  omit unavailable `/model` and `/effort` rows but reserve both names. On a typed attempt explain Restart with… and send
-  nothing. When Clear comes first, leave a bare `/` unselected. Keep commands visibly and accessibly distinguished by
-  origin (Farhelm's mark vs. the session's harness mark, quiet section headers, truncation-safe origin labels, and
-  screen-reader origin prefixes); on duplicate names such as `/clear`, Farhelm's built-in always lists first and runs on
-  a typed name plus Enter unless an agent command was explicitly picked, completed or recalled. A picked agent command
-  or choice the agent isn't listing is refused, never replaced. A nonblocking form leaves slash commands available.
-  Farhelm's `/clear` starts a fresh conversation only when the agent is ready, no turn, permission request, blocking
-  form or waiting message stands in the way and the connected conversation has been on screen. Opening one removes the
-  old conversation's undelivered messages from Up (R-ATSYP). Otherwise it changes nothing, keeps the draft where the app
-  can tell, and says what is in the way. When the app refuses `/clear` because of work, a message, a permission request,
-  a question, a setting change or another clear, remove that explanation once its reason changes or ends, even if
-  something else still blocks the command. Leave other warnings alone and never retry the command. Background work alone
-  allows `/clear`. Warn in the new conversation what keeps running and how to end it with Restart or, when unavailable,
-  Stop. A `/clear` or setting change interrupted by a reconnect leaves a note if the refreshed session shows it neither
-  done nor pending. The note stays until the user acts or the session shows otherwise. Nothing is retried (exceptions in
-  R-A70GF). The app can ask for a clear after Escape targeted a message on its way (the host still checks). If a
-  reconnect leaves delivery uncertain, say so and keep the text under Up (R-A70GF). The prompt strip shows a pill naming
-  a pick when the menu isn't drawn. After any pill, lead with the session's short agent name when known, even before
-  settings arrive. Keep that identity accessible once in full even if hidden (mark and fit in detail). Show reported
-  settings only, except that Codex (Farhelm) shows the host-accepted Model and Effort together immediately. Show a
-  staged Codex permission with `Next turn` even while idle. Distinguish acceptance from a settings report (R-072SE).
-  Hover Model, Effort or available Permissions to preview choices, or click or use the keyboard to choose without
-  disturbing the draft. Leave a known unsent idle Model or Effort pick unqualified. Show other pending and unconfirmed
-  picks with a muted status where it fits (detail). Keep confirmed values available during work, explain when idle picks
-  expire and give retry advice once if verification fails. Refuse `/clear` while checking a switch after a turn (timing
-  in detail).
-- R-3VV6W: While connected, ready and still open, Antigravity (Farhelm) and Codex (Farhelm) show the last available
-  context reading for this run, conversation and model on the prompt strip, even when idle or waiting for an answer
-  (resets and size limits in detail). Use spare space only, dropping the eight segments before the percentage (rounding
-  in detail). Use dim fill and text, amber from 75% and red from 90%. Give exact counts on hover unless that would cover
-  a request or form, and to assistive technology even when the reading doesn't fit. Keep the hover fixed while open. Add
-  no Tab stop or announcements. Infer no token totals or compaction threshold. Codex shows the latest call's token count
-  as a proxy for context used. Keep a valid reading through supervisor updates when it fits, subject to the usual reset
-  and size limits.
+  opens a non-focusing menu above the editor and ask bar with built-ins (`/model`, `/effort`, `/permission`, `/clear`
+  and, where supported, `/compact`) and agent commands (excluded names, Escape, fragment reopening and setting choices
+  in detail). For Claude (Farhelm), omit unavailable `/model` and `/effort` rows but reserve both names. On a typed
+  attempt explain Restart with… and send nothing. When Clear comes first, leave a bare `/` unselected. Keep commands
+  visibly and accessibly distinguished by origin (Farhelm's mark vs. the session's harness mark, quiet section headers,
+  truncation-safe origin labels, and screen-reader origin prefixes); on duplicate names such as `/clear`, Farhelm's
+  built-in always lists first and takes precedence on a typed name plus Enter, subject to the presentation guards in
+  R-G9FHQ, unless an agent command was explicitly picked, completed or recalled. A picked agent command or choice the
+  agent isn't listing is refused, never replaced. A nonblocking form leaves slash commands available except for Compact
+  (R-KYVNC). Farhelm's `/clear` starts a fresh conversation only when the agent is ready, no turn, permission request,
+  blocking form or waiting message stands in the way and the connected conversation has been on screen. Opening one
+  removes the old conversation's undelivered messages from Up (R-ATSYP). Otherwise it changes nothing, keeps the draft
+  where the app can tell, and says what is in the way. When the app refuses `/clear` because of work, a message, a
+  permission request, a question, a setting change or another clear, remove that explanation once its reason changes or
+  ends, even if something else still blocks the command. Leave other warnings alone and never retry the command.
+  Background work alone allows `/clear`. Warn in the new conversation what keeps running and how to end it with Restart
+  or, when unavailable, Stop. A `/clear` or setting change interrupted by a reconnect leaves a note if the refreshed
+  session shows it neither done nor pending. The note stays until the user acts or the session shows otherwise. Nothing
+  is retried (exceptions in R-A70GF). The app can ask for a clear after Escape targeted a message on its way (the host
+  still checks). If a reconnect leaves delivery uncertain, say so and keep the text under Up (R-A70GF). The prompt strip
+  shows a pill naming a pick when the menu isn't drawn. After any pill, lead with the session's short agent name when
+  known, even before settings arrive. Keep that identity accessible once in full even if hidden (mark and fit in
+  detail). Show reported settings only, except that Codex (Farhelm) shows the host-accepted Model and Effort together
+  immediately. Show a staged Codex permission with `Next turn` even while idle. Distinguish acceptance from a settings
+  report (R-072SE). Hover Model, Effort or available Permissions to preview choices, or click or use the keyboard to
+  choose without disturbing the draft. Leave a known unsent idle Model or Effort pick unqualified. Show other pending
+  and unconfirmed picks with a muted status where it fits (detail). Keep confirmed values available during work, explain
+  when idle picks expire and give retry advice once if verification fails. Refuse `/clear` while checking a switch after
+  a turn (timing in detail).
+- R-KYVNC: Offer Compact only with live support. Require an explicit choice presented for this draft and an idle
+  conversation. Keep editing, Stop and answers available. Show one accessible result beside the editor with a safe next
+  step on failure or uncertainty. Preserve drafts and the conversation, pause submissions through resolution, and never
+  retry automatically (guards and recovery in detail).
+- R-3VV6W: While connected, ready and still open, Antigravity (Farhelm), Claude (Farhelm) and Codex (Farhelm) show the
+  last available context reading for this run, conversation and model on the prompt strip, even when idle or waiting for
+  an answer (resets and size limits in detail). Use spare space only, dropping the eight segments before the percentage
+  (rounding in detail). Use dim fill and text, amber from 75% and red from 90%. Give exact counts on hover unless that
+  would cover a request or form, and to assistive technology even when the reading doesn't fit. Keep the hover fixed
+  while open. Add no Tab stop or announcements. Infer no token totals or compaction threshold. Codex shows the latest
+  call's token count as a proxy for context used. Mark Codex manual compaction and Claude estimates. Withdraw even
+  frozen help at compaction start. Hide usage during compaction and after uncertainty until a fresh report. By
+  successful completion show fresh usage or say it is unavailable. Keep a valid reading through supervisor updates when
+  it fits, subject to the usual reset and size limits.
 
 **Durability and the transcript**
 
@@ -342,16 +350,17 @@ current status, without counting the turn's cumulative diff as another change.
 A folded thought, tool, group or recording takes one line at every pane width. A line too long for the pane is cut at
 its edge and wraps in full once the row is open. A work group's row stays one line even then, shortened so that a
 failure stays readable (R-F20D9). No row marks where a turn starts. After a normal end the work's own row carries the
-turn's duration (R-3WY57), so there is no second row to say it is over. An answer that took no work needs none either. A
-turn that ends normally with neither work nor a reply leaves a quiet `Turn complete`, unless output was lost or its
-start is cut away, since what is missing may be what it did. It leaves none either when the next thing in the
-conversation, apart from a refusal of something the user sent, is another prompt, so older transcripts recorded before
-overtaken turns had their own end never show a false `Turn complete` there (an empty normal turn followed by a prompt
-loses its row as well). An overtaken turn (R-7SXR6) leaves no completion row at all, keeps neutral work counts (or
-`Thinking details`) with no completion duration, keeps tools still running from that earlier turn shown as active rather
-than labeled `unfinished`, and updates those tool rows in place as results arrive, including across reconnects. One
-saved before overtaken turns had an end of their own was recorded as a normal end and still reads as one, with its time.
-A cancelled, refused, limited or failed turn and a lost connection each say so in their own words.
+turn's duration (R-3WY57), so there is no second row to say it is over. An answer that took no work needs none either.
+Manual compaction shows `Compacting…` in the activity area without a prompt, bullet or completion row. A turn that ends
+normally with neither work nor a reply leaves a quiet `Turn complete`, unless output was lost or its start is cut away,
+since what is missing may be what it did. It leaves none either when the next thing in the conversation, apart from a
+refusal of something the user sent, is another prompt, so older transcripts recorded before overtaken turns had their
+own end never show a false `Turn complete` there (an empty normal turn followed by a prompt loses its row as well). An
+overtaken turn (R-7SXR6) leaves no completion row at all, keeps neutral work counts (or `Thinking details`) with no
+completion duration, keeps tools still running from that earlier turn shown as active rather than labeled `unfinished`,
+and updates those tool rows in place as results arrive, including across reconnects. One saved before overtaken turns
+had an end of their own was recorded as a normal end and still reads as one, with its time. A cancelled, refused,
+limited or failed turn and a lost connection each say so in their own words.
 
 A short conversation sits at the bottom of the pane, right above the prompt area, so the newest answer, the work under
 way and the draft stay together in a tall window too. All the spare space is above it. New output takes from that space
@@ -584,13 +593,14 @@ An agent takes a while to start: a managed checkout may be cloned or updated fir
 its protocol session. The activity line says where that stands. It reads `Connecting…` until the desktop app has the
 session's transcript, `Not connected` once the connection has stopped and only the user can restart it, if anyone can
 (an ended, failed or lost agent keeps its own words), `◐ Starting…` in amber while the agent sets up, and a red line
-when its setup failed. A ready agent is idle here when no turn or confirmed background work is running, no permission
-request or form waits, no prompt is on its way to it (`Sending`, R-P2FZ3), and no setting change or `/clear` has gone
-unanswered for a second (R-ATSYP). Then there is no activity line and no gap where it was, before and after turns alike.
-The elbow between the prompt strip and the draft says that the agent is ready (R-P2FZ3): it is dim until then and green
-from then on. Assistive technology still reads the status as `Ready` (R-R6TZG). The move from starting to ready is the
-visible transition: `◐ Starting…` goes and the elbow lights up. When a launch prompt's turn already runs at that move,
-the activity line shows that turn instead. After a Restart the new run starts again from `◐ Starting…`.
+when its setup failed. A ready agent is idle here when no turn, manual compaction or confirmed background work is
+running, no permission request or form waits, no prompt is on its way to it (`Sending`, R-P2FZ3), and no setting change
+or `/clear` has gone unanswered for a second (R-ATSYP). Then there is no activity line and no gap where it was, before
+and after turns alike. The elbow between the prompt strip and the draft says that the agent is ready (R-P2FZ3): it is
+dim until then and green from then on. Assistive technology still reads the status as `Ready` (R-R6TZG). The move from
+starting to ready is the visible transition: `◐ Starting…` goes and the elbow lights up. When a launch prompt's turn
+already runs at that move, the activity line shows that turn instead. After a Restart the new run starts again from
+`◐ Starting…`.
 
 A `/clear` that opens a fresh conversation (R-BWGME) but fails the run during setup (R-3CZP5) reads as failed in the
 same words, which say that the setup failed rather than naming startup. A failed agent keeps its transcript and takes no
@@ -772,15 +782,17 @@ form in place. The activity line names a blocking wait, the turn's time and how 
 forms wait when there are several. While a permission request waits, a closed form of either kind stays closed. Omit
 Answer and defer any decision to open automatically until no permission request waits.
 
-A nonblocking form opens only through Answer, even on switching sessions. It never puts the session in Waiting. Whether
-a blocking form opens by itself is decided once, the first time its pane shows it in the open in an active window, and
-again when the user comes back to the session, unless they took the form up or put it away with Escape or Minimize
-before leaving. It opens if focus is in the prompt editor, the editor holds nothing, and the user has left it alone for
-400 ms. A session the user switches to while its blocking form already waits opens it at once if its editor is empty.
-Neither case opens the form while Replace holds the editor read-only (R-DEXZZ). Leave it waiting on the activity line.
-Attachments, uploads, an open voice recording, marked text, a history walk and an open command menu all count as the
-editor holding something. A kept recording (R-3J7J9) does not. In every other case the form waits on the activity line
-with an Answer button, and nothing the user clears or finishes while they stay in the session opens it.
+A nonblocking form opens only through Answer, even on switching sessions. It never puts the session in Waiting. An
+outstanding form prevents starting manual compaction. A form or child request arriving during compaction remains
+actionable without enabling sends. Whether a blocking form opens by itself is decided once, the first time its pane
+shows it in the open in an active window, and again when the user comes back to the session, unless they took the form
+up or put it away with Escape or Minimize before leaving. It opens if focus is in the prompt editor, the editor holds
+nothing, and the user has left it alone for 400 ms. A session the user switches to while its blocking form already waits
+opens it at once if its editor is empty. Neither case opens the form while Replace holds the editor read-only (R-DEXZZ).
+Leave it waiting on the activity line. Attachments, uploads, an open voice recording, marked text, a history walk and an
+open command menu all count as the editor holding something. A kept recording (R-3J7J9) does not. In every other case
+the form waits on the activity line with an Answer button, and nothing the user clears or finishes while they stay in
+the session opens it.
 
 Opening automatically takes no focus. Tab goes to uncovered permission answers first. Until the user acts on the form,
 with an arrow, Tab into the form, a click, or Enter, Space or a number once the guard is over, what they type, paste or
@@ -890,17 +902,19 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_form_survives_a_supervisor_res
 
 These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
 
-A directly integrated session has one prompt queue, on the session's host (R-ACCKR). Except while waiting on a blocking
-form or for a `/clear` to open a new conversation (below), Enter in an editable prompt box sends the prompt at once. The
-host gives it to the agent or holds it. The queue keeps the order prompts came in and holds at most 16 prompts and 128
-KiB. A prompt past either bound is refused. The app checks those bounds first. On refusal it keeps the draft and its
-attachments and says why. It does the same while disconnected. The host also refuses new prompts while 64 or more sent
-prompts have no sign of a read (R-ACCKR). A prompt on its way to the host shows as `sending…` and one the host holds as
-queued. Explain when queued messages await an answer to the main agent's permission request or the end of a turn asked
-to stop, including after reconnect. Show a slow take-back as pending until settled. Since the queue lives on the host,
-it outlives the desktop app, disconnects and supervisor restarts, and every viewer of the session sees the same one.
-Restart starts the new run with an empty queue. A prompt still on its way from the app never goes to the replacement
-run. The app gives it back or keeps its text under Up with a note if delivery is uncertain (R-A70GF).
+A directly integrated session has one prompt queue, on the session's host (R-ACCKR). During manual compaction keep
+editing available but refuse desktop sends, steering and Queue before submission. Explain the wait and retain drafts,
+files and recordings. Except during that pause, while waiting on a blocking form or for a `/clear` to open a new
+conversation (below), Enter in an editable prompt box sends the prompt at once. The host gives it to the agent or holds
+it. The queue keeps the order prompts came in and holds at most 16 prompts and 128 KiB. A prompt past either bound is
+refused. The app checks those bounds first. On refusal it keeps the draft and its attachments and says why. It does the
+same while disconnected. The host also refuses new prompts while 64 or more sent prompts have no sign of a read
+(R-ACCKR). A prompt on its way to the host shows as `sending…` and one the host holds as queued. Explain when queued
+messages await an answer to the main agent's permission request or the end of a turn asked to stop, including after
+reconnect. Show a slow take-back as pending until settled. Since the queue lives on the host, it outlives the desktop
+app, disconnects and supervisor restarts, and every viewer of the session sees the same one. Restart starts the new run
+with an empty queue. A prompt still on its way from the app never goes to the replacement run. The app gives it back or
+keeps its text under Up with a note if delivery is uncertain (R-A70GF).
 
 When a run ends, fails, loses its session or is restarted, Farhelm warns about each message the agent didn't get or may
 not have got, including a launch's first message and any held for a clear. Each warning identifies the message and
@@ -945,11 +959,12 @@ Escape names the user's newest prompt still on its way and takes it back if it w
 names the prompt on its way to the agent first, ahead of one expected to wait behind it. Either key stops the turn of
 the prompt it names if it runs, including the turn an accepted steer joined. Ctrl+C leaves a waiting prompt alone and
 stops the turn shown if it is still open. A second press while the same prompt still shows as on its way goes on to what
-else is shown. With no prompt to take back, Escape stops the turn shown, never a later one. With no turn it refuses the
-permission request shown, or gives up on a setting change or a `/clear` that the app shows as unanswered when the agent
-allows cancellation (R-QHC43). The draft stays as it is throughout. Holding `Esc` or Ctrl+C in the editor acts once:
-each prompt taken back, draft cleared or turn cancelled needs a press of its own, while copying and typing keep their
-repeats.
+else is shown. When stopping work, both keys target the displayed manual compaction before any overlapping turn,
+permission request or pending change (R-KYVNC). Otherwise, with no prompt to take back, Escape stops the turn shown,
+never a later one. With no turn it refuses the permission request shown, or gives up on a setting change or a `/clear`
+that the app shows as unanswered when the agent allows cancellation (R-QHC43). The draft stays as it is throughout.
+Holding `Esc` or Ctrl+C in the editor acts once: each prompt taken back, draft cleared or turn cancelled needs a press
+of its own, while copying and typing keep their repeats.
 
 In Claude (Farhelm), interrupting a turn also asks Claude to stop background work. Claude can stop background agents and
 workflows while leaving a Bash command running. Keep showing work Claude still reports, even after the turn ends. There
@@ -1399,6 +1414,9 @@ review
 
 ### R-QHC43: The slash-command menu
 
+Offer bare /compact as a separate action where supported. Run it only on an explicit interactive choice. Leave ordinary
+prompts literal. Follow R-KYVNC, including for an outstanding nonblocking form.
+
 Reserve `/permission` before `/clear`, even when changes are unavailable. List it when supported or when distinguishing
 an agent command of that name. A deliberate agent command stays a prompt. A bare built-in opens the available choices.
 Filter by the trimmed remainder as one display name, retaining interior spaces and punctuation. Accept only a unique
@@ -1415,22 +1433,23 @@ the change in chat, prompt history or the queue.
 
 While the agent starts, has an open turn, waits on a permission request or blocking form or holds messages, while a
 message is on its way (except one Escape already asked to stop, R-51AQN), while a setting change is unanswered, while
-another clear is under way, while the app is not connected, or, after each connect or reconnect, until the conversation
-has been on screen uncovered (`crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`, R-51AQN), Farhelm's `/clear` is
-refused. Nothing is lost, and a line says what is in the way. When the app refuses `/clear` because of work, a message,
-a permission request, a question, a setting change or another clear, remove that explanation once its reason changes or
-ends, even if something else still blocks the command. Leave other warnings alone and never retry the command. Escape
-ends a turn, takes back a waiting message, refuses a request, puts away a form, and gives up on an unanswered setting
-change or on a clear when the agent allows it (R-ATSYP). Escape shows how to stop the session instead during a Claude
-(Farhelm) clear or when Antigravity (Farhelm) is setting up a new Guarded conversation. In Codex (Farhelm) also refuse
-`/clear` while checking a model or effort switch after a turn. Ask the user to try again shortly. Escape cannot cancel
-that check. It can hold a waiting start for at most two seconds (R-H7VBZ). Without a waiting start, `/clear` can remain
-unavailable until the settings read times out after 60 seconds. Otherwise the running agent is asked for a fresh
-conversation. Only once it names a valid new one does Farhelm clear the transcript and update the conversation Restart
-resumes when the agent supports continuing. Opening a new conversation also removes from Up the messages the old
-conversation's agent didn't get or may not have got (R-ATSYP). A refused or failed clear that opens nothing removes
-none. Farhelm never retries the command on a guess. Uploaded files stay on the host, and chips still in the editor stay
-there. If a reconnect leaves a message's fate unknown, the app says so and keeps its text under Up (R-A70GF).
+another clear or manual compaction is under way, while the app is not connected, or, after each connect or reconnect,
+until the conversation has been on screen uncovered (`crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`, R-51AQN),
+Farhelm's `/clear` is refused. Nothing is lost, and a line says what is in the way. When the app refuses `/clear`
+because of work, a message, a permission request, a question, a setting change or another clear, remove that explanation
+once its reason changes or ends, even if something else still blocks the command. Leave other warnings alone and never
+retry the command. Escape ends a turn, takes back a waiting message, refuses a request, puts away a form, and gives up
+on an unanswered setting change or on a clear when the agent allows it (R-ATSYP). Escape shows how to stop the session
+instead during a Claude (Farhelm) clear or when Antigravity (Farhelm) is setting up a new Guarded conversation. In Codex
+(Farhelm) also refuse `/clear` while checking a model or effort switch after a turn. Ask the user to try again shortly.
+Escape cannot cancel that check. It can hold a waiting start for at most two seconds (R-H7VBZ). Without a waiting start,
+`/clear` can remain unavailable until the settings read times out after 60 seconds. Otherwise the running agent is asked
+for a fresh conversation. Only once it names a valid new one does Farhelm clear the transcript and update the
+conversation Restart resumes when the agent supports continuing. Opening a new conversation also removes from Up the
+messages the old conversation's agent didn't get or may not have got (R-ATSYP). A refused or failed clear that opens
+nothing removes none. Farhelm never retries the command on a guess. Uploaded files stay on the host, and chips still in
+the editor stay there. If a reconnect leaves a message's fate unknown, the app says so and keeps its text under Up
+(R-A70GF).
 
 Background work alone does not prevent `/clear`. The new conversation opens with a warning that names what keeps running
 and says that Restart ends it, or Stop where Restart isn't offered. In Codex (Farhelm) only the committed switch counts
@@ -1516,11 +1535,12 @@ and, when submitted, clears any persisted `/model` or `/effort` choices.
 The command menu separates Farhelm's built-in commands from commands the agent advertises with quiet section headers,
 Farhelm's mark versus the session's harness mark, truncation-safe origin pills that stay visible even when long command
 descriptions clip, and screen-reader origin prefixes. When an agent advertises a command sharing a built-in's name (such
-as `/clear`), Farhelm's built-in always lists first and is highlighted by default, so typing the name and pressing Enter
-(with the menu open or closed) runs Farhelm's built-in. Picking the agent's command runs only that command. A submitted
-prompt that comes back stays a message until its first word is edited (R-51AQN).
+as `/clear`), Farhelm's built-in always lists first and is highlighted by default, so a typed name and Enter choose
+Farhelm's built-in, subject to R-G9FHQ even with the menu closed. Picking the agent's command runs only that command. A
+submitted prompt that comes back stays a message until its first word is edited (R-51AQN).
 
-enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::claude_launch_settings_stay_out_of_the_live_menu,
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_is_not_a_default_on_a_fragment,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::claude_launch_settings_stay_out_of_the_live_menu,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_waits_for_the_helm,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::only_a_refusal_settles_a_permission_change_across_a_reconnect,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::a_refused_clear_leaves_an_earlier_one_in_doubt,
@@ -1586,10 +1606,54 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::restart_after_reboot_keeps_the_v
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_and_clear_forget_an_unavailable_effort_after_warning_once,
 test:crates/farhelm/tests/e2e/direct_agents.rs::agent_restart_keeps_the_choices_but_new_sessions_use_the_launch, review
 
+### R-KYVNC: Compact the current conversation
+
+Offer Compact with “Summarize this conversation to free context.” only where the connected agent supports it. The
+summary can cost tokens. Keep the same conversation, history, resume target and permissions. Keep Antigravity's agent
+command and ordinary usage reports. Never ask the model another question to measure context.
+
+Require an idle conversation without pending settings, requests, forms, messages, attachments, recording or other work.
+Accept an explicit pick or Enter on exactly /compact after the choice is visible. No trailing spaces. Do not run
+automatically. A click or an arrow pick followed by Enter can choose the displayed action. Tab fills and Escape
+dismisses. A partial match alone never activates it. Require the same presentation after a paste. Keep returned,
+recalled, retracted and dictated messages literal until a first-word edit (R-51AQN). Never substitute the action for a
+picked agent command, a submitted prompt or a replay, or send an unavailable pick as text.
+
+Check readiness and the current run and conversation again on the host. Include minimized forms, pending uploads, staged
+next-turn choices, unconfirmed changes and background work in the checks where known. Explain what prevents the action,
+including how to use a pending choice first. Keep the draft on refusal. On acceptance consume only the unchanged command
+in the requesting editor. Keep later edits and other viewers' drafts.
+
+From submission until resolution refuse another Compact, Clear, setting changes, sends, steering and Queue in this
+conversation. Keep editing, Stop and real requests available. Hide Queue and steering hints. Recheck dictation before
+sending and keep a recording that cannot go out. Never schedule a send for later. Do not affect other conversations or
+exchanges between an agent and its subagents.
+
+Show one accessible outcome near the editor even when scrolled up. Distinguish success without a reading from failure.
+Explain the next safe step. If the outcome is uncertain say it may have compacted. Reconnect to the current operation
+and never replay the action. A missing answer must have a bounded wait.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_arrow_waits_for_a_visible_highlight,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_recovery_without_messages_or_a_meter,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_stop_precedes_an_overlapping_turn,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_explains_a_disconnected_enter,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_advice_belongs_to_one_conversation,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_reconnect_matches_the_submission,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_retires_automatic_dictation_send,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_requires_a_presented_draft,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_keeps_edits_and_correlates_refusals,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_blocks_submissions_and_keeps_stop,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_refuses_pending_settings_and_uploads,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::compact_requires_the_idle_target_and_a_saved_admission,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::saved_metadata_cannot_enable_compaction_on_acp
+
 ### R-3VV6W: Context beside the prompt
 
-Codex shows the latest call's token count as a proxy for context used. Keep a valid reading through supervisor updates
-when it fits, subject to the usual reset and size limits. The count includes instructions and can lag the conversation.
+Codex shows the latest call's token count as a proxy for context used. After a verified manual compaction Codex can show
+its reported estimate. Claude can show the SDK estimate against its effective window. Mark these readings as estimates.
+Keep a valid reading through supervisor updates when it fits, subject to the usual reset and size limits. The count
+includes instructions and can lag the conversation.
 
 Show how much of the context window the agent last reported using, as `Context 42%`. Divide tokens used by the reported
 capacity and round the percentage down. Show eight segments to its left at every level that fits (R-F20D9). Round the
@@ -1602,13 +1666,22 @@ Keep that reading fixed while the help is open. Withhold or dismiss the help if 
 Expose the current counts on demand through the strip even where only assistive technology can read them. Add no Tab
 stop or announcements.
 
-Hide the reading while disconnected, starting or closed. On reconnect wait for the new attachment's snapshot or a later
-update. A new run (including Restart), a new conversation, a change of active model (or one the user gave up waiting
-for, which the agent may still have made) or lost output requires a fresh reading. Leave it out when unavailable,
-including when other data needs the space in the session metadata (R-MG4R6). Omit input and output totals and the
-compaction marker.
+Show an estimate as `Context ~13%`. On hover and for assistive technology use “Estimated context · 34,498 of 258,400
+tokens” with the actual counts. For Claude add “Based on Claude’s effective context window.” Apply the same treatment on
+later Claude readings. Keep the old reading until compaction starts, then withdraw even frozen help. On success show the
+new reading by completion or say “Conversation compacted. Context usage unavailable.” Leave the meter absent after
+uncertainty until a fresh report. A refused start leaves it alone.
 
-enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::context_uses_only_the_space_left_on_the_strip,
+Hide the reading while disconnected, starting, compacting or closed. On reconnect wait for the new attachment's snapshot
+or a later update. A new run (including Restart), a new conversation, a change of active model (or one the user gave up
+waiting for, which the agent may still have made) or lost output requires a fresh reading. Leave it out when
+unavailable, including when other data needs the space in the session metadata (R-MG4R6). Omit input and output totals
+and the compaction marker.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::context_estimates_keep_the_source_with_the_frozen_counts,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::compacting_withdraws_even_frozen_context_help,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::context_uses_only_the_space_left_on_the_strip,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::codex_context_survives_reattach_and_idle,
 test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::context_reports_the_latest_call_only,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::context_keeps_its_eight_segments_through_changes_of_level,

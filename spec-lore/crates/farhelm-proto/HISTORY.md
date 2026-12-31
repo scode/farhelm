@@ -22,6 +22,11 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 
 ## Protocol changelog
 
+- 2026-12-31 (R-MG4R6, R-6A50T, R-77XBE, R-BHMV9) Protocol 133 distinguishes manual Compact from a prompt and from
+  Clear. Older peers cannot decode the request, Stop target or refusal. A viewer ignoring the new metadata could also
+  offer to send during compaction or show an estimate as an ordinary report. The operation and reading travel together
+  so a reconnect can recover the outcome without replaying the command. Source is the `context-after-compact` plan.
+
 - 2026-12-29 (R-CVRP0, R-1QASV, R-GHG95) Protocol 129 adds `RestartNeedsStopConsent`. A target can start work while the
   approval card waits. The helm needs to recognize that refusal across builds to suggest `--stop-if-running` without
   depending on the wording of a `Conflict`. Source is the `agent-cli-ergonomics` plan.

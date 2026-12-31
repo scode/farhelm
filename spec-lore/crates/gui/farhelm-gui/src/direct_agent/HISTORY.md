@@ -2,6 +2,13 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Manual compaction
+
+- 2026-12-31 (R-51AQN, R-P8XKC, R-F20D9, R-DBDAA, R-CZFGC, R-A70GF) The maintainer chose to keep typing available while
+  compaction pauses submission. Wait for acceptance before consuming the draft and aim Stop at the operation on screen.
+  An exact command needs its own visible choice even after paste. Leave room for an estimate sign, and withdraw frozen
+  counts when the old context is being replaced.
+
 ## Chat diagnostics
 
 - 2026-12-29 (R-1S9PD, R-F20D9) Repeating the closed agent's status after a file drop looked like the same message shown

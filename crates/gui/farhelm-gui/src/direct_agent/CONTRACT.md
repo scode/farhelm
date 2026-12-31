@@ -79,30 +79,31 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   Table content escapes tabs too.
 - R-MVNCQ: The experimental notice comes only from the session's launch harness being experimental, never from a
   harness's name.
-- R-P8XKC: In the editor Enter sends the prompt (completed attachments alone count) or runs a picked row or a typed
-  built-in. It never answers a permission request. Tab into the answers selects nothing. Enter there requires an arrow
-  choice (R-N40W8). With the menu open Enter runs its highlight only when R-51AQN's presentation and availability checks
-  pass. A still-matching typed fragment reopens the menu on Enter only after a close without Escape, with room and no
-  blocking form waiting. Once R-51AQN's presentation checks leave Enter to the draft, outside a history walk, Enter on
-  typed bare `/model` or `/effort`, trailing spaces included, opens choices even after Escape or explains what prevents
-  it, sending nothing. Shift+Enter breaks the line unless dictation takes it (R-6VHWT). A drawn menu replaces the
-  strip's ordinary hint with its own in a fixed foot wherever it fits with a whole row (R-51AQN), even with settings or
-  queued prompts. It names Enter and Tab only with a highlight, otherwise just Esc. The permission menu has only its own
-  key line while a mode can be chosen. Dictation hides the ordinary and menu hints, not the steering hint, until the
-  user sends or cancels or something interrupts it. A blocking form (R-YC4WY) prevents prompt sends and hides the send
-  hint. Refuse `/clear`, `/model` and `/effort` locally during that wait, even with a value. Keep the draft and explain
-  that the question comes first. A minimized optional form leaves sending and its hint alone, including voice auto-send.
-  With the form open Enter is the form's unless focus is in the permission answers (R-N40W8). Require review and
-  explicit Submit for consequential answers. During a steerable turn, show and announce that Enter steers and Ctrl+Enter
-  queues, alongside a Queue button, even when settings fill the strip. With `Steer`, keep the draft if the shown
-  destination changed and require confirmed audio support before recording and again before auto-send. Keep the
-  recording for manual submission if the voice checks below fail. A child permission request alone blocks voice
-  auto-send but leaves manual starts, steering and Queue available. Reserve the single-line `/permission` built-in and
-  require the disclosed choice (R-51AQN). While Replace holds the editor read-only (R-DEXZZ, R-0HQSX), Enter, Ctrl+Enter
-  and Queue neither send nor run commands. Hide Queue and all send, steering and menu hints. On hover explain that the
-  draft can still be copied. When neither Replace nor a blocking form intervenes, Claude (Farhelm) without live choices
-  keeps typed `/model` and `/effort` attempts with or without a value, keeps their files and points to Restart with…
-  without sending anything.
+- R-P8XKC: During manual compaction keep editing available but refuse desktop sends, steering and Queue before
+  submission. Explain the wait and retain drafts, files and recordings. Otherwise in the editor Enter sends the prompt
+  (completed attachments alone count) or runs a picked row or a typed built-in. It never answers a permission request.
+  Tab into the answers selects nothing. Enter there requires an arrow choice (R-N40W8). With the menu open Enter runs
+  its highlight only when R-51AQN's presentation and availability checks pass. A still-matching typed fragment reopens
+  the menu on Enter only after a close without Escape, with room and no blocking form waiting. Once R-51AQN's
+  presentation checks leave Enter to the draft, outside a history walk, Enter on typed bare `/model` or `/effort`,
+  trailing spaces included, opens choices even after Escape or explains what prevents it, sending nothing. Shift+Enter
+  breaks the line unless dictation takes it (R-6VHWT). A drawn menu replaces the strip's ordinary hint with its own in a
+  fixed foot wherever it fits with a whole row (R-51AQN), even with settings or queued prompts. It names Enter and Tab
+  only with a highlight, otherwise just Esc. The permission menu has only its own key line while a mode can be chosen.
+  Dictation hides the ordinary and menu hints, not the steering hint, until the user sends or cancels or something
+  interrupts it. A blocking form (R-YC4WY) prevents prompt sends and hides the send hint. Refuse `/clear`, `/model` and
+  `/effort` locally during that wait, even with a value. Keep the draft and explain that the question comes first. A
+  minimized optional form leaves sending and its hint alone, including voice auto-send. With the form open Enter is the
+  form's unless focus is in the permission answers (R-N40W8). Require review and explicit Submit for consequential
+  answers. During a steerable turn, show and announce that Enter steers and Ctrl+Enter queues, alongside a Queue button,
+  even when settings fill the strip. With `Steer`, keep the draft if the shown destination changed and require confirmed
+  audio support before recording and again before auto-send. Keep the recording for manual submission if the voice
+  checks below fail. A child permission request alone blocks voice auto-send but leaves manual starts, steering and
+  Queue available. Reserve the single-line `/permission` built-in and require the disclosed choice (R-51AQN). While
+  Replace holds the editor read-only (R-DEXZZ, R-0HQSX), Enter, Ctrl+Enter and Queue neither send nor run commands. Hide
+  Queue and all send, steering and menu hints. On hover explain that the draft can still be copied. When neither Replace
+  nor a blocking form intervenes, Claude (Farhelm) without live choices keeps typed `/model` and `/effort` attempts with
+  or without a value, keeps their files and points to Restart with… without sending anything.
 - R-F20D9: Fold each uninterrupted stretch of thoughts and tool calls in a turn into one initially closed work-group row
   showing live counts (or `Thinking` / `Tool details`) and an inline amber failure count, settling on a matching normal
   turn end with a known duration to `Worked for <compact>` for a single uncut group or `Turn <compact>` on the last
@@ -135,25 +136,26 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   ready/lost, and closed surfaces replace the editor with a calm status line and leave the draft available to copy. On
   loss say Farhelm can't reconnect and suggest Restart if offered, otherwise Replace. Promise no way back on exit or
   failed setup. After a reboot show the last known waiting messages with Copy and mark uncertain delivery. While
-  connected, the activity line above the editor shows what became of the user's stop while the turn it was for still
-  runs, else a ready agent's waiting request, else its blocking or open form, else a turn's current operation, else
-  `Sending` for a prompt on its way to an idle agent, else a setting change or `/clear` unanswered for a second, on one
-  line, with the open turn's time beside its status and a selected tool call's time after five seconds (detail). For an
-  idle, ready agent with none of these it is not drawn, and the lit elbow and an accessible `Ready` say so. Show a
-  pending or unverified pair on the strip. Follow R-QHC43 for its qualifier, keeping the status accessible even where
-  only the pair fits. Lead the permanent ribbon with the known launch agent, after any picked command. Use bold prompt
-  green on dark green for the name, with its decorative mark where available and space permits. Keep the full name
-  accessible once even when hidden. Give Model, Effort and Permissions the same normal terminal foreground and weight
-  and keep supplied spelling. Stack labels above values before cutting the pill and then values. Drop the logo before
-  shortening or hiding the name last (detail). Fit context only in spare rule space, dropping its gauge first, then the
-  whole reading (R-3VV6W). Shrink permission details before scrolling options to keep the draft or open form visible.
-  For R-3WY57's reply ages and live and frozen turn, tool, subagent and approval times, use one shared clock at a time
-  and expose values on demand (detail). Pin subagents above the line. Show confirmed background work on an otherwise
-  idle agent. An optional form keeps Answer on the line even between turns unless a permission request waits. Each
-  undelivered prompt's warning quotes its start where available, says whether it might have reached the agent and counts
-  the prompt's files. For a lasting refusal (R-48MNQ) the card holds no pulse or spinner handle and draws no spinner
-  even under reduced motion. Inset each work summary and its expanded contents together where space permits. Keep reply
-  bullets aligned and preserve the narrow-pane failure indication.
+  connected, the activity line above the editor shows what became of the user's stop while its turn or manual compaction
+  is outstanding, else a ready agent's waiting request, else its blocking or open form, else `Compacting…` during manual
+  compaction (R-KYVNC), else a turn's current operation, else `Sending` for a prompt on its way to an idle agent, else a
+  setting change or `/clear` unanswered for a second, on one line, with the open turn's time beside its status and a
+  selected tool call's time after five seconds (detail). For an idle, ready agent with none of these it is not drawn,
+  and the lit elbow and an accessible `Ready` say so. Show a pending or unverified pair on the strip. Follow R-QHC43 for
+  its qualifier, keeping the status accessible even where only the pair fits. Lead the permanent ribbon with the known
+  launch agent, after any picked command. Use bold prompt green on dark green for the name, with its decorative mark
+  where available and space permits. Keep the full name accessible once even when hidden. Give Model, Effort and
+  Permissions the same normal terminal foreground and weight and keep supplied spelling. Stack labels above values
+  before cutting the pill and then values. Drop the logo before shortening or hiding the name last (detail). Allow for
+  the estimate sign. Fit context only in spare rule space, dropping its gauge first, then the whole reading (R-3VV6W).
+  Shrink permission details before scrolling options to keep the draft or open form visible. For R-3WY57's reply ages
+  and live and frozen turn, tool, subagent and approval times, use one shared clock at a time and expose values on
+  demand (detail). Pin subagents above the line. Show confirmed background work on an otherwise idle agent. An optional
+  form keeps Answer on the line even between turns unless a permission request waits. Each undelivered prompt's warning
+  quotes its start where available, says whether it might have reached the agent and counts the prompt's files. For a
+  lasting refusal (R-48MNQ) the card holds no pulse or spinner handle and draws no spinner even under reduced motion.
+  Inset each work summary and its expanded contents together where space permits. Keep reply bullets aligned and
+  preserve the narrow-pane failure indication.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: On every platform opening a qualifying web label with a primary click requires full, presented, uncovered
@@ -183,14 +185,15 @@ new set takes that same surface and lease without opening another direct-agent s
 the ordinary rules (R-5H8MK, R-7HFD2).
 
 Only protection keeps the whole set. The pane parks it while an outbox entry can still settle on this attachment
-(including a take-back or a returned prompt awaiting placement), an answer to a form is on its way (R-YC4WY), or a note
-names or counts returned prompts outside the editor. The history and the outbox outlive the surface (R-F8PMQ, R-A70GF),
-so it can work out the note again. On a run that can take prompts the note stays until the user's next send and parks
-the set on every switch until then. A run that takes none (ended, failed to set up, or lost its protocol session)
-refuses every send, so its note keeps a set already parked until the user returns but doesn't park it on a later switch.
-Losing a place among the five never ends protection. Returning while protected reuses the whole set, including its
-attached shell tabs. When protection ends out of view, release the rest of the set and keep the surface only if still
-recent. A late settlement callback can release only the parked owner it watched.
+(including a take-back or a returned prompt awaiting placement), a submitted Compact still awaits acceptance or refusal
+(R-KYVNC), an answer to a form is on its way (R-YC4WY), or a note names or counts returned prompts outside the editor.
+The history and the outbox outlive the surface (R-F8PMQ, R-A70GF), so it can work out the note again. On a run that can
+take prompts the note stays until the user's next send and parks the set on every switch until then. A run that takes
+none (ended, failed to set up, or lost its protocol session) refuses every send, so its note keeps a set already parked
+until the user returns but doesn't park it on a later switch. Losing a place among the five never ends protection.
+Returning while protected reuses the whole set, including its attached shell tabs. When protection ends out of view,
+release the rest of the set and keep the surface only if still recent. A late settlement callback can release only the
+parked owner it watched.
 
 The note about actions that a reconnect cut off (R-A70GF) doesn't park the set, even when it names a message, and
 neither does anything kept only for that note. It is kept outside the surface (R-F8PMQ) and checked again when the
@@ -283,10 +286,10 @@ match the requested clear, give the held prompts back even on a single advance. 
 prompts back as unsent and explain that the conversation changed again. Send the held prompts to it in order once the
 surface is live and no longer inert, even during setup. Give them back instead if another Farhelm installation takes
 over the host (leaving ordinary network disconnects holding them), if the run closes, if the run or conversation changes
-again, or if another clear is already waiting for a conversation or starts before they go out. Prompts typed during that
-setup go straight to the host too. Keep them held on the same run and number while the clear still waits. Give them back
-in every other case, including a refused clear or one that ends without a new snapshot. A prompt the host has no room
-for comes back too.
+again, if another clear is already waiting for a conversation or starts before they go out, or if manual compaction is
+outstanding when they would go out (R-KYVNC). Prompts typed during that setup go straight to the host too. Keep them
+held on the same run and number while the clear still waits. Give them back in every other case, including a refused
+clear or one that ends without a new snapshot. A prompt the host has no room for comes back too.
 
 Giving prompts back puts the oldest into the open surface's empty, editable box, including its chips under the names
 they showed and its recordings (R-Q6JN1). For a take-back from a queue listing, use the retained chip names for the
@@ -364,6 +367,7 @@ test:tests.rs::a_cut_off_prompt_offers_up_except_while_the_menu_takes_it,
 test:tests.rs::a_returned_prompts_hint_follows_the_request_and_the_draft,
 test:tests.rs::a_blank_return_does_not_offer_up_for_unrelated_history,
 test:tests/action_notes.rs::stops_follow_the_target_across_both_kinds_of_break,
+test:tests/action_notes.rs::an_early_compact_stop_waits_for_its_own_request,
 test:tests/action_notes.rs::a_take_back_reports_delivery_without_stopping_again,
 test:tests/action_notes.rs::prompt_stops_use_the_newest_sent_record,
 test:tests/action_notes.rs::a_prompt_stop_can_still_name_the_older_turn,
@@ -587,15 +591,17 @@ A drawn menu shows its own hint in a non-scrolling foot, whatever the strip hold
 whole row (R-51AQN). It says Esc closes the menu, and only with a highlight what Enter and Tab do. The permission menu
 has no foot hint. It keeps its own line of keys while a mode can be chosen.
 
-Enter runs the highlighted row or holds back as R-51AQN says. On a typed part of a command whose menu went away without
-Escape it opens the menu again and does nothing else, where there is room. While a blocking form waits it says so
-instead (R-YC4WY). Otherwise Enter goes by what the draft is (R-51AQN). A picked row runs. A message that came back or
-was dictated goes to the agent. Typed text that is one line and exactly `/clear`, or `/model`, `/effort` or
-`/permission` with or without a value (trailing spaces aside), runs that command. Send any other text as typed, even a
-built-in's name with a line break (U+2028 and U+2029 included) or with spaces before its slash. A completed attachment
-alone is a prompt for Enter, sent as above. Enter in the editor never answers a permission request, even on a second
-press long after sending. Tab into the answers leaves none selected. Enter there requires a choice made with Up or Down
-(R-N40W8).
+During manual compaction hide Queue and steering hints. Keep the editor available under the usual focus and form rules.
+Recheck on voice completion. Never send automatically after the wait. Otherwise Enter runs the highlighted row or holds
+back as R-51AQN says. On a typed part of a command whose menu went away without Escape it opens the menu again and does
+nothing else, where there is room. While a blocking form waits it says so instead (R-YC4WY). Otherwise Enter goes by
+what the draft is (R-51AQN). A picked row runs. A message that came back or was dictated goes to the agent. Typed text
+that is one line and exactly `/clear`, or `/model`, `/effort` or `/permission` with or without a value (trailing spaces
+aside), runs that command. Exact `/compact` requires live support and a deliberate choice under R-51AQN. Send any other
+text as typed, even a built-in's name with a line break (U+2028 and U+2029 included) or with spaces before its slash. A
+completed attachment alone is a prompt for Enter, sent as above. Enter in the editor never answers a permission request,
+even on a second press long after sending. Tab into the answers leaves none selected. Enter there requires a choice made
+with Up or Down (R-N40W8).
 
 From when the microphone opens until the user sends or cancels, or something interrupts it, show neither the ordinary
 nor the menu hint, visibly or to assistive technology: Escape then cancels the dictation (R-Y35VV). The steering hint
@@ -619,7 +625,9 @@ submits where the screen has a Submit, except on a consequential review (R-K1HWE
 Enter acts only there (R-N40W8). Shift+Enter breaks a line in a plain text field or write-in. An optional question
 starts minimized. While it stays there, Enter, Queue, the slash menu and its shortcuts keep their ordinary meanings.
 
-enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_reopens_before_consent,
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_blocks_submissions_and_keeps_stop,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_reopens_before_consent,
 test:tests/questions.rs::a_blocking_form_keeps_typed_setting_values,
 test:tests/slash_menu.rs::a_blocking_form_preserves_the_model_pick,
 test:tests/slash_menu.rs::a_full_strip_leaves_the_menus_keys_visible,
@@ -881,15 +889,19 @@ number of files (R-ACCKR).
 Startup (R-0STE1): the activity line reads `Connecting…` while an attachment catches up, then `Ended` once the agent
 exits, and otherwise says what became of a stop (below), or follows the phase: `◐ Starting…` (even while a launch
 prompt's turn already runs), `✕ Setup failed`, or `✕ Agent connection lost`, and for a ready agent a waiting permission
-request, else a blocking or open form, else the turn's own activity while a turn runs, else `Sending`, else a change
-unanswered for a second (both below), else `Working · N in background` for confirmed background work. With no root turn
-there is no turn number or turn time. Otherwise the agent is idle and ready, before and after turns alike (a queued
-prompt does not change it). Keep `Ready` accessible. Draw that line only if an optional question needs its Answer
-button, otherwise leave no gap. The elbow is dim until the agent is ready. Without an editor in view there is none. The
-current run starts after the last Restart separator. Its checkout-preparation notices (R-20EX4) hide once the agent is
-ready or lost, and an earlier run's always do. While the stream is stopped on an error band, the activity line reads
-`Not connected`, with no operation, plan or count, except that an ended, failed or lost agent keeps its own words. Once
-it is attaching again it reads `Connecting…` for any agent.
+request, else a blocking or open form, else `Compacting…` during manual compaction, else the turn's own activity while a
+turn runs, else `Sending`, else a change unanswered for a second (both below), else `Working · N in background` for
+confirmed background work. With no root turn there is no turn number or turn time. Otherwise the agent is idle and
+ready, before and after turns alike (a queued prompt does not change it). Keep `Ready` accessible. Draw that line only
+if an optional question needs its Answer button, otherwise leave no gap. The elbow is dim until the agent is ready.
+Without an editor in view there is none. The current run starts after the last Restart separator. Its
+checkout-preparation notices (R-20EX4) hide once the agent is ready or lost, and an earlier run's always do. While the
+stream is stopped on an error band, the activity line reads `Not connected`, with no operation, plan or count, except
+that an ended, failed or lost agent keeps its own words. Once it is attaching again it reads `Connecting…` for any
+agent.
+
+For manual compaction show `Stopping` from the first stop press. Use the same ten-second warning as for a turn only
+while the agent confirms the operation is running. Forget the press when the operation ends or the attachment changes.
 
 Once the user has asked to stop the open turn, or a prompt whose turn is about to start, show `Stopping`, ahead of the
 agent's start, of any request or form and of the operation (R-P2FZ3). A prompt that will only wait in the queue is no
@@ -902,13 +914,14 @@ with its turn, when its prompt turns out queued or refused, and with the attachm
 stop that named only a prompt still unsettled gives way to a change unanswered for a second (below), which the next
 Escape gives up.
 
-Otherwise, for a ready agent, show the operation on one line in this order (R-P2FZ3). Only the permission request and
-the form can appear without a running turn.
+Otherwise, for a ready agent, show the operation on one line in this order (R-P2FZ3). A permission request, a form or
+manual compaction can appear without a running turn.
 
 - A pending permission request takes precedence on the line (`Waiting for your answer`). Keep an open form visible and
   editable alongside the request (R-YC4WY).
 - A blocking or open form comes next (R-YC4WY). Show `Question`, `Questions` or `Review answers` while it is open. Only
   a blocking form says `Waiting for your answer` while put away. Each includes the agent's name.
+- Show `Compacting…` before any overlapping turn, without a turn time or completion row (R-KYVNC).
 - Show the most recently reported unfinished tool's action and first title line. Consider the whole current run,
   including calls carried across a prompt (R-7SXR6). Take the latest report per stream ID before excluding finished
   calls, so a repeated start neither counts twice nor resurfaces after a finish. An output gap or other lost-continuity
@@ -1031,7 +1044,7 @@ labels, with any queued count beside them, take at most the size of the compact 
 (R-Q52B9). A tick never changes the strip's height.
 
 Fit the strip without context first. In the rule left over, align the reading (R-3VV6W) to the right edge or, when
-prompts are queued, one cell clear of `N queued`. Measure `Context 100%` at the strip's value size, including gaps and
+prompts are queued, one cell clear of `N queued`. Measure `Context ~100%` at the strip's value size, including gaps and
 the eight segments (5 by 9 px with 2 px between at reference size, then one cell before the text). Drop the segments
 first and the whole reading next. Never cut a number, reflow the strip or change its height for context. Keep the exact
 counts accessible even when the reading doesn't fit.
@@ -1052,7 +1065,8 @@ the answers joined with `·` for several, or `Question declined`, `Question dism
 `Question withdrawn, no answer sent` with the question. Opened, it lists every field with all of its options, what was
 sent and what was skipped, and for a form nobody answered only its message.
 
-enforced_by: test:tests/work.rs::a_running_command_previews_the_latest_output_until_it_succeeds,
+enforced_by: test:tests/strip.rs::context_uses_only_the_space_left_on_the_strip,
+test:tests/work.rs::a_running_command_previews_the_latest_output_until_it_succeeds,
 test:tests.rs::a_lost_connection_names_the_current_way_forward,
 test:transcript.rs::empty_tool_drawers_say_whether_details_can_still_arrive,
 test:transcript.rs::thought_markup_starts_at_the_first_visible_line,

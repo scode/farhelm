@@ -104,7 +104,7 @@ Rules for changing the session cache, the list builder (`crates/farhelm-helm/src
 - R-QFDQ8: The terminal clearing path reads only frame tag and mouse fields (a direct-agent input's `t` tag alone) and
   clears on its own per-session task (one at a time, retry no sooner than 5 s after failure), so typing never waits on
   the database; the relay forwards the frame unchanged (R-4DZA6). The same input verdict resets host idle time in memory
-  (R-AM9XZ).
+  (R-AM9XZ). A forwarded manual compaction counts even on later refusal.
 - R-7GK73: Every blocked-mark removal ends in `attention::cleared_marks` (revision bump, blocked-alert withdrawal);
   host-entry removal cascades instead, so per-session state hung there must also drop with the host.
 - R-1CJ8X: Both attention kinds and each counted terminal input frame go to `Alerts::note_attention`, which withdraws
@@ -509,18 +509,20 @@ held do not. To tell them apart the path reads only the frame's tag and mouse fi
 forwards the frame whole and unchanged whatever the verdict (R-4DZA6). Each counted frame also goes to the ntfy sender's
 attention hook, which withdraws the session's held waiting and blocked alerts during their grace period (R-1CJ8X).
 
-On a direct-agent stream the path reads only the message's `t` tag, never the prompt text, permission or question
-answer, or setting: `send_prompt`, `respond_permission`, `respond_question`, `stop` and `new_conversation` count,
-`set_config_option` and `set_mode` do not, and an undecodable message does not. `respond_question` counts whether it
-submits, declines or cancels, which the path doesn't read. `stop` counts whatever its target, including a waiting
-prompt. The path doesn't read that target. The verdict runs on the same non-blocking per-session path as a grid frame's.
-A `/clear` that restores permissions comes through the permission route instead and starts that path itself (R-X79PX).
+On a direct-agent stream the path reads only the message's `t` tag, never the prompt text, permission or question answer
+or setting. `send_prompt`, `respond_permission`, `respond_question`, `stop`, `new_conversation` and `compact` count when
+forwarded, even on later refusal. `set_config_option` and `set_mode` do not, and an undecodable message does not.
+`respond_question` counts whether it submits, declines or cancels, which the path doesn't read. `stop` counts whatever
+its target, including a waiting prompt or a manual compaction. The path doesn't read that target. The verdict runs on
+the same non-blocking per-session path as a grid frame's. A `/clear` that restores permissions comes through the
+permission route instead and starts that path itself (R-X79PX).
 
 The same verdict resets the host's idle clock (R-AM9XZ). Recording input takes no database or fleet feed write. An
 attention route call, including a switch to a session, does not count as terminal input.
 
 enforced_by: test:crates/farhelm-helm/src/attention.rs::terminal_clears_run_one_at_a_time_and_space_out_retries,
 test:crates/farhelm-helm/src/attention.rs::only_counted_input_resets_host_idle_time_without_a_feed_bump,
+test:crates/farhelm-helm/src/ntfy_tests.rs::attention_keeps_a_held_alert_from_being_sent,
 test:crates/farhelm-helm/src/attention.rs::only_acting_on_the_agent_counts_as_direct_attention,
 test:crates/farhelm-helm/src/attention.rs::every_direct_agent_input_variant_has_a_known_tag
 

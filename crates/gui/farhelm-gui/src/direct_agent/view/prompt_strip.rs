@@ -28,7 +28,7 @@
 //!
 //! The strip's height is part of the editor's and the form's budgets, so [`StripFit`] is the one place that knows it.
 
-use farhelm_proto::direct_agent::{ConfigOption, ContextUsage};
+use farhelm_proto::direct_agent::{ConfigOption, ContextSource, ContextUsage};
 use gpui::{Bounds, PathBuilder};
 
 use super::*;
@@ -400,6 +400,7 @@ pub(super) struct Strip {
     /// The editor's keys, only where there is no pick, setting or queue to show.
     hint: Option<&'static str>,
     context: Option<ContextUsage>,
+    context_owner: &'static str,
     help: bool,
     clearance: Option<Rc<crate::components::HelpClearance>>,
 }
@@ -436,18 +437,24 @@ struct ContextFit {
     gauge: bool,
     segment: Pixels,
     gap: Pixels,
+    /// The reading was invalidated since this frame was drawn, even if another has already arrived.
+    withdraw_help: bool,
+    /// A replacement can draw before the old owner's deferred dismissal.
+    /// Give it a separate bounds tracker so it cannot revive a stale card.
+    owner: &'static str,
 }
 
 impl ContextFit {
-    /// Reserve the widest reading so a tick can never change which parts of the strip fit. The caller already
-    /// allowed for the minimum rule and the usual gap to the queue count, if present.
+    /// Reserve room for the estimate mark even on a reported count. A change in source alone
+    /// must leave the gauge in place. The caller allowed for the minimum rule and the usual
+    /// gap to the queue count, if present.
     fn fit(spare: Pixels, text: Pixels, has_end: bool, window: &Window) -> Option<Self> {
         let width = |words: &'static str| {
             terminal_width(window, words.into(), text, gpui::FontWeight::NORMAL)
         };
         let cell = width("0");
         let extra = if has_end { cell - px(END_GAP) } else { px(0.) };
-        let label = cell + width("Context 100%") + extra;
+        let label = cell + width("Context ~100%") + extra;
         if spare < label {
             return None;
         }
@@ -460,6 +467,8 @@ impl ContextFit {
             gauge,
             segment,
             gap,
+            withdraw_help: false,
+            owner: CONTEXT_ID,
         })
     }
 }
@@ -479,7 +488,8 @@ fn filled(percent: usize) -> usize {
     }
 }
 
-/// Hover and assistive technology get the same exact counts, even for a nonzero reading displayed as 0%.
+/// Hover and assistive technology get the same counts and the same qualification. Even when
+/// the percentage rounds down to zero, keep the full numerator here.
 fn context_label(usage: ContextUsage) -> SharedString {
     let grouped = |n: u64| {
         let mut digits = n.to_string();
@@ -489,8 +499,16 @@ fn context_label(usage: ContextUsage) -> SharedString {
         }
         digits
     };
+    let (title, note) = match usage.source {
+        ContextSource::Reported => ("Context", ""),
+        ContextSource::CodexEstimate => ("Estimated context", ""),
+        ContextSource::ClaudeEstimate => (
+            "Estimated context",
+            ". Based on Claude’s effective context window.",
+        ),
+    };
     format!(
-        "Context · {} of {} tokens",
+        "{title} · {} of {} tokens{note}",
         grouped(usage.used),
         grouped(usage.size)
     )
@@ -516,6 +534,10 @@ fn context_reading(
         _ => tone_color(Tone::Dim),
     };
     let label = context_label(usage);
+    let marker = match usage.source {
+        ContextSource::Reported => "",
+        ContextSource::CodexEstimate | ContextSource::ClaudeEstimate => "~",
+    };
     let group = div()
         .id(CONTEXT_ID)
         .debug_selector(|| CONTEXT_ID.into())
@@ -549,11 +571,11 @@ fn context_reading(
                     })),
             )
         })
-        .child(format!("Context {percent}%"));
+        .child(format!("Context {marker}{percent}%"));
     let help = help.then(|| HoverHelp::tooltip(label).avoiding(clearance));
     with_hover_help(
         group,
-        &CONTEXT_ID.into(),
+        &fit.owner.into(),
         help.as_ref(),
         false,
         None,
@@ -564,10 +586,20 @@ fn context_reading(
 }
 
 impl StripFit {
+    /// Stream delivery has no window. Save the withdrawal on the last drawn meter so the
+    /// next frame can dismiss its hover even if a new reading already fits there.
+    pub(super) fn withdraw_context_help(&mut self) {
+        if let Some(context) = &mut self.context {
+            context.withdraw_help = true;
+        }
+    }
+
     /// Withdraw help in the frame the pill or context group goes away. A request may arrive in that same batch.
     pub(super) fn replace(&mut self, next: Self, window: &mut Window, cx: &mut App) {
-        if self.context.is_some() && next.context.is_none() {
-            crate::components::withdraw_hover_help(CONTEXT_ID, window, cx);
+        if let Some(old) = self.context
+            && (old.withdraw_help || next.context.is_none())
+        {
+            crate::components::withdraw_hover_help(old.owner, window, cx);
         }
         if self.pick > px(0.) && next.pick == px(0.) {
             crate::components::withdraw_hover_help(PICK_ID, window, cx);
@@ -721,7 +753,9 @@ impl Strip {
         };
         let context = |spare, text| {
             self.context.filter(|_| width > px(0.))?;
-            ContextFit::fit(spare, text, self.queued.is_some(), window)
+            let mut fit = ContextFit::fit(spare, text, self.queued.is_some(), window)?;
+            fit.owner = self.context_owner;
+            Some(fit)
         };
         let pick = self.pick.as_ref().map_or(px(0.), |pick| pick.width);
         let measured = self.measure(secondary, window);
@@ -1479,6 +1513,7 @@ impl DirectAgentView {
         let hint = (pick.is_none()
             && menu.is_none()
             && hint_fits
+            && !self.compacting()
             && !crate::voice::controller::active(cx)
             && !self.blocking_question()
             && !self.dock_open()
@@ -1499,11 +1534,19 @@ impl DirectAgentView {
             queued,
             hint,
             // A reconnect keeps the old transcript until the new attachment supplies its own snapshot.
-            context: self
-                .transcript
-                .meta()
-                .context
-                .filter(|_| self.is_live() && self.ready() && self.closed().is_none()),
+            context: self.transcript.meta().context.filter(|_| {
+                self.is_live()
+                    && self.ready()
+                    && self.closed().is_none()
+                    && !self.transcript.meta().compacting()
+            }),
+            // Alternate only for replacement within a frame. Ordinary
+            // readings keep the same hover and its frozen counts.
+            context_owner: match self.strip_fit.context {
+                Some(old) if !old.withdraw_help => old.owner,
+                Some(old) if old.owner == CONTEXT_ID => "direct-agent-context-replacement",
+                _ => CONTEXT_ID,
+            },
             help: !self.inert,
             clearance: self.context_clearance.clone(),
         }

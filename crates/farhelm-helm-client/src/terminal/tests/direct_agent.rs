@@ -580,9 +580,8 @@ async fn each_detach_code_stops_or_reattaches_a_direct_agent_stream_as_the_polic
 /// it back (R-A70GF). A retraction is stamped the same way (R-GTBE3). One aimed at the queue the first attachment
 /// showed must not reach the supervisor on the next.
 ///
-/// Spec: after a drop and a reattach, a group stamped for the first attachment (a prompt and a retraction) never
-/// reaches the helm, and a group stamped for the second (a prompt, a retraction and a cancel) arrives whole and in
-/// order.
+/// After a drop and a reattach, the first attachment's prompt, retraction and Compact never reach the helm.
+/// The second group's commands arrive in order, including the Stop aimed at that particular compaction.
 #[tokio::test]
 async fn a_prompt_reaches_only_the_attachment_it_was_stamped_for() {
     tokio::time::timeout(Duration::from_secs(60), async {
@@ -605,7 +604,20 @@ async fn a_prompt_reaches_only_the_attachment_it_was_stamped_for() {
                 prompt_id: id.into(),
             },
         };
-        handle.input(Attachment(1), vec![prompt("stale"), take_back("first")]);
+        let compact = |id: &str| DirectAgentInput::Compact {
+            request_id: id.into(),
+            run: farhelm_proto::FailedRun::Id([1; 16]),
+            conversation: 1,
+        };
+        let stop_compact = DirectAgentInput::Stop {
+            target: StopTarget::Compact {
+                request_id: "live".into(),
+            },
+        };
+        handle.input(
+            Attachment(1),
+            vec![prompt("stale"), take_back("first"), compact("old")],
+        );
         handle.input(
             Attachment(2),
             vec![
@@ -614,6 +626,8 @@ async fn a_prompt_reaches_only_the_attachment_it_was_stamped_for() {
                 DirectAgentInput::Stop {
                     target: StopTarget::Turn { turn: 1 },
                 },
+                compact("live"),
+                stop_compact.clone(),
             ],
         );
         // Requests are handled in order, so the closing marker shows whether the stale group was written.
@@ -633,7 +647,9 @@ async fn a_prompt_reaches_only_the_attachment_it_was_stamped_for() {
                 take_back("second"),
                 DirectAgentInput::Stop {
                     target: StopTarget::Turn { turn: 1 },
-                }
+                },
+                compact("live"),
+                stop_compact,
             ]
         );
     })

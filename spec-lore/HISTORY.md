@@ -16,6 +16,14 @@ where a later entry describes one of those decisions at more length, it repeats 
   banner and each host's line, with help explaining both ways to retry (replace it again or choose Retry in Hosts). See
   plan `credential-save-and-close-guards`.
 
+## Context after compaction
+
+- 2026-12-31 (R-KYVNC, R-QHC43, R-G9FHQ, R-ATSYP, R-H7VBZ, R-YC4WY, R-0STE1, R-P2FZ3, R-3VV6W, R-KAMR0, R-8XZ82) The
+  maintainer chose a separate manual action. Sending the same characters to an agent must remain possible. Compaction
+  can cost tokens, so a highlight the user has yet to see cannot start it. Keep drafts editable and pause sends only in
+  this conversation. Forwarding the action shows attention even if the agent refuses it. Passive readings do not. Mark
+  estimates so the user can tell them from the usage of a model call.
+
 ## Recipe messages after configuration import
 
 - 2026-12-31 (R-5YFKT, R-YBFYG) An import can restore a deleted recipe without going through the editor, leaving a

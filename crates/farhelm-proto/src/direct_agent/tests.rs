@@ -245,6 +245,8 @@ fn meta() -> SessionMeta {
         }],
         mid_turn_behavior: MidTurnBehavior::Split,
         audio_supported: false,
+        compact_supported: false,
+        compact: None,
         context: ContextUsage::new(42, 100),
         selection_phase: None,
         unverified: None,
@@ -438,6 +440,10 @@ fn live_only_events() -> Vec<DirectAgentOutput> {
         DirectAgentOutput::ClearRefused {
             text: clear_refused(ClearObstacle::Working.reason()),
         },
+        DirectAgentOutput::CompactRefused {
+            request_id: "compact-1".into(),
+            text: "A prompt is waiting.".into(),
+        },
     ]
 }
 
@@ -573,6 +579,11 @@ fn every_input() -> Vec<DirectAgentInput> {
             mode_id: "auto".into(),
         },
         DirectAgentInput::NewConversation,
+        DirectAgentInput::Compact {
+            request_id: "compact-1".into(),
+            run: FailedRun::Id([0x5a; 16]),
+            conversation: 0,
+        },
         DirectAgentInput::RespondQuestion {
             request_id: "q1".into(),
             submission_id: "submission-1".into(),
@@ -588,6 +599,7 @@ fn every_input() -> Vec<DirectAgentInput> {
             | DirectAgentInput::SetConfigOption { .. }
             | DirectAgentInput::SetMode { .. }
             | DirectAgentInput::NewConversation
+            | DirectAgentInput::Compact { .. }
             | DirectAgentInput::RespondQuestion { .. } => {}
         }
     }
@@ -597,7 +609,7 @@ fn every_input() -> Vec<DirectAgentInput> {
 /// Every output variant's wire tag, one per variant. The exhaustive match in [`every_output_variant_is_covered`] maps
 /// each variant to its tag, so a new variant fails to compile there until it has one, and its tag must then be listed
 /// here for the fixture check to pass.
-const OUTPUT_TAGS: [&str; 28] = [
+const OUTPUT_TAGS: [&str; 29] = [
     "subagents_updated",
     "snapshot",
     "prompts",
@@ -626,6 +638,7 @@ const OUTPUT_TAGS: [&str; 28] = [
     "pending_changed",
     "prompt_refused",
     "clear_refused",
+    "compact_refused",
 ];
 
 /// The fixtures cover exactly the output variants in [`OUTPUT_TAGS`], and each fixture's `t` on the wire is its
@@ -670,6 +683,7 @@ fn every_output_variant_is_covered() {
             DirectAgentOutput::PendingChanged { .. } => "pending_changed",
             DirectAgentOutput::PromptRefused { .. } => "prompt_refused",
             DirectAgentOutput::ClearRefused { .. } => "clear_refused",
+            DirectAgentOutput::CompactRefused { .. } => "compact_refused",
         };
         let wire: serde_json::Value = serde_json::from_slice(&event.encode().unwrap()).unwrap();
         assert_eq!(wire["t"], tag, "{event:?}");
@@ -705,6 +719,12 @@ fn json_shape_is_pinned() {
         r#"{"t":"send_prompt","text":"hi","prompt_id":"prompt-1"}"#
     );
     for (target, wire) in [
+        (
+            StopTarget::Compact {
+                request_id: "c".into(),
+            },
+            r#"{"t":"stop","target":{"t":"compact","request_id":"c"}}"#,
+        ),
         (
             StopTarget::Turn { turn: 3 },
             r#"{"t":"stop","target":{"t":"turn","turn":3}}"#,
@@ -1357,8 +1377,210 @@ fn unverified_ids_have_the_same_bounds_as_choices() {
     }
 }
 
-/// Builds sharing a protocol version may disagree about whether context exists. A viewer that predates
-/// the field must still see the advertised command, and its peer must treat omission as unknown usage.
+/// Compact is deliberate input even when refused. Pin its attention tag and both parts of the target.
+/// Conversation zero names the initial conversation, but an unknown run can never name a target.
+#[test]
+fn compact_requires_a_known_target() {
+    let request = DirectAgentInput::Compact {
+        request_id: "c".into(),
+        run: FailedRun::Id([0xab; 16]),
+        conversation: 0,
+    };
+    let wire = serde_json::json!({
+        "t":"compact", "request_id":"c", "run":"abababababababababababababababab", "conversation":0
+    });
+    assert_eq!(serde_json::to_value(&request).unwrap(), wire);
+    assert_eq!(
+        DirectAgentInput::decode(&request.encode().unwrap()).unwrap(),
+        request
+    );
+    for key in ["request_id", "run", "conversation"] {
+        let mut missing = wire.clone();
+        missing.as_object_mut().unwrap().remove(key);
+        assert!(DirectAgentInput::decode(&serde_json::to_vec(&missing).unwrap()).is_err());
+    }
+    let mut unknown = wire;
+    unknown["run"] = "unknown".into();
+    assert!(DirectAgentInput::decode(&serde_json::to_vec(&unknown).unwrap()).is_err());
+}
+
+/// A valid request ID must fit in every reply. Check the same byte boundary on the request, Stop,
+/// the viewer's refusal, the live result and the snapshot a reconnect would use in its place.
+#[test]
+fn compact_id_is_bounded_everywhere() {
+    for (id, valid) in [
+        ("é".repeat(32), true),
+        (format!("{}x", "é".repeat(32)), false),
+        (String::new(), false),
+        ("c\n".into(), false),
+    ] {
+        for input in [
+            DirectAgentInput::Compact {
+                request_id: id.clone(),
+                run: FailedRun::Id([1; 16]),
+                conversation: 9,
+            },
+            DirectAgentInput::Stop {
+                target: StopTarget::Compact {
+                    request_id: id.clone(),
+                },
+            },
+        ] {
+            assert_eq!(input.encode().is_ok(), valid);
+            assert_eq!(
+                DirectAgentInput::decode(&serde_json::to_vec(&input).unwrap()).is_ok(),
+                valid
+            );
+        }
+        let meta = SessionMeta {
+            compact: Some(CompactOperation {
+                request_id: id.clone(),
+                status: CompactStatus::Succeeded,
+            }),
+            ..Default::default()
+        };
+        let DirectAgentOutput::Snapshot(mut state) = snapshot() else {
+            unreachable!()
+        };
+        state.meta = meta.clone();
+        for output in [
+            DirectAgentOutput::CompactRefused {
+                request_id: id,
+                text: "Busy".into(),
+            },
+            DirectAgentOutput::SessionMetaUpdated(meta),
+            DirectAgentOutput::Snapshot(state),
+        ] {
+            assert_eq!(output.encode().is_ok(), valid);
+            assert_eq!(
+                DirectAgentOutput::decode(&serde_json::to_vec(&output).unwrap()).is_ok(),
+                valid
+            );
+        }
+    }
+}
+
+/// A reconnect may have missed every update since submission. Give it the same operation and reading
+/// as an attached viewer, including a success with no reading. Neither may see stale usage while busy.
+#[test]
+fn compact_state_and_context_travel_together() {
+    for (status, name) in [
+        (CompactStatus::Running, "running"),
+        (CompactStatus::Succeeded, "succeeded"),
+        (CompactStatus::Failed, "failed"),
+        (CompactStatus::Uncertain, "uncertain"),
+        (CompactStatus::Stopped, "stopped"),
+    ] {
+        for (mut message, path) in [
+            (snapshot(), "/meta"),
+            (DirectAgentOutput::SessionMetaUpdated(meta()), ""),
+        ] {
+            let current = match &mut message {
+                DirectAgentOutput::Snapshot(state) => &mut state.meta,
+                DirectAgentOutput::SessionMetaUpdated(meta) => meta,
+                _ => unreachable!(),
+            };
+            current.compact_supported = true;
+            current.compact = Some(CompactOperation {
+                request_id: "c".into(),
+                status,
+            });
+            current.context = None;
+            assert_eq!(current.compacting(), status == CompactStatus::Running);
+            let bytes = message.encode().unwrap();
+            assert_eq!(DirectAgentOutput::decode(&bytes).unwrap(), message);
+            let mut wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let metadata = wire.pointer(path).unwrap();
+            assert_eq!(metadata["compact_supported"], true);
+            assert_eq!(
+                metadata["compact"],
+                serde_json::json!({"request_id":"c","status":name})
+            );
+            assert!(metadata.get("context").is_none());
+            if !matches!(status, CompactStatus::Running | CompactStatus::Succeeded) {
+                continue;
+            }
+            let mut unknown = wire.clone();
+            unknown.pointer_mut(path).unwrap()["compact"]["status"] = "unknown".into();
+            assert!(DirectAgentOutput::decode(&serde_json::to_vec(&unknown).unwrap()).is_err());
+            for (source, tag) in [
+                (ContextSource::CodexEstimate, "codex_estimate"),
+                (ContextSource::ClaudeEstimate, "claude_estimate"),
+            ] {
+                wire.pointer_mut(path).unwrap()["context"] =
+                    serde_json::json!({"used":u64::MAX,"size":u64::MAX,"source":tag});
+                let decoded = DirectAgentOutput::decode(&serde_json::to_vec(&wire).unwrap());
+                if status == CompactStatus::Running {
+                    assert!(decoded.is_err());
+                    continue;
+                }
+                let decoded = decoded.unwrap();
+                let current = match &decoded {
+                    DirectAgentOutput::Snapshot(state) => &state.meta,
+                    DirectAgentOutput::SessionMetaUpdated(meta) => meta,
+                    _ => unreachable!(),
+                };
+                assert_eq!(current.context.unwrap().source, source);
+                assert_eq!(serde_json::to_value(decoded).unwrap(), wire);
+            }
+            wire.pointer_mut(path).unwrap()["context"]["source"] = "unknown".into();
+            assert!(DirectAgentOutput::decode(&serde_json::to_vec(&wire).unwrap()).is_err());
+        }
+    }
+}
+
+/// A reading that fits at this size must still fit after either count grows or the source changes.
+#[test]
+fn largest_context_includes_the_longest_source() {
+    let largest = ContextUsage::largest();
+    let bound = serde_json::to_vec(&largest).unwrap().len();
+    for source in [
+        ContextSource::Reported,
+        ContextSource::CodexEstimate,
+        ContextSource::ClaudeEstimate,
+    ] {
+        let reading = ContextUsage {
+            used: u64::MAX,
+            size: u64::MAX,
+            source,
+        };
+        assert!(serde_json::to_vec(&reading).unwrap().len() <= bound);
+    }
+}
+
+/// A replayed result or refusal could settle the wrong draft. Both must encode and decode live,
+/// and fail both checks as transcript events.
+#[test]
+fn compact_operations_and_refusals_stay_out_of_history() {
+    for event in [
+        DirectAgentOutput::CompactRefused {
+            request_id: "c".into(),
+            text: "Busy".into(),
+        },
+        DirectAgentOutput::SessionMetaUpdated(SessionMeta {
+            compact: Some(CompactOperation {
+                request_id: "c".into(),
+                status: CompactStatus::Succeeded,
+            }),
+            ..Default::default()
+        }),
+    ] {
+        assert_eq!(
+            DirectAgentOutput::decode(&event.encode().unwrap()).unwrap(),
+            event
+        );
+        let DirectAgentOutput::Snapshot(mut state) = snapshot() else {
+            unreachable!()
+        };
+        state.transcript.push(event);
+        let nested = DirectAgentOutput::Snapshot(state);
+        assert!(nested.encode().is_err());
+        assert!(DirectAgentOutput::decode(&serde_json::to_vec(&nested).unwrap()).is_err());
+    }
+}
+
+/// A command with the same name as Compact carries no adapter capability. An ordinary usage report
+/// keeps the original wire shape and its omission clears the reading without losing any commands.
 #[test]
 fn context_is_additive_in_snapshots_and_live_metadata() {
     // The part of a same-version viewer's metadata decoder that reads the command menu.
@@ -1374,6 +1596,8 @@ fn context_is_additive_in_snapshots_and_live_metadata() {
         let mut wire: serde_json::Value =
             serde_json::from_slice(&message.encode().unwrap()).unwrap();
         let metadata = wire.pointer_mut(path).unwrap();
+        assert!(metadata.get("compact_supported").is_none());
+        assert!(metadata.get("compact").is_none());
         assert_eq!(
             metadata["context"],
             serde_json::json!({"used":42,"size":100})
@@ -1389,6 +1613,8 @@ fn context_is_additive_in_snapshots_and_live_metadata() {
             _ => unreachable!(),
         };
         assert_eq!(current.context, None);
+        assert!(!current.compact_supported);
+        assert!(current.compact.is_none());
         assert_eq!(serde_json::to_value(decoded).unwrap(), wire);
     }
 }

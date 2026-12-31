@@ -155,17 +155,15 @@ enum DirectInputTag {
     SetConfigOption,
     SetMode,
     NewConversation,
+    Compact,
 }
 
 /// Whether one direct-agent input frame is evidence that the user is attending to its session.
 ///
-/// Sending a prompt, retracting a queued prompt, answering a permission request, responding to a question, stopping
-/// what the surface shows and clearing the conversation count: each is the user acting on the agent from the direct
-/// surface, the way typing is in a terminal, and answering a permission request or a question is exactly the "user
-/// answered it" a blocked mark waits for. Declining or dismissing a question counts as much as submitting answers: the
-/// user dealt with it, and the helm doesn't read which it was. A change of option or mode answers nothing the agent
-/// is waiting for, so neither counts. R-KAMR0 and R-8XZ82 count every stop, including a take-back, so the helm
-/// never needs to read its target.
+/// A forwarded clear or manual compaction shows the user acted on the session even if the supervisor later
+/// refuses it. R-KAMR0 and R-8XZ82 count every stop, including a take-back, so the helm never needs to read
+/// its target. Likewise a question's answer, dismissal and decline all count. A change of option or mode
+/// answers nothing the agent is waiting for, so neither counts.
 fn direct_input_counts_as_attention(frame: &[u8]) -> bool {
     // Serde reads a one-field struct from a one-element array too, so `["send_prompt"]` would decode here. The
     // supervisor refuses anything but an object (R-W3HK1, R-77XBE), so such a frame is not input the user sent the
@@ -185,7 +183,8 @@ fn direct_input_counts_as_attention(frame: &[u8]) -> bool {
         | DirectInputTag::RespondPermission
         | DirectInputTag::RespondQuestion
         | DirectInputTag::Stop
-        | DirectInputTag::NewConversation => true,
+        | DirectInputTag::NewConversation
+        | DirectInputTag::Compact => true,
         DirectInputTag::SetConfigOption | DirectInputTag::SetMode => false,
     }
 }
@@ -345,6 +344,16 @@ pub(crate) fn cleared_marks(events: &FleetEvents, ntfy: &crate::ntfy::Alerts, ke
     if !keys.is_empty() {
         events.bump();
         ntfy.cancel_blocked(keys);
+    }
+}
+
+/// Exercise attention and alert withdrawal with the same request a viewer could actually send.
+#[cfg(test)]
+pub(crate) fn compact_request() -> farhelm_proto::direct_agent::DirectAgentInput {
+    farhelm_proto::direct_agent::DirectAgentInput::Compact {
+        request_id: "compact-1".into(),
+        run: farhelm_proto::FailedRun::Id([1; 16]),
+        conversation: 1,
     }
 }
 
@@ -609,6 +618,13 @@ mod tests {
             br#"{"t":"stop","target":{"t":"turn","turn":1}}"#,
         );
         assert_eq!(generation(), before + 2);
+        terminal_input(
+            state,
+            &key,
+            StreamKind::DirectAgent,
+            &compact_request().encode().unwrap(),
+        );
+        assert_eq!(generation(), before + 3);
         assert_eq!(state.manager.events().revision(), revision);
     }
 
@@ -690,10 +706,8 @@ mod tests {
     }
 
     /// On a direct-agent stream, only what the user does to the agent may count as attention, and the helm may read
-    /// only the message's tag (R-QFDQ8). Specified: sending a prompt, retracting a queued prompt, answering a
-    /// permission request, submitting, declining or dismissing a question, cancelling a turn and asking for a fresh
-    /// conversation count; setting a configuration option or mode, an unknown tag, a grid message, a JSON array holding
-    /// a counted tag and a frame that is not JSON do not.
+    /// only the message's tag (R-QFDQ8). Prompts, answers, stops, clears and manual compactions count.
+    /// Settings, mode changes, unknown tags, grid messages and malformed frames do not.
     #[farhelm_testtrace::test]
     fn only_acting_on_the_agent_counts_as_direct_attention() {
         use farhelm_proto::direct_agent::{DirectAgentInput, QuestionAction, StopTarget};
@@ -730,6 +744,12 @@ mod tests {
                 target: StopTarget::Turn { turn: 1 },
             },
             DirectAgentInput::NewConversation,
+            compact_request(),
+            DirectAgentInput::Stop {
+                target: StopTarget::Compact {
+                    request_id: "compact-1".into(),
+                },
+            },
         ] {
             assert!(
                 direct_input_counts_as_attention(&frame(counted.clone())),
@@ -776,6 +796,7 @@ mod tests {
                 DirectAgentInput::SetConfigOption { .. } => DirectInputTag::SetConfigOption,
                 DirectAgentInput::SetMode { .. } => DirectInputTag::SetMode,
                 DirectAgentInput::NewConversation => DirectInputTag::NewConversation,
+                DirectAgentInput::Compact { .. } => DirectInputTag::Compact,
             }
         }
         for sample in [
@@ -809,6 +830,7 @@ mod tests {
                 mode_id: "m".into(),
             },
             DirectAgentInput::NewConversation,
+            compact_request(),
         ] {
             let shape: DirectInputShape = serde_json::from_slice(&sample.encode().unwrap())
                 .unwrap_or_else(|error| panic!("{sample:?} does not decode: {error}"));
@@ -816,31 +838,30 @@ mod tests {
         }
     }
 
-    /// Typing into a blocked session's terminal is the user answering it. The clear runs on a task of its own, so the
-    /// test waits for it on the fleet feed. Specified: after a text frame, the session's mark leaves the table.
+    /// A forwarded Compact clears the blocked mark just like typing in a terminal, even before any reply.
+    /// Use a fresh session for each stream so the first clear can't satisfy the second assertion.
     #[farhelm_testtrace::test]
     async fn terminal_input_clears_the_mark() {
-        let (harness, key, _uri) = harness().await;
-        assert!(
-            harness
-                .store
-                .mark_blocked(&key)
-                .await
-                .unwrap()
-                .newly_blocked
-        );
-        let keys = [key.clone()];
-        await_blocked(&harness, &keys, &[&key]).await;
-        terminal_input(
-            &harness.state,
-            &key,
-            StreamKind::Grid,
-            &GridInput::Text {
-                data: "y".to_string(),
-            }
-            .encode()
-            .unwrap(),
-        );
-        await_blocked(&harness, &keys, &[]).await;
+        for (stream, frame) in [
+            (
+                StreamKind::Grid,
+                GridInput::Text { data: "y".into() }.encode().unwrap(),
+            ),
+            (StreamKind::DirectAgent, compact_request().encode().unwrap()),
+        ] {
+            let (harness, key, _uri) = harness().await;
+            assert!(
+                harness
+                    .store
+                    .mark_blocked(&key)
+                    .await
+                    .unwrap()
+                    .newly_blocked
+            );
+            let keys = [key.clone()];
+            await_blocked(&harness, &keys, &[&key]).await;
+            terminal_input(&harness.state, &key, stream, &frame);
+            await_blocked(&harness, &keys, &[]).await;
+        }
     }
 }

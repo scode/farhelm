@@ -120,7 +120,8 @@ pub(crate) fn held_prompt_label(text: &str, attachments: usize) -> String {
 /// is a new format, since an older supervisor refuses a kind it does not
 /// know ([`OutboundKind::NewConversation`] and
 /// [`OutboundKind::ClearSetup`] are format 2's,
-/// [`OutboundKind::QuestionResponse`] format 8's).
+/// [`OutboundKind::QuestionResponse`] format 8's and
+/// [`OutboundKind::Compact`] format 17's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum OutboundKind {
@@ -152,6 +153,9 @@ pub(crate) enum OutboundKind {
     /// [`OutboundKind::Protocol`], since nothing of the user's is lost with
     /// that. Written from checkpoint format 8 on.
     QuestionResponse,
+    /// A manual compaction needs its own delivery evidence even though
+    /// it keeps the current conversation and has no prompt record.
+    Compact,
 }
 
 impl OutboundKind {
@@ -165,6 +169,7 @@ impl OutboundKind {
             OutboundKind::NewConversation => "a request to clear the conversation",
             OutboundKind::ClearSetup => "a setting for the new conversation",
             OutboundKind::QuestionResponse => "an answer to a question",
+            OutboundKind::Compact => "a request to compact the conversation",
         }
     }
 
@@ -179,6 +184,7 @@ impl OutboundKind {
             | OutboundKind::PermissionAnswer
             | OutboundKind::Cancel
             | OutboundKind::NewConversation
+            | OutboundKind::Compact
             | OutboundKind::QuestionResponse => true,
             OutboundKind::Protocol | OutboundKind::ClearSetup => false,
         }
@@ -581,7 +587,10 @@ pub(crate) trait DirectAgentDriver: Send {
     /// What the user did in the direct surface (or a prompt delivered for
     /// another agent). An `Err` is a refusal the viewer is told about, with
     /// nothing sent or changed. A fresh conversation (`/clear`) opens and
-    /// sets up from the same launch `plan`.
+    /// sets up from the same launch `plan`. Accept Compact by emitting
+    /// its Running metadata and one [`OutboundKind::Compact`] together.
+    /// The runtime withholds the update until that write is saved.
+    /// Retiring the operation before handoff withdraws that write.
     fn on_input(
         &mut self,
         input: DirectAgentInput,
@@ -637,12 +646,11 @@ pub(crate) trait DirectAgentDriver: Send {
     /// The agent's process ended, or its protocol stream did: nothing it
     /// was asked will be answered.
     fn on_end(&mut self, why: SessionEnd, now_ms: u64, out: &mut Effects);
-    /// A message of `kind` this driver sent was never delivered: the host
-    /// discarded it because the agent stopped reading its input, live or
-    /// as an adoption found it (R-650Q4). The runtime has already warned
-    /// that it was not delivered; the driver settles whatever waited for
-    /// that message's answer, which will never come. Nothing sent after it
-    /// can be delivered either, since the agent's input stays closed.
+    /// A message of `kind` was never delivered. Settle whatever waited
+    /// for its answer. Usually the host discarded it because the agent
+    /// stopped reading stdin (R-650Q4), so no later message can get
+    /// through either. For a compact this also covers local refusal
+    /// before handoff, which leaves stdin usable.
     ///
     /// Sends nothing: the runtime settles deliveries whenever the host
     /// reports them, deferred agent output or not, so this step is not
@@ -660,6 +668,18 @@ pub(crate) trait DirectAgentDriver: Send {
     /// `ignore_through` may predate the write (e.g. on adoption). While
     /// output is deferred the boundary stays unknown until replay starts.
     fn on_prompt_written(&mut self, id: &str, ignore_through: Option<u64>);
+
+    /// Keep the compact's position beside the evidence the driver needs
+    /// after its write leaves the journal. A position by itself proves
+    /// no delivery. An unaccepted write can lose its position before
+    /// replay or when a preceding write is withdrawn.
+    fn compact_assigned(&mut self, _start: Option<u64>) {}
+
+    /// Stop won the race with handoff. A driver that accepts Compact
+    /// must settle it as stopped and publish the new metadata without
+    /// sending an interrupt. The runtime withdraws the original write.
+    /// After handoff only the ordinary Stop path can judge the outcome.
+    fn on_compact_cancelled_before_handoff(&mut self, _out: &mut Effects) {}
 
     /// Date any writes acknowledged while output was deferred. The host
     /// sampled `end` after those writes, before we resumed reading.

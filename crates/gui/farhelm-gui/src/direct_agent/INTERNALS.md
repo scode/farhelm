@@ -14,15 +14,15 @@ links are found and followed.
   open form away, then takes back the user's newest prompt still on its way if it waits (locally during a clear) or
   stops its turn if it runs. Skip take-backs already requested on this attachment. Otherwise retract the newest queued
   prompt shown, restoring it on confirmation. With none, stop what is shown, the turn of a prompt on its way to the
-  agent (one the supervisor echoed included), or else the open turn, or with no turn a permission request or a pending
-  change (a stale press is a no-op). Ctrl+C clears draft text first and otherwise stops the turn, except while a
-  blocking form waits. While Replace holds the editor read-only (R-DEXZZ), Ctrl+C on Linux or Cmd+C on Mac still copies
-  a selection. With no selection Ctrl+C does nothing over draft text and keeps the same stop behavior in an empty
-  editor. Up and Down skip history. A stop names its target at once, even before the turn's start (detail). After a
-  reconnect use those targets only for the note (R-A70GF). While disconnected the editor keeps Escape aimed at stopping
-  work and explains why neither key could stop it (R-ATSYP). See detail for matching reused numbers, requests and
-  pending changes. Match a prompt to the open turn by membership in the complete record for steerable turns, otherwise
-  by the newest sent entry, even if the row was cut.
+  agent (one the supervisor echoed included), or else manual compaction (R-KYVNC), then the open turn, or with no turn a
+  permission request or a pending change (a stale press is a no-op). Ctrl+C clears draft text first and otherwise stops
+  the manual compaction or turn, except while a blocking form waits. While Replace holds the editor read-only (R-DEXZZ),
+  Ctrl+C on Linux or Cmd+C on Mac still copies a selection. With no selection Ctrl+C does nothing over draft text and
+  keeps the same stop behavior in an empty editor. Up and Down skip history. A stop names its target at once, even
+  before the turn's start (detail). After a reconnect use those targets only for the note (R-A70GF). While disconnected
+  the editor keeps Escape aimed at stopping work and explains why neither key could stop it (R-ATSYP). See detail for
+  matching reused numbers, requests and pending changes. Match a prompt to the open turn by membership in the complete
+  record for steerable turns, otherwise by the newest sent entry, even if the row was cut.
 
 **The transcript**
 
@@ -96,32 +96,33 @@ links are found and followed.
 
 **The slash-command menu**
 
-- R-51AQN: Beyond R-QHC43, Enter without a menu follows the draft (typed, picked or a returned or dictated message).
-  Only Escape drops unwritten picks on close. Open the never-focus menu on one-line `/` edits, running a picked setting
-  command or Enter on a matching fragment after dismissal without Escape. A message opens no menu until its first word
-  is edited, including leading whitespace, a word extension or an identical paste over it. Enter on typed bare `/model`
-  or `/effort`, trailing spaces included, requests choices even after Escape. Keep the draft and explain missing
-  choices, a waiting blocking form or too little room (history and presentation limits in detail). Freeze rows except
-  one late batch of agent commands. If that batch introduces a `/permission` collision, insert Farhelm's `/permission`
-  before Clear. Preserve the highlight, including no highlight, when the batch arrives. Keep origin marks, headers,
-  pills and accessible prefixes. Agent command hover help explains the action first, then shows the escaped name and
-  description as far as the window's height allows. Wrap the highlighted agent command to at most eight lines and keep
-  the others on one. A highlight that moves rows changes click placement. Highlight the pick, nothing if absent. With no
-  pick, prefer exact match, current choice or first row. Leave a bare `/` unhighlighted if Clear comes first. One check
-  covers Enter, Tab and clicks (visibility, 400 ms and early keys in detail). Refuse withdrawn rows. The menu delays
-  forms (R-YC4WY). Escape cancels dictation first. Built-ins never queue. Show host-accepted selections on the strip.
-  Freeze separate current and selection marks in the menu, including their accessible names. Explain an idle pick's
-  lifetime in both choice menus and the strip's accessible description (phase conditions in detail). Outside
-  composition, plain Page Up and Page Down from the editor scroll an overflowing choice menu with a note without moving
-  the highlight. An unverified pair never settles a setting on reconnect. Clicks and `/clear` require the conversation
-  shown uncovered. `/clear` keeps chips. For live permissions require a fresh activation of a fully visible, unchanged
-  offer. Where the foot fits with a row, show the key hint under R-P8XKC and how many lines remain out of view below.
-  Count agent commands at one line and permission disclosures in full. Omit the foot if a permission choice or a
-  restoring `/clear` fits in full only without it. Refuse clears and setting submissions locally while a blocking form
-  waits (R-P8XKC). While a model or effort change is unanswered, also show this viewer's escaped input refusal beside
-  the editor without attribution unless a permission answer is in flight. If the setting wait ends without the requested
-  value while scrolled up and no refusal shows, warn of uncertainty and point to the bottom. Keep the reader's place and
-  clear either copy on reconnect.
+- R-51AQN: Compact needs live support and an explicit choice or the exact bare command after presentation for this
+  draft. An early Enter only reveals it. Beyond R-QHC43, Enter without a menu follows the draft (typed, picked or a
+  returned or dictated message). Only Escape drops unwritten picks on close. Open the never-focus menu on one-line `/`
+  edits, running a picked setting command or Enter on a matching fragment after dismissal without Escape. A message
+  opens no menu until its first word is edited, including leading whitespace, a word extension or an identical paste
+  over it. Enter on typed bare `/model` or `/effort`, trailing spaces included, requests choices even after Escape. Keep
+  the draft and explain missing choices, a waiting blocking form or too little room (history and presentation limits in
+  detail). Freeze rows except one late batch of agent commands. If that batch introduces a `/permission` collision,
+  insert Farhelm's `/permission` before Clear. Preserve the highlight, including no highlight, when the batch arrives.
+  Keep origin marks, headers, pills and accessible prefixes. Agent command hover help explains the action first, then
+  shows the escaped name and description as far as the window's height allows. Wrap the highlighted agent command to at
+  most eight lines and keep the others on one. A highlight that moves rows changes click placement. Highlight the pick,
+  nothing if absent. With no pick, prefer exact match, current choice or first row. Leave a bare `/` unhighlighted if
+  Clear comes first. One check covers Enter, Tab and clicks (visibility, 400 ms and early keys in detail). Refuse
+  withdrawn rows. The menu delays forms (R-YC4WY). Escape cancels dictation first. Built-ins never queue. Show
+  host-accepted selections on the strip. Freeze separate current and selection marks in the menu, including their
+  accessible names. Explain an idle pick's lifetime in both choice menus and the strip's accessible description (phase
+  conditions in detail). Outside composition, plain Page Up and Page Down from the editor scroll an overflowing choice
+  menu with a note without moving the highlight. An unverified pair never settles a setting on reconnect. Clicks and
+  `/clear` require the conversation shown uncovered. `/clear` keeps chips. For live permissions require a fresh
+  activation of a fully visible, unchanged offer. Where the foot fits with a row, show the key hint under R-P8XKC and
+  how many lines remain out of view below. Count agent commands at one line and permission disclosures in full. Omit the
+  foot if a permission choice or a restoring `/clear` fits in full only without it. Refuse clears and setting
+  submissions locally while a blocking form waits (R-P8XKC). While a model or effort change is unanswered, also show
+  this viewer's escaped input refusal beside the editor without attribution unless a permission answer is in flight. If
+  the setting wait ends without the requested value while scrolled up and no refusal shows, warn of uncertainty and
+  point to the bottom. Keep the reader's place and clear either copy on reconnect.
 
 **Keys, attachments, drafts and copy**
 
@@ -245,9 +246,9 @@ whatever the editor holds. The draft stays as it is.
 2. Take back the user's newest prompt still on its way. If the app holds it for a clear, take it back locally. Otherwise
    name it to the supervisor to take it back if queued or stop its turn if running.
 3. Ask the supervisor to retract the newest queued prompt shown by its prompt ID, only if it still waits.
-4. Stop what else runs or waits: the turn, or with no turn open the permission request shown, or else the pending change
-   that the activity line names (R-F20D9). A change that can't be given up (R-ZE9PQ) sends nothing, and the line then
-   names the way out at once.
+4. Target the displayed manual compaction by request ID first (R-KYVNC), even if a turn overlaps it. Otherwise stop the
+   turn, or with no turn open the permission request shown, or else the pending change that the activity line names
+   (R-F20D9). A change that can't be given up (R-ZE9PQ) sends nothing, and the line then names the way out at once.
 
 A press whose target has since gone, or that a prompt queued or sent since that frame has overtaken, does nothing and is
 never reinterpreted as the next step. Ctrl+C never retracts, refuses a request or gives up on a change. Each retraction,
@@ -285,8 +286,8 @@ order. A replay has no ID (R-QEZRK) and never arms a stop. One of the user's own
 an echoed one or an earlier one that went straight to the agent, whose turn it will wait behind. Ctrl+C stops that turn
 and leaves the queue alone. If the supervisor queued the prompt Ctrl+C named, the stop ends the older turn that the
 frame showed, if still open. With no such prompt, or on a second press for the same one with a turn or, for Escape, a
-permission request or a pending change shown, the stop names what is shown. Stop turn names the turn that its line was
-drawn for, and a click that began over an earlier frame does nothing.
+permission request or a pending change shown, the stop names what is shown. Stop turn names the manual compaction or
+turn that its line was drawn for, and a click that began over an earlier frame does nothing.
 
 A stop counts as user input (R-KAMR0, R-8XZ82) even when it changes nothing. There is no retry on a later event or
 attachment.
@@ -909,6 +910,15 @@ test:tests/tables.rs::an_inert_table_has_no_controls, test:tests/reach.rs::leavi
 
 ### R-51AQN: The slash-command menu's lifecycle
 
+Offer bare /compact as a separate action where supported. Run it only on an explicit interactive choice. Leave ordinary
+prompts literal. Require an idle conversation without pending settings, requests, forms, messages, attachments,
+recording or other work. Accept an explicit pick or Enter on exactly /compact after the choice is visible. No trailing
+spaces. Do not run automatically.
+
+For Compact the presentation check takes precedence over default highlights and early keys. Require the current draft
+and connection. A partial match needs a deliberate choice. Pasting does not authorize a command. Keep a withdrawn pick
+distinct from agent text. Observe R-KYVNC on refusal, acceptance and reconnect.
+
 For permission choices these checks override the ordinary early-key, oversized-row and offscreen exceptions below. Match
 the whole immutable offer including binding, timing, risk and evidence. A change never redirects a pick. Enter on closed
 or restored text first reveals the menu. Require the same draft and complete selected row in the presented and drawn
@@ -925,9 +935,9 @@ Keep the draft's meaning beside its text (R-F8PMQ).
   even beside spaces (R-27FD6). No menu opens.
 
 Edits reset to typed and the default highlight. Tab-completed agent commands allow argument edits without opening
-built-in choices. Completed built-ins allow only trailing spaces. Editing either name ends the pick. Any edit ends a
-choice. A message stays one until its first word changes, leading whitespace included. Extending a word without
-whitespace or pasting over it, even identically, counts.
+built-in choices. Completed built-ins allow only trailing spaces except Compact, which allows none. Editing either name
+ends the pick. Any edit ends a choice. A message stays one until its first word changes, leading whitespace included.
+Extending a word without whitespace or pasting over it, even identically, counts.
 
 Escape closes the menu, dropping only unwritten picks. During dictation it cancels that instead (R-Y35VV). Respect the
 half-second guard (R-REG31). Outside presses, Ctrl+C, history, a new attachment's snapshot or an inert, hidden, closed
@@ -935,12 +945,12 @@ or Replace-locked editor (R-DEXZZ) close the menu but keep picks (R-F20D9).
 
 Open on user edits of one-line drafts starting with `/`, never restoration. Enter reopens without sending if a typed
 fragment still matches after a close without Escape, there's room and no blocking form waits. Include unfinished values
-such as `/model p`. Except for permission changes, whole offered commands and resolved choices take one Enter. A typed
-bare `/model` or `/effort` with optional trailing spaces is complete. With the menu closed, Enter on either requests
-choices even after Escape. Running a picked setting command also requests choices. Neither sends anything. Keep the
-draft and explain a blocking form, missing setting or choices, or (outside a history walk) too little room before
-filling anything. Otherwise fill in the command and open its choices. During a history walk fill only, without opening
-choices. Carry the gesture's mark (R-35JH4).
+such as `/model p`. Except for Compact and permission changes, whole offered commands and resolved choices take one
+Enter. A typed bare `/model` or `/effort` with optional trailing spaces is complete. With the menu closed, Enter on
+either requests choices even after Escape. Running a picked setting command also requests choices. Neither sends
+anything. Keep the draft and explain a blocking form, missing setting or choices, or (outside a history walk) too little
+room before filling anything. Otherwise fill in the command and open its choices. During a history walk fill only,
+without opening choices. Carry the gesture's mark (R-35JH4).
 
 Cap the never-focus popover (R-RWZ0K, R-9B0KF) above activity, request and editor together (R-JARBF, R-N40W8). Shift+Tab
 reaches the transcript without closing. Clicking refocuses the editor (R-7Q1B1, R-J71VR). Hover shades a row without
@@ -1023,7 +1033,10 @@ note beside the editor. Say that the change may not have gone through and point 
 reconnect, clear either setting refusal beside the editor so a stale copy cannot outlive its run or duplicate R-A70GF's
 note. Leave the scroll position alone (R-Q76YA).
 
-enforced_by: test:tests.rs::ime_upload_cancel_keeps_returned_clear_literal,
+enforced_by: test:tests/slash_menu.rs::compact_arrow_waits_for_a_visible_highlight,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_requires_a_presented_draft,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_is_not_a_default_on_a_fragment,
+test:tests.rs::ime_upload_cancel_keeps_returned_clear_literal,
 test:tests/questions.rs::a_blocking_form_keeps_typed_setting_values,
 test:tests/slash_menu.rs::a_blocking_form_preserves_the_model_pick,
 test:tests/action_notes.rs::a_setting_refusal_reaches_the_editor_without_moving_the_reader,

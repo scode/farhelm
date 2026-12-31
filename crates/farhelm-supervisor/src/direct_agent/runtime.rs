@@ -135,6 +135,10 @@
 //! the stored queue and record, so a viewer can ask for the prompt
 //! back again if it still waits.
 //!
+//! The same barrier covers a manual compact. Its first metadata
+//! update lets the viewer discard the command. Waiting for the host
+//! means a reconnect can still show what happened to the operation.
+//!
 //! ## Deferring the agent's output (R-PS4ZX)
 //!
 //! A checkpoint holds every unwritten message, and one holding more than
@@ -452,6 +456,16 @@ struct Intent {
 }
 
 impl Intent {
+    /// Forget a position only when the host cannot own the bytes.
+    /// The driver's independent compact evidence has to agree with
+    /// the write-ahead record even in a checkpoint before reassignment.
+    fn unassign(&mut self, driver: &mut dyn DirectAgentDriver) {
+        if self.kind == OutboundKind::Compact {
+            driver.compact_assigned(None);
+        }
+        self.delivery = Delivery::Unassigned;
+    }
+
     /// First position after this message, for assignment and settlement.
     fn end(&self) -> Option<u64> {
         self.delivery
@@ -723,8 +737,7 @@ pub(crate) struct Core {
     /// queue update is all a viewer needs (`CONTRACT.md`, R-ZE9PQ).
     reset_viewers: bool,
     /// Local order for checkpoint acceptance ([`Self::recorded_through`]).
-    /// A queue removal ([`Self::unsaved_queue_change`]) or a clear's opening
-    /// ([`Self::unsaved_opening`]) shares this order with intents but takes
+    /// The publication barriers share this order with intents but take
     /// no position in the host's input stream.
     next_input_seq: u64,
     /// Last input accepted from a viewer or another agent that still
@@ -732,12 +745,11 @@ pub(crate) struct Core {
     /// change state without producing a prompt or even an outbound message.
     /// A checkpoint already in progress covers only inputs before its mark.
     unsaved_input: Option<u64>,
-    /// Sequence of the latest removal from the queue at the user's request
-    /// (a retraction, `Effects::queue_removed`)
+    /// Sequence of the latest retraction, prompt return or compact admission
     /// that no checkpoint the host accepted holds yet. Its checkpoint
     /// covers all earlier ones too. Until then nothing reaches viewers and
     /// an attach is refused (module docs, "Publishing a removal from the
-    /// queue"). The restored queue itself says which removals stuck.
+    /// queue"). The restored queue and operation say which changes stuck.
     unsaved_queue_change: Option<u64>,
     /// Detach can race a save already in progress. Acknowledging the
     /// choice does not cover the later withdrawal of its authority.
@@ -834,6 +846,8 @@ pub(crate) struct CoreStatus {
     /// A gap in coverage can coexist with known work. Suspend needs to
     /// know about the gap even after the last known child finishes.
     pub(crate) background_work_unknown: bool,
+    /// Manual compaction can run without a prompt or a numbered turn.
+    pub(crate) compacting: bool,
 }
 
 impl Core {
@@ -1023,7 +1037,9 @@ impl Core {
             .on_restored(restored.format, restored.unrecorded_loss, ended, &mut out);
         if !out.is_empty() {
             debug_assert!(out.outbound.is_empty(), "a restore sends nothing");
-            core.apply(out, 0);
+            // Saved positions can still belong to the host. Wait for
+            // reconcile before withdrawing any finished compact.
+            core.apply_effects(out, 0);
         }
         core.told_phase = core.direct_agent_phase();
         core.told_pending = core.driver.pending_change(&core.plan);
@@ -2219,6 +2235,86 @@ impl Core {
 
     // ---- Input -------------------------------------------------------------
 
+    /// Check the viewer's target and idle state under the delivery lock.
+    /// A viewer can miss an intervening prompt or an optional form, neither
+    /// of which necessarily changes the session list from Idle. The driver
+    /// still has to check its own agent's capability and root identity.
+    fn check_compact(
+        &self,
+        request_id: &str,
+        run: FailedRun,
+        conversation: u64,
+        view: &super::driver::DriverView,
+    ) -> Result<(), String> {
+        use farhelm_proto::direct_agent::SelectionPhase;
+        if run.check(self.run_id).is_err() || self.conversation != conversation {
+            return Err(
+                "The conversation changed. Check it before choosing /compact again.".into(),
+            );
+        }
+        if view
+            .meta
+            .compact
+            .as_ref()
+            .is_some_and(|op| op.request_id == request_id)
+        {
+            return Err("Farhelm already received this compaction request.".into());
+        }
+        if !view.meta.compact_supported {
+            return Err("/compact is unavailable in this session.".into());
+        }
+        if view.phase != DriverPhase::Ready
+            || view.turn.is_some()
+            || self.unconfirmed
+            || self.opening_unsaved()
+            || self.queue_change_unsaved()
+            || self.record.entries.iter().any(|entry| entry.open())
+            || !self.driver.queued_prompts().is_empty()
+            || self
+                .intents
+                .iter()
+                .any(|i| matches!(i.kind, OutboundKind::Compact | OutboundKind::Prompt))
+            || view.subagents.background_count > 0
+            || view.subagents.incomplete
+        {
+            return Err(
+                "Wait for the agent and any background work to finish before compacting.".into(),
+            );
+        }
+        if !view.pending_permissions.is_empty() || !view.pending_questions.is_empty() {
+            return Err("Answer the outstanding requests before compacting.".into());
+        }
+        let permission = self
+            .driver
+            .permission_offer(&self.plan)
+            .and_then(|offer| offer.pending);
+        if view.meta.selection_phase == Some(SelectionPhase::NextStart)
+            || permission
+                .as_ref()
+                .is_some_and(|pending| !pending.dispatched)
+        {
+            return Err(
+                "Send a message in a new turn to apply the pending settings before compacting."
+                    .into(),
+            );
+        }
+        if permission.is_some()
+            || self.driver.pending_change(&self.plan).is_some()
+            || view.meta.selection_phase.is_some()
+            || view
+                .meta
+                .config_options
+                .iter()
+                .any(|option| option.pending.is_some())
+        {
+            return Err("Wait for the agent to confirm the change before compacting.".into());
+        }
+        if view.meta.unverified.is_some() {
+            return Err("The model settings couldn’t be confirmed. Choose the model again and start a new turn before compacting.".into());
+        }
+        Ok(())
+    }
+
     /// A retraction that cannot reach the agent is safe even while Stop
     /// holds input back (R-HCKBW, R-MG4R6). Judge the queue under the same
     /// lock as delivery. A waiting prompt can become a turn after the keypress.
@@ -2287,6 +2383,47 @@ impl Core {
         if self.permission_unsaved() && !matches!(input, DirectAgentInput::Stop { .. }) {
             return Err("Wait for Farhelm to save the permission change.".into());
         }
+        // A stale turn Stop mustn't interrupt a new compact or vice versa.
+        // Real questions and permission requests still need answers.
+        let view = self.driver.view();
+        let mut cancel_before_handoff = false;
+        match &input {
+            DirectAgentInput::Stop {
+                target: StopTarget::Compact { request_id },
+            } => {
+                input.validate().map_err(|e| e.to_string())?;
+                if !view.meta.compacting()
+                    || view
+                        .meta
+                        .compact
+                        .as_ref()
+                        .is_none_or(|op| &op.request_id != request_id)
+                {
+                    return Ok(());
+                }
+                // Only the runtime knows which side of take_input owns
+                // these bytes. An assigned position alone proves neither.
+                cancel_before_handoff = self.intents.iter().any(|intent| {
+                    intent.kind == OutboundKind::Compact && intent.delivery.waits_to_send()
+                });
+            }
+            DirectAgentInput::Stop {
+                target: StopTarget::Request { .. },
+            }
+            | DirectAgentInput::RespondPermission { .. }
+            | DirectAgentInput::RespondQuestion { .. } => {}
+            DirectAgentInput::Stop { .. } if view.meta.compacting() => return Ok(()),
+            _ if view.meta.compacting() => return Err("Wait for compaction to finish.".into()),
+            DirectAgentInput::Compact {
+                request_id,
+                run,
+                conversation,
+            } => {
+                input.validate().map_err(|e| e.to_string())?;
+                self.check_compact(request_id, *run, *conversation, &view)?;
+            }
+            _ => {}
+        }
         let mut accepted = None;
         if let DirectAgentInput::SendPrompt { prompt_id, .. } = &input {
             if self.record.get(prompt_id).is_some()
@@ -2321,7 +2458,15 @@ impl Core {
         let before = self.intents.len();
         let previous_turn = self.driver.open_work().turn;
         let mut out = Effects::observed(now_ms);
-        self.driver.on_input(input, &self.plan, now_ms, &mut out)?;
+        if cancel_before_handoff {
+            self.driver.on_compact_cancelled_before_handoff(&mut out);
+            debug_assert!(out.outbound.is_empty() && !self.driver.view().meta.compacting());
+            // A saved assignment can still be replayed until the host
+            // records the withdrawal. Don't show Stopped before then.
+            self.unsaved_queue_change = Some(self.next_input_seq);
+        } else {
+            self.driver.on_input(input, &self.plan, now_ms, &mut out)?;
+        }
         self.unsaved_input = Some(self.next_input_seq);
         if let Some(id) = accepted {
             self.record.accept(id, self.next_input_seq);
@@ -2578,6 +2723,8 @@ impl Core {
         for kind in lost.messages {
             let advice = if kind == OutboundKind::NewConversation {
                 "Check the conversation before using /clear again."
+            } else if kind == OutboundKind::Compact {
+                "Check the conversation before using /compact again."
             } else {
                 "Send it again if the agent did not act on it."
             };
@@ -2693,10 +2840,9 @@ impl Core {
             .join("\n")
     }
 
-    /// Whether the user removed prompts from the queue in a step no
-    /// checkpoint the host accepted holds yet
-    /// ([`Self::unsaved_queue_change`]): viewers are shown nothing from
-    /// that step on, and an attach is refused, until one does.
+    /// A queue removal, permission change or compact admission can cost
+    /// the viewer its only copy of a choice. Hold back that step and
+    /// later events, including a fresh attach, until the host saves it.
     pub(crate) fn queue_change_unsaved(&self) -> bool {
         self.unsaved_queue_change.is_some() || self.permission_unsaved()
     }
@@ -2747,11 +2893,18 @@ impl Core {
         }
         for later in &mut self.intents {
             if later.delivery.waits_to_send() {
-                later.delivery = Delivery::Unassigned;
+                later.unassign(self.driver.as_mut());
             }
         }
         self.dirty = true;
         self.urgent = true;
+        if intent.kind == OutboundKind::Compact {
+            let mut out = Effects::observed(now_ms);
+            self.driver.compact_assigned(None);
+            self.driver.on_undelivered(intent.kind, &mut out);
+            debug_assert!(out.outbound.is_empty());
+            self.apply(out, now_ms);
+        }
         if intent.kind != OutboundKind::Prompt {
             self.notice(
                 NoticeKind::Warning,
@@ -2808,6 +2961,9 @@ impl Core {
                 intent.delivery = Delivery::Unassigned;
                 self.intents.push_back(intent);
             } else if intent.kind.is_users() && intent.kind != OutboundKind::Prompt {
+                if intent.kind == OutboundKind::Compact {
+                    self.driver.compact_assigned(None);
+                }
                 self.notice(
                     NoticeKind::Warning,
                     format!(
@@ -2820,7 +2976,40 @@ impl Core {
         self.urgent = true;
     }
 
+    /// A stop or a deadline can settle a compact while it still waits
+    /// for its checkpoint. Drop only a write the host cannot own and
+    /// reassign the suffix before handoff. A later permission answer
+    /// in that suffix still has to reach the agent.
+    fn withdraw_finished_compact(&mut self) {
+        let Some(index) = self.intents.iter().position(|intent| {
+            intent.kind == OutboundKind::Compact && intent.delivery.waits_to_send()
+        }) else {
+            return;
+        };
+        if self.driver.view().meta.compacting() {
+            return;
+        }
+        self.intents.remove(index);
+        self.driver.compact_assigned(None);
+        for later in self.intents.iter_mut().skip(index) {
+            if later.delivery.waits_to_send() {
+                later.unassign(self.driver.as_mut());
+            }
+        }
+        self.dirty = true;
+        self.urgent = true;
+    }
+
+    /// The driver has already advanced. A compact it just retired
+    /// cannot be handed off while waiting for the next checkpoint.
     fn apply(&mut self, out: Effects, now_ms: u64) {
+        self.withdraw_finished_compact();
+        self.apply_effects(out, now_ms);
+    }
+
+    /// Record one driver step. Restore uses this directly until the
+    /// host has established who owns each pending write.
+    fn apply_effects(&mut self, out: Effects, now_ms: u64) {
         let Effects {
             event_time: _,
             previous_text: _,
@@ -2868,7 +3057,10 @@ impl Core {
         // A removal at the user's request waits for a checkpoint before any
         // viewer sees it (module docs, "Publishing a removal from the
         // queue"), so the step asks for one at once.
-        if queue_removed || returning {
+        // The first Running update also consumes the viewer's draft.
+        // Hold it until the host can recover both the operation and its
+        // write. A viewer reconnect waits behind the same barrier.
+        if queue_removed || returning || outbound.iter().any(|m| m.kind == OutboundKind::Compact) {
             self.unsaved_queue_change = Some(self.next_input_seq);
             self.next_input_seq += 1;
             self.urgent = true;
@@ -3027,7 +3219,9 @@ impl Core {
                 let position = self.intents.iter().find_map(|intent| {
                     matches!(
                         intent.kind,
-                        OutboundKind::Prompt | OutboundKind::NewConversation
+                        OutboundKind::Prompt
+                            | OutboundKind::NewConversation
+                            | OutboundKind::Compact
                     )
                     .then(|| intent.delivery.start())
                     .flatten()
@@ -3229,13 +3423,13 @@ impl Core {
                 continue;
             }
             if start >= accepted {
-                intent.delivery = Delivery::Unassigned;
+                intent.unassign(self.driver.as_mut());
                 kept.push_back(intent);
             } else if end > accepted {
                 // Half accepted: never so with whole-message `Input`s, but a
                 // suffix the host never took is still the host's to get.
                 intent.bytes.drain(..(accepted - start) as usize);
-                intent.delivery = Delivery::Unassigned;
+                intent.unassign(self.driver.as_mut());
                 kept.push_back(intent);
             } else if info.stdin == StdinState::Closed {
                 lost.push((intent.kind, intent.prompt_id));
@@ -3248,6 +3442,9 @@ impl Core {
             }
         }
         self.intents = kept;
+        // Only the host's input cursor can prove that a handoff saved
+        // on the previous connection never reached it.
+        self.withdraw_finished_compact();
         for (kind, id) in lost {
             self.undelivered_prompt(id);
             self.lost(kind);
@@ -3356,6 +3553,9 @@ impl Core {
         for intent in &mut self.intents {
             if intent.delivery == Delivery::Unassigned {
                 intent.delivery = Delivery::Assigned { start: next };
+                if intent.kind == OutboundKind::Compact {
+                    self.driver.compact_assigned(Some(next));
+                }
                 next += intent.bytes.len() as u64;
                 assigned = true;
             }
@@ -3461,6 +3661,7 @@ impl Core {
             waiting,
             has_background_work: view.subagents.background_count > 0,
             background_work_unknown: view.subagents.incomplete,
+            compacting: view.meta.compacting(),
             restart_settling: self.plan.restart
                 && view.phase == DriverPhase::Starting
                 && view.turn.is_none()
@@ -4303,6 +4504,7 @@ impl DirectStatus {
                 if core.waiting {
                     SessionStatus::Waiting
                 } else if core.turn.is_some()
+                    || core.compacting
                     || core.phase == DriverPhase::Starting
                     || core.has_background_work
                 {
@@ -5248,6 +5450,11 @@ impl DirectAgentHandle {
             ));
         }
         if core.queue_change_unsaved() {
+            if core.driver.view().meta.compact.is_some() {
+                return Err(NotServing::temporary(
+                    "Farhelm is still saving the conversation.",
+                ));
+            }
             // Likewise a removal from the queue: the snapshot would already
             // list the queue without the removed prompts (module docs,
             // "Publishing a removal from the queue").
@@ -5350,6 +5557,9 @@ impl DirectAgentHandle {
             return Err(STOPPING.into());
         }
         let core = state.core.as_mut().ok_or(SENT_BEFORE_READOPTION)?;
+        if core.driver.view().meta.compacting() {
+            return Err("Wait for compaction to finish before changing permissions.".into());
+        }
         if core.opening_unsaved()
             || core.queue_change_unsaved()
             || core.deferred
@@ -5535,6 +5745,15 @@ impl DirectAgentHandle {
                 // A remote prompt carries no viewer authority. Expire
                 // an undispatched choice before it can ride that turn.
                 Some(core) => {
+                    if matches!(
+                        input,
+                        DirectAgentInput::Compact { .. }
+                            | DirectAgentInput::Stop {
+                                target: StopTarget::Compact { .. }
+                            }
+                    ) {
+                        return Err("Choose /compact from the session.".into());
+                    }
                     if matches!(input, DirectAgentInput::SendPrompt { .. })
                         && core.expire_staged_permission()
                     {
@@ -5932,7 +6151,7 @@ fn publish(core: &mut Core, viewers: &broadcast::Sender<DirectEventBatch>) {
 /// viewer from subscribing to the channel that served the old state
 /// (R-05KGH).
 ///
-/// While a cleared conversation or a removal from the queue is unsaved
+/// While a clear, queue removal, permission change or compact is unsaved
 /// ([`Core::opening_unsaved`], [`Core::queue_change_unsaved`]), nothing
 /// goes out: the viewers keep what they were last shown and their
 /// receivers, and the step's events wait with every later step's, until
@@ -7506,6 +7725,18 @@ fn take_input(shared: &Shared, next: u64) -> Result<Option<(u64, Vec<u8>)>, Ende
     // prompt when the supervisor dies. An adopter must finish the
     // capture withdrawal before either write can reach the agent.
     if core.withdraw_capture {
+        return Ok(None);
+    }
+    // A slow checkpoint can span the remaining deadline. Give the
+    // next round of the host loop a chance to settle it before taking
+    // the bytes, even if the driver was still waiting before the save.
+    if core
+        .intents
+        .iter()
+        .find(|i| i.delivery.candidate_start().is_some())
+        .is_some_and(|i| i.kind == OutboundKind::Compact)
+        && core.driver_deadline_ms().is_some_and(|at| at <= now_ms())
+    {
         return Ok(None);
     }
     let Some((start, intent)) = core

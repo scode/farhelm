@@ -4694,16 +4694,28 @@ fn permission_changes_cannot_use_generic_viewer_input() {
 }
 
 /// Use an already open conversation for every unrelated driver operation.
-/// Only the bounded permission projection and staging are synthetic, so
+/// Only permission choices and the manual compact are synthetic, so
 /// the tests exercise the runtime's real attachment and checkpoint fences.
 mod permission_tests {
     use super::*;
     use crate::direct_agent::driver::{DriverView, StepBound};
     use farhelm_proto::direct_agent::permissions::*;
+    use farhelm_proto::direct_agent::{CompactOperation, CompactStatus};
+
+    /// The driver's own record of the handoff. Tests can expire the
+    /// deadline between saving and sending without waiting on a clock.
+    #[derive(Default)]
+    struct CompactHandoff {
+        position: Option<u64>,
+        deadline_ms: Option<u64>,
+        cancelled_before_handoff: bool,
+    }
 
     struct Offering {
         base: Box<dyn DirectAgentDriver>,
         offer: Arc<Mutex<PermissionOffer>>,
+        compact: Option<CompactOperation>,
+        handoff: Arc<Mutex<CompactHandoff>>,
     }
 
     impl DirectAgentDriver for Offering {
@@ -4767,7 +4779,21 @@ mod permission_tests {
             now_ms: u64,
             out: &mut Effects,
         ) -> Result<(), String> {
-            self.base.on_input(input, plan, now_ms, out)
+            // Deliberately accept every Compact and stop, leaving the
+            // admission and stale-target checks entirely to the runtime.
+            let (request_id, status) = match input {
+                DirectAgentInput::Compact { request_id, .. } => {
+                    out.send(OutboundKind::Compact, &serde_json::json!({"compact": true}));
+                    (request_id, CompactStatus::Running)
+                }
+                DirectAgentInput::Stop {
+                    target: StopTarget::Compact { request_id },
+                } => (request_id, CompactStatus::Stopped),
+                other => return self.base.on_input(other, plan, now_ms, out),
+            };
+            self.compact = Some(CompactOperation { request_id, status });
+            out.event(DirectAgentOutput::SessionMetaUpdated(self.view().meta));
+            Ok(())
         }
         fn on_gap(
             &mut self,
@@ -4792,7 +4818,29 @@ mod permission_tests {
             self.base.on_end(why, now_ms, out)
         }
         fn on_undelivered(&mut self, kind: OutboundKind, out: &mut Effects) {
+            if kind == OutboundKind::Compact {
+                self.compact.as_mut().unwrap().status = CompactStatus::Failed;
+                out.event(DirectAgentOutput::SessionMetaUpdated(self.view().meta));
+                return;
+            }
             self.base.on_undelivered(kind, out)
+        }
+        fn compact_assigned(&mut self, start: Option<u64>) {
+            self.handoff.lock().unwrap().position = start;
+        }
+        fn on_compact_cancelled_before_handoff(&mut self, out: &mut Effects) {
+            self.handoff.lock().unwrap().cancelled_before_handoff = true;
+            self.compact.as_mut().unwrap().status = CompactStatus::Stopped;
+            out.event(DirectAgentOutput::SessionMetaUpdated(self.view().meta));
+        }
+        fn next_deadline_ms(&self) -> Option<u64> {
+            self.handoff.lock().unwrap().deadline_ms
+        }
+        fn on_deadline(&mut self, now_ms: u64, out: &mut Effects) {
+            let deadline = self.handoff.lock().unwrap().deadline_ms.take().unwrap();
+            assert!(deadline <= now_ms);
+            self.compact.as_mut().unwrap().status = CompactStatus::Uncertain;
+            out.event(DirectAgentOutput::SessionMetaUpdated(self.view().meta));
         }
         fn prompt_ledger(&self) -> String {
             self.base.prompt_ledger()
@@ -4852,7 +4900,10 @@ mod permission_tests {
             self.base.queued(prompt_id)
         }
         fn view(&self) -> DriverView {
-            self.base.view()
+            let mut view = self.base.view();
+            view.meta.compact_supported = true;
+            view.meta.compact.clone_from(&self.compact);
+            view
         }
         fn after_supervisor_restart(&mut self) -> bool {
             self.base.after_supervisor_restart()
@@ -4865,6 +4916,14 @@ mod permission_tests {
     /// A valid report and a separately mutable list let one agent event
     /// change both the risk evidence and the availability of the command.
     pub(super) fn offering() -> (DirectAgentHandle, Arc<Mutex<PermissionOffer>>) {
+        offering_with_handoff(Default::default())
+    }
+
+    /// Keep the replayed conversation and permission offer identical
+    /// whether or not the test needs to inspect the driver's position.
+    fn offering_with_handoff(
+        handoff: Arc<Mutex<CompactHandoff>>,
+    ) -> (DirectAgentHandle, Arc<Mutex<PermissionOffer>>) {
         let mut core = idle_with_history();
         // The test double owns the entire permission history. The ACP
         // used to populate the transcript launched with a bypass.
@@ -4894,8 +4953,355 @@ mod permission_tests {
         core.driver = Box::new(Offering {
             base: core.driver,
             offer: offer.clone(),
+            compact: None,
+            handoff,
         });
         (serving(core), offer)
+    }
+
+    /// A second viewer can race the original pick. Only the idle,
+    /// positively identified conversation admits it, and no viewer
+    /// should discard a draft until the host can recover that admission.
+    #[test]
+    fn compact_requires_the_idle_target_and_a_saved_admission() {
+        let handoff = Arc::new(Mutex::new(CompactHandoff::default()));
+        let (handle, offer) = offering_with_handoff(handoff.clone());
+        let (DirectAgentOutput::Snapshot(before), mut live, seen, _) = handle.attach().unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(handle.status().session_status(), SessionStatus::Idle);
+        assert!(before.meta.compact_supported && before.meta.compact.is_none());
+        let run = FailedRun::Id([2; 16]);
+        assert_eq!(before.run, run);
+        let compact = |run, conversation| DirectAgentInput::Compact {
+            request_id: "mine".into(),
+            run,
+            conversation,
+        };
+        let request = compact(run, before.conversation);
+        let mark = with_core(&handle, |core| core.input_mark());
+        for stale in [
+            compact(FailedRun::Unknown, before.conversation),
+            compact(FailedRun::Id([3; 16]), before.conversation),
+            compact(run, before.conversation + 1),
+        ] {
+            assert!(handle.viewer_input(seen, stale).is_err());
+        }
+        let binding = before.meta.permissions.as_ref().unwrap().binding.unwrap();
+        offer.lock().unwrap().pending = Some(PendingPermissionChange {
+            request: [3; 16],
+            choice: "full".into(),
+            dispatched: false,
+        });
+        assert!(
+            handle
+                .viewer_input(seen, request.clone())
+                .unwrap_err()
+                .contains("pending settings")
+        );
+        offer.lock().unwrap().pending = None;
+        with_core(&handle, |core| {
+            assert_eq!(core.input_mark(), mark);
+            assert!(core.intents.is_empty());
+        });
+
+        // Both the simulated permission change and its withdrawal reach
+        // the viewer. Account for those before testing the admission barrier.
+        publish(&handle);
+        let prior = drain(&mut live);
+        assert!(
+            prior.iter().all(|event| matches!(event,
+                DirectAgentOutput::SessionMetaUpdated(meta) if meta.compact.is_none()
+            )),
+            "{prior:?}"
+        );
+        handle.viewer_input(seen, request.clone()).unwrap();
+        let mut status = handle.status();
+        assert_eq!(status.session_status(), SessionStatus::Running);
+        status.core.as_mut().unwrap().waiting = true;
+        assert_eq!(status.session_status(), SessionStatus::Waiting);
+        publish(&handle);
+        assert!(drain(&mut live).is_empty());
+        assert!(handle.attach().is_err());
+        with_core(&handle, |core| {
+            assert_eq!(core.intents.len(), 1);
+            assert_eq!(core.intents[0].kind, OutboundKind::Compact);
+            assert!(core.assign(0));
+            core.recorded_through(mark);
+            assert!(core.queue_change_unsaved());
+            core.recorded_through(core.input_mark());
+        });
+        publish(&handle);
+        let updates = drain(&mut live);
+        assert!(
+            matches!(updates.as_slice(), [DirectAgentOutput::SessionMetaUpdated(meta)] if meta.compacting())
+        );
+        assert!(handle.permission_offer(seen, binding).is_err());
+        for blocked in [
+            request,
+            identified("later"),
+            DirectAgentInput::NewConversation,
+            DirectAgentInput::SetMode {
+                mode_id: "edit".into(),
+            },
+        ] {
+            assert!(handle.viewer_input(seen, blocked).is_err());
+        }
+        let stop = |id: &str| DirectAgentInput::Stop {
+            target: StopTarget::Compact {
+                request_id: id.into(),
+            },
+        };
+        let mark = with_core(&handle, |core| core.input_mark());
+        handle.viewer_input(seen, stop("stale")).unwrap();
+        handle
+            .viewer_input(
+                seen,
+                DirectAgentInput::Stop {
+                    target: StopTarget::Turn { turn: 1 },
+                },
+            )
+            .unwrap();
+        assert_eq!(with_core(&handle, |core| core.input_mark()), mark);
+        handle.viewer_input(seen, stop("mine")).unwrap();
+        assert!(handoff.lock().unwrap().cancelled_before_handoff);
+        assert!(
+            drain(&mut live).is_empty(),
+            "the host still has the old write"
+        );
+        with_core(&handle, |core| {
+            assert!(core.intents.is_empty(), "stop beat handoff");
+            assert!(handoff.lock().unwrap().position.is_none());
+            core.recorded_through(core.input_mark());
+            let DirectAgentOutput::Snapshot(after) = core.snapshot() else {
+                unreachable!()
+            };
+            assert_eq!(after.meta.compact.unwrap().status, CompactStatus::Stopped);
+            assert_eq!(after.conversation, before.conversation);
+            assert_eq!(after.transcript, before.transcript);
+        });
+        publish(&handle);
+        assert!(matches!(drain(&mut live).as_slice(),
+            [DirectAgentOutput::SessionMetaUpdated(meta)]
+                if meta.compact.as_ref().is_some_and(|op| op.status == CompactStatus::Stopped)
+        ));
+    }
+
+    /// A stop can arrive after the connection takes the bytes but before
+    /// Farhelm knows if the host accepted them. Only the host cursor
+    /// distinguishes a withdrawn write from an inherited one. Neither
+    /// can be replayed as a second request.
+    #[test]
+    fn stopped_compact_preserves_only_host_owned_bytes() {
+        for accepted in [false, true] {
+            let handoff = Arc::new(Mutex::new(CompactHandoff::default()));
+            let (handle, _) = offering_with_handoff(handoff.clone());
+            let (_, _, seen, _) = handle.attach().unwrap();
+            with_core(&handle, |core| {
+                let request = DirectAgentInput::Compact {
+                    request_id: "mine".into(),
+                    run: core.run_id.unwrap(),
+                    conversation: core.conversation,
+                };
+                core.on_viewer_input(request, 5).unwrap();
+                assert!(core.assign(0));
+                core.recorded_through(core.input_mark());
+            });
+            let Ok(Some((start, bytes))) = take_input(&handle.shared, 0) else {
+                panic!("expected a compact write");
+            };
+            handle
+                .viewer_input(
+                    seen,
+                    DirectAgentInput::Stop {
+                        target: StopTarget::Compact {
+                            request_id: "mine".into(),
+                        },
+                    },
+                )
+                .unwrap();
+            with_core(&handle, |core| {
+                assert_eq!(core.intents.len(), 1);
+                assert_eq!(core.intents[0].delivery, Delivery::Handing { start });
+                assert!(!handoff.lock().unwrap().cancelled_before_handoff);
+                let mut info = adoption_info(core.offset(), None);
+                if accepted {
+                    info.input_accepted = start + bytes.len() as u64;
+                }
+                core.reconcile(&info);
+                assert_eq!(handoff.lock().unwrap().position, accepted.then_some(start));
+                assert_eq!(core.has_inherited(), accepted);
+                assert!(!core.waits_to_send());
+                assert_eq!(core.intents.len(), usize::from(accepted));
+            });
+        }
+    }
+
+    /// Stop just before the connection takes a compact whose position
+    /// the host has saved. Start above zero so a lost position cannot
+    /// pass for a fresh host's first write.
+    fn saved_compact() -> (DirectAgentHandle, Arc<Mutex<CompactHandoff>>) {
+        let handoff = Arc::new(Mutex::new(CompactHandoff::default()));
+        let (handle, _) = offering_with_handoff(handoff.clone());
+        with_core(&handle, |core| {
+            core.on_viewer_input(
+                DirectAgentInput::Compact {
+                    request_id: "mine".into(),
+                    run: core.run_id.unwrap(),
+                    conversation: core.conversation,
+                },
+                5,
+            )
+            .unwrap();
+            assert!(core.assign(100));
+            core.recorded_through(core.input_mark());
+            assert_eq!(core.intents.len(), 1);
+            assert_eq!(core.intents[0].kind, OutboundKind::Compact);
+            assert_eq!(core.intents[0].delivery, Delivery::Assigned { start: 100 });
+            assert_eq!(handoff.lock().unwrap().position, Some(100));
+            assert!(core.status().compacting);
+        });
+        (handle, handoff)
+    }
+
+    /// A deadline can expire during a checkpoint. The handoff must
+    /// leave the bytes with the runtime for the next deadline step to
+    /// withdraw, including the driver's saved position.
+    #[test]
+    fn overdue_compact_never_reaches_handoff() {
+        let (handle, handoff) = saved_compact();
+        handoff.lock().unwrap().deadline_ms = Some(6);
+        assert_eq!(
+            with_core(&handle, |core| core.driver_deadline_ms()),
+            Some(6)
+        );
+        assert!(matches!(take_input(&handle.shared, 100), Ok(None)));
+        with_core(&handle, |core| {
+            assert!(core.has_unsent());
+            core.settle_driver_deadline(6);
+            assert_eq!(
+                core.driver.view().meta.compact.unwrap().status,
+                CompactStatus::Uncertain
+            );
+            assert!(core.intents.is_empty());
+            assert!(handoff.lock().unwrap().position.is_none());
+        });
+    }
+
+    /// The connection can refuse a write locally after taking it. A
+    /// later answer must still go out at the position the compact never
+    /// occupied, with neither a retry nor a lingering Running state.
+    #[test]
+    fn local_compact_refusal_reassigns_the_following_answer() {
+        let (handle, handoff) = saved_compact();
+        let answer = with_core(&handle, |core| {
+            let mut out = Effects::observed(6);
+            out.send(
+                OutboundKind::PermissionAnswer,
+                &serde_json::json!({"answer": true}),
+            );
+            core.apply(out, 6);
+            assert!(core.assign(100));
+            core.recorded_through(core.input_mark());
+            assert_eq!(core.intents[1].delivery.start(), core.intents[0].end());
+            core.intents[1].bytes.clone()
+        });
+        let Ok(Some((start, _))) = take_input(&handle.shared, 100) else {
+            panic!("expected the compact at the head of the journal");
+        };
+        with_core(&handle, |core| {
+            core.refused_input(start, 7);
+            assert_eq!(
+                core.driver.view().meta.compact.unwrap().status,
+                CompactStatus::Failed
+            );
+            assert!(handoff.lock().unwrap().position.is_none());
+            assert_eq!(core.intents.len(), 1);
+            assert_eq!(core.intents[0].delivery, Delivery::Unassigned);
+            assert!(core.assign(start));
+            assert_eq!(core.next_unsent(), Some((start, answer)));
+            assert!(handoff.lock().unwrap().position.is_none());
+        });
+    }
+
+    /// Failure can withdraw the whole unsent suffix before the compact
+    /// has settled. Its position must disappear from both records.
+    #[test]
+    fn withdrawing_unsent_compact_forgets_its_position() {
+        let (handle, handoff) = saved_compact();
+        with_core(&handle, |core| {
+            core.withdraw_unsent();
+            assert!(core.intents.is_empty());
+            assert!(handoff.lock().unwrap().position.is_none());
+        });
+    }
+
+    /// An optional form and a gap in background coverage leave the
+    /// session list Idle. Neither establishes the quiet conversation
+    /// required by Compact. A staged model needs a real message first.
+    #[test]
+    fn compact_checks_work_that_idle_status_cannot_rule_out() {
+        let (handle, _) = offering();
+        with_core(&handle, |core| {
+            let check = |view: &DriverView| {
+                core.check_compact("mine", core.run_id.unwrap(), core.conversation, view)
+            };
+            let mut view = core.driver.view();
+            check(&view).expect("ready and idle");
+            view.subagents.incomplete = true;
+            assert!(check(&view).is_err());
+            view.subagents.incomplete = false;
+            view.subagents.background_count = 1;
+            assert!(check(&view).is_err());
+            view.subagents.background_count = 0;
+            view.meta.selection_phase =
+                Some(farhelm_proto::direct_agent::SelectionPhase::NextStart);
+            assert!(check(&view).unwrap_err().contains("new turn"));
+            // Checking can still settle. An unverified attempt alone
+            // has no pending reply, so waiting needn't help.
+            view.meta.unverified = Some(farhelm_proto::direct_agent::UnverifiedSelection {
+                model: "other".into(),
+                effort: None,
+            });
+            view.meta.selection_phase = Some(farhelm_proto::direct_agent::SelectionPhase::Checking);
+            assert!(check(&view).unwrap_err().contains("Wait for"));
+            view.meta.selection_phase = None;
+            assert!(check(&view).unwrap_err().contains("Choose the model again"));
+            view.meta.unverified = None;
+            view.pending_questions.push(
+                serde_json::from_value(serde_json::json!({
+                    "request_id":"form", "blocking":false, "message":"Choose a title",
+                    "fields":[{"id":"title","title":"Title","required":false,"kind":{"t":"text"}}]
+                }))
+                .unwrap(),
+            );
+            assert!(check(&view).unwrap_err().contains("requests"));
+        });
+    }
+
+    /// A client cannot enable Compact on a live ACP host by submitting
+    /// the wire action directly. No slash command should reach the agent.
+    #[test]
+    fn unsupported_compact_never_sends_a_prompt() {
+        let mut core = idle_with_history();
+        let run = FailedRun::Id([2; 16]);
+        core.run_id = Some(run);
+        let before = core.snapshot();
+        assert_eq!(core.status().phase, DriverPhase::Ready);
+        assert!(core.intents.is_empty());
+        let request = DirectAgentInput::Compact {
+            request_id: "mine".into(),
+            run,
+            conversation: core.conversation,
+        };
+        assert!(
+            core.on_viewer_input(request, 10)
+                .unwrap_err()
+                .contains("unavailable")
+        );
+        assert!(core.intents.is_empty());
+        assert_eq!(before, core.snapshot());
     }
 
     /// The old format has no independent permission history. Even if
@@ -4919,6 +5325,8 @@ mod permission_tests {
         let driver = Box::new(Offering {
             base,
             offer: offer.clone(),
+            compact: None,
+            handoff: Default::default(),
         });
         let core = Core::restore(saved, 0, driver, protocol).unwrap();
         assert!(core.permission_history.unwrap().observed_unrestricted);
@@ -5099,6 +5507,8 @@ mod permission_tests {
                 let driver = Box::new(Offering {
                     base,
                     offer: offer.clone(),
+                    compact: None,
+                    handoff: Default::default(),
                 });
                 Core::restore(saved, original.offset(), driver, protocol).unwrap()
             };
@@ -13996,13 +14406,25 @@ async fn format_fifteen_acp_golden_checkpoints_are_adopted() {
 /// the new supervisor which method the old one tried first.
 #[tokio::test(flavor = "multi_thread")]
 async fn format_sixteen_acp_golden_checkpoints_are_adopted() {
-    adopts_acp_goldens(16).await;
-    adopts_golden_mid_turn(16, "permission-history").await;
+    adopts_acp_restart_goldens(16).await;
+}
+
+/// Adding Compact must leave ACP on its own opening and recovery paths.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_seventeen_acp_golden_checkpoints_are_adopted() {
+    adopts_acp_restart_goldens(17).await;
+}
+
+/// Check the actual host cursor. Neither opening request should go out
+/// again, including a fallback that already spent its first attempt.
+async fn adopts_acp_restart_goldens(format: u16) {
+    adopts_acp_goldens(format).await;
+    adopts_golden_mid_turn(format, "permission-history").await;
     for (name, call) in [
         ("restart-loading", "load_session"),
         ("restart-resuming", "resume_session"),
     ] {
-        let peer = host(READ_WITH_STDOUT_OPEN, golden_blob(16, name)).await;
+        let peer = host(READ_WITH_STDOUT_OPEN, golden_blob(format, name)).await;
         let handle = DirectAgentHandle::start(peer.config.clone());
         until(&handle, "the saved opening request", |s| {
             s.link == Link::Connected
@@ -14033,6 +14455,14 @@ async fn format_sixteen_acp_golden_checkpoints_are_adopted() {
 async fn format_sixteen_claude_golden_checkpoints_are_adopted() {
     adopts_claude_startup(16).await;
     adopts_claude_active_turn(16).await;
+}
+
+/// An adopted Claude v1 host must finish its original startup and turn
+/// even when its supervisor understands manual compaction.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_seventeen_claude_golden_checkpoints_are_adopted() {
+    adopts_claude_startup(17).await;
+    adopts_claude_active_turn(17).await;
 }
 
 /// The initial checkpoint still owes the host one Load. The opening
@@ -15012,14 +15442,14 @@ async fn a_saved_switch_cannot_be_ahead_of_its_checkpoint() {
 async fn an_unreadable_checkpoint_leaves_the_host_alone() {
     let host = host(
         "exec cat >/dev/null",
-        b"FHDA\x00\x11from the future".to_vec(),
+        b"FHDA\x00\x12from the future".to_vec(),
     )
     .await;
     let handle = DirectAgentHandle::start(host.config.clone());
     until(&handle, "the refusal", |status| {
         matches!(
             &status.link,
-            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 17")
+            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 18")
         )
     })
     .await;
@@ -15036,7 +15466,7 @@ async fn an_unreadable_checkpoint_leaves_the_host_alone() {
         .split_once("Delete removes the session and its Farhelm history.")
         .expect("warn before suggesting Delete");
     assert!(advice.contains("try deleting it"));
-    assert!(!refusal.message.contains("checkpoint") && !refusal.message.contains("16"));
+    assert!(!refusal.message.contains("checkpoint") && !refusal.message.contains("18"));
     let (_connection, info) =
         AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
             .await
@@ -15241,7 +15671,7 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
     let stored = takeover
         .checkpoint(
             info.end,
-            b"FHDA\x00\x11from the future".to_vec(),
+            b"FHDA\x00\x12from the future".to_vec(),
             &mut |_| {},
         )
         .await

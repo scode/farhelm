@@ -540,10 +540,14 @@ fn shed_other_modes(meta: &mut SessionMeta) {
 /// A reading may go to viewers only if *any* reading fits beside the
 /// complete metadata in a live update. Even a viewer that ignores context
 /// replaces its command list on every such update. A snapshot can hold
-/// more than the live event, and even one more digit could cost a command.
+/// more than the live event. A longer source tag or even one more digit
+/// could cost a command. A previous reading is stale during compaction.
 pub(super) fn context_fits(meta: &SessionMeta) -> bool {
+    if meta.compacting() {
+        return false;
+    }
     let mut largest = meta.clone();
-    largest.context = ContextUsage::new(u64::MAX, u64::MAX);
+    largest.context = Some(ContextUsage::largest());
     encoded_len(&DirectAgentOutput::SessionMetaUpdated(largest)) <= MAX_EVENT_BYTES
 }
 
@@ -643,6 +647,7 @@ pub(crate) fn cut_to_fit(event: &DirectAgentOutput) -> bool {
         | DirectAgentOutput::QuestionRequested(_)
         | DirectAgentOutput::QuestionResponseRefused { .. }
         | DirectAgentOutput::ClearRefused { .. }
+        | DirectAgentOutput::CompactRefused { .. }
         | DirectAgentOutput::PromptRefused { .. } => false,
     }
 }
@@ -1295,6 +1300,7 @@ impl Transcript {
                 | DirectAgentOutput::PendingChanged { .. }
                 | DirectAgentOutput::PromptRefused { .. }
                 | DirectAgentOutput::ClearRefused { .. }
+                | DirectAgentOutput::CompactRefused { .. }
                 | DirectAgentOutput::Notice {
                     kind: NoticeKind::InputRefused,
                     ..
@@ -1590,6 +1596,7 @@ pub(super) fn is_conversation(event: &DirectAgentOutput) -> bool {
         | PromptsSaved { .. }
         | PromptRefused { .. }
         | ClearRefused { .. }
+        | CompactRefused { .. }
         | PlanUpdated { .. }
         | QuestionResponseRefused { .. }
         | TurnStarted { .. }
@@ -1980,6 +1987,10 @@ mod tests {
                 text: "busy".into(),
             },
             ClearRefused {
+                text: "busy".into(),
+            },
+            CompactRefused {
+                request_id: "compact".into(),
                 text: "busy".into(),
             },
             QuestionResponseRefused {
@@ -2394,8 +2405,8 @@ mod tests {
         }
     }
 
-    /// A small reading would fit now but a later reading with more digits
-    /// would cost commands. Omit both from the start, even in snapshots
+    /// A full-width reported reading fits but the same counts tagged as
+    /// an estimate would cost commands. Omit both, even in snapshots
     /// that have plenty of space.
     #[test]
     fn context_must_fit_the_live_event_at_its_largest() {
@@ -2408,7 +2419,7 @@ mod tests {
             .collect();
         let event =
             |state: &DirectAgentSnapshot| DirectAgentOutput::SessionMetaUpdated(state.meta.clone());
-        state.meta.context = ContextUsage::new(1, 1);
+        state.meta.context = ContextUsage::new(u64::MAX, u64::MAX);
         let padding = MAX_EVENT_BYTES - encoded_len(&event(&state));
         assert!(padding < MAX_KEPT_LIST * (MAX_KEPT_LABEL - 330));
         for (n, cmd) in state.meta.commands.iter_mut().enumerate() {
@@ -2421,14 +2432,42 @@ mod tests {
         assert_eq!(encoded_len(&event(&state)), MAX_EVENT_BYTES);
         let mut without = state.clone();
         without.meta.context = None;
-        for n in [1, u64::MAX] {
-            state.meta.context = ContextUsage::new(n, n);
+        for reading in [
+            ContextUsage::new(1, 1),
+            state.meta.context,
+            Some(ContextUsage::largest()),
+        ] {
+            state.meta.context = reading;
             assert_eq!(fit_event(event(&state)), [event(&without)]);
             assert_eq!(
                 snapshot(state.clone(), &Transcript::default()),
                 DirectAgentOutput::Snapshot(without.clone())
             );
         }
+    }
+
+    /// A reconnect in the middle of a compact must see the same operation
+    /// and the same absent meter as an attached viewer, even if a driver
+    /// still has the old reading.
+    #[test]
+    fn compacting_hides_context_in_snapshots_and_updates() {
+        use farhelm_proto::direct_agent::{CompactOperation, CompactStatus};
+        let mut state = snapshot_state();
+        state.meta.compact_supported = true;
+        state.meta.compact = Some(CompactOperation {
+            request_id: "current".into(),
+            status: CompactStatus::Running,
+        });
+        let mut stale = state.clone();
+        stale.meta.context = Some(ContextUsage::largest());
+        assert_eq!(
+            fit_event(DirectAgentOutput::SessionMetaUpdated(stale.meta.clone())),
+            [DirectAgentOutput::SessionMetaUpdated(state.meta.clone())]
+        );
+        assert_eq!(
+            snapshot(stale, &Transcript::default()),
+            DirectAgentOutput::Snapshot(state)
+        );
     }
 
     /// Even when the transcript fills its budget exactly, the snapshot
@@ -2462,7 +2501,7 @@ mod tests {
             panic!("snapshot")
         };
         assert!(!expected.earlier_omitted);
-        state.meta.context = ContextUsage::new(u64::MAX, u64::MAX);
+        state.meta.context = Some(ContextUsage::largest());
         expected.meta.context = state.meta.context;
         let after = snapshot(state, &transcript);
         assert!(after.encode().expect("encodes").len() <= DIRECT_AGENT_MAX_OUTPUT_MESSAGE);
@@ -4010,7 +4049,12 @@ mod tests {
                     commands: commands.clone(),
                     mid_turn_behavior: farhelm_proto::direct_agent::MidTurnBehavior::Split,
                     audio_supported: true,
-                    context: ContextUsage::new(u64::MAX, u64::MAX),
+                    compact_supported: true,
+                    compact: Some(farhelm_proto::direct_agent::CompactOperation {
+                        request_id: "\\".repeat(64),
+                        status: farhelm_proto::direct_agent::CompactStatus::Succeeded,
+                    }),
+                    context: Some(ContextUsage::largest()),
                     // A new pick can coexist with an older unverified attempt. Include both in the size bound.
                     selection_phase: Some(farhelm_proto::direct_agent::SelectionPhase::NextStart),
                     unverified: Some(farhelm_proto::direct_agent::UnverifiedSelection {
@@ -4055,6 +4099,7 @@ mod tests {
                 "{kind} modes"
             );
             assert_eq!(state.meta.context, None, "{kind} modes");
+            assert!(state.meta.compact_supported && state.meta.compact.is_some());
             assert_eq!(state.queued_prompts, queued_prompts, "{kind} modes");
             assert_eq!(
                 state.meta.current_mode.as_ref(),

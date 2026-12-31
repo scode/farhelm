@@ -909,6 +909,13 @@ async fn format_sixteen_codex_golden_checkpoints_are_adopted() {
     adopts_context_and_switch(16).await;
 }
 
+/// Manual compaction shares the header with ordinary context readings.
+/// Keep pending model changes tied to their original Codex host.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_seventeen_codex_golden_checkpoints_are_adopted() {
+    adopts_context_and_switch(17).await;
+}
+
 /// A silent host cannot supply fresh evidence. Everything visible here
 /// must come from the saved turn and its original settings.
 async fn adopts_context_and_switch(format: u16) {

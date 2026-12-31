@@ -5957,6 +5957,7 @@ mod listed_status_tests {
                 run_id: None,
                 phase: DriverPhase::Starting,
                 turn: None,
+                compacting: false,
                 waiting: false,
                 exit: None,
                 error: None,
@@ -6010,6 +6011,7 @@ mod listed_status_tests {
             run_id: None,
             phase: DriverPhase::Ready,
             turn: None,
+            compacting: false,
             waiting: false,
             exit: Some(ExitV1 {
                 code: Some(1),
@@ -6118,6 +6120,7 @@ mod listed_status_tests {
             run_id: None,
             phase: DriverPhase::Ready,
             turn: None,
+            compacting: false,
             waiting: false,
             exit: None,
             error: None,

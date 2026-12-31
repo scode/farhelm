@@ -93,6 +93,7 @@ impl Query {
                 self.requests.submit(&request_id, &content, out)
             }
             Input::NewConversation => self.start_clear(now, out),
+            Input::Compact { .. } => Err("Compact is unavailable in this session.".into()),
         }
     }
 
@@ -207,7 +208,7 @@ impl Query {
             StopTarget::Request { request_id } => {
                 return self.requests.answer(&request_id, None, &self.tasks, out);
             }
-            StopTarget::Pending { .. } => None,
+            StopTarget::Pending { .. } | StopTarget::Compact { .. } => None,
         };
         if self
             .turns

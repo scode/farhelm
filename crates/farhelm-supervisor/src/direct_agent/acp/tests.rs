@@ -2222,7 +2222,7 @@ fn context_replaces_the_pair_only_for_valid_changes_in_this_conversation() {
         agent.update(sample.clone());
         agent.update(sample);
         let meta = agent.driver.view().meta;
-        assert_eq!(meta.context, Some(ContextUsage { used, size }));
+        assert_eq!(meta.context, ContextUsage::new(used, size));
         assert_eq!(agent.events, [DirectAgentOutput::SessionMetaUpdated(meta)]);
     }
     agent.events.clear();
@@ -2375,6 +2375,19 @@ fn invalid_saved_context_leaves_the_rest_of_metadata_alone() {
         let restored = AcpDriver::restore(&ADAPTER, saved.clone()).unwrap();
         assert_eq!(restored.view().meta, agent.driver.view().meta);
     }
+}
+
+/// The common metadata reader knows about other agents' commands and
+/// estimates. Neither can be enabled by restoring a forged ACP view.
+#[test]
+fn saved_metadata_cannot_enable_compaction_on_acp() {
+    let agent = idle(plan());
+    let mut saved = agent.driver.save();
+    saved["meta"]["compact_supported"] = json!(true);
+    saved["meta"]["compact"] = json!({"request_id":"manual", "status":"running"});
+    saved["meta"]["context"] = json!(farhelm_proto::direct_agent::ContextUsage::largest());
+    let restored = AcpDriver::restore(&ADAPTER, saved).unwrap();
+    assert_eq!(restored.view().meta, agent.driver.view().meta);
 }
 
 /// Why: a viewer takes a `UserPrompt` as the relay of a prompt it sent and

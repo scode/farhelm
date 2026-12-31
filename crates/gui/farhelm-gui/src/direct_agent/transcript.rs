@@ -933,6 +933,11 @@ impl Transcript {
     /// Return the occurrence extended by an accepted live append, if any.
     /// Selection needs the same revision and kind checks as the text itself.
     pub(crate) fn apply(&mut self, event: DirectAgentOutput) -> Option<u64> {
+        // A viewer's Compact refusal belongs beside its own editor. It doesn't
+        // change the transcript or invalidate selections and cached rows.
+        if matches!(event, DirectAgentOutput::CompactRefused { .. }) {
+            return None;
+        }
         if matches!(
             event,
             DirectAgentOutput::SessionMetaUpdated(_) | DirectAgentOutput::SubagentsUpdated(_)
@@ -1356,6 +1361,7 @@ impl Transcript {
             | DirectAgentOutput::PromptsSaved { .. }
             | DirectAgentOutput::PromptRefused { .. }
             | DirectAgentOutput::ClearRefused { .. }
+            | DirectAgentOutput::CompactRefused { .. }
             | DirectAgentOutput::QuestionResponseRefused { .. }
             | DirectAgentOutput::SessionMetaUpdated(_)
             | DirectAgentOutput::SubagentsUpdated(_)
@@ -1639,6 +1645,7 @@ impl Transcript {
                 }
             }
             DirectAgentOutput::SessionMetaUpdated(meta) => self.meta = meta,
+            DirectAgentOutput::CompactRefused { .. } => {}
             DirectAgentOutput::SubagentsUpdated(rows) => self.subagents = rows,
             DirectAgentOutput::Notice { kind, text } => {
                 if separator {

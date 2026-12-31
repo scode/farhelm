@@ -964,8 +964,8 @@ impl CodexDriver {
                 }
                 return Ok(());
             }
-            // The driver handles a pending clear before routing turn stops here.
-            StopTarget::Pending { .. } => return Ok(()),
+            // A pending clear or a manual compact has no turn to stop here.
+            StopTarget::Pending { .. } | StopTarget::Compact { .. } => return Ok(()),
         };
         if self.input.turn.as_ref().is_none_or(|t| {
             t.number != number || !t.can_stop() || (t.finish.is_some() && !self.input.starting())

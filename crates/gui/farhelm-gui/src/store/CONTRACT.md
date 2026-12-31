@@ -265,6 +265,9 @@ Within one UI session the following messages can outlast a command's reply.
 - A live permission change or a `/clear` that restores permissions says by the editor that its reply is lost, late or
   uncertain. A chat reconnect while the outcome is open leaves the note in R-A70GF until a late refusal arrives, the
   session shows the outcome or the user acts (R-QHC43).
+- A manual compaction still unanswered at a chat reconnect or when the agent closes says by the editor that the
+  conversation may have compacted (R-KYVNC). The note goes once a turn runs or another compaction starts, or the
+  conversation or run changes.
 - The host row's line for a slow SSH Remove or confirmed **Forget this host** follows its own attempt in the pushed host
   entry (R-TRBNN, R-Q0EWA).
 
@@ -273,6 +276,7 @@ line then comes back only from what the helm still reports (R-J5DDH).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::an_unconfirmed_restart_stays_on_its_source,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_reconnect_matches_the_submission,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reset_reports_open_and_background_uploads_once, review
 

@@ -1893,6 +1893,7 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
         run_id: None,
         phase: DriverPhase::Ready,
         turn: None,
+        compacting: false,
         waiting: false,
         exit,
         error: None,
@@ -2000,6 +2001,7 @@ fn a_direct_agent_s_yolo_latch_is_the_listing_s_yolo_marker() {
         run_id: None,
         phase: DriverPhase::Ready,
         turn: None,
+        compacting: false,
         waiting: false,
         exit: None,
         error: None,
@@ -2147,6 +2149,7 @@ async fn the_hold_wait_takes_a_witnessed_exit_whatever_became_of_the_runtime() {
         run_id: None,
         phase: DriverPhase::Ready,
         turn: None,
+        compacting: false,
         waiting: false,
         exit,
         error: None,
@@ -2507,6 +2510,7 @@ async fn a_direct_restart_resumes_no_conversation_its_kind_refuses() {
             run_id: None,
             phase: DriverPhase::Ready,
             turn: None,
+            compacting: false,
             waiting: false,
             exit: None,
             error: None,
@@ -4094,7 +4098,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
             owner,
             generation,
             "exit 127",
-            (cause != Stopped::MissingCheckpoint).then(|| b"FHDA\x00\x11from the future".to_vec()),
+            (cause != Stopped::MissingCheckpoint).then(|| b"FHDA\x00\x12from the future".to_vec()),
         )
         .await;
         let row = failed_direct_row(&socket);
@@ -4334,7 +4338,7 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
 
     let state = StateDir::new();
     let stored =
-        stored_direct_session(&state, b"FHDA\x00\x11from the future".to_vec(), Some("s1")).await;
+        stored_direct_session(&state, b"FHDA\x00\x12from the future".to_vec(), Some("s1")).await;
     let runtime = published_runtime(&stored.sup, &stored.id).await;
     until(&runtime, "the runtime to stop retrying", |status| {
         matches!(
@@ -4936,6 +4940,7 @@ fn restart_refuses_a_runtime_that_cannot_tell_yet() {
         run_id: None,
         phase: DriverPhase::Ready,
         turn: None,
+        compacting: false,
         waiting: false,
         exit: None,
         error: None,
@@ -5018,7 +5023,7 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
         )
     };
     let newer = refusal(
-        "the checkpoint is in format 17, which this build cannot read",
+        "the checkpoint is in format 18, which this build cannot read",
         Stopped::NewerCheckpoint,
     );
     assert!(
@@ -5154,11 +5159,11 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
     // The checkpoint decides these; the host carries this session's tag. The
     // first must stay a newer format than this build writes.
     assert!(matches!(
-        checkpoint_refusal(&Unreadable::Format(17)),
+        checkpoint_refusal(&Unreadable::Format(18)),
         Stopped::NewerCheckpoint
     ));
     for unreadable in [
-        Unreadable::Format(17),
+        Unreadable::Format(18),
         Unreadable::Format(12),
         Unreadable::Format(0),
         Unreadable::Format(9),
@@ -5258,7 +5263,7 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
                 "not json",
                 "too many modes",
                 "panic",
-                "format 17",
+                "format 18",
             ] {
                 assert!(!refusal.contains(diagnostic), "{what}: {refusal}");
             }
@@ -7566,6 +7571,7 @@ fn idle_core_status() -> crate::direct_agent::runtime::CoreStatus {
         run_id: None,
         phase: crate::direct_agent::driver::DriverPhase::Ready,
         turn: None,
+        compacting: false,
         waiting: false,
         exit: None,
         error: None,
@@ -7939,11 +7945,44 @@ async fn unreadable_stop_precedes_stale_run() {
     );
 }
 
+/// Stop can race a compaction that began after the user saw Idle. The
+/// new reading must guard that work even though no prompt opened a turn.
+#[farhelm_testtrace::test]
+async fn unconfirmed_stop_rechecks_direct_compaction() {
+    check_stop_rechecks_work(
+        idle_core_status(),
+        SessionStatus::Idle,
+        SessionStatus::Running,
+        |core| core.compacting = true,
+    )
+    .await;
+}
+
 /// The parent's status stays Waiting while a child starts work. Stop
 /// must see the new background activity even when neither the old nor
 /// the new listing says Running. Refusal must leave the runtime open.
 #[farhelm_testtrace::test]
 async fn unconfirmed_stop_rechecks_direct_background_work() {
+    let mut core = idle_core_status();
+    core.waiting = true;
+    check_stop_rechecks_work(
+        core,
+        SessionStatus::Waiting,
+        SessionStatus::Waiting,
+        |core| core.has_background_work = true,
+    )
+    .await;
+}
+
+/// Prepare a guarded Stop against a listing that doesn't require consent.
+/// Change only the runtime's report before dispatch, so a refusal depends
+/// on checking the newer reading.
+async fn check_stop_rechecks_work(
+    core: crate::direct_agent::runtime::CoreStatus,
+    before: SessionStatus,
+    after: SessionStatus,
+    start: impl FnOnce(&mut crate::direct_agent::runtime::CoreStatus),
+) {
     use crate::direct_agent::{DirectStatus, runtime::Link};
     use crate::service::status::entry_info;
 
@@ -7951,8 +7990,6 @@ async fn unconfirmed_stop_rechecks_direct_background_work() {
     let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
         .await
         .unwrap();
-    let mut core = idle_core_status();
-    core.waiting = true;
     let mut status = DirectStatus {
         link: Link::Connected,
         core: Some(core),
@@ -7965,26 +8002,20 @@ async fn unconfirmed_stop_rechecks_direct_background_work() {
     entry.snapshot.kind = entry.info.agent_kind;
     let entry = Arc::new(entry);
     let shown = entry_info(&entry);
-    assert_eq!(shown.status, SessionStatus::Waiting);
+    assert_eq!(shown.status, before);
     assert!(!shown.has_background_work);
     sup.sessions
         .lock()
         .await
         .insert(shown.id.clone(), Arc::clone(&entry));
-    let stop = ControlMsg::StopSession {
-        req_id: 1,
-        session_id: shown.id,
-        failed_run: None,
-        refuse_if_tabs_open: true,
-        refuse_if_agent_running: false,
-        refuse_if_working: true,
-    };
-
-    status.core.as_mut().unwrap().has_background_work = true;
+    let stop = guarded_stop(&shown.id, None);
+    let core = status.core.as_mut().unwrap();
+    start(core);
+    let background = core.has_background_work;
     runtime.report(status);
     let now = entry_info(&entry);
-    assert_eq!(now.status, SessionStatus::Waiting);
-    assert!(now.has_background_work);
+    assert_eq!(now.status, after);
+    assert_eq!(now.has_background_work, background);
     let reply = super::host_terminals::control_reply(&sup, stop).await;
     assert!(
         matches!(&reply, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
@@ -12747,7 +12778,7 @@ async fn check_delete_after_a_permanent_refusal(follow_up: bool) {
     use crate::service::status::entry_info;
     use farhelm_proto::DeleteGuard;
 
-    let newer = b"FHDA\x00\x11from the future".to_vec();
+    let newer = b"FHDA\x00\x12from the future".to_vec();
     for (generation, checkpoint, cause, reason) in [
         (
             1,
@@ -15417,7 +15448,7 @@ async fn an_unreadable_old_host_refuses_the_restart_and_delete_ends_it() {
     let left = FailedRestart::leaving(
         &state,
         &last_words_agent("last words"),
-        b"FHDA\x00\x11from the future".to_vec(),
+        b"FHDA\x00\x12from the future".to_vec(),
         "s1",
     )
     .await;

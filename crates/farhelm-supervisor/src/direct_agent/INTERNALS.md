@@ -31,8 +31,9 @@ reclaim do with agent hosts.
 
 - R-05KGH: Take a viewer's snapshot, prompt record, undelivered list and receiver in one lock, only while connected and
   while no conversation switch, root confirmation change, prompt return or queue removal awaits publication. Replace the
-  channel on re-adoption, transcript replay, checkpointed fresh conversation or a host refused for good or gone. Live
-  permission publication also bars attachment and viewer events.
+  channel on re-adoption, transcript replay, checkpointed fresh conversation or a host refused for good or gone.
+  Withhold viewer events and refuse attachment for retry until a checkpoint holds a live permission change, Compact
+  admission or a user's cancellation of Compact before handoff (R-650Q4).
 
 **The checkpoint body**
 
@@ -184,7 +185,8 @@ enforced_by: review
 
 ### R-05KGH: Consistent viewers
 
-Withhold events and refuse attachment for retry while a live permission change awaits durable publication (R-650Q4).
+Withhold viewer events and refuse attachment for retry until a checkpoint holds a live permission change, Compact
+admission or a user's cancellation of Compact before handoff (R-650Q4).
 
 A re-adoption rebuilds the state from the host's checkpoint, which may differ from what a viewer was shown; ending the
 old receivers is what makes every viewer attach again and get the rebuilt state. A `session/load` replay starting or
@@ -231,7 +233,8 @@ Remember the sending attachment only while the prompt is open. Forget it on take
 a snapshot gets the open turn number for each record entry that belongs to that turn, even when the transcript has lost
 the row (R-ACCKR).
 
-enforced_by: test:runtime/tests/codex.rs::a_candidate_and_its_first_prompt_survive_both_commit_boundaries,
+enforced_by: test:runtime/tests.rs::compact_requires_the_idle_target_and_a_saved_admission,
+test:runtime/tests/codex.rs::a_candidate_and_its_first_prompt_survive_both_commit_boundaries,
 test:runtime/tests.rs::one_prompt_has_one_fate_with_steering,
 test:runtime/tests.rs::a_refusal_survives_a_full_or_closed_private_channel,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::interrupted_catchup_keeps_a_lost_clear_without_publishing_it,

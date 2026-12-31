@@ -1455,6 +1455,13 @@ impl DirectAgentDriver for CodexDriver {
     fn forget_prompt(&mut self, _id: &str) {}
 
     fn restore_prompts(&mut self, restored: &mut Restored) -> Result<(), String> {
+        if restored
+            .intents
+            .iter()
+            .any(|intent| intent.kind == OutboundKind::Compact)
+        {
+            return Err("unexpected Codex compaction write".into());
+        }
         // A steer adds a prompt to a goal without starting it. Only
         // the saved launch distinguishes a possible early resume from
         // a fresh thread. An observed successor started after opening.

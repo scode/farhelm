@@ -7853,7 +7853,7 @@ fn ask_options_past_the_ninth_show_no_key_hint(cx: &mut TestAppContext) {
 /// its XKB name on Linux, its virtual keycode on macOS. Only the few keys the fresh-press tests send are known.
 fn native_key(key: &str) -> gpui::NativeKey {
     // (key, XKB name, macOS virtual keycode)
-    const KEYS: [(&str, &str, u16); 10] = [
+    const KEYS: [(&str, &str, u16); 11] = [
         ("a", "AC01", 0x00),
         ("x", "AB02", 0x07),
         ("space", "SPCE", 0x31),
@@ -7863,6 +7863,7 @@ fn native_key(key: &str) -> gpui::NativeKey {
         ("2", "AE02", 0x13),
         ("n", "AB06", 0x2D),
         ("down", "DOWN", 0x7D),
+        ("up", "UP", 0x7E),
         ("enter", "RTRN", 0x24),
     ];
     let Some(&(_, xkb, mac)) = KEYS.iter().find(|(name, _, _)| *name == key) else {

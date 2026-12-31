@@ -38,13 +38,17 @@ than a grid is R-HJEGZ.
   permissions, blocking and nonblocking forms with actions, consent requirements, answers and resolution, lost turn
   continuity (live signal and retained `OutputLost` warning) and one fixed Restart information notice text. Optional
   reply, tool, permission, question and turn-finish times are live observations only (Unix ms, omissions in detail).
-  Timing never identifies an approval or a question. Each live metadata update replaces the optional context reading.
-  Tokens used and capacity are unsigned 64-bit counts with positive capacity and usage at most that capacity. Absence
-  clears the reading. Omit it before displacing other data. Metadata distinguishes waiting, splitting and steering,
+  Timing never identifies an approval or a question. Only explicit live support offers manual Compact. Target a known
+  run and conversation, never a prompt. Use a fresh request ID (1–64 UTF-8 bytes) for the request, its Stop target, the
+  initiating viewer's refusal and the accepted operation in metadata. Each live metadata update replaces the operation
+  and optional context reading together. Refusal changes neither. Never restore the old reading on an uncertain outcome.
+  Include the source of every estimate. Tokens used and capacity are unsigned 64-bit counts with positive capacity and
+  usage at most that capacity. Absence clears the reading. Omit it during compaction and before displacing other data
+  (budget for the largest pair with the longest source tag). Metadata distinguishes waiting, splitting and steering,
   advertises audio support and keeps pending next-turn choices separate from current settings. A prompt can explicitly
-  queue or target a turn. Selection phase and an unverified model and effort are optional and for display only. An
-  unverified pair leaves current model and effort unknown. A bounded live permission offer carries exact choices,
-  timing, evidence and a viewer binding. Correlate typed changes and refusals by request ID.
+  queue or target a turn. Selection phase and an unverified model and effort are optional display fields. Their presence
+  can also block Compact. An unverified pair leaves current model and effort unknown. A bounded live permission offer
+  carries exact choices, timing, evidence and a viewer binding. Correlate typed changes and refusals by request ID.
 - R-5B6V2: Replies and thoughts have supervisor-minted item IDs and increasing revisions for appends, atomic
   replacements and withdrawals. Each tool call gets a unique supervisor-minted `id` across `/clear`, Restart, and lost
   output (pre-format-3 checkpoints and lost-output cases in detail); a start matching a running call's agent ID keeps
@@ -61,9 +65,10 @@ than a grid is R-HJEGZ.
   transcript (while starting or failed, a bounded prefix of this run's checkout notices still in the supervisor's
   transcript is pinned before the newest suffix). No nested snapshot, replayed phase, queue, pending or uncertainty
   change, live question, refusal, prompt record or save notice. Replay and adoption never date history (ordering in
-  detail). Snapshot metadata supplies the current run's context reading (R-MG4R6) when available and space permits
-  without displacing other data. Absence clears any prior reading, regardless of transcript history. A steer joins an
-  open turn without another start. An agent can start a turn without a prompt. Claude echoes before the turn starts,
+  detail). Supply Compact support and the running operation or its outcome in snapshot metadata. Never replay a Compact
+  operation (retention in detail). Supply the current run's context reading with its estimate source (R-MG4R6) when
+  available and space permits without displacing other data. Absence clears any prior reading. A steer joins an open
+  turn without another start. An agent can start a turn without a prompt. Claude echoes before the turn starts,
   independently of pickup. Codex echoes starts and steers only on acceptance, inside the turn. The record identifies
   prompts in the open turn and distinguishes a refusal from uncertain delivery. The snapshot carries current child
   activity. Its updates never enter the transcript. Include current permission evidence, eligibility and pending request
@@ -88,10 +93,11 @@ than a grid is R-HJEGZ.
 - R-77XBE: Decoding is hardened as the grid's is (R-29ZYE): length before parsing, objects only, unknown `t` refused,
   every identifier, label and list bounded (a permission request or a choice offers at least one option, a question asks
   at least one field, a permission request has no shortened diff or settled patch, and an event without a body has no
-  counts for one); identifiers refuse control characters; a question's handles, answers and defaults are checked against
-  its form (detail). Refuse a prompt that both queues and steers. A consequential form requires explicit answers. A
-  choice can offer custom text in place of a selection. Pinned children have distinct positive keys. An unverified
-  selection requires a model ID and can include an effort ID.
+  counts for one); identifiers refuse control characters. Apply the Compact ID bound. Reject unknown Compact target
+  runs, statuses and context sources, and any reading alongside a running Compact (R-MG4R6). A question's handles,
+  answers and defaults are checked against its form (detail). Refuse a prompt that both queues and steers. A
+  consequential form requires explicit answers. A choice can offer custom text in place of a selection. Pinned children
+  have distinct positive keys. An unverified selection requires a model ID and can include an effort ID.
 - R-7KWMV: An output message is at most 1 MiB and an input message at most 64 KiB; an encoded prompt is held to 60 KiB,
   strictly below the input ceiling (R-4DZA6), by the composer and the supervisor both, and so is an encoded question
   response. The prompt queue (including intent and steer target), record, undelivered list and all pending questions
@@ -115,10 +121,10 @@ of parts left out (R-BGGMT, R-77XBE), a plan, permission requests with option ID
 user to fill in a form, turns with a stop reason (including `superseded` when a newer prompt overtakes an open turn),
 the session's advertised modes, configuration options (model, effort and others) and commands, its mid-turn policy,
 notices (checkout preparation, information, warnings, errors, and the refusal of any other input of a viewer that has no
-ID to name), an output gap, the user's prompt as sent or as a load replays it, the refusal of a prompt or of a `/clear`
-a viewer sent, the prompts waiting for the agent with each change to them (a queue update), what the supervisor waits
-for between turns (an unanswered mode or setting change, or a conversation clear) with each change of it, the agent's
-exit, and the phase of its protocol session with each change of it. The experimental callout is the viewer's own, not an
+ID to name), an output gap, the user's prompt as sent or as a load replays it, the refusal of a prompt, Clear or
+Compact, the prompts waiting for the agent with each change to them (a queue update), what the supervisor waits for
+between turns (an unanswered mode or setting change, or a conversation clear) with each change of it, the agent's exit,
+and the phase of its protocol session with each change of it. The experimental callout is the viewer's own, not an
 event.
 
 The supervisor advertises `mid_turn_behavior`. With `wait` (the default) a prompt waits until the turn ends. With
@@ -131,12 +137,25 @@ immediate send. A prompt that waits can reach another model, so the supervisor c
 
 On snapshots and live updates `SessionMeta` can qualify the pending selection with `selection_phase` (`next_start` while
 unsent or `checking` once sent). It can also show an unverified attempt separately from both `current` and `pending`.
-Both fields default to absent. Older viewers can ignore them. Use them only for display, never for permissions,
-dispatch, media eligibility or persistence.
+Both fields default to absent. Older viewers can ignore them. Use them for display and to refuse Compact while a choice
+is pending or unconfirmed (R-KYVNC). Never use them to authorize dispatch or permissions, establish media eligibility or
+persist a choice. The driver checks its own settings before dispatch.
 
-Each live metadata update replaces the optional context reading. It holds the agent's reported tokens used and capacity
-as unsigned 64-bit counts. Reject a zero capacity or usage above capacity on decode. Absence clears the reading. Omit
-the pair for space before displacing any other data.
+Only `compact_supported: true` offers manual compaction. An advertised agent command with the same name is independent.
+The viewer sends `compact` with the snapshot's known `run` and `conversation` (zero for the initial conversation) and a
+fresh `request_id`, without any prompt or command text. This asks to summarize the same conversation. Never advance its
+number for Compact. Require an ID of 1–64 UTF-8 bytes without control characters wherever it occurs, including in a Stop
+target, refusal or accepted operation. Recheck the target on receipt (R-HCKBW).
+
+Each live metadata update replaces `compact` and `context` together. An accepted operation carries the request ID and a
+status of `running`, `succeeded`, `failed`, `uncertain` or `stopped`. Only the initiating viewer can settle its draft by
+that ID. While running omit context. On success supply any new reading in the same update as the outcome. Absence clears
+the reading even on success. Never reinstate the old reading on an uncertain outcome.
+
+A reading holds tokens used and capacity as unsigned 64-bit counts from one observation. Reject a zero capacity or usage
+above capacity on decode. Omit `source` for an ordinary report. Include `codex_estimate` or `claude_estimate` for an
+estimate (R-3VV6W). A source change alone changes the reading. Omit counts and source together before displacing any
+other data, budgeting for the largest pair with the longest source tag (R-ZE9PQ).
 
 A viewer learns what became of its prompts from the record on attach and from live events. `PromptsSaved` names the
 prompts first saved as waiting or sent and gives the number accepted at that checkpoint (R-650Q4). It also names a
@@ -163,11 +182,11 @@ supplies the questions still waiting (R-6A50T). `QuestionResolved` ends the wait
 whether the user answered, declined or cancelled, or the question was withdrawn unanswered, and an answered one holds
 the whole form and the answers, so history needs no earlier event to show them. `QuestionResponseRefused` is live only
 and goes to the one viewer whose response was refused. It names that response by the submission ID the viewer made for
-it and leaves the question waiting unless a `QuestionResolved` says otherwise. A refused `/clear` has no ID either. It
-is named by a message of its own, `ClearRefused`, which is live only and goes to the one viewer that sent the command.
-Any other refused input that is neither a prompt nor a question response has no ID to name. Its viewer gets a notice of
-the kind `InputRefused`, which is live only as well. No warning that the conversation keeps has that kind, so a viewer
-can tell the two apart.
+it and leaves the question waiting unless a `QuestionResolved` says otherwise. A refused `/clear` has no ID. It is named
+by a message of its own, `ClearRefused`, which is live only and goes to the one viewer that sent the command. Before
+acceptance only the initiating viewer gets `CompactRefused`, with that attempt's request ID and the reason. It leaves
+the operation and reading unchanged. For all remaining refused inputs the viewer gets a live `InputRefused` notice
+without a submission ID. No warning the conversation keeps has that kind, so a viewer can tell the two apart.
 
 The supervisor dates live observations in Unix milliseconds. An absent optional time means unknown. Never fill it from
 viewer receipt, load replay, journal catch-up or a synthetic close on Restart. A reply block takes its last
@@ -210,16 +229,21 @@ text. The supervisor writes it, and reads it to keep the current run's checkout 
 (R-A6JEC). It is kept in checkpoints, so changing the text would leave earlier runs' lines unrecognized.
 
 The viewer can send a prompt, stop what it was shown (R-HCKBW), answer a permission request, respond to a form with an
-offered action (`respond_question`), change the mode or a configuration option, and ask for a fresh conversation on the
-running agent (R-119V8).
+offered action (`respond_question`), change the mode or a configuration option, ask for a fresh conversation on the
+running agent (R-119V8) or compact the current one.
 
-A stop names a turn, a prompt, a permission request or a pending change. A stop aimed at a queued prompt takes it back
-if it still waits and never cancels a turn. One aimed at a prompt still on its way stops the turn it started or joined
-if still open. If the prompt waits instead, `if_waiting` says to take it back or to stop the older turn it names. With
-no `if_waiting`, a waiting prompt and the older turn are both left alone. When `if_waiting` names the open turn of an
-unanswered steer, stop that turn regardless of whether the steer is accepted.
+A stop names a turn, a prompt, a permission request, a pending change or a running Compact. A stop by Compact ID applies
+only to that operation. A stop aimed at a queued prompt takes it back if it still waits and never cancels a turn. One
+aimed at a prompt still on its way stops the turn it started or joined if still open. If the prompt waits instead,
+`if_waiting` says to take it back or to stop the older turn it names. With no `if_waiting`, a waiting prompt and the
+older turn are both left alone. When `if_waiting` names the open turn of an unanswered steer, stop that turn regardless
+of whether the steer is accepted.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::permission_choices_belong_to_one_live_offer,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::compact_requires_a_known_target,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::compact_id_is_bounded_everywhere,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::compact_state_and_context_travel_together,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::largest_context_includes_the_longest_source,
 test:crates/farhelm-supervisor/src/direct_agent/claude/tasks.rs::progress_belongs_to_one_run,
 test:crates/farhelm-supervisor/src/direct_agent/claude/tasks.rs::progress_without_an_assignment,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
@@ -349,11 +373,15 @@ set whenever events were dropped before or between. The pinned notices come afte
 the snapshot keeps follows them. It holds these within the output bound (R-7KWMV); what gives way first is the
 supervisor's (R-ZE9PQ). The phase is required: a viewer has no safe default for it. Refuse a transcript containing a
 snapshot, `PhaseChanged`, `QueueUpdated`, `PendingChanged`, `TurnUncertain`, `QuestionRequested`, `SubagentsUpdated`,
-`PromptRefused`, `QuestionResponseRefused`, `ClearRefused`, `Prompts`, `PromptsSaved` or a notice of the kind
-`InputRefused`. The first six live messages change state the snapshot already supplies, a refusal answers one viewer's
-input, and prompt settlement belongs to the current attachment. The snapshot's metadata supplies the current run's
-context reading (R-MG4R6) when available and space permits without displacing other data. Absence clears any prior
-reading, regardless of transcript history.
+`PromptRefused`, `QuestionResponseRefused`, `ClearRefused`, `CompactRefused`, `Prompts`, `PromptsSaved` or a notice of
+the kind `InputRefused`. The first six live messages change state the snapshot already supplies, a refusal answers one
+viewer's input, and prompt settlement belongs to the current attachment. Refuse a transcript metadata update that
+carries a Compact operation. Replaying it could revive a wait or attribute a stale outcome to the current conversation.
+
+The snapshot's metadata supplies the current run's Compact capability, operation and context reading (including the
+source of any estimate) on the same terms as a live update (R-MG4R6). Keep the outcome until the next accepted Compact,
+ordinary turn or reset so the initiating viewer can recognize it after a reconnect. Absence clears any prior reading or
+operation, regardless of transcript history.
 
 The snapshot's `subagents` gives the roster as of attach (R-MG4R6), subject to the snapshot budget (R-ZE9PQ). Absence
 clears the roster. Each live `SubagentsUpdated` replaces it whole, counts included.
@@ -427,6 +455,8 @@ ready. A viewer recognizes a live prompt sent during startup by its ID (R-QEZRK)
 `TurnStarted`. A load's replay has no prompt ID.
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::startup_notices_trim_oldest_first,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::compact_state_and_context_travel_together,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::compact_operations_and_refusals_stay_out_of_history,
 test:crates/farhelm-supervisor/src/direct_agent/claude/input.rs::merged_inputs_survive_adoption,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_clear_refusal,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::subagents_are_bounded_live_state,
@@ -577,6 +607,10 @@ test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::an_enormous_line_
 
 ### R-77XBE: Hardened decode
 
+Require the Compact target and request ID even in the initial conversation. Check the ID in both directions (R-MG4R6).
+Reject an unknown run on the input, an unknown status or source, and any context reading alongside a running operation
+on either metadata path.
+
 Reply and thought item IDs obey the same bounds as tool IDs. Their revisions are positive unsigned 64-bit numbers. Both
 a patch's path and its optional move destination obey the diff path bounds. Only whole proposed patches may appear in
 permission requests, including in a snapshot.
@@ -611,6 +645,9 @@ the field accepts only a selection, even if another field is called Other. Decod
 the form's constraints is not a malformed message but the user's to correct (R-7KWMV's shared check).
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::malformed_messages_are_refused,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::compact_requires_a_known_target,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::compact_id_is_bounded_everywhere,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::compact_state_and_context_travel_together,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::subagents_are_bounded_live_state,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::text_changes_require_a_key_revision_and_operation,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::approval_requires_a_complete_proposed_patch,

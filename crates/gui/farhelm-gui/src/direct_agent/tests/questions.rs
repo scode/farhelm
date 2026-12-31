@@ -2245,6 +2245,56 @@ fn voice_advice_follows_a_question(cx: &mut TestAppContext) {
     );
 }
 
+/// A recording can finish uploading while another viewer compacts.
+/// Name the request that blocks progress without suggesting Enter
+/// until the agent can take the dictated prompt again.
+#[gpui::test]
+fn compact_voice_advice_names_the_waiting_request(cx: &mut TestAppContext) {
+    use farhelm_proto::direct_agent::{CompactOperation, CompactStatus, SessionMeta};
+
+    let mut h = Harness::waiting(cx);
+    let upload = h.voice_upload("Listen");
+    h.send(Event::SessionMetaUpdated(SessionMeta {
+        compact_supported: true,
+        compact: Some(CompactOperation {
+            request_id: "other".into(),
+            status: CompactStatus::Running,
+        }),
+        ..Default::default()
+    }));
+    let form = coffee("q1");
+    h.ask(form.clone());
+    assert!(!h.dock_drawn());
+    upload.answer(Ok("/srv/voice-1.wav".into()));
+    h.present();
+    assert_eq!(
+        test_support::announced(h.cx, VOICE_NOTE_ID),
+        Some((
+            "Dictated prompt not sent. Answer the question first.".into(),
+            gpui::accesskit::Live::Polite
+        ))
+    );
+    h.send(Event::PermissionRequested(three_way_ask("r1", None)));
+    h.present();
+    assert_eq!(
+        test_support::label(h.cx, VOICE_NOTE_ID).as_deref(),
+        Some("Not sent. Answer the permission request, then the question.")
+    );
+    h.send(settled(&form, QuestionOutcome::Withdrawn));
+    h.present();
+    assert_eq!(
+        test_support::label(h.cx, VOICE_NOTE_ID).as_deref(),
+        Some("Dictated prompt not sent. Check the permission request.")
+    );
+    h.send(resolved("r1", "o-no"));
+    h.present();
+    assert_eq!(
+        test_support::label(h.cx, VOICE_NOTE_ID).as_deref(),
+        Some("Dictated prompt not sent. Wait for compaction to finish, then review your draft.")
+    );
+    assert!(h.sent().is_empty());
+}
+
 /// An optional form uses Enter for its own answers. Advice for the held
 /// prompt must follow the editor out of view and back again.
 #[gpui::test]

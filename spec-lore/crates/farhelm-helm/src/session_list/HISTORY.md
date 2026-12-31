@@ -106,3 +106,6 @@ nothing here is a current rule.
 - undated (R-PR742, R-DGZFS, R-2WM17) The provisional case left a second race. Rename can carry a definite status and an
   earlier permission reading too. Keep both warnings and request a fresh listing even if the agent really is idle.
   Source is the adopted recommendations in #7274.
+- 2026-12-31 (R-X79PX, R-QFDQ8) The maintainer approved counting a forwarded manual compaction just like a clear in the
+  `context-after-compact` plan. Asking shows the user attended to the session even if the supervisor refuses. That one
+  verdict clears the blocked mark, withdraws held alerts and resets billed-host idle time.

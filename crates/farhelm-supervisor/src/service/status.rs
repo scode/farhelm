@@ -1850,6 +1850,7 @@ mod tests {
                     run_id: None,
                     phase: DriverPhase::Ready,
                     turn: None,
+                    compacting: false,
                     waiting: false,
                     exit: Some(ExitV1 {
                         code: Some(3),
@@ -1943,6 +1944,7 @@ mod tests {
             run_id: None,
             phase: DriverPhase::Ready,
             turn: None,
+            compacting: false,
             waiting: false,
             exit: exited.then_some(ExitV1 {
                 code: Some(1),
@@ -2117,6 +2119,7 @@ mod tests {
             run_id: None,
             phase: DriverPhase::Ready,
             turn: None,
+            compacting: false,
             waiting: false,
             exit: exited.then_some(ExitV1 {
                 code: Some(3),
@@ -2253,6 +2256,7 @@ mod tests {
                 run_id: None,
                 phase: DriverPhase::Ready,
                 turn: None,
+                compacting: false,
                 waiting: false,
                 exit: exited.then_some(ExitV1 {
                     code: Some(0),

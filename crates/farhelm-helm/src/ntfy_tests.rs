@@ -2585,11 +2585,9 @@ async fn the_sender_sends_a_held_alert_when_it_is_due() {
     );
 }
 
-/// The point of the grace period: an alert the user made unnecessary by attending to the session is never sent. The
-/// sender handles the queue in order, so an alert queued after the withdrawal, once the period is past, arriving first
-/// shows the withdrawn one was not sent. Specified, on a paused clock: a held waiting alert, then attention to its
-/// session, then the clock past its due time: nothing is held, and the next arrival is a later alert for another
-/// session.
+/// Forwarding a manual compaction withdraws a waiting alert even if the supervisor later refuses the request.
+/// A waiting alert isolates the attention hook since clearing a blocked mark can also withdraw a blocked alert.
+/// The sender handles the queue in order, so seeing the later alert first proves the withdrawn one never went out.
 #[farhelm_testtrace::test]
 async fn attention_keeps_a_held_alert_from_being_sent() {
     let mut server = stand_in(Answer::Success).await;
@@ -2602,10 +2600,12 @@ async fn attention_keeps_a_held_alert_from_being_sent() {
         holds(&harness, host, SESSION, Kind::Waiting),
         "the premise: it is held"
     );
-    harness
-        .state
-        .ntfy
-        .note_attention(&SessionKey::new(host, SESSION));
+    crate::attention::terminal_input(
+        &harness.state,
+        &SessionKey::new(host, SESSION),
+        farhelm_proto::StreamKind::DirectAgent,
+        &crate::attention::compact_request().encode().unwrap(),
+    );
     assert!(!holds(&harness, host, SESSION, Kind::Waiting));
     tokio::time::pause();
     tokio::time::advance(GRACE * 2).await;

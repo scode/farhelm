@@ -131,8 +131,8 @@ part; each harness's own status reading is in its harness part.
   status rules are unaffected.
 - R-KAMR0: The blocked mark clears when the user switches to the session (accepted gap in detail) or sends user input to
   its terminal (forwarded clicks and drags only while mouse reporting is on; a directly integrated agent's prompt,
-  retraction, answer, stop or conversation clear included), or when the session stops, restarts, ends, is replaced,
-  deleted or unlisted (details in detail).
+  retraction, answer, stop, conversation clear or manual compaction included), or when the session stops, restarts,
+  ends, is replaced, deleted or unlisted (details in detail).
 - R-F8MVJ: Blocked marks survive helm restarts; a host keeps at most as many marks as its session listing can show.
 - R-ECBZT: A supervisor-detected waiting status is separate from the blocked mark and clears only when the supervisor
   sees the question go.
@@ -703,9 +703,10 @@ The mark clears:
 - when the session stops, restarts, ends, is replaced or deleted, or no longer appears in its host's complete listing.
 
 For a directly integrated agent, sending a prompt, retracting a queued prompt, answering a permission question,
-answering, declining or cancelling a form question, stopping what the surface shows (a turn, a permission request, or an
-unanswered setting change or conversation clear) or clearing the conversation counts as typing into its terminal;
-changing its mode or a setting such as its model does not.
+answering, declining or cancelling a form question, stopping what the surface shows (a turn, a manual compaction, a
+permission request, or an unanswered setting change or conversation clear) or requesting a clear or manual compaction
+counts as typing into its terminal. Count the forwarded request even on refusal. A local refusal or context reading
+alone doesn't count. Likewise, changing its mode or a setting such as its model does not.
 
 Accepted gap: a switch made while the app's row has not yet received the blocked update from the helm sends no switch
 signal and does not clear the mark.

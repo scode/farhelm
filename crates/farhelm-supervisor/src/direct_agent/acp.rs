@@ -882,18 +882,29 @@ pub(super) fn omit_context(saved: &mut Value) -> bool {
 /// Check it separately before applying the ordinary metadata fallback.
 fn tolerant_meta<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SessionMeta, D::Error> {
     let mut value = Value::deserialize(deserializer)?;
-    if let Some(meta) = value.as_object_mut()
-        && meta
+    if let Some(meta) = value.as_object_mut() {
+        // The shared decoder knows about other agents' commands and
+        // estimates. A saved view cannot opt an ACP host into either.
+        meta.remove("compact_supported");
+        meta.remove("compact");
+        if meta
             .get("context")
-            .is_some_and(|pair| context_usage(pair).is_none())
-    {
-        meta.remove("context");
+            .is_some_and(|pair| context_usage(pair).is_none() || pair.get("source").is_some())
+        {
+            meta.remove("context");
+        }
     }
     // Older checkpoints have a boolean here. An absent flag predates
     // mid-turn delivery and must keep waiting, even for an adapter
     // that would split turns if the session were started today.
     let split = value.get("mid_turn_prompts") == Some(&Value::Bool(true));
     let mut meta: SessionMeta = serde_json::from_value(value).unwrap_or_default();
+    // Serde can also read a positional struct.
+    meta.compact_supported = false;
+    meta.compact = None;
+    meta.context = meta
+        .context
+        .filter(|pair| pair.source == farhelm_proto::direct_agent::ContextSource::Reported);
     if split {
         meta.mid_turn_behavior = MidTurnBehavior::Split;
     }
@@ -4092,6 +4103,7 @@ impl AcpDriver {
     ) -> Result<(), String> {
         match target {
             StopTarget::Turn { turn } => self.stop_turn(turn, now_ms, out),
+            StopTarget::Compact { .. } => Ok(()),
             StopTarget::Queued { prompt_id } => {
                 self.take_back(prompt_id, out);
                 Ok(())
@@ -6823,6 +6835,9 @@ impl DirectAgentDriver for AcpDriver {
                 Ok(())
             }
             DirectAgentInput::NewConversation => self.clear(plan, out),
+            DirectAgentInput::Compact { .. } => {
+                Err("/compact is unavailable in this session.".into())
+            }
             // The submission's ID names it only in a refusal, which the
             // attachment it came on writes (`service::direct_stream`).
             DirectAgentInput::RespondQuestion {
@@ -7203,6 +7218,13 @@ impl DirectAgentDriver for AcpDriver {
         &mut self,
         restored: &mut super::checkpoint::Restored,
     ) -> Result<(), String> {
+        if restored
+            .intents
+            .iter()
+            .any(|intent| intent.kind == OutboundKind::Compact)
+        {
+            return Err("ACP cannot have a pending compaction write".into());
+        }
         let record = &mut restored.record;
         let initial = restored.plan.initial_prompt.is_some();
         self.initial_id = record.initial_id();

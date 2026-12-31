@@ -200,7 +200,8 @@ the test in R-8E0C9.
 - R-N1BTB: While a submenu is open its parent item stays highlighted too; the keyboard focus ring is on the focused item
   only.
 - R-G9FHQ: Keys typed before a menu finishes appearing apply in order, as if typed slowly. For a live permission
-  setting, or a `/clear` that would change permissions, an early Enter only reveals the choice.
+  setting, or a `/clear` that would change permissions, an early Enter only reveals the choice. An early Enter on manual
+  Compact only reveals the choice.
 - R-8Y6EZ: In every menu, an item with a submenu opens it beside the item as soon as the pointer rests on it, with no
   delay.
 - R-714H9: Focus stays on a submenu's parent item until the pointer moves into the submenu or Right or Enter moves it in
@@ -1067,11 +1068,12 @@ test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::hovering_switches_su
 ### R-G9FHQ: Keys typed early apply in order
 
 Preserve key order. A live permission setting, or a `/clear` that would change permissions, needs a fresh Enter after
-the whole highlighted choice and its warning appear (R-51AQN, R-QHC43).
+the whole highlighted choice and its warning appear (R-51AQN, R-QHC43). Manual Compact also waits for a fresh Enter
+after the choice appears for this draft.
 
 Apart from that Enter, none are dropped or reordered.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_requires_a_presented_draft,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_fast_arrow_and_held_enter_need_a_new_press,
 review
 

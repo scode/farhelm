@@ -6,6 +6,548 @@ use crate::direct_agent::slash::{self, Builtin, Entry};
 use crate::direct_agent::view::{
     MENU_HINT_ID, PICK_WITHDRAWN_TEXT, SLASH_KEYS_TEXT, question_dock::QUESTION_FIRST_TEXT,
 };
+use farhelm_proto::direct_agent::{CompactOperation, CompactStatus};
+
+/// Keep the fake agent's own command available. The two rows have the same
+/// spelling but only the Farhelm row may send an operation.
+pub(super) fn compact_menu() -> SessionMeta {
+    SessionMeta {
+        compact_supported: true,
+        ..commands(&["compact"])
+    }
+}
+
+/// The same metadata can be delivered live or replace the connection.
+pub(super) fn compact_state(id: &str, status: CompactStatus) -> SessionMeta {
+    SessionMeta {
+        compact: Some(CompactOperation {
+            request_id: id.into(),
+            status,
+        }),
+        ..compact_menu()
+    }
+}
+
+/// An extra prompt, even one carrying the exact command text, would spend
+/// another turn. Require one control message on the displayed conversation.
+#[track_caller]
+pub(super) fn only_compact(h: &mut Harness<'_>) -> String {
+    let sent = h.sent();
+    let [
+        (
+            DirectAgentInput::Compact {
+                request_id,
+                run: RUN,
+                conversation: 0,
+            },
+            true,
+        ),
+    ] = sent.as_slice()
+    else {
+        panic!("expected only Compact, got {sent:?}");
+    };
+    assert!(uuid::Uuid::parse_str(request_id).is_ok());
+    request_id.clone()
+}
+
+/// A paste can beat the first frame. Require a second Enter and keep
+/// the command until acceptance. It must never turn up in Up history.
+#[gpui::test]
+fn compact_requires_a_presented_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(snapshot(vec![], None, vec![]), compact_menu()));
+    h.choose();
+    assert!(h.editor_focused());
+    h.paste_text("/compact");
+    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Compact)));
+    assert_eq!(h.read(|v, _| v.presented_highlight("/compact")), None);
+    h.enter_before_next_frame();
+    h.present();
+    assert!(h.sent().is_empty());
+    assert_eq!(
+        h.menu_rows(),
+        [
+            "/compact — Summarize this conversation to free context.",
+            "/compact",
+        ]
+    );
+    keys(h.cx, "enter");
+    let id = only_compact(&mut h);
+    assert_eq!(h.draft_text(), "/compact");
+    h.send(DirectAgentOutput::SessionMetaUpdated(compact_state(
+        &id,
+        CompactStatus::Running,
+    )));
+    h.present();
+    assert_eq!(h.draft_text(), "");
+    assert_eq!(
+        test_support::label(h.cx, ACTIVITY_LINE_ID).as_deref(),
+        Some("Compacting…")
+    );
+    h.send(DirectAgentOutput::SessionMetaUpdated(compact_state(
+        &id,
+        CompactStatus::Succeeded,
+    )));
+    h.present();
+    assert_eq!(
+        test_support::label(h.cx, "direct-agent-compact-note").as_deref(),
+        Some("Conversation compacted. Context usage unavailable.")
+    );
+    keys(h.cx, "up");
+    assert_eq!(h.draft_text(), "");
+    assert!(h.sent().is_empty());
+}
+
+/// Down can reach Compact before its highlight is shown, even below the fold.
+/// Enter then only reveals it. Once seen, scrolling away keeps the arrow pick.
+#[test]
+fn compact_arrow_waits_for_a_visible_highlight() {
+    for short in [false, true] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.open_menu(compact_menu(), "/");
+            if short {
+                let below = below_menu(&mut h);
+                h.resize(below + slash::MENU_MIN_ROOM);
+            }
+            assert!(h.editor_focused());
+            h.type_in("c");
+            h.present();
+            let compact = Entry::Builtin(Builtin::Compact);
+            let row = slash::row_id(&compact);
+            let visible = |h: &mut Harness<'_>| {
+                h.read(|v, _| v.presented_in_view("/c"))
+                    .unwrap()
+                    .contains(&row)
+            };
+            assert_eq!(visible(&mut h), !short);
+            assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Clear)));
+            keyboard(&mut h, "down", false);
+            assert_eq!(h.highlighted(), Some(compact));
+            assert_ne!(
+                h.read(|v, _| v.presented_highlight("/c")),
+                Some(row.clone())
+            );
+            h.enter_before_next_frame();
+            h.present();
+            assert!(h.sent().is_empty());
+            assert_eq!(
+                h.read(|v, _| v.presented_highlight("/c")),
+                Some(row.clone())
+            );
+            assert!(visible(&mut h));
+            if short {
+                h.wheel_menu(-400.);
+                h.present();
+                assert!(!visible(&mut h));
+            } else {
+                // The same text and highlight can mask a new pick between frames.
+                keyboard(&mut h, "up", false);
+                assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Clear)));
+                keyboard(&mut h, "down", false);
+                h.enter_before_next_frame();
+                h.present();
+                assert!(h.sent().is_empty());
+                assert!(visible(&mut h));
+            }
+            assert!(h.editor_focused());
+            keys(h.cx, "enter");
+            only_compact(&mut h);
+        });
+    }
+}
+
+/// An agent may return just a status, with no message or context reading.
+/// The accessible result must give a usable next step even after withdrawal.
+#[gpui::test]
+fn compact_recovery_without_messages_or_a_meter(cx: &mut TestAppContext) {
+    for (status, supported, expected) in [
+        (
+            CompactStatus::Failed,
+            false,
+            "Compaction failed. /compact is unavailable in this session. You can continue without it.",
+        ),
+        (
+            CompactStatus::Failed,
+            true,
+            "Compaction failed. You can continue without compacting or start a new conversation to free context.",
+        ),
+        (
+            CompactStatus::Uncertain,
+            true,
+            "The conversation may have compacted. Review it before continuing, and don’t run /compact again to check.",
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let mut state = compact_state("request", status);
+        state.compact_supported = supported;
+        state.commands.clear();
+        assert!(state.context.is_none());
+        h.attach(advertising(snapshot(vec![], None, vec![]), state));
+        h.choose();
+        h.present();
+        assert_eq!(
+            test_support::label(h.cx, "direct-agent-compact-note").as_deref(),
+            Some(expected)
+        );
+        assert!(h.sent().is_empty());
+    }
+}
+
+/// The first match is only a suggestion on a fragment. Tab can fill
+/// it and Escape can dismiss it. Withdrawal can't hand it to the agent.
+#[gpui::test]
+fn compact_is_not_a_default_on_a_fragment(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.open_menu(compact_menu(), "/co");
+    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Compact)));
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(h.draft_text(), "/co");
+    keys(h.cx, "tab escape");
+    assert_eq!(h.draft_text(), "/compact");
+    assert!(!h.menu_open());
+    h.send(DirectAgentOutput::SessionMetaUpdated(commands(&[
+        "compact",
+    ])));
+    assert!(!h.read(|v, _| v.transcript().meta().compact_supported));
+    keys(h.cx, "enter");
+    assert_eq!(h.draft_text(), "/compact");
+    assert!(h.sent().is_empty());
+    h.send(DirectAgentOutput::SessionMetaUpdated(compact_menu()));
+    keys(h.cx, "enter");
+    h.present();
+    assert!(h.sent().is_empty());
+    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Compact)));
+    keys(h.cx, "down enter");
+    assert_eq!(h.sent(), [send_prompt("/compact")]);
+}
+
+/// An explicit click can run the action over a fragment. A viewer-only
+/// rejection keeps that draft, and no late answer can consume a new edit.
+#[gpui::test]
+fn compact_keeps_edits_and_correlates_refusals(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.open_menu(compact_menu(), "/co");
+    h.menu_stands_still();
+    h.click_row(&slash::row_id(&Entry::Builtin(Builtin::Compact)));
+    let first = only_compact(&mut h);
+    h.send(DirectAgentOutput::CompactRefused {
+        request_id: first.clone(),
+        text: "A form is waiting.".into(),
+    });
+    h.present();
+    assert_eq!(h.draft_text(), "/co");
+    assert_eq!(
+        test_support::label(h.cx, "direct-agent-compact-note").as_deref(),
+        Some("A form is waiting.")
+    );
+    assert!(h.editor_focused());
+    test_support::select_all_text(h.cx);
+    h.type_in("/compact");
+    h.present();
+    keys(h.cx, "enter");
+    let second = only_compact(&mut h);
+    assert_ne!(first, second);
+    h.send(DirectAgentOutput::CompactRefused {
+        request_id: first,
+        text: "Old refusal".into(),
+    });
+    h.type_in(" revised");
+    assert_eq!(h.draft_text(), "/compact revised");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    h.send(DirectAgentOutput::SessionMetaUpdated(compact_state(
+        &second,
+        CompactStatus::Running,
+    )));
+    h.present();
+    assert_eq!(h.draft_text(), "/compact revised");
+    assert_eq!(test_support::label(h.cx, "direct-agent-compact-note"), None);
+}
+
+/// A second viewer learns of the pause from the snapshot alone. It can
+/// edit and stop the exact operation, but neither send shortcut can race it.
+#[gpui::test]
+fn compact_blocks_submissions_and_keeps_stop(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let id = "other-viewer";
+    h.attach(advertising(
+        snapshot(vec![], None, vec![]),
+        compact_state(id, CompactStatus::Running),
+    ));
+    h.choose();
+    assert!(h.editor_focused());
+    assert_eq!(
+        test_support::label(h.cx, ACTIVITY_LINE_ID).as_deref(),
+        Some("Compacting…")
+    );
+    keys(h.cx, "ctrl-c");
+    assert_eq!(
+        h.sent(),
+        [(
+            DirectAgentInput::Stop {
+                target: StopTarget::Compact {
+                    request_id: id.into()
+                }
+            },
+            true
+        )]
+    );
+    h.type_in("next");
+    keys(h.cx, "ctrl-enter enter");
+    h.present();
+    assert!(test_support::label(h.cx, REFUSAL_ID).is_some_and(|line| line.contains("compaction")));
+    assert_eq!(h.draft_text(), "next");
+    assert!(h.sent().is_empty());
+    h.send(DirectAgentOutput::SessionMetaUpdated(compact_state(
+        id,
+        CompactStatus::Stopped,
+    )));
+    h.present();
+    assert_eq!(
+        test_support::label(h.cx, "direct-agent-compact-note").as_deref(),
+        Some("Compaction stopped.")
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("next")]);
+}
+
+/// Neither a setting saved for the next turn nor an upload in flight has
+/// an open turn. The desktop must still refuse locally and keep the file.
+#[gpui::test]
+fn compact_refuses_pending_settings_and_uploads(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut staged = settings();
+    staged.compact_supported = true;
+    staged.config_options[0].pending = Some("carbon".into());
+    staged.selection_phase = Some(farhelm_proto::direct_agent::SelectionPhase::NextStart);
+    h.open_menu(staged, "/compact");
+    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Compact)));
+    keys(h.cx, "enter");
+    h.present();
+    assert!(
+        test_support::label(h.cx, REFUSAL_ID).is_some_and(|line| line.contains("pending settings"))
+    );
+    assert!(h.sent().is_empty());
+    h.send(DirectAgentOutput::SessionMetaUpdated(compact_menu()));
+    assert!(h.editor_focused());
+    let upload = h.voice_upload("Listen");
+    assert!(h.kept_recording().is_some());
+    h.present();
+    keys(h.cx, "enter");
+    h.present();
+    assert!(test_support::label(h.cx, REFUSAL_ID).is_some_and(|line| line.contains("uploads")));
+    assert_eq!(h.draft_text(), "/compact");
+    upload.answer(Ok("/srv/audio.wav".into()));
+    h.present();
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/audio.wav"]);
+    assert!(h.sent().is_empty());
+}
+
+/// Compact can start and end while a recording is still uploading.
+/// Completion must keep the audio for review even after the pause ends.
+#[gpui::test]
+fn compact_retires_automatic_dictation_send(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(snapshot(vec![], None, vec![]), compact_menu()));
+    h.choose();
+    let upload = h.voice_upload("/compact");
+    for status in [CompactStatus::Running, CompactStatus::Succeeded] {
+        h.send(DirectAgentOutput::SessionMetaUpdated(compact_state(
+            "other", status,
+        )));
+    }
+    assert!(!h.read(|v, _| v.transcript().meta().compacting()));
+    upload.answer(Ok("/srv/audio.wav".into()));
+    h.present();
+    assert_eq!(h.draft_text(), "/compact");
+    assert_eq!(h.read(|v, _| v.draft_kind()), DraftKind::Message);
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/audio.wav"]);
+    assert!(h.sent().is_empty());
+}
+
+/// A new viewer may see the operation only after it settled. A matching
+/// snapshot consumes the unchanged command. Another request never does.
+#[gpui::test]
+fn compact_reconnect_matches_the_submission(cx: &mut TestAppContext) {
+    for matched in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.open_menu(compact_menu(), "/compact");
+        keys(h.cx, "enter");
+        let id = only_compact(&mut h);
+        let state = compact_state(
+            if matched { &id } else { "other" },
+            CompactStatus::Succeeded,
+        );
+        reattach_undrawn(&mut h, advertising(snapshot(vec![], None, vec![]), state));
+        h.present();
+        assert_eq!(h.draft_text(), if matched { "" } else { "/compact" });
+        let note =
+            test_support::label(h.cx, "direct-agent-compact-note").expect("a single outcome");
+        assert_eq!(note.contains("may have compacted"), !matched);
+        assert!(h.sent().is_empty());
+    }
+}
+
+/// A turn can appear after Compact started. Both stop shortcuts must
+/// name the operation on the activity line, never that turn.
+#[gpui::test]
+fn compact_stop_precedes_an_overlapping_turn(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(vec![], None, vec![]),
+        compact_state("active", CompactStatus::Running),
+    ));
+    h.choose();
+    h.send(turn_one_started());
+    h.present();
+    assert!(h.read(|v, _| v.transcript().turn().is_some()));
+    assert_eq!(
+        test_support::label(h.cx, ACTIVITY_LINE_ID).as_deref(),
+        Some("Compacting…")
+    );
+    for key in ["escape", "ctrl-c"] {
+        assert!(h.editor_focused());
+        keys(h.cx, key);
+        assert_eq!(
+            h.sent(),
+            [(
+                DirectAgentInput::Stop {
+                    target: StopTarget::Compact {
+                        request_id: "active".into()
+                    },
+                },
+                true
+            )]
+        );
+        assert_eq!(
+            test_support::label(h.cx, ACTIVITY_LINE_ID).as_deref(),
+            Some("Stopping")
+        );
+    }
+}
+
+/// There is no turn clock during compaction. Count from the first press
+/// even if the user tries again, and retire the warning with the operation.
+#[gpui::test]
+fn compact_stop_keeps_the_first_deadline(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(vec![], None, vec![]),
+        compact_state("first", CompactStatus::Running),
+    ));
+    h.choose();
+    assert!(h.editor_focused());
+    assert_eq!(
+        test_support::label(h.cx, ACTIVITY_LINE_ID).as_deref(),
+        Some("Compacting…")
+    );
+    keys(h.cx, "escape");
+    assert_eq!(
+        test_support::label(h.cx, ACTIVITY_LINE_ID).as_deref(),
+        Some("Stopping")
+    );
+    advance(h.cx, Duration::from_secs(9));
+    keys(h.cx, "escape");
+    assert_eq!(
+        test_support::label(h.cx, ACTIVITY_LINE_ID).as_deref(),
+        Some("Stopping")
+    );
+    advance(h.cx, Duration::from_secs(1));
+    assert_eq!(
+        test_support::label(h.cx, ACTIVITY_LINE_ID).as_deref(),
+        Some("Still running · Restart ends it")
+    );
+    h.send(DirectAgentOutput::SessionMetaUpdated(compact_state(
+        "first",
+        CompactStatus::Stopped,
+    )));
+    h.send(DirectAgentOutput::SessionMetaUpdated(compact_state(
+        "next",
+        CompactStatus::Running,
+    )));
+    assert_eq!(
+        test_support::label(h.cx, ACTIVITY_LINE_ID).as_deref(),
+        Some("Compacting…")
+    );
+}
+
+/// The last capability survives link loss. Enter must explain the
+/// disconnect even if a same-named agent command is the only row left.
+#[gpui::test]
+fn compact_explains_a_disconnected_enter(cx: &mut TestAppContext) {
+    for collision in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let mut meta = compact_menu();
+        if !collision {
+            meta.commands.clear();
+        }
+        h.attach(advertising(snapshot(vec![], None, vec![]), meta));
+        h.choose();
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        assert!(h.read(|v, _| !v.is_live() && v.transcript().meta().compact_supported));
+        assert!(h.editor_focused());
+        h.type_in("/compact");
+        h.present();
+        assert_eq!(h.menu_open(), collision);
+        keys(h.cx, "enter");
+        assert_eq!(
+            test_support::label(h.cx, REFUSAL_ID).as_deref(),
+            Some(crate::direct_agent::view::NOT_CONNECTED_TEXT)
+        );
+        assert_eq!(h.draft_text(), "/compact");
+        assert!(h.sent().is_empty());
+    }
+}
+
+/// Reconnecting to the same conversation preserves an unanswered
+/// operation's warning. Clear or Restart retires it even before a turn.
+#[gpui::test]
+fn compact_advice_belongs_to_one_conversation(cx: &mut TestAppContext) {
+    for restart in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.open_menu(compact_menu(), "/compact");
+        keys(h.cx, "enter");
+        let id = only_compact(&mut h);
+        if restart {
+            h.send(DirectAgentOutput::CompactRefused {
+                request_id: id,
+                text: "Answer outstanding requests.".into(),
+            });
+        }
+        let fresh = || advertising(snapshot(vec![], None, vec![]), compact_menu());
+        reattach_undrawn(&mut h, fresh());
+        h.present();
+        let note = test_support::label(h.cx, "direct-agent-compact-note")
+            .expect("a refusal or lost reply");
+        assert_eq!(note.contains("may have compacted"), !restart);
+        reattach_undrawn(&mut h, fresh());
+        h.present();
+        assert_eq!(
+            test_support::label(h.cx, "direct-agent-compact-note"),
+            Some(note)
+        );
+        let mut replacement = fresh();
+        if let DirectAgentOutput::Snapshot(next) = &mut replacement {
+            if restart {
+                next.run = FailedRun::Id([8; 16]);
+            } else {
+                next.conversation = 1;
+            }
+        }
+        reattach_undrawn(&mut h, replacement);
+        h.present();
+        assert_eq!(test_support::label(h.cx, "direct-agent-compact-note"), None);
+        assert_eq!(h.draft_text(), "/compact");
+        assert!(h.sent().is_empty());
+    }
+}
 
 /// Leave settings off the strip so the editor's key hint is observable too.
 fn commands(names: &[&str]) -> SessionMeta {
@@ -764,7 +1306,7 @@ fn permission_names_require_an_exact_unique_label_and_live_identity() {
 
 impl Harness<'_> {
     /// Show the menu over an idle conversation so a mistaken /clear would actually run.
-    fn open_menu(&mut self, meta: SessionMeta, draft: &str) {
+    pub(super) fn open_menu(&mut self, meta: SessionMeta, draft: &str) {
         self.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
         self.choose();
         assert!(self.editor_focused());

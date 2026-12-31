@@ -65,3 +65,5 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   takeover still reaches that chat. See plan `host-takeover-mid-clear-hold`.
 - 2026-12-30 (R-H800G): the Delete notice band names a session that is already gone, so it may keep the title and host
   name from when the request was sent. Source: plan rail-notices-and-checkout-trash.
+- 2026-12-31 (R-B403W): the uncertain result of a manual compaction joined the list. Its refusal goes only to the chat
+  attachment that asked, so a reconnect loses it for good. Source: plan `context-after-compact`.

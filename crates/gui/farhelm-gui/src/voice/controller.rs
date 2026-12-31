@@ -521,6 +521,17 @@ pub(crate) fn show_listening(target: EntityId, held: bool, not_saved: bool, cx: 
     });
 }
 
+/// A Send still draining the microphone belongs to this draft. Until the
+/// upload takes over, looking only at the indicator would miss it.
+pub(crate) fn recording_for(id: EntityId, cx: &App) -> bool {
+    current(cx).is_some_and(|c| {
+        c.read(cx)
+            .capture
+            .as_ref()
+            .is_some_and(|v| v.status.target == id)
+    })
+}
+
 /// Whether the user is dictating right now, so that Escape is theirs to cancel
 /// with. A kept recording doesn't count, and neither does one already sent.
 pub(crate) fn active(cx: &App) -> bool {
@@ -744,12 +755,7 @@ fn interrupt_capture(why: Stopped, cx: &mut App) {
 /// and must leave the shown one alone.
 pub(crate) fn interrupt_target(id: EntityId, why: Stopped, cx: &mut App) {
     clear_terminal_note(id, cx);
-    if current(cx).is_some_and(|c| {
-        c.read(cx)
-            .capture
-            .as_ref()
-            .is_some_and(|v| v.status.target == id)
-    }) {
+    if recording_for(id, cx) {
         interrupt_capture(why, cx);
     } else if let Some(controller) = current(cx) {
         controller.update(cx, |state, cx| {

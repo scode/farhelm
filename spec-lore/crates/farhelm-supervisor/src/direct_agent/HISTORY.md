@@ -3,6 +3,13 @@
 Format changes and reconciliations behind the rules of the direct-agent runtime. Read before changing or removing a
 cited rule; nothing here is a current rule.
 
+## Manual compaction
+
+- 2026-12-31 (R-AE47K, R-N0Z5E, R-650Q4, R-HCKBW, R-S4ME6, R-ACCKR, R-D4659, R-BWGME, R-ZE9PQ, R-PS4ZX) The maintainer
+  chose to pause desktop submissions while the agent compacts. A compaction can use the model but need never produce a
+  prompt or ordinary turn. Format 17 distinguishes its dispatch from a prompt or a clear so adoption cannot send the
+  command twice.
+
 ## Restart without a transcript
 
 - 2026-12-30 (R-A6JEC, R-AE47K) Resuming an ACP conversation needn't return its earlier messages. Asking for a replay

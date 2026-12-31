@@ -43,6 +43,7 @@ pub(super) enum PromptLabel {
 #[derive(PartialEq)]
 pub(super) enum Action {
     Turn(TurnKey),
+    CompactStop(String),
     Request(Box<PermissionRequest>),
     Pending(PendingChange),
     Prompt {
@@ -161,11 +162,27 @@ impl Actions {
         }
     }
 
+    /// The settings metadata can lag a local selection. Don't let Compact
+    /// overtake the choice before the first pending mark reaches the strip.
+    pub(super) fn awaiting_setting(&self) -> bool {
+        self.items.iter().any(|(stage, action)| {
+            *stage == Stage::Live && matches!(action, Action::Setting { .. })
+        })
+    }
+
     /// A send between the end of a turn and the next event also ends the
     /// grace period for the host to announce a pending setting.
     pub(super) fn acted(&mut self, chat: Chat<'_>) {
         self.settle(chat, false);
         self.dismiss();
+    }
+
+    /// The host refused this compaction, so there was nothing to stop. No
+    /// metadata will ever name the request. Without this the stop would stay
+    /// live and claim a later refusal that belongs to another action.
+    pub(super) fn compact_refused(&mut self, request: &str) {
+        self.items
+            .retain(|(_, action)| !matches!(action, Action::CompactStop(id) if id == request));
     }
 
     /// Only an advance in the same run's conversation number proves that
@@ -249,6 +266,9 @@ impl Actions {
     pub(super) fn stop(&mut self, target: &StopTarget, chat: Chat<'_>) {
         self.acted(chat);
         match target {
+            StopTarget::Compact { request_id } => {
+                self.track(Action::CompactStop(request_id.clone()))
+            }
             StopTarget::Turn { turn } => {
                 if let Some(key) = chat.turn().filter(|key| key.turn == *turn) {
                     self.track(Action::Turn(key));
@@ -306,9 +326,7 @@ impl Actions {
     /// was among the candidates and no permission answer could explain them.
     pub(super) fn refused(&mut self, text: &str, taking_back: bool, answering: bool) -> bool {
         // A single candidate is about to disappear, even if it was the setting.
-        let had_live_setting = self.items.iter().any(|(stage, action)| {
-            *stage == Stage::Live && matches!(action, Action::Setting { .. })
-        });
+        let had_live_setting = self.awaiting_setting();
         let mut candidates =
             self.items
                 .iter()
@@ -318,6 +336,7 @@ impl Actions {
                         && matches!(
                             action,
                             Action::Turn(_)
+                                | Action::CompactStop(_)
                                 | Action::Request(_)
                                 | Action::Pending(_)
                                 | Action::Prompt { .. }
@@ -481,6 +500,16 @@ impl Actions {
             }
             match action {
                 Action::Turn(key) | Action::SentWithStop(key, _) => chat.turn() == Some(*key),
+                // The user can press Stop before the host accepts the
+                // request. Until then no metadata names it, and an
+                // unrelated event says nothing about the stop.
+                Action::CompactStop(id) => {
+                    let meta = chat.transcript.meta();
+                    match &meta.compact {
+                        Some(op) if op.request_id == *id => meta.compacting(),
+                        _ => *stage == Stage::Live,
+                    }
+                }
                 Action::Request(ask) => chat
                     .transcript
                     .ask()

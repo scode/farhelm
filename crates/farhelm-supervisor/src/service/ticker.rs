@@ -2699,6 +2699,7 @@ mod tests {
                 run_id: None,
                 phase,
                 turn: None,
+                compacting: false,
                 waiting,
                 exit,
                 error: None,

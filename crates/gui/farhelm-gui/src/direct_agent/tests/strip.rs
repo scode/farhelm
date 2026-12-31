@@ -6,7 +6,8 @@
 //! painted in the space between them. The choice of key hint and the pane above the strip are tested in `tests.rs`.
 
 use farhelm_proto::direct_agent::{
-    ContextUsage, QuestionRequest, SelectionPhase, UnverifiedSelection,
+    CompactOperation, CompactStatus, ContextSource, ContextUsage, QuestionRequest, SelectionPhase,
+    UnverifiedSelection,
 };
 use gpui::{Bounds, Pixels, ScaledPixels};
 
@@ -51,6 +52,16 @@ pub(super) fn assert_unmarked(nodes: &[gpui::DriverNode]) {
 fn sample() -> SessionMeta {
     SessionMeta {
         context: ContextUsage::new(442_500, 1_048_576),
+        ..SessionMeta::default()
+    }
+}
+
+/// Use the same pair for estimates and ordinary reports so a change in source alone is observable.
+fn reading(used: u64, size: u64, source: ContextSource) -> SessionMeta {
+    let mut usage = ContextUsage::new(used, size).expect("valid reading");
+    usage.source = source;
+    SessionMeta {
+        context: Some(usage),
         ..SessionMeta::default()
     }
 }
@@ -1222,9 +1233,9 @@ impl Harness<'_> {
             .iter()
             .filter_map(|node| {
                 let aria = &node["aria"];
-                let words = aria["value"]
-                    .as_str()
-                    .filter(|words| words.starts_with("Context"))?;
+                let words = aria["value"].as_str().filter(|words| {
+                    words.starts_with("Context") || words.starts_with("Estimated context")
+                })?;
                 assert_eq!(aria["role"], "Label");
                 assert!(
                     matches!(aria["live"].as_str(), None | Some("Off")),
@@ -1262,7 +1273,7 @@ fn first_width(h: &mut Harness<'_>, part: &'static str) -> u16 {
 }
 
 /// A usage tick must never borrow space from settings or the hint. Compare each layout with its own baseline,
-/// then straddle each transition by one pixel. Even a single digit must give way wherever 100% wouldn't fit.
+/// then straddle each transition by one pixel. Even a single digit must give way wherever ~100% wouldn't fit.
 /// Feed both launches the same readings to check that only the queue moves context off the right edge.
 #[test]
 fn context_uses_only_the_space_left_on_the_strip() {
@@ -1338,16 +1349,15 @@ fn context_uses_only_the_space_left_on_the_strip() {
                     ] {
                         h.pane_width(f32::from(width));
                         h.present();
-                        for percent in [0, 100] {
-                            h.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta {
-                                context: ContextUsage::new(percent, 100),
-                                ..SessionMeta::default()
-                            }));
-                            assert_eq!(
-                                h.context_parts(&format!("Context {percent}%")),
-                                expected,
-                                "{points} pt, {width} px"
-                            );
+                        for (percent, source, label) in [
+                            (0, ContextSource::Reported, "Context 0%"),
+                            (100, ContextSource::Reported, "Context 100%"),
+                            (100, ContextSource::CodexEstimate, "Context ~100%"),
+                        ] {
+                            h.send(DirectAgentOutput::SessionMetaUpdated(reading(
+                                percent, 100, source,
+                            )));
+                            assert_eq!(h.context_parts(label), expected, "{points} pt, {width} px");
                         }
                     }
                 }
@@ -1484,6 +1494,136 @@ fn codex_context_survives_reattach_and_idle() {
                 .unwrap();
         assert_eq!(shown.text.as_ref(), exact);
     });
+}
+
+/// A user reading the exact counts needs to know whether they were estimated. Keep that qualification
+/// with the counts already on hover, even as a new report changes the strip and its accessible label.
+#[test]
+fn context_estimates_keep_the_source_with_the_frozen_counts() {
+    for (agent, source, expected) in [
+        (
+            LaunchHarness::CodexDirect,
+            ContextSource::CodexEstimate,
+            "Estimated context · 34,498 of 258,400 tokens",
+        ),
+        (
+            LaunchHarness::ClaudeDirect,
+            ContextSource::ClaudeEstimate,
+            "Estimated context · 34,498 of 258,400 tokens. Based on Claude’s effective context window.",
+        ),
+    ] {
+        with_real_text_system(|cx| {
+            let mut h = harness_with_sessions(cx, direct_sessions_for(agent), vec![]);
+            h.cx.simulate_resize(gpui::size(px(PANE.0), px(640.)));
+            h.cx.simulate_accessibility_activation();
+            h.attach(advertising(
+                snapshot(vec![], None, vec![]),
+                reading(34_498, 258_400, source),
+            ));
+            assert!(h.idles());
+            h.pane_width(320.);
+            h.present();
+            assert_eq!(h.context_parts(""), (false, false));
+            h.heard_context(Some(expected));
+            h.pane_width(PANE.0);
+            h.present();
+            assert_eq!(h.context_parts("Context ~13%"), (true, true));
+            h.heard_context(Some(expected));
+            assert_eq!(h.hover_help(CONTEXT), expected);
+            h.send(DirectAgentOutput::SessionMetaUpdated(reading(
+                34_498,
+                258_400,
+                ContextSource::Reported,
+            )));
+            assert_eq!(h.context_parts("Context 13%"), (true, true));
+            let shown =
+                h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+                    .unwrap();
+            assert_eq!(shown.text.as_ref(), expected);
+            h.rest_on(gpui::point(px(1.), px(1.)));
+            assert!(!h.tooltip_shown());
+            let reported = "Context · 34,498 of 258,400 tokens";
+            h.heard_context(Some(reported));
+            assert_eq!(h.hover_help(CONTEXT), reported);
+        });
+    }
+}
+
+/// A frozen reading from before compaction would contradict the outcome. Withdraw it at the start,
+/// even when the replacement arrives before the desktop has drawn the busy state. A success
+/// without a reading leaves the meter absent until fresh counts arrive.
+#[test]
+fn compacting_withdraws_even_frozen_context_help() {
+    for (same_batch, has_reading) in [(false, false), (false, true), (true, true)] {
+        with_real_text_system(|cx| {
+            let mut h =
+                harness_with_sessions(cx, direct_sessions_for(LaunchHarness::CodexDirect), vec![]);
+            h.cx.simulate_resize(gpui::size(px(PANE.0), px(640.)));
+            h.cx.simulate_accessibility_activation();
+            h.attach(advertising(snapshot(vec![], None, vec![]), sample()));
+            assert_eq!(h.hover_help(CONTEXT), EXACT);
+            let update = |status, meta: SessionMeta| {
+                DirectAgentOutput::SessionMetaUpdated(SessionMeta {
+                    compact_supported: true,
+                    compact: Some(CompactOperation {
+                        request_id: "compact-1".into(),
+                        status,
+                    }),
+                    ..meta
+                })
+            };
+            let start = update(CompactStatus::Running, SessionMeta::default());
+            let finish = update(
+                CompactStatus::Succeeded,
+                if has_reading {
+                    reading(34_498, 258_400, ContextSource::CodexEstimate)
+                } else {
+                    SessionMeta::default()
+                },
+            );
+            if same_batch {
+                h.cx.update(|_, cx| {
+                    h.view.update(cx, |view, cx| {
+                        view.deliver_batch_now(vec![start, finish], cx)
+                    });
+                });
+                settle(h.cx);
+            } else {
+                h.send(start);
+                assert_eq!(h.context_parts(""), (false, false));
+                h.heard_context(None);
+                assert!(!h.tooltip_shown());
+                h.send(finish);
+            }
+            h.present();
+            // A warm hover can open the replacement's help immediately
+            // under a stationary pointer. Only the new counts may appear.
+            if let Some(card) =
+                h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+            {
+                assert!(
+                    has_reading,
+                    "unexpected help without a reading: {}",
+                    card.text
+                );
+                assert_eq!(
+                    card.text.as_ref(),
+                    "Estimated context · 34,498 of 258,400 tokens",
+                    "stale help after compact, same batch = {same_batch}"
+                );
+            }
+            if has_reading {
+                assert_eq!(h.context_parts("Context ~13%"), (true, true));
+                h.heard_context(Some("Estimated context · 34,498 of 258,400 tokens"));
+            } else {
+                assert_eq!(h.context_parts(""), (false, false));
+                h.heard_context(None);
+                h.send(DirectAgentOutput::SessionMetaUpdated(sample()));
+                assert_eq!(h.context_parts("Context 42%"), (true, true));
+                h.heard_context(Some(EXACT));
+            }
+        });
+    }
 }
 
 /// Once someone starts reading the help, incoming samples must leave it alone. Hovering again, even over the

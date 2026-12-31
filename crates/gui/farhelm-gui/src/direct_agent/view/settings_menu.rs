@@ -54,7 +54,7 @@ fn slot(command: Builtin) -> usize {
         Builtin::Model => 0,
         Builtin::Effort => 1,
         Builtin::Permission => 2,
-        Builtin::Clear => unreachable!(),
+        Builtin::Clear | Builtin::Compact => unreachable!(),
     }
 }
 
@@ -228,6 +228,7 @@ impl DirectAgentView {
     /// A reconnect with identical labels still retires the old actions.
     fn settings_available(&self, window: &Window, cx: &App) -> bool {
         self.conversation_uncovered()
+            && !self.compacting()
             && self.ready()
             && self.closed().is_none()
             && !self.dock_open()
@@ -430,7 +431,7 @@ impl DirectAgentView {
             Builtin::Model => 298.,
             Builtin::Effort => 252.,
             Builtin::Permission => 390.,
-            Builtin::Clear => unreachable!(),
+            Builtin::Clear | Builtin::Compact => unreachable!(),
         });
         let anchor = area.aligned_over(pair.clone(), self.scroll.clone(), width);
         if anchor.lacks_room_above(window) {

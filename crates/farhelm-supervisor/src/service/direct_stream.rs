@@ -57,7 +57,9 @@
 //! question and the submission (`DirectAgentOutput::QuestionResponseRefused`),
 //! so the app can unlock exactly the form that sent it. A refused `/clear`
 //! has no ID but an event of its own (`DirectAgentOutput::ClearRefused`), so
-//! the app can give the command back. Any other refused
+//! the app can give the command back. A refused Compact names the request
+//! (`DirectAgentOutput::CompactRefused`) so the app can settle that attempt
+//! without changing another viewer's draft. Any other refused
 //! input is a notice of its own kind (`NoticeKind::InputRefused`), so the
 //! app can tell it from the warnings the conversation keeps.
 //!
@@ -116,6 +118,9 @@ enum Refused {
     /// A `/clear`. The kind alone names it: only one can be under way, and
     /// giving the command back twice harms nothing.
     Clear,
+    /// A preflight refusal belongs to this attempt alone. The operation
+    /// never started, so no shared session update will resolve it.
+    Compact { request_id: String },
     /// Any other input. None has a name to give.
     Other,
 }
@@ -140,6 +145,9 @@ impl Refused {
             | DirectAgentInput::SetConfigOption { .. }
             | DirectAgentInput::SetMode { .. } => Refused::Other,
             DirectAgentInput::NewConversation => Refused::Clear,
+            DirectAgentInput::Compact { request_id, .. } => Refused::Compact {
+                request_id: request_id.clone(),
+            },
         }
     }
 }
@@ -164,6 +172,9 @@ impl Refusal {
             Refused::Clear => DirectAgentOutput::ClearRefused {
                 text: clear_refused(&text),
             },
+            Refused::Compact { request_id } => {
+                DirectAgentOutput::CompactRefused { request_id, text }
+            }
             Refused::Other => DirectAgentOutput::Notice {
                 kind: NoticeKind::InputRefused,
                 text,
@@ -787,10 +798,8 @@ mod tests {
     /// Specified: when the runtime refuses a prompt, its viewer gets one
     /// `PromptRefused` with that prompt's ID and the reason. A refused
     /// `/clear` comes back as one `ClearRefused` that says so before the
-    /// reason, or the app would not know to give the command back. When it
-    /// refuses any other input, the viewer gets that reason as an
-    /// `InputRefused` notice, never as a warning, which would read as one the conversation
-    /// keeps. Neither ends the attachment.
+    /// reason, or the app would not know to give the command back. A refused
+    /// Stop gives an `InputRefused` notice. None ends the attachment.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_refused_prompt_is_named_and_other_refused_input_is_a_notice() {
         let mut harness = Harness::start().await;
@@ -836,6 +845,39 @@ mod tests {
             },
         );
         assert_eq!(harness.read_events(1).await, [refused(reason)]);
+        assert!(!harness.task.is_finished());
+    }
+
+    /// A preflight refusal must settle only the draft that asked for
+    /// compaction. Two viewers of the same runtime get their own request
+    /// IDs and reason, and the first viewer stays attached for another try.
+    #[tokio::test]
+    async fn a_refused_compact_names_its_request_only_to_its_viewer() {
+        let mut harness = Harness::start().await;
+        let (other, mut replies) =
+            DirectInput::new(harness.input.handle.clone(), harness.input.core);
+        let send = |input: &DirectInput, id: &str| {
+            let request = DirectAgentInput::Compact {
+                request_id: id.into(),
+                run: farhelm_proto::FailedRun::Id([1; 16]),
+                conversation: 1,
+            };
+            input.send(&request.encode().unwrap()).unwrap();
+        };
+        let expected = |id: &str| DirectAgentOutput::CompactRefused {
+            request_id: id.into(),
+            text: "The agent process isn't ready yet. Try again shortly.".into(),
+        };
+        send(&harness.input, "first");
+        send(&other, "other");
+        send(&harness.input, "second");
+        assert_eq!(
+            harness.read_events(2).await,
+            [expected("first"), expected("second")]
+        );
+        // Preflight refusal queues the reply before send returns.
+        assert_eq!(replies.try_recv().unwrap(), expected("other"));
+        assert_eq!(replies.try_recv(), Err(mpsc::error::TryRecvError::Empty));
         assert!(!harness.task.is_finished());
     }
 

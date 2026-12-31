@@ -420,6 +420,7 @@
 //! The handle is no tab stop: it is only ever focused by code, and as a stop drawn before the editor it would take
 //! Shift+Tab from the editor and hand it straight back, trapping the user there.
 
+mod compact;
 pub(crate) mod prompt_strip;
 pub(crate) mod question_dock;
 mod settings_menu;
@@ -1431,6 +1432,16 @@ impl VoiceNote {
                     "Dictated prompt not sent. Press Down to return to your draft."
                 } else if view.blocking_question() && view.transcript.ask().is_some() {
                     "Not sent. Answer the permission request, then the question."
+                } else if view.compacting() {
+                    // An answer can unblock the agent while Enter still
+                    // cannot send the draft, even for a minimized form.
+                    if view.blocking_question() {
+                        "Dictated prompt not sent. Answer the question first."
+                    } else if view.transcript.ask().is_some() {
+                        "Dictated prompt not sent. Check the permission request."
+                    } else {
+                        "Dictated prompt not sent. Wait for compaction to finish, then review your draft."
+                    }
                 } else if view.blocking_question() {
                     "Dictated prompt not sent. Answer the question, then press Enter."
                 } else if view.transcript.ask().is_some() {
@@ -2158,10 +2169,25 @@ struct Stoppable {
     starting: Option<String>,
     /// The open turn's number.
     turn: Option<u64>,
+    /// Compaction has no ordinary prompt or turn number.
+    compact: Option<String>,
     /// The permission request shown with no turn open.
     request: Option<String>,
     /// The unanswered change the activity line named, by its [`PendingChange::id`].
     pending: Option<u64>,
+}
+
+impl Stoppable {
+    /// Match the activity line. An overlapping turn doesn't make its
+    /// number a valid way to stop the compaction the user is watching.
+    fn running(&self) -> Option<StopTarget> {
+        self.compact
+            .as_ref()
+            .map(|id| StopTarget::Compact {
+                request_id: id.clone(),
+            })
+            .or_else(|| self.turn.map(|turn| StopTarget::Turn { turn }))
+    }
 }
 
 /// What the keys meant just before a disconnect. Keep no IDs. A later
@@ -2178,7 +2204,7 @@ impl OfflineStop {
     /// A minimized blocking form instead suppresses Ctrl+C and leaves Escape's turn handling
     /// alone, even alongside a permission request (R-DBDAA).
     fn from_frame(shown: &Stoppable) -> Self {
-        let turn = shown.turn.is_some() || shown.starting.is_some();
+        let turn = shown.turn.is_some() || shown.starting.is_some() || shown.compact.is_some();
         let interrupt = !shown.blocking_question && turn;
         Self {
             escape: shown.sending.is_none()
@@ -2827,7 +2853,7 @@ enum HistoryExit {
     Sent,
     /// A dispatched /clear leaves any chips for the next prompt.
     Clear,
-    /// A dispatched /model or /effort leaves chips on the same draft.
+    /// A setting or an accepted compaction consumes only the command.
     Setting,
 }
 
@@ -3166,6 +3192,9 @@ pub struct DirectAgentView {
     /// asked. The next press goes on to what else is shown, since the supervisor may have refused the prompt without
     /// the view ever hearing of it (R-A70GF). Its turn takes the time over ([`Self::stopping`]).
     stopped_prompt: Option<(String, Instant)>,
+    /// The first Stop for this operation. Its clock can't follow an
+    /// overlapping turn or a later operation on the same conversation.
+    stopped_compact: Option<(String, Instant)>,
     /// The open turn the user asked to stop, with when they first did (R-ATSYP). The press sets it, whatever the
     /// supervisor makes of the stop, since a stop the agent never gets is exactly what the user has to hear about. It
     /// ends with the turn, and with the attachment: a reattached view shows the turn as running.
@@ -3192,6 +3221,10 @@ pub struct DirectAgentView {
     /// The authenticated command lane answers separately from the stream.
     /// A replacement snapshot retires the old viewer and its reply.
     permission_request: Option<[u8; 16]>,
+    /// Only until the supervisor accepts or refuses this viewer's request.
+    compact_request: Option<compact::Submission>,
+    /// A viewer-only refusal or a lost answer. Shared outcomes come from the stream.
+    compact_refusal: Option<HostText>,
     /// Counts the snapshots this view has applied: the identity of the connection whose state the transcript shows.
     /// An answer may only act on a request drawn from the current one ([`RenderedAsk::connection`]).
     connection: u64,
@@ -3482,6 +3515,7 @@ impl DirectAgentView {
             queue_focus: cx.focus_handle().tab_stop(true),
             replace_cancel_focus: cx.focus_handle().tab_stop(true),
             stopped_prompt: None,
+            stopped_compact: None,
             stopping: None,
             unanswered: None,
             exit: Exit::Stop,
@@ -3491,6 +3525,8 @@ impl DirectAgentView {
             left_ask_copy: None,
             approvals_open: approval_card_open(cx),
             permission_request: None,
+            compact_request: None,
+            compact_refusal: None,
             connection: 0,
             drawn_connection: None,
             shown_connection: 0,
@@ -3853,6 +3889,7 @@ impl DirectAgentView {
         self.outbox.borrow().entries.iter().any(|entry| {
             entry.unsettled() || (entry.returned().is_some() && entry.payload.place.is_none())
         }) || self.answer_on_its_way()
+            || self.compact_request.is_some()
     }
 
     /// Keep the explanation next to the editor while the user can act on it.
@@ -4385,6 +4422,10 @@ impl DirectAgentView {
             self.fail("unexpected protocol data from the agent stream", cx);
             return;
         }
+        if let DirectAgentOutput::CompactRefused { request_id, text } = &output {
+            self.compact_refused(request_id, text);
+            return;
+        }
         if self.live && matches!(output, DirectAgentOutput::Exited { .. }) {
             self.waiting.borrow_mut().initial_at_exit(cx);
         }
@@ -4446,6 +4487,14 @@ impl DirectAgentView {
                     self.unanswered = None;
                     self.clear_back = false;
                     self.clear_refusal = None;
+                }
+                // A reconnect can still settle the command. A replacement
+                // conversation can't, and doesn't inherit the old advice.
+                if !same_run || self.conversation != snapshot.conversation {
+                    self.compact_refusal = None;
+                    if self.compact_request.take().is_some() {
+                        self.compact_ended();
+                    }
                 }
                 self.conversation = snapshot.conversation;
                 self.catch_up = Some(CatchUp {
@@ -4615,6 +4664,7 @@ impl DirectAgentView {
         {
             self.voice_generation = self.voice_generation.wrapping_add(1);
         }
+        let was_compacting = self.compacting();
         let trimmed = self.transcript.trimmed_rows();
         if let Some(occurrence) = self.transcript.apply(output)
             && self
@@ -4624,6 +4674,12 @@ impl DirectAgentView {
         {
             self.appended_to.insert(occurrence);
         }
+        // A single batch can both start and finish compaction. Retire the old
+        // hover here, before the final frame can show it with the new counts.
+        if snapshot || self.transcript.meta().compacting() {
+            self.strip_fit.withdraw_context_help();
+        }
+        self.follow_compact(snapshot, was_compacting, cx);
         if !snapshot && trimmed != self.transcript.trimmed_rows() {
             self.recall
                 .borrow_mut()
@@ -4789,8 +4845,15 @@ impl DirectAgentView {
         });
     }
 
-    /// Drop the stops whose turn is over, or whose prompt starts none: it was queued or refused.
+    /// Drop the clocks for finished work and prompts that never started a turn.
     fn settle_stops(&mut self) {
+        if self
+            .stopped_compact
+            .as_ref()
+            .is_some_and(|(id, _)| self.compact_target() != Some(id.as_str()))
+        {
+            self.stopped_compact = None;
+        }
         let open = self.transcript.turn().map(|turn| turn.turn);
         self.stopping.take_if(|(turn, _)| Some(*turn) != open);
         let outbox = self.outbox.borrow();
@@ -4808,6 +4871,7 @@ impl DirectAgentView {
     fn forget_stops(&mut self) {
         self.escape_frame.clear();
         self.stopped_prompt = None;
+        self.stopped_compact = None;
         self.stopping = None;
     }
 
@@ -4973,7 +5037,7 @@ impl DirectAgentView {
                     continue;
                 };
                 let message = &entry.payload;
-                if self.closed().is_some() {
+                if self.closed().is_some() || self.compacting() {
                     None
                 } else if let Some(reason) =
                     self.queue_would_refuse(message, &id, entry.intent, entry.steer_turn)
@@ -5495,10 +5559,10 @@ impl DirectAgentView {
             return;
         }
         if intent == PromptIntent::Queue {
-            if self.busy_steer().is_none() || self.dock_open() {
+            if self.refuse_while_compacting(cx) || self.busy_steer().is_none() || self.dock_open() {
                 return;
             }
-        } else if self.dock_enter(window, cx) {
+        } else if self.dock_enter(window, cx) || self.refuse_while_compacting(cx) {
             return;
         }
         let Some(composer) = &self.composer else {
@@ -5553,14 +5617,17 @@ impl DirectAgentView {
             }
         } else {
             let run = draft.kind.run(&draft.text, meta);
-            if matches!(run, Run::Permission { .. } | Run::Restore(_))
+            if matches!(run, Run::Compact | Run::Permission { .. } | Run::Restore(_))
                 || (matches!(run, Run::NewConversation)
                     && meta
                         .permissions
                         .as_ref()
                         .is_some_and(|o| o.restore_on_clear.is_some()))
             {
-                if self.blocking_question() {
+                if matches!(run, Run::Compact) && !meta.compact_supported {
+                    self.refusal = Some(ViewRefusal::Static(PICK_WITHDRAWN_TEXT));
+                    cx.notify();
+                } else if self.blocking_question() {
                     self.refusal = Some(ViewRefusal::Static(question_dock::QUESTION_FIRST_TEXT));
                     cx.notify();
                 } else if self.slash.lacks_room(window) {
@@ -5615,7 +5682,7 @@ impl DirectAgentView {
     fn busy_steer(&self) -> Option<u64> {
         self.transcript
             .turn()
-            .filter(|_| self.steers())
+            .filter(|_| self.steers() && !self.compacting())
             .map(|turn| turn.turn)
     }
 
@@ -5638,6 +5705,9 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.refuse_while_compacting(cx) {
+            return;
+        }
         if self.permission_request.is_some()
             || self
                 .transcript
@@ -5950,6 +6020,7 @@ impl DirectAgentView {
             held: self.held_newest(),
             starting: self.starting(),
             turn,
+            compact: self.compact_target().map(str::to_owned),
             request: self
                 .transcript
                 .ask()
@@ -6122,13 +6193,10 @@ impl DirectAgentView {
         if !self.can_stop() {
             return false;
         }
-        let open = shown
-            .turn
-            .map(|turn| StopTarget::Turn { turn })
-            .or_else(|| {
-                let request_id = shown.request.clone().filter(|_| key == StopKey::Escape)?;
-                Some(StopTarget::Request { request_id })
-            });
+        let open = shown.running().or_else(|| {
+            let request_id = shown.request.clone().filter(|_| key == StopKey::Escape)?;
+            Some(StopTarget::Request { request_id })
+        });
         // What a press after the one that named a prompt can go to instead, or it names the prompt again.
         let further = open.is_some() || (key == StopKey::Escape && shown.pending.is_some());
         let target = match (&shown.starting, open) {
@@ -6191,18 +6259,18 @@ impl DirectAgentView {
         }
     }
 
-    /// Stop the turn whose activity line the pressed Stop turn button stood on. A press that began over an earlier
-    /// frame, whose turn may have been another, does nothing.
+    /// Stop the work named by the activity line when the button was pressed.
+    /// A press that began over an earlier frame does nothing.
     fn stop_turn_shown(&mut self, cx: &mut Context<Self>) {
         let drawn = self.escape_frame.current();
-        let turn = drawn
+        let target = drawn
             .as_ref()
             .and_then(|drawn| drawn.shown_before_press(cx))
-            .and_then(|shown| shown.turn);
-        if let Some(turn) = turn
+            .and_then(Stoppable::running);
+        if let Some(target) = target
             && self.can_stop()
         {
-            self.stop(StopTarget::Turn { turn }, cx);
+            self.stop(target, cx);
         }
         cx.notify();
     }
@@ -6230,6 +6298,16 @@ impl DirectAgentView {
                     Some(IfWaiting::Turn(turn)) => Some(*turn),
                     Some(IfWaiting::TakeBack) | None => None,
                 }
+            }
+            StopTarget::Compact { request_id } => {
+                if self
+                    .stopped_compact
+                    .as_ref()
+                    .is_none_or(|(id, _)| id != request_id)
+                {
+                    self.stopped_compact = Some((request_id.clone(), now));
+                }
+                None
             }
             StopTarget::Queued { .. } | StopTarget::Request { .. } | StopTarget::Pending { .. } => {
                 None
@@ -6648,7 +6726,7 @@ impl DirectAgentView {
         // would let a submission arrive without that evidence.
         // A Mac leaves Ctrl+Enter unbound. Linux can deliver it as Kit's
         // secondary Enter action instead (caught on the same root below).
-        if self.steers()
+        if (self.steers() || self.compacting())
             && modifiers.control
             && !(modifiers.alt || modifiers.shift || modifiers.platform || modifiers.function)
             && keystroke.key == "enter"
@@ -6958,6 +7036,7 @@ impl DirectAgentView {
     /// A newly accepted drop may have just joined the queue. Only earlier uploads
     /// follow the draft the walk set aside.
     fn replace_draft(&mut self, exit: HistoryExit, pending: usize, cx: &mut Context<Self>) {
+        self.forget_compact_draft();
         if !matches!(exit, HistoryExit::Edit) {
             self.agent_clears = None;
             forget_instructions(&mut self.recordings);
@@ -7045,7 +7124,21 @@ impl DirectAgentView {
             }
             None => return false,
         };
-        let (shown, selections, history) = walk.show(&entries);
+        let (mut shown, selections, history) = walk.show(&entries);
+        // A command set aside with Ctrl+C is also recallable. Recalling it
+        // doesn't authorize a new compaction, even after the menu returns.
+        if history.is_some()
+            && matches!(
+                shown.draft.kind,
+                DraftKind::TypedCompact
+                    | DraftKind::Picked {
+                        row: Entry::Builtin(slash::Builtin::Compact),
+                        ..
+                    }
+            )
+        {
+            shown.draft.kind = DraftKind::Message;
+        }
         self.history = history;
         self.show_draft(shown);
         self.clear_voice_note();
@@ -7065,6 +7158,7 @@ impl DirectAgentView {
     /// Install the same payload on remount and recall. Give every button a fresh
     /// identity so a late press can never remove another choice's chip.
     fn show_draft(&mut self, draft: PromptDraft) {
+        self.forget_compact_draft();
         self.clear_answer_pick();
         self.slash.draft = draft.draft;
         self.agent_clears = draft.synthetic.then_some(0);
@@ -7277,11 +7371,17 @@ impl DirectAgentView {
         if self.refusal == Some(ViewRefusal::Static(CHOICES_ROOM_TEXT)) {
             self.refusal = None;
         }
+        if self.slash.draft.kind == DraftKind::Typed
+            && self.slash.draft.text == "/compact"
+            && self.transcript.meta().compact_supported
+        {
+            self.slash.draft.kind = DraftKind::TypedCompact;
+        }
         self.slash.change(
             may_open,
             self.agent,
-            self.transcript.meta(),
-            self.transcript.turn().is_none(),
+            &self.transcript,
+            self.is_live(),
             window,
             cx,
         );
@@ -7390,6 +7490,24 @@ impl DirectAgentView {
             return None;
         }
         self.sync_draft(cx);
+        // The last metadata can still advertise Compact after a disconnect.
+        // Neither reopening an empty menu nor revealing a same-named agent
+        // command can explain why the action is missing.
+        if click.is_none()
+            && !completing
+            && !self.is_live()
+            && matches!(
+                self.slash
+                    .draft
+                    .kind
+                    .run(&self.slash.draft.text, self.transcript.meta()),
+                Run::Compact
+            )
+        {
+            self.refusal = Some(ViewRefusal::Static(NOT_CONNECTED_TEXT));
+            cx.notify();
+            return None;
+        }
         let target = self.slash.target(click, completing, window, cx)?;
         if let Some(row) = click {
             let editor = self.composer_state()?.focus_handle(cx);
@@ -7398,10 +7516,33 @@ impl DirectAgentView {
             }
             self.choose_row(row.clone(), false, cx);
         }
+        // A capability can arrive while the frozen catalog contains only
+        // the agent command of this name. Require a new presentation before
+        // the same Enter could acquire a different meaning.
+        if click.is_none()
+            && self.slash.draft.text == "/compact"
+            && self.transcript.meta().compact_supported
+            && matches!(
+                self.slash.draft.kind,
+                DraftKind::Typed | DraftKind::TypedCompact
+            )
+            && matches!(&target, Target::Row(Entry::Agent { .. }))
+        {
+            self.follow_slash(true, window, cx);
+            return None;
+        }
         let row = match &target {
             Target::Row(row) => Some(row),
             Target::Draft | Target::Unhighlighted => self.slash.draft.kind.pick(),
         };
+        if click.is_none()
+            && self.slash.draft.kind == DraftKind::TypedCompact
+            && !self.transcript.meta().compact_supported
+        {
+            self.refusal = Some(ViewRefusal::Static(PICK_WITHDRAWN_TEXT));
+            cx.notify();
+            return None;
+        }
         if row.is_some_and(|row| !row.offered(self.transcript.meta())) {
             if row.and_then(Entry::permission_offer).is_some() {
                 // Keep the old identity. A fresh catalog opens with no highlight
@@ -7464,6 +7605,9 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.refuse_while_compacting(cx) {
+            return;
+        }
         // A blocking form takes precedence even over a missing setting or an
         // unknown choice. Keep submitted values here too, so a host refusal
         // can't cost the user the draft or the pick (R-P8XKC).
@@ -7483,6 +7627,7 @@ impl DirectAgentView {
             return;
         }
         let input = match run {
+            Run::Compact => return self.request_compact(window, cx),
             Run::Prompt(text) => {
                 return self.send_prompt(text, PromptIntent::Default, state, window, cx);
             }
@@ -8087,7 +8232,13 @@ impl DirectAgentView {
         {
             return true;
         }
-        let text = entry.completion();
+        let mut text = entry.completion();
+        if matches!(&entry, Entry::Agent { name, .. } if name.raw() == "compact")
+            && !self.transcript.meta().compact_supported
+        {
+            // Without the built-in there is no collision to disclose.
+            text.push(' ');
+        }
         follow_instructions(&mut self.recordings, &self.slash.draft.text, &text);
         state.set_text_at_end(text.clone(), window, cx);
         self.slash.draft = Kept {
@@ -8164,6 +8315,9 @@ impl DirectAgentView {
     /// Continue. Keep the existing WAV available for the draft, but check
     /// again before opening a microphone, including from the device picker.
     pub(crate) fn voice_model_ready(&self) -> Result<(), String> {
+        if self.compacting() {
+            return Err(compact::WAIT.into());
+        }
         if self.steers() && !self.transcript.meta().audio_supported {
             return Err("Audio support isn't confirmed. Choose a model that accepts audio before recording.".into());
         }
@@ -8209,7 +8363,7 @@ impl DirectAgentView {
         self.voice_slot(cx)
     }
 
-    /// Start watching for a `/clear` or a lost view, after which the prompt must not send itself. Call this as soon as
+    /// Start watching for a clear, compaction or lost view, after which the prompt must not send itself. Call this as soon as
     /// the user sends, since they can already do either while the recorder delivers its last buffer.
     pub(crate) fn voice_guard(&self) -> attachments::SubmitGuard {
         attachments::SubmitGuard::Direct(self.voice_generation)
@@ -8412,6 +8566,7 @@ impl DirectAgentView {
         let empty = self.slash.draft.text.is_empty();
         append_instruction(&mut self.slash.draft, preamble, record);
         let send = same_surface
+            && !self.compacting()
             && (!self.steers()
                 || (self.voice_focused(window, cx)
                     && window.is_window_active()
@@ -12061,6 +12216,13 @@ impl DirectAgentView {
         let turn = self.transcript.turn();
         let question =
             self.transcript.ask().is_none() && (self.blocking_question() || self.dock_open());
+        if self.compacting() && self.transcript.ask().is_none() && !question {
+            return ActivityLine {
+                moves: true,
+                status: ActivityStatus::State("Compacting…"),
+                ..ActivityLine::state(ACTIVITY_SENDING, Tone::Prompt)
+            };
+        }
         if turn.is_none() && self.transcript.ask().is_none() && !question {
             return if self.prompt_on_its_way() {
                 ActivityLine {
@@ -12144,9 +12306,16 @@ impl DirectAgentView {
         }
     }
 
-    /// When the user first asked to stop what the agent is doing, or is about to do, at this frame: the open turn, or a
-    /// prompt whose turn hasn't started. A prompt that will only wait in the queue is no work to stop.
+    /// When the user first asked to stop the work shown in this frame.
+    /// A stop aimed at an earlier turn can't stand in for one aimed at Compact.
     fn stop_asked(&self) -> Option<Instant> {
+        if let Some(active) = self.compact_target() {
+            return self
+                .stopped_compact
+                .as_ref()
+                .filter(|(id, _)| id == active)
+                .map(|(_, at)| *at);
+        }
         let open = self.transcript.turn().map(|turn| turn.turn);
         if let Some((turn, at)) = self.stopping
             && Some(turn) == open
@@ -12181,15 +12350,15 @@ impl DirectAgentView {
             .map_or(Duration::ZERO, |now| now.saturating_duration_since(at))
     }
 
-    /// The activity line once the user has asked for a stop, until it takes effect. Only the open turn that was asked
-    /// to stop can be said to still run. Before a turn starts there is nothing yet that a Restart would have to end,
-    /// and beside a turn that takes prompts as it runs, a stop can have named just the newer prompt.
+    /// Only name a way out for work known to be running. Before acceptance
+    /// a prompt or compaction may never have reached the agent.
     fn stop_line(&self) -> Option<ActivityLine> {
         let asked = self.stop_asked()?;
-        let turn = self.transcript.turn();
-        let named = self
-            .stopping
-            .is_some_and(|(stopping, _)| turn.is_some_and(|turn| turn.turn == stopping));
+        let turn = self.transcript.turn().filter(|_| !self.compacting());
+        let named = self.transcript.meta().compacting()
+            || self
+                .stopping
+                .is_some_and(|(stopping, _)| turn.is_some_and(|turn| turn.turn == stopping));
         let overdue = named && self.drawn_since(asked) >= STOP_OVERDUE_AFTER;
         let (status, tone) = if overdue {
             (ActivityStatus::StillRunning(self.exit), Tone::Warning)
@@ -12864,6 +13033,8 @@ impl DirectAgentView {
             "Prompt",
             HoverHelp::tooltip(if replacing {
                 "The prompt box is read-only during Replace. You can select and copy your draft."
+            } else if self.compacting() {
+                compact::WAIT
             } else if self.busy_steer().is_some() {
                 "Enter steers the current turn, Ctrl+Enter queues, Shift+Enter adds a new line"
             } else {
@@ -13796,6 +13967,7 @@ impl DirectAgentView {
         for action in actions.shown() {
             let line = match action {
                 Action::Turn(_)
+                | Action::CompactStop(_)
                 | Action::Request(_)
                 | Action::Pending(_)
                 | Action::Prompt { .. } => STOP,
@@ -13939,10 +14111,10 @@ impl DirectAgentView {
         Some(line.text("."))
     }
 
-    /// No warning can replace another or scroll away with the transcript (R-1S9PD, R-A70GF): the note about a prompt
-    /// that may not have gone, its file reminder, the action note, the warning about a stop pressed while disconnected,
-    /// the editor's refusal of a submission or command, an attachment refusal and a paste that came too late each get a
-    /// row of their own, in that order above the editor.
+    /// No warning can replace another or scroll away with the transcript (R-1S9PD, R-A70GF): the result of a manual
+    /// compaction, the note about a prompt that may not have gone, its file reminder, the action note, the warning
+    /// about a stop pressed while disconnected, the editor's refusal of a submission or command, an attachment refusal
+    /// and a paste that came too late each get a row of their own, in that order above the editor.
     /// A quoted prompt or typed value can fill the pane, so limit those previews to two wrapped lines
     /// while keeping the whole line that names the prompt
     /// ([`with_prompt`]) in the sentence's escaped accessible name. What a note says beside the quote comes before it, so
@@ -13976,6 +14148,14 @@ impl DirectAgentView {
         };
         let mut rows = Vec::new();
         let closed = self.closed().is_some();
+        if let Some(sentence) = self.compact_note() {
+            rows.push(
+                warning("direct-agent-compact-row", sentence)
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .into_any_element(),
+            );
+        }
         if let Some(note) = self.recovery_note(closed, window, cx) {
             if let Some(reason) = note.skipped {
                 rows.push(warning(SKIPPED_ROW_ID, reason).into_any_element());
@@ -15219,21 +15399,24 @@ impl Render for DirectAgentView {
                             view.page_menu(false, window, cx);
                         },
                     ))
-                    .when(THIS_PLATFORM == Platform::Linux && self.steers(), |root| {
-                        root.capture_action(cx.listener(
-                            |view, enter: &gpui_component::input::Enter, window, cx| {
-                                if enter.secondary
-                                    && !enter.shift
-                                    && view.editor_has_focus(window, cx)
-                                {
-                                    cx.stop_propagation();
-                                    if !focus::key_held(cx) {
-                                        view.submit_as(PromptIntent::Queue, window, cx);
+                    .when(
+                        THIS_PLATFORM == Platform::Linux && (self.steers() || self.compacting()),
+                        |root| {
+                            root.capture_action(cx.listener(
+                                |view, enter: &gpui_component::input::Enter, window, cx| {
+                                    if enter.secondary
+                                        && !enter.shift
+                                        && view.editor_has_focus(window, cx)
+                                    {
+                                        cx.stop_propagation();
+                                        if !focus::key_held(cx) {
+                                            view.submit_as(PromptIntent::Queue, window, cx);
+                                        }
                                     }
-                                }
-                            },
-                        ))
-                    })
+                                },
+                            ))
+                        },
+                    )
                     // Plain Tab completes the open slash-command menu's highlighted row instead of moving focus
                     // (R-Y35VV's exception for the menu). Caught on its way down, before the root's focus step;
                     // Shift+Tab is another action and goes on untouched, so the transcript stays reachable backwards

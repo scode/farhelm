@@ -176,9 +176,9 @@ to a supervisor.
 
 - R-13P8M: `farhelm agent notify` upserts the blocked row; a host keeps only its `LIST_SESSIONS_CAP` newest marks
   because the session id comes from an untrusted supervisor.
-- R-X79PX: The blocked mark clears on user-produced terminal input (a direct agent's prompt, retraction, answer, stop or
-  conversation clear included), a successful Stop or Restart, confirmed Delete, Replace's source removal, and accepted
-  listings (list in detail).
+- R-X79PX: The blocked mark clears on user-produced terminal input (including a forwarded direct-agent prompt,
+  retraction, answer, stop, clear or manual compaction even if later refused), a successful Stop or Restart, confirmed
+  Delete, Replace's source removal, and accepted listings (list in detail).
 
 **Notification read marks**
 
@@ -585,10 +585,11 @@ Beyond R-KAMR0 (the product's clearing rules), the clearing paths are:
    press, release or drag. Focus reports, motion with no button held, wheel reports and undecodable frames do not count,
    since the app sends the first by itself and the others can reach a window that is not active. On a direct-agent
    stream, sending a prompt, retracting a queued prompt, answering a permission question, answering, declining or
-   cancelling a form question, stopping what the surface shows (a turn, a permission request, or an unanswered setting
-   change or conversation clear) or clearing the conversation counts; changing the agent's mode or a setting such as its
-   model does not, since neither acts on what the agent is waiting for. A `/clear` that restores permissions arrives
-   through the permission route and counts the same way. A permission choice there does not.
+   cancelling a form question, stopping what the surface shows (a turn, manual compaction, permission request, or
+   unanswered setting change or conversation clear) or requesting a clear or manual compaction counts. The frame counts
+   when forwarded even if the supervisor later refuses it. Changing the agent's mode or a setting such as its model does
+   not, since neither acts on what the agent is waiting for. A `/clear` that restores permissions arrives through the
+   permission route and counts the same way. A permission choice there does not.
 2. A successful Stop or Restart.
 3. Confirmed Delete and Replace's removal of its source.
 4. Each accepted listing on the current connection, which clears a session reported ended or, when the listing is not

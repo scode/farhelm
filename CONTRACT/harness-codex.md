@@ -127,9 +127,10 @@ Only the terminal agent uses the profile, home probe, screen recognition and hoo
   input and on root settings updates. On uncertainty or mismatch fail visibly and withhold prompts and grants. During a
   run also request interruption of any active turn and warn about containment. Latch YOLO on a switch to unrestricted
   access (R-X3YRS).
-- R-H7VBZ: In Codex (Farhelm), Enter steers the running turn. Queue or Ctrl+Enter waits for a new turn. Never redirect a
-  steer to another turn. Show the host-accepted model and effort immediately on the strip. Keep only confirmed choices
-  across Restart. Native media requires a completed upload in this session and confirmed model support.
+- R-H7VBZ: In Codex (Farhelm), outside manual compaction (R-KYVNC), Enter steers the running turn. Queue or Ctrl+Enter
+  waits for a new turn. Never redirect a steer to another turn. Show the host-accepted model and effort immediately on
+  the strip. Keep only confirmed choices across Restart. Native media requires a completed upload in this session and
+  confirmed model support.
 - R-ADNGT: Codex (Farhelm) can ask for a specific edit or access for one turn. Refuse command approvals and unsupported
   requests. Treat every supported Codex form as possible consent and require review before Submit.
 - R-D2MYX: Show linked Codex subagents without their chat history. A child's permission request needs attention but
@@ -272,9 +273,11 @@ review
 
 ### R-H7VBZ: Steering and the next Codex (Farhelm) turn
 
-Enter on a message starts a turn when idle. During a turn it addresses the turn shown. Show both shortcuts beside the
-editor and make them available to screen readers even when the settings or queued count fill the prompt strip. Offer
-Queue only while a turn runs. Keep the command menu and permission answers' uses of Enter (R-QHC43, R-N40W8).
+During manual compaction keep editing available but refuse desktop sends, steering and Queue before submission. Explain
+the wait and retain drafts, files and recordings. Hide Queue and steering hints until resolution. Otherwise Enter on a
+message starts a turn when idle. During a turn it addresses the turn shown. Show both shortcuts beside the editor and
+make them available to screen readers even when the settings or queued count fill the prompt strip. Offer Queue only
+while a turn runs. Keep the command menu and permission answers' uses of Enter (R-QHC43, R-N40W8).
 
 Send steers in order, waiting for the preceding submission's answer. Use the host's one queue (R-ATSYP). A steer joins
 the same turn, whose elapsed time continues. Give it back if its turn ends before dispatch, is stopping or can't take

@@ -19,6 +19,8 @@
 //! A row the user runs (Enter, a click) becomes a [`Run`]. Farhelm's `/clear` asks the supervisor for a new
 //! conversation, or is refused while anything runs or waits (R-QHC43). `/model` and `/effort` either fill the editor so
 //! the menu drills down to the choices or, on a choice, set the advertised option. An agent's own command is a prompt.
+//! Compact is an explicit action on the current conversation. Recognition of the typed name only
+//! brings the menu back. The row itself has to have been shown before Enter can run it.
 //! Only typed drafts are parsed as built-ins ([`typed`]). Once a message has gone to the agent,
 //! it comes back as a message ([`message`]), whatever commands the agent advertises now.
 //!
@@ -33,8 +35,8 @@
 //! the agent wrote: the agent's name and mark come from the session's launch through [`crate::harness`] (R-48XTJ).
 //!
 //! Precedence on a shared name comes from how the rows are read, not how they are drawn: [`Catalog`] lists the
-//! built-ins first, so a built-in is the default highlight on a typed name ([`default_highlight`]), and [`typed`] runs
-//! the built-in for the name with the menu closed. The agent's row of that name runs only when the user picks it
+//! built-ins first, so a built-in is the default highlight on a typed name ([`default_highlight`]), and [`typed`]
+//! recognizes the built-in for the name with the menu closed. The agent's row of that name runs only when the user picks it
 //! explicitly (the arrows, a click or Tab).
 //!
 //! Section headers sit among the list's children, so a row's place in the list is not its index among the rows: the
@@ -193,6 +195,7 @@ pub(crate) const UNKNOWN_AGENT_NAME: &str = "Agent";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Builtin {
     Clear,
+    Compact,
     Model,
     Effort,
     Permission,
@@ -200,17 +203,19 @@ pub(crate) enum Builtin {
 
 impl Builtin {
     /// Every built-in, in the menu's order.
-    pub(crate) const ALL: [Builtin; 4] = [
+    pub(crate) const ALL: [Builtin; 5] = [
         Builtin::Model,
         Builtin::Effort,
         Builtin::Permission,
         Builtin::Clear,
+        Builtin::Compact,
     ];
 
     /// The command's name, without the slash.
     pub(crate) fn name(self) -> &'static str {
         match self {
             Builtin::Clear => "clear",
+            Builtin::Compact => "compact",
             Builtin::Model => "model",
             Builtin::Effort => "effort",
             Builtin::Permission => "permission",
@@ -221,16 +226,17 @@ impl Builtin {
     fn description(self) -> &'static str {
         match self {
             Builtin::Clear => "Start a new conversation",
+            Builtin::Compact => "Summarize this conversation to free context.",
             Builtin::Model => "Choose the agent's model",
             Builtin::Effort => "Choose the agent's reasoning effort",
             Builtin::Permission => "Review and change what the agent can do",
         }
     }
 
-    /// The configuration option a value command sets, by its advertised category; `None` for `/clear`.
+    /// Only model and effort choices use configuration options.
     fn category(self) -> Option<ConfigCategory> {
         match self {
-            Builtin::Clear | Builtin::Permission => None,
+            Builtin::Clear | Builtin::Compact | Builtin::Permission => None,
             Builtin::Model => Some(ConfigCategory::Model),
             Builtin::Effort => Some(ConfigCategory::Effort),
         }
@@ -240,6 +246,7 @@ impl Builtin {
     fn setting(self) -> &'static str {
         match self {
             Builtin::Clear => "conversation",
+            Builtin::Compact => "context",
             Builtin::Permission => "permission",
             Builtin::Model => "model",
             Builtin::Effort => "effort",
@@ -312,7 +319,7 @@ fn breaks_line(ch: char) -> bool {
 /// string for dispatch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Entry {
-    /// One of Farhelm's own commands, listed whether or not the agent offers what it changes.
+    /// One of Farhelm's own commands. Compact needs explicit support from the current agent.
     Builtin(Builtin),
     /// Freeze the restoration with the displayed row. A new mode list
     /// or viewer invalidates even an identically named launch policy.
@@ -455,7 +462,7 @@ impl Catalog {
                 let id = match command {
                     Builtin::Model => pick.model,
                     Builtin::Effort => pick.effort,
-                    Builtin::Clear | Builtin::Permission => None,
+                    Builtin::Clear | Builtin::Compact | Builtin::Permission => None,
                 }?;
                 Some((id, pick.pill))
             });
@@ -507,6 +514,7 @@ impl Catalog {
         let mut catalog = Self {
             commands: Builtin::ALL
                 .into_iter()
+                .filter(|c| *c != Builtin::Compact || meta.compact_supported)
                 .filter(|c| {
                     *c != Builtin::Permission
                         || meta.permissions.is_some()
@@ -560,7 +568,7 @@ impl Catalog {
             && !self.commands.contains(&Entry::Builtin(Builtin::Permission))
         {
             // Model and Effort may both be hidden. Clear (including its
-            // permission-restoring form) still ends the built-in section.
+            // permission-restoring form) still follows Permission.
             let at = self
                 .commands
                 .iter()
@@ -864,6 +872,8 @@ fn child_indexes(entries: &[Entry]) -> Vec<usize> {
 pub(crate) enum Run {
     /// Start a new conversation, or refuse and change nothing (R-QHC43).
     NewConversation,
+    /// Only a presented row can dispatch this. A typed name with the menu closed asks to see it.
+    Compact,
     /// Only the row carrying this binding can authorize a clear
     /// that would restore a different permission setting.
     Restore(Option<PermissionBinding>),
@@ -1001,6 +1011,7 @@ impl Entry {
                 Run::Refuse(Refusal::PermissionUnavailable(None))
             }
             Entry::Builtin(Builtin::Clear) => Run::NewConversation,
+            Entry::Builtin(Builtin::Compact) => Run::Compact,
             Entry::Builtin(Builtin::Permission) => permission_run("", meta),
             Entry::Choice {
                 command: Builtin::Permission,
@@ -1046,6 +1057,7 @@ impl Entry {
     pub(crate) fn completion(&self) -> String {
         match self {
             Entry::Restore(_) | Entry::Builtin(Builtin::Clear) => "/clear".to_owned(),
+            Entry::Builtin(Builtin::Compact) => "/compact".to_owned(),
             Entry::Builtin(command) => command.drill_down(),
             Entry::Agent { name, .. } if Builtin::named(name.raw()).is_some() => {
                 format!("/{}", name.raw())
@@ -1219,8 +1231,9 @@ fn permission_run(value: &str, meta: &SessionMeta) -> Run {
 }
 
 /// What Enter does with `text` while the menu is closed (the user closed it, or nothing matched): `/clear` clears,
-/// `/model` and `/effort` run as their rows do or set the typed value, and everything else, unrecognized `/commands`
-/// included, is an ordinary prompt.
+/// `/model` and `/effort` run as their rows do or set the typed value, and exactly `/compact`, where supported, brings
+/// its row back for a deliberate choice (R-51AQN). Everything else, unrecognized `/commands` included, is an ordinary
+/// prompt.
 ///
 /// A built-in runs only from a draft that is one line and starts with its slash, as the menu's own reading
 /// ([`query`]) requires: `/clear` followed by a line break, or with spaces before its slash, is text the user means to
@@ -1231,6 +1244,9 @@ fn permission_run(value: &str, meta: &SessionMeta) -> Run {
 /// typed or pasted text is the user's, and reading such a word back to the raw name would let the agent's choice of
 /// name put characters the user never saw into what they send (R-P8XKC, R-TVR0D).
 pub(crate) fn typed(text: &str, meta: &SessionMeta) -> Run {
+    if text == "/compact" && meta.compact_supported {
+        return Run::Compact;
+    }
     let prompt = || Run::Prompt(text.to_owned());
     if text.contains(breaks_line) {
         return prompt();
@@ -1276,6 +1292,9 @@ pub(crate) fn typed(text: &str, meta: &SessionMeta) -> Run {
 pub(crate) enum DraftKind {
     #[default]
     Typed,
+    /// This draft named an offered action. Losing that offer on reconnect
+    /// mustn't turn Enter into a prompt, even after the menu went away.
+    TypedCompact,
     /// An arrow or click can pick a row over a fragment. Only Tab writes its name into the editor,
     /// so only Tab lets a command survive Escape or an edit to its arguments.
     Picked { row: Entry, written: bool },
@@ -1576,6 +1595,7 @@ impl Entry {
     pub(crate) fn offered(&self, meta: &SessionMeta) -> bool {
         match self {
             Self::Restore(offer) => meta.permissions.as_deref() == Some(offer.as_ref()),
+            Self::Builtin(Builtin::Compact) => meta.compact_supported,
             Self::Builtin(_) => true,
             Self::Choice {
                 command: Builtin::Permission,
@@ -1662,6 +1682,7 @@ impl DraftKind {
         };
         let keep = match self {
             Self::Typed => return,
+            Self::TypedCompact => false,
             Self::Message => {
                 preserves(leading_word(before)) && leading_word(before) == leading_word(after)
             }
@@ -1674,7 +1695,10 @@ impl DraftKind {
                 written: true,
             } => {
                 let name = format!("/{}", command.name());
-                preserves(&name) && after[name.len()..].trim_matches(' ').is_empty()
+                preserves(&name)
+                    && (after == name
+                        || (*command != Builtin::Compact
+                            && after[name.len()..].trim_matches(' ').is_empty()))
             }
             Self::Picked { .. } => false,
         };
@@ -1688,6 +1712,7 @@ impl DraftKind {
     pub(crate) fn run(&self, text: &str, meta: &SessionMeta) -> Run {
         match self {
             Self::Typed => typed(text, meta),
+            Self::TypedCompact => Run::Compact,
             Self::Message => Run::Prompt(text.to_owned()),
             Self::Picked {
                 row: Entry::Agent { name, .. },
@@ -1720,6 +1745,7 @@ pub(crate) fn incomplete(run: &Run, text: &str, meta: &SessionMeta) -> bool {
         | Run::Refuse(_)
         | Run::Restore(_)
         | Run::NewConversation
+        | Run::Compact
         | Run::SetConfig { .. }
         | Run::Permission { .. } => false,
     }
@@ -1757,6 +1783,10 @@ struct Opening {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Shown {
     pub(crate) draft: String,
+    /// Each edit and each new Compact pick needs its own presentation.
+    /// Pasting the same text or leaving and returning to the row between
+    /// frames mustn't reuse the previous highlight.
+    revision: u64,
     pub(crate) entries: Vec<Entry>,
     pub(super) highlighted: Option<Highlight>,
     children: Vec<usize>,
@@ -1818,6 +1848,7 @@ impl Shown {
         };
         Some(Self {
             draft: draft.text.clone(),
+            revision: 0,
             children: child_indexes(&entries),
             launch_bypass: permission.is_some_and(|offer| offer.summary.launch_bypass),
             permission_warning: permission.is_some_and(warn_about_permissions),
@@ -1963,21 +1994,29 @@ impl Slash {
         &mut self,
         may_open: bool,
         agent: AgentOrigin,
-        meta: &SessionMeta,
-        idle: bool,
+        transcript: &super::transcript::Transcript,
+        live: bool,
         window: &mut Window,
         cx: &mut Context<DirectAgentView>,
     ) {
+        let meta = transcript.meta();
         self.pressed = None;
         let Some(query) = self.draft.kind.query(&self.draft.text) else {
             self.close(window, cx);
             return;
         };
+        let compact = live && meta.compact_supported;
         if self.is_open(window, cx)
             && !self.obsolete_permissions(meta)
             && let Some(menu) = &mut self.opening
-            && let Some(shown) = Shown::filtered(&menu.catalog, &self.draft, query)
+            && menu
+                .catalog
+                .commands
+                .contains(&Entry::Builtin(Builtin::Compact))
+                == compact
+            && let Some(mut shown) = Shown::filtered(&menu.catalog, &self.draft, query)
         {
+            shown.revision = menu.shown.revision.wrapping_add(1);
             shown.reveal(&menu.frames.scroll);
             menu.shown = Rc::new(shown);
             return;
@@ -1985,7 +2024,12 @@ impl Slash {
         // This opening is over. The same edit can start another one,
         // e.g. the space after /model when the choices arrived mid-word.
         let next = if may_open {
-            let catalog = Catalog::for_agent(meta, idle, agent);
+            let mut catalog = Catalog::for_agent(meta, transcript.turn().is_none(), agent);
+            if !live {
+                catalog
+                    .commands
+                    .retain(|entry| !matches!(entry, Entry::Builtin(Builtin::Compact)));
+            }
             Shown::filtered(&catalog, &self.draft, query).map(|shown| (catalog, shown))
         } else {
             None
@@ -2078,6 +2122,9 @@ impl Slash {
     pub(crate) fn highlight(&mut self, row: &Entry, by_arrow: bool) {
         if let Some(menu) = &mut self.opening {
             let shown = Rc::make_mut(&mut menu.shown);
+            if matches!(row, Entry::Builtin(Builtin::Compact)) {
+                shown.revision = shown.revision.wrapping_add(1);
+            }
             shown.highlighted = shown
                 .entries
                 .iter()
@@ -2226,6 +2273,8 @@ impl Slash {
             return (pressed == Some(frames.placement.get())
                 && self.drawn_rows_shown()
                 && !self.lacks_room(window)
+                && (!matches!(row, Entry::Builtin(Builtin::Compact))
+                    || seen?.rows.revision == shown.revision)
                 && seen?.in_view.contains(&row_id(row)))
             .then(|| Target::Row(row.clone()));
         }
@@ -2240,8 +2289,25 @@ impl Slash {
         let Some(row) = shown.selected() else {
             return Some(Target::Unhighlighted);
         };
+        // Filtering can leave Compact first on "/co". Only a deliberate pick can run it
+        // then. A fast Enter on the full name must leave that row on screen for a fresh
+        // press. Keep the ordinary offscreen exception for an explicit arrow pick.
+        if !completing && matches!(row, Entry::Builtin(Builtin::Compact)) {
+            let picked = self
+                .draft
+                .kind
+                .pick()
+                .is_some_and(|pick| pick.same_action(row));
+            if (!picked && shown.draft != "/compact")
+                || frames.compact_seen.get() != Some(shown.revision)
+            {
+                shown.reveal(&frames.scroll);
+                cx.notify();
+                return None;
+            }
+        }
         // An arrow can pick a row and the user can then scroll it away.
-        // Only ordinary settings keep that shortcut (R-P2EH0).
+        // Compact keeps that shortcut only after the check above (R-P2EH0).
         // Permission choices need a visible warning even after an arrow.
         // Tab can only edit the draft. The next Enter still needs to
         // see that completed text and the same fully disclosed choice.
@@ -2316,6 +2382,10 @@ struct MenuFrames {
     scroll: ScrollHandle,
     drawn: RefCell<Option<Frame>>,
     presented: RefCell<Option<Frame>>,
+    /// Revision on which the current Compact highlight was visible. An
+    /// arrow can reach below the fold before the next presentation, and
+    /// the user can scroll a highlight they've seen back out of view.
+    compact_seen: Cell<Option<u64>>,
     /// Draft last presented without the menu for lack of room.
     hidden: RefCell<Option<String>>,
     /// Whether the menu recorded a layout in the prompt's current draw.
@@ -2484,6 +2554,11 @@ impl SlashMenu {
                     && (old - bottom).abs() > px(IN_VIEW_SLACK)
                 {
                     frames.moved.set(Some(cx.background_executor().now()));
+                }
+                if let Some(row @ Entry::Builtin(Builtin::Compact)) = frame.rows.selected()
+                    && frame.in_view.contains(&row_id(row))
+                {
+                    frames.compact_seen.set(Some(frame.rows.revision));
                 }
                 frames.hidden.borrow_mut().take();
                 *shown = Some(frame);
@@ -2706,11 +2781,18 @@ impl Render for SlashMenu {
         surface
             .child(list.children(children))
             .when(can_reserve_foot && row_fits_with_foot, |surface| {
-                let hint = (!permission && !dictating).then_some(if shown.selected().is_some() {
-                    SLASH_KEYS_TEXT
-                } else {
-                    "Esc closes"
-                });
+                let hint = (!permission && !dictating).then_some(
+                    if matches!(shown.selected(), Some(Entry::Builtin(Builtin::Compact)))
+                        && shown.draft != "/compact"
+                        && !matches!(shown.highlighted, Some(Highlight::Arrow(_)))
+                    {
+                        "Tab completes · Esc closes"
+                    } else if shown.selected().is_some() {
+                        SLASH_KEYS_TEXT
+                    } else {
+                        "Esc closes"
+                    },
+                );
                 let more = MoreBelow {
                     id: MENU_MORE_ID.into(),
                     of: MENU_LABEL,

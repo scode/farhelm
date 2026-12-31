@@ -2729,8 +2729,9 @@ fn usage(turn: &str) -> Value {
 /// joining now must see the same metadata without another prompt or write.
 fn expect_context(driver: &mut CodexDriver, message: Value, expected: Option<(u64, u64)>) {
     let mut before = driver.view();
-    before.meta.context =
-        expected.map(|(used, size)| farhelm_proto::direct_agent::ContextUsage { used, size });
+    before.meta.context = expected.map(|(used, size)| {
+        farhelm_proto::direct_agent::ContextUsage::new(used, size).expect("valid expected reading")
+    });
     let mut out = step(driver, message);
     assert_eq!(driver.view(), before);
     assert_eq!(
