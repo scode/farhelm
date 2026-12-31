@@ -27,7 +27,7 @@ function stop(code) {
   stopping = true;
   process.exitCode = code;
   process.stdin.destroy();
-  for (const cancel of callbacks.values()) cancel("deny");
+  for (const { finish } of callbacks.values()) finish("deny");
   live?.close();
 }
 
@@ -248,7 +248,21 @@ function canUseTool(
   { signal, toolUseID, agentID, blockedPath, mcpServer, autoModeUnchecked, defaultToNo, requestId, decisionReason },
 ) {
   const denied = { behavior: "deny", message: "Farhelm denied this request." };
-  if (stopping || signal.aborted) return Promise.resolve(denied);
+  if (stopping) return Promise.resolve(denied);
+  // Don't depend on the SDK filtering duplicate deliveries. Invalidate
+  // an in-flight Allow here, even if the second ask is too big to send.
+  for (const pending of callbacks.values()) {
+    if (pending.requestId === requestId) {
+      try {
+        // An exit code alone doesn't tell the supervisor the protocol broke.
+        write({ type: "refused", reason: "collision" });
+      } finally {
+        fail();
+      }
+      return Promise.resolve(denied);
+    }
+  }
+  if (signal.aborted) return Promise.resolve(denied);
   const id = randomUUID();
   const request = {
     type: "request",
@@ -266,7 +280,8 @@ function canUseTool(
   };
   let line;
   let reason;
-  if (callbacks.size >= 16) reason = "count";
+  if (typeof requestId !== "string" || !requestId.length) reason = "encoding";
+  else if (callbacks.size >= 16) reason = "count";
   else {
     try {
       line = encode(request);
@@ -314,7 +329,7 @@ function canUseTool(
       }
       return "allow";
     }
-    callbacks.set(id, finish);
+    callbacks.set(id, { requestId, finish });
     signal.addEventListener("abort", abort, { once: true });
   });
 }
@@ -647,7 +662,7 @@ async function events() {
     // A user can click a stale button while the reset is still on its
     // way through the host journal. Retire its authority at the source.
     if (event.type === "conversation_reset") {
-      for (const cancel of callbacks.values()) cancel("deny");
+      for (const { finish } of callbacks.values()) finish("deny");
     }
     if (!writeLine(eventLine(project(event)))) await once(process.stdout, "drain");
   }
@@ -778,9 +793,9 @@ async function run() {
         client_composed: c.op === "send" ? true : undefined,
       });
     } else if (c.op === "reply") {
-      const finish = callbacks.get(c.id);
-      const behavior = finish?.(c.action, c.answers);
-      write({ type: "reply", id: c.id, found: !!finish, behavior });
+      const pending = callbacks.get(c.id);
+      const behavior = pending?.finish(c.action, c.answers);
+      write({ type: "reply", id: c.id, found: !!pending, behavior });
     } else if (c.op === "interrupt") {
       const receipt = await live.interrupt().catch(() => null);
       write({ type: "interrupt", queued: receipt?.still_queued, failed: receipt === null });
