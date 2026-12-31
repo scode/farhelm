@@ -111,8 +111,12 @@ version folders other than the new one, the one it replaced, and the one a runni
 Installations from before the side-by-side layout are below the upgrade floor and must be removed before a fresh
 install. The installer also refuses a `Versions/` folder whose `installed` record is missing or unreadable, because it
 cannot establish which version would be updated. The Terminal command may then be unable to start uninstall either; use
-the manual fallback under [Uninstalling](#uninstalling). An unrelated `Farhelm.app` (one you built or customised, or one
-recorded for another installation directory) is also left untouched; rename or remove it before running the installer.
+the manual fallback under [Uninstalling](#uninstalling).
+
+The installer leaves an unrecognized `Farhelm.app` alone. For a current installation at `~/Applications/Farhelm.app`,
+the Terminal command path in the [installation record](#installation-records) can be out of date. This lets you update
+after renaming your home folder. It also means the installer can update a recognized copy from another account if you
+put it there. The update records the path to your current Terminal command.
 
 A `farhelm` in `~/.local/bin` that the installer did not put there, such as a wrapper script of your own, is kept under
 a visible name like `farhelm.replaced-20260928T221500Z` in the same directory, and the installer's closing message names
