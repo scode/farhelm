@@ -26,8 +26,9 @@ where the reason is known; dated decisions and retired designs are in `spec-lore
 
 **Engineering principles**
 
-- R-QDBET: Farhelm is written in Rust throughout, async on tokio, in one cargo workspace.
-- R-5HAG9: The GPUI desktop app has no non-Rust runtime code.
+- R-QDBET: Farhelm uses Rust and tokio in one cargo workspace except for small assets run by other programs on the
+  session host (the Pi and OMP reporters and the Claude (Farhelm) SDK adapter). Policy, state and display stay in Rust.
+- R-5HAG9: The GPUI desktop app runs no non-Rust code and bundles no runtime. The host assets in R-QDBET travel as data.
 - R-48XTJ: Per-harness and per-provider behavior is decided by exhaustive dispatch in the places the harness and
   provider maps list; shared code never branches on individual harnesses or providers.
 - R-K9N6P: Direct agent integrations use only interfaces documented and intended for that use. Leave unsupported
@@ -166,7 +167,8 @@ enforced_by: review
 
 ### R-QDBET: Rust, tokio, one workspace
 
-This covers the supervisor, the helm, the command line and the UI.
+This covers the supervisor, the helm, the command line and the UI. The Claude adapter translates calls to and events
+from the official TypeScript Agent SDK.
 
 Why: One language across supervisor, helm, CLI and UI maximizes shared types and lets one test suite exercise real
 components; tokio because the chosen web stack (axum, tungstenite) lives there, and no exotic async need justifies
@@ -176,7 +178,7 @@ enforced_by: review
 
 ### R-5HAG9: No non-Rust runtime code in the desktop app
 
-No JavaScript or other runtime language ships in the GPUI app.
+The session host supplies the runtime for each asset in R-QDBET. The desktop app never evaluates those assets.
 
 enforced_by: review
 

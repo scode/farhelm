@@ -128,6 +128,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   Copying an unfinished snapshot from Tensorlake is unsupported, and keeping recorded snapshots after cleanup could
   leave charges the helm cannot track. See triage outcome `trailing-later-rebuild-delete-snapshot-already.md`.
 
+- 2026-12-28 (R-AXJCJ, R-QDBET, R-5HAG9) For experimental Claude (Farhelm), the maintainer approved a small adapter
+  running under the user's Node.js with the globally installed official SDK on the session host. This keeps both
+  dependencies out of the desktop runtime and leaves installation to the user.
+
 - 2026-12-28 (R-072SE, R-3CZP5, R-QHC43, R-H7VBZ) The maintainer approved showing the permission setting Codex accepts
   for the next turn. Codex 0.180.0 kept a turn override for later work without sending a settings update in a trial. The
   reply establishes acceptance. Only an actual report can establish what Codex reported about enforcement.
