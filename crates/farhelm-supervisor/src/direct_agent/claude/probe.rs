@@ -5,9 +5,17 @@
 use super::super::driver::LaunchPlan;
 use super::setup;
 use super::wire::{self, Frame};
+use crate::bounded_command::GroupChild;
+use crate::direct_agent::probe;
 use semver::Version;
 use serde::Deserialize;
 use std::path::Path;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::time::{Duration, Instant, timeout_at};
+
+// Charge login output and the reply together. A reply cut off at
+// the limit lacks the newline that saved_line requires.
+const OUTPUT_CAP: usize = 64 * 1024;
 
 const INVALID: &str = "Couldn't check Claude on the session host. Check that the launch command can run Node.js 20 or later.";
 const FOLDER: &str = "Claude couldn't verify the selected folder on the session host.";
@@ -49,6 +57,53 @@ enum Reply {
 pub(super) struct Installation {
     pub(super) cli: String,
     pub(super) root: String,
+}
+
+/// Run only after destination trust and wrapper authorization. The
+/// deadline belongs to the enclosing create or restart operation, which
+/// also needs to reserve two seconds for process group cleanup.
+pub(super) async fn inspect(
+    shell: std::process::Command,
+    plan: &LaunchPlan,
+    bin_dir: &Path,
+    argv: &[String],
+    deadline: Instant,
+) -> Result<Installation, &'static str> {
+    let mut line = request(plan)?;
+    line.push('\n');
+    let mut command = probe::command(shell, &plan.cwd, bin_dir, argv).ok_or(INVALID)?;
+    if Instant::now() >= deadline {
+        return Err(INVALID);
+    }
+    let (child, mut stdin, stream) =
+        GroupChild::spawn_probe(&mut command, OUTPUT_CAP).map_err(|_| INVALID)?;
+    let mut stdout = BufReader::new(stream);
+    let exchange = async {
+        if !probe::started(&mut stdout).await {
+            return Err(INVALID);
+        }
+        stdin
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|_| INVALID)?;
+        drop(stdin);
+        // A background job started by the login shell can hold stdout
+        // open long after the adapter exits. The first line is decisive.
+        let mut bytes = Vec::new();
+        stdout
+            .read_until(b'\n', &mut bytes)
+            .await
+            .map_err(|_| INVALID)?;
+        check(plan, &bytes)
+    };
+    let result = timeout_at(deadline, exchange).await.unwrap_or(Err(INVALID));
+    // The reply carries the verdict. Cleanup can signal the wrapper
+    // after the reply, so its exit status can't tell us that.
+    let settle = deadline.min(Instant::now() + Duration::from_millis(250));
+    if !matches!(child.end_probe(stdout, settle).await, Ok(Some(_))) {
+        return Err(INVALID);
+    }
+    result
 }
 
 /// Accept a single complete adapter reply. A wrapper's banner or a
@@ -121,6 +176,154 @@ mod tests {
     use super::*;
     use crate::direct_agent::checkpoint::tests::fixture_plan;
     use serde_json::json;
+
+    /// A login banner must not become part of the reply, and a login
+    /// file setting session credentials must not give them to the check.
+    /// The wrapper records the one line it receives and waits for EOF.
+    /// One case leaves stdout open in a background job. Its lifetime
+    /// must not turn a complete reply into a timeout.
+    #[farhelm_testtrace::test]
+    async fn wrapper_gets_only_the_readiness_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().join("work ' $folder");
+        std::fs::create_dir(&cwd).unwrap();
+        let plan = LaunchPlan {
+            conversation: None,
+            cwd: cwd.to_str().unwrap().into(),
+            ..fixture_plan()
+        };
+        let script = r#"
+            test -z "$FARHELM_SESSION_TOKEN$FARHELM_SUPERVISOR_SOCK" || exit 1
+            test "$1" = 'argument $value' || exit 2
+            cat > requests
+            printf 'private' >&2
+            if test -n "$3"; then sleep 30 & fi
+            printf '%s\n' "$2"
+            printf '%s' "$3"
+        "#;
+        let ready = json!({"v":1,"type":"ready","node":"26.0.0","root":"/global","cli":"/bin/claude","cliVersion":"2.1.354","version":"0.3.354"}).to_string();
+        let at_limit = OUTPUT_CAP - ready.len() - 2; // NUL marker and final LF
+        for (banner, extra, accepted) in [
+            (6, "", true),
+            (6, "private", true),
+            (at_limit, "", true),
+            (at_limit + 1, "", false),
+        ] {
+            let mut shell = std::process::Command::new("/bin/sh");
+            shell
+                .env_clear()
+                .current_dir(dir.path())
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", dir.path())
+                .env("BANNER", banner.to_string())
+                .args([
+                    "-c",
+                    r#"
+                    printf '%*s' "$BANNER" x
+                    export FARHELM_SESSION_TOKEN=private FARHELM_SUPERVISOR_SOCK=private
+                    exec /bin/bash --noprofile --norc "$@"
+                "#,
+                    "login",
+                ]);
+            let argv = [
+                "/bin/sh",
+                "-c",
+                script,
+                "wrapper",
+                "argument $value",
+                &ready,
+                extra,
+            ]
+            .map(String::from);
+            let result = inspect(
+                shell,
+                &plan,
+                dir.path(),
+                &argv,
+                Instant::now() + Duration::from_secs(5),
+            )
+            .await;
+            assert_eq!(
+                std::fs::read_to_string(cwd.join("requests")).unwrap(),
+                format!("{}\n", request(&plan).unwrap())
+            );
+            std::fs::remove_file(cwd.join("requests")).unwrap();
+            if accepted {
+                assert_eq!(result.unwrap().cli, "/bin/claude");
+            } else {
+                assert_eq!(result, Err(INVALID));
+            }
+        }
+    }
+
+    /// A shell stuck before the marker and an adapter stuck after the
+    /// request both spend the same caller budget. Neither may survive
+    /// the refusal. Each script records the phase it actually reached.
+    #[farhelm_testtrace::test]
+    async fn deadline_covers_login_and_reply() {
+        for stall_in_login in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let plan = LaunchPlan {
+                conversation: None,
+                cwd: dir.path().to_str().unwrap().into(),
+                ..fixture_plan()
+            };
+            let mut shell = std::process::Command::new("/bin/sh");
+            shell
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .current_dir(dir.path())
+                .args([
+                    "-c",
+                    if stall_in_login {
+                        "echo $$ > leader; exec sleep 30"
+                    } else {
+                        r#"exec /bin/bash --noprofile --norc "$@""#
+                    },
+                    "login",
+                ]);
+            let argv = [
+                "/bin/sh",
+                "-c",
+                "cat > requests; echo $$ > leader; exec sleep 30",
+            ]
+            .map(String::from);
+            let deadline = Instant::now() + Duration::from_secs(1);
+            let result = timeout_at(
+                deadline + Duration::from_secs(3),
+                inspect(shell, &plan, dir.path(), &argv, deadline),
+            )
+            .await;
+            let pid: i32 = std::fs::read_to_string(dir.path().join("leader"))
+                .expect("stall reached")
+                .trim()
+                .parse()
+                .unwrap();
+            let requests = dir.path().join("requests");
+            if stall_in_login {
+                assert!(!requests.try_exists().unwrap());
+            } else {
+                assert_eq!(
+                    std::fs::read_to_string(requests).unwrap(),
+                    format!("{}\n", request(&plan).unwrap())
+                );
+            }
+            assert_eq!(
+                result.expect("probe exceeded its cleanup allowance"),
+                Err(INVALID)
+            );
+            assert!(Instant::now() >= deadline);
+            // end_probe waits for this exact leader, so disappearance
+            // must be synchronous even on a busy machine.
+            assert!(pid > 0);
+            // SAFETY: signal zero only checks existence.
+            assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+            assert_eq!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::ESRCH)
+            );
+        }
+    }
 
     /// Neither a fresh start nor a Restart should pass user input to
     /// the short-lived process. Verify the directory even on an ID match.

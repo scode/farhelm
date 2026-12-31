@@ -42,6 +42,7 @@ mod claude;
 pub(crate) mod codex;
 pub(crate) mod driver;
 mod json;
+mod probe;
 pub(crate) mod prompts;
 pub(crate) mod runtime;
 pub(crate) mod transcript;
