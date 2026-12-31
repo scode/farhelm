@@ -92,6 +92,34 @@ select the cell. In a folded command, select just the visible text you drag acro
 edge of the pane. The counts in a work-group heading still copy as one complete summary. Omit separate status and time
 labels everywhere, including on answered forms.
 
+## Context after compaction
+
+**2026-12-31.** When I finish compacting, I want to know how much room I have before I decide what to send. Show the new
+estimate in the existing meter without asking the model anything else. Compaction itself may use the model. Keep the
+conversation, its history and the draft. Never infer a reduction from the transcript or sum the session's billable
+tokens.
+
+Probes with synthetic text, independent of any user session, found three different answers. Recheck the supported
+interfaces when implementing.
+
+- **Antigravity ACP 1.6.7.** The reading was 144,731 tokens before compaction. Both the final usage update and a
+  subsequent `/usage` said 146,577, exactly the summarization call's total. The next ordinary prompt showed 57,977. The
+  [ACP usage command](https://antigravity.google/docs/ide/extensions/acp/) costs no model turn but supplied no fresh
+  reading. It returned formatted text and no usage event. Keep the existing ACP behavior. Revisit when ACP supplies a
+  structured post-compaction count. Never silently send a prompt or parse the report.
+- **Codex app-server 0.180.0.** [Manual compaction](https://developers.openai.com/codex/app-server/) returns an empty
+  acknowledgment. Between start and completion of the compaction item the same turn reported 34,498 of 258,400 with zero
+  input and output. This is an estimate. The next actual call used 36,274. Farhelm currently discards that shape because
+  a synthetic window fill can also lack a breakdown. Keep the distinction. See
+  [Codex's recomputation](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/compact.rs#L478) and
+  [usage estimate](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/session/mod.rs#L6454-L6478).
+- **Claude Code 2.1.358 with TypeScript SDK 0.3.358.** A literal prompt containing `/compact` elicited an ordinary
+  answer. Dispatching the advertised built-in instead produced a manual boundary and a success result with zero normal
+  turns. The boundary said 1,383 tokens after compaction. The
+  [SDK summary](https://code.claude.com/docs/en/agent-sdk/typescript) measured 8,743 of 400,000 immediately, compared
+  with 40,877 before and 8,725 on the next turn. Use the SDK's estimate and its effective window, which can be smaller
+  than the model maximum. Never present the checkpoint length as the whole context.
+
 ## Conversation history milestones
 
 **2026-12-28.** The maintainer chose SQLite on the supervisor. After the text selection work, refresh the first
