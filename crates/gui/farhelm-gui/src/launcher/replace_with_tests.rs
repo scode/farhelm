@@ -2040,6 +2040,28 @@ fn question_without_tabs(helm: &mut FakeHelm, cx: &mut VisualTestContext, hook: 
     assert_eq!(name_of(cx, "launcher-source-warning"), None);
 }
 
+/// Replace with deletes the source just as plain Replace does. Even the guarded alternative must describe
+/// a replacement so there's no suggestion the user will end up with both sessions.
+#[gpui::test]
+fn replace_with_names_the_replacement_in_every_yolo_answer(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    let first = pressed(&mut helm, cx);
+    super::yolo_tests::refuse_for_yolo(&mut helm, cx, first.id);
+    super::yolo_tests::assert_yolo_answers(
+        cx,
+        "Replace",
+        (
+            "Replace as guarded instead",
+            "Replace this session with a fresh one in guarded mode",
+        ),
+        (
+            "Replace as YOLO anyway",
+            "Replace this session with a fresh one in YOLO mode, where the agent acts without asking",
+        ),
+    );
+}
+
 /// Both questions authorize closing tabs. Even at minimum size, a newly opened tab
 /// must be visible beside the answers without moving the user's focus.
 #[test]
@@ -2058,7 +2080,7 @@ fn a_late_tab_stays_in_view_beside_the_replace_answers() {
                 let answer = if hook {
                     "Set up and replace"
                 } else {
-                    "Start YOLO session anyway"
+                    "Replace as YOLO anyway"
                 };
                 assert!(paints_words_whole(cx, "prompt-confirm", answer), "{answer}");
             };
@@ -3033,11 +3055,11 @@ fn yolo_beside_replace(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestCon
 fn a_waiting_forms_yolo_answer_does_not_launch_over_a_busy_one(cx: &mut TestAppContext) {
     let (mut helm, cx, busy) = yolo_beside_replace(cx);
     for (id, label) in [
-        ("prompt-confirm", "Start YOLO session anyway"),
-        ("prompt-alternative-0", "Start guarded session instead"),
+        ("prompt-confirm", "Replace as YOLO anyway"),
+        ("prompt-alternative-0", "Replace as guarded instead"),
         (
             "prompt-alternative-1",
-            "Start, and don't ask again on this host",
+            "Replace, and don't ask again on this host",
         ),
     ] {
         super::pending_tests::check_waiting_answer(cx, id, label);
@@ -3135,7 +3157,7 @@ fn a_hidden_preparation_ending_releases_the_yolo_question(cx: &mut TestAppContex
     assert!(shown_refusal(cx).is_none());
     assert_eq!(
         name_of(cx, "prompt-confirm").as_deref(),
-        Some("Start YOLO session anyway")
+        Some("Replace as YOLO anyway")
     );
     // The new frame has been drawn but not presented. The click helper would present it first.
     let at = test_support::center(cx, "prompt-confirm");

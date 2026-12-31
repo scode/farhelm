@@ -359,15 +359,14 @@ pub enum Note {
 
 /// [`Note::TemplateDropped`]'s words.
 pub(crate) const TEMPLATE_DROPPED: &str = "Template not applied because you changed the setup.";
-/// What the launcher says when the user's edit ended a launch waiting for its checkout folder or for the setup setting
-/// ([`Launcher::launch_canceled`]).
+/// A setup change can come from elsewhere. [`Launcher::launch_canceled`] records no cause beyond the change.
 pub(crate) const LAUNCH_CANCELED: &str =
-    "Launch canceled because you changed the setup. Launch again when you're ready.";
+    "Launch canceled because the setup changed. Launch again when you're ready.";
 /// Why a launch waiting for its checkout folder was dropped when something other than the user's edit asked for a new
 /// preview. It does not say that the folder changed: after a reconnect it can be the same one.
 pub(crate) const PREVIEW_OVERTAKEN: &str = "Farhelm had to look up the checkout folder again because the host connection, session name, or checkout settings changed. Check the folder and launch again.";
-/// One edit did both, so one line says both.
-pub(crate) const TEMPLATE_AND_LAUNCH_DROPPED: &str = "Template not applied and launch canceled because you changed the setup. Launch again when you're ready.";
+/// One setup change dropped both, so one line says both.
+pub(crate) const TEMPLATE_AND_LAUNCH_DROPPED: &str = "Template not applied and launch canceled because the setup changed. Launch again when you're ready.";
 
 /// How long a quick launch's banner stays once its templates applied, unless an edit takes it away first: the old
 /// launcher's six seconds, which R-S53ZM gives as "about six seconds".
@@ -835,9 +834,9 @@ pub(crate) struct Launcher {
     /// Whether [`Note::TemplateDropped`]'s line has been on screen. One Enter can both edit the draft and launch it, and
     /// launching hides the launcher, so without this the user would never see that their template is gone.
     template_dropped_frame: ActionFrame<()>,
-    /// The user's own edit ended a launch that waited for its checkout folder or for the setup setting, which the
-    /// launcher says on a plain line ([`LAUNCH_CANCELED`]) until the next press of Launch or template. Apart from
-    /// [`Self::note`], because a template can be that edit, and its banner must not hide the line.
+    /// The setup changed while a launch waited for its checkout folder or the setup setting. Keep [`LAUNCH_CANCELED`]
+    /// until the next press of Launch or a template. This lives apart from [`Self::note`] because applying a template
+    /// can itself cancel the launch, and its banner must leave the line visible.
     launch_canceled: bool,
     /// The store, read while drawing for the hosts, the source session and the preferences.
     store: Entity<HelmStore>,

@@ -674,11 +674,10 @@ pub(crate) fn ask_yolo_for_replace(
     cx: &mut App,
 ) -> prompt::Inline<YoloAsk> {
     let ask = YoloAsk::for_stored_launch(host, host_name, launch, cx);
-    let guarded = ask.guarded.then(|| {
+    let guarded = ask.guarded.then(|| -> GuardedAction {
         let send = Rc::clone(&actions.send);
-        GuardedAction::replace(move |mark, window, cx| {
-            send(ReplaceAnswer::Guarded, mark, window, cx)
-        })
+        // Plain Replace owns its source and delete guard. Only focus depends on the moment of this press.
+        Box::new(move |_, window, cx| send(ReplaceAnswer::Guarded, Mark::take(cx), window, cx))
     });
     let owner = replace_owner(actions);
     yolo_question::ask_question(&ask, guarded, owner, mark, window, cx)

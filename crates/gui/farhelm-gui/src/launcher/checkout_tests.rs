@@ -3614,9 +3614,9 @@ fn a_template_that_ends_a_waiting_launch_says_so_beside_its_banner(cx: &mut Test
     assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
 }
 
-/// One edit can end a waiting launch and drop a template that waits for the model list. Two lines would say the same
-/// "because you changed the setup" twice. Specified, with the list being read again and a template picked while the
-/// guarded launch waits: a typed character shows the one line about both.
+/// One edit can end a waiting launch and drop a template that waits for the model list. Two lines would give the
+/// same reason twice. With the list being read again and a template picked while the guarded launch waits, a typed
+/// character shows one line about both.
 #[gpui::test]
 fn an_edit_that_drops_a_template_and_a_launch_says_both_on_one_line(cx: &mut TestAppContext) {
     let (mut helm, cx, _) = guarded_waiting_after(cx, None, 500);

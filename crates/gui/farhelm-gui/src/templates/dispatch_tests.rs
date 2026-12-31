@@ -3162,9 +3162,9 @@ fn a_template_applied_while_the_setup_setting_is_read_cancels_the_launch(cx: &mu
     );
 }
 
-/// One Enter can end both a waiting launch and a waiting template. Two lines would say "because you changed the setup"
-/// twice. Specified: with a launch waiting for Grok Build 2.x's setup setting and `partial` waiting for the model list,
-/// Enter on Antigravity sends nothing and shows the one line about both.
+/// One Enter can end both a waiting launch and a waiting template. Two lines would give the same reason twice.
+/// With a launch waiting for Grok Build 2.x's setup setting and `partial` waiting for the model list, Enter on
+/// Antigravity sends nothing and shows one line about both.
 #[gpui::test]
 fn enter_that_drops_a_template_and_a_launch_says_both_on_one_line(cx: &mut TestAppContext) {
     use launcher::view_tests::enter_on_grok;

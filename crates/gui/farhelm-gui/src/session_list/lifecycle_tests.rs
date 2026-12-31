@@ -3066,7 +3066,7 @@ fn replace_with_saved_custom_flags_offers_no_guarded_answer(cx: &mut TestAppCont
     refuse_for_yolo(&mut helm, cx, id);
     assert_eq!(
         label_of(cx, "prompt-alternative-0").as_deref(),
-        Some("Start, and don't ask again on this host")
+        Some("Replace, and don't ask again on this host")
     );
     assert!(!drawn(cx, PERMANENT_REPLACE_ANSWER));
     assert!(helm.commands().is_empty());
@@ -3361,9 +3361,8 @@ fn a_sidebar_replace_keeps_its_confirmed_nothing_alive_answer_when_confirmed_onc
     nothing_alive_guard_survives(cx, ReplaceFrom::Row, Consent::Once);
 }
 
-/// [`nothing_alive_guard_survives`] for the row's Replace answered with "Start, and don't ask again on this host", which
-/// sends the Replace again from its host write's reply and must carry the same guard: the old "a sidebar replace keeps
-/// its confirmed nothing-alive answer when told not to ask again".
+/// Answering the row's Replace with "Replace, and don't ask again on this host" delays the retry until the host
+/// setting is saved. The retry must still carry the original guard ([`nothing_alive_guard_survives`]).
 #[gpui::test]
 fn a_sidebar_replace_keeps_its_confirmed_nothing_alive_answer_when_told_not_to_ask_again(
     cx: &mut TestAppContext,
@@ -3436,8 +3435,8 @@ fn an_open_yolo_question_refuses_the_sessions_other_lifecycle_actions(cx: &mut T
 
 /// R-0GZCQ: the YOLO question closes when it is answered, so a consented Replace that finds another request holding the
 /// session would otherwise vanish without a word, and the user would wait for a replacement that is not coming.
-/// Specified: with a's YOLO question open, another request takes a's key; Start then sends nothing, closes the question
-/// and leaves "Replace: not started, another operation was in progress. Try again." on a's row.
+/// With a's YOLO question open, another request takes a's key. “Replace as YOLO anyway” then sends nothing, closes
+/// the question and leaves "Replace: not started, another operation was in progress. Try again." on a's row.
 #[gpui::test]
 fn a_consented_replace_that_finds_its_session_busy_says_so(cx: &mut TestAppContext) {
     let (mut fake, cx, id) = replacing_the_open_session(cx);
@@ -3585,7 +3584,7 @@ fn a_yolo_question_after_the_user_moved_on_waits_without_focus(cx: &mut TestAppC
 /// the question's Cancel, which lies wholly inside the window.
 ///
 /// The list also goes on drawing a scrolled-away row that holds focus, so Enter used to start the YOLO session from a
-/// button nobody could see (R-G9KB0). Specified: with focus on "Start YOLO session anyway" and the list scrolled far
+/// button nobody could see (R-G9KB0). Specified: with focus on "Replace as YOLO anyway" and the list scrolled far
 /// down again, Enter sends nothing and brings that button wholly into the list's view; the next Enter sends the Replace
 /// with consent.
 #[gpui::test]
@@ -3753,7 +3752,7 @@ fn replace_lowest_row(fake: &mut FakeHelm, cx: &mut VisualTestContext) -> (Strin
     (lowest, id)
 }
 
-/// Tab from the open YOLO question's Cancel to its "Start YOLO session anyway".
+/// Tab from the open YOLO question's Cancel to its "Replace as YOLO anyway".
 fn focus_the_yolo_answer(cx: &mut VisualTestContext) {
     while focused_id(cx).as_deref() != Some("prompt-confirm") {
         let before = focused_id(cx);
@@ -3776,7 +3775,7 @@ fn yolo_answer_in_view(cx: &mut VisualTestContext) -> (bool, bool) {
 }
 
 /// A row can be in view while its question's answers are not, and the list's own reveal leaves such a row where it is,
-/// which would make every Enter do nothing at all (R-G9KB0). Specified: with focus on "Start YOLO session anyway"
+/// which would make every Enter do nothing at all (R-G9KB0). Specified: with focus on "Replace as YOLO anyway"
 /// under the lowest row, scrolled so that the row's top is in view and the answer is just below it, Enter sends nothing
 /// and brings the answer wholly into view; the next Enter sends the Replace with consent.
 #[gpui::test]
@@ -3815,7 +3814,7 @@ fn enter_reveals_a_yolo_answer_below_a_row_still_in_view(cx: &mut TestAppContext
 
 /// A changed listing makes the list forget its rows' heights, so a scroll that relies on them allows for a plain row
 /// and leaves the question under it hidden, and the user needs one more Enter for no visible reason. Specified: with
-/// focus on "Start YOLO session anyway" under a row far down the list, the list scrolled to its top and another session
+/// focus on "Replace as YOLO anyway" under a row far down the list, the list scrolled to its top and another session
 /// removed, Enter sends nothing and brings the answer wholly into view; the next Enter sends the Replace with consent.
 #[gpui::test]
 fn enter_reveals_a_yolo_answer_after_the_listing_changed(cx: &mut TestAppContext) {
@@ -4015,8 +4014,8 @@ fn focused_inside(cx: &mut VisualTestContext, answer: &str, area: &'static str) 
     );
 }
 
-/// Why this matters: the recovery card can't hold the whole question in a small window. A focused "Start YOLO session
-/// anyway" that moved there past the card's edge would still take Enter, unseen (R-1QBY8, R-G9KB0).
+/// The recovery card can't hold the whole question in a small window. A focused "Replace as YOLO anyway" that moved
+/// there past the card's edge would still take Enter, unseen (R-1QBY8, R-G9KB0).
 ///
 /// Specified, in the smallest window with a interrupted: the question's last answer has focus when a filter leaves a's
 /// row out. In the recovery card it still has focus and is wholly in view, though the card is taller than its area. Tab

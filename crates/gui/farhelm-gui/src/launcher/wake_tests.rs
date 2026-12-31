@@ -129,7 +129,11 @@ fn press_yolo_create(
 fn answer_yolo_during_suspension(cx: &mut TestAppContext, mode: Mode) {
     let (mut helm, cx, mut host, first) = yolo_dispatched(cx, mode, true);
     refuse_for_yolo(&mut helm, cx, first.id);
-    assert!(label(cx, "prompt-confirm").is_some());
+    assert_eq!(
+        label(cx, "prompt-confirm").as_deref(),
+        Some("Start YOLO session anyway"),
+        "New and Clone both start independent sessions"
+    );
     push(&mut helm, cx, &mut host, suspended_at(100));
     assert_published_host(cx, &host);
     assert!(matches!(host.state, HostStateView::Suspended { .. }));

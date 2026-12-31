@@ -1009,9 +1009,9 @@ systemd or SSH substrate ran.
   once the scripted backend reports the unit file gone, the confirmation's Uninstall starts a run the row shows, after
   which the helm forgets the host and the Hosts panel shows the removal notice until its dismiss control hides it; and
   on a session of its own, a command launch asserted YOLO, the menu's Replace and Confirm replace bring up the YOLO
-  question in its row, and its one-off answer makes the helm list the title under a new id and not the old one, with the
-  local host still asking before YOLO launches; and on a session of its own, the Keyboard shortcuts chord from its
-  focused terminal opens the overview with focus on its Close, and Escape closes it with focus back on the terminal,
+  question in its row, and "Replace as YOLO anyway" makes the helm list the title under a new id and not the old one,
+  with the local host still asking before YOLO launches; and on a session of its own, the Keyboard shortcuts chord from
+  its focused terminal opens the overview with focus on its Close, and Escape closes it with focus back on the terminal,
   which then echoes a typed line. For a plain command, Replace says "Start a fresh session". Replace with… opens the
   launcher in its Replace with mode and the header's Clone opens it with the session's title, Escape closing each with
   nothing started; and on a session of its own in a folder of its own, the order menu's Compact makes the helm store

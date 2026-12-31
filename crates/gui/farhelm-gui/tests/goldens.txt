@@ -518,8 +518,8 @@ linux/launcher-renamed-custom-search--dark.png 71bb4e5e34d36d3294bad02fd973ced3c
 linux/launcher-renamed-custom-search--light.png 981e9a399fd2abd492639e7651324a50a1db3927
 linux/launcher-replace-with--dark.png 4c7ba7e8ba716fc930b120065dc42344bb1dd29b
 linux/launcher-replace-with--light.png a741742d2579bfc8febae2d9675b6285bc7b06ce
-linux/launcher-replace-yolo-question--dark.png 060cef6c8f4bf239ab32a56df2259b4a2c31320e
-linux/launcher-replace-yolo-question--light.png 0e3d0bbc38e272faec1e9a8bebb75724ff4725a8
+linux/launcher-replace-yolo-question--dark.png ab9df3aea390228b2615c23603afae6d4e5b4960
+linux/launcher-replace-yolo-question--light.png 7889876918dcb17da3df351abaf11f51e878793c
 linux/launcher-repository-history-failure--dark.png 4b7900e87a3c702c8e166b3d6c647d3b27cf56f9
 linux/launcher-repository-history-failure--light.png 87a877d90d579b0a60f765d03efda2d0fd609684
 linux/launcher-restart-wake-refusal--dark.png 18ba2708349e967cb7667ceb436a98024d2cb73a
@@ -634,8 +634,8 @@ linux/session-list-empty--dark.png 3b5eb28ff9acb6f0846c87c5c3dee968802424e3
 linux/session-list-empty--light.png 2d6ad8e050085a429ab4be81bf4cf2b35ec66497
 linux/session-list-groups--dark.png de0014bde65d5ac10185a2fc66f43b4f2f4ba2fd
 linux/session-list-groups--light.png 5e4e27d7410371ac222b400a2c4e14bdbc191be8
-linux/session-list-guarded-replace--dark.png 0b0830b4777fd4f07f15a659d2e4a43e23c39524
-linux/session-list-guarded-replace--light.png da7dd284fb66c2c8f63d6921cef4575af3919679
+linux/session-list-guarded-replace--dark.png 77142a14f81669f61127154b4cd26607e68c44f4
+linux/session-list-guarded-replace--light.png d0eda7c80b63c22b08fde35db748b17cf6bc2207
 linux/session-list-marked--dark.png 1b6026ba95a4f49b5e3925af0959d4d8aeaf5021
 linux/session-list-marked--light.png 7d414a116c11e0cc941f15d7d96b109bf56451b2
 linux/session-list-pinned--dark.png 602ffcbfadbf4a6fc4b84e8ace4dfe1bedc091d3

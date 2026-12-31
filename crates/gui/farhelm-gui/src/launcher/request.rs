@@ -842,10 +842,8 @@ impl LaunchDraft {
             .then(|| CONVERSATION_WITH_PROMPT.to_owned())
     }
 
-    /// Whether the YOLO question's "Start guarded session instead" would still change anything: in Restart with, a
-    /// guarded launch equal to the stored one is no edit, and a restart then has nothing to send (R-F8ZQN: "Restart
-    /// with offers it only when the resulting draft still differs from the stored launch"; the old draft's
-    /// `restart_guarded_changes`). Every other mode starts something new, so the answer always changes it.
+    /// Offer “Restart guarded instead” only when the guarded launch would still differ from the stored one.
+    /// Otherwise the restart has no edit to send (R-F8ZQN). Every other mode starts a new session.
     pub fn guarded_still_changes(&self) -> bool {
         let Mode::RestartWith(restart) = &self.mode else {
             return true;

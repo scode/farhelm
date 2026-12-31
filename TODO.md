@@ -183,15 +183,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Farhelm under `R-0E2HJ`). Separately decide whether plain printed (non-OSC 8) URLs wrapped across box-drawn table
     cells also warrant multi-row reconstruction. Printed URLs already stop at box-drawing and block characters.
 
-- - **Clarify launcher form controls, refusal diagnostics, and YOLO confirmation wording.** Keep Restart with… controls
-    from shifting under a click when a typed model settles, let users edit or copy an applied custom model ID in place,
-    name and mark the exact unsupported saved model, effort, or permission choice, explain why a custom command agent
-    locks YOLO on (and dim disabled plain-radio text), give agent-specific Restart with… conversation guidance with a
-    Replace fallback, mark template rows disabled with a reason while Save as template is open (clearing the refusal on
-    close), use neutral setup-changed wording for canceled launches, and match YOLO confirmation answer labels and help
-    to Start, Restart, or Replace. Effort: `efforts/user-experience-tweaks.md`. Plan:
-    `plans/queue/launcher-form-and-confirm-copy.md`.
-
 ## Linux support
 
 - **Tunnels from remote sessions on Linux.** The desktop app opens Cmd/Ctrl-click tunnels (and approval cards' Tunnel

@@ -152,7 +152,7 @@ FEEDBACK_REUSE = "Reuse for future feedback"
 TRASH_INTRO = "Managed checkouts move here when their last session is deleted."
 
 # The YOLO question's one-off answer: drawn only while the question is up (step 54).
-YOLO_ONE_OFF = "Start YOLO session anyway"
+YOLO_ONE_OFF = "Replace as YOLO anyway"
 
 # The launcher's empty command field in New and in Clone: placeholders only the open launcher draws, so waiting for one
 # (or for it to go) tells whether the launcher is open in that mode (steps 51 and 69). The redesigned launcher has no
@@ -1477,8 +1477,8 @@ class Smoke(unittest.TestCase):
         refusal marker, the operation store, the launcher's question and the row, which the in-process tests cover only
         against the helm client's fake. Specified, on a fake-agent command launch this step creates asserted YOLO (with
         consent, under a title of its own): the menu's Replace and Confirm replace bring up the question inside the
-        source's row (its `alertdialog` nested under the row's `listitem` in the accessibility tree), and once "Start
-        YOLO session anyway" is clicked the helm lists a session under the same title with a new id and not the old
+        source's row (its `alertdialog` nested under the row's `listitem` in the accessibility tree), and once "Replace
+        as YOLO anyway" is clicked the helm lists a session under the same title with a new id and not the old
         one, and the local host still asks before YOLO launches (the one-off answer changes no setting). The helm's
         listing is the oracle, as in step 34."""
         hosts = gui_agent.helm_request(RUN, "GET", "/api/hosts")["hosts"]
