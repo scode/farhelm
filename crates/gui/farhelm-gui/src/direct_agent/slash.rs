@@ -428,6 +428,21 @@ struct Catalog {
 }
 
 impl Catalog {
+    /// Filtering the built-ins here keeps typed names reserved even when the launcher is
+    /// the only place to change a setting. Never filter a deliberately picked agent command.
+    fn for_agent(meta: &SessionMeta, idle: bool, agent: AgentOrigin) -> Self {
+        let mut catalog = Self::new(meta, idle);
+        if agent.restart_for_settings() {
+            catalog.commands.retain(|row| match row {
+                Entry::Builtin(command @ (Builtin::Model | Builtin::Effort)) => {
+                    option_for(*command, meta).is_some_and(|o| !o.choices.is_empty())
+                }
+                _ => true,
+            });
+        }
+        catalog
+    }
+
     /// Keep the agent's order, each ID once. Row identity depends on it (R-SAMRN).
     fn new(meta: &SessionMeta, idle: bool) -> Self {
         let selection = Selection::from_meta(meta, idle);
@@ -544,7 +559,15 @@ impl Catalog {
         if listed_commands(meta).any(|cmd| cmd.name == "permission")
             && !self.commands.contains(&Entry::Builtin(Builtin::Permission))
         {
-            self.commands.insert(2, Entry::Builtin(Builtin::Permission));
+            // Model and Effort may both be hidden. Clear (including its
+            // permission-restoring form) still ends the built-in section.
+            let at = self
+                .commands
+                .iter()
+                .position(|row| matches!(row, Entry::Builtin(Builtin::Clear) | Entry::Restore(_)))
+                .unwrap_or(self.commands.len());
+            self.commands
+                .insert(at, Entry::Builtin(Builtin::Permission));
         }
         let mut seen: Vec<&str> = Vec::new();
         for command in listed_commands(meta) {
@@ -618,7 +641,8 @@ pub(super) fn setting_rows(command: Builtin, meta: &SessionMeta, idle: bool) -> 
     })
 }
 
-/// What a fresh menu would list. A dismissed fragment can reopen it if rows still match.
+/// The ordinary catalog for tests without a launch identity.
+#[cfg(test)]
 pub(crate) fn entries(query: Query<'_>, meta: &SessionMeta) -> Vec<Entry> {
     Catalog::new(meta, false).matching(query)
 }
@@ -749,6 +773,19 @@ pub(crate) struct AgentOrigin {
 }
 
 impl AgentOrigin {
+    /// A missing session row can't establish that live changes are unsupported.
+    pub(super) fn restart_for_settings(self) -> bool {
+        self.harness
+            .is_some_and(harness::restart_for_model_and_effort)
+    }
+
+    /// A dismissed fragment may reopen only if the same agent would offer a matching row.
+    pub(super) fn has_match(self, query: Query<'_>, meta: &SessionMeta) -> bool {
+        !Catalog::for_agent(meta, false, self)
+            .matching(query)
+            .is_empty()
+    }
+
     /// The agent of a session launched as `launch`, or, while the session's row is not listed (`None`), the Terminal
     /// mark and a plain "Agent", which claim no particular harness.
     pub(crate) fn of(launch: Option<&SessionLaunch>) -> Self {
@@ -1768,6 +1805,15 @@ impl Shown {
         let highlighted = match draft.kind.highlight(query) {
             Some(pick) => entries.iter().position(|row| row.same_action(pick)),
             None if entries.is_empty() => None,
+            // Removing unavailable settings mustn't promote Clear to the default action on bare slash.
+            None if draft.text == "/"
+                && matches!(
+                    entries.first(),
+                    Some(Entry::Builtin(Builtin::Clear) | Entry::Restore(_))
+                ) =>
+            {
+                None
+            }
             None => Some(default_highlight(query, &entries)),
         };
         Some(Self {
@@ -1916,6 +1962,7 @@ impl Slash {
     pub(crate) fn change(
         &mut self,
         may_open: bool,
+        agent: AgentOrigin,
         meta: &SessionMeta,
         idle: bool,
         window: &mut Window,
@@ -1938,7 +1985,7 @@ impl Slash {
         // This opening is over. The same edit can start another one,
         // e.g. the space after /model when the choices arrived mid-word.
         let next = if may_open {
-            let catalog = Catalog::new(meta, idle);
+            let catalog = Catalog::for_agent(meta, idle, agent);
             Shown::filtered(&catalog, &self.draft, query).map(|shown| (catalog, shown))
         } else {
             None

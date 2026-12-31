@@ -14442,6 +14442,79 @@ fn a_failed_recording_returns_its_attachment_slot(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, _| view.chips()).len(), 32);
 }
 
+/// Hiding the two launch-only settings leaves Clear first. A bare slash mustn't select it,
+/// and typing a missing command in full mustn't send a prompt or discard the attached file.
+#[gpui::test]
+fn claude_launch_settings_stay_out_of_the_live_menu(cx: &mut TestAppContext) {
+    let sessions = direct_sessions_for(LaunchHarness::ClaudeDirect);
+    let mut h = harness_with_sessions(cx, sessions, Vec::new());
+    let paths = h.live_draft("", 1);
+    h.type_in("/");
+    let rows = h.menu_rows();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].contains("/clear"), "{rows:?}");
+    assert!(h.highlighted().is_none());
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/"));
+    h.type_in("model");
+    assert!(!h.menu_open());
+    keys(h.cx, "enter");
+    assert!(
+        test_support::label(h.cx, REFUSAL_ID)
+            .unwrap()
+            .contains("Restart with")
+    );
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/model"));
+    assert_eq!(h.read(|view, _| view.chips()), paths);
+    keys(h.cx, "ctrl-c");
+    h.type_in("/effort high");
+    keys(h.cx, "enter");
+    assert!(
+        test_support::label(h.cx, REFUSAL_ID)
+            .unwrap()
+            .contains("Restart with")
+    );
+    assert!(h.sent().is_empty());
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/effort high")
+    );
+    h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
+    assert!(
+        !h.has_element(REFUSAL_ID),
+        "live choices retire the restart advice"
+    );
+}
+
+/// A late name collision needs a reserved row even when both settings were
+/// hidden at opening. Inserting it must not turn Enter into a command.
+#[gpui::test]
+fn claude_late_commands_keep_clear_unselected(cx: &mut TestAppContext) {
+    let sessions = direct_sessions_for(LaunchHarness::ClaudeDirect);
+    let mut h = harness_with_sessions(cx, sessions, Vec::new());
+    h.live_draft("", 0);
+    h.type_in("/");
+    assert_eq!(h.menu_rows().len(), 1);
+    assert!(h.highlighted().is_none());
+    h.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta {
+        commands: vec![command("permission", None), command("review", None)],
+        ..SessionMeta::default()
+    }));
+    let rows = h.menu_rows();
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    for (row, name) in rows
+        .iter()
+        .zip(["/permission", "/clear", "/permission", "/review"])
+    {
+        assert!(row.contains(name), "{rows:?}");
+    }
+    assert!(h.highlighted().is_none());
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+}
+
 /// A live Claude pane with room for files must explain the refusal before the mic opens.
 /// A kept recording would bypass that first check, so check its controls separately.
 #[gpui::test]

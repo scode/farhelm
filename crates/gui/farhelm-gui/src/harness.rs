@@ -151,6 +151,31 @@ pub(crate) const fn name(harness: LaunchHarness) -> &'static str {
     harness.display_name()
 }
 
+/// Missing model and effort offers usually tell us nothing about what the agent may report later.
+/// Only a launch-only setting warrants directing the user to Restart with… instead of waiting.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) const fn restart_for_model_and_effort(harness: LaunchHarness) -> bool {
+    match harness {
+        LaunchHarness::ClaudeDirect => true,
+        LaunchHarness::CodexDirect
+        | LaunchHarness::AntigravityAcp
+        | LaunchHarness::Claude
+        | LaunchHarness::Codex
+        | LaunchHarness::Antigravity
+        | LaunchHarness::Muse
+        | LaunchHarness::Cursor
+        | LaunchHarness::Goose
+        | LaunchHarness::Pi
+        | LaunchHarness::Omp
+        | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
+        | LaunchHarness::OpenCode
+        | LaunchHarness::Bash
+        | LaunchHarness::Zsh
+        | LaunchHarness::Custom => false,
+    }
+}
+
 /// The prompt strip already identifies the interface. Keep the agent's short name there
 /// without changing the full product names on launches and slash commands.
 #[warn(clippy::wildcard_enum_match_arm)]

@@ -97,15 +97,17 @@ links are found and followed.
   command or Enter on a matching fragment after dismissal without Escape. Enter on typed bare `/model` or `/effort`,
   trailing spaces included, requests choices even after Escape. Keep the draft and explain missing choices, a waiting
   blocking form or too little room (history and presentation limits in detail). Freeze rows except one late batch of
-  agent commands. Keep origin marks, headers, pills and accessible prefixes. Agent command hover help explains the
-  action first, then shows the escaped name and description as far as the window's height allows. Wrap the highlighted
-  agent command to at most eight lines and keep the others on one. A highlight that moves rows changes click placement.
-  Highlight the pick, nothing if absent. With no pick, prefer exact match, current choice or first row. One check covers
-  Enter, Tab and clicks (visibility, 400 ms and early keys in detail). Refuse withdrawn rows. The menu delays forms
-  (R-YC4WY). Escape cancels dictation first. Built-ins never queue. Show host-accepted selections on the strip. Freeze
-  separate current and selection marks in the menu, including their accessible names. Explain an idle pick's lifetime in
-  both choice menus and the strip's accessible description (phase conditions in detail). Outside composition, plain Page
-  Up and Page Down from the editor scroll an overflowing choice menu with a note without moving the highlight. An
+  agent commands. If that batch introduces a `/permission` collision, insert Farhelm's `/permission` before Clear.
+  Preserve the highlight, including no highlight, when the batch arrives. Keep origin marks, headers, pills and
+  accessible prefixes. Agent command hover help explains the action first, then shows the escaped name and description
+  as far as the window's height allows. Wrap the highlighted agent command to at most eight lines and keep the others on
+  one. A highlight that moves rows changes click placement. Highlight the pick, nothing if absent. With no pick, prefer
+  exact match, current choice or first row. Leave a bare `/` unhighlighted if Clear comes first. One check covers Enter,
+  Tab and clicks (visibility, 400 ms and early keys in detail). Refuse withdrawn rows. The menu delays forms (R-YC4WY).
+  Escape cancels dictation first. Built-ins never queue. Show host-accepted selections on the strip. Freeze separate
+  current and selection marks in the menu, including their accessible names. Explain an idle pick's lifetime in both
+  choice menus and the strip's accessible description (phase conditions in detail). Outside composition, plain Page Up
+  and Page Down from the editor scroll an overflowing choice menu with a note without moving the highlight. An
   unverified pair never settles a setting on reconnect. Clicks and `/clear` require the conversation shown uncovered.
   `/clear` keeps chips. For live permissions require a fresh activation of a fully visible, unchanged offer. Where the
   foot fits with a row, show the key hint under R-P8XKC and how many lines remain out of view below. Count agent
@@ -916,15 +918,18 @@ Cap the never-focus popover (R-RWZ0K, R-9B0KF) above activity, request and edito
 reaches the transcript without closing. Clicking refocuses the editor (R-7Q1B1, R-J71VR). Hover shades a row without
 moving the highlight (R-9GM3R).
 
-Freeze commands, choices, order, current marks and selection marks per opening. Append late commands once to an empty
-agent section. Keep the highlight. Typing filters. During composition keep prior rows but run nothing. If nothing
-matches, close and try fresh rows if the edit or fill permits opening.
+Omit unavailable live settings per R-QHC43 before freezing commands, choices, order, current marks and selection marks
+per opening. Append late commands once to an empty agent section. If they introduce a permission collision, insert
+Farhelm's permission command before Clear. Keep the highlight, including no highlight. Typing filters. During
+composition keep prior rows but run nothing. If nothing matches, close and try fresh rows if the edit or fill permits
+opening.
 
 Highlight the pick by identity, nothing if absent. Without a pick prefer exact name (Farhelm first), current choice,
-then first row (`/model` for `/`). Match escaped IDs too. Arrows precede history and skip unseen additions. Scroll to
-highlights on opening, movement and edits. When a choice menu with a note overflows, plain Page Up and Page Down from
-the focused editor outside composition scroll the menu without changing the highlight. This lets a keyboard user read
-the whole note even where only one row fits. Shift+Page Up and Shift+Page Down still page the transcript.
+then first row. If Clear comes first, leave a bare `/` without a highlight so Enter cannot clear by default. Match
+escaped IDs too. Arrows precede history and skip unseen additions. Scroll to highlights on opening, movement and edits.
+When a choice menu with a note overflows, plain Page Up and Page Down from the focused editor outside composition scroll
+the menu without changing the highlight. This lets a keyboard user read the whole note even where only one row fits.
+Shift+Page Up and Shift+Page Down still page the transcript.
 
 Compute width for up to 512 entries (R-44AXK). Use R-48XTJ's marks (Terminal and “Agent” until listed) in highlighted
 ink when selected, otherwise harness colors for agents (R-AVK7G, R-KZ1EX). Headers never highlight. Choices omit origin
@@ -1013,6 +1018,8 @@ test:tests.rs::ime_upload_remount_drops_the_changed_command_pick,
 test:tests.rs::ime_upload_interrupt_keeps_the_visible_suffix,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_tab_never_adopts_a_new_revision,
 test:tests.rs::replace_closes_the_menu_but_keeps_the_pick, test:tests.rs::replace_sends_a_refused_clear_to_history,
+test:tests.rs::claude_launch_settings_stay_out_of_the_live_menu,
+test:tests.rs::claude_late_commands_keep_clear_unselected,
 test:tests.rs::a_clear_with_something_in_the_way_keeps_the_draft,
 test:tests/draft_kind.rs::enter_requests_choices_even_after_escape,
 test:tests/slash_menu.rs::a_request_for_choices_can_be_retried,

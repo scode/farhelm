@@ -105,6 +105,8 @@ pub(super) enum Frame {
     WorkChat,
     /// A form of one choice and a text, just opened.
     Question,
+    /// Claude uses a required multi-choice field and accepts only a submitted answer.
+    ClaudeQuestion,
     /// The same shape in Antigravity's own words, with both filled in.
     QuestionBoth,
     /// A form that arrived while the user was writing a prompt.
@@ -223,7 +225,7 @@ impl Frame {
     /// Where a `Question` scene has the user in the form. `None` for every scene without an open form.
     fn form(self) -> Option<Staged> {
         match self {
-            Self::Question => Some(Staged::Opened),
+            Self::Question | Self::ClaudeQuestion => Some(Staged::Opened),
             Self::QuestionBoth => Some(Staged::Both("With oat milk")),
             Self::QuestionBatch | Self::QuestionLarge => Some(Staged::Several),
             Self::QuestionReview => Some(Staged::Review),
@@ -253,6 +255,7 @@ pub(super) fn setup(state: &SceneState, frame: Frame, cx: &mut App) {
     let (transfers, served) = FakeTransfers::new();
     connection.update(cx, |connection, _| connection.serve_transfers(served));
     let sessions = match frame {
+        Frame::ClaudeQuestion => direct_sessions_for(farhelm_proto::LaunchHarness::ClaudeDirect),
         Frame::PermissionPreview
         | Frame::PermissionStaged
         | Frame::PermissionUnavailable
@@ -906,7 +909,8 @@ fn conversation(frame: Frame, cx: &App) -> Event {
         | Frame::VoiceReconnected => testing(frame, now),
         Frame::Commands => commands(now),
         Frame::Plans => plans(now),
-        Frame::Question
+        Frame::ClaudeQuestion
+        | Frame::Question
         | Frame::QuestionBoth
         | Frame::QuestionDraft
         | Frame::QuestionBatch
@@ -1261,7 +1265,7 @@ fn commands(now: u64) -> Event {
 }
 
 /// The question form reference's conversation: an earlier exchange, a turn that looks around and says what it found, and
-/// the form. The asking call is Antigravity's own, which the form stands for once it is settled.
+/// the form. Keep the conversation fixed when comparing the two agents' question controls.
 fn asked(frame: Frame, now: u64) -> Event {
     let batch = matches!(
         frame,
@@ -1272,6 +1276,39 @@ fn asked(frame: Frame, now: u64) -> Event {
             | Frame::QuestionLarge
     );
     let mut form = match frame {
+        Frame::ClaudeQuestion => {
+            use farhelm_proto::direct_agent::{QuestionField, QuestionFieldKind, QuestionOption};
+            // AskUserQuestion gives the header and the actual question separately. Both need to fit.
+            let options = [
+                ("CSV", "Open the report in a spreadsheet."),
+                ("JSON", "Keep types and nested fields."),
+                ("TSV", "Avoid quoting commas in addresses."),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (label, detail))| QuestionOption {
+                id: format!("option-{i}"),
+                label: label.into(),
+                description: Some(detail.into()),
+            })
+            .collect();
+            let field = QuestionField {
+                id: "field-0".into(),
+                title: "Formats".into(),
+                description: Some("Which export formats should the report offer?".into()),
+                required: true,
+                kind: QuestionFieldKind::MultiChoice {
+                    options,
+                    min_items: Some(1),
+                    max_items: None,
+                    default: None,
+                },
+            };
+            let mut request = crate::direct_agent::question::tests::request("form", vec![field]);
+            request.submit_only = true;
+            request.message = "Claude is asking for input.".into();
+            request
+        }
         _ if batch => export_batch("form"),
         Frame::QuestionBoth => drink("form"),
         _ => export_format("form"),
@@ -1315,7 +1352,11 @@ fn asked(frame: Frame, now: u64) -> Event {
     events.push(start(
         "ask",
         ToolKind::Other,
-        "ask_question",
+        if frame == Frame::ClaudeQuestion {
+            "AskUserQuestion"
+        } else {
+            "ask_question"
+        },
         started + 7_000,
         vec![],
     ));

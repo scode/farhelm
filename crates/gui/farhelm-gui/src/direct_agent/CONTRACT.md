@@ -99,7 +99,9 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   auto-send but leaves manual starts, steering and Queue available. Reserve the single-line `/permission` built-in and
   require the disclosed choice (R-51AQN). While Replace holds the editor read-only (R-DEXZZ, R-0HQSX), Enter, Ctrl+Enter
   and Queue neither send nor run commands. Hide Queue and all send, steering and menu hints. On hover explain that the
-  draft can still be copied.
+  draft can still be copied. When neither Replace nor a blocking form intervenes, Claude (Farhelm) without live choices
+  keeps typed `/model` and `/effort` attempts with or without a value, keeps their files and points to Restart with…
+  without sending anything.
 - R-F20D9: Fold each uninterrupted stretch of thoughts and tool calls in a turn into one initially closed work-group row
   showing live counts (or `Thinking` / `Tool details`) and an inline amber failure count, settling on a matching normal
   turn end with a known duration to `Worked for <compact>` for a single uncut group or `Turn <compact>` on the last
@@ -558,6 +560,9 @@ Ctrl+Enter and Queue neither submit a prompt nor run a command. Hide Queue and o
 visibly and from assistive technology. The editor's hover help says the draft is read-only and can still be copied. A
 form already open over the editor still takes Enter as described below (R-YC4WY).
 
+Unless a blocking form waits, Enter in Claude (Farhelm) on a typed `/model` or `/effort` without live choices keeps the
+text and files and points to Restart with… (R-QHC43). This applies with or without a value. Send nothing.
+
 A permission setting never answers a permission request. A blocking form prevents a live permission change, including a
 typed value. Preserve the draft and never fall through to sending it as text.
 
@@ -618,6 +623,7 @@ test:tests/slash_menu.rs::a_blocking_form_preserves_the_model_pick,
 test:tests/slash_menu.rs::a_full_strip_leaves_the_menus_keys_visible,
 test:tests/slash_menu.rs::permission_never_repeats_the_menus_keys,
 test:tests.rs::replace_keeps_the_draft_copyable_without_sending_or_stopping,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::claude_launch_settings_stay_out_of_the_live_menu,
 test:tests/questions.rs::a_waiting_form_holds_back_a_prompt_and_a_clear,
 test:tests/draft_kind.rs::enter_requests_choices_even_after_escape,
 test:tests/slash_menu.rs::a_request_for_choices_can_be_retried,
