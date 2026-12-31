@@ -450,6 +450,23 @@ mod tests {
         }
     }
 
+    /// Restart can change the instructions without changing the conversation.
+    /// Turning them off must omit the append altogether, even on resume.
+    #[farhelm_testtrace::test]
+    fn resume_uses_only_the_current_append() {
+        let mut plan = LaunchPlan {
+            restart: true,
+            conversation: Some(ID.into()),
+            ..fixture_plan()
+        };
+        for append in [Some("pointer\n\nnotify\nextra"), None] {
+            plan.system_prompt_append = append.map(str::to_owned);
+            let command = serde_json::to_value(open(&plan, "/cli", ID).unwrap()).unwrap();
+            assert_eq!(command["resume"], ID);
+            assert_eq!(command.get("append"), append.map(|s| json!(s)).as_ref());
+        }
+    }
+
     /// Metadata alone never grants resume in another folder or another
     /// conversation. Only an authorized YOLO run may skip the auto check.
     #[farhelm_testtrace::test]

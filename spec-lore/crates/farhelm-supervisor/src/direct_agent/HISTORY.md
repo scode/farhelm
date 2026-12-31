@@ -847,3 +847,5 @@ cited rule; nothing here is a current rule.
   Cancellation, lost output and exit withdraw pending requests. See the settled choices in plan `claude-conversation`.
 - 2026-12-29 (R-FW5K0) The maintainer approved only supported root Claude forms with unique question texts. A tool
   approval can't stand in for an answer. See the settled choices in plan `claude-conversation`.
+- 2026-12-30 (R-A6JEC) Plan `claude-conversation` requires a fresh Claude Code preset. A recorded system prompt can
+  preserve Farhelm's instructions after the user turns them off and restarts the session.

@@ -726,14 +726,15 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-A6JEC: Pin Claude (Farhelm) to the approved canonical folder. Require trust and exclude home and its ancestors
   before shell startup and again in the wrapper's environment before SDK use. Check Node, the global SDK, executable and
   resume target through the wrapped adapter without opening a Query. Require one bounded reply after shell startup
-  (limits in detail). Check the model and effort before the first prompt. Guarded also requires advertised auto support
-  and explicit acceptance (versions and tool exclusions in detail). Check the first root initialization against the
-  folder and model, and session and Guarded mode throughout. Latch observed bypass. Give at most one unknown update
-  notice per run. On disagreement or lost output fail closed, warn and return waiting prompts. Interrupt once on a mode
-  conflict. Codex checks the gateway, provider, instructions and effective permissions before accepting a root. Resume
-  only the verified target, holding the launch prompt behind any automatic goal turn. Model and effort picks apply to
-  the next user turn. Save them only on confirmation (detail). On ACP restore launch permissions on clear and apply
-  mode, model and effort before the first turn and after `/clear` (a model or effort the agent does not offer is a
+  (limits in detail). Load user, project and local settings. Render the Claude Code preset fresh with this launch's
+  instructions on start and resume. Check the model and effort before the first prompt. Guarded also requires advertised
+  auto support and explicit acceptance (versions and tool exclusions in detail). Check the first root initialization
+  against the folder and model, and session and Guarded mode throughout. Latch observed bypass. Give at most one unknown
+  update notice per run. On disagreement or lost output fail closed, warn and return waiting prompts. Interrupt once on
+  a mode conflict. Codex checks the gateway, provider, instructions and effective permissions before accepting a root.
+  Resume only the verified target, holding the launch prompt behind any automatic goal turn. Model and effort picks
+  apply to the next user turn. Save them only on confirmation (detail). On ACP restore launch permissions on clear and
+  apply mode, model and effort before the first turn and after `/clear` (a model or effort the agent does not offer is a
   warning: R-ZE9PQ). Save the active pair on an accepted `/model` or `/effort`. When plain Restart carries it, its exact
   IDs replace both launch selectors (an absent ID leaves that setting to the agent), and a fallback at Restart or
   `/clear` updates it only when setup finishes normally. Warn when any setting answer, the user's own included, reports
@@ -2020,6 +2021,11 @@ helpers to close stdout. Count the startup output, marker and reply together aga
 capabilities even on newer versions. On Restart require the SDK lookup to match both the captured session and the bound
 folder before opening the Query. Never start fresh on a failed lookup.
 
+Use the Claude Code system preset with `snapshot: false` on both start and resume. Otherwise Claude can reuse a recorded
+prompt and ignore a change to Farhelm's instructions. Pass the pointer and any extra instructions together as one append
+in launch order (R-ANJE2). Omit the append when instructions are off. Keep Claude's user, project and local settings,
+including hooks and servers, subject to managed policy and the exclusions below.
+
 Check the current context's model against the SDK catalog and any explicit selection. Require a resolved ID and support
 for any requested effort. Guarded requires both auto support on that model and an accepted switch reporting auto. Only
 an authorized YOLO launch requests bypass. Exclude plan and worktree switches, cron, scheduled wakeups, remote triggers,
@@ -2238,7 +2244,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::direct_a
 test:claude/mod.rs::adoption_checks_installation_before_load, test:claude/probe.rs::deadline_covers_login_and_reply,
 test:claude/probe.rs::wrapper_gets_only_the_readiness_request, test:claude/setup.rs::guarded_needs_both_checks,
 test:claude/setup.rs::capabilities_belong_to_the_selection, test:claude/setup.rs::resume_checks_the_target_before_open,
-test:claude/setup.rs::incompatible_or_unexpected_replies_stop_setup,
+test:claude/setup.rs::resume_uses_only_the_current_append, test:claude-v1.test.mjs::fresh Claude Code preset on
+${start}, test:claude/setup.rs::incompatible_or_unexpected_replies_stop_setup,
 test:claude/mod.rs::mismatched_root_returns_waiters, test:claude/mod.rs::guarded_conflict_interrupts_once,
 test:claude/mod.rs::conflict_before_first_turn, test:claude/mod.rs::core_gap_withdraws_launch_and_preserves_waiter,
 test:codex/open.rs::automatic_goal_before_resume_holds_the_launch_prompt,
