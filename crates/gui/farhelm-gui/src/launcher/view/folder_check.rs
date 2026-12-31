@@ -30,6 +30,8 @@
 //!   host and connection that launch went out on (R-6F1W6). Any edit drops the refusal
 //!   ([`Launcher::changed`](super::Launcher)); a reconnect keeps it beside Launch, but only a new check can mark the
 //!   folder then, since the refusal says nothing about the machine as it is now.
+//!   Claude (Farhelm) also uses a successful answer in the trust warning (R-FEC0R). A refused launch
+//!   refreshes that preview. A retry stays pinned until the host resolves the alias again (R-392EN).
 //!
 //! Only a folder destination is checked: a managed checkout's folder does not exist until the launch makes it, and the
 //! helm's preview names it instead (`checkout`).
@@ -96,9 +98,17 @@ pub(super) struct CheckKey {
     cwd: String,
 }
 
-/// The launcher's folder check: what it last asked about, the deadline that will ask, and the last conclusive answer:
-/// the path a usable folder resolves to, or the problem the host confirmed.
-pub(super) type FolderCheck = Latest<CheckKey, Result<String, FolderProblem>>;
+/// A missing folder can reappear somewhere else before the next press.
+/// Keep the last successful resolution for the trust check independently
+/// of what the field needs to say about the latest lookup.
+pub(super) struct FolderAnswer {
+    resolved: Option<String>,
+    /// A refresh withdraws the checkout hint until the host confirms
+    /// where the alias leads. The retry still needs `resolved`.
+    checked: Option<Result<(), FolderProblem>>,
+}
+
+pub(super) type FolderCheck = Latest<CheckKey, FolderAnswer>;
 
 impl Launcher {
     /// What the folder check is about now: the chosen host on its current connection and the folder as it stands, or
@@ -125,10 +135,34 @@ impl Launcher {
         })
     }
 
+    /// A reconnect can drop the path in the trust warning without a draft
+    /// edit. Check at release as well as on draw. The old handler can run
+    /// before the new connection has had a frame (R-392EN).
+    pub(super) fn lost_claude_preview(&self, cx: &gpui::App) -> bool {
+        self.uses_claude_sdk()
+            && !matches!(self.draft.mode, super::Mode::RestartWith(_))
+            && self.folder_check.answered_key().is_some_and(|old| {
+                self.draft.folder.value() == &old.cwd
+                    && self.check_key(cx).as_ref() != Some(old)
+                    && self
+                        .folder_check
+                        .answer_for(old)
+                        .is_some_and(|answer| answer.resolved.is_some())
+            })
+    }
+
     /// Follow the folder and host as drawn: when what would be checked differs from what was last asked about, ask
     /// again 150 ms from now (see the module docs). Called while drawing, since a host's connection changes by a push
     /// with no edit of the launcher's.
     pub(super) fn follow_folder_check(&mut self, cx: &mut Context<Self>) {
+        // Invalidate even a revision-zero press across the redraw. A new
+        // press can still launch without waiting for the replacement lookup.
+        if self.lost_claude_preview(cx) {
+            self.launch_revision += 1;
+            if let Some(inline) = self.yolo_inline(cx) {
+                inline.wait_for_frame(cx);
+            }
+        }
         let key = self.check_key(cx);
         let Some(key) = self.folder_check.follow(key) else {
             return;
@@ -177,8 +211,43 @@ impl Launcher {
                         .map(Err),
                 };
                 let _ = launcher.update(cx, |launcher, cx| {
-                    let finished = launcher.folder_check.finish(&key, found);
+                    let previous = launcher
+                        .folder_check
+                        .answer_for(&key)
+                        .and_then(|answer| answer.resolved.as_ref());
+                    let changed = matches!(&found, Some(Ok(path)) if previous != Some(path));
+                    let replaces_preview = previous.is_some();
+                    let answer = found.map(|result| match result {
+                        Ok(path) => FolderAnswer {
+                            resolved: Some(path),
+                            checked: Some(Ok(())),
+                        },
+                        Err(problem) => FolderAnswer {
+                            resolved: previous.cloned(),
+                            checked: Some(Err(problem)),
+                        },
+                    });
+                    let finished = launcher.folder_check.finish(&key, answer);
                     if finished.kept {
+                        // A press on the preceding frame can't authorize
+                        // a changed preview. Replace with can also delete
+                        // the source, so guard its first resolution too.
+                        if changed
+                            && launcher.uses_claude_sdk()
+                            && !matches!(launcher.draft.mode, super::Mode::RestartWith(_))
+                        {
+                            if replaces_preview
+                                || matches!(launcher.draft.mode, super::Mode::ReplaceWith { .. })
+                            {
+                                launcher.launch_revision += 1;
+                            }
+                            // Launch can beat the debounce. Its YOLO question
+                            // has its own buttons and can already be on screen
+                            // before the first lookup answers (R-45WFZ).
+                            if let Some(inline) = launcher.yolo_inline(cx) {
+                                inline.wait_for_frame(cx);
+                            }
+                        }
                         cx.notify();
                     }
                     // A deadline came due meanwhile (and no newer one is armed, which would have dropped it): check the
@@ -194,21 +263,45 @@ impl Launcher {
         }
     }
 
+    /// A refusal warrants one fresh lookup even when the preceding
+    /// check was inconclusive or is still out. Keep the folder the
+    /// user saw, but don't repeat a previous lookup's error.
+    pub(super) fn refresh_claude_folder(&mut self, cx: &gpui::App) {
+        if self.uses_claude_sdk()
+            && !matches!(self.draft.mode, super::Mode::RestartWith(_))
+            && self.check_key(cx).is_some()
+            && let Some(answer) = self.folder_check.refresh()
+        {
+            answer.checked = None;
+        }
+    }
+
+    /// Only another successful resolution of the same alias can
+    /// replace the folder named in the trust warning.
+    pub(super) fn resolved_folder(&self, cx: &gpui::App) -> Option<&str> {
+        self.folder_check
+            .answer_for(&self.check_key(cx)?)?
+            .resolved
+            .as_deref()
+    }
+
     /// The latest conclusive observation for this path on the selected host's current connection.
     pub(super) fn current_folder_check(
         &self,
         cx: &gpui::App,
-    ) -> Option<&Result<String, FolderProblem>> {
-        self.folder_check.answer_for(&self.check_key(cx)?)
+    ) -> Option<Result<&String, FolderProblem>> {
+        let answer = self.folder_check.answer_for(&self.check_key(cx)?)?;
+        match answer.checked? {
+            Ok(()) => answer.resolved.as_ref().map(Ok),
+            Err(problem) => Some(Err(problem)),
+        }
     }
 
     /// What is wrong with the folder as the launcher now names it, if anything is known to be: the last check's answer
     /// while it is about the current host, connection and folder, else a refused launch's words naming its folder,
     /// while that launch was about the same three.
     pub(super) fn folder_problem(&self, cx: &gpui::App) -> Option<FolderProblem> {
-        let checked = self
-            .current_folder_check(cx)
-            .and_then(|answer| answer.as_ref().err().copied());
+        let checked = self.current_folder_check(cx).and_then(Result::err);
         checked.or_else(|| {
             let launched = self.launched_folder.as_ref()?;
             if self.check_key(cx).as_ref() != Some(launched) {

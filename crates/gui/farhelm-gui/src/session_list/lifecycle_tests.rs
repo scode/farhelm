@@ -2684,6 +2684,7 @@ fn yolo_answers_recheck_each_recovery_source(cx: &mut TestAppContext) {
     });
     let queue = |id: &str| {
         waiting.borrow_mut().replace_messages(&[QueuedPrompt {
+            synthetic: false,
             prompt_id: id.into(),
             text: "private return".into(),
             attachments: vec![],

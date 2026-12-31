@@ -135,6 +135,7 @@ async fn restart_explains_the_launch_policy_after_the_host_policy_changes() {
                     rows: 24,
                     github_checkout: None,
                     named_start: None,
+                    synthetic_prompt: false,
                     prompt: None,
                     setup_persistent_hooks: false,
                     extra_instructions: None,
@@ -377,6 +378,7 @@ async fn claude_session_with(
         .create_session(
             CreateInputs {
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: prompt.map(str::to_string),
                 named_start: None,
                 github_checkout: None,

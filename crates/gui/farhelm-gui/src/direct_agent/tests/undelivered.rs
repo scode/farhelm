@@ -298,6 +298,7 @@ fn taking_back_the_first_message_leaves_only_its_draft(cx: &mut TestAppContext) 
 fn listed(id: &str, text: Option<&str>, after: After) -> Listed {
     Listed {
         prompt_id: id.into(),
+        synthetic: false,
         text: text.map(str::to_owned),
         after,
         attachments: Vec::new(),
@@ -763,6 +764,7 @@ fn identical_text_distinguishes_files_but_an_echo_and_its_listing_are_one(cx: &m
     let mut h = harness(cx);
     let row = DirectAgentOutput::UserPrompt {
         prompt_id: Some("old".into()),
+        synthetic: false,
         text: "same".into(),
         attachments: vec!["/srv/first".into()],
         recordings: Vec::new(),
@@ -878,6 +880,7 @@ fn a_refused_drop_during_recall_preserves_both_drafts(cx: &mut TestAppContext) {
     let paths: Vec<_> = (0..32).map(|i| format!("/srv/{i}")).collect();
     let full = DirectAgentOutput::UserPrompt {
         prompt_id: Some("full".into()),
+        synthetic: false,
         text: "full".into(),
         attachments: paths.clone(),
         recordings: vec![],

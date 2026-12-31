@@ -507,9 +507,9 @@ pub(crate) const GROWING_MAX_ROWS: usize = 12;
 /// submission reads or clears it. They also share how many of the state's subscriptions are kept, since a state takes
 /// only one at a time ([`TextInputState::subscribe`]), the field's paste revision ([`PasteTarget`]) and the one
 /// handed-back Paste the field's interceptor lets through to Kit, named by the revision it was handed back at
-/// ([`PasteTarget::paste_via_kit`]). The last three fields hold the pending reveal and its last observed marked text
+/// ([`PasteTarget::paste_via_kit`]). The last four fields hold the pending reveal and its last observed marked text
 /// ([`EditReveal`]), whether Kit is reporting a programmatic completion
-/// ([`TextInputState::subscribe_composer_edits`]) and the loaded value for editable spellings.
+/// ([`TextInputState::subscribe_composer_edits`]), the loaded value for editable spellings and the composer's Undo mark.
 #[derive(Clone)]
 pub struct TextInputState(
     Field,
@@ -522,6 +522,7 @@ pub struct TextInputState(
     Rc<EditReveal>,
     Rc<Cell<bool>>,
     Rc<RefCell<Option<Spelling>>>,
+    Rc<Cell<bool>>,
 );
 
 /// A growing field can wrap differently on every revision of an input method's
@@ -762,6 +763,7 @@ impl TextInputState {
             reveal,
             Rc::new(Cell::new(false)),
             Rc::new(RefCell::new(None)),
+            Rc::new(Cell::new(false)),
         )
     }
 
@@ -1521,13 +1523,14 @@ impl TextInputState {
 
     /// Report each user edit to the composer, even a paste of exactly the selected text (R-51AQN).
     /// The earliest byte edited across all cursors tells the caller whether a replacement touched a name.
+    /// The flag distinguishes Undo from retyping the same words after clearing a recalled prompt.
     /// A clipboard read that Kit drops has no edits. The ordinary [`TextInputEvent::Changed`] drops equal
     /// replacements too, so use this in its place and keep [`Self::subscribe`] for Enter.
     pub(crate) fn subscribe_composer_edits<V: 'static>(
         &self,
         window: &mut Window,
         cx: &mut Context<V>,
-        on_edit: impl Fn(&mut V, Option<usize>, &mut Window, &mut Context<V>) + 'static,
+        on_edit: impl Fn(&mut V, Option<usize>, bool, &mut Window, &mut Context<V>) + 'static,
     ) -> Subscription {
         let Field::Composer(area) = &self.0 else {
             return Subscription::new(|| {});
@@ -1540,6 +1543,7 @@ impl TextInputState {
             marked.set(area.read(cx).is_composing());
         });
         let completing = self.8.clone();
+        let undo = self.10.clone();
         let edits = cx.subscribe_in(
             area,
             window,
@@ -1557,7 +1561,13 @@ impl TextInputState {
                     .map(|edit| edit.start_byte)
                     .min();
                 if let Some(first) = first {
-                    on_edit(view, (!composing.get()).then_some(first), window, cx);
+                    on_edit(
+                        view,
+                        (!composing.get()).then_some(first),
+                        undo.get(),
+                        window,
+                        cx,
+                    );
                 }
             },
         );
@@ -2147,21 +2157,25 @@ fn hand_to_field(
 
 /// The capture handler runs before Kit has queued the edit. Queue the mark first and clear it
 /// one round later, after Kit's effects, including when an empty undo stack emits nothing.
+fn during_kit_edit(cx: &mut App, mark: impl Fn(bool) + 'static) {
+    cx.defer(move |cx| {
+        mark(true);
+        cx.defer(move |_| mark(false));
+    });
+}
+
+/// A spelling can be loaded again between actions. Only the current Kit edit
+/// gets to interpret a return to the loaded text as Undo.
 fn capture_spelling_action(
     history: &Rc<RefCell<Option<Spelling>>>,
     action: SpellingAction,
     cx: &mut App,
 ) {
     let history = history.clone();
-    cx.defer(move |cx| {
+    during_kit_edit(cx, move |active| {
         if let Some(spelling) = history.borrow_mut().as_mut() {
-            spelling.action = Some(action);
+            spelling.action = active.then_some(action);
         }
-        cx.defer(move |_| {
-            if let Some(spelling) = history.borrow_mut().as_mut() {
-                spelling.action = None;
-            }
-        });
     });
 }
 
@@ -2583,6 +2597,13 @@ impl RenderOnce for TextInput {
             Some(ink) => wrapper.child(ink_caret(self.state.0.clone(), ink, self.block_caret)),
             None => wrapper,
         };
+        let wrapper = wrapper.when(matches!(&self.state.0, Field::Composer(_)), |wrapper| {
+            let undo = self.state.10.clone();
+            wrapper.capture_action(move |_: &input::Undo, _, cx| {
+                let undo = undo.clone();
+                during_kit_edit(cx, move |active| undo.set(active));
+            })
+        });
         let wrapper = wrapper.when(
             self.state.9.borrow().is_some() && !self.state.2.get(),
             |wrapper| {

@@ -294,6 +294,148 @@ fn replace_with_explains_the_sources_checkout_under_folder(cx: &mut TestAppConte
     );
 }
 
+/// A draft already triggers the loss warning, so its presence alone
+/// cannot protect a second message returned while SDK consent saves.
+/// Require another press even when every visible warning stayed the same.
+#[gpui::test]
+fn claude_replace_keeps_recovery_that_arrives_during_consent(cx: &mut TestAppContext) {
+    use farhelm_proto::ui_channel::CollectionChanges;
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    source_in_checkout(&mut helm, cx, "a", 9, "/linked/widget/lib");
+    assert!(replace_with(cx, "a"));
+    assert!(replaces(&mut helm, cx).is_empty());
+    test_support::click(cx, "launcher-harness-Claude (Farhelm)");
+    settle(cx);
+    answer_folder_check(&mut helm, cx, "/linked/widget/lib", "/work/widget/lib");
+    cx.update(|_, cx| {
+        let mut draft = crate::drafts::PromptDraft::default();
+        draft.draft.text = "unfinished".into();
+        crate::drafts::keep_prompt("a", draft, cx);
+    });
+    settle(cx);
+    test_support::show_next_frame(cx);
+    test_support::click(cx, "launcher-launch");
+    settle(cx);
+    test_support::click(cx, "prompt-confirm");
+    settle(cx);
+    let writes = helm.commands();
+    let [write] = writes.as_slice() else {
+        panic!("expected a save: {writes:?}")
+    };
+    assert_eq!(write.path, "/api/preferences");
+    cx.update(|_, cx| crate::drafts::outbox("a", cx).refuse_before_draw());
+    let mut prefs = crate::session_list::tests::preferences(&["a"], Some("a"));
+    prefs.entries[0].value["allow_claude_direct"] = json!(true);
+    helm.push(CollectionChanges {
+        collection: prefs.collection,
+        meta: prefs.meta,
+        upsert: prefs.entries,
+        remove: vec![],
+    });
+    settle(cx);
+    helm.reply(write.id, 204, None);
+    settle(cx);
+    assert!(replaces(&mut helm, cx).is_empty());
+    test_support::show_next_frame(cx);
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(replaces(&mut helm, cx).len(), 1);
+}
+
+/// Replace can delete the source. A press made before the first
+/// resolution is shown must authorize neither Replace nor its YOLO
+/// retry. A subsequent refusal keeps the retry pinned but withdraws
+/// the promise that the alias still leads into the checkout.
+#[gpui::test]
+fn claude_replace_waits_for_the_resolved_folder(cx: &mut TestAppContext) {
+    use farhelm_proto::ui_channel::CollectionChanges;
+    for yolo in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window_with(&mut app, Some("a"));
+        source_in_checkout(&mut helm, cx, "a", 9, "/linked/widget/lib");
+        let mut prefs = crate::session_list::tests::preferences(&["a"], Some("a"));
+        prefs.entries[0].value["allow_claude_direct"] = json!(true);
+        helm.push(CollectionChanges {
+            collection: prefs.collection,
+            meta: prefs.meta,
+            upsert: prefs.entries,
+            remove: vec![],
+        });
+        settle(cx);
+        assert!(replace_with(cx, "a"));
+        assert!(replaces(&mut helm, cx).is_empty());
+        test_support::click(cx, "launcher-harness-Claude (Farhelm)");
+        settle(cx);
+        assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::ClaudeDirect));
+        // Launch can beat the debounce. Answer in FIFO order so the
+        // question is already on screen when the lookup completes.
+        let button = if yolo {
+            edit_draft(cx, |draft| {
+                draft.choose_permissions(Some(farhelm_proto::LaunchPermission::Yolo));
+            });
+            let first = pressed(&mut helm, cx);
+            assert!(first.body.unwrap()["with"]["expected_cwd"].is_null());
+            ask_about_yolo(&mut helm, cx, first.id);
+            "prompt-confirm"
+        } else {
+            "launcher-launch"
+        };
+        test_support::advance(cx, Duration::from_millis(160));
+        let checks = helm.commands();
+        let [check] = checks.as_slice() else {
+            panic!("expected the pending folder check: {checks:?}");
+        };
+        assert_eq!(check.path, "/api/browse-directory");
+        test_support::show_next_frame(cx);
+        assert!(
+            name_of(cx, "launcher-claude-trust")
+                .unwrap()
+                .contains("Launching here")
+        );
+        let at = test_support::center(cx, button);
+        helm.reply(
+            check.id,
+            200,
+            Some(json!({"cwd":"/work/widget/lib",
+            "parent":null,"children":[],"truncated":false})),
+        );
+        settle(cx);
+        assert_eq!(test_support::center(cx, button), at);
+        cx.update(|window, cx| test_support::click_before_redraw(at, window, cx));
+        assert!(
+            replaces(&mut helm, cx).is_empty(),
+            "unseen target, yolo={yolo}"
+        );
+        test_support::show_next_frame(cx);
+        assert!(
+            name_of(cx, "launcher-claude-trust")
+                .unwrap()
+                .contains("/work/widget/lib")
+        );
+        let hint = "launcher-replacement-checkout-folder";
+        assert!(name_of(cx, hint).is_some());
+        test_support::click(cx, button);
+        let sent = replaces(&mut helm, cx);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            sent[0].body.as_ref().unwrap()["with"]["expected_cwd"],
+            "/work/widget/lib"
+        );
+        helm.reply_marked(
+            sent[0].id,
+            409,
+            vec![crate::operations::HelmMarker::CreateUnaccepted],
+            Some(json!("The folder changed.")),
+        );
+        settle(cx);
+        assert_eq!(name_of(cx, hint), None);
+        assert!(
+            name_of(cx, "launcher-claude-trust")
+                .unwrap()
+                .contains("/work/widget/lib")
+        );
+    }
+}
+
 /// A source's recorded alias can now name some other directory. In that
 /// case leaving Folder as it opened would not preserve the source checkout.
 #[gpui::test]

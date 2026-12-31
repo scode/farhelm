@@ -184,6 +184,7 @@ where
         database_schema: Some(crate::store::SCHEMA_VERSION),
         helm: None,
         helm_owner_refusal: None,
+        claude_direct_supported: Supervisor::CLAUDE_DIRECT_SUPPORTED,
     };
     let (auth, helm) = match read_hello(&mut reader).await {
         Ok(ControlMsg::Hello { auth, helm, .. }) => (auth, helm),
@@ -1906,6 +1907,7 @@ mod tests {
             .create_session(
                 CreateInputs {
                     extra_instructions: None,
+                    synthetic_prompt: false,
                     prompt: None,
                     named_start: None,
                     github_checkout: None,
@@ -1938,6 +1940,7 @@ mod tests {
                 }),
                 helm: None,
                 helm_owner_refusal: None,
+                claude_direct_supported: false,
             })
             .await
             .expect("send authenticated hello");
@@ -2007,6 +2010,7 @@ mod tests {
                 auth: None,
                 helm: None,
                 helm_owner_refusal: None,
+                claude_direct_supported: false,
             })
             .await
             .expect("send unauthenticated spawn-role hello");
@@ -2102,6 +2106,7 @@ mod tests {
             .create_session(
                 CreateInputs {
                     extra_instructions: None,
+                    synthetic_prompt: false,
                     prompt: None,
                     named_start: None,
                     github_checkout: None,
@@ -2141,6 +2146,7 @@ mod tests {
                 }),
                 helm: None,
                 helm_owner_refusal: None,
+                claude_direct_supported: false,
             })
             .await
             .unwrap();
@@ -2207,6 +2213,7 @@ mod tests {
         let ControlMsg::Hello {
             host_identity,
             database_schema,
+            claude_direct_supported,
             ..
         } = hello
         else {
@@ -2215,6 +2222,12 @@ mod tests {
         let identity = host_identity.expect("a supervisor's hello must carry an identity");
         // Update's newer-schema refusal reads this; nothing else pins the producer.
         assert_eq!(database_schema, Some(crate::store::SCHEMA_VERSION));
+        // A scripted peer can't catch a supervisor that silently omits
+        // support and makes the helm refuse every Claude pane.
+        assert_eq!(
+            claude_direct_supported,
+            cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        );
         assert!(
             sup.owning_helm_link().await.is_none(),
             "a hello without a helm field must leave the live routing registry empty"

@@ -6,9 +6,10 @@
 //! Not from the hosts. Every connected host's actor drains its supervisor's
 //! whole list into helm.db's session cache ([`crate::manager`]), and this
 //! module merges what is in that cache — live hosts' latest refresh and down
-//! hosts' last-known entries alike — into one order. A host being connected
-//! changes only the `stale` flag on its rows, never where they are read
-//! from. That is what keeps a flapping or slow host off the request path:
+//! hosts' last-known entries alike — into one order. Connection controls
+//! the `stale` flag. Current permissions also need a successful refresh
+//! on that connection. Neither changes where the rows are read from.
+//! That is what keeps a flapping or slow host off the request path:
 //! a list read is a local read, and its latency is the store's.
 //!
 //! One host does not fit that rule and cannot be made to: a supervisor that
@@ -253,6 +254,24 @@ struct ViewerState {
     blocked: bool,
 }
 
+/// A connection makes a row live for ordering, but only a successful
+/// listing can vouch for current permissions (R-QJB3P). Keep run-long
+/// warnings and leave the underlying cache intact across reconnect.
+fn project_permissions(state: &crate::manager::HostState, info: &mut SessionInfo) {
+    use crate::manager::{HostState, RefreshHealth};
+    if !matches!(
+        state,
+        HostState::Connected {
+            last_refresh: RefreshHealth::Ok { .. },
+            ..
+        }
+    ) && let Some(summary) = &mut info.permission_summary
+    {
+        summary.source = Default::default();
+        summary.risk = Default::default();
+    }
+}
+
 /// Tag one host's session with that host, for the merged list.
 ///
 /// `identity` is the registry's recorded install identity for the host —
@@ -267,6 +286,7 @@ fn row_of(
     mut info: SessionInfo,
     viewer: ViewerState,
 ) -> SessionRow {
+    project_permissions(&host.state, &mut info);
     let notifications_read_through = apply_notification_marks(&mut info, viewer.marks);
     let activity_order_hold = viewer
         .mute
@@ -678,6 +698,47 @@ async fn session_list_staged(
 mod tests {
     use super::*;
     use farhelm_proto::{RestartOffer, SessionStatus};
+
+    /// Reconnecting can expose an old green shield before the first list
+    /// or after a failed refresh. Downgrade that reading without clearing
+    /// earlier bypass evidence. A fresh list can establish access again.
+    #[test]
+    fn only_a_successful_refresh_supplies_current_permissions() {
+        use crate::manager::{HostState, RefreshHealth};
+        use farhelm_proto::direct_agent::permissions::{
+            PermissionEvidence, PermissionRisk, PermissionSummary,
+        };
+        for (refresh, current) in [
+            (RefreshHealth::Pending, false),
+            (
+                RefreshHealth::Failed {
+                    error: "read failed".into(),
+                },
+                false,
+            ),
+            (RefreshHealth::Ok { sessions: 1 }, true),
+        ] {
+            let state = HostState::Connected {
+                last_refresh: refresh,
+                identity: Some("host".into()),
+                build_version: "1".into(),
+            };
+            for observed in [false, true] {
+                let mut info = row("a", 1, 1).info;
+                info.permission_summary = Some(PermissionSummary {
+                    source: PermissionEvidence::Reported,
+                    risk: PermissionRisk::Restricted,
+                    observed_unrestricted: observed,
+                    ..Default::default()
+                });
+                project_permissions(&state, &mut info);
+                let summary = info.permission_summary.unwrap();
+                assert_eq!(summary.guarded(false), current && !observed);
+                assert_eq!(summary.observed_unrestricted, observed);
+                assert_eq!(summary.source == PermissionEvidence::Unknown, !current);
+            }
+        }
+    }
 
     /// A row with only the fields this module's ordering and counting care
     /// about; everything else is filler.

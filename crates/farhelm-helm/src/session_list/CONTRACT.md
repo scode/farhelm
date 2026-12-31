@@ -3,7 +3,7 @@ summary = "The merged multi-host session list and helm-local viewer marks: whole
 depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/store","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/sessions","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service/status"]
 implements = ["session-list","session-status-row","destructive-consent","notifications-notices","hosts-ui","session-identity","host-operation-waits","environments-containers","hosts-connection","notifications-alerts","harness-grok","sessions-restart"]
-implements_rules = ["R-J62NK","R-AM9XZ","R-655AB","R-K3WPG","R-6BT3F","R-CZ0W6","R-4MQ7F","R-D30DP","R-8X97J","R-FYHV7","R-XRY0V","R-Z6GFB","R-WP6AH"]
+implements_rules = ["R-J62NK","R-AM9XZ","R-655AB","R-K3WPG","R-6BT3F","R-CZ0W6","R-4MQ7F","R-D30DP","R-8X97J","R-FYHV7","R-XRY0V","R-Z6GFB","R-WP6AH","R-QJB3P"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/aggregate.rs"
@@ -83,8 +83,9 @@ to a supervisor.
 
 **The served list**
 
-- R-9X5HR: The served list merges what the helm recorded for every host; a host's connection only decides the stale
-  flag, never where rows come from, except for an identity-less host served from memory only while connected (R-61YQM).
+- R-9X5HR: The served list merges what the helm recorded for every host; a host's connection decides the stale flag,
+  never where rows come from, except for an identity-less host served from memory only while connected (R-61YQM).
+  Current permissions require a successful refresh on that connection (R-QJB3P).
 - R-DS2K6: `GET /api/sessions` reads, decodes, filters, sorts and counts every host's rows in Rust and answers with one
   array cut at `LIST_SESSIONS_CAP`.
 - R-YC0FY: A host's list reply over `LIST_SESSIONS_CAP`, with an over-long id, or with a duplicate id is refused whole;
@@ -208,12 +209,14 @@ to a supervisor.
 The served session list is a merge of what the helm has already recorded, not a fan-out to the hosts. Every connected
 host's actor records its supervisor's whole list into `helm.db`; the list endpoint merges what is there (live hosts'
 latest refresh and down hosts' last-known entries alike) into one order, tags each row with its host, and marks it stale
-unless that host is connected right now. A host being connected changes only that flag. A supervisor reporting no
-identity, against a registry row with none on record either, is the one exception: its rows are served from the
-connection manager's memory while it is connected and vanish when it is not (R-61YQM).
+unless that host is connected right now. Until the first successful refresh on this connection, and after a failed
+refresh, show current permissions as unknown. Retain warnings from earlier in the run and leave the stored rows intact
+(R-QJB3P). A supervisor reporting no identity, against a registry row with none on record either, is the one exception:
+its rows are served from the connection manager's memory while it is connected and vanish when it is not (R-61YQM).
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::the_session_list_merges_every_host_into_one_creation_order,
-test:crates/farhelm-helm/src/sessions_tests.rs::a_down_hosts_sessions_stay_listed_and_marked_stale
+test:crates/farhelm-helm/src/sessions_tests.rs::a_down_hosts_sessions_stay_listed_and_marked_stale,
+test:crates/farhelm-helm/src/aggregate.rs::only_a_successful_refresh_supplies_current_permissions
 
 ### R-DS2K6: The list is served whole
 

@@ -1891,6 +1891,7 @@ pub(super) struct DirectStart {
     pub(super) config_overrides: Option<crate::store::DirectConfigOverrides>,
     pub(super) conversation: Option<String>,
     pub(super) initial_prompt: Option<String>,
+    pub(super) synthetic_prompt: bool,
     pub(super) extra_instructions: Option<String>,
     pub(super) carried: CarriedRun,
     /// The start is a Restart (`LaunchPlan::restart`). It only words the
@@ -1955,15 +1956,17 @@ fn direct_plan(cwd: String, selection: Option<&farhelm_proto::LaunchSelection>) 
         guarded: selection
             .is_none_or(|s| s.permissions != Some(farhelm_proto::LaunchPermission::Yolo)),
         guarded_reviewer: selection.and_then(|s| s.guarded_reviewer),
+        synthetic_prompt: false,
         initial_prompt: None,
         system_prompt_append: None,
         restart: false,
     }
 }
 
-/// Only the helm can check current consent. Even a plain Claude Restart
-/// must name the launch it checked. Otherwise an unreadable cache entry
-/// could let Restart stop a running session without checking either switch.
+/// Only the helm can check current consent and trust (R-VMD4Q, R-83Q6H).
+/// Even a plain Claude Restart must name the launch it checked. Otherwise
+/// an unreadable cache entry could let Restart stop a running session
+/// without checking either switch.
 /// The caller compares any supplied launch under the same lifecycle claim.
 pub(super) fn require_restart_source(
     entry: &SessionEntry,
@@ -1979,30 +1982,97 @@ pub(super) fn require_restart_source(
 }
 
 impl Supervisor {
+    /// The hello and the last check before launch must agree even when
+    /// the helm was built for another platform.
+    pub(in crate::service) const CLAUDE_DIRECT_SUPPORTED: bool =
+        cfg!(all(target_os = "linux", target_arch = "x86_64"));
+
     /// A replay that already has an outcome never comes here. Keep the
     /// host path out of the stored launch so a retry that really starts
     /// a process has to resolve it again on the current installation.
     pub(super) async fn prepare_create_adapter(
         &self,
         request: &mut super::LaunchRequest,
-    ) -> Result<Option<crate::direct_agent::claude::probe::Installation>, &'static str> {
+    ) -> Result<Option<crate::direct_agent::claude::probe::Installation>, String> {
         if !crate::direct_agent::needs_claude_adapter(request.snapshot.kind) {
             return Ok(None);
         }
-        let selection = request
-            .launch
-            .agent_selection()
-            .ok_or("Missing Claude (Farhelm) launch settings.")?;
+        // Even a retry with a recorded path must verify the allocation
+        // before entering it. Check what we can without a folder first.
+        if request.destination.is_fresh() {
+            if !Self::CLAUDE_DIRECT_SUPPORTED {
+                return Err(
+                    "Claude (Farhelm) requires a Linux x86-64 host. Use terminal Claude here."
+                        .into(),
+                );
+            }
+            Self::require_claude_trust(
+                request
+                    .launch
+                    .agent_selection()
+                    .and_then(|s| s.workspace_trust),
+            )?;
+            return Ok(None);
+        }
         // Canonicalizing a second time could silently accept a symlink
-        // that changed between approval and validation. The helm must
-        // send the approved canonical spelling itself.
+        // that changed between approval and validation. Compare the supplied
+        // spelling directly (R-FEC0R).
         if request.canonical_cwd.as_deref() != Some(request.cwd.as_str())
             || request.launch_cwd != request.cwd
         {
-            return Err("Farhelm couldn't verify the approved Claude (Farhelm) folder.");
+            return Err("Farhelm couldn't verify the approved Claude (Farhelm) folder.".into());
         }
-        let mut plan = direct_plan(request.launch_cwd.clone(), Some(selection));
-        plan.conversation = request.named_conversation.clone();
+        self.prepare_new_claude(&request.launch, &request.launch_cwd, &mut request.argv)
+            .await
+            .map(Some)
+    }
+
+    /// Only the allocation winner has a folder in which to run the wrapper.
+    /// Keep the error on the session that owns it (R-T6ZVQ), including on
+    /// recovery, before publishing anything the clone shim could consume.
+    pub(super) async fn prepare_checkout_adapter(
+        &self,
+        destination: &super::DestinationResolution,
+        row: &crate::store::StoredSession,
+        argv: &mut Vec<String>,
+        reserved: &super::Reserved,
+    ) -> anyhow::Result<Option<crate::direct_agent::claude::probe::Installation>> {
+        if !crate::direct_agent::needs_claude_adapter(row.launch.agent_kind()) {
+            return Ok(None);
+        }
+        let result = if row.cwd == destination.planned_cwd() {
+            self.prepare_new_claude(&row.launch, &row.cwd, argv).await
+        } else {
+            Err("The allocated checkout folder differs from the preview.".into())
+        };
+        match result {
+            Ok(installation) => Ok(Some(installation)),
+            Err(reason) => {
+                let error = super::RequestError::new(
+                    super::ErrorKind::Conflict,
+                    format!(
+                        "{reason} Farhelm kept the session and checkout folder for inspection. Use Delete to remove them."
+                    ),
+                );
+                Err(self
+                    .retain_create_refusal(reserved, error.into(), row)
+                    .await)
+            }
+        }
+    }
+
+    /// Both create paths start fresh. Only Restart may supply a Claude
+    /// conversation. Bind the checked adapter to this launch alone.
+    async fn prepare_new_claude(
+        &self,
+        launch: &farhelm_proto::SessionLaunch,
+        cwd: &str,
+        command: &mut Vec<String>,
+    ) -> Result<crate::direct_agent::claude::probe::Installation, String> {
+        let selection = launch
+            .agent_selection()
+            .ok_or("Missing Claude (Farhelm) launch settings.")?;
+        let plan = direct_plan(cwd.to_owned(), Some(selection));
         // Leave room in the host reply window for probe cleanup and spawn.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
         let (argv, installation) = self
@@ -2010,12 +2080,23 @@ impl Supervisor {
                 &plan,
                 selection.workspace_trust,
                 selection.wrapper_prefix.as_deref(),
-                std::mem::take(&mut request.argv),
+                std::mem::take(command),
                 deadline,
             )
             .await?;
-        request.argv = argv;
-        Ok(Some(installation))
+        *command = argv;
+        Ok(installation)
+    }
+
+    /// A missing decision can come from an older saved launch.
+    fn require_claude_trust(trusted: Option<bool>) -> Result<(), &'static str> {
+        match trusted {
+            Some(true) => Ok(()),
+            Some(false) => {
+                Err("Claude (Farhelm) requires folder trust in Settings → Agents → Claude Code.")
+            }
+            None => Err("Farhelm couldn't verify folder trust for Claude (Farhelm)."),
+        }
     }
 
     /// Check the approved path itself before entering it for shell startup.
@@ -2028,15 +2109,7 @@ impl Supervisor {
     ) -> Result<(), &'static str> {
         const HOME: &str = "Farhelm couldn't verify your home folder on the session host.";
         const FOLDER: &str = "Farhelm couldn't verify the approved Claude (Farhelm) folder.";
-        match trusted {
-            Some(true) => {}
-            Some(false) => {
-                return Err(
-                    "Claude (Farhelm) requires folder trust in Settings → Agents → Claude Code.",
-                );
-            }
-            None => return Err("Farhelm couldn't verify folder trust for Claude (Farhelm)."),
-        }
+        Self::require_claude_trust(trusted)?;
         let home = self
             .user_home
             .as_deref()
@@ -2080,19 +2153,21 @@ impl Supervisor {
             Vec<String>,
             crate::direct_agent::claude::probe::Installation,
         ),
-        &'static str,
+        String,
     > {
         use crate::pi_extension::{CLAUDE_ADAPTER, materialize_asset};
         // The supervisor runs on the session host. The desktop's platform
         // says nothing about which SDK and CLI the adapter would load.
-        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-            return Err("Claude (Farhelm) requires a Linux x86-64 host. Use terminal Claude here.");
+        if !Self::CLAUDE_DIRECT_SUPPORTED {
+            return Err(
+                "Claude (Farhelm) requires a Linux x86-64 host. Use terminal Claude here.".into(),
+            );
         }
         const COMMAND: &str =
             "The Claude (Farhelm) launch command doesn't match the selected settings.";
         const ASSET: &str = "Couldn't prepare Claude (Farhelm) on the session host.";
         if argv != farhelm_proto::launch::claude_adapter_command(prefix).map_err(|_| COMMAND)? {
-            return Err(COMMAND);
+            return Err(COMMAND.into());
         }
         tokio::time::timeout_at(deadline, self.check_claude_folder(&plan.cwd, trusted))
             .await
@@ -2228,6 +2303,7 @@ impl Supervisor {
         }
         plan.conversation = start.conversation;
         plan.initial_prompt = start.initial_prompt;
+        plan.synthetic_prompt = start.synthetic_prompt;
         plan.restart = start.restart;
         // A hooked agent would get this through `{farhelm_args}` (R-035YF).
         plan.system_prompt_append = self
@@ -4431,33 +4507,6 @@ impl Supervisor {
         let argv = launch
             .start_argv()
             .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))?;
-        // A cold start has no installed paths to inherit. Verify the
-        // captured session in the wrapper's environment while a failed
-        // lookup can still leave the old host and transcript untouched.
-        let (argv, installation) = if claude {
-            let selection = launch.agent_selection().ok_or_else(|| {
-                RequestError::new(
-                    ErrorKind::Conflict,
-                    "Missing Claude (Farhelm) launch settings.",
-                )
-            })?;
-            let mut plan = direct_plan(launch_cwd.clone(), Some(selection));
-            plan.restart = true;
-            plan.conversation = Some(conversation.clone());
-            let (argv, installation) = self
-                .prepare_claude(
-                    &plan,
-                    selection.workspace_trust,
-                    selection.wrapper_prefix.as_deref(),
-                    argv,
-                    tokio::time::Instant::now() + Duration::from_secs(8),
-                )
-                .await
-                .map_err(|reason| RequestError::new(ErrorKind::Conflict, reason))?;
-            (argv, Some(installation))
-        } else {
-            (argv, None)
-        };
         let session_token = self
             .store
             .session_token(&id)
@@ -4619,6 +4668,35 @@ impl Supervisor {
         {
             return Err(refusal.into());
         }
+
+        // Check the recovered agent's work before probing the saved
+        // conversation. A failed lookup mustn't hide a working chat that
+        // needs to reconnect for stop consent. A live runtime still gets
+        // the final check under its input lock after the probe.
+        let (argv, installation) = if claude {
+            let selection = launch.agent_selection().ok_or_else(|| {
+                RequestError::new(
+                    ErrorKind::Conflict,
+                    "Missing Claude (Farhelm) launch settings.",
+                )
+            })?;
+            let mut plan = direct_plan(launch_cwd.clone(), Some(selection));
+            plan.restart = true;
+            plan.conversation = Some(conversation.clone());
+            let (argv, installation) = self
+                .prepare_claude(
+                    &plan,
+                    selection.workspace_trust,
+                    selection.wrapper_prefix.as_deref(),
+                    argv,
+                    tokio::time::Instant::now() + Duration::from_secs(8),
+                )
+                .await
+                .map_err(|reason| RequestError::new(ErrorKind::Conflict, reason))?;
+            (argv, Some(installation))
+        } else {
+            (argv, None)
+        };
 
         // Inspect while the old agent can still be left running. Keep the
         // claim across the stop and publication of the new runtime.
@@ -4858,6 +4936,7 @@ impl Supervisor {
                     // after a reboot when there is no runtime to ask.
                     config_overrides: claim.direct_config_overrides,
                     conversation: Some(conversation),
+                    synthetic_prompt: false,
                     initial_prompt: None,
                     extra_instructions,
                     carried,

@@ -1386,8 +1386,9 @@ systemd or SSH substrate ran.
   Run it when the adapter changes. No Claude installation, SDK download or sign-in is needed.
 - `python3 -B scripts/claude-host-proof/run.py --driver` runs the Rust Claude driver through supervisor replacement,
   denial after reconnect, approval, multi-select, two interrupts and both literal `/clear` and explicit Clear between
-  cold Restarts. It reconnects during Clear with background work running. Same isolation as the host proof below, plus a
-  pinned Node download. Requires separate opt-in. Run only through this wrapper.
+  cold Restarts. A separate SDK control requires the result to identify a synthetic prompt. The driver reconnects during
+  Clear with background work running. Same isolation as the host proof below, plus a pinned Node download. Requires
+  separate opt-in. Run only through this wrapper.
 - `python3 -B scripts/run-harness-drift.py --claude-host-proof` exercises one pending Write across host client
   replacement. It checks trust and executable refusals before loading the SDK. Direct controls check a policy denial
   without a callback. Opt in separately. Requires Linux x86_64, rootless Podman, Python 3.11+, Rust and setup access to

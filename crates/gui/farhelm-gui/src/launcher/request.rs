@@ -873,6 +873,7 @@ impl LaunchDraft {
             Tab::Command => (None, self.command_launch()),
         };
         CreateSessionBody {
+            expected_cwd: None,
             goal_consent: None,
             host: None,
             expected_incarnation: None,

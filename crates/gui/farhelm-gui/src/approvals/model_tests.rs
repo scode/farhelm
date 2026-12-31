@@ -367,6 +367,7 @@ fn session_references_stay_raw_copyable_identities() {
                 managed_checkout: Some(false),
             },
             ApprovalAction::Restart {
+                folder: None,
                 target: target.clone(),
                 stop_if_running: false,
                 launch: None,
@@ -570,6 +571,7 @@ fn launch_chips_follow_the_session_lists_shield_for_every_mode() {
                 &["agent"],
             );
             let restart = ApprovalAction::Restart {
+                folder: None,
                 target: unknown("s"),
                 stop_if_running: false,
                 launch: Some(launch.clone()),
@@ -691,6 +693,7 @@ fn custom_launch_and_restart_cards_keep_the_registration_id() {
             ApprovalAction::Restart {
                 target: unknown(&reference("target")),
                 stop_if_running: false,
+                folder: None,
                 launch: Some(launch),
             },
             label,
@@ -745,7 +748,9 @@ fn an_agent_launch_names_its_permission_in_one_line() {
 
 /// Launch and Restart cards explain trust without making the user interpret command flags. Only Codex (Farhelm)
 /// needs the same warning for false and unset, since either can let Codex save folder trust.
-/// Restart must explain the original launch even if the current switch has changed.
+/// Claude (Farhelm) needs the current switch even on Restart. Resuming can
+/// also cost money, so the warning belongs above the command. Other Restart cards
+/// explain the original launch even if the current switch has changed.
 #[test]
 fn launch_and_restart_cards_explain_stored_workspace_trust() {
     for &harness in LaunchHarness::ALL {
@@ -776,6 +781,9 @@ fn launch_and_restart_cards_explain_stored_workspace_trust() {
                 ),
                 (
                     ApprovalAction::Restart {
+                        folder: harness
+                            .requires_claude_consent()
+                            .then(|| "/bound\nfolder".into()),
                         target: unknown("s"),
                         stop_if_running: false,
                         launch: Some(launch.clone()),
@@ -786,7 +794,23 @@ fn launch_and_restart_cards_explain_stored_workspace_trust() {
                      Later Codex sessions can then load the project's settings.",
                 ),
             ] {
-                let trust: Vec<_> = chips(&facts(&action))
+                let card = facts(&action);
+                if matches!(action, ApprovalAction::Restart { .. }) {
+                    assert_eq!(
+                        card.contains(&value("folder", "/bound\nfolder")),
+                        harness.requires_claude_consent()
+                    );
+                }
+                assert_eq!(
+                    card.first()
+                        == Some(&Fact::Words(
+                            "risk",
+                            crate::session_list::restart::CLAUDE_WARNING
+                        )),
+                    harness.requires_claude_consent()
+                        && matches!(action, ApprovalAction::Restart { .. })
+                );
+                let trust: Vec<_> = chips(&card)
                     .into_iter()
                     .map(|row| (row.trust, row.trust_description()))
                     .collect();
@@ -794,6 +818,12 @@ fn launch_and_restart_cards_explain_stored_workspace_trust() {
                     assert!(trust.is_empty(), "shells have no permissions row");
                 } else {
                     let expected = match workspace_trust {
+                        Some(true) if harness.requires_claude_consent() => (
+                            Some("Trusted workspace"),
+                            Some(
+                                "Requires folder trust in Settings → Agents → Claude Code, even on Restart. Project hooks, commands and servers can run without asking.",
+                            ),
+                        ),
                         Some(true) => (Some("Trusted workspace"), Some(explanation)),
                         Some(false) | None if crate::harness::codex_can_save_trust(harness) => {
                             (Some("Codex decides"), Some(codex_warning))
@@ -1070,6 +1100,7 @@ fn command_cards_explain_what_runs_before_goal_consent() {
         prompt: Some("first message".into()),
     };
     let restart = ApprovalAction::Restart {
+        folder: None,
         target: unknown(&reference("target")),
         stop_if_running: false,
         launch: Some(launch.clone()),
@@ -1427,6 +1458,7 @@ fn restart_heading_and_waiting_label_follow_the_launch() {
         ),
     ] {
         let action = ApprovalAction::Restart {
+            folder: None,
             target: unknown(&reference("target")),
             stop_if_running: false,
             launch,
@@ -1473,6 +1505,7 @@ fn direct_agent_cards_show_the_start_command_and_explain_protocol_resume() {
     ] {
         launch.validate_new().expect("a valid direct launch");
         let restart = ApprovalAction::Restart {
+            folder: None,
             target: unknown(&reference("target")),
             stop_if_running: false,
             launch: Some(launch.clone()),
@@ -1505,6 +1538,7 @@ fn direct_agent_cards_show_the_start_command_and_explain_protocol_resume() {
 #[test]
 fn a_restart_with_a_resume_command_shows_only_that_command() {
     let action = ApprovalAction::Restart {
+        folder: None,
         target: unknown("s"),
         stop_if_running: true,
         launch: Some(SessionLaunch::Legacy {
@@ -1522,6 +1556,7 @@ fn a_restart_with_a_resume_command_shows_only_that_command() {
     );
     assert!(rows.contains(&Fact::Words("if busy", "stop it first")));
     let unknown_launch = ApprovalAction::Restart {
+        folder: None,
         target: unknown("s"),
         stop_if_running: false,
         launch: None,
@@ -1532,6 +1567,7 @@ fn a_restart_with_a_resume_command_shows_only_that_command() {
     assert!(chips(&rows).is_empty());
 
     let yolo_restart = ApprovalAction::Restart {
+        folder: None,
         target: unknown("s"),
         stop_if_running: false,
         launch: Some(
@@ -1582,6 +1618,7 @@ fn a_restart_that_may_start_fresh_shows_both_commands() {
     };
     let boxes = |launch: SessionLaunch| -> Vec<Fact> {
         facts(&ApprovalAction::Restart {
+            folder: None,
             target: unknown("s"),
             stop_if_running: false,
             launch: Some(launch),
@@ -2895,6 +2932,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
         ),
         (
             ApprovalAction::Restart {
+                folder: None,
                 target: target.clone(),
                 stop_if_running: false,
                 launch: Some(codex.clone()),

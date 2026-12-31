@@ -16,13 +16,16 @@ pub(super) fn command(
     if !Path::new(cwd).is_absolute() || argv.is_empty() {
         return None;
     }
+    // The shared shell also probes terminal agents. Match agent_host_child_env
+    // before login files choose a PATH based on the advertised terminal.
+    shell.env_remove("TERM").env_remove("COLORTERM");
     // Restore the directory and PATH after the rc files have run. Strip
     // session credentials both on entry and at exec in case startup set
     // them again. Wait for the marker before putting anything on stdin.
     crate::launch::scrub_session_identity(&mut shell);
     shell.env_remove(crate::recipe_credentials::CODEX_ENDPOINT_TOKEN_ENV);
     let check = r#"cd -P "$1" && export PATH="$2${PATH:+:$PATH}" &&
-        unset FARHELM_SESSION_TOKEN FARHELM_SUPERVISOR_SOCK FARHELM_CODEX_ENDPOINT_TOKEN &&
+        unset TERM COLORTERM FARHELM_SESSION_TOKEN FARHELM_SUPERVISOR_SOCK FARHELM_CODEX_ENDPOINT_TOKEN &&
         shift 2 && printf '\000' && exec "$@""#;
     let args = [check, "sh", cwd, bin_dir.to_str()?]
         .into_iter()

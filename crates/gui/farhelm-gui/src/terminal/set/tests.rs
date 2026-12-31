@@ -9640,6 +9640,7 @@ fn attach_direct_holding(
             farhelm_proto::direct_agent::DirectAgentOutput::Snapshot(
                 farhelm_proto::direct_agent::DirectAgentSnapshot {
                     conversation: 0,
+                    unexpected_reset: false,
                     phase,
                     run: farhelm_proto::FailedRun::Id(run),
                     meta: farhelm_proto::direct_agent::SessionMeta::default(),
@@ -9688,6 +9689,7 @@ fn queue(texts: &[&str], first: u64) -> Vec<farhelm_proto::direct_agent::QueuedP
         .iter()
         .zip(first..)
         .map(|(text, id)| farhelm_proto::direct_agent::QueuedPrompt {
+            synthetic: false,
             checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
                 text,
                 &[],
@@ -9891,6 +9893,7 @@ fn echo(text: &str) -> Vec<farhelm_proto::direct_agent::DirectAgentOutput> {
     use farhelm_proto::direct_agent::DirectAgentOutput;
     vec![
         DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: text.to_owned(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -13310,6 +13313,7 @@ fn reboot_queue_excludes_returns_by_id(cx: &mut TestAppContext) {
                 record: Vec::new(),
                 undelivered: vec![Undelivered {
                     prompt_id: "1".into(),
+                    synthetic: false,
                     text: Some("same".into()),
                     attachments: Vec::new(),
                     missing_files: 0,
@@ -13436,6 +13440,7 @@ fn reboot_queue_filters_only_the_new_attachments_returns(cx: &mut TestAppContext
         accepted: 3,
         record: Vec::new(),
         undelivered: vec![Undelivered {
+            synthetic: false,
             prompt_id: id.into(),
             text: Some("same".into()),
             attachments: Vec::new(),

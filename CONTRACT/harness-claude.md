@@ -1,9 +1,12 @@
 +++
 kind = "harness"
-scope = "Claude Code: model and effort choices, Guarded flags, trust switch editing Claude's settings file and its removal, positional conversation capture with Stop hook and transcript check"
+scope = "Claude Code: model and effort choices, Guarded, SDK consent and folder trust, terminal trust edits and conversation capture"
 +++
 
 # Claude Code
+
+Claude (Farhelm) runs the installed Claude Code through the Agent SDK. Its conversation reports and permission requests
+follow the direct-agents rules. The hooks, transcript checks and trust file edits below apply only to terminal Claude.
 
 Claude Code's launch flags, credentials setup, the opt-in workspace trust edit, and the Claude-specific rules of
 conversation tracking. Farhelm supplies Claude only API endpoint credentials, never a subscription login or OAuth token
@@ -16,35 +19,36 @@ R-ANTM3, in the launch-agent-options part, lists every harness's Guarded flags.
 
 **Launch and credentials**
 
-- R-01MKA: Offer Fable, Opus, Sonnet, custom IDs and five efforts via flags or SDK.
+- R-01MKA: Offer Fable, Opus, Sonnet, custom IDs and five efforts via flags or SDK. Claude (Farhelm) borrows the
+  catalog. A model alone selects terminal Claude.
 - R-7GQP7: Claude Code authenticates directly with a consumer subscription, unmodified.
-- R-K9KZ9: For a tokenless Claude API endpoint, Farhelm sets `ANTHROPIC_AUTH_TOKEN` to the fixed placeholder
-  `farhelm-tokenless` so Claude Code sends turns without prompting for sign-in. The endpoint receives
-  `Authorization: Bearer farhelm-tokenless` and must ignore it (accepted caveat, unlike Codex under R-0ZXXC).
-- R-BEPWX: On each host made from a recipe, Farhelm adds Claude Code's missing first-run setting to the default
-  ~/.claude.json once, in both credential modes (None and API endpoint); existing choices win; R-AHMF8 allows this edit.
-- R-DJAXT: For disposable session hosts, setup also seeds the missing home-directory workspace trust entry for Claude;
-  R-AHMF8 allows this edit.
-- R-3TB7V: On upgrade, Farhelm removes the three legacy keys from ~/.claude/settings.json once, and only when a previous
-  Farhelm delivery stamped that file; R-AHMF8 allows this cleanup.
-- R-C9DAM: Claude Code on Linux was observed to read BROWSER as an executable name, so Farhelm's BROWSER template does
-  not forward its opener; its agents can call `farhelm agent open-url` directly (known gap).
+- R-K9KZ9: For tokenless Claude endpoints set `ANTHROPIC_AUTH_TOKEN=farhelm-tokenless`. The endpoint must ignore
+  `Authorization: Bearer farhelm-tokenless` (accepted caveat).
+- R-BEPWX: On each recipe host seed only the missing first-run setting in default ~/.claude.json once in either
+  credential mode (R-AHMF8).
+- R-DJAXT: On disposable session hosts also seed missing Claude home trust (R-AHMF8).
+- R-3TB7V: On upgrade remove the three legacy keys once from ~/.claude/settings.json only if Farhelm stamped it
+  (R-AHMF8).
+- R-C9DAM: Linux Claude has treated BROWSER as an executable name, breaking template forwarding. Agents can call
+  `farhelm agent open-url` directly.
 
 **Workspace trust**
 
-- R-83Q6H: Settings → Agents → Claude Code has an off-by-default switch to answer Claude's trust question for structured
-  Claude launches in any directory outside the home checks; the edit is best effort and can be skipped (R-H5FQP,
-  R-AMEWY).
-- R-H5FQP: On hosts that follow Settings the Claude trust edit is opt-in; it is best effort on every host.
-- R-B1YP7: For agents whose trust needs a change to their own settings file, Farhelm applies trust at that agent's
-  launch, after preparing the working directory.
-- R-5CP6T: Changing the Claude trust switch does not invalidate an already displayed path preview.
-- R-CF5ZA: The Claude trust help leads with the mechanism: Claude has no supported switch, so Farhelm edits Claude's
-  settings file (normally ~/.claude.json), which also holds sign-in and state.
+- R-VMD4Q: Only the user can enable Claude (Farhelm) per helm (default off, R-XAMK5). Disabling it blocks starts and
+  resumes but leaves running sessions and reattachment alone.
+- R-83Q6H: Folder trust defaults off. It permits a best-effort terminal edit. Claude (Farhelm) requires it on every
+  start and resume without editing trust. Pin the resolved folder through approval and launch. Before project code runs
+  refuse home, its ancestors and uncertain trust, even if Claude already trusts the folder.
+- R-H5FQP: Claude trust edits are opt-in on hosts that follow Settings and best effort everywhere.
+- R-B1YP7: Apply file-based trust at agent launch after preparing the working directory.
+- R-5CP6T: Changing Claude trust leaves path previews valid.
+- R-CF5ZA: Lead trust help with the terminal settings edit and the sign-in and state it touches. Terminal Claude can
+  still ask about trust. Claude (Farhelm) cannot. Explain in Settings and at launch that project hooks, commands and
+  servers may run without asking.
 - R-RBSN0: The Claude trust caution explains the unlocked exit-save race, possible future vendor changes, and that
   continued safety cannot be promised (accepted limits).
-- R-0E0D6: Trust that Farhelm grants allows the repository's hooks and commands just as answering Yes does.
-- R-7B6RE: The Claude trust edit changes only that directory's trust key, by atomic replacement.
+- R-0E0D6: Granting trust permits repository hooks and commands just like Yes.
+- R-7B6RE: Atomically replace the file changing only that folder's trust key.
 - R-N049R: Farhelm waits on Claude's advisory lock and never takes over a stale one; a writer stalled past Claude's
   stale-lock threshold can still lose an update (accepted).
 - R-40REP: The launch-time edit never adds trust for the session's home or its parents (root included); if the exact
@@ -54,8 +58,7 @@ R-ANTM3, in the launch-agent-options part, lists every harness's Guarded flags.
 - R-MMSDP: A launch or Delete never fails because the Claude trust edit failed.
 - R-TG45F: Trust added on a new managed checkout's initial Claude launch is removed, best effort, at archive or
   missing-retirement; other trust edits stay.
-- R-GBBY9: A structured Claude launch that creates a fresh checkout and applies trust records the trust entry for
-  removal at archive.
+- R-GBBY9: Record trust added by structured Claude at checkout creation for removal at archive.
 
 **Conversation capture**
 
@@ -148,11 +151,28 @@ value as an executable name.
 
 enforced_by: review
 
+### R-VMD4Q: Consent to use the SDK
+
+Ask in Settings or on first interactive use, with Cancel selected. Explain whose account Claude uses, possible charges
+and the subscription risk the user accepts (R-XAMK5). Preserve the draft. A template, import, approval or trust setting
+cannot grant consent. While disabled, refuse unattended starts and resumes before stopping anything and point to
+Settings → Agents → Claude Code → Allow Claude (Farhelm). Once enabled, ordinary approval and restart checks still
+apply.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::claude_direct_requires_explicit_account_consent,
+test:crates/farhelm-helm/src/store/config_bundle.rs::claude_direct_consent_never_travels,
+test:crates/farhelm-helm/src/sessions_tests.rs::claude_restart_binds_the_saved_launch_and_checks_current_consent, review
+
 ### R-83Q6H: Claude's trust switch
 
-The home-directory checks are R-40REP.
+Settings → Agents → Claude Code controls folder trust. The terminal edit follows R-40REP, R-H5FQP and R-AMEWY. For
+Claude (Farhelm), pin the resolved destination folder through approval and launch. Refuse home and its ancestors,
+missing trust or uncertainty before project code runs, even if Claude already trusts that folder. Check the current
+switch even on a saved launch (R-QWGG7).
 
 enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::trust_agents_are_listed_at_their_own_numbers,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::claude_readiness_binds_the_wrapped_command,
+test:crates/farhelm-helm/src/launches.rs::claude_admission_rechecks_both_switches,
 test:crates/farhelm-supervisor/src/launch.rs::claude_trust_launch_is_opt_in_and_best_effort_after_ready
 
 ### R-H5FQP: Opt-in, and best effort everywhere
@@ -173,7 +193,9 @@ enforced_by: review
 
 ### R-CF5ZA: The trust help names the mechanism
 
-The settings file also holds sign-in, settings and per-directory state.
+Lead with the terminal mechanism. Claude has no supported switch, so Farhelm edits the settings file (normally
+~/.claude.json), which also holds sign-in and per-directory state. Terminal Claude can still ask. Claude (Farhelm)
+cannot. Explain in Settings and at launch that project hooks, commands and servers may run without asking.
 
 enforced_by: review
 

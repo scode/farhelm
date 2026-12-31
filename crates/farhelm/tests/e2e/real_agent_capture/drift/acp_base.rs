@@ -407,6 +407,7 @@ pub(super) async fn prompt(viewer: &mut DirectViewer, text: &str) -> DriftResult
             &DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: text.into(),
                 attachments: vec![],
                 recordings: Vec::new(),

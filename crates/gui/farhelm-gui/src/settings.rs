@@ -677,7 +677,8 @@ pub(crate) fn claude_allowed(cx: &App) -> bool {
 /// open and pressing Enter on the initial answer leaves the preference alone.
 pub(crate) fn ask_claude_consent(
     subject: crate::layers::Subject,
-    stored: impl FnOnce(&mut App) + 'static,
+    home_on_escape: bool,
+    stored: impl FnOnce(Mark, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -699,6 +700,14 @@ pub(crate) fn ask_claude_consent(
     .starts_on_cancel()
     .keeps_focus_on_empty_click();
 
+    // Only a Restart from the session header sends Escape home.
+    // Explicit Cancel always returns to the opener.
+    let question = if home_on_escape {
+        question.returns_home_on_escape()
+    } else {
+        question
+    };
+
     // A retry gets a new attempt. Only the first successful save can resume
     // the original action, and only while its question still belongs to it.
     let layer = Rc::new(Cell::new(None));
@@ -709,6 +718,9 @@ pub(crate) fn ask_claude_consent(
         Some(subject),
         &Mark::take(cx),
         move |(), attempt, window, cx| {
+            // The user can move on while this write is pending. A retry is
+            // another answer, so date the launch from this attempt (R-C6E1B).
+            let accepted = Mark::take(cx);
             let Some(operations) = session::current_operations(cx) else {
                 return attempt.failed("Connection reset. Try again.", cx);
             };
@@ -733,7 +745,7 @@ pub(crate) fn ask_claude_consent(
                     let open = layer.get().is_some_and(|id| handle.update(cx, |_,window,cx| layers::is_open(id,window,cx)).unwrap_or(false));
                     attempt.succeeded(cx);
                     if open && let Some(resume) = stored.take() {
-                        cx.defer(resume);
+                        cx.defer(move |cx| resume(accepted, cx));
                     }
                 })
             });
@@ -1956,7 +1968,13 @@ impl SettingsDialog {
                     if let Some(dialog) = weak.upgrade()
                         && dialog.update(cx, |dialog, cx| dialog.may_ask_consent(choice.id(), cx))
                     {
-                        ask_claude_consent(layers::Subject::of(&dialog), |_| {}, window, cx);
+                        ask_claude_consent(
+                            layers::Subject::of(&dialog),
+                            false,
+                            |_, _| {},
+                            window,
+                            cx,
+                        );
                     }
                     return;
                 }

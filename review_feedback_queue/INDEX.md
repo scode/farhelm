@@ -783,7 +783,7 @@ consequences.
   Save stores the earlier choices (`templates/save.rs:36`).
 
 - [`failed-session-refresh-looks-healthy.md`](failed-session-refresh-looks-healthy.md) — A connected host can show
-  outdated sessions and a green permission shield while a refresh is pending or after it fails.
+  outdated sessions without warning in the sidebar when the list fails to refresh.
 
 - [`recording-hide-before-failure.md`](recording-hide-before-failure.md) — A Hide press begun on “saved” can dismiss the
   first failed-save warning unseen
@@ -4819,9 +4819,6 @@ consequences.
 - [`late-open-restores-reaped-tab.md`](late-open-restores-reaped-tab.md) — A short-lived shell can leave a dead tab in
   the strip until the next poll even after the host has reported its exit.
 
-- [`refresh-after-epoch-check.md`](refresh-after-epoch-check.md) — On a host without an installation identity, a stopped
-  session can reappear as running or a closed tab come back until another refresh.
-
 - [`reversed-filter-callbacks.md`](reversed-filter-callbacks.md) — After two quick changes, status sounds can go quiet
   and the window can show the wrong filter name for an empty list and no longer recognize when the open session
   disappears.
@@ -6219,12 +6216,6 @@ consequences.
 
 - [`original-format-fourteen-fixtures.md`](original-format-fourteen-fixtures.md) — Later commit replaced eleven frozen
   format 14 checkpoint blobs and lost the original adoption checks
-
-- [`restart-late-permission-reply.md`](restart-late-permission-reply.md) — A delayed permission reply can put the
-  previous run’s warnings on a restarted session
-
-- [`rename-stale-shield.md`](rename-stale-shield.md) — A delayed Rename reply can remove a newer warning and briefly
-  return the shield to green
 
 - [`permission-refresh-tab-test.md`](permission-refresh-tab-test.md) — Tab update masks missing permission-specific
   refresh invalidation in the late-reply test

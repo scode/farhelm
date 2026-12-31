@@ -93,8 +93,9 @@ report goes through in the `CONTRACT.md` of `crates/farhelm-supervisor/src/servi
   the capture too, R-XV9Y4).
 - R-W4EKP: Plain Restart and capture use the saved custom-agent launch, even after the helm edits or deletes its
   registration.
-- R-JVJKA: The Claude saved-transcript check assumes the supervisor sees Claude's filesystem; behind a home-remapping
-  wrapper, Restart without a recorded finished turn starts fresh, with a notification (known gap; see R-KFY26).
+- R-JVJKA: The terminal Claude saved-transcript check assumes the supervisor sees Claude's filesystem; behind a
+  home-remapping wrapper, Restart without a recorded finished turn starts fresh, with a notification (known gap; see
+  R-KFY26).
 - R-NMG3V: `SessionInfo::terminal_missing` is set when the supervisor holds no agent terminal or its host is known gone;
   an unreadable terminal, or an exited agent whose terminal holds output, keeps it clear.
 

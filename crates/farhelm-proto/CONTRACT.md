@@ -110,7 +110,8 @@ supervisor use the protocol; they live here because both ends must agree on them
   additive; any new field on a strictly decoded type, new tagged variant, or required field requires a bump once shipped
   (R-62WE3; strict types in detail).
 - R-BHMV9: The protocol version bumps for any incompatible change to frames, messages or relied-on behavior, including a
-  serde-additive field that is semantically load-bearing.
+  serde-additive field that is semantically load-bearing. Only Linux x86-64 supervisors advertise Claude (Farhelm)
+  support. Require explicit true before approval. This does not establish installed prerequisites.
 - R-62WE3: Once a protocol version has shipped, a new tagged variant, a required field, a new field on a strictly
   decoded type (R-GHG95), or a non-additive edit (such as making a field nullable) needs a version of its own; an
   additive field on a tolerantly decoded type (R-GHG95) does not.
@@ -421,7 +422,12 @@ example (a peer that ignores it displaces a client it was asked to leave alone, 
 tolerance is why such a bump is required, not why it is unnecessary. A needed bump is routine, never a downside to
 design around (R-Y8JWQ).
 
-enforced_by: review
+The helm relies on the supervisor's hello to check platform support before offering Claude (Farhelm) approval. Only a
+Linux x86-64 supervisor sends `claude_direct_supported: true`. Absence means unsupported. This does not promise that
+Node, the SDK or the CLI is installed.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::hello_requires_explicit_claude_direct_support,
+test:crates/farhelm-supervisor/src/service/connection.rs::supervisor_hello_carries_a_real_stable_host_identity, review
 
 ### R-62WE3: Shipped versions take only additive fields
 

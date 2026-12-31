@@ -682,6 +682,8 @@ pub struct SessionListing<T = SessionInfo> {
 pub struct PeerHello {
     pub build_version: String,
     pub host_identity: Option<String>,
+    /// Valid only for this connection. A replacement may run a different build.
+    pub claude_direct_supported: bool,
 }
 
 /// What an attached terminal receives from the supervisor side.
@@ -1204,6 +1206,8 @@ pub struct CreateExtras {
     pub extra_instructions: Option<String>,
     /// Literal one-time first message, excluded from reusable launch settings.
     pub prompt: Option<String>,
+    /// Allowing an agent's request doesn't make its message human input.
+    pub synthetic_prompt: bool,
     /// A one-time command, never recorded in reusable session launch settings.
     pub named_start: Option<farhelm_proto::NamedConversationStart>,
     /// See [`SupervisorClient::create_session_with_key`].
@@ -1917,10 +1921,12 @@ impl SupervisorClient {
             ControlMsg::Hello {
                 build_version,
                 host_identity,
+                claude_direct_supported,
                 ..
             } => PeerHello {
                 build_version,
                 host_identity,
+                claude_direct_supported,
             },
             other => bail!("handshake returned a non-hello reply: {other:?}"),
         };
@@ -3442,6 +3448,7 @@ impl SupervisorClient {
                     req_id,
                     inherit_agent: false,
                     cwd: cwd.to_string(),
+                    synthetic_prompt: extras.synthetic_prompt,
                     prompt: extras.prompt,
                     launch: Some(launch),
                     title,

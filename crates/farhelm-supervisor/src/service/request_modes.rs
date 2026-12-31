@@ -215,6 +215,7 @@ declare_execution_classes! {
             bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
+            synthetic_prompt: false,
             prompt: None,
             req_id: c.req_id,
             named_start: None,

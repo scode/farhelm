@@ -2333,10 +2333,8 @@ async fn create_for_agent(
             agent_wrapper_supplied,
             source: None,
         },
-        named_start.as_ref().map(|start| NamedApproval {
-            start,
-            composition_incarnation,
-        }),
+        composition_incarnation,
+        named_start.as_ref(),
     )
     .await?;
     #[cfg(test)]
@@ -2516,6 +2514,7 @@ async fn create_checkout_for_agent(
                         agent_wrapper_supplied: recovery.agent_wrapper_supplied,
                         source: None,
                     },
+                    Some(claim.incarnation),
                     None,
                 )
                 .await?
@@ -2589,6 +2588,7 @@ async fn create_checkout_for_agent(
             agent_wrapper_supplied: resolution.agent_wrapper_supplied,
             source: None,
         },
+        Some(claim.incarnation),
         None,
     )
     .await?
@@ -2839,12 +2839,36 @@ struct ApprovedLaunch {
     wrapper_approved: bool,
 }
 
-/// A named start can run a command during approval. Carry the same
-/// connection precondition that dispatch will apply to the eventual create.
-#[derive(Clone, Copy)]
-struct NamedApproval<'a> {
-    start: &'a farhelm_proto::NamedConversationStart,
-    composition_incarnation: Option<u64>,
+/// A reconnect invalidates the folder or session the card would describe.
+/// Report a retryable refusal even if the replacement is already connected.
+fn check_card_target(state: &AppState, host: HostId, expected: Option<u64>) -> anyhow::Result<()> {
+    if state.manager.status(host).map(|status| status.incarnation) != expected {
+        return Err(crate::SupervisorError::helm(
+            ErrorKind::Unavailable,
+            "The launch host changed. Try again.".into(),
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// A card describes a resolved launch. If trust was off at resolution,
+/// turning it on during a checkout preview can't supply the missing folder
+/// binding or warning (R-HMFAM). Drafts elsewhere still need the ordinary
+/// endpoint check before they have a resolved selection.
+async fn check_card_launch(
+    state: &AppState,
+    host: HostId,
+    launch: &farhelm_proto::SessionLaunch,
+) -> anyhow::Result<()> {
+    if launch
+        .agent_selection()
+        .is_some_and(|s| s.harness.requires_claude_consent())
+    {
+        crate::sessions::check_claude_dispatch(state, host, launch).await
+    } else {
+        crate::sessions::check_launch_endpoint(state, host, launch).await
+    }
 }
 
 /// The gate in front of every new session an agent asks for: the agent YOLO
@@ -2865,9 +2889,15 @@ async fn approve_launch(
     origin: AgentOrigin,
     asking_session: &str,
     approval: LaunchApproval,
-    named_start: Option<NamedApproval<'_>>,
+    composition_incarnation: Option<u64>,
+    named_start: Option<&farhelm_proto::NamedConversationStart>,
 ) -> anyhow::Result<ApprovedLaunch> {
-    crate::sessions::check_launch_endpoint(state, approval.host, &approval.launch).await?;
+    // Bind the card to the destination before checking its capabilities.
+    // A registry row can be retargeted while policy reads are in flight.
+    let host = approval.host;
+    let target_before = composition_incarnation
+        .or_else(|| state.manager.status(host).map(|status| status.incarnation));
+    check_card_launch(state, approval.host, &approval.launch).await?;
     let wrapper_card = matches!(
         crate::yolo_guard::check_agent_wrapper(
             state,
@@ -2878,18 +2908,14 @@ async fn approve_launch(
         .await?,
         crate::yolo_guard::AgentVerdict::ApprovalRequired
     );
-    let host = approval.host;
     let own_host_session_action = host == origin.host && approval.source_on_origin_host;
     let launch = approval.launch.clone();
     let agent_wrapper_supplied = approval.agent_wrapper_supplied;
-    // The target as the card names it: the connection serving its registry
-    // row now. A row can be retargeted or adopt a new install while the user
-    // takes their time, and the approval was for the machine on the card.
-    let target_before = state.manager.status(host).map(|status| status.incarnation);
     // Looking up a goal can execute a wrapper. Authorize the exact launch
     // first, then ask separately about work that can start without a prompt.
     let deadline = state.approvals.deadline();
     let authorize = async |action| {
+        check_card_target(state, host, target_before)?;
         approved_until(
             state,
             origin,
@@ -2907,7 +2933,7 @@ async fn approve_launch(
                     .into(),
             )));
         }
-        crate::sessions::check_launch_endpoint(state, host, &launch).await?;
+        check_card_launch(state, host, &launch).await?;
         crate::yolo_guard::check_agent_approved(
             state,
             host,
@@ -2917,14 +2943,10 @@ async fn approve_launch(
         )
         .await
     };
-    let goal_consent = if let Some(NamedApproval {
-        start: named,
-        composition_incarnation,
-    }) = named_start
+    let goal_consent = if let Some(named) = named_start
         && launch.agent_kind().requires_goal_inspection()
     {
         let (claim, client) = crate::sessions::host_client(state, host)?;
-        crate::precondition::incarnation_holds(&claim, composition_incarnation)?;
         crate::precondition::incarnation_holds(&claim, target_before)?;
         authorize(
             approval
@@ -2966,8 +2988,7 @@ async fn approve_launch(
         }
         Some(result)
     } else {
-        authorize(approval.into_action(named_start.map(|named| named.start), wrapper_card, None))
-            .await?;
+        authorize(approval.into_action(named_start, wrapper_card, None)).await?;
         None
     };
     Ok(ApprovedLaunch {
@@ -3353,9 +3374,10 @@ fn restart_needs_stop_consent() -> anyhow::Error {
     .into()
 }
 
-/// A plain Restart can run only the stored command. It needs no new
-/// YOLO check (R-8TVE4), but the asking host still
-/// needs permission to run it, including for the goal check.
+/// Plain Restart can run only the stored command. It needs no new YOLO
+/// check (R-8TVE4). The asking host still needs permission to run it,
+/// including for the goal check. Neither a stored command nor an Allow
+/// substitutes for current SDK consent and folder trust (R-QWGG7).
 async fn agent_restart(
     state: &AppState,
     origin: AgentOrigin,
@@ -3377,7 +3399,7 @@ async fn agent_restart(
         "start a new session with another agent or command",
         Some("Start a new session with --agent grok-build."),
     )?;
-    crate::sessions::check_launch_endpoint(state, target.host, &info.launch).await?;
+    check_card_launch(state, target.host, &info.launch).await?;
     // The cache can lag in either direction. Only refuse early for a
     // resumable target (R-CRBR1). Without Resume the flag wouldn't help.
     if !stop_if_running
@@ -3386,6 +3408,26 @@ async fn agent_restart(
     {
         return Err(restart_needs_stop_consent());
     }
+    // Show the folder bound to this launch. Resolving its alias again could point elsewhere.
+    let folder = if info
+        .launch
+        .agent_selection()
+        .is_some_and(|s| s.harness.requires_claude_consent())
+    {
+        Some(
+            info.canonical_cwd
+                .clone()
+                .filter(|path| !path.is_empty())
+                .ok_or_else(|| {
+                    crate::SupervisorError::helm(
+                        ErrorKind::Unavailable,
+                        "Farhelm can't verify the session's folder. Nothing was restarted.".into(),
+                    )
+                })?,
+        )
+    } else {
+        None
+    };
     let description =
         crate::approvals::describe_session_with_info(state, target, &claim.entry_uuid, Some(&info))
             .await;
@@ -3400,6 +3442,7 @@ async fn agent_restart(
         )
     };
     let authorize = async |action| {
+        check_card_target(state, target.host, Some(claim.incarnation))?;
         approved_until(
             state,
             origin,
@@ -3416,12 +3459,13 @@ async fn agent_restart(
         if cached_launch(state, target).await.as_ref() != Some(&shown) {
             return Err(anyhow::Error::new(changed()));
         }
-        crate::sessions::check_launch_endpoint(state, target.host, &shown).await?;
+        check_card_launch(state, target.host, &shown).await?;
         let (current, _) = crate::sessions::host_client(state, target.host)?;
         crate::precondition::incarnation_holds(&current, Some(claim.incarnation))
     };
     authorize(ApprovalAction::Restart {
         target: description.clone(),
+        folder,
         stop_if_running,
         launch: Some(shown.clone()),
     })
@@ -3461,13 +3505,14 @@ async fn agent_restart(
     } else {
         None
     };
+    #[cfg(test)]
+    state.approvals.hold_at_host_write_gate(target.host).await;
     let (claim, info) = crate::sessions::do_restart_session(
         state,
         target,
         stop_if_running,
-        None,
-        false,
-        Some(shown),
+        claim.incarnation,
+        shown,
         goal_consent,
     )
     .await
@@ -3494,8 +3539,8 @@ async fn agent_restart(
     ))
 }
 
-/// Take the launch, offer and work reading from one row on the resolved
-/// entry. Another entry's equal suffix cannot supply any of them.
+/// Take the launch, bound folder, offer and work reading from one row on
+/// the resolved entry. Another entry's equal suffix cannot supply any of them.
 async fn cached_restart_target(
     state: &AppState,
     key: &SessionKey,
@@ -3598,6 +3643,7 @@ async fn dispatch_agent_create(
             &claim,
             &client,
             crate::sessions::CreateSpec {
+                expected_cwd: None,
                 bulk_replace: None,
                 prompt: resolution.prompt,
                 named_start: dispatch.named_start,
@@ -4891,6 +4937,7 @@ async fn clone_for_agent(
                     .await,
             ),
         },
+        Some(claim.incarnation),
         None,
     )
     .await?
@@ -4932,6 +4979,7 @@ async fn clone_for_agent(
             &claim,
             &client,
             crate::sessions::CreateSpec {
+                expected_cwd: None,
                 goal_consent: None,
                 bulk_replace: None,
                 prompt: None,
@@ -10236,6 +10284,7 @@ mod tests {
     #[derive(Debug, Clone)]
     struct SeenCreate {
         setup_persistent_hooks: bool,
+        synthetic_prompt: bool,
         prompt: Option<String>,
         cwd: String,
         launch: Option<farhelm_proto::SessionLaunch>,
@@ -10345,6 +10394,7 @@ mod tests {
                     }
                     ControlMsg::CreateSession {
                         setup_persistent_hooks,
+                        synthetic_prompt,
                         prompt,
                         named_start: None,
                         req_id,
@@ -10357,6 +10407,7 @@ mod tests {
                     } => {
                         recorded.lock().expect("seen mutex").push(SeenCreate {
                             setup_persistent_hooks,
+                            synthetic_prompt,
                             prompt,
                             cwd: cwd.clone(),
                             launch: launch.clone(),
@@ -13722,7 +13773,7 @@ mod tests {
     }
 
     /// A trusted directory answer belongs to the connection that checked it.
-    /// Even after approval, dispatch refuses a successor connection that
+    /// Neither approval nor dispatch may use a successor connection that
     /// could have a different directory at that path.
     #[farhelm_testtrace::test]
     async fn ordinary_agent_create_dispatch_rechecks_the_composition_incarnation() {
@@ -13809,6 +13860,48 @@ mod tests {
             current.client.as_ref().unwrap().connection_id(),
             client.connection_id()
         );
+        // Exercise the actual gate with a viewer and no shortcut. A stale
+        // folder should produce an immediate retry, never a request to Allow.
+        h.store
+            .set_commands_without_asking(local, false)
+            .await
+            .unwrap();
+        let _gui = h.manager.ui_seat().hold();
+        let approval = LaunchApproval {
+            verb: LaunchVerb::Create,
+            prompt: None,
+            host: remote,
+            source_on_origin_host: true,
+            host_name: resolved.host_name.clone(),
+            cwd: resolved.resolution.cwd.clone(),
+            repo: None,
+            title: None,
+            launch: resolved.resolution.launch.as_launch().clone(),
+            agent_wrapper_supplied: false,
+            source: None,
+        };
+        let result = tokio::time::timeout(
+            RESPONDER_JOIN_BUDGET,
+            approve_launch(
+                &h.state,
+                origin,
+                "asker",
+                approval,
+                Some(claim.incarnation),
+                None,
+            ),
+        )
+        .await
+        .expect("stale composition must not wait for a card");
+        let Err(error) = result else {
+            panic!("approved a stale folder")
+        };
+        assert_eq!(
+            crate::error_kind(&error),
+            ErrorKind::Unavailable,
+            "{error:#}"
+        );
+        assert!(h.state.approvals.list().is_empty());
         let refused = dispatch_agent_create(
             &h.state,
             origin,
@@ -14647,10 +14740,8 @@ mod tests {
                 origin,
                 "asker",
                 approval,
-                Some(NamedApproval {
-                    start: &named,
-                    composition_incarnation: state.manager.status(host).map(|row| row.incarnation),
-                }),
+                state.manager.status(host).map(|row| row.incarnation),
+                Some(&named),
             )
             .await
         });
@@ -14849,6 +14940,508 @@ mod tests {
             assert_eq!(sent_prompt, shown_prompt);
             assert!(!serde_json::to_string(reusable).unwrap().contains(ID));
         }
+    }
+
+    /// Use an ordinary folder so a managed checkout's prior approval
+    /// cannot authorize a retry.
+    fn claude_folder_create(intent_key: Option<String>) -> AgentVerb {
+        use farhelm_proto::launcher::{LauncherKind, TemplateDestination, TemplateFields};
+        AgentVerb::Create {
+            conversation: None,
+            host: Some("user@builder".into()),
+            templates: vec![],
+            edits: TemplateFields {
+                kind: Some(LauncherKind::Agent),
+                agent: Some(farhelm_proto::LaunchHarness::ClaudeDirect),
+                permissions: Some(Some(farhelm_proto::LaunchPermission::Guarded)),
+                destination: Some(TemplateDestination::Folder("/work".into())),
+                ..Default::default()
+            },
+            intent_key,
+            confirm_yolo: false,
+            spawn: None,
+        }
+    }
+
+    /// A disabled Claude launch must never reach a card. Once enabled, the
+    /// folder on the card is pinned, but Allow cannot undo a trust revocation.
+    #[farhelm_testtrace::test]
+    async fn claude_create_checks_policy_before_and_after_approval() {
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let (creates, reads) =
+            spawn_create_responder_with_directory(peer, None, None, false, Some("/pinned"));
+        let (h, local, _) = creating_fleet(client, vec![session("asker", 1)]).await;
+        check_claude_approval(&h, local, claude_folder_create(None)).await;
+        assert_eq!(reads.lock().unwrap().as_slice(), &["/work"]);
+        assert!(creates.lock().unwrap().is_empty());
+    }
+
+    /// Allow authorizes the launch. The agent that requested it still supplied
+    /// the prompt, even when the person saw the full text before approving.
+    #[farhelm_testtrace::test]
+    async fn claude_approval_preserves_the_agent_prompt_source() {
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let (creates, _) =
+            spawn_create_responder_with_directory(peer, None, None, false, Some("/pinned"));
+        let (h, local, _) = creating_fleet(client, vec![session("asker", 1)]).await;
+        h.store
+            .set_commands_without_asking(local, false)
+            .await
+            .unwrap();
+        h.store
+            .update_preferences(crate::store::PreferencePatch {
+                allow_claude_direct: Some(Some(true)),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        h.store.set_claude_trust(true).await.unwrap();
+        let _gui = h.manager.ui_seat().hold();
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let origin = origin_of(&h, local);
+        let mut request = claude_folder_create(None);
+        let AgentVerb::Create { edits, .. } = &mut request else {
+            unreachable!()
+        };
+        edits.prompt = Some("inspect changes".into());
+        let mut task = tokio::spawn(async move { handler.handle(origin, "asker", request).await });
+        let card = await_card_or_outcome(&h, &mut task).await;
+        assert!(
+            matches!(&card.action, ApprovalAction::LaunchWithPrompt { prompt: text, .. } if text == "inspect changes")
+        );
+        assert!(creates.lock().unwrap().is_empty());
+        assert_eq!(
+            answer_card(&h, "allow").await,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        let outcome = tokio::time::timeout(RESPONDER_JOIN_BUDGET, task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(
+                outcome,
+                AgentOutcome::Ok {
+                    reply: AgentReply::Created { .. }
+                }
+            ),
+            "{outcome:?}"
+        );
+        let sent = creates.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].prompt.as_deref(), Some("inspect changes"));
+        assert!(sent[0].synthetic_prompt);
+    }
+
+    /// An ordinary retry could still start a session. Refuse it while
+    /// consent is off, even with the command shortcut. When consent returns,
+    /// the supervisor must receive the same identity to recover a lost reply.
+    #[farhelm_testtrace::test]
+    async fn claude_retry_preserves_identity_across_revocation() {
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let (creates, _) =
+            spawn_create_responder_with_directory(peer, None, None, false, Some("/pinned"));
+        let (h, local, _) = creating_fleet(client, vec![session("asker", 1)]).await;
+        h.store.set_claude_trust(true).await.unwrap();
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let request = claude_folder_create(Some("same-attempt".into()));
+        for enabled in [true, false, true] {
+            h.store
+                .update_preferences(crate::store::PreferencePatch {
+                    allow_claude_direct: Some(Some(enabled)),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                h.store.claude_launch_policy().await.unwrap(),
+                (enabled, true)
+            );
+            let outcome = handler
+                .handle(origin_of(&h, local), "asker", request.clone())
+                .await;
+            if enabled {
+                assert!(
+                    matches!(
+                        outcome,
+                        AgentOutcome::Ok {
+                            reply: AgentReply::Created { .. }
+                        }
+                    ),
+                    "{outcome:?}"
+                );
+            } else {
+                assert!(
+                    matches!(&outcome, AgentOutcome::Err { message, .. }
+                    if message.contains("Allow Claude (Farhelm)")),
+                    "{outcome:?}"
+                );
+                assert_eq!(creates.lock().unwrap().len(), 1);
+            }
+        }
+        // The scripted peer records dispatches. The real supervisor owns
+        // deduplication, keyed by these two values.
+        let sent = creates.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0].intent_key.is_some());
+        assert!(sent[0].request_fingerprint.is_some());
+        assert_eq!(sent[0].intent_key, sent[1].intent_key);
+        assert_eq!(sent[0].request_fingerprint, sent[1].request_fingerprint);
+    }
+
+    /// Model a previously trusted session that could have been started
+    /// before the host or the user's settings changed.
+    fn running_claude_target() -> SessionInfo {
+        let mut choice = copied_wrapped_claude_launch()
+            .agent_selection()
+            .unwrap()
+            .clone();
+        choice.harness = farhelm_proto::LaunchHarness::ClaudeDirect;
+        choice.wrapper_prefix = None;
+        choice.workspace_trust = Some(true);
+        let launch = crate::launches::compile(choice).unwrap();
+        SessionInfo {
+            invocation: launch.display_command(),
+            agent_kind: farhelm_proto::AgentKind::ClaudeDirect,
+            canonical_cwd: Some("/bound".into()),
+            launch,
+            ..session_info("target", SessionStatus::Running)
+        }
+    }
+
+    /// Keep the asker connected while varying the destination's capabilities
+    /// or replacing its connection under an approved Restart.
+    async fn claude_restart_fleet(claude_direct_supported: bool) -> (Harness, HostId, HostId) {
+        let (builder, remote) = FleetBuilder::new()
+            .await
+            .local(HostScript {
+                identity: Some("origin".into()),
+                sessions: vec![session("asker", 1)],
+                ..Default::default()
+            })
+            .await
+            .ssh(
+                "user@builder",
+                HostScript {
+                    identity: Some("destination".into()),
+                    sessions: vec![running_claude_target()],
+                    claude_direct_supported,
+                    ..Default::default()
+                },
+            )
+            .await;
+        let h = builder.start().await;
+        let local = local_id(&h.store).await;
+        h.await_refreshed(local).await;
+        h.await_refreshed(remote).await;
+        h.store
+            .set_commands_without_asking(local, false)
+            .await
+            .unwrap();
+        (h, local, remote)
+    }
+
+    /// A supported origin cannot vouch for a different session host. Don't
+    /// suggest granting trust on an unsupported host or ask for approval
+    /// when the user has already granted it.
+    #[farhelm_testtrace::test]
+    async fn claude_restart_requires_destination_support_before_approval() {
+        let (h, local, remote) = claude_restart_fleet(false).await;
+        let _gui = h.manager.ui_seat().hold();
+        let request = AgentVerb::Restart {
+            session_id: Some(full_id(&h, remote, "target")),
+            stop_if_running: true,
+        };
+        let handler = HelmAgentRequests::for_state(&h.state);
+        for enabled in [false, true] {
+            if enabled {
+                h.store
+                    .update_preferences(crate::store::PreferencePatch {
+                        allow_claude_direct: Some(Some(true)),
+                        ..Default::default()
+                    })
+                    .await
+                    .unwrap();
+                h.store.set_claude_trust(true).await.unwrap();
+            }
+            assert_eq!(
+                h.store.claude_launch_policy().await.unwrap(),
+                (enabled, enabled)
+            );
+            let outcome = tokio::time::timeout(
+                RESPONDER_JOIN_BUDGET,
+                handler.handle(origin_of(&h, local), "asker", request.clone()),
+            )
+            .await
+            .expect("unsupported destinations must refuse without waiting for Allow");
+            assert!(
+                matches!(&outcome, AgentOutcome::Err { message, .. }
+            if message.contains("Linux x86-64")),
+                "{outcome:?}"
+            );
+            assert!(h.state.approvals.list().is_empty());
+        }
+    }
+
+    /// A requested directory can be an alias. Don't offer to trust it
+    /// in place of a missing binding, even when both switches are on.
+    #[farhelm_testtrace::test]
+    async fn claude_restart_needs_the_bound_folder_before_approval() {
+        let mut target = running_claude_target();
+        target.canonical_cwd = None;
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let (observe, peer) = crate::rest_harness::silent_supervisor(peer);
+        let (h, local) = spliced_local_fleet(client, vec![session("asker", 1), target]).await;
+        h.store
+            .set_commands_without_asking(local, false)
+            .await
+            .unwrap();
+        let _gui = h.manager.ui_seat().hold();
+        h.store
+            .update_preferences(crate::store::PreferencePatch {
+                allow_claude_direct: Some(Some(true)),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        h.store.set_claude_trust(true).await.unwrap();
+        let request = AgentVerb::Restart {
+            session_id: Some(full_id(&h, local, "target")),
+            stop_if_running: true,
+        };
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let outcome = tokio::time::timeout(
+            RESPONDER_JOIN_BUDGET,
+            handler.handle(origin_of(&h, local), "asker", request),
+        )
+        .await
+        .expect("a missing folder must refuse before approval");
+        assert!(
+            matches!(&outcome, AgentOutcome::Err { message, .. }
+            if message.contains("can't verify the session's folder")),
+            "{outcome:?}"
+        );
+        assert!(h.state.approvals.list().is_empty());
+        observe.send(()).unwrap();
+        peer.await.unwrap();
+    }
+
+    /// A reconnect after the last card check can leave the launch
+    /// unchanged. Recheck the actual dispatch connection before Stop.
+    #[farhelm_testtrace::test]
+    async fn agent_restart_keeps_the_approved_connection_through_dispatch() {
+        let (h, local, remote) = claude_restart_fleet(true).await;
+        h.store
+            .update_preferences(crate::store::PreferencePatch {
+                allow_claude_direct: Some(Some(true)),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        h.store.set_claude_trust(true).await.unwrap();
+        let _gui = h.manager.ui_seat().hold();
+        let origin = origin_of(&h, local);
+        let incarnation = h.manager.status(remote).unwrap().incarnation;
+        let request = AgentVerb::Restart {
+            session_id: Some(full_id(&h, remote, "target")),
+            stop_if_running: true,
+        };
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let task = tokio::spawn(async move { handler.handle(origin, "asker", request).await });
+        let card = await_card(&h, &task).await;
+        assert!(matches!(card.action, ApprovalAction::Restart { .. }));
+        let gate = h.state.approvals.install_host_write_gate(remote);
+        assert_eq!(
+            answer_card(&h, "allow").await,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        tokio::time::timeout(RESPONDER_JOIN_BUDGET, gate.reached.notified())
+            .await
+            .expect("the approved Restart must reach dispatch");
+        h.fleet.kill_connection(remote);
+        h.await_refreshed_after(remote, incarnation).await;
+        assert_ne!(h.manager.status(remote).unwrap().incarnation, incarnation);
+        assert_eq!(origin_of(&h, local).connection, origin.connection);
+        gate.release.notify_one();
+        let outcome = tokio::time::timeout(RESPONDER_JOIN_BUDGET, task)
+            .await
+            .unwrap()
+            .unwrap();
+        let (_, message) = refused(outcome);
+        assert!(
+            message.contains("not the connection this request was prepared against"),
+            "{message}"
+        );
+    }
+
+    /// A saved trusted launch does not grant permission to stop the running
+    /// session. Even a later Allow must leave the supervisor untouched if
+    /// the user withdrew trust while the Restart card was open.
+    #[farhelm_testtrace::test]
+    async fn claude_restart_checks_policy_before_and_after_approval() {
+        let target = running_claude_target();
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let (observe, peer) = crate::rest_harness::silent_supervisor(peer);
+        let (h, local) = spliced_local_fleet(client, vec![session("asker", 1), target]).await;
+        let request = AgentVerb::Restart {
+            session_id: Some(full_id(&h, local, "target")),
+            stop_if_running: true,
+        };
+        check_claude_approval(&h, local, request).await;
+        observe.send(()).unwrap();
+        peer.await.unwrap();
+    }
+
+    /// Simulate enabling trust between resolution and approval. Neither a
+    /// new launch nor a stored Restart may reach the user without the trust
+    /// warning. Give both a live seat so an unintended question would wait.
+    #[farhelm_testtrace::test]
+    async fn claude_cards_refuse_a_launch_resolved_without_trust() {
+        let mut target = running_claude_target();
+        let mut choice = target.launch.agent_selection().unwrap().clone();
+        choice.workspace_trust = None;
+        target.launch = crate::launches::compile(choice).unwrap();
+        let launch = target.launch.clone();
+        assert_eq!(launch.agent_selection().unwrap().workspace_trust, None);
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let (observe, peer) = crate::rest_harness::silent_supervisor(peer);
+        let (h, host) = spliced_local_fleet(client, vec![session("asker", 1), target]).await;
+        h.store
+            .set_commands_without_asking(host, false)
+            .await
+            .unwrap();
+        let _gui = h.manager.ui_seat().hold();
+        h.store
+            .update_preferences(crate::store::PreferencePatch {
+                allow_claude_direct: Some(Some(true)),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        h.store.set_claude_trust(true).await.unwrap();
+        assert_eq!(h.store.claude_launch_policy().await.unwrap(), (true, true));
+        assert!(h.state.approvals.list().is_empty());
+        let approval = LaunchApproval {
+            verb: LaunchVerb::Create,
+            prompt: None,
+            host,
+            source_on_origin_host: false,
+            host_name: "local".into(),
+            cwd: "/project".into(),
+            repo: None,
+            title: None,
+            launch,
+            agent_wrapper_supplied: false,
+            source: None,
+        };
+        let origin = origin_of(&h, host);
+        let create = tokio::time::timeout(
+            RESPONDER_JOIN_BUDGET,
+            approve_launch(&h.state, origin, "asker", approval, None, None),
+        )
+        .await
+        .expect("Create waited for approval")
+        .err()
+        .expect("Create accepted");
+        assert!(
+            create.to_string().contains("didn't include folder trust"),
+            "{create:?}"
+        );
+        assert!(h.state.approvals.list().is_empty());
+        let request = AgentVerb::Restart {
+            session_id: Some(full_id(&h, host, "target")),
+            stop_if_running: true,
+        };
+        let restart = tokio::time::timeout(
+            RESPONDER_JOIN_BUDGET,
+            HelmAgentRequests::for_state(&h.state).handle(origin, "asker", request),
+        )
+        .await
+        .expect("Restart waited for approval");
+        assert!(
+            matches!(&restart, AgentOutcome::Err { message, .. }
+            if message.contains("didn't include folder trust")),
+            "{restart:?}"
+        );
+        assert!(h.state.approvals.list().is_empty());
+        observe.send(()).unwrap();
+        peer.await.unwrap();
+    }
+
+    /// Keep a window open for both attempts. Otherwise a missing viewer
+    /// could mask an unexpected trip through the approval queue.
+    async fn check_claude_approval(h: &Harness, local: HostId, request: AgentVerb) {
+        h.store
+            .set_commands_without_asking(local, false)
+            .await
+            .unwrap();
+        let _gui = h.manager.ui_seat().hold();
+        assert_eq!(
+            h.store.claude_launch_policy().await.unwrap(),
+            (false, false)
+        );
+        assert!(h.state.approvals.list().is_empty());
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let origin = origin_of(h, local);
+        let refused = tokio::time::timeout(
+            RESPONDER_JOIN_BUDGET,
+            handler.handle(origin, "asker", request.clone()),
+        )
+        .await
+        .expect("disabled Claude must refuse without waiting for Allow");
+        assert!(
+            matches!(&refused, AgentOutcome::Err { message, .. }
+            if message.contains("Allow Claude (Farhelm)")),
+            "{refused:?}"
+        );
+        assert!(h.state.approvals.list().is_empty());
+
+        h.store
+            .update_preferences(crate::store::PreferencePatch {
+                allow_claude_direct: Some(Some(true)),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        h.store.set_claude_trust(true).await.unwrap();
+        assert_eq!(h.store.claude_launch_policy().await.unwrap(), (true, true));
+        let mut task = tokio::spawn(async move { handler.handle(origin, "asker", request).await });
+        let card = await_card_or_outcome(h, &mut task).await;
+        let launch = match card.action {
+            ApprovalAction::Launch { cwd, launch, .. } => {
+                assert_eq!(cwd, "/pinned");
+                launch
+            }
+            ApprovalAction::Restart {
+                launch: Some(launch),
+                stop_if_running: true,
+                folder,
+                ..
+            } => {
+                assert_eq!(folder.as_deref(), Some("/bound"));
+                launch
+            }
+            _ => panic!("expected a launch or Restart card"),
+        };
+        let selection = launch.agent_selection().unwrap();
+        assert!(selection.harness.requires_claude_consent());
+        assert_eq!(selection.workspace_trust, Some(true));
+        h.store.set_claude_trust(false).await.unwrap();
+        assert_eq!(h.store.claude_launch_policy().await.unwrap(), (true, false));
+        assert_eq!(
+            answer_card(h, "allow").await,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        let outcome = tokio::time::timeout(RESPONDER_JOIN_BUDGET, task)
+            .await
+            .expect("revocation must refuse before dispatch")
+            .unwrap();
+        assert!(
+            matches!(&outcome, AgentOutcome::Err { message, .. }
+            if message.contains("folder trust")),
+            "{outcome:?}"
+        );
+        assert!(h.state.approvals.list().is_empty());
     }
 
     /// A pending checkout accepted while the host was permissive has no
@@ -22963,6 +23556,7 @@ mod tests {
                                     Verb::Restart,
                                     ApprovalAction::Restart {
                                         target: shown,
+                                        folder: None,
                                         launch,
                                         stop_if_running,
                                     },

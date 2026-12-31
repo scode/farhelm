@@ -1165,7 +1165,12 @@ impl SessionList {
             .disabled(!self.marking.start_busy && unavailable.is_some())
             .focus(&self.marking.start_focus)
             .on_click(move |_, window, cx| {
-                if let Some(drawn) = drawn.as_ref().and_then(|drawn| drawn.shown()) {
+                // A hidden mark can reappear during a held click and add a
+                // billable Restart. Keep the same guard in the marked menu.
+                if let Some(drawn) = drawn
+                    .as_ref()
+                    .and_then(|drawn| drawn.shown_before_press(cx))
+                {
                     let _ = list.update(cx, |list, cx| list.bulk_start(drawn, window, cx));
                 }
             })
@@ -1633,7 +1638,7 @@ impl MarkedMenu {
             .disabled(unavailable.is_some())
             .focus(&items.start)
             .on_click(move |_, window, cx| {
-                if let Some(start) = start.shown() {
+                if let Some(start) = start.shown_before_press(cx) {
                     let _ = list.update(cx, |list, cx| {
                         list.close_marked_menu(window, cx);
                         list.bulk_start(start, window, cx);

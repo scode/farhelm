@@ -2806,6 +2806,7 @@ fn claude_restart_with_requires_capture_and_never_asks_for_an_id(cx: &mut TestAp
         .unwrap()
         .accessible_name();
     assert!(reason.contains("Start a new session"), "{reason}");
+    assert!(reason.contains("please send feedback"), "{reason}");
     assert!(!restart_with(cx, "a"));
 
     a_runs_integration(

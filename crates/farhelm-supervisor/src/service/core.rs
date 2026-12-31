@@ -2024,11 +2024,12 @@ pub(crate) fn create_fingerprint(
     cwd: &str,
     launch: &SessionLaunch,
     title: Option<&str>,
-    prompt: Option<&str>,
+    prompt: Option<(&str, bool)>,
 ) -> String {
     if let Some(checkout) = checkout {
         return serde_json::to_string(&FreshCreateFingerprint::GithubCheckout {
-            prompt: prompt.map(str::to_owned),
+            prompt: prompt.map(|(text, _)| text.to_owned()),
+            synthetic_prompt: prompt.is_some_and(|(_, synthetic)| synthetic),
             parent: None,
             requested_cwd: cwd.to_owned(),
             launch: Box::new(launch.clone()),
@@ -2041,7 +2042,7 @@ pub(crate) fn create_fingerprint(
     // serializes as null.
     let ordinary = serde_json::to_string(&("session_launch_v1", (), cwd, title, launch))
         .expect("a fingerprint of strings and options always serializes");
-    bind_prompt_fingerprint(ordinary, prompt)
+    bind_prompt_fingerprint(ordinary, prompt.map(|(text, _)| text))
 }
 
 /// A keyed plain Replace can replay after schema 39 stamps the source's
@@ -2621,6 +2622,8 @@ fn prompt_direct_agent(entry: &SessionEntry, prompt: &str) -> anyhow::Result<()>
         .input(farhelm_proto::direct_agent::DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            // This relay always acts on behalf of another agent.
+            synthetic: true,
             text: prompt.to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -2782,13 +2785,15 @@ fn unrecorded_outcome(original: anyhow::Error, settle: anyhow::Error) -> anyhow:
 
 /// The create paths converge here after validating the destination and
 /// command and choosing a title. [`Supervisor::launch_session`] still
-/// checks named conversations and host prerequisites before insertion.
+/// checks named conversations before insertion. For the two points at
+/// which the host can check prerequisites, see R-WN0VK.
 struct LaunchRequest {
     /// The create's host-wide hook opt-in, recovered from the accepted row when a keyed create is resumed.
     setup_persistent_hooks: bool,
     /// Transient input applied after placeholder expansion, never persisted
     /// in the session's launch. Pending create retries retain it separately.
     prompt: Option<String>,
+    synthetic_prompt: bool,
     /// This launch's extra instructions ([`CreateInputs::extra_instructions`]), never persisted.
     extra_instructions: Option<String>,
     /// Named creates use resume-phase hook policy without storing their selector.
@@ -2869,6 +2874,8 @@ struct LaunchRequest {
 pub(crate) struct CreateInputs<'a> {
     pub(crate) setup_persistent_hooks: bool,
     pub(crate) prompt: Option<String>,
+    /// Keep the helm's attribution through pending-create recovery.
+    pub(crate) synthetic_prompt: bool,
     /// The helm's instructions for this start (`ControlMsg::CreateSession::extra_instructions`). Neither stored nor
     /// fingerprinted: a retry of an interrupted create takes the retry's own, the helm's current choice.
     pub(crate) extra_instructions: Option<String>,
@@ -2914,6 +2921,10 @@ enum FreshCreateFingerprint {
         /// Absence preserves older reservations' exact encoding and meaning.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
+        /// Recovery can run without another CreateSession. Older
+        /// reservations predate Claude and retain their exact bytes.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        synthetic_prompt: bool,
         /// The session that started this one, which creates stopped carrying
         /// when parent tracking was removed. New reservations write null,
         /// and only a reservation written before that can hold a value. The
@@ -10707,6 +10718,7 @@ impl Supervisor {
         }
         let FreshCreateFingerprint::GithubCheckout {
             prompt,
+            synthetic_prompt,
             // Stored only so an old reservation decodes; nothing uses it.
             parent: _,
             requested_cwd,
@@ -10720,6 +10732,7 @@ impl Supervisor {
         self.create_session_admitted(
             CreateInputs {
                 setup_persistent_hooks: false,
+                synthetic_prompt,
                 prompt,
                 // A reconcile resumes a fresh checkout's create from its stored
                 // fingerprint, and the helm's reconcile request carries no
@@ -10977,6 +10990,7 @@ impl Supervisor {
         self.create_session(
             CreateInputs {
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 extra_instructions: None,
                 named_start: None,
@@ -11083,6 +11097,7 @@ impl Supervisor {
             .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))?;
         let CreateInputs {
             setup_persistent_hooks,
+            synthetic_prompt,
             prompt,
             extra_instructions,
             named_start,
@@ -11263,6 +11278,7 @@ impl Supervisor {
             .await?;
         Ok(LaunchRequest {
             setup_persistent_hooks,
+            synthetic_prompt,
             prompt,
             extra_instructions,
             named: named_start.is_some(),
@@ -11934,6 +11950,7 @@ impl Supervisor {
             Ok(LaunchRequest {
                 setup_persistent_hooks: row.setup_persistent_hooks_on_create,
                 prompt: inputs.prompt,
+                synthetic_prompt: inputs.synthetic_prompt,
                 // The retry's own, never the interrupted attempt's: nothing stored them.
                 extra_instructions: inputs.extra_instructions,
                 named: inputs.named_start.is_some(),
@@ -12477,7 +12494,16 @@ impl Supervisor {
                     persistent_hook_setup: row.persistent_hook_setup,
                     terminal_missing,
                     screen_yolo: false,
-                    permission_summary: None,
+                    // Create can arrive after Restart. Its placeholder status
+                    // has no mode evidence but still identifies the launch.
+                    permission_summary: (snapshot.kind.stream_kind()
+                        == farhelm_proto::StreamKind::DirectAgent)
+                        .then_some(
+                            farhelm_proto::direct_agent::permissions::PermissionSummary {
+                                listed_generation: Some(row.generation),
+                                ..Default::default()
+                            },
+                        ),
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
@@ -12785,8 +12811,6 @@ impl Supervisor {
             Ok(claim) => claim,
             Err(error) => return self.record_refused_create(&reserved, error).await,
         };
-        // A missing host prerequisite is a refusal (R-WN0VK). Check it
-        // before inserting a launching row or taking over a stranded one.
         let installation = match self.prepare_create_adapter(&mut request).await {
             Ok(installation) => installation,
             Err(message) => {
@@ -12841,17 +12865,18 @@ impl Supervisor {
         request: LaunchRequest,
         reserved: &Reserved,
         _guards: &CreateGuards,
-        installation: Option<crate::direct_agent::claude::probe::Installation>,
+        mut installation: Option<crate::direct_agent::claude::probe::Installation>,
     ) -> anyhow::Result<SessionInfo> {
         let LaunchRequest {
             setup_persistent_hooks,
+            synthetic_prompt,
             prompt,
             extra_instructions,
             named,
             named_conversation,
             cwd,
             launch_cwd,
-            argv,
+            mut argv,
             title,
             cols,
             rows,
@@ -12860,13 +12885,8 @@ impl Supervisor {
             launch,
             destination,
         } = request;
-        // Reassigned on the retry-takeover path below, from the value that
-        // transaction actually committed: a rename that landed between the
-        // crashed attempt and this retry survives in SQLite, and the reply
-        // and the published entry built from here have to agree with it.
-        // A FRESH checkout reassigns them again when the exclusive mkdir
-        // wins: the accepted, identity-captured directory replaces the
-        // planned candidate (see the allocation step below).
+        // Retry must publish the title the takeover committed, including
+        // any intervening rename. Allocation replaces the candidate path.
         let mut cwd = cwd;
         let mut launch_cwd = launch_cwd;
         let mut canonical_cwd = canonical_cwd;
@@ -13440,6 +13460,9 @@ impl Supervisor {
             snapshot.cwd = cwd.clone();
             snapshot.canonical_cwd = canonical_cwd.clone();
             self.simulate_crash(CreateStage::AfterCheckoutAllocation)?;
+            installation = self
+                .prepare_checkout_adapter(&destination, snapshot, &mut argv, reserved)
+                .await?;
             allocated_checkout = Some(accepted);
         }
         // Existing ancestor memberships committed with the session row.
@@ -13535,7 +13558,16 @@ impl Supervisor {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             screen_yolo: false,
-            permission_summary: None,
+            // Create can arrive after Restart. Its placeholder status
+            // has no mode evidence but still identifies the launch.
+            permission_summary: (snapshot.kind.stream_kind()
+                == farhelm_proto::StreamKind::DirectAgent)
+                .then_some(
+                    farhelm_proto::direct_agent::permissions::PermissionSummary {
+                        listed_generation: Some(generation),
+                        ..Default::default()
+                    },
+                ),
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -13674,6 +13706,7 @@ impl Supervisor {
                     installation,
                     config_overrides: None,
                     conversation: named_conversation.clone(),
+                    synthetic_prompt,
                     initial_prompt: prompt.clone(),
                     extra_instructions: extra_instructions.clone(),
                     carried: Default::default(),
@@ -20037,6 +20070,7 @@ pub(crate) mod tests {
     #[cfg(target_os = "linux")]
     mod failed_creates;
     mod file_resume;
+    mod fingerprints;
     pub(crate) mod host_terminals;
     mod ownership;
     mod persistent_hooks;
@@ -20718,6 +20752,7 @@ pub(crate) mod tests {
                     CreateInputs {
                         extra_instructions: extra.map(str::to_owned),
                         setup_persistent_hooks: false,
+                        synthetic_prompt: false,
                         prompt: Some("first message".into()),
                         named_start: None,
                         cwd,
@@ -20779,6 +20814,7 @@ pub(crate) mod tests {
         let inputs = |prompt: &str| CreateInputs {
             extra_instructions: None,
             setup_persistent_hooks: false,
+            synthetic_prompt: false,
             prompt: Some(prompt.into()),
             named_start: None,
             cwd,
@@ -21042,6 +21078,7 @@ pub(crate) mod tests {
         let inputs = CreateInputs {
             extra_instructions: None,
             setup_persistent_hooks: false,
+            synthetic_prompt: false,
             prompt: None,
             named_start: Some(named.clone()),
             cwd: &cwd,
@@ -21740,6 +21777,7 @@ pub(crate) mod tests {
                 CreateInputs {
                     extra_instructions: None,
                     setup_persistent_hooks: false,
+                    synthetic_prompt: false,
                     prompt: None,
                     named_start: None,
                     cwd,
@@ -24959,6 +24997,7 @@ pub(crate) mod tests {
                 CreateInputs {
                     extra_instructions: None,
                     setup_persistent_hooks: false,
+                    synthetic_prompt: false,
                     prompt: None,
                     named_start: None,
                     cwd: "/tmp",
@@ -25209,6 +25248,7 @@ pub(crate) mod tests {
                 CreateInputs {
                     extra_instructions: None,
                     setup_persistent_hooks: false,
+                    synthetic_prompt: false,
                     prompt: None,
                     named_start: None,
                     cwd: cwd.to_str().expect("UTF-8 fixture path"),
@@ -26841,6 +26881,7 @@ pub(crate) mod tests {
         let inputs = |launch| CreateInputs {
             extra_instructions: None,
             setup_persistent_hooks: true,
+            synthetic_prompt: false,
             prompt: None,
             named_start: None,
             cwd: state.path().to_str().unwrap(),
@@ -30812,6 +30853,7 @@ exit 1
                 auth: None,
                 helm: None,
                 helm_owner_refusal: None,
+                claude_direct_supported: false,
             })
             .await
             .expect("fixture: sending the stand-in's hello");
@@ -31573,6 +31615,7 @@ exit 1
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 goal_consent: None,
@@ -31939,7 +31982,7 @@ exit 1
                 "/work",
                 &named_launch,
                 Some("title"),
-                Some("first \"message\"\n")
+                Some(("first \"message\"\n", false))
             ),
             r#"["prompt_session_launch_v1","[\"session_launch_v1\",null,\"/work\",\"title\",{\"kind\":\"agent\",\"selection\":{\"harness\":\"codex\",\"model\":null,\"effort\":null,\"permissions\":null},\"start\":[\"codex\",\"{farhelm_args}\"],\"resume\":null}]","first \"message\"\n"]"#,
             "changing the encoding would permanently reject a matching retry with a first prompt \
@@ -32550,6 +32593,7 @@ exit 1
                 CreateInputs {
                     extra_instructions: None,
                     setup_persistent_hooks: false,
+                    synthetic_prompt: false,
                     prompt: None,
                     named_start: None,
                     github_checkout: None,
@@ -32605,6 +32649,7 @@ exit 1
                 CreateInputs {
                     extra_instructions: None,
                     setup_persistent_hooks: false,
+                    synthetic_prompt: false,
                     prompt: None,
                     named_start: None,
                     github_checkout: None,
@@ -32840,6 +32885,7 @@ exit 1
                 CreateInputs {
                     extra_instructions: None,
                     setup_persistent_hooks: false,
+                    synthetic_prompt: false,
                     prompt: Some(retry_prompt.into()),
                     named_start: None,
                     github_checkout: None,
@@ -32957,6 +33003,7 @@ exit 1
             .validate_create(CreateInputs {
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 github_checkout: None,
@@ -33024,6 +33071,7 @@ exit 1
         let inputs = CreateInputs {
             extra_instructions: None,
             setup_persistent_hooks: false,
+            synthetic_prompt: false,
             prompt: None,
             named_start: None,
             github_checkout: Some(checkout),
@@ -33067,6 +33115,7 @@ exit 1
             .validate_create(CreateInputs {
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 github_checkout: None,
@@ -33117,6 +33166,7 @@ exit 1
             .validate_create(CreateInputs {
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 github_checkout: None,
@@ -33189,6 +33239,7 @@ exit 1
                     CreateInputs {
                         extra_instructions: None,
                         setup_persistent_hooks: false,
+                        synthetic_prompt: false,
                         prompt: None,
                         named_start: None,
                         github_checkout: None,
@@ -33294,6 +33345,7 @@ exit 1
             bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
+            synthetic_prompt: false,
             prompt: None,
             named_start: None,
             goal_consent: None,
@@ -33678,6 +33730,7 @@ exit 1
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 goal_consent: None,
@@ -34389,6 +34442,7 @@ exit 1
                     bulk_replace: None,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
+                    synthetic_prompt: false,
                     prompt: None,
                     named_start: None,
                     goal_consent: None,
@@ -34445,6 +34499,7 @@ exit 1
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 goal_consent: None,
@@ -34512,6 +34567,7 @@ exit 1
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 goal_consent: None,
@@ -34595,6 +34651,7 @@ exit 1
             bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
+            synthetic_prompt: false,
             prompt: None,
             named_start: None,
             goal_consent: None,
@@ -35216,6 +35273,7 @@ exit 1
                 CreateInputs {
                     extra_instructions: None,
                     setup_persistent_hooks: false,
+                    synthetic_prompt: false,
                     prompt: None,
                     named_start: None,
                     github_checkout: None,
@@ -35796,6 +35854,7 @@ exit 1
         let reply = sup
             .launch_reserved(
                 LaunchRequest {
+                    synthetic_prompt: false,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
                     prompt: None,
@@ -36084,6 +36143,7 @@ exit 1
             .validate_create(CreateInputs {
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 github_checkout: None,
@@ -38650,6 +38710,7 @@ exit 1
                 CreateInputs {
                     extra_instructions: None,
                     setup_persistent_hooks: false,
+                    synthetic_prompt: false,
                     prompt: None,
                     named_start: None,
                     github_checkout: None,
@@ -38835,6 +38896,7 @@ exit 1
                     .validate_create(CreateInputs {
                         extra_instructions: None,
                         setup_persistent_hooks: false,
+                        synthetic_prompt: false,
                         prompt: None,
                         named_start: None,
                         cwd: "",
@@ -38898,6 +38960,7 @@ exit 1
                 .validate_create(CreateInputs {
                     extra_instructions: None,
                     setup_persistent_hooks: false,
+                    synthetic_prompt: false,
                     prompt: None,
                     named_start: None,
                     cwd: "",
@@ -39295,149 +39358,6 @@ exit 1
         }
     }
 
-    /// A fresh-checkout reservation keeps the whole resolved launch, with
-    /// its directory and title inputs, so recovery rebuilds the accepted create
-    /// without a catalog lookup, and two launches differing only in a
-    /// choice their commands do not show (agent selection or spare policy) never
-    /// share a fingerprint. The `parent` member is always written as null,
-    /// and a reservation that still holds one decodes and is written back
-    /// byte for byte.
-    ///
-    /// Why: reconciliation after a lost reply recovers the create from this
-    /// stored value alone; a fingerprint that dropped the selection would let
-    /// a reused key replay a different saved setup. Dropping or clearing the
-    /// old `parent` member would strand a checkout that was interrupted
-    /// before parent tracking was removed (R-3DX2F).
-    #[farhelm_testtrace::test]
-    fn fresh_fingerprint_binds_and_recovers_the_resolved_launch() {
-        let root = tempfile::tempdir().unwrap();
-        let checkout = checkout_fixture(root.path());
-        let agent = |model: Option<&str>| SessionLaunch::Agent {
-            custom_reporting: None,
-            selection: farhelm_proto::LaunchSelection {
-                guarded_reviewer: None,
-                custom_agent: None,
-                permission_flags: None,
-                harness: LaunchHarness::Codex,
-                model: model.map(str::to_string),
-                effort: None,
-                permissions: None,
-                wrapper_prefix: None,
-                container: None,
-                workspace_trust: None,
-            },
-            start: vec!["same-command".into(), "{farhelm_args}".into()],
-            resume: None,
-        };
-        let original = create_fingerprint(Some(&checkout), "", &agent(None), None, None);
-        let mut with_spare = checkout.clone();
-        with_spare.keep_spare = true;
-        assert_ne!(
-            original,
-            create_fingerprint(Some(&with_spare), "", &agent(None), None, None),
-            "prepared checkout policy is part of the accepted create even when argv is identical"
-        );
-        let old_wire = serde_json::to_value(&checkout).unwrap();
-        assert!(old_wire.get("keep_spare").is_none());
-        let old: farhelm_proto::ResolvedGithubCheckout = serde_json::from_value(old_wire).unwrap();
-        assert!(!old.keep_spare);
-        assert_eq!(
-            original,
-            create_fingerprint(Some(&old), "", &agent(None), None, None),
-            "a pre-field resolved snapshot must retain its exact fingerprint bytes"
-        );
-        assert_ne!(
-            original,
-            create_fingerprint(Some(&checkout), "", &agent(Some("explicit")), None, None),
-            "the selection is bound even when the commands are identical"
-        );
-        let launch = declared_command(
-            "accepted-command {farhelm_args}",
-            LaunchHarness::Codex,
-            Some("accepted-resume {conversation} {farhelm_args}"),
-        );
-        let encoded = create_fingerprint(
-            Some(&checkout),
-            "requested-cwd",
-            &launch,
-            Some("accepted-title"),
-            None,
-        );
-        let FreshCreateFingerprint::GithubCheckout {
-            prompt,
-            parent,
-            requested_cwd,
-            launch: recovered,
-            title,
-            checkout: resolved,
-        } = serde_json::from_str(&encoded).unwrap()
-        else {
-            panic!("a launch fingerprint must retain its resolved snapshot");
-        };
-        assert!(encoded.contains(r#""parent":null"#), "{encoded}");
-        assert_eq!(parent, None);
-        assert_eq!(requested_cwd, "requested-cwd");
-        assert_eq!(title.as_deref(), Some("accepted-title"));
-        assert_eq!(*resolved, checkout);
-        assert_eq!(*recovered, launch);
-        assert_eq!(
-            encoded,
-            create_fingerprint(
-                Some(&resolved),
-                &requested_cwd,
-                &recovered,
-                title.as_deref(),
-                prompt.as_deref(),
-            ),
-            "recovery must reconstruct all accepted inputs"
-        );
-
-        let with_parent = encoded.replace(r#""parent":null"#, r#""parent":"parent-id""#);
-        assert_ne!(with_parent, encoded, "premise: the stored parent was set");
-        let stored: FreshCreateFingerprint = serde_json::from_str(&with_parent)
-            .expect("a reservation made with a parent must still decode");
-        assert_eq!(
-            serde_json::to_string(&stored).unwrap(),
-            with_parent,
-            "wrapper approval writes a decoded reservation back, so nothing in it may change"
-        );
-    }
-
-    /// A fresh-checkout reservation in any other encoding does not decode:
-    /// an unknown future version, an existing-directory fingerprint, and a
-    /// `github_checkout_v3` reservation written before launch kinds.
-    ///
-    /// Why: R-3DX2F and R-TWG51 have the retry of such
-    /// a key refused explicitly rather than treated as unknown, which would
-    /// allocate a second checkout for one intended create; reconciliation
-    /// turns this decode failure into that refusal.
-    #[farhelm_testtrace::test]
-    fn fresh_fingerprint_rejects_other_versions() {
-        let root = tempfile::tempdir().unwrap();
-        let checkout = checkout_fixture(root.path());
-        let launch = SessionLaunch::plain_command("accepted-command");
-        let encoded = create_fingerprint(Some(&checkout), "", &launch, None, None);
-        let mut unknown: serde_json::Value = serde_json::from_str(&encoded).unwrap();
-        unknown["kind"] = serde_json::json!("github_checkout_future");
-        assert!(serde_json::from_value::<FreshCreateFingerprint>(unknown).is_err());
-        let existing = create_fingerprint(None, "/work", &launch, None, None);
-        assert!(serde_json::from_str::<FreshCreateFingerprint>(&existing).is_err());
-        let mut v3: serde_json::Value = serde_json::from_str(&encoded).unwrap();
-        let object = v3.as_object_mut().unwrap();
-        object.remove("launch");
-        object.insert("kind".into(), serde_json::json!("github_checkout_v3"));
-        object.insert(
-            "mode".into(),
-            serde_json::json!({"Raw": {
-                "invocation": "accepted-command",
-                "agent_kind": null,
-                "resume_template": null,
-                "launch": null,
-            }}),
-        );
-        assert!(serde_json::from_value::<FreshCreateFingerprint>(v3).is_err());
-    }
-
     /// Lookup must distinguish unknown keys from recorded refusals without
     /// needing a live session or a currently usable checkout root. Changed
     /// identities cannot turn either case into another allocation.
@@ -39740,6 +39660,7 @@ exit 1
         let inputs = || CreateInputs {
             extra_instructions: None,
             setup_persistent_hooks: false,
+            synthetic_prompt: false,
             prompt: None,
             named_start: None,
             cwd: "",
@@ -40147,6 +40068,7 @@ exit 1
             CreateInputs {
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 cwd: "",
@@ -40183,6 +40105,7 @@ exit 1
             CreateInputs {
                 extra_instructions: None,
                 setup_persistent_hooks: false,
+                synthetic_prompt: false,
                 prompt: None,
                 named_start: None,
                 cwd: "",
@@ -43966,6 +43889,7 @@ kill -9 "$$"
                 CreateInputs {
                     extra_instructions: None,
                     setup_persistent_hooks: false,
+                    synthetic_prompt: false,
                     prompt: None,
                     named_start: None,
                     cwd: "",
@@ -44366,6 +44290,7 @@ kill -9 "$$"
                     CreateInputs {
                         extra_instructions: None,
                         setup_persistent_hooks: false,
+                        synthetic_prompt: false,
                         prompt: None,
                         named_start: None,
                         cwd: cwd.to_str().unwrap(),

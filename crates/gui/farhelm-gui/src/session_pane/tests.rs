@@ -4236,6 +4236,7 @@ mod voice {
 
         DirectAgentOutput::Snapshot(DirectAgentSnapshot {
             conversation: 0,
+            unexpected_reset: false,
             phase: DirectAgentPhase::Ready,
             run: farhelm_proto::FailedRun::Id([7; 16]),
             meta: Default::default(),
@@ -5656,6 +5657,7 @@ mod voice {
             crate::direct_agent::tests::deliver(
                 &mut agent,
                 farhelm_proto::direct_agent::DirectAgentOutput::UserPrompt {
+                    synthetic: false,
                     text,
                     attachments,
                     recordings,

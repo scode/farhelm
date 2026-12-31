@@ -279,6 +279,7 @@ fn permission_note_preserves_each_shield_warning() {
     offer.current = Some("read-only".into());
     for index in 0..5 {
         offer.summary = PermissionSummary {
+            listed_generation: None,
             launch_bypass: index == 4,
             source: PermissionEvidence::Reported,
             risk: PermissionRisk::Restricted,

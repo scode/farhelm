@@ -59,10 +59,12 @@ error rule and its full list of best-effort exceptions are in the global part.
   experimental, explains that Codex handles sign-in on the session host, links to the shared trust switch and warns that
   Codex can save trust even with the switch off. Claude (Farhelm) explains host setup and links to both switches on
   Claude Code.
-- R-XAMK5: Allow Claude (Farhelm) starts off on each helm. Only the user's explicit acceptance in Settings or on first
-  interactive use enables it. Cancel is the default. Keep the draft and continue only after a confirmed save for the
-  same launch. Folder trust and YOLO stay separate. Imports, templates and agent requests never enable it. Turning it
-  off prevents starts and resumes without disturbing running sessions.
+- R-XAMK5: Allow Claude (Farhelm) starts off on each helm. In Settings and on first interactive use, including Restart
+  after disabling, require explicit acceptance of the same account and subscription disclosure (terms, guidance link and
+  save handling in detail). Start on Cancel and keep the question busy until the save answers. Show failures there. Keep
+  the draft and continue only after a confirmed save for the same launch. Folder trust and YOLO stay separate. Imports,
+  templates and agent requests never enable it. Turning it off prevents starts and resumes without disturbing running
+  sessions.
 - R-N04HD: Settings section icons sit on blue, teal or orchid tiles by group; the selected row uses the solid selection
   fill; page headings stay above the scroll (heading contents and Notifications' sub-headings in detail).
 - R-4YYYY: Settings keeps one height capped by the window, fixed header, footer and search; at 620px wide or less it
@@ -368,6 +370,7 @@ test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::claude_restart_kee
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::claude_restart_checks_the_saved_choice_before_stopping,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::claude_restart_does_not_follow_a_changed_session,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::claude_consent_continues_the_original_launch_once,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::claude_consent_counts_input_during_the_save,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::claude_consent_does_not_follow_a_replaced_host, review
 
 ### R-N04HD: The Settings sidebar and page heading

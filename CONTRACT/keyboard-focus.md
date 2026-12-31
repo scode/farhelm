@@ -804,6 +804,7 @@ when the header button held focus. Clicking or activating Cancel returns focus w
 (R-DK175).
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::escape_from_claude_enablement_returns_to_the_session,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::escape_returns_to_the_terminal_and_cancel_to_the_button
 
 ### R-FSJA7: A modal dialog keeps Tab inside

@@ -3818,6 +3818,7 @@ impl AcpDriver {
         );
         out.outbound.last_mut().expect("just sent").prompt_id = prompt_id.clone();
         out.event(DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text,
             attachments,
             recordings,
@@ -5289,6 +5290,7 @@ impl AcpDriver {
                     // during replay (R-6A50T, R-GB1W8).
                     ("user_message_chunk", Some(text)) if self.loading() => {
                         out.event(DirectAgentOutput::UserPrompt {
+                            synthetic: false,
                             text,
                             attachments: Vec::new(),
                             recordings: Vec::new(),
@@ -6481,6 +6483,7 @@ impl DirectAgentDriver for AcpDriver {
         self.omit_replay_time(out);
         match input {
             DirectAgentInput::SendPrompt {
+                synthetic: _,
                 text,
                 attachments,
                 recordings,
@@ -6504,6 +6507,7 @@ impl DirectAgentDriver for AcpDriver {
                     let prompt = QueuedPrompt {
                         intent: Default::default(),
                         steer_turn: None,
+                        synthetic: false,
                         text,
                         attachments,
                         recordings: recordings.into_iter().map(QueuedRecording::from).collect(),
@@ -7464,6 +7468,10 @@ pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
         };
         if format < FORMAT_V7 && holds("prompt_id", 3) {
             return Err("a queued prompt's ID requires format 7".to_string());
+        }
+        // Only Claude carries agent attribution through the queue.
+        if holds("synthetic", 6) {
+            return Err("an ACP queue cannot hold a Claude prompt source".into());
         }
         // Only Codex steers. Even a null target is a field no ACP
         // checkpoint has ever written, including format 11.

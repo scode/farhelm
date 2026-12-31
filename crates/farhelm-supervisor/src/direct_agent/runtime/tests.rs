@@ -169,6 +169,7 @@ fn steering_session() -> DirectAgentHandle {
 /// still held must settle independently, even on the same step.
 fn steer(id: &str) -> DirectAgentInput {
     DirectAgentInput::SendPrompt {
+        synthetic: false,
         text: "again".into(),
         attachments: vec!["/file".into()],
         recordings: vec![],
@@ -203,6 +204,7 @@ fn one_prompt_has_one_fate_with_steering() {
                 send(steer("first"));
                 send(DirectAgentInput::SendPrompt {
                     prompt_id: "later".into(),
+                    synthetic: false,
                     text: "again".into(),
                     attachments: vec![],
                     recordings: vec![],
@@ -716,6 +718,7 @@ fn a_replacement_learns_what_no_accepted_checkpoint_holds() {
     let prompt = |text: &str| DirectAgentInput::SendPrompt {
         intent: Default::default(),
         steer_turn: None,
+        synthetic: false,
         text: text.to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -789,6 +792,7 @@ fn waiting_for_start(id: &str, text: &str) -> Core {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: text.into(),
             attachments: vec![],
             recordings: vec![],
@@ -850,6 +854,7 @@ fn a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent() {
     let prompt = |text: &str| DirectAgentInput::SendPrompt {
         intent: Default::default(),
         steer_turn: None,
+        synthetic: false,
         text: text.to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -968,6 +973,7 @@ fn a_request_past_the_event_bound_reaches_viewers_whole() {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -1106,6 +1112,7 @@ fn identified(id: &str) -> DirectAgentInput {
         intent: Default::default(),
         steer_turn: None,
         prompt_id: id.into(),
+        synthetic: false,
         text: "go".into(),
         attachments: vec![],
         recordings: vec![],
@@ -1131,6 +1138,7 @@ fn an_exit_keeps_the_unwritten_prompt_and_the_whole_waiting_queue() {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: text.into(),
                 attachments: if id == "files" {
                     vec!["/three".into()]
@@ -1209,6 +1217,7 @@ fn restart_counts_files_after_the_unanswered_prompts_have_trimmed_out() {
             intent: Default::default(),
             steer_turn: None,
             prompt_id: "files".into(),
+            synthetic: false,
             text: String::new(),
             attachments: vec!["/one".into(), "/two".into()],
             recordings: vec![],
@@ -1316,6 +1325,7 @@ fn undelivered_prompts_age_out_in_order_with_a_warning() {
         let losses = (0..count)
             .map(|i| Undelivered {
                 prompt_id: i.to_string(),
+                synthetic: false,
                 text: Some(text.clone()),
                 attachments: vec![],
                 missing_files: 0,
@@ -1375,6 +1385,7 @@ fn an_opening_clears_the_list_only_when_saved() {
     let mut core = idle_with_history();
     core.recover_prompts(vec![Undelivered {
         prompt_id: "lost".into(),
+        synthetic: false,
         text: Some("recover".into()),
         attachments: vec![],
         missing_files: 0,
@@ -1390,6 +1401,7 @@ fn an_opening_clears_the_list_only_when_saved() {
     // the answer to the clear. A second rollback still needs that text.
     core.recover_prompts(vec![Undelivered {
         prompt_id: "relay".into(),
+        synthetic: false,
         text: Some("later".into()),
         attachments: vec![],
         missing_files: 0,
@@ -2042,6 +2054,7 @@ fn agent_output_waits_at_the_first_line_without_room_under_either_bound() {
         let prompt = DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "more".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -2130,6 +2143,7 @@ fn a_step_that_lets_every_held_prompt_go_waits_for_room_for_all_of_them() {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: text.clone(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -2289,6 +2303,7 @@ fn a_restored_conversation_past_the_id_bound_names_its_held_prompts_in_the_trans
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "more".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -2311,12 +2326,15 @@ fn a_restored_conversation_past_the_id_bound_names_its_held_prompts_in_the_trans
 #[test]
 fn a_prompt_held_while_starting_is_dropped_with_a_warning_when_the_session_fails() {
     let mut core = core_with_initial_prompt(Some("launch".into()));
+    // Exercise the shared loss path before any driver has echoed the launch prompt.
+    core.plan.synthetic_prompt = true;
     let launch_id = core.record.initial_id();
     core.begin(1);
     core.on_input(
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "early".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -2338,6 +2356,17 @@ fn a_prompt_held_while_starting_is_dropped_with_a_warning_when_the_session_fails
     for id in [launch_id.as_str(), "prompt-1"] {
         assert_eq!(core.record.get(id).unwrap().state, PromptState::Undelivered);
     }
+    assert!(
+        core.undelivered.0.iter().any(|p| p.prompt_id == launch_id
+            && p.synthetic
+            && p.text.as_deref() == Some("launch"))
+    );
+    assert!(
+        core.undelivered
+            .0
+            .iter()
+            .any(|p| p.prompt_id == "prompt-1" && !p.synthetic)
+    );
     assert!(snapshot_queue(&core).is_empty());
     assert!(core.take_fresh().iter().any(|event| matches!(
         event,
@@ -2862,6 +2891,7 @@ fn a_transcript_replay_ends_the_viewers_attached_before_it() {
 fn a_restart_that_cannot_continue_keeps_its_carried_transcript() {
     let carried = vec![
         DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "earlier prompt".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -3195,6 +3225,7 @@ fn only_the_initial_setup_carries_warnings_after_failure() {
 #[test]
 fn a_load_cut_short_keeps_the_carried_transcript() {
     let carried = vec![DirectAgentOutput::UserPrompt {
+        synthetic: false,
         text: "earlier prompt".to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -3266,6 +3297,7 @@ fn interrupted_history() -> [DirectAgentOutput; 4] {
     };
     [
         DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "earlier prompt".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -3341,6 +3373,7 @@ fn a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay() {
     let carried = vec![
         notice("cloning the first time"),
         DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "earlier prompt".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -3461,6 +3494,7 @@ fn a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay() {
 #[test]
 fn a_load_issues_the_restarts_warnings_again_after_its_replay() {
     let earlier = DirectAgentOutput::UserPrompt {
+        synthetic: false,
         text: "earlier prompt".to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -3513,6 +3547,7 @@ fn a_load_issues_the_restarts_warnings_again_after_its_replay() {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "typed meanwhile".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -3548,6 +3583,7 @@ fn a_load_issues_the_restarts_warnings_again_after_its_replay() {
         observed_at_ms: None,
     };
     let typed = DirectAgentOutput::UserPrompt {
+        synthetic: false,
         text: "typed meanwhile".to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -3743,6 +3779,7 @@ fn a_checkout_notice_during_a_load_survives_the_load_failing() {
     };
     let carried = vec![
         DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "earlier prompt".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -3837,6 +3874,7 @@ fn a_call_left_open_by_a_failed_resume_and_load_reads_cancelled() {
 
     let carried = vec![
         DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "earlier prompt".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -4017,6 +4055,7 @@ fn a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready
     let replayed = core.take_fresh();
     assert!(
         replayed.contains(&DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "earlier".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -4056,6 +4095,7 @@ fn a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready
         .position(|event| {
             *event
                 == DirectAgentOutput::UserPrompt {
+                    synthetic: false,
                     text: "go".to_string(),
                     attachments: Vec::new(),
                     recordings: Vec::new(),
@@ -4233,6 +4273,7 @@ fn status_follows_the_session_state() {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -4340,6 +4381,7 @@ fn a_start_whose_input_breaks_fails_unless_the_agent_ends() {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "early".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -4428,6 +4470,7 @@ fn a_start_whose_input_breaks_fails_unless_the_agent_ends() {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "later".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -5814,6 +5857,7 @@ fn idle_with_history() -> Core {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "first".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -6323,6 +6367,7 @@ fn only_what_the_agent_does_dates_its_activity() {
                 DirectAgentInput::SendPrompt {
                     intent: Default::default(),
                     steer_turn: None,
+                    synthetic: false,
                     text: "go".into(),
                     attachments: vec![],
                     recordings: Vec::new(),
@@ -6498,6 +6543,7 @@ fn lost_history_dates_activity_only_when_it_releases_a_prompt() {
                         DirectAgentInput::SendPrompt {
                             intent: Default::default(),
                             steer_turn: None,
+                            synthetic: false,
                             text: "working".into(),
                             attachments: vec![],
                             recordings: Vec::new(),
@@ -6591,6 +6637,7 @@ fn snapshots_distinguish_a_trimmed_gap_from_trimming_alone() {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "go".into(),
                 attachments: vec![],
                 recordings: Vec::new(),
@@ -6856,6 +6903,7 @@ fn queue_behind_question(core: &mut Core) {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "working".into(),
             attachments: vec![],
             recordings: Vec::new(),
@@ -6869,6 +6917,7 @@ fn queue_behind_question(core: &mut Core) {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "held".into(),
             attachments: vec!["/one".into(), "/two".into()],
             recordings: Vec::new(),
@@ -7059,6 +7108,7 @@ fn a_waiting_form_reads_as_waiting_until_it_is_settled() {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: text.to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -7460,6 +7510,7 @@ fn a_retraction_is_taken_while_the_agent_is_not_reading_its_input() {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "more".into(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -7504,6 +7555,7 @@ fn a_retraction_is_taken_while_the_agent_closes_its_output() {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "later".into(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -7529,6 +7581,7 @@ fn a_retraction_is_taken_while_the_agent_closes_its_output() {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "more".into(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -7658,6 +7711,7 @@ fn two_retractions_across_a_disconnect(delayed: bool) {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "newer".into(),
             attachments: vec![],
             recordings: Vec::new(),
@@ -7780,6 +7834,7 @@ fn a_prompt_and_its_turn_start_reach_a_viewer_in_one_batch() {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "next".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -8100,6 +8155,7 @@ fn replay_can_release_a_prompt_before_a_take_back_is_saved() {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "held".into(),
                 attachments: vec![],
                 recordings: Vec::new(),
@@ -8182,6 +8238,7 @@ fn a_replayed_opening_keeps_each_lost_prompt_warning() {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "later".into(),
                 attachments: vec![],
                 recordings: Vec::new(),
@@ -8437,6 +8494,7 @@ fn a_published_clear_survives_a_reconnect_whose_journal_lost_the_answer() {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "next".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -8845,6 +8903,7 @@ fn the_prompt_record_follows_a_full_snapshot() {
     for i in 0..128 {
         core.undelivered.0.push(Undelivered {
             prompt_id: format!("lost-{i}"),
+            synthetic: false,
             text: Some("x".repeat(8000)),
             attachments: vec![],
             missing_files: 0,
@@ -9253,6 +9312,7 @@ fn a_clear_that_does_not_happen_keeps_the_transcript_and_its_viewers() {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "busy".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -9352,6 +9412,7 @@ fn a_clear_the_host_discards_ends_in_the_old_conversation() {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "after the clear".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -9656,6 +9717,7 @@ fn a_late_clear_reply_cannot_release_a_prompt_held_for_a_retry() {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: text.into(),
             attachments: vec![],
             recordings: Vec::new(),
@@ -9956,6 +10018,7 @@ fn an_overlong_answer_to_a_clear_ends_the_clear() {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "after the clear".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -10268,6 +10331,7 @@ fn an_overlong_update_mid_turn_keeps_the_waiting_question() {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -10344,6 +10408,7 @@ fn a_request_about_an_overlong_tool_call_is_cancelled() {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -10893,6 +10958,7 @@ fn an_unanswered_change_reaches_viewers_through_snapshots_and_live_changes_alone
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -11031,6 +11097,7 @@ fn an_agent_that_reuses_a_waiting_request_id_loses_its_session() {
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -11884,6 +11951,7 @@ pub(crate) fn launch(initial_prompt: Option<&str>) -> Vec<u8> {
             exact_config_overrides: false,
             guarded_reviewer: None,
             guarded: false,
+            synthetic_prompt: false,
             initial_prompt: initial_prompt.map(str::to_string),
             system_prompt_append: None,
             restart: false,
@@ -11975,6 +12043,7 @@ async fn a_fresh_run_starts_its_protocol_and_serves_viewers() {
     let (snapshot, mut live, _, _) = handle.attach().expect("attach");
     let transcript = transcript_of(&snapshot);
     assert!(transcript.iter().any(|e| matches!(e, DirectAgentOutput::UserPrompt {
+        synthetic: false,
         text, attachments, recordings, prompt_id: Some(id)
     } if text == "hello" && attachments.is_empty() && recordings.is_empty() && id.starts_with("initial-"))));
     assert_eq!(
@@ -11987,6 +12056,7 @@ async fn a_fresh_run_starts_its_protocol_and_serves_viewers() {
         .input(DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "again".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -12157,6 +12227,7 @@ async fn input_from_before_a_readoption_is_refused_and_changes_nothing() {
     let prompt = |text: &str| DirectAgentInput::SendPrompt {
         intent: Default::default(),
         steer_turn: None,
+        synthetic: false,
         text: text.to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -13334,6 +13405,7 @@ async fn prompt_answered(
         .input(DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: text.to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -13346,6 +13418,7 @@ async fn prompt_answered(
     .await;
     assert!(
         events.contains(&DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: text.to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -13371,6 +13444,7 @@ async fn adopts_golden_initial(blob: Vec<u8>) {
     let (snapshot, _, _, _) = handle.attach().expect("attach");
     let transcript = transcript_of(&snapshot);
     assert!(transcript.iter().any(|e| matches!(e, DirectAgentOutput::UserPrompt {
+        synthetic: false,
         text, attachments, recordings, prompt_id: Some(id)
     } if text == "fix the build" && attachments.is_empty() && recordings.is_empty() && id.starts_with("initial-"))));
     assert_eq!(
@@ -13421,6 +13495,7 @@ done"#,
     let transcript = transcript_of(&snapshot);
     assert!(
         transcript.contains(&DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "earlier prompt".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -13564,6 +13639,7 @@ done"#,
     let (snapshot, _, _, _) = handle.attach().expect("attach");
     assert!(
         transcript_of(&snapshot).contains(&DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "earlier prompt".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -13677,7 +13753,7 @@ async fn adopts_golden_launches_and_clears(format: u16) {
         transcript
             .iter()
             .any(|e| matches!(e, DirectAgentOutput::UserPrompt {
-        text, attachments, recordings, prompt_id: Some(id)
+        text, attachments, recordings, prompt_id: Some(id), synthetic: false
     } if text == "after the clear" && attachments.is_empty() && recordings.is_empty() &&
         if format >= 8 { id == "prompt-1" } else { id.starts_with("held-") })),
         "{transcript:?}"
@@ -14261,9 +14337,24 @@ pub(crate) async fn isolated_first_write(handle: DirectAgentHandle) {
     let DirectAgentOutput::Snapshot(view) = handle.attach().unwrap().0 else {
         unreachable!()
     };
+    assert_agent_launch_echo(&view.transcript);
     assert!(view.pending_permissions[0].title.contains("Write"));
     std::fs::write("/tmp/approval", &view.pending_permissions[0].request_id).unwrap();
     assert!(handle.delivered(WAIT).await);
+}
+
+/// The same single agent prompt must be visible before and after adoption.
+/// Counting all echoes catches a replay even if the second copy lost its source.
+#[cfg(target_os = "linux")]
+fn assert_agent_launch_echo(transcript: &[DirectAgentOutput]) {
+    let mut prompts = transcript.iter().filter_map(|event| match event {
+        DirectAgentOutput::UserPrompt {
+            text, synthetic, ..
+        } => Some((text.as_str(), *synthetic)),
+        _ => None,
+    });
+    assert_eq!(prompts.next(), Some(("proof-one", true)));
+    assert_eq!(prompts.next(), None);
 }
 
 /// Deny the original callback on the replacement supervisor. Only a
@@ -14278,6 +14369,7 @@ pub(crate) async fn isolated_after_reload(next: DirectAgentHandle) {
     let (DirectAgentOutput::Snapshot(view), _, seen, _) = next.attach().unwrap() else {
         unreachable!()
     };
+    assert_agent_launch_echo(&view.transcript);
     let request_id = std::fs::read_to_string("/tmp/approval").unwrap();
     assert_eq!(view.pending_permissions[0].request_id, request_id);
     next.viewer_input(
@@ -15313,6 +15405,7 @@ async fn the_yolo_latch_survives_a_lost_connection_and_a_supervisor_restart_clea
         .input(DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "again".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -15950,6 +16043,7 @@ pub(crate) fn turn_checkpoint(asked: &str, waiting: Option<&str>) -> Vec<u8> {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: text.to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -16257,6 +16351,7 @@ fn a_restart_counts_discarded_and_unsent_prompts_together() {
             intent: Default::default(),
             steer_turn: None,
             prompt_id: "unsent".into(),
+            synthetic: false,
             text: "second".into(),
             attachments: vec!["/one".into(), "/two".into()],
             recordings: vec![],
@@ -17003,6 +17098,7 @@ impl ScriptedAgent {
             intent: Default::default(),
             steer_turn: None,
             prompt_id: id.into(),
+            synthetic: false,
             text: text.into(),
             attachments: vec![],
             recordings: vec![],

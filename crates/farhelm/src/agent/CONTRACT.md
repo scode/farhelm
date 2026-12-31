@@ -177,8 +177,8 @@ here add the command-line surface on top of them. Agents are taught this surface
 - R-5D35T: The help of a verb that also takes a positional (rename, template writes, host add and edit) names the `=`
   form for hyphen-leading option values.
 - R-RH61W: `--permissions` has a closed set of values; `--agent` accepts built-in agent names (the experimental
-  `antigravity-acp` and `codex-direct` included) and registered custom-agent IDs (except one a built-in type's word took
-  over, R-8TTK1), which start with a lowercase letter or digit.
+  `antigravity-acp`, `claude-direct` and `codex-direct` included) and registered custom-agent IDs (except one a built-in
+  type's word took over, R-8TTK1), which start with a lowercase letter or digit.
 
 **Refused flags and commands**
 
@@ -605,9 +605,9 @@ enforced_by: review
 ### R-RH61W: Closed and well-formed launch choices
 
 Neither can begin with `-`, so R-T5BK9 need not cover them. A built-in name never becomes a new custom agent ID:
-registration refuses any ID the built-in decoder accepts, including `antigravity-acp` and `codex-direct`. A registration
-saved before its ID became a built-in word keeps its sessions and templates, but `--agent` with that word selects the
-built-in type (R-8TTK1, R-7K330).
+registration refuses any ID the built-in decoder accepts, including `antigravity-acp`, `claude-direct` and
+`codex-direct`. A registration saved before its ID became a built-in word keeps its sessions and templates, but
+`--agent` with that word selects the built-in type (R-8TTK1, R-7K330).
 
 enforced_by: test:crates/farhelm/src/main.rs::an_unknown_launch_choice_lists_the_choices,
 test:crates/farhelm/src/main.rs::direct_agents_have_built_in_words,

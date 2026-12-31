@@ -530,8 +530,7 @@ pub(super) fn direct_consent(row: &SessionRow, skipped: bool) -> bool {
 /// from Replace or Stop without cancelling to check the button help.
 const CONSEQUENCE: &str = "The agent is working. Restart stops it and its processes, then resumes this conversation. Terminal tabs stay open.";
 
-/// Neither Restart action accepts a manual SDK session ID.
-pub(crate) const CLAUDE_NO_CAPTURE: &str = "Farhelm has no confirmed Claude conversation to resume. Start a new session instead. This one keeps its history";
+pub(crate) use farhelm_proto::CLAUDE_NO_CAPTURE;
 
 /// The same work can resume whether or not the user edits the launch first.
 pub(crate) const CLAUDE_WARNING: &str =
@@ -731,7 +730,7 @@ pub(crate) fn inspect(
     Ok(())
 }
 
-/// Only a header Restart can authorize stopping work. Even when it doesn't, Escape on its goal question
+/// Only a header Restart can authorize stopping work. Even when it doesn't, Escape on its questions
 /// goes home (R-M8STH). On the recovery card Escape restores the previous focus as usual (R-DK175).
 pub(crate) enum Origin {
     Header { stop: bool },
@@ -747,12 +746,12 @@ pub(crate) fn resume(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let stop = match origin {
-        Origin::Header { stop } => stop,
-        Origin::InterruptedCard => false,
+    let (stop, home_on_escape) = match origin {
+        Origin::Header { stop } => (stop, true),
+        Origin::InterruptedCard => (false, false),
     };
     if uses_claude_sdk(&row.info) && !crate::settings::claude_allowed(cx) {
-        enable_for_restart(key, row, stop, window, cx);
+        enable_for_restart(key, row, stop, home_on_escape, window, cx);
         return;
     }
     if !row.info.agent_kind.requires_goal_inspection() {
@@ -847,7 +846,14 @@ pub(crate) fn resume(
 /// Keep the stop answer separate from SDK consent (R-XAMK5).
 /// Preserve the original choice, including the recovery card's
 /// unconditional false, and require the same session after the save.
-fn enable_for_restart(key: &str, row: &SessionRow, stop: bool, window: &mut Window, cx: &mut App) {
+fn enable_for_restart(
+    key: &str,
+    row: &SessionRow,
+    stop: bool,
+    home_on_escape: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let Some(subject) = crate::layers::Subject::session(key, cx) else {
         return;
     };
@@ -856,20 +862,24 @@ fn enable_for_restart(key: &str, row: &SessionRow, stop: bool, window: &mut Wind
     };
     crate::settings::ask_claude_consent(
         subject,
-        move |cx| {
+        home_on_escape,
+        move |_, cx| {
             if crate::settings::claude_allowed(cx)
                 && let Some(live) = menu::actionable(&shown.key, cx)
                 && shown.same_presented(&live)
                 && shown.allows_action(SessionAction::Restart, cx)
             {
                 send(&shown.key, stop, cx);
-            } else if let Some(store) = session::current_operations(cx) {
-                let reason = HostText::from_host(
+            } else {
+                // No Restart was sent. Keep any outstanding Replace's wait
+                // and its editor lock even if the user dismissed the line.
+                super::bulk::leave_line(
+                    &shown.key,
+                    Work::Restart,
+                    "Restart",
                     "The session or settings changed. Review them and choose Restart again.",
+                    cx,
                 );
-                store.update(cx, |ops, cx| {
-                    ops.note(&OpKey::session(&shown.key), Work::Restart, reason, cx);
-                });
             }
         },
         window,

@@ -127,6 +127,8 @@ pub(crate) fn session(id: &str, created_at: i64) -> SessionInfo {
 pub(crate) struct HostScript {
     /// `false` fails the DIAL itself — the host is down and no peer runs.
     pub(crate) reachable: bool,
+    /// Model a supported session host by default, regardless of the test runner.
+    pub(crate) claude_direct_supported: bool,
     pub(crate) protocol: u32,
     pub(crate) build: String,
     /// The identity the hello reports. `None` models a supervisor with
@@ -172,6 +174,7 @@ impl Default for HostScript {
     fn default() -> HostScript {
         HostScript {
             reachable: true,
+            claude_direct_supported: true,
             protocol: PROTOCOL_VERSION,
             build: "peer-build".to_string(),
             identity: None,
@@ -511,6 +514,7 @@ impl HostTransport for ScriptedFleet {
                 (
                     PeerBehavior {
                         protocol: script.protocol,
+                        claude_direct_supported: script.claude_direct_supported,
                         build: script.build.clone(),
                         identity: script.identity.clone(),
                     },
@@ -560,6 +564,7 @@ impl HostTransport for ScriptedFleet {
 #[derive(Clone)]
 struct PeerBehavior {
     protocol: u32,
+    claude_direct_supported: bool,
     build: String,
     identity: Option<String>,
 }
@@ -575,6 +580,7 @@ impl PeerBehavior {
             auth: None,
             helm: None,
             helm_owner_refusal: None,
+            claude_direct_supported: self.claude_direct_supported,
         }
     }
 
@@ -832,6 +838,7 @@ async fn run_spliced(
 /// supervisor always mints an identity, so injecting one here makes the
 /// spliced peer MORE faithful, not less.
 ///
+/// Supply the scripted platform along with the scripted identity.
 /// Anything that is not a hello, and a hello that already carries an
 /// identity, passes through untouched.
 fn identified_hello(frame: farhelm_proto::Frame, behavior: &PeerBehavior) -> farhelm_proto::Frame {
@@ -848,6 +855,7 @@ fn identified_hello(frame: farhelm_proto::Frame, behavior: &PeerBehavior) -> far
             database_schema,
             helm,
             helm_owner_refusal,
+            ..
         }) => farhelm_proto::Frame::control(&ControlMsg::Hello {
             database_schema,
             protocol_version,
@@ -857,6 +865,7 @@ fn identified_hello(frame: farhelm_proto::Frame, behavior: &PeerBehavior) -> far
             auth: None,
             helm,
             helm_owner_refusal,
+            claude_direct_supported: behavior.claude_direct_supported,
         }),
         _ => frame,
     }

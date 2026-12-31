@@ -2378,12 +2378,19 @@ mod tests {
         use crate::sessions::{CreateReq, check_launch_endpoint};
         use crate::workspace_trust::{TrustDestination, normalize_launch_workspace_trust};
 
-        let helm = crate::rest_harness::idle_helm().await;
-        let host = helm
-            .store
-            .add_ssh_host("user@build.example", None, None)
+        use crate::rest_harness::{FleetBuilder, HostScript};
+        let (builder, host) = FleetBuilder::new()
             .await
-            .unwrap();
+            .ssh(
+                "user@build.example",
+                HostScript {
+                    identity: Some("build".into()),
+                    ..Default::default()
+                },
+            )
+            .await;
+        let helm = builder.start().await;
+        helm.await_refreshed(host).await;
         let mut choice = selection(LaunchHarness::ClaudeDirect);
         choice.workspace_trust = Some(true);
         choice.permissions = Some(super::LaunchPermission::Guarded);

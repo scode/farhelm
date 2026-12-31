@@ -313,6 +313,10 @@ pub enum UnreachableCause {
 /// Continuing to serve on either would mean a host that reads as connected
 /// while every refresh it makes is doomed identically.
 struct RefreshStep {
+    /// The in-memory cache commits at publication. A seed between the
+    /// epoch check and that write would lose its title or warning and
+    /// let a stale list answer hints. Durable lists commit in the store.
+    publication: Option<tokio::sync::OwnedMutexGuard<()>>,
     /// How this refresh itself went, which also paces retries. `serve` does
     /// not publish an `Ok` when `discarded` is set.
     health: RefreshHealth,
@@ -1448,7 +1452,9 @@ struct ActorHandle {
     /// each write makes the two orderable at all; [`Self::seed_epoch`] is
     /// what tells the refresh it lost.
     cache_lock: Arc<tokio::sync::Mutex<()>>,
-    /// Bumped by every seed. The actor samples it BEFORE draining and
+    /// Bumped by each seed and successful listing. A mutation that
+    /// overlaps either one cannot improve the recorded permission evidence.
+    /// The actor samples it BEFORE draining and
     /// compares under [`Self::cache_lock`] before committing: a
     /// replacement built from a snapshot older than the newest seed is
     /// skipped rather than allowed to overwrite it.
@@ -1746,6 +1752,16 @@ pub struct SessionClaim {
     /// The identity that connection reported, or `None` for a host that
     /// caches nothing and serves from memory instead.
     pub identity: Option<String>,
+}
+
+/// Only Restart can replace a run. An overlapping Rename or replayed
+/// create has no authority to move a warning between runs.
+#[derive(Clone, Copy)]
+pub(crate) enum Sample {
+    Restart(u64),
+    Rename(u64),
+    Create,
+    Edit,
 }
 
 /// The handles that a write to one host's recorded sessions goes through,
@@ -3044,14 +3060,25 @@ impl ConnectionManager {
         Some(matched.state.clone())
     }
 
+    /// Sample before dispatch. A later change means a listing or another
+    /// mutation may already have published newer permission evidence.
+    /// Missing actors leave the reply unordered and recording best effort.
+    pub(crate) fn cache_epoch(&self, claim: &SessionClaim) -> u64 {
+        self.recording(claim).map_or(0, |recording| {
+            recording
+                .seed_epoch
+                .load(std::sync::atomic::Ordering::Acquire)
+        })
+    }
+
     /// Record what a host just told us about ONE session, where the serving
     /// path will find it — against the connection the operation used.
     ///
-    /// Every mutation whose reply carries a fresh `SessionInfo` goes
-    /// through here ([`Self::edit_session`] serves the ones whose reply
-    /// carries less): a create (so its session is routable at once) and a
-    /// restart or rename (so the LIST reflects a completed mutation
-    /// immediately rather than at the owning host's next refresh tick). The
+    /// Creates come through here. Restart and Rename also carry the
+    /// cache epoch at dispatch through [`Self::remember_sample`].
+    /// [`Self::edit_session`] serves replies that carry less. A create
+    /// makes the session routable at once. A restart or rename updates
+    /// the list before the owning host's next refresh tick. The
     /// second case is not cosmetic — a restart that left the row reading
     /// `exited` for a poll interval is a user watching their own successful
     /// action appear to have failed.
@@ -3081,10 +3108,23 @@ impl ConnectionManager {
         claim: &SessionClaim,
         session: &crate::store::CachedRow,
     ) -> anyhow::Result<()> {
+        // A replayed create may have returned a session already listed.
+        // Even the original create has no previous run to supersede.
+        self.remember_sample(claim, session, Sample::Create).await
+    }
+
+    /// A Rename or Restart can use its full sample when no writer
+    /// overtook it. In particular a new run can clear the old warning.
+    pub(crate) async fn remember_sample(
+        &self,
+        claim: &SessionClaim,
+        session: &crate::store::CachedRow,
+        before: Sample,
+    ) -> anyhow::Result<()> {
         let recording = self.recording(claim)?;
         let _writing = recording.cache_lock.lock().await;
         self.check_recording(claim, &recording)?;
-        self.record_row(claim, &recording, session).await
+        self.record_row(claim, &recording, session, before).await
     }
 
     /// Edit what the helm has recorded about ONE session, for a mutation whose
@@ -3125,7 +3165,7 @@ impl ConnectionManager {
         edit(&mut row);
         let row = crate::store::CachedRow::new(claim.host, row)
             .map_err(|problem| anyhow::anyhow!("{problem}"))?;
-        self.record_row(claim, &recording, &row).await
+        self.record_row(claim, &recording, &row, Sample::Edit).await
     }
 
     /// The handles a write to `claim`'s host records through, or an error when
@@ -3173,7 +3213,22 @@ impl ConnectionManager {
         claim: &SessionClaim,
         recording: &Recording,
         session: &crate::store::CachedRow,
+        before: Sample,
     ) -> anyhow::Result<()> {
+        // Check beside each cache's write, under the same lock as the
+        // listing it could displace. An unrelated update on this host
+        // can also move the counter. Only disagreeing samples need help.
+        let unordered = session.info().agent_kind.stream_kind()
+            == farhelm_proto::StreamKind::DirectAgent
+            && match before {
+                Sample::Restart(epoch) | Sample::Rename(epoch) => {
+                    recording.seed_epoch.load(Ordering::Acquire) != epoch
+                }
+                Sample::Create => true,
+                Sample::Edit => false,
+            };
+        let rename = matches!(before, Sample::Rename(_));
+        let mut refresh_permissions = false;
         // Whether this write left the serving path saying something
         // different than it did a moment ago — the invalidation feed's
         // changed-only rule applied to a single-row write. A retried create
@@ -3191,6 +3246,22 @@ impl ConnectionManager {
                 // session under an install that has since been adopted
                 // away. The check above narrows the window; the binding is
                 // what closes it.
+                let reconciled;
+                let session = if unordered
+                    && let Some(previous) = self
+                        .store
+                        .cached_session(claim.host, &session.info().id)
+                        .await?
+                {
+                    let mut info = session.info().clone();
+                    refresh_permissions =
+                        crate::session_cache::unordered_permissions(&previous, &mut info, rename);
+                    reconciled = crate::store::CachedRow::new(claim.host, info)
+                        .map_err(|problem| anyhow::anyhow!("{problem}"))?;
+                    &reconciled
+                } else {
+                    session
+                };
                 changed = self
                     .store
                     .remember_session(claim.host, identity, session)
@@ -3234,6 +3305,13 @@ impl ConnectionManager {
                     if let Some(previous) =
                         entries.iter().find(|existing| existing.id == session.id)
                     {
+                        if unordered {
+                            refresh_permissions = crate::session_cache::unordered_permissions(
+                                previous,
+                                &mut session,
+                                rename,
+                            );
+                        }
                         merge_cached_session(previous, &mut session);
                     }
                     let session = &session;
@@ -3310,7 +3388,7 @@ impl ConnectionManager {
         //
         // An authoritative `Unknown` needs none of this: it was recorded
         // above as the answer, and the next listing would only repeat it.
-        if session.info().has_provisional_unknown_status() {
+        if refresh_permissions || session.info().has_provisional_unknown_status() {
             self.refresh_now(claim.host);
         }
         Ok(())
@@ -7646,6 +7724,7 @@ impl HostActor {
                 retained.clone(),
                 None,
             );
+            drop(step.publication);
             // The publication gate may have yielded to a retarget. Hold the
             // same status read lock while consuming evidence and try-enqueueing:
             // a withdrawn connection must not alert for its former host row.
@@ -7916,6 +7995,7 @@ impl HostActor {
                         self.cadence.refresh_timeout,
                     )),
                     live: LiveSessions::Retain,
+                    publication: None,
                     truncated: None,
                     cache_changed: false,
                     discarded: false,
@@ -7944,6 +8024,7 @@ impl HostActor {
                     health: RefreshHealth::Failed { error },
                     end_connection: None,
                     live: LiveSessions::Retain,
+                    publication: None,
                     truncated: None,
                     cache_changed: false,
                     discarded: false,
@@ -7986,7 +8067,7 @@ impl HostActor {
             // a pre-create drain replacing it wholesale would erase it just
             // as surely as it would a cached one.
             let sessions = entries.len();
-            let _committing = self.cache_lock.lock().await;
+            let publication = Arc::clone(&self.cache_lock).lock_owned().await;
             if self.seed_epoch.load(std::sync::atomic::Ordering::Acquire) != epoch_before {
                 debug!(
                     sessions,
@@ -7997,6 +8078,7 @@ impl HostActor {
                     health: RefreshHealth::Ok { sessions },
                     end_connection: None,
                     live: LiveSessions::Retain,
+                    publication: None,
                     truncated: None,
                     cache_changed: false,
                     discarded: true,
@@ -8017,6 +8099,7 @@ impl HostActor {
                 health: RefreshHealth::Ok { sessions },
                 end_connection: None,
                 live: LiveSessions::Set(entries),
+                publication: Some(publication),
                 truncated: Some(truncated),
                 cache_changed: false,
                 discarded: false,
@@ -8044,6 +8127,7 @@ impl HostActor {
                 health: RefreshHealth::Ok { sessions },
                 end_connection: None,
                 live: LiveSessions::Clear,
+                publication: None,
                 truncated: None,
                 cache_changed: false,
                 discarded: true,
@@ -8059,12 +8143,15 @@ impl HostActor {
             .await
         {
             Ok(changed) => {
+                self.seed_epoch
+                    .fetch_add(1, std::sync::atomic::Ordering::Release);
                 debug!(sessions, changed, "replaced the host's cached session list");
                 RefreshStep {
                     alert_observations: Some(observations),
                     health: RefreshHealth::Ok { sessions },
                     end_connection: None,
                     live: LiveSessions::Clear,
+                    publication: None,
                     truncated: Some(truncated),
                     cache_changed: changed,
                     discarded: false,
@@ -8107,6 +8194,7 @@ impl HostActor {
                         None
                     },
                     live: LiveSessions::Clear,
+                    publication: None,
                     truncated: None,
                     cache_changed: false,
                     discarded: false,
@@ -8321,6 +8409,12 @@ impl HostActor {
             // client on its own cadence, forever. An `Arc` clone, so this
             // costs a refcount rather than a list copy.
             let published_live = status.live_sessions.clone();
+            // The walk keeps the cache lock until these identity-less
+            // rows become visible under the status lock.
+            if matches!(&live, LiveSessions::Set(_)) {
+                self.seed_epoch
+                    .fetch_add(1, std::sync::atomic::Ordering::Release);
+            }
             let live_sessions = match live {
                 LiveSessions::Retain => status.live_sessions.take(),
                 LiveSessions::Set(entries) => Some(Arc::new(
@@ -10411,6 +10505,7 @@ mod tests {
                     auth: None,
                     helm: None,
                     helm_owner_refusal: None,
+                    claude_direct_supported: false,
                 })
                 .await
                 .unwrap();
@@ -12158,6 +12253,7 @@ mod tests {
             auth: None,
             helm: None,
             helm_owner_refusal: hello.owner_refusal.clone(),
+            claude_direct_supported: false,
         };
         if writer.write_control(&greeting).await.is_err() {
             return;
@@ -12509,6 +12605,271 @@ mod tests {
     /// rounding tolerance here would only hide a real drift.
     fn seconds(attempts: &[Duration]) -> Vec<u64> {
         attempts.iter().map(|d| d.as_secs()).collect()
+    }
+
+    /// A list staged for an identity-less host must keep the cache
+    /// lock until publication. Otherwise a seed could commit here and
+    /// lose its warning and title to the already checked list.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn an_identity_less_refresh_owns_the_cache_until_publication() {
+        let destination = "publishing.example";
+        let (fixture, gate) = fixture_before_start(
+            Cadence::default(),
+            |store, transport| async move {
+                let host = store.add_ssh_host(destination, None, None).await.unwrap();
+                transport.set_script(
+                    host,
+                    Script {
+                        identity: None,
+                        sessions: vec![session("s1", 100)],
+                        ..Script::default()
+                    },
+                );
+            },
+            |manager| install_gate(&manager.refresh_gate, destination),
+        )
+        .await;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+        gate.reached.notified().await;
+        let lock = fixture.manager.cache_lock_entry(host);
+        assert!(lock.try_lock().is_err());
+        gate.release.notify_one();
+        let _after_publication = lock.lock().await;
+        assert_eq!(
+            fixture.manager.status(host).unwrap().live_sessions.unwrap()[0].id,
+            "s1"
+        );
+    }
+
+    /// A Rename can sample Guarded just before the supervisor reports a
+    /// bypass. Publishing that delayed reply must change the title without
+    /// restoring a green shield in either cache. A later uncontested Restart
+    /// can establish a new run without carrying the old warning into it.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_late_rename_keeps_newer_permission_warnings() {
+        use farhelm_proto::direct_agent::permissions::{
+            PermissionEvidence, PermissionRisk, PermissionSummary,
+        };
+
+        for identity in [None, Some("direct-peer".to_owned())] {
+            let guarded = SessionInfo {
+                agent_kind: farhelm_proto::AgentKind::ClaudeDirect,
+                permission_summary: Some(PermissionSummary {
+                    listed_generation: Some(1),
+                    risk: PermissionRisk::Restricted,
+                    source: PermissionEvidence::Reported,
+                    ..Default::default()
+                }),
+                ..session("s1", 100)
+            };
+            let fixture = fixture(Cadence::default(), {
+                let identity = identity.clone();
+                let initial = guarded.clone();
+                |store, transport| async move {
+                    let host = store
+                        .add_ssh_host("direct.example", None, None)
+                        .await
+                        .unwrap();
+                    transport.set_script(
+                        host,
+                        Script {
+                            identity,
+                            sessions: vec![initial],
+                            ..Script::default()
+                        },
+                    );
+                }
+            })
+            .await;
+            let host = fixture.store.list_hosts().await.unwrap()[1].id;
+            let manager = &fixture.manager;
+            let listed = |count| {
+                manager.wait_for_state(host, move |state| {
+                    matches!(state, HostState::Connected {
+                    last_refresh: RefreshHealth::Ok { sessions }, ..
+                } if *sessions == count)
+                })
+            };
+            listed(1).await.unwrap();
+            let status = manager.status(host).unwrap();
+            let claim = SessionClaim {
+                host,
+                is_session_owned: false,
+                entry_uuid: status.entry_uuid,
+                incarnation: status.incarnation,
+                identity,
+            };
+            let read = async || {
+                if claim.identity.is_some() {
+                    fixture
+                        .store
+                        .cached_session(host, "s1")
+                        .await
+                        .unwrap()
+                        .unwrap()
+                } else {
+                    manager.status(host).unwrap().live_sessions.unwrap()[0].clone()
+                }
+            };
+            let before = manager.cache_epoch(&claim);
+            let mut warning = guarded.clone();
+            warning.screen_yolo = true;
+            let summary = warning.permission_summary.as_mut().unwrap();
+            summary.observed_unrestricted = true;
+            summary.risk = PermissionRisk::Unrestricted;
+            fixture.transport.edit(host, |script| {
+                script.sessions = vec![warning, session("s2", 90)];
+            });
+            assert!(manager.refresh_now(host));
+            listed(2).await.unwrap();
+            assert!(read().await.screen_yolo);
+
+            // Hold the correcting refresh so it cannot hide a bad merge.
+            let gate = Arc::new(tokio::sync::Semaphore::new(0));
+            fixture
+                .transport
+                .edit(host, |script| script.list_gate = Some(gate.clone()));
+            let reply = crate::store::CachedRow::new(
+                host,
+                SessionInfo {
+                    title: "renamed".into(),
+                    ..guarded
+                },
+            )
+            .unwrap();
+            manager
+                .remember_sample(&claim, &reply, Sample::Rename(before))
+                .await
+                .unwrap();
+            let renamed = read().await;
+            assert_eq!(renamed.title, "renamed");
+            assert!(!renamed.screen_yolo);
+            let summary = renamed.permission_summary.unwrap();
+            assert!(summary.observed_unrestricted && !summary.guarded(false));
+            assert_eq!(summary.risk, PermissionRisk::Unknown);
+
+            // Creation order survives Restart. Even if the last listing
+            // still saw the old run, its observation belongs only there.
+            let mut restarted = reply.info().clone();
+            restarted
+                .permission_summary
+                .as_mut()
+                .unwrap()
+                .listed_generation = Some(2);
+            let restarted = crate::store::CachedRow::new(host, restarted).unwrap();
+            manager
+                .remember_sample(&claim, &restarted, Sample::Restart(before))
+                .await
+                .unwrap();
+            let new_run = read().await.permission_summary.unwrap();
+            assert!(!new_run.observed_unrestricted && new_run.guarded(false));
+            let fresh = manager.cache_epoch(&claim);
+            manager
+                .remember_sample(&claim, &restarted, Sample::Restart(fresh))
+                .await
+                .unwrap();
+            assert!(read().await.permission_summary.unwrap().guarded(false));
+            let mut late = renamed;
+            late.screen_yolo = true;
+            manager
+                .edit_session(&claim, "s1", |row| {
+                    crate::session_cache::record_permission_warning(row, &late);
+                })
+                .await
+                .unwrap();
+            let current = read().await;
+            assert!(!current.screen_yolo);
+            assert_eq!(current.permission_summary, Some(new_run));
+            // A delayed Create or keyed replay describes the older
+            // launch too. Its placeholder fields must not replace
+            // live data from the new one in either cache.
+            late.invocation = "earlier launch".into();
+            let old = crate::store::CachedRow::new(host, late).unwrap();
+            for sample in [
+                Sample::Create,
+                Sample::Restart(before),
+                Sample::Rename(before),
+            ] {
+                manager.remember_sample(&claim, &old, sample).await.unwrap();
+                let current = read().await;
+                assert!(!current.screen_yolo);
+                assert_eq!(current.permission_summary, Some(new_run));
+                assert_eq!(current.invocation, restarted.info().invocation);
+            }
+            // A permission reply for a new launch can also arrive
+            // first. It can supply a warning, never a positive reading.
+            let mut advanced = restarted.info().clone();
+            let summary = advanced.permission_summary.as_mut().unwrap();
+            summary.listed_generation = Some(3);
+            summary.pending_elevation = true;
+            manager
+                .edit_session(&claim, "s1", |row| {
+                    crate::session_cache::record_permission_warning(row, &advanced);
+                })
+                .await
+                .unwrap();
+            let warning = read().await.permission_summary.unwrap();
+            assert!(warning.pending_elevation);
+            assert_eq!(warning.source, PermissionEvidence::Unknown);
+            advanced
+                .permission_summary
+                .as_mut()
+                .unwrap()
+                .pending_elevation = false;
+            let reply = crate::store::CachedRow::new(host, advanced).unwrap();
+            let fresh = manager.cache_epoch(&claim);
+            manager
+                .remember_sample(&claim, &reply, Sample::Rename(fresh))
+                .await
+                .unwrap();
+
+            // The other possible ordering is a permission command that
+            // wins the race with Rename before the next listing.
+            let before = manager.cache_epoch(&claim);
+            manager
+                .edit_session(&claim, "s1", |row| {
+                    row.permission_summary.as_mut().unwrap().pending_elevation = true;
+                })
+                .await
+                .unwrap();
+            manager
+                .remember_sample(&claim, &reply, Sample::Rename(before))
+                .await
+                .unwrap();
+            assert!(read().await.permission_summary.unwrap().pending_elevation);
+
+            // A Restart reply sampled before setup can arrive after the
+            // first warning of that very run. It has no mode yet.
+            let mut early = reply.info().clone();
+            early.permission_summary = Some(PermissionSummary {
+                listed_generation: Some(3),
+                ..Default::default()
+            });
+            manager
+                .edit_session(&claim, "s1", |row| {
+                    row.permission_summary
+                        .as_mut()
+                        .unwrap()
+                        .observed_unrestricted = true;
+                })
+                .await
+                .unwrap();
+            manager
+                .remember_sample(
+                    &claim,
+                    &crate::store::CachedRow::new(host, early).unwrap(),
+                    Sample::Restart(before),
+                )
+                .await
+                .unwrap();
+            assert!(
+                read()
+                    .await
+                    .permission_summary
+                    .unwrap()
+                    .observed_unrestricted
+            );
+        }
     }
 
     /// A late rename on an identity-less host must update the title and

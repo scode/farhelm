@@ -196,34 +196,45 @@ pub(crate) fn permission_warning(
 
 /// Explain the strongest evidence first. Older supervisors combined
 /// inferred switches and observations in one flag. Only a separate
-/// root report warrants calling a bypass observed.
+/// root report warrants calling a bypass observed. A run-long warning
+/// can outlive the last reliable reading of the current permissions.
 pub(crate) fn direct_evidence(
     launch: &SessionLaunch,
     screen_yolo: bool,
     summary: Option<PermissionSummary>,
     stale: bool,
-) -> Option<&'static str> {
+) -> Option<String> {
     if !direct_launch(launch) {
         return None;
     }
     let evidence = summary.unwrap_or_default();
+    let unknown = stale
+        || evidence.source == PermissionEvidence::Unknown
+        || evidence.risk == PermissionRisk::Unknown;
     if let Some(reason) = permission_warning(evidence, screen_yolo) {
-        return Some(reason);
+        return Some(if unknown {
+            format!("{reason}. Current permissions are unknown")
+        } else {
+            reason.to_owned()
+        });
     }
-    Some(if stale || evidence.source == PermissionEvidence::Unknown {
-        "Current permissions are unknown"
-    } else {
-        match (evidence.risk, evidence.source) {
-            (PermissionRisk::Restricted, PermissionEvidence::Reported) => {
-                "The agent reports restricted access"
+    Some(
+        if unknown {
+            "Current permissions are unknown"
+        } else {
+            match (evidence.risk, evidence.source) {
+                (PermissionRisk::Restricted, PermissionEvidence::Reported) => {
+                    "The agent reports restricted access"
+                }
+                (PermissionRisk::Restricted, PermissionEvidence::Accepted) => {
+                    "The agent accepted restricted access"
+                }
+                (PermissionRisk::Unrestricted, _) => "The agent has unrestricted access",
+                _ => "Current permissions are unknown",
             }
-            (PermissionRisk::Restricted, PermissionEvidence::Accepted) => {
-                "The agent accepted restricted access"
-            }
-            (PermissionRisk::Unrestricted, _) => "The agent has unrestricted access",
-            _ => "Current permissions are unknown",
         }
-    })
+        .to_owned(),
+    )
 }
 
 /// The shield for a launch or terminal session. The YOLO shield when the supervisor observed the agent in a mode without checks (its

@@ -56,9 +56,17 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
-- 2026-12-30 (R-AP3N5, R-XAMK5) The maintainer approved a single opt-in per helm for Claude (Farhelm) in the
-  `claude-conversation` plan. An existing Claude folder trust choice says nothing about whether the user accepts the
-  risk of using their account through the SDK.
+- 2026-12-30 (R-83Q6H, R-CF5ZA, R-VMD4Q, R-QWGG7, R-3WWNF, R-ZASES, R-FEC0R, R-84Y3C, R-JRBR8, R-Q301Y, R-M0BRM) The
+  `claude-conversation` plan keeps the best-effort trust edit specific to terminal Claude. The SDK can't ask about
+  folder trust. Each launch or resume needs the current trust switch as well as the user's consent on this helm. An
+  agent's approval card grants neither. A retry keeps the accepted checkout configuration but still needs both switches.
+  Pin the resolved folder through approval and launch. Refuse home and its ancestors. Explain that project hooks,
+  commands and servers may run without asking.
+
+- 2026-12-30 (R-AP3N5, R-XAMK5, R-2DFP2, R-W0R12, R-ZHVGQ) The maintainer approved a single opt-in per helm for Claude
+  (Farhelm) in the `claude-conversation` plan. An existing Claude folder trust choice says nothing about whether the
+  user accepts the risk of using their account through the SDK. On an interactive Restart, including from the
+  interrupted card, ask to enable it only while disabled.
 
 - 2026-12-30 (R-GGZXH, R-X7A0R) The `claude-conversation` plan adds Claude (Farhelm) as a third experimental
   integration. Terminal Claude remains the default when the user picks only a Claude model.
@@ -4969,3 +4977,6 @@ retired: R-QKS1Y
   `chat-transcript-ergonomics` plan.
 - 2026-12-30 (R-ATSYP) The isolated Claude Code 2.1.354 run showed a background Bash command still responding after the
   turn was cancelled. Escape asks Claude to interrupt. Stop ends the session.
+- 2026-12-30 (R-FEC0R) The maintainer required Claude (Farhelm) to stay in the approved folder through launch, including
+  when the user starts it directly. The launcher can show the host's resolved path before the user confirms. A later
+  lookup may refuse that destination but can't substitute another one.

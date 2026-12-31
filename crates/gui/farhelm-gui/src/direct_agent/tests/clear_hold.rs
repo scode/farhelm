@@ -294,9 +294,10 @@ fn a_held_message_leaves_the_unanswered_clear_on_the_activity_line(cx: &mut Test
 /// A complete replay under the unreachable card identifies the destination but cannot send.
 /// A second attachment must still see that exact conversation before the veil lifts. After
 /// the first write, even another attachment to that conversation must never repeat it.
+/// Both requested and unexpected second advances must explain the skipped conversation.
 #[gpui::test]
 fn a_clear_under_the_veil_waits_for_the_same_conversation_to_be_live(cx: &mut TestAppContext) {
-    for number in [OLD + 1, OLD + 2] {
+    for (number, unexpected) in [(OLD + 1, false), (OLD + 2, false), (OLD + 2, true)] {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
         start_clear(&mut h);
@@ -309,7 +310,11 @@ fn a_clear_under_the_veil_waits_for_the_same_conversation_to_be_live(cx: &mut Te
         assert!(h.sent().is_empty());
         h.send(DirectAgentOutput::PendingChanged { pending: None });
         assert_eq!(h.in_flight(), ["mine"]);
-        reconnect(&mut h, conversation(number, None));
+        let DirectAgentOutput::Snapshot(mut next) = conversation(number, None) else {
+            unreachable!()
+        };
+        next.unexpected_reset = unexpected;
+        reconnect(&mut h, DirectAgentOutput::Snapshot(next));
         assert!(h.read(|view, _| view.is_live() && view.is_inert()));
         assert!(h.sent().is_empty());
         h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));

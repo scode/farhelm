@@ -19,9 +19,9 @@ agent-integration part; the notice bell is in the notifications-notices part.
   startup question (gaps in detail).
 - R-EPBN2: **Sounds** has four switches saving separate helm preferences, each row with its own play button.
 - R-XJ4F9: The sound switches are helm preferences shared by every client, not per-device settings.
-- R-E7RV8: Only Claude, Codex, Codex (Farhelm), Muse and Antigravity (Farhelm) report Waiting generally (Muse layout
-  limits in R-WY0MX). Antigravity (TUI) reports it for workspace trust only and may show Idle while awaiting an answer
-  (accepted). Only blocking forms count as Waiting.
+- R-E7RV8: Only Claude Code, Claude (Farhelm), Codex, Codex (Farhelm), Muse and Antigravity (Farhelm) report Waiting
+  generally (Muse layout limits in R-WY0MX). Antigravity (TUI) reports it for workspace trust only and may show Idle
+  while awaiting an answer (accepted). Only blocking forms count as Waiting.
 - R-KTGQA: The open session stays quiet while its window is active.
 - R-J5VZS: Initial session and approval state is silent, each host's first session list included (accepted gaps in
   detail); status sounds follow the sidebar's host selector and filters, and changing that view silently records
@@ -147,17 +147,17 @@ enforced_by: test:crates/gui/farhelm-gui/src/sounds/owner/tests.rs::the_switches
 
 ### R-E7RV8: Which agents can trigger the waiting sound
 
-Claude, terminal Codex and Muse report Waiting for recognized questions and approvals (R-9PXZ6, R-WY0MX). Antigravity
-(Farhelm) and Codex (Farhelm) report Waiting while a permission question or a blocking form waits for the user (R-CGZ9J,
-R-ADNGT). This includes a linked Codex subagent's permission question even while work continues. A nonblocking form
-never triggers a waiting alert, even when opened (R-YC4WY).
+Terminal Claude, terminal Codex and Muse report Waiting for recognized questions and approvals (R-9PXZ6, R-WY0MX).
+Antigravity (Farhelm), Claude (Farhelm) and Codex (Farhelm) report Waiting while a permission question or a blocking
+form waits for the user (R-CGZ9J, R-ADNGT). This includes a linked Codex subagent's permission question even while work
+continues. A nonblocking form never triggers a waiting alert, even when opened (R-YC4WY).
 
 Accepted gap: Antigravity (TUI) reports Waiting only for workspace trust (R-FN3KM). It can show Idle while waiting for
 an answer to an in-conversation question, so that wait plays no waiting sound.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::waiting_alert_support_matches_the_captured_waiting_screens,
-review
+test:crates/gui/farhelm-gui/src/settings/ntfy.rs::the_waiting_switch_names_the_agents_whose_waits_are_read, review
 
 ### R-KTGQA: The open session stays quiet
 

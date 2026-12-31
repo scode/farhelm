@@ -1495,6 +1495,7 @@ pub(super) fn every_kind() -> Vec<PendingApproval> {
             managed_checkout: Some(true),
         },
         ApprovalAction::Restart {
+            folder: None,
             target: session("target"),
             stop_if_running: true,
             launch: Some(long_command()),

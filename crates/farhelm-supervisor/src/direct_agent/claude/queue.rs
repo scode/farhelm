@@ -33,6 +33,7 @@ impl Query {
         }
         match input {
             Input::SendPrompt {
+                synthetic,
                 text,
                 attachments,
                 recordings,
@@ -51,6 +52,7 @@ impl Query {
                     );
                 }
                 let prompt = QueuedPrompt {
+                    synthetic,
                     text,
                     attachments,
                     recordings: vec![],
@@ -101,6 +103,7 @@ impl Query {
         if let Some(id) = self.initial_id.take() {
             let prompt = QueuedPrompt {
                 prompt_id: Some(id.clone()),
+                synthetic: plan.synthetic_prompt,
                 text: plan.initial_prompt.clone().expect("checked at launch"),
                 recordings: vec![],
                 attachments: vec![],

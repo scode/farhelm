@@ -184,6 +184,7 @@ async fn steer(
         .try_input(
             1,
             &DirectAgentInput::SendPrompt {
+                synthetic: false,
                 text: format!(
                     "Remember my test label {label}. When the command finishes, reply only {label}."
                 ),

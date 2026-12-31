@@ -182,7 +182,9 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 **Agent-requested launches**
 
 - R-FEC0R: With automatic workspace trust on an agent create, spawn or clone into an existing directory, the card and
-  launch use one canonical target-host directory; retargeting the alias cannot redirect it.
+  launch use one canonical target-host directory. Retargeting the alias cannot redirect it. For user starts of Claude
+  (Farhelm), show a successful folder check's resolved path in the trust warning. Pin the directory before dispatch even
+  without a result, refuse a mismatch with the displayed path and keep the source binding on plain Replace.
 
 ## Rules
 
@@ -879,13 +881,18 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_successful_structured_launch_r
 
 ### R-FEC0R: Trusted agent launches pin the canonical directory
 
-This applies when Farhelm applies automatic workspace trust to an agent's Create, Spawn or Clone of a Claude, terminal
-Codex, Codex (Farhelm), Muse, Pi or Antigravity (TUI) session in an existing directory: the helm asks the pinned target
-supervisor for the canonical directory, and the approval card and the launch use that same path, so retargeting the
-original alias (for example a symlink) cannot redirect the launch while it waits for Allow. Launches the user starts
-directly are not pinned this way; the supervisor admits their directory at launch as usual.
+This applies when Farhelm applies automatic workspace trust to an agent's Create, Spawn or Clone of a terminal Claude,
+Claude (Farhelm), terminal Codex, Codex (Farhelm), Muse, Pi or Antigravity (TUI) session in an existing directory: the
+helm asks the pinned target supervisor for the canonical directory, and the approval card and the launch use that same
+path, so retargeting the original alias (for example a symlink) cannot redirect the launch while it waits for Allow. For
+Claude (Farhelm) the launcher names the resolved folder in the trust warning when the folder check succeeds. The helm
+resolves the typed path on the destination before dispatch even if the check hasn't answered. It refuses a mismatch with
+the displayed result. Plain Replace keeps the source's binding. For other agents the supervisor admits a user-initiated
+launch's directory at launch as usual.
 
 Why: retargeting the original alias cannot redirect the launch during the wait for Allow.
 
 enforced_by:
-test:crates/farhelm-helm/src/agent_requests.rs::trusted_agent_create_and_clone_pin_a_plain_alias_before_approval
+test:crates/farhelm-helm/src/agent_requests.rs::trusted_agent_create_and_clone_pin_a_plain_alias_before_approval,
+test:crates/farhelm-helm/src/sessions_tests.rs::claude_create_pins_the_folder_shown_in_the_launcher,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::claude_consent_counts_input_during_the_save

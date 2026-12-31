@@ -1923,15 +1923,16 @@ impl Core {
                     prompt_id,
                     text,
                     attachments,
+                    synthetic,
                     ..
                 } => {
                     after = prompt_id
                         .clone()
                         .map_or(After::LastWithoutId, After::Prompt);
                     if let Some(id) = prompt_id {
-                        echoes.insert(id, (text, attachments));
+                        echoes.insert(id, (text, attachments, *synthetic));
                     }
-                    previous = Some((text, attachments));
+                    previous = Some((text, attachments, *synthetic));
                 }
                 DirectAgentOutput::TurnStarted { turn, .. } => {
                     if let Some(prompt) = previous.take() {
@@ -1953,25 +1954,29 @@ impl Core {
                 let id = &entry.prompt_id;
                 // Pending steers have no echo until accepted. A driver
                 // that supplied a dropped prompt has already let it go.
-                let (text, attachments) = if let Some(q) = held
+                let (text, attachments, synthetic) = if let Some(q) = held
                     .iter()
                     .chain(dropped.iter().map(|(p, _)| p))
                     .find(|p| &p.prompt_id == id)
                 {
-                    (Some(q.text.clone()), q.attachments.clone())
+                    (Some(q.text.clone()), q.attachments.clone(), q.synthetic)
                 } else if let Some(q) = self.driver.pending_prompt(id) {
-                    (Some(q.text), q.attachments)
+                    (Some(q.text), q.attachments, q.synthetic)
                 } else if entry.state == PromptState::Waiting {
                     // The launch's initial prompt is the only waiting
                     // prompt kept outside the queue.
-                    (self.plan.initial_prompt.clone(), Vec::new())
-                } else if let Some(&(text, attachments)) = match entry.legacy_turn {
+                    (
+                        self.plan.initial_prompt.clone(),
+                        Vec::new(),
+                        self.plan.synthetic_prompt,
+                    )
+                } else if let Some(&(text, attachments, synthetic)) = match entry.legacy_turn {
                     Some(turn) => turns.get(&turn),
                     None => echoes.get(id),
                 } {
-                    (Some(text.clone()), attachments.clone())
+                    (Some(text.clone()), attachments.clone(), synthetic)
                 } else {
-                    (None, Vec::new())
+                    (None, Vec::new(), false)
                 };
                 Undelivered {
                     prompt_id: id.clone(),
@@ -1980,6 +1985,7 @@ impl Core {
                     } else {
                         0
                     },
+                    synthetic,
                     text,
                     attachments,
                     uncertain: only.is_none()
@@ -2994,6 +3000,19 @@ impl Core {
         }
         if withdraw_unsent {
             self.withdraw_unsent();
+            if fresh_transcript {
+                // Only writes the host could own survive withdrawal.
+                // Unassigned commands must never inherit an old target.
+                let position = self.intents.iter().find_map(|intent| {
+                    matches!(
+                        intent.kind,
+                        OutboundKind::Prompt | OutboundKind::NewConversation
+                    )
+                    .then(|| intent.delivery.start())
+                    .flatten()
+                });
+                self.driver.retain_reset_write(position);
+            }
         }
         for message in outbound {
             // Only one opening can be in flight (R-BWGME). Issuing
@@ -3510,6 +3529,7 @@ impl Core {
         snapshot(
             DirectAgentSnapshot {
                 conversation: self.conversation,
+                unexpected_reset: self.driver.unexpected_reset(),
                 phase: self.direct_agent_phase(),
                 run: self.run_id.unwrap_or(FailedRun::Unknown),
                 meta: farhelm_proto::direct_agent::SessionMeta {

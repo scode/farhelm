@@ -666,6 +666,21 @@ pub(super) enum Request {
 }
 
 impl Request {
+    /// The first folder check may finish during confirmation. It can
+    /// add a precondition, never replace the path the user already saw.
+    pub(super) fn bind_folder(&mut self, folder: Option<&str>) {
+        let create = match self {
+            Self::Create(body) => Some(body),
+            Self::Replace { body, .. } => body.with.as_mut(),
+            Self::Restart { .. } | Self::Environment(_) => None,
+        };
+        if let Some(body) = create
+            && body.expected_cwd.is_none()
+        {
+            body.expected_cwd = folder.map(str::to_owned);
+        }
+    }
+
     /// Restart with can implicitly resume the session's captured conversation. A create, including Replace
     /// with's, can only resume a named one. A new environment has no saved conversations.
     fn goal_check(&self) -> Option<InspectResumeGoalBody<'_>> {
@@ -1987,6 +2002,7 @@ fn a_goal_answer_belongs_to_the_resuming_request_only() {
     .unwrap();
     let selection = launch.agent_selection().cloned();
     let mut create = CreateSessionBody {
+        expected_cwd: None,
         host: Some(1),
         expected_incarnation: Some(2),
         cwd: "/work".into(),

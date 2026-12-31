@@ -319,6 +319,7 @@ pub(crate) enum Answer {
 /// a recording from its path. Only the list can omit text or replace paths with a count.
 #[derive(Clone, Copy)]
 pub(super) struct RecallPrompt<'a> {
+    pub synthetic: bool,
     pub id: Option<&'a str>,
     pub text: Option<&'a str>,
     pub attachments: &'a [String],
@@ -330,6 +331,7 @@ impl<'a> From<&'a QueuedPrompt> for RecallPrompt<'a> {
     fn from(prompt: &'a QueuedPrompt) -> Self {
         Self {
             id: Some(&prompt.prompt_id),
+            synthetic: prompt.synthetic,
             text: Some(&prompt.text),
             attachments: &prompt.attachments,
             recordings: &prompt.recordings,
@@ -342,6 +344,7 @@ impl<'a> From<&'a Undelivered> for RecallPrompt<'a> {
     fn from(prompt: &'a Undelivered) -> Self {
         Self {
             id: Some(&prompt.prompt_id),
+            synthetic: prompt.synthetic,
             text: prompt.text.as_deref(),
             attachments: &prompt.attachments,
             recordings: &[],
@@ -355,6 +358,7 @@ impl<'a> From<&'a Undelivered> for RecallPrompt<'a> {
 pub(crate) enum Item {
     /// A prompt the supervisor sent the agent.
     Prompt {
+        synthetic: bool,
         text: String,
         attachments: Vec<String>,
         recordings: Vec<PromptRecording>,
@@ -1381,6 +1385,7 @@ impl Transcript {
                 self.fold_rows += row_delta(shown, self.startup_rows());
             }
             DirectAgentOutput::UserPrompt {
+                synthetic,
                 text,
                 attachments,
                 recordings,
@@ -1392,6 +1397,7 @@ impl Transcript {
                     self.fold_rows -= 1;
                 }
                 self.push(Item::Prompt {
+                    synthetic,
                     text,
                     attachments,
                     recordings,
@@ -2022,6 +2028,7 @@ impl Transcript {
         let mut last_without_id = 0;
         for item in &self.items {
             if let Item::Prompt {
+                synthetic,
                 text,
                 prompt_id,
                 attachments,
@@ -2030,6 +2037,7 @@ impl Transcript {
             } = item
             {
                 rows.push(RecallPrompt {
+                    synthetic: *synthetic,
                     id: prompt_id.as_deref(),
                     text: Some(text),
                     attachments,
@@ -2690,12 +2698,16 @@ impl Transcript {
         let occurrence = self.occurrences[index];
         match &self.items[index] {
             Item::Prompt {
+                synthetic,
                 text,
                 attachments,
                 recordings,
                 ..
             } => {
                 let first = rows.len();
+                if *synthetic {
+                    lines_into(rows, layout_lines("Agent prompt"), Mark::None, Tone::Prompt);
+                }
                 for part in prompt_parts(text, recordings) {
                     lines_into(rows, layout_lines(part), Mark::None, Tone::Prompt);
                 }
@@ -4690,6 +4702,7 @@ mod tests {
     fn lost_prompt(index: usize, text: String) -> Undelivered {
         Undelivered {
             prompt_id: index.to_string(),
+            synthetic: false,
             text: Some(text),
             attachments: Vec::new(),
             missing_files: 0,
@@ -4743,6 +4756,7 @@ mod tests {
             phase: DirectAgentPhase::Ready,
             run: FailedRun::Id([7; 16]),
             conversation: 0,
+            unexpected_reset: false,
             meta: SessionMeta::default(),
             plan: Vec::new(),
             turn: None,
@@ -4759,6 +4773,7 @@ mod tests {
     /// The supervisor's relay of a prompt `text` with no attachments, as it sends the prompt to the agent.
     fn prompt(text: &str) -> DirectAgentOutput {
         DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: text.into(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -6066,6 +6081,7 @@ mod tests {
         let first = "/one/voice.wav";
         let second = "/two/voice.wav";
         let event = DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "é\nFirst\nSecond".into(),
             attachments: vec![first.into(), second.into(), "/notes.txt".into()],
             recordings: vec![
@@ -6122,6 +6138,7 @@ mod tests {
     #[test]
     fn a_recording_without_an_intact_instruction_hides_only_the_path() {
         let prompt = |recordings| DirectAgentOutput::UserPrompt {
+            synthetic: false,
             text: "Transcribe".into(),
             attachments: vec!["/voice.wav".into()],
             recordings,
@@ -7441,6 +7458,7 @@ mod tests {
             .iter()
             .zip(first..)
             .map(|(text, id)| QueuedPrompt {
+                synthetic: false,
                 checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
                     text,
                     &[],
@@ -7731,6 +7749,7 @@ mod tests {
         let mut transcript = Transcript::default();
         transcript.apply(snapshot(vec![
             DirectAgentOutput::UserPrompt {
+                synthetic: false,
                 text: "# not a heading".into(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),

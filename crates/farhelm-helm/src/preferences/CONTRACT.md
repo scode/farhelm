@@ -2,7 +2,7 @@
 summary = "The shared preferences singleton behind a sparse per-field patch, its field semantics (unset vs null vs value), helm-written fields, ranges refused not clamped, the what's-new record, visit history."
 depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 implements = ["settings-and-preferences","session-view","launch-agent-options","templates-quick-launch","destructive-consent","terminal-links","open-url-and-tunnels","file-links","hosts-provisioning","terminal-core","app-updates","feedback-announcements-help","desktop-chrome-and-ui","agent-integration","notifications-alerts","agent-cli-launch","session-identity"]
-implements_rules = ["R-AM9XZ","R-655AB","R-AM5N4","R-CTAZT","R-PPJJJ"]
+implements_rules = ["R-AM9XZ","R-655AB","R-AM5N4","R-CTAZT","R-PPJJJ","R-VMD4Q"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/preferences.rs"
@@ -27,7 +27,8 @@ reason = "The field summaries together exceed the 2.5 KB summary cap for a modul
 - R-ZV6NH: A preferences write is a sparse per-field patch: an absent field is untouched and an explicit `null` clears
   it, so concurrent writers of different fields do not clobber each other.
 - R-PD0XZ: Only a saved true on this helm enables Claude (Farhelm). New and upgraded installations start disabled.
-  Configuration transfers leave this choice alone.
+  Configuration transfers leave this choice alone. Save it alone from the desktop and notify connected windows on commit
+  even if the caller disconnected.
 - R-183AG: The helm writes the remembered permission field and the wrapper-prefix map for built-in agents after a
   successful user agent launch; no client PUTs them.
 - R-XNSEJ: After decoding, unknown appearance words and out-of-range widths, text sizes or idle auto-suspend timeouts
@@ -224,7 +225,7 @@ test:crates/farhelm-helm/src/sessions_tests.rs::remembered_defaults_follow_the_s
 Beyond R-629FX (the sidebar width's meaning is independent of rail expansion):
 
 - `appearance` accepts `system` (default), `dark` or `light`.
-- `sidebar_width` ranges from 296 to 656, collapsed rail included. It defaults to 396.
+- `sidebar_width` ranges from 296 to 656 whole logical pixels, collapsed rail included. It defaults to 396.
 - `host_rail_open` defaults to false (collapsed).
 - `sound_waiting` and `sound_approval` default to true, `sound_turn_finished` to false.
 - `terminal_text_size` ranges from 9 to 28 points and defaults to 14.

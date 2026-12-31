@@ -316,6 +316,8 @@ pub(crate) struct Undelivered {
     pub(crate) missing_files: u8,
     pub(crate) uncertain: bool,
     pub(crate) after: After,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) synthetic: bool,
 }
 
 impl Undelivered {
@@ -502,6 +504,7 @@ impl UndeliveredList {
                 return Err("invalid undelivered prompt ID".into());
             }
             DirectAgentOutput::UserPrompt {
+                synthetic: p.synthetic,
                 text: p.text.clone().unwrap_or_default(),
                 attachments: p.attachments.clone(),
                 recordings: vec![],
@@ -540,6 +543,7 @@ impl From<&PromptEntry> for wire::PromptEntry {
 impl From<&Undelivered> for wire::Undelivered {
     fn from(entry: &Undelivered) -> Self {
         Self {
+            synthetic: entry.synthetic,
             prompt_id: entry.prompt_id.clone(),
             text: entry.text.clone(),
             attachments: entry.attachments.clone(),
@@ -644,6 +648,10 @@ pub(crate) struct QueuedPrompt {
     /// The only turn a held steer may join. Never release it as a new turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) steer_turn: Option<u64>,
+    /// Format 15. A launch prompt can wait behind autonomous work across adoption.
+    /// Append fields here because ACP also reads old positional entries.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) synthetic: bool,
 }
 
 /// Format 6 freezes this shape even if the viewer protocol later changes
@@ -697,6 +705,7 @@ impl QueuedPrompt {
                 PromptIntent::Queue => wire::PromptIntent::Queue,
             },
             self.steer_turn,
+            self.synthetic,
         )
     }
 
@@ -705,6 +714,7 @@ impl QueuedPrompt {
     pub(crate) fn listing(&self, id: &str) -> wire::QueuedPrompt {
         wire::QueuedPrompt {
             checkpoint_bytes: self.bytes(),
+            synthetic: self.synthetic,
             text: self.text.clone(),
             attachments: self.attachments.clone(),
             recordings: self.stream_recordings(),
@@ -736,6 +746,7 @@ impl PromptQueue {
         }
         for prompt in &self.held {
             DirectAgentOutput::UserPrompt {
+                synthetic: prompt.synthetic,
                 text: prompt.text.clone(),
                 attachments: prompt.attachments.clone(),
                 recordings: prompt.stream_recordings(),

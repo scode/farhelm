@@ -364,6 +364,10 @@ pub enum ApprovalAction {
     /// stored launch.
     Restart {
         target: ApprovalSession,
+        /// The session's bound folder when Restart requires current
+        /// folder trust. Older cards and other agents omit it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
         /// Whether the request consents to stopping a working agent.
         stop_if_running: bool,
         /// The stored launch the restart will use, as the helm's cache knows

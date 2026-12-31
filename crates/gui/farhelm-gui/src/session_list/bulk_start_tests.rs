@@ -171,6 +171,35 @@ fn marked_claude_restart_warns_in_help_and_the_mixed_question(cx: &mut TestAppCo
     assert!(settle_queries(&mut fake).is_empty());
 }
 
+/// A release over the same button can hit a different batch. Even if
+/// the updated bar has been presented, the press began without consent
+/// to restart the reappearing row. A fresh click can start the batch.
+#[gpui::test]
+fn a_held_bulk_restart_cannot_gain_a_hidden_target(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton};
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(ended("a"), 0), (ended("b"), 0)], false));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    fake.push(change(filtered(&["a"], 2, 1), &[], &["b"]));
+    test_support::settle(cx);
+    show_next_frame(cx);
+    assert_eq!(count(cx).as_deref(), Some("1 marked"));
+    let at = test_support::center(cx, START_ID);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    push(&mut fake, &["a", "b"], &[(ended("b"), 0)], cx);
+    show_next_frame(cx);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"));
+    assert!(test_support::bounds(cx, START_ID).contains(&at));
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    test_support::settle(cx);
+    assert!(settle_queries(&mut fake).is_empty());
+    press(cx);
+    assert_eq!(
+        paths(&settle_queries(&mut fake)),
+        ["/api/sessions/a/restart"]
+    );
+}
+
 /// The words a Replace row starts with when it closes one tab.
 const CLOSES_ONE_TAB: &str =
     "1 terminal tab is still open — replacing closes it and anything running inside.";

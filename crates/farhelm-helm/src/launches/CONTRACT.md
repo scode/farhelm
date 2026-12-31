@@ -116,8 +116,9 @@ R-..." adds only what this module promises on top of that product rule.
   and leave the path-preview revision unchanged. Both Codex variants use the same switch.
 - R-FTYYM: `GET /api/checkout-claude-trust` returns `enabled` and `hint_dismissed`; its PUT takes only an `enabled`
   bool.
-- R-F6ZGS: Protected `GET`/`PUT /api/checkout-agent-trust/{harness}` exposes one harness's switch and its dismissal; the
-  Codex variants share both. The original Claude route keeps its exact request body and reply.
+- R-F6ZGS: Protected `GET`/`PUT /api/checkout-agent-trust/{harness}` exposes one harness's switch and its dismissal. The
+  two Codex variants share both, as do the two Claude variants. The original Claude route keeps its exact request body
+  and reply.
 - R-VX02Y: `GET`/`PUT /api/checkout-spare` exposes only an explicit `enabled` boolean through the protected
   owned-mutation router. Writes announce invalidation and keep the path-preview revision. Turning it off starts a
   best-effort discard on connected hosts without delaying the reply (parallel sends, recheck on re-enable and failure
@@ -330,7 +331,8 @@ enforced_by: test:crates/farhelm-helm/src/checkout_config.rs::claude_trust_http_
 
 ### R-F6ZGS: The per-harness trust route
 
-`codex` and `codex-direct` address the same setting and hint dismissal. Only terminal Codex shows the hint.
+`codex` and `codex-direct` address the same setting and hint dismissal. So do `claude` and `claude-direct` for Claude.
+Only terminal Codex and terminal Claude show their respective hints.
 
 enforced_by:
 test:crates/farhelm-helm/src/checkout_config.rs::agent_trust_routes_are_independent_and_keep_claude_compatibility

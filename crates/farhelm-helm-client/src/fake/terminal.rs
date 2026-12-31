@@ -1194,6 +1194,7 @@ mod tests {
         let (mut fake, handle, mut events) = FakeDirectAgent::open(&attach);
         let snapshot = DirectAgentOutput::Snapshot(DirectAgentSnapshot {
             conversation: 0,
+            unexpected_reset: false,
             phase: DirectAgentPhase::Ready,
             run: farhelm_proto::FailedRun::Unknown,
             meta: Default::default(),
@@ -1217,6 +1218,7 @@ mod tests {
         let prompt = |text: &str| DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: text.into(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -1269,6 +1271,7 @@ mod tests {
         let unencodable = DirectAgentInput::SendPrompt {
             intent: Default::default(),
             steer_turn: None,
+            synthetic: false,
             text: "see the file".into(),
             attachments: vec!["relative/notes.md".into()],
             recordings: Vec::new(),

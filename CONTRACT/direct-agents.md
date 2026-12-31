@@ -132,11 +132,11 @@ in notifications-alerts.
   interrupted by a reconnect leaves a note if the refreshed session doesn't show that it worked. The note stays until
   the user acts or the session shows otherwise. Nothing is retried (exceptions in R-A70GF). When Escape or Ctrl+C tries
   to stop work while disconnected, say this press did not stop the agent. Send nothing and never retry it. Keep any
-  separate note about an earlier stop. The built-in `/clear` never touches waiting prompts (R-QHC43). These key actions
-  apply only to presses and repeats that dictation has not consumed under R-6VHWT. While a blocking form waits
-  (R-YC4WY), Enter keeps the draft and says why and Ctrl+C doesn't stop the turn. Escape puts an open form away first. A
-  child permission alone leaves root messages free to go out. Restart starts with an empty queue. The host warns about
-  each prompt the agent did not get or may not have got and keeps its text for Up, even across Restart, until a new
+  separate note about an earlier stop. The built-in `/clear` refuses a nonempty queue (R-QHC43). These key actions apply
+  only to presses and repeats that dictation has not consumed under R-6VHWT. While a blocking form waits (R-YC4WY),
+  Enter keeps the draft and says why and Ctrl+C doesn't stop the turn. Escape puts an open form away first. A child
+  permission alone leaves root messages free to go out. Restart starts with an empty queue. The host warns about each
+  prompt the agent did not get or may not have got and keeps its text for Up, even across Restart, until a new
   conversation opens or the oldest entries give way with a warning (128 prompts, 1 MiB encoded, exceptions in detail).
   While a sent or returned message remains in history, Up restores its available files and recordings, even files alone.
   It sets the draft and its files aside and sends nothing. Recalled and returned messages start with the caret at the
@@ -270,8 +270,8 @@ words name no agent, since what is experimental comes from the agent type alone 
 
 In an open session the marking stays quiet: it costs no steady-state height in the session view (R-HD5JQ) and keeps its
 top row's fit (R-57121). The empty-fleet Welcome pane leaves experimental agents out (R-TSY1J). The agent CLI identifies
-these integrations by display name alone (`Antigravity (Farhelm)` or `Codex (Farhelm)`). Its listing gains no field
-(R-WF3TF).
+these integrations by display name alone (`Antigravity (Farhelm)`, `Claude (Farhelm)` or `Codex (Farhelm)`). Its listing
+gains no field (R-WF3TF).
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::antigravity_acp_borrows_antigravity_models_and_is_experimental,
 test:crates/farhelm-proto/src/session_launch.rs::codex_direct_has_a_separate_launch_identity,
@@ -929,9 +929,10 @@ names the prompt on its way to the agent first, ahead of one expected to wait be
 the prompt it names if it runs, including the turn an accepted steer joined. Ctrl+C leaves a waiting prompt alone and
 stops the turn shown if it is still open. A second press while the same prompt still shows as on its way goes on to what
 else is shown. With no prompt to take back, Escape stops the turn shown, never a later one. With no turn it refuses the
-permission request shown, or gives up on a setting change or a `/clear` that the app shows as unanswered. The draft
-stays as it is throughout. Holding `Esc` or Ctrl+C in the editor acts once: each prompt taken back, draft cleared or
-turn cancelled needs a press of its own, while copying and typing keep their repeats.
+permission request shown, or gives up on a setting change or a `/clear` that the app shows as unanswered when the agent
+allows cancellation (R-QHC43). The draft stays as it is throughout. Holding `Esc` or Ctrl+C in the editor acts once:
+each prompt taken back, draft cleared or turn cancelled needs a press of its own, while copying and typing keep their
+repeats.
 
 In Claude (Farhelm), interrupting a turn also asks Claude to stop background work. Claude can stop background agents and
 workflows while leaving a Bash command running. Keep showing work Claude still reports, even after the turn ends. There
@@ -941,7 +942,8 @@ The built-in `/clear` leaves the queue alone (R-QHC43). While it waits for a new
 messages, shown as `sending…`. Escape can take them back here too. They go to the new conversation in order or come
 back, never to the old one. Closing the app loses them. Once the agent names the new conversation, messages can wait on
 the host for its settings. A prompt from another agent waits on the host throughout and goes to whichever conversation
-the clear leaves.
+the clear leaves. Claude (Farhelm) returns those waiting prompts for recall on timeout or reset. If Claude resets the
+conversation independently of the requested clear, the app gives back the prompts it held for that request.
 
 While a blocking form waits (R-YC4WY), open or put away, Enter keeps the draft and says to answer the question first.
 `/clear` is refused the same way (R-QHC43). Prompts the host already holds stay held. Escape puts an open form away,
@@ -1282,17 +1284,17 @@ shown back and the row they leave), subagent labels and assignments, tool header
 and accessible names, and the transcript's prose and diffs. The activity line's current operation and its accessible
 name use the same escaped host sentence, taking only the first layout line of a tool title (R-67S0N).
 
-Before a directly integrated agent's stderr (startup notices, crash notices and error excerpts), a Codex command's
-output, or the text parts of an ACP `execute` call reach the app, the host removes complete CSI sequences that set color
-or text style, move, save, restore, show or hide the cursor, or erase text at it, turns `\r\n` into `\n`, and keeps only
-what follows the last carriage return in a line (or the last non-empty piece when the line ends in one). For ACP this
-applies only to text from a `tool_call` or `tool_call_update` that itself says the call is running or finished. Text
-overwritten before a carriage return is removed without a mark (accepted). Where the host cannot tell, the text stays as
-sent and the app shows the codes (accepted): an ACP message that gives no status, or a call taken over after a
-supervisor restart until the agent names its kind again. Permission requests and the drawers they fill, also when a
-later message redraws such a drawer without new content, calls still pending, non-`execute` ACP tools, command lines,
-titles, diffs, patches, forms and prompts are left as sent, and so is every other control sequence, incomplete sequence
-and invisible or direction-changing character.
+Before a directly integrated agent's stderr (startup notices, crash notices and error excerpts), output from a Codex
+command or a completed Claude Bash call, or the text parts of an ACP `execute` call reach the app, the host removes
+complete CSI sequences that set color or text style, move, save, restore, show or hide the cursor, or erase text at it,
+turns `\r\n` into `\n`, and keeps only what follows the last carriage return in a line (or the last non-empty piece when
+the line ends in one). For ACP this applies only to text from a `tool_call` or `tool_call_update` that itself says the
+call is running or finished. Text overwritten before a carriage return is removed without a mark (accepted). Where the
+host cannot tell, the text stays as sent and the app shows the codes (accepted): an ACP message that gives no status, or
+a call taken over after a supervisor restart until the agent names its kind again. Permission requests and the drawers
+they fill, also when a later message redraws such a drawer without new content, calls still pending, non-`execute` ACP
+tools, command lines, titles, diffs, patches, forms and prompts are left as sent, and so is every other control
+sequence, incomplete sequence and invisible or direction-changing character.
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/ansi.rs::progress_keeps_the_last_visible_segment,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::execute_requires_kind_and_explicit_status,
@@ -1345,16 +1347,16 @@ refused. Nothing is lost, and a line says what is in the way. When the app refus
 a permission request, a question, a setting change or another clear, remove that explanation once its reason changes or
 ends, even if something else still blocks the command. Leave other warnings alone and never retry the command. Escape
 ends a turn, takes back a waiting message, refuses a request, puts away a form, and gives up on an unanswered setting
-change or on a clear (except when Antigravity (Farhelm) is setting up a new Guarded conversation), as long as the agent
-honors a stop (R-ATSYP). In Codex (Farhelm) also refuse `/clear` while checking a model or effort switch after a turn.
-Ask the user to try again shortly. Escape cannot cancel that check. It can hold a waiting start for at most two seconds
-(R-H7VBZ). Without a waiting start, `/clear` can remain unavailable until the settings read times out after 60 seconds.
-Otherwise the running agent is asked for a fresh conversation. Only once it names a valid new one does Farhelm clear the
-transcript and update the conversation Restart resumes when the agent supports continuing. Opening a new conversation
-also removes from Up the messages the old conversation's agent didn't get or may not have got (R-ATSYP). A refused or
-failed clear that opens nothing removes none. Farhelm never retries the command on a guess. Uploaded files stay on the
-host, and chips still in the editor stay there. If a reconnect leaves a message's fate unknown, the app says so and
-keeps its text under Up (R-A70GF).
+change or on a clear when the agent allows it (R-ATSYP). Escape shows how to stop the session instead during a Claude
+(Farhelm) clear or when Antigravity (Farhelm) is setting up a new Guarded conversation. In Codex (Farhelm) also refuse
+`/clear` while checking a model or effort switch after a turn. Ask the user to try again shortly. Escape cannot cancel
+that check. It can hold a waiting start for at most two seconds (R-H7VBZ). Without a waiting start, `/clear` can remain
+unavailable until the settings read times out after 60 seconds. Otherwise the running agent is asked for a fresh
+conversation. Only once it names a valid new one does Farhelm clear the transcript and update the conversation Restart
+resumes when the agent supports continuing. Opening a new conversation also removes from Up the messages the old
+conversation's agent didn't get or may not have got (R-ATSYP). A refused or failed clear that opens nothing removes
+none. Farhelm never retries the command on a guess. Uploaded files stay on the host, and chips still in the editor stay
+there. If a reconnect leaves a message's fate unknown, the app says so and keeps its text under Up (R-A70GF).
 
 Background work alone does not prevent `/clear`. The new conversation opens with a warning that names what keeps running
 and says that Restart ends it, or Stop where Restart isn't offered. In Codex (Farhelm) only the committed switch counts

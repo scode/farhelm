@@ -30,6 +30,7 @@ pub(super) fn agent_attach(session: &str) -> DirectAgentAttach {
 fn snapshot(reply: &str) -> DirectAgentOutput {
     DirectAgentOutput::Snapshot(DirectAgentSnapshot {
         conversation: 0,
+        unexpected_reset: false,
         phase: DirectAgentPhase::Ready,
         run: farhelm_proto::FailedRun::Unknown,
         meta: SessionMeta::default(),
@@ -61,6 +62,7 @@ fn prompt(text: &str) -> DirectAgentInput {
     DirectAgentInput::SendPrompt {
         intent: Default::default(),
         steer_turn: None,
+        synthetic: false,
         text: text.into(),
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -267,6 +269,7 @@ async fn a_live_undelivered_prompt_arrives_before_its_save() {
             record: Vec::new(),
             undelivered: vec![Undelivered {
                 prompt_id: "prompt-1".into(),
+                synthetic: false,
                 text: Some("fix the bug".into()),
                 attachments: Vec::new(),
                 missing_files: 0,

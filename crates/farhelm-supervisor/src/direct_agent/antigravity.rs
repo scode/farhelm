@@ -208,6 +208,7 @@ mod tests {
             exact_config_overrides: false,
             guarded_reviewer: None,
             guarded: true,
+            synthetic_prompt: false,
             initial_prompt: None,
             system_prompt_append: append.map(str::to_string),
             restart: false,

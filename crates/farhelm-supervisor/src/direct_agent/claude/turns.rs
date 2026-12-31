@@ -509,6 +509,7 @@ mod tests {
         let mut out = Effects::observed(10);
         let prompt = QueuedPrompt {
             prompt_id: Some("one".into()),
+            synthetic: false,
             text: "hello".into(),
             attachments: vec![],
             recordings: vec![],

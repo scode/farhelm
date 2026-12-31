@@ -101,6 +101,7 @@ enum Cmd {
         #[arg(long)]
         title: Option<String>,
         /// Start the child on an existing conversation the agent can reopen.
+        /// Claude (Farhelm) only resumes through Restart.
         #[arg(long, value_name = "ID")]
         conversation: Option<String>,
         /// Removed with agent profiles; its parser refuses every value, so
@@ -399,6 +400,7 @@ enum AgentCmd {
         #[arg(long, alias = "github", value_name = "REPO", conflicts_with = "cwd", value_parser = parse_checkout_repo)]
         gh: Option<String>,
         /// Start on an existing conversation the selected agent can reopen.
+        /// Claude (Farhelm) only resumes through Restart.
         #[arg(long, value_name = "ID", conflicts_with_all = ["gh", "recipe"])]
         conversation: Option<String>,
         /// Host to create on, by the name `farhelm agent hosts` shows.
@@ -1152,6 +1154,7 @@ struct LaunchEditFlags {
     #[arg(long, value_name = "PATH", conflicts_with = "prompt")]
     prompt_file: Option<PathBuf>,
     /// Built-in agent type or registered custom agent ID. A built-in takes precedence.
+    /// Use claude for terminal Claude or claude-direct for the experimental agent pane.
     /// For Grok Build 2.x use grok-build. The old grok choice is retired.
     /// With --command, declares its agent type. The command needs {farhelm_args}.
     #[arg(long, value_name = "TYPE", value_parser = parse_agent_type)]
@@ -4281,7 +4284,7 @@ mod tests {
     }
 
     /// A direct agent's hyphenated word takes precedence over an older custom registration.
-    /// Create sends the built-in choice even with a prompt and a conversation selector.
+    /// Create sends the built-in choice with a prompt and, where supported, a conversation selector.
     #[farhelm_testtrace::test]
     fn direct_agents_have_built_in_words() {
         use farhelm_proto::LaunchHarness;
@@ -4289,31 +4292,35 @@ mod tests {
             ("antigravity-acp", LaunchHarness::AntigravityAcp),
             ("codex-direct", LaunchHarness::CodexDirect),
             ("codex", LaunchHarness::Codex),
+            ("claude-direct", LaunchHarness::ClaudeDirect),
+            ("claude", LaunchHarness::Claude),
         ] {
-            let cli = Cli::try_parse_from([
-                "farhelm",
-                "agent",
-                "create",
-                "--host",
-                "h",
-                "--cwd",
-                "/w",
-                "--agent",
-                word,
-                "--prompt",
-                "hello",
-                "--conversation",
-                "c-1",
-            ])
-            .expect("a built-in agent type");
+            let mut args = vec![
+                "farhelm", "agent", "create", "--host", "h", "--cwd", "/w", "--agent", word,
+                "--prompt", "hello",
+            ];
+            if expected.offers_named_conversation() {
+                args.extend(["--conversation", "c-1"]);
+            }
+            let cli = Cli::try_parse_from(args).expect("a built-in agent type");
             let Cmd::Agent { command } = cli.command else {
                 panic!("an agent command");
             };
-            let Some(farhelm_proto::AgentVerb::Create { edits, .. }) = command.verb() else {
+            let Some(farhelm_proto::AgentVerb::Create {
+                edits,
+                conversation,
+                ..
+            }) = command.verb()
+            else {
                 panic!("a create verb");
             };
             assert_eq!(edits.agent, Some(expected));
             assert_eq!(edits.custom_agent, None);
+            assert_eq!(edits.prompt.as_deref(), Some("hello"));
+            assert_eq!(
+                conversation.as_deref(),
+                expected.offers_named_conversation().then_some("c-1")
+            );
 
             let refusal = parse_agent_type("Not An ID").expect_err("a display name is not an ID");
             assert!(refusal.contains(word), "{refusal}");

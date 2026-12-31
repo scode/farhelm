@@ -4610,13 +4610,34 @@ fn stop_asking_says_what_it_saved_when_the_preview_after_its_wake_fails(cx: &mut
 #[gpui::test]
 fn a_guarded_checkout_answer_keeps_its_folder_once_the_host_connected(cx: &mut TestAppContext) {
     let (mut helm, cx, mut host) = yolo_question_beside_a_wake_notice(cx);
+    connect_checkout_host(&mut helm, cx, &mut host);
+    super::wake_tests::assert_published_host(cx, &host);
+    answer_reopened_checkout_preview(&mut helm, cx, &host, "bar-1");
+    assert_eq!(checkout_folder(cx), "/work/bar-1");
+    test_support::click(cx, GUARDED);
+    // Switching to Guarded invalidates the preview. Only this second
+    // lookup sees the directory change, after the answer was accepted.
+    answer_reopened_checkout_preview(&mut helm, cx, &host, "bar-2");
+    assert!(sent(&mut helm, cx).is_empty());
+    assert_eq!(checkout_folder(cx), "/work/bar-2");
+    assert_eq!(shown_refusal(cx).as_deref(), Some(FOLDER_CHANGED));
+}
+
+/// A press on the wake notice cannot use a connection that arrived before
+/// redraw. Return the original folder so a path mismatch can't mask a launch.
+#[gpui::test]
+fn a_guarded_checkout_answer_cannot_use_an_unseen_connection(cx: &mut TestAppContext) {
+    let (mut helm, cx, mut host) = yolo_question_beside_a_wake_notice(cx);
     host.incarnation += 1;
     let identity = host.identity.clone().unwrap();
     let state = crate::hosts::tests::connected_with("0.40.0", &identity, 1);
     answer_before_redraw(cx, &mut host, state, GUARDED);
-    answer_reopened_checkout_preview(&mut helm, cx, &host, "bar-2");
+    answer_reopened_checkout_preview(&mut helm, cx, &host, "bar-1");
     assert!(sent(&mut helm, cx).is_empty());
-    assert_eq!(shown_refusal(cx).as_deref(), Some(FOLDER_CHANGED));
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Not launched. Your session settings changed. Review them and press Launch again.")
+    );
 }
 
 /// Seeing a wake notice grants no permission to change folders on a later connected frame. The new folder

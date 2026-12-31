@@ -6132,6 +6132,7 @@ mod tests {
         let inputs = CreateInputs {
             extra_instructions: None,
             setup_persistent_hooks: false,
+            synthetic_prompt: false,
             prompt: None,
             named_start: None,
             cwd,

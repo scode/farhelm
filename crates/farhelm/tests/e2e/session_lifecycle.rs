@@ -1107,6 +1107,7 @@ async fn a_peer_one_protocol_version_behind_is_refused_before_it_can_attach() {
             auth: None,
             helm: None,
             helm_owner_refusal: None,
+            claude_direct_supported: false,
         })
         .await
         .unwrap();

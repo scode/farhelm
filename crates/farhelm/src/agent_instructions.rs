@@ -187,6 +187,16 @@ fn render(agent: &Command, spawn: &Command) -> String {
          even on a host that skips other approvals. Work and spending can start\n\
          before the first prompt. Even with folder trust off, Codex can save\n\
          trust for a project with no recorded choice when the thread starts.\n\
+         --agent claude-direct starts Claude (Farhelm), an experimental chat on a local\n\
+         or SSH host running Linux x86-64. It cannot run in sandboxes or containers.\n\
+         A Claude model alone selects terminal Claude.\n\
+         The user must enable Allow Claude (Farhelm) and folder trust in\n\
+         Settings → Agents → Claude Code. Choose a folder other than the session user's\n\
+         home or its ancestors. Project hooks, commands and servers can run\n\
+         without asking. An approval dialog cannot enable either setting. Use Guarded\n\
+         (requires Claude's auto mode) or YOLO. Choose model and effort at launch.\n\
+         Claude (Farhelm) refuses --conversation. Restart can resume only the session's\n\
+         own conversation. Clone starts a new one.\n\
          Grok Build 2.x uses auto-review for Guarded and skips approval checks for YOLO.\n\
          Claude uses auto mode, Muse uses its auto-review profile,\n\
          Antigravity requests its auto mode (its default mode where auto mode is unavailable), and\n\
@@ -199,8 +209,8 @@ fn render(agent: &Command, spawn: &Command) -> String {
          the answer. Use --yolo if either command bypasses human, classifier, AI reviewer\n\
          and sandbox safety checks. Farhelm never inspects the commands to decide this.\n\
          On a command launch --agent TYPE declares\n\
-         the agent type the command runs. You cannot declare bash, zsh, antigravity-acp\n\
-         or codex-direct on a command launch.\n\
+         the agent type the command runs. You cannot declare bash, zsh, antigravity-acp,\n\
+         claude-direct or codex-direct on a command launch.\n\
          When you declare an agent, the command must contain {farhelm_args} as one\n\
          argument where Farhelm adds its own. --resume-command (needs --agent) is the command\n\
          that resumes a conversation, with {conversation} and {farhelm_args}; without one the\n\
@@ -287,8 +297,8 @@ fn render(agent: &Command, spawn: &Command) -> String {
          mutually exclusive. The message is sent once, when the agent starts; Restart,\n\
          Clone and Replace do not send it again. Templates can set a prompt for every\n\
          launch using them, including template create/edit through these shared flags.\n\
-         Antigravity, Antigravity (Farhelm), Claude, Codex, Codex (Farhelm), Grok Build 2.x,\n\
-         Muse, OMP and OpenCode accept initial prompts. Goose, Pi, custom agents and\n\
+         Antigravity, Antigravity (Farhelm), Claude, Claude (Farhelm), Codex, Codex (Farhelm),\n\
+         Grok Build 2.x, Muse, OMP and OpenCode accept initial prompts. Goose, Pi, custom agents and\n\
          command launches do not.\n\
          Muse cannot combine one with a named conversation. --inherit-agent refuses prompt\n\
          flags. Use an ordinary spawn.\n\
@@ -396,6 +406,8 @@ fn render(agent: &Command, spawn: &Command) -> String {
          retrying. For a keyed create, clone or spawn, retry with the SAME --idempotency-key and exactly\n\
          the same other flags and template names. Do not mint a new key. The request must\n\
          still resolve. For example, a retired agent type can now prevent that.\n\
+         Outside managed checkouts, disabling Allow Claude (Farhelm) or folder trust can block\n\
+         a retry even if the session exists. Reuse the key once both settings are on.\n\
          Ordinary valid actions need no extra confirmation. A retry of an approved managed\n\
          checkout can recover the original launch and prompt even after a template edit.\n\
          It needs no second checkout approval. The YOLO and wrapper rules still apply.\n\
@@ -410,8 +422,8 @@ fn render(agent: &Command, spawn: &Command) -> String {
         "\nFor custom agents registered in Settings → Custom agents, use the custom agent's ID\n\
          (for example --agent acme-code) unless a built-in has that ID. Custom agents\n\
          accept free-text --model and --effort values matching\n\
-         [a-z0-9_-], always count as YOLO, and do not accept --prompt. Use --conversation ID on create or spawn to start any\n\
-         agent that supports resumption directly on an existing conversation ID. If the user asks you (via $farhelm or\n\
+         [a-z0-9_-], always count as YOLO, and do not accept --prompt. Use --conversation ID on create or spawn only\n\
+         for agents that support starting by ID. If the user asks you (via $farhelm or\n\
          directly) to write or update a custom agent wrapper script for Farhelm, run `farhelm custom-agent spec` to read the\n\
          exact custom-agent contract before writing it.\n",
     );
@@ -792,6 +804,22 @@ mod tests {
         }
     }
 
+    /// A caller following the manual must be able to choose the pane deliberately
+    /// without mistaking permission to restart for permission to open an arbitrary ID.
+    #[farhelm_testtrace::test]
+    fn claude_launch_help_distinguishes_restart_from_a_named_start() {
+        let manual = text().split_whitespace().collect::<Vec<_>>().join(" ");
+        for clause in [
+            "--agent claude-direct starts Claude (Farhelm)",
+            "A Claude model alone selects terminal Claude",
+            "Allow Claude (Farhelm) and folder trust in Settings → Agents → Claude Code",
+            "Claude (Farhelm) refuses --conversation",
+            "Restart can resume only the session's own conversation",
+        ] {
+            assert!(manual.contains(clause), "missing {clause:?}");
+        }
+    }
+
     /// The two Grok launch types share one source of report timing. Only
     /// Grok Build 2.x can become restartable that way. An agent reading a
     /// saved row must know why waiting for old Grok's hook won't help, and
@@ -971,6 +999,7 @@ mod tests {
             "up to 9 minutes",
             "delete, open-url and the template writes each wait",
             "--idempotency-key",
+            "a retry even if the session exists. Reuse the key once both settings are on.",
             "including one selected by templates, omit both --host and --idempotency-key. Otherwise",
             "A create with a key on a local or remote host also needs --host",
             "the user declined",

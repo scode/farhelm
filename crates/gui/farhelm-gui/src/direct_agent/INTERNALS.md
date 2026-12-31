@@ -165,7 +165,9 @@ links are found and followed.
   set (R-CZFGC). Keep a form submission in place until it settles. Otherwise offer the oldest blocking question first,
   then the oldest optional one. Restore a displaced optional draft minimized. When Replace locks the editor (R-DEXZZ),
   step out of any history walk to the set-aside draft without adding it to history. Disable walking until the editor
-  unlocks.
+  unlocks. Keep a recalled agent prompt's source through edits and remounts. Clearing text even with files attached
+  starts human input. Undoing that clear restores the source. Removing the last file from a file-only draft starts
+  fresh.
 - R-2TX7X: What a form asks, holds and may send (R-YC4WY) is a model without GPUI (`question.rs`), which guesses nothing
   about how fields relate and tells no answer from an empty one. It trims surrounding whitespace from numbers and
   formatted text before validation, review and submission. Whitespace alone there means no answer. Plain text stays as
@@ -1461,6 +1463,10 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agent_sessions_r
 
 ### R-F8PMQ: The draft outlives the view, not the UI session
 
+Keep the source of a recalled agent prompt through edits and remounts. Clearing the text starts fresh human input, even
+with files attached. Undoing that deletion restores the previous source. Removing the last file from a file-only draft
+also starts a fresh draft.
+
 The actions a reconnect cut off, and the note about them (R-A70GF), are kept in the same store as the draft, so a view
 made again shows the note without parking the terminal set (R-CZFGC). They end with the UI session.
 
@@ -1528,6 +1534,8 @@ test:tests/undelivered.rs::a_live_list_uses_local_text_only_while_its_id_survive
 test:transcript.rs::the_129th_undelivered_prompt_evicts_only_the_oldest,
 test:transcript.rs::recall_eviction_counts_encoded_bytes,
 test:tests.rs::up_and_down_walk_the_prompt_history_back_to_the_draft,
+test:tests.rs::recalled_agent_prompt_keeps_its_source_across_a_remount,
+test:tests.rs::undo_restores_the_recalled_agent_prompt_source,
 test:tests.rs::consecutive_history_steps_restore_the_drafts_directional_selections,
 test:tests/draft_kind.rs::adjacent_fragments_keep_the_latest_dismissal,
 test:tests/draft_kind.rs::up_collapses_reworded_picks_but_distinguishes_completions,

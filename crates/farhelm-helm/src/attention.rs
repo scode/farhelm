@@ -708,6 +708,7 @@ mod tests {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "x".repeat(1024),
                 attachments: vec!["/tmp/upload/a.png".into()],
                 recordings: Vec::new(),
@@ -781,6 +782,7 @@ mod tests {
             DirectAgentInput::SendPrompt {
                 intent: Default::default(),
                 steer_turn: None,
+                synthetic: false,
                 text: "y".into(),
                 attachments: vec![],
                 recordings: Vec::new(),

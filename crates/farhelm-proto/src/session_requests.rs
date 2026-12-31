@@ -69,6 +69,10 @@ pub struct CreateSessionBody {
     /// checkout, empty or exactly the accepted preview's `binding.cwd`; the
     /// helm refuses anything else.
     pub cwd: String,
+    /// A resolved folder shown in the launcher for Claude (Farhelm). A
+    /// mismatch can only refuse a launch. The host still resolves `cwd`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_cwd: Option<String>,
     /// The session name; absent means auto-generated.
     pub title: Option<String>,
     pub launch: Option<LaunchSelection>,
