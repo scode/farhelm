@@ -13961,6 +13961,120 @@ while IFS= read -r line; do :; done"#,
     assert_eq!(close_runtime(&opening, &handle).await.input_accepted, 0);
 }
 
+/// Keep the second turn open until the replacement runtime interrupts
+/// it. Record the actual input so a duplicate write after the last
+/// expected command can't hide behind a successful result.
+const CLAUDE_PEER: &str = r#"
+receive() {
+    IFS= read -r line || exit 1
+    printf '%s\n' "$line" >>commands
+    case "$line" in *'"op":"'"$1"'"'*) ;; *) exit 1 ;; esac
+}
+event() {
+    printf '{"v":1,"type":"event","event":{"session_id":"%s","user_message_uuid":"%s",%s}}\n' "$session" "$id" "$1"
+}
+prompt() {
+    receive send
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+    event '"type":"stream_event","kind":"message_start","message_id":"'"$id"'"'
+    event '"type":"stream_event","kind":"content_block_delta","index":0,"text":"working"'
+}
+receive load
+echo '{"v":1,"type":"loaded","version":"0.3.354"}'
+receive open
+session=$(printf '%s' "$line" | sed -n 's/.*"session":"\([^"]*\)".*/\1/p')
+echo '{"v":1,"type":"catalog","version":"2.1.354","hooks":true,"clear":true,"active":"m","models":[{"value":"pro","resolvedModel":"m","supportsAutoMode":true,"supportedEffortLevels":["high"]}]}'
+receive auto
+echo '{"v":1,"type":"mode","mode":"auto","refused":false}'
+prompt
+echo '{"v":1,"type":"request","id":"f511e128-2428-4b38-bb6e-e49c6807a856","name":"Write","toolUseID":"t"}'
+receive reply
+event '"type":"result","result_index":0,"queued_turn_count":0,"is_error":false,"subtype":"success"'
+prompt
+receive interrupt
+echo '{"v":1,"type":"interrupt","queued":[],"failed":false}'
+event '"type":"result","result_index":1,"queued_turn_count":0,"is_error":true,"subtype":"error_during_execution","terminal_reason":"aborted_streaming"'
+while IFS= read -r line; do :; done
+"#;
+
+/// A new runtime must recover the running turn from the checkpoint
+/// and journal. Starting over could run the launch prompt's tool twice
+/// and lose the viewer's ability to interrupt the second prompt.
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_adopts_the_second_turn_without_repeating_input() {
+    let mut host = host(CLAUDE_PEER, golden_blob(15, "claude-initial")).await;
+    host.config.kind = AgentKind::ClaudeDirect;
+    let first = DirectAgentHandle::start(host.config.clone());
+    until(&first, "the first Claude turn", |s| {
+        s.link == Link::Connected && session(s) == SessionStatus::Idle
+    })
+    .await;
+    let (snapshot, _, seen, _) = first.attach().unwrap();
+    assert!(transcript_of(&snapshot).iter().any(|e| matches!(
+        e,
+        DirectAgentOutput::TurnFinished {
+            turn: 1,
+            stop_reason: StopReason::EndTurn,
+            ..
+        }
+    )));
+    first.viewer_input(seen, identified("second")).unwrap();
+    until_core(&first, "Claude to read the second prompt", |core| {
+        core.record.get("second").is_some_and(|p| p.read)
+    })
+    .await;
+    let before = close_runtime(&host, &first).await;
+
+    host.config.after_supervisor_start = true;
+    let next = DirectAgentHandle::start(host.config.clone());
+    until(&next, "the running Claude turn after adoption", |s| {
+        s.link == Link::Connected
+            && s.core
+                .as_ref()
+                .and_then(|c| c.turn)
+                .is_some_and(|t| t.turn == 2)
+    })
+    .await;
+    let (_, mut live, seen, _) = next.attach().unwrap();
+    next.viewer_input(seen, stop(2)).unwrap();
+    let events = events_until(&mut live, |e| {
+        matches!(e, DirectAgentOutput::TurnFinished { .. })
+    })
+    .await;
+    assert!(events.iter().any(|e| matches!(
+        e,
+        DirectAgentOutput::TurnFinished {
+            turn: 2,
+            stop_reason: StopReason::Cancelled,
+            ..
+        }
+    )));
+    let after = close_runtime(&host, &next).await;
+    assert_eq!(before.child_pid, after.child_pid);
+    assert_eq!(before.host_pid, after.host_pid);
+
+    // A write accepted but not yet read by the peer counts too.
+    let raw = std::fs::read_to_string(host.dir.path().join("commands")).unwrap();
+    assert_eq!(after.input_accepted, raw.len() as u64);
+    let commands: Vec<serde_json::Value> = raw
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let [_, open, _, launch, reply, second, interrupt] = commands.as_slice() else {
+        panic!("unexpected Claude commands: {commands:?}")
+    };
+    assert_eq!(raw[..before.input_accepted as usize].lines().count(), 6);
+    assert!(raw[..before.input_accepted as usize].ends_with('\n'));
+    assert_eq!(interrupt["op"], "interrupt");
+    assert_eq!(launch["text"], "fix the build");
+    assert_eq!(launch["session"], open["session"]);
+    assert_eq!(reply["action"], "deny", "tool request without its input");
+    assert_eq!(reply["id"], "f511e128-2428-4b38-bb6e-e49c6807a856");
+    assert_eq!(second["text"], "go");
+    assert_eq!(second["session"], open["session"]);
+    assert_ne!(launch["id"], second["id"]);
+}
+
 /// Exercise every ACP fixture introduced through the split turn.
 async fn adopts_acp_goldens(format: u16) {
     adopts_golden_launches_and_clears(format).await;
