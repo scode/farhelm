@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`trash-delete-all-snapshot`](reports/trash-delete-all-snapshot.report.md) landed 2026-12-29 in #7271: Bind Trash Delete all controls to their presented checkout batches.
 - [`cross-project-sandbox-name`](reports/cross-project-sandbox-name.report.md) landed 2026-12-29 in #7277: Lengthen generated Tensorlake sandbox name suffixes from 4 to 12 hex characters.
 - [`reboot-during-chat-catch-up`](reports/reboot-during-chat-catch-up.report.md) landed 2026-12-29 in #7272: Save queued chat messages for reboot recovery as soon as a reconnecting session receives them.
 - [`idle-chat-stop-reject-message`](reports/idle-chat-stop-reject-message.report.md) landed 2026-12-29 in #7273: Reject incoming chat messages once Stop passes its idle check.
