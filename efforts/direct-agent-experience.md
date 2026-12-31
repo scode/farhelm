@@ -4262,3 +4262,48 @@ change, including effort after a model change (`codex/settings.rs`, `acp.rs`, 27
 effort and mode separate from what it reports. A silent tool call can't establish Guarded. The prompt settings proposal
 (`prompt-setting-help`, “PR 2”) separates native choices from Farhelm's risk assessment and leaves Claude's choices,
 timing and evidence open. This comparison assumes none of that work lands.
+
+## Review of reuse-chat-formatting
+
+[#7180](https://github.com/scode/farhelm/pull/7180/changes)
+
+In an 8,000-entry chat, reusing earlier formatting cut parsing from about 47 MB to 127 KB but used more memory and
+showed no repeatable CPU gain. The measurement landed and the app stayed unchanged.
+
+Approved 2026-12-30. No additional work requested.
+
+## Review of copy-unavailable-drafts
+
+[#7178](https://github.com/scode/farhelm/pull/7178/changes)
+
+Session unavailable lets you copy locally held text without sending it. Quit names hidden sessions when it can, and you
+still need the host to retrieve files or check uncertain delivery.
+
+Approved 2026-12-30. Keep the offline limits. Pending form answers still require reconnecting. A hidden first message
+may escape the Quit warning when launch reports conflict.
+
+## Review of claude-host-proof
+
+[#7184](https://github.com/scode/farhelm/pull/7184/changes),
+[#7192](https://github.com/scode/farhelm/pull/7192/changes),
+[#7193](https://github.com/scode/farhelm/pull/7193/changes),
+[#7194](https://github.com/scode/farhelm/pull/7194/changes),
+[#7195](https://github.com/scode/farhelm/pull/7195/changes),
+[#7196](https://github.com/scode/farhelm/pull/7196/changes), [#7197](https://github.com/scode/farhelm/pull/7197/changes)
+
+A replacement client recovered a pending request to write a file and denied it once. The study used dummy credentials
+and establishes no guarantee about where later prompts go. Direct Claude conversation work is tracked separately.
+
+Approved 2026-12-30. The live question test doesn’t establish recovery after reboot. The December 28 history sequence
+still stands.
+
+## Review of prompt-setting-help
+
+[#7177](https://github.com/scode/farhelm/pull/7177/changes),
+[#7231](https://github.com/scode/farhelm/pull/7231/changes),
+[#7232](https://github.com/scode/farhelm/pull/7232/changes), [#7233](https://github.com/scode/farhelm/pull/7233/changes)
+
+Use Model, Effort and Permissions or type /model, /effort and /permission. A busy Codex session can still accept /clear
+when only permission changes are blocked.
+
+Approved 2026-12-30. No additional work requested.
