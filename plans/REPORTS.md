@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`host-ssh-error-clarity`](reports/host-ssh-error-clarity.report.md) landed 2026-12-29 in #7303, #7309, #7315, #7320: Make host connection errors, failed setup steps, offline-host refusals, SSH sign-in failures, SSH destination validation, and stopped-host recovery advice readable and actionable.
 - [`container-recipe-diagnostics`](reports/container-recipe-diagnostics.report.md) landed 2026-12-29 in #7318, #7325, #7328: Name failing build steps and missing container login users, show container image build dates and agent versions in Recipes, and identify leftover containers by host, recipe, role, state, and age before deletion.
 - [`agent-cli-ergonomics`](reports/agent-cli-ergonomics.report.md) landed 2026-12-29 in #7321, #7326, #7329: List farhelm spawn in the agent manual, note 30-minute sandbox or container build waits on stderr, catch relative folders and working restarts before approval, and use command-line remedies in launch and template refusals.
 - [`supervisor-launch-errors`](reports/supervisor-launch-errors.report.md) landed 2026-12-29 in #7322, #7331, #7337: Show plain errors for missing agents, failed checkouts, and stuck Trash folders, print a notice when a checkout waits on cached repo work, and point uncaptured sessions to Restart with.
