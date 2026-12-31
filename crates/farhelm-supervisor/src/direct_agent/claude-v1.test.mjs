@@ -60,6 +60,19 @@ export function query({ prompt, options }) {
           }
           continue;
         }
+        if (message.message.content === "tools") {
+          yield {type:"tool_progress",tool_use_id:"t",parent_tool_use_id:null,elapsed_time_seconds:31,
+            heartbeat:true,task_id:"task",description:"private"};
+          yield {type:"tool_progress",tool_use_id:"u",parent_tool_use_id:"p",
+            subagent_retry:{agent_id:"child",attempt:2,max_retries:3,error_category:"private"}};
+          const result = {type:"tool_result",tool_use_id:"t",content:"output"};
+          for (const output of [{interrupted:true},{interrupted:false,backgroundTaskId:"bg"},
+            {detachedToolCall:true},{staged:true},{status:"async_launched"},{interrupted:"private"}]) {
+            yield {type:"user",message:{content:[result]},tool_use_result:{...output,stdout:"private",prompt:"private"}};
+          }
+          yield {type:"user",message:{content:[result,{...result,tool_use_id:"u"}]},tool_use_result:{interrupted:true}};
+          continue;
+        }
         if (message.message.content === "events") {
           yield {type:"system",subtype:"task_updated",task_id:"t",patch:{status:"paused",is_backgrounded:false,error:"private"}};
           yield {type:"system",subtype:"model_refusal_fallback",retracted_message_uuids:["old"]};
@@ -375,6 +388,28 @@ test("task updates, replacement and bounded tool output", { timeout: 5000 }, asy
   assert.equal(user.blocks[1].content.length, 96 * 1024 - 4);
   assert.equal(user.blocks[1].truncated, true);
   assert.deepEqual((await f.next()).event, { type: "result", origin: "task-notification", result_index: 3 });
+});
+
+// The SDK's structured output belongs to the message as a whole.
+// Never copy its private fields or guess which of two calls it describes.
+test("separate progress and single-result tool evidence", { timeout: 5000 }, async (t) => {
+  const f = await scenario(t, "tools");
+  assert.deepEqual((await f.next()).event, {
+    type: "tool_progress", tool_use_id: "t", parent_tool_use_id: null, elapsed_time_seconds: 31,
+    heartbeat: true, task_id: "task",
+  });
+  assert.deepEqual((await f.next()).event, {
+    type: "tool_progress", tool_use_id: "u", parent_tool_use_id: "p",
+    subagent_retry: { agent_id: "child", attempt: 2, max_retries: 3 },
+  });
+  const block = { type: "tool_result", tool_use_id: "t", content: "output", omitted: false };
+  for (const flags of [
+    { interrupted: true }, { interrupted: false, background: true }, { detached: true },
+    { staged: true }, { async_launched: true }, {},
+  ]) {
+    assert.deepEqual((await f.next()).event, { type: "user", blocks: [{ ...block, ...flags }] });
+  }
+  assert.deepEqual((await f.next()).event.blocks, [block, { ...block, tool_use_id: "u" }]);
 });
 
 // A text block with no initial bytes still occupies a stream index.
