@@ -315,13 +315,20 @@ function resultText(content, budget) {
   return { content: parts.join("").toWellFormed(), omitted };
 }
 
+/** These keys may reappear on a later task notification. Dropping
+ * an unusable key leaves an unresolved call. Shortening or repairing
+ * it could instead close the wrong one. */
+function resultId(id) {
+  return typeof id === "string" && id.length > 0 && id.length <= 256 && id.isWellFormed() &&
+    Buffer.byteLength(id) <= 256 && !/\p{Cc}/u.test(id) ? id : undefined;
+}
+
 /** A plugin can rewrite the result and leave only the completion
  * status and ID. The ordinary block can include a model-facing
  * trailer, so it can't supply missing report text. */
 function agentReport(output) {
-  const id = output.agentId;
-  if (output.status !== "completed" || typeof id !== "string" || !id ||
-      !id.isWellFormed() || Buffer.byteLength(id) > 256) return undefined;
+  const id = resultId(output.agentId);
+  if (output.status !== "completed" || !id) return undefined;
   const blocks = output.content;
   if (!Array.isArray(blocks) || !blocks.every((b) => b?.type === "text" && typeof b.text === "string")) {
     return { agent_id: id, omitted: true };
@@ -340,6 +347,9 @@ function resultFlags(output) {
     agent_report: agentReport(output),
     interrupted: typeof output.interrupted === "boolean" ? output.interrupted : undefined,
     background: typeof output.backgroundTaskId === "string" && output.backgroundTaskId.length > 0 ? true : undefined,
+    background_task_id: resultId(output.backgroundTaskId),
+    async_agent_id: output.status === "async_launched" ? resultId(output.agentId) : undefined,
+    task_id: resultId(output.taskId),
     detached: output.detachedToolCall === true ? true : undefined,
     staged: output.staged === true ? true : undefined,
     async_launched: output.status === "async_launched" ? true : undefined,
