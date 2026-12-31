@@ -133,9 +133,33 @@ pub(crate) enum Refusal {
     Full,
     /// Replace holds the prompt read-only even if the agent is still running.
     Replacing,
+    /// Changing the model won't help with this agent.
+    Unsupported,
 }
 
 impl Refusal {
+    /// A recording can outlive its original session. Check the receiving agent even when
+    /// the user has already recorded the audio elsewhere (R-27FD6).
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub(crate) fn check_agent(kind: farhelm_proto::AgentKind) -> Result<(), Self> {
+        use farhelm_proto::AgentKind;
+        match kind {
+            AgentKind::ClaudeDirect => Err(Self::Unsupported),
+            AgentKind::Claude
+            | AgentKind::Codex
+            | AgentKind::CodexDirect
+            | AgentKind::Goose
+            | AgentKind::Pi
+            | AgentKind::Omp
+            | AgentKind::Grok
+            | AgentKind::Antigravity
+            | AgentKind::AntigravityAcp
+            | AgentKind::Muse
+            | AgentKind::Custom
+            | AgentKind::Generic => Ok(()),
+        }
+    }
+
     /// A refused shortcut and the disabled buttons on the bar or notice share the same advice.
     pub(crate) fn help(self) -> String {
         match self {
@@ -145,6 +169,9 @@ impl Refusal {
             Self::Replacing => {
                 "The session's prompt box is read-only until Replace finishes or is canceled."
                     .to_owned()
+            }
+            Self::Unsupported => {
+                "Claude (Farhelm) doesn't support dictation. Type your prompt instead.".into()
             }
         }
     }
@@ -157,6 +184,9 @@ impl Refusal {
             Self::Disconnected => Stopped::NotSent(Undelivered::Disconnected),
             Self::Full => Stopped::NotSent(Undelivered::Full),
             Self::Replacing => Stopped::Microphone(Stopped::NOT_SENT_REPLACING.into()),
+            // Both paths into capture check the agent, and the same surface must still
+            // be open at handoff. Keep a readable reason if that invariant ever breaks.
+            Self::Unsupported => Stopped::UploadRefused(self.help()),
         }
     }
 }

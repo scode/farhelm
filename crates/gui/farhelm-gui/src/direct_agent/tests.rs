@@ -14442,6 +14442,31 @@ fn a_failed_recording_returns_its_attachment_slot(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, _| view.chips()).len(), 32);
 }
 
+/// A live Claude pane with room for files must explain the refusal before the mic opens.
+/// A kept recording would bypass that first check, so check its controls separately.
+#[gpui::test]
+fn claude_refuses_dictation_before_recording(cx: &mut TestAppContext) {
+    // Supply the stream kind without decoding the still unavailable launch selection.
+    let mut sessions = direct_sessions();
+    let row = &mut sessions.entries[0].value;
+    let kind = LaunchHarness::ClaudeDirect.agent_kind();
+    row["agent_kind"] = serde_json::json!(kind);
+    row["launch"] = serde_json::json!({"kind":"legacy","invocation":"claude","agent_kind":kind});
+    let mut h = harness_with_sessions(cx, sessions, Vec::new());
+    h.live_draft("", 0);
+    let view = h.view.clone();
+    let reason =
+        h.cx.update(|window, cx| view.read(cx).voice_ready(window, cx))
+            .unwrap_err();
+    assert!(reason.contains("Claude (Farhelm)"));
+    assert_eq!(
+        h.read(|view, cx| view.voice_accepts_kept(cx))
+            .unwrap_err()
+            .help(),
+        reason
+    );
+}
+
 /// The microphone preflight has to count pending transfers as well as chips. A full draft should refuse
 /// before the user speaks even if the last file has yet to appear in the editor.
 #[gpui::test]

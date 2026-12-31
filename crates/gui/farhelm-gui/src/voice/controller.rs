@@ -122,8 +122,8 @@ pub(crate) fn main_tab_open(key: &str, cx: &App) -> bool {
         && shown_set(cx).is_none_or(|(_, set)| set.read(cx).shows_main())
 }
 
-/// The open session, if its agent is running as far as the session list knows. A locked
-/// chat still has a name to show on the disabled button. [`send_to_open`] checks again.
+/// Name the running agent if it supports dictation, even when Replace disables Send.
+/// [`send_to_open`] checks the surface again when the user clicks.
 pub(crate) fn open_agent(cx: &App) -> Option<Recipient> {
     let (key, set) = shown_set(cx)?;
     let shown = set.read(cx);
@@ -133,6 +133,7 @@ pub(crate) fn open_agent(cx: &App) -> Option<Recipient> {
     }
     let store = session::current_store(cx)?;
     let row = store.read(cx).collections().get::<SessionRow>(&key)?;
+    Refusal::check_agent(row.info.agent_kind).ok()?;
     let running = !row.info.launch.is_shell() && !row.stale && !row.info.status.has_ended();
     running.then(|| Recipient {
         replacing: replacing_chat(&key, shown, cx),
