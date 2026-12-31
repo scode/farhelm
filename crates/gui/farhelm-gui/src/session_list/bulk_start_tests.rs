@@ -1,9 +1,9 @@
-//! Tests of the marked bar's Restart/Replace ([`super::bulk`], its "Restart/Replace" section): when the bar offers it,
+//! Tests of Restart/Replace on the marked bar and menu ([`super::bulk`], its "Restart/Replace" section): when they offer it,
 //! what each marked session gets, when the press asks and what its answer covers, how a batch paces itself per host
 //! and shows each row's wait, and which rows it leaves out and why. In the real main view over the helm client's fake,
 //! as the bulk Stop and Delete tests run ([`super::bulk_tests`], whose fixtures these share).
 //!
-//! Mark rows by Ctrl-clicking (by range for the long list), then click the bar's Restart/Replace. Unless R-4B1FS
+//! Mark rows by Ctrl-clicking (by range for the long list), then click Restart/Replace. Unless R-4B1FS
 //! calls for a question, requests go out on that click. The fake answers commands in the order the window
 //! sent them, so a test answers the list's own session queries ([`settle_queries`]) before the lifecycle requests it
 //! means to answer, and never answers one past a request it is holding.
@@ -20,13 +20,16 @@ use super::bulk::{
     CHANGED_WHILE_ASKING, CHANGED_WHILE_WAITING, DELETE_ID, ENVIRONMENT_FROZEN, NONE_CAN_START,
     REPLACE_WOULD_END, START_ID, START_LABEL, STOP_ID,
 };
-use super::bulk_tests::{CLOSE_TABS, MAY_RUN, ORDER, assert_warnings, long_question, skip_notices};
+use super::bulk_tests::{
+    CLOSE_TABS, MAY_RUN, ORDER, assert_warnings, hold_marked_click, long_question,
+    open_marked_menu, skip_notices,
+};
 use super::environment_tests::{
     Provider, connected, deleting, environment_host, push_host, registry, suspended_at,
 };
 use super::host_rail::tests::{filtered, hover_help};
 use super::lifecycle_tests::{PERMANENT_REPLACE_ANSWER, drawn_inside, refuse_for_yolo};
-use super::marking::{COUNT_ID, Gesture};
+use super::marking::{COUNT_ID, Gesture, MENU_ID, MENU_START_ID};
 use super::marking_tests::{
     click_with, count, ctrl, ctrl_click_before_redraw, markers, open_list, requests, start_rename,
     stored,
@@ -2232,6 +2235,31 @@ fn a_waiting_restart_is_not_sent_to_a_newer_failed_run(cx: &mut TestAppContext) 
     a_newer_run_is_not_restarted(failed("ab"), failed("cd"), cx);
 }
 
+/// Both runs ended normally. Neither supplies a failed-run guard, so only
+/// the generation can stop the queued Restart from acting on the second.
+#[gpui::test]
+fn a_waiting_restart_skips_a_newer_exited_run(cx: &mut TestAppContext) {
+    a_newer_run_is_not_restarted(ended("b").direct_run(1), ended("b").direct_run(2), cx);
+}
+
+/// A Restart that still looks identical can now name another run. Only a
+/// press begun after the new listing appeared may restart it.
+#[gpui::test]
+fn a_held_restart_cannot_follow_a_newer_exited_run(cx: &mut TestAppContext) {
+    let row = |generation| (ended("a").direct_run(generation), 0);
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[row(1)], false));
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    assert_eq!(markers(cx), ["a"]);
+    hold_marked_click(cx, START_ID, |cx| push(&mut fake, &["a"], &[row(2)], cx));
+    assert!(settle_queries(&mut fake).is_empty());
+    press(cx);
+    assert_eq!(
+        paths(&settle_queries(&mut fake)),
+        ["/api/sessions/a/restart"]
+    );
+}
+
 /// Why this matters: an agent can come back idle before its session lists a terminal again. An idle agent is stopped
 /// unasked (R-ZHVGQ), so a Restart meant for the ended one would end it. Specified: b, ended with its terminal gone,
 /// reads as idle while it waits behind a; b is not restarted.
@@ -2471,6 +2499,162 @@ fn a_second_press_leaves_the_rows_already_starting_alone(cx: &mut TestAppContext
     test_support::settle(cx);
     let next: Vec<FakeCommand> = fake.commands().into_iter().filter(starts).collect();
     assert_eq!(paths(&next), ["/api/sessions/b/restart"]);
+}
+
+// ---- Changes under a held click -------------------------------------------------------------------------------------
+
+/// Restart keeps the conversation. Even with Skip on, losing Resume under a held click
+/// can't turn that click into consent to discard the session. Separate hosts make both
+/// requests observable immediately on the fresh click.
+fn lose_resume_during_click(cx: &mut TestAppContext, control: &'static str) {
+    use farhelm_proto::ui_channel::SessionRow;
+
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(&[(ended("a"), 0), (ended("b").host(3), 0)], true),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(markers(cx), ["a", "b"]);
+    if control == MENU_START_ID {
+        open_marked_menu(cx, "session-row-b");
+    }
+    let can_resume = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let store = crate::session::current_store(cx).unwrap();
+            let a = store.read(cx).collections().get::<SessionRow>("a").unwrap();
+            super::restart::offered(a)
+        })
+    };
+    assert!(can_resume(cx));
+    hold_marked_click(cx, control, |cx| {
+        push(&mut fake, &["a", "b"], &[(unresumable("a"), 0)], cx);
+        assert!(!can_resume(cx));
+    });
+    assert!(!drawn(cx, "prompt"));
+    assert_eq!(drawn(cx, MENU_ID), control == MENU_START_ID);
+    assert!(settle_queries(&mut fake).is_empty());
+
+    test_support::click(cx, control);
+    test_support::settle(cx);
+    let sent = settle_queries(&mut fake);
+    assert_eq!(
+        paths(&sent),
+        ["/api/sessions/a/replace", "/api/sessions/b/restart"]
+    );
+    assert_eq!(field(&sent[0], "only_if_nothing_alive"), json!(true));
+}
+
+/// The bar's label stays the same when a Restart becomes a Replace. The press must expire anyway.
+#[gpui::test]
+fn a_held_bar_click_cannot_turn_restart_into_replace(cx: &mut TestAppContext) {
+    lose_resume_during_click(cx, START_ID);
+}
+
+/// The combined menu must also stay open so the user can make the new choice.
+#[gpui::test]
+fn a_held_menu_click_cannot_turn_restart_into_replace(cx: &mut TestAppContext) {
+    lose_resume_during_click(cx, MENU_START_ID);
+}
+
+/// A refusal can make session a eligible again without a listing change. Marking b after
+/// the first press keeps both marks alive when that batch finishes. Before redraw
+/// the second click covers only b. Once both are offered, a held click covers neither.
+fn refuse_during_next_start(cx: &mut TestAppContext, control: &'static str, redraw: bool) {
+    use crate::operations::Work;
+
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(&[(ended("a"), 0), (ended("b").host(3), 0)], false),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    press(cx);
+    let first = settle_queries(&mut fake);
+    assert_eq!(paths(&first), ["/api/sessions/a/restart"]);
+    mark(cx, &["session-row-b"]);
+    if control == MENU_START_ID {
+        open_marked_menu(cx, "session-row-b");
+    }
+    show_next_frame(cx);
+    assert_eq!(markers(cx), ["a", "b"]);
+    assert_eq!(
+        cx.update(|_, cx| outcome::in_flight("a", cx)),
+        Some(Work::Restart)
+    );
+    let refuse = |fake: &mut FakeHelm| fake.reply(first[0].id, 409, Some(json!("restart refused")));
+    if redraw {
+        hold_marked_click(cx, control, |cx| {
+            refuse(&mut fake);
+            test_support::settle(cx);
+        });
+        assert_eq!(drawn(cx, MENU_ID), control == MENU_START_ID);
+        assert!(!drawn(cx, "prompt"));
+        assert!(settle_queries(&mut fake).is_empty());
+        assert_eq!(markers(cx), ["a", "b"]);
+        assert!(
+            label_of(cx, "session-outcome-a")
+                .unwrap()
+                .contains("restart refused")
+        );
+
+        test_support::click(cx, control);
+        test_support::settle(cx);
+        assert_eq!(
+            paths(&settle_queries(&mut fake)),
+            ["/api/sessions/a/restart", "/api/sessions/b/restart"]
+        );
+    } else {
+        // The operation store notifies observers before the window draws again. Dispatch
+        // here so the listener still has the old offer but its live check sees a free row.
+        let at = test_support::center(cx, control);
+        let watching = cx.update(|window, cx| {
+            let operations = crate::session::current_operations(cx).unwrap();
+            let mut clicked = false;
+            window.observe(&operations, cx, move |_, window, cx| {
+                if !clicked && outcome::in_flight("a", cx).is_none() {
+                    clicked = true;
+                    test_support::click_before_redraw(at, window, cx);
+                }
+            })
+        });
+        refuse(&mut fake);
+        test_support::settle(cx);
+        drop(watching);
+        assert_eq!(
+            paths(&settle_queries(&mut fake)),
+            ["/api/sessions/b/restart"]
+        );
+        assert!(
+            label_of(cx, "session-outcome-a")
+                .unwrap()
+                .contains("restart refused")
+        );
+    }
+}
+
+/// A refusal before redraw must not let the bar retry a session excluded at presentation.
+#[gpui::test]
+fn the_bar_keeps_a_just_refused_restart_out_until_redraw(cx: &mut TestAppContext) {
+    refuse_during_next_start(cx, START_ID, false);
+}
+
+/// The menu can still send the other Restart while its first row's refusal awaits redraw.
+#[gpui::test]
+fn the_menu_keeps_a_just_refused_restart_out_until_redraw(cx: &mut TestAppContext) {
+    refuse_during_next_start(cx, MENU_START_ID, false);
+}
+
+/// Reoffering a refused row on the bar changes the targets even if every mark stayed put.
+#[gpui::test]
+fn the_bar_needs_a_fresh_click_to_include_a_refused_restart(cx: &mut TestAppContext) {
+    refuse_during_next_start(cx, START_ID, true);
+}
+
+/// The menu must also ignore the old click after the newly eligible row is presented.
+#[gpui::test]
+fn the_menu_needs_a_fresh_click_to_include_a_refused_restart(cx: &mut TestAppContext) {
+    refuse_during_next_start(cx, MENU_START_ID, true);
 }
 
 // ---- Replace's own outcomes in a batch -------------------------------------------------------------------------------

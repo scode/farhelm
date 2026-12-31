@@ -4,8 +4,8 @@
 //! `list/lifecycle.rs` tests' rules, at reference commit `24bc0580`.
 //!
 //! Small batches use real Ctrl-clicks. Overflow tests mark a range directly since the last row is off screen.
-//! Stop and Delete use real clicks on the bar. The bulk question is the prompt's centered dialog
-//! (`prompt`, with `prompt-confirm` and `prompt-cancel`), and each of its rows is drawn under
+//! Stop and Delete use real clicks on the bar and in the combined marked menu. The bulk question is the prompt's
+//! centered dialog (`prompt`, with `prompt-confirm` and `prompt-cancel`), and each of its rows is drawn under
 //! `bulk-target-<key>`. The window sends one bulk request at a time per host. The tests observe that hold because
 //! the next request on the host appears only after the test answers the last one.
 
@@ -33,7 +33,7 @@ use super::environment_tests::{
 use super::groups_tests::group;
 use super::host_rail::tests::{filtered, hover_help};
 use super::lifecycle_tests::late_problem;
-use super::marking::{CLEAR_ID, COUNT_ID, MENU_ID, MENU_TOGGLE_ID};
+use super::marking::{CLEAR_ID, COUNT_ID, MENU_DELETE_ID, MENU_ID, MENU_STOP_ID, MENU_TOGGLE_ID};
 use super::marking_tests::{
     click_with, count, ctrl, ctrl_click_before_redraw, fleet, requests, rows, start_rename, stored,
 };
@@ -1897,6 +1897,132 @@ fn marked_stop_keeps_the_drawn_confirmation_preference(cx: &mut TestAppContext) 
     assert!(lifecycle(fake.commands()).0.is_empty());
 }
 
+/// Right-click one of several marked rows to open the combined menu with lifecycle actions.
+/// The bar's own menu button would test the metadata actions alone.
+pub(super) fn open_marked_menu(cx: &mut VisualTestContext, row: &'static str) {
+    show_next_frame(cx);
+    let at = test_support::center(cx, row);
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    test_support::settle(cx);
+    assert!(drawn(cx, MENU_ID));
+}
+
+/// Release over the same control after the intervening frame is on screen. Releasing any sooner
+/// could pass a test of changed consent just because the new listener was waiting for presentation.
+pub(super) fn hold_marked_click(
+    cx: &mut VisualTestContext,
+    control: &'static str,
+    during_press: impl FnOnce(&mut VisualTestContext),
+) {
+    show_next_frame(cx);
+    let at = test_support::center(cx, control);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    during_press(cx);
+    show_next_frame(cx);
+    assert!(
+        test_support::bounds(cx, control).contains(&at),
+        "{control} moved"
+    );
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    test_support::settle(cx);
+}
+
+/// Skip makes the click itself the only consent for Stop. Delete has to ask once the tab opens,
+/// but releasing a press begun before that change mustn't even open the question. Keep at least two marks
+/// so the combined menu can't close automatically for lack of targets.
+fn held_marked_action(cx: &mut TestAppContext, control: &'static str) {
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(
+            &[(session("a"), 0), (session("b"), 0), (session("c"), 0)],
+            true,
+        ),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b", "session-row-c"]);
+    assert_eq!(count(cx).as_deref(), Some("3 marked"));
+    let menu = matches!(control, MENU_STOP_ID | MENU_DELETE_ID);
+    if menu {
+        open_marked_menu(cx, "session-row-b");
+    }
+    let ignored = |cx: &mut VisualTestContext, fake: &mut FakeHelm| {
+        assert_eq!(count(cx).as_deref(), Some("2 marked"));
+        assert_eq!(drawn(cx, MENU_ID), menu, "the release closed the menu");
+        assert!(!drawn(cx, "prompt"));
+        let (sent, others) = lifecycle(fake.commands());
+        assert!(sent.is_empty(), "held {control} sent {:?}", paths(&sent));
+        answer(fake, &others);
+    };
+
+    hold_marked_click(cx, control, |cx| {
+        fake.push(change(listing_meta(&["a", "b"], 2, false), &[], &["c"]));
+        test_support::settle(cx);
+        assert_eq!(count(cx).as_deref(), Some("2 marked"));
+    });
+    ignored(cx, &mut fake);
+
+    let tabs = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let store = session::current_store(cx).unwrap();
+            let collections = store.read(cx).collections();
+            assert!(super::menu::skips_questions(collections));
+            collections.get::<SessionRow>("a").unwrap().info.tabs.len()
+        })
+    };
+    assert_eq!(tabs(cx), 0);
+    hold_marked_click(cx, control, |cx| {
+        push(&mut fake, &["a", "b"], &[(session("a"), 1)], cx);
+        assert_eq!(tabs(cx), 1);
+    });
+    ignored(cx, &mut fake);
+
+    // A new press that sees the tab survives an ordinary redraw with the same offer.
+    hold_marked_click(cx, control, test_support::redraw);
+    assert!(!drawn(cx, MENU_ID));
+    if matches!(control, STOP_ID | MENU_STOP_ID) {
+        assert!(!drawn(cx, "prompt"));
+        let (sent, _) = lifecycle(fake.commands());
+        assert_eq!(owned(&sent), [stop("a")]);
+        assert_eq!(sent[0].body, Some(stop_body(false, false, false)));
+    } else {
+        assert_eq!(question_rows(cx), ["a", "b"]);
+        let consequence = label_of(cx, "bulk-target-consequence-a").unwrap_or_default();
+        assert!(
+            consequence.starts_with("1 terminal tab is still open"),
+            "{consequence}"
+        );
+        assert!(lifecycle(fake.commands()).0.is_empty());
+        test_support::click(cx, "prompt-confirm");
+        test_support::settle(cx);
+        assert_eq!(owned(&sent_deletes(&mut fake)), [delete("/api/sessions/a")]);
+    }
+}
+
+/// The bar's Stop must not end a shell that first appeared during the click, even with Skip on.
+#[gpui::test]
+fn marked_bar_stop_requires_a_fresh_click(cx: &mut TestAppContext) {
+    held_marked_action(cx, STOP_ID);
+}
+
+/// A stale Stop must leave the combined menu open for a new click on the changed targets.
+#[gpui::test]
+fn marked_menu_stop_requires_a_fresh_click(cx: &mut TestAppContext) {
+    held_marked_action(cx, MENU_STOP_ID);
+}
+
+/// A tab opening during Delete on the bar changes the consequences. Only a new click may ask.
+#[gpui::test]
+fn marked_bar_delete_requires_a_fresh_click(cx: &mut TestAppContext) {
+    held_marked_action(cx, DELETE_ID);
+}
+
+/// The menu must wait for a fresh Delete before closing and asking about the new tab.
+#[gpui::test]
+fn marked_menu_delete_requires_a_fresh_click(cx: &mut TestAppContext) {
+    held_marked_action(cx, MENU_DELETE_ID);
+}
+
 /// A tab arriving just before the press cannot widen the presented Stop's consent. The request sent from the
 /// old bar still tells the helm to refuse Stop if any tabs are open.
 #[gpui::test]
@@ -2077,6 +2203,30 @@ fn change_tabs_before_marked_action(from: usize, to: usize, cx: &mut gpui::App) 
     let changes = decode_changes(changes).unwrap();
     store.update(cx, |store, cx| store.apply(&changes, cx));
     assert_eq!(tab_count(cx), to);
+}
+
+/// A new run can exit with the same tab count and no failed-run guard.
+/// Require a fresh answer even though Delete would send the same request.
+#[gpui::test]
+fn a_new_exited_run_rearms_bulk_delete(cx: &mut TestAppContext) {
+    let row = |generation| (ended("a").direct_run(generation), 1);
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[row(1)], false));
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    test_support::click(cx, DELETE_ID);
+    show_next_frame(cx);
+    assert_eq!(question_rows(cx), ["a"]);
+    let words = status_words(cx, "a");
+    let position = test_support::center(cx, "prompt-confirm");
+    push(&mut fake, &["a"], &[row(2)], cx);
+    assert_eq!(status_words(cx, "a"), words);
+    cx.update(|window, cx| test_support::click_before_redraw(position, window, cx));
+    test_support::settle(cx);
+    assert!(lifecycle(fake.commands()).0.is_empty());
+    assert_eq!(question_rows(cx), ["a"]);
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    assert_eq!(lifecycle(fake.commands()).0.len(), 1);
 }
 
 /// The same agent failing twice in a row can leave the bulk Delete question word for word unchanged. The
@@ -4119,18 +4269,13 @@ fn queued_stop_checks_the_registry_at_dispatch(cx: &mut TestAppContext) {
 /// A right click on two marked sessions opens the same lifecycle actions as the bar.
 /// Both must explain a failure even though neither can offer the retry itself.
 fn assert_deletion_help(cx: &mut VisualTestContext, stop: &str, delete: Option<&str>) {
-    use super::marking::{MENU_DELETE_ID, MENU_STOP_ID};
     toggle(cx, &["session-row-a", "session-row-b"]);
     assert_eq!(count(cx).as_deref(), Some("2 marked"));
     assert_eq!(hover_help(cx, STOP_ID).as_deref(), Some(stop));
     if let Some(help) = delete {
         assert_eq!(hover_help(cx, DELETE_ID).as_deref(), Some(help));
     }
-    let at = test_support::center(cx, "session-row-a");
-    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
-    test_support::settle(cx);
-    assert!(drawn(cx, MENU_ID));
+    open_marked_menu(cx, "session-row-a");
     assert_eq!(hover_help(cx, MENU_STOP_ID).as_deref(), Some(stop));
     if let Some(help) = delete {
         assert_eq!(hover_help(cx, MENU_DELETE_ID).as_deref(), Some(help));

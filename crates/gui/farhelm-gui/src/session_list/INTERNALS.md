@@ -56,6 +56,12 @@ Rules for the list, session pane and checkout trash (`../trash.rs` and `../trash
 - R-KBJZH: Row and marked menus share one destination submenu; group naming reuses the session Rename editor; collapse
   saves through the queued preference writer with one key per group.
 
+**Marked actions**
+
+- R-J664B: On the marked bar and combined menu, Stop, Delete, Restart/Replace, Stop and suspend, Suspend and Resume need
+  a fresh click if the action, targets, availability or consequences change on screen during a press. Even a title
+  change can cost a click. Before redraw, live checks may narrow the shown offer but never widen it.
+
 **Quick switcher and naming dialogs**
 
 - R-GKGJR: The switcher uses registry host marks and names with its own listing. Keep the selection by identity. If it
@@ -78,6 +84,27 @@ Rules for the list, session pane and checkout trash (`../trash.rs` and `../trash
   line when the row arrives.
 
 ## Rules
+
+### R-J664B: A held click cannot accept a changed action
+
+A first terminal tab changes what Stop can close even with confirmations skipped (R-X4PSX). A row already restarting or
+being replaced stays out of this press (R-QJK5S). If an eligible marked row was shown with an activity check in
+progress, its whole host stays out of this press even if the check finishes before redraw. An unchanged redraw keeps the
+press.
+
+enforced_by: test:bulk_tests.rs::marked_bar_stop_requires_a_fresh_click,
+test:bulk_tests.rs::marked_menu_stop_requires_a_fresh_click,
+test:bulk_tests.rs::marked_bar_delete_requires_a_fresh_click,
+test:bulk_tests.rs::marked_menu_delete_requires_a_fresh_click,
+test:bulk_start_tests.rs::a_held_bar_click_cannot_turn_restart_into_replace,
+test:bulk_start_tests.rs::a_held_menu_click_cannot_turn_restart_into_replace,
+test:bulk_start_tests.rs::the_bar_keeps_a_just_refused_restart_out_until_redraw,
+test:bulk_start_tests.rs::the_menu_keeps_a_just_refused_restart_out_until_redraw,
+test:bulk_start_tests.rs::the_bar_needs_a_fresh_click_to_include_a_refused_restart,
+test:bulk_start_tests.rs::the_menu_needs_a_fresh_click_to_include_a_refused_restart,
+test:bulk_environment_tests.rs::marked_environment_clicks_need_the_same_offer,
+test:bulk_environment_tests.rs::a_finished_check_needs_a_fresh_click_after_presentation,
+test:bulk_environment_tests.rs::a_check_that_finishes_before_redraw_stays_out_of_the_press, review
 
 ### R-RXT95: Who follows the current store
 

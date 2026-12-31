@@ -1,6 +1,6 @@
-//! Exercise the marked selection through the real session list, prompt and operation store. Invoke the
-//! action directly to isolate the engine from the button and menu wiring. Holding fake helm replies lets
-//! us change a mark, a guard or a host phase while a read is outstanding, and finish hosts in either order.
+//! Exercise the marked selection through the real session list, prompt and operation store. Press the bar and
+//! menu controls when the frame that admitted the click matters. Otherwise invoke the action directly. Holding
+//! fake helm replies lets us change a mark, a guard or a host phase during a read and finish hosts in either order.
 
 use farhelm_helm_client::{
     Lane, Method,
@@ -18,14 +18,14 @@ use super::{
     SessionList,
     availability::Blocker,
     bulk_environment::DrawnEnvAction,
-    bulk_tests::skip_notices,
+    bulk_tests::{hold_marked_click, open_marked_menu, skip_notices},
     environment::Verb,
     environment_tests::{
         Provider, bash_session, changing, connected, environment_host, idle, listing, push_host,
         suspended_at,
     },
     host_rail::tests::unreachable,
-    marking::COUNT_ID,
+    marking::{COUNT_ID, MENU_ID},
     marking_tests::{click_with, ctrl, open_list, stored},
     menu_tests::{drawn, ended, label_of, push, snapshot},
     outcome,
@@ -173,6 +173,166 @@ const SUSPEND: &str = "/api/hosts/2/suspend";
 const PAIR: [&str; 2] = ["session-row-a", "session-row-b"];
 /// The bar's Suspend button.
 const SUSPEND_ID: &str = "session-marked-suspend";
+
+// What the user saw when the click began.
+
+/// A rename changes the offer without moving the control. Releasing over the new offer must send nothing
+/// and leave the menu open. A fresh click held through an unchanged redraw still works, including for Resume,
+/// which starts the host without asking or checking activity first.
+#[gpui::test]
+fn marked_environment_clicks_need_the_same_offer(cx: &mut TestAppContext) {
+    for (verb, bar, menu) in [
+        (
+            Verb::StopAndSuspend,
+            "session-marked-stop-and-suspend",
+            "session-marked-menu-stop-and-suspend",
+        ),
+        (Verb::Suspend, SUSPEND_ID, "session-marked-menu-suspend"),
+        (
+            Verb::Resume,
+            "session-marked-resume",
+            "session-marked-menu-resume",
+        ),
+    ] {
+        for control in [bar, menu] {
+            let mut app = cx.new_app();
+            let mut registry = fleet();
+            if verb == Verb::Resume {
+                registry[1] = environment_host(Provider::Sandbox, suspended_at(1));
+            }
+            let (mut fake, list, cx) = open(
+                &mut app,
+                &[(idle("a"), 0), (idle("b"), 0)],
+                &registry[..2],
+                true,
+                &PAIR,
+            );
+            if control == menu {
+                open_marked_menu(cx, "session-row-b");
+            }
+            let original = capture(&list, verb, cx);
+            assert_eq!(original.unavailable(), None);
+            hold_marked_click(cx, control, |cx| {
+                push(
+                    &mut fake,
+                    &["a", "b"],
+                    &[(idle("b").title("renamed"), 0)],
+                    cx,
+                );
+                assert_ne!(capture(&list, verb, cx), original);
+            });
+            assert!(commands(&mut fake).is_empty(), "{control}");
+            assert!(!drawn(cx, "prompt-confirm"));
+            assert_eq!(drawn(cx, MENU_ID), control == menu, "{control}");
+
+            hold_marked_click(cx, control, test_support::redraw);
+            assert!(!drawn(cx, MENU_ID));
+            if verb == Verb::Resume {
+                wave(&mut fake, Method::Post, ["/api/hosts/2/resume"]);
+            } else {
+                let [read] = wave(&mut fake, Method::Get, [READ]);
+                answer(
+                    &mut fake,
+                    read,
+                    &[idle("a"), idle("b").title("renamed")],
+                    cx,
+                );
+                wave(
+                    &mut fake,
+                    Method::Post,
+                    [if verb == Verb::Suspend { SUSPEND } else { STOP }],
+                );
+            }
+        }
+    }
+}
+
+/// Only a is in the first check. Mark its sibling b and a session c on another host while the read is out.
+/// These clicks count as moving on, so the first check will report that it couldn't ask about a's work.
+fn checking_a<'a>(
+    cx: &'a mut TestAppContext,
+    control: &'static str,
+) -> (FakeHelm, FakeCommand, &'a mut VisualTestContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 0), (idle("b"), 0), (idle("c").host(3), 0)],
+        &fleet(),
+        false,
+        &["session-row-a"],
+    );
+    begin(&list, Verb::Suspend, cx);
+    let [first] = wave(&mut fake, Method::Get, [READ]);
+    click_with(cx, "session-row-b", ctrl());
+    click_with(cx, "session-row-c", ctrl());
+    if control != SUSPEND_ID {
+        open_marked_menu(cx, "session-row-b");
+    }
+    show_next_frame(cx);
+    assert!(cx.update(|_, cx| super::environment::reading("a", cx)));
+    assert_eq!(capture(&list, Verb::Suspend, cx).unavailable(), None);
+    (fake, first, cx)
+}
+
+/// When the earlier read settles, Suspend gains a host but stays enabled. Once that change is on screen
+/// the held press cannot start even the other host's check. A fresh click must check both.
+#[gpui::test]
+fn a_finished_check_needs_a_fresh_click_after_presentation(cx: &mut TestAppContext) {
+    for control in [SUSPEND_ID, "session-marked-menu-suspend"] {
+        let mut app = cx.new_app();
+        let (mut fake, first, cx) = checking_a(&mut app, control);
+        hold_marked_click(cx, control, |cx| {
+            answer(&mut fake, first, &[session("a"), idle("b")], cx);
+            assert!(!cx.update(|_, cx| super::environment::reading("a", cx)));
+        });
+        assert!(commands(&mut fake).is_empty());
+        assert!(!drawn(cx, "prompt-confirm"));
+        assert_eq!(drawn(cx, MENU_ID), control != SUSPEND_ID);
+        click(cx, control);
+        wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
+    }
+}
+
+/// Before redraw, the click still belongs to the frame in which a's host was busy. Only c's host gets
+/// checked. Even a quiet c needs a question explaining both skipped marks, and answering it must leave
+/// the result of a's own check on its row.
+#[gpui::test]
+fn a_check_that_finishes_before_redraw_stays_out_of_the_press(cx: &mut TestAppContext) {
+    use std::{cell::Cell, rc::Rc};
+
+    for control in [SUSPEND_ID, "session-marked-menu-suspend"] {
+        let mut app = cx.new_app();
+        let (mut fake, first, cx) = checking_a(&mut app, control);
+        let at = test_support::center(cx, control);
+        let reached = Rc::new(Cell::new(false));
+        let pressed = reached.clone();
+        // The first check records its result after releasing a and before the next draw. Dispatch to
+        // the listeners still on screen. An ordinary test click would present the wider offer first.
+        let watching = cx.update(|window, cx| {
+            let operations = crate::session::current_operations(cx).unwrap();
+            window.observe(&operations, cx, move |_, window, cx| {
+                if !super::environment::reading("a", cx) && !pressed.replace(true) {
+                    test_support::click_before_redraw(at, window, cx);
+                }
+            })
+        });
+        answer(&mut fake, first, &[session("a"), idle("b")], cx);
+        drop(watching);
+        assert!(reached.get(), "the earlier check settled before the click");
+        let [second] = wave(&mut fake, Method::Get, ["/api/sessions?host=3"]);
+        let said = outcome_line("a", cx).expect("the earlier check left its result");
+        assert!(said.contains("not started"), "{said}");
+        let sibling = outcome_line("b", cx).expect("the sibling needs its own explanation");
+        assert!(sibling.contains(EARLIER_CHECK), "{sibling}");
+        answer(&mut fake, second, &[idle("c").host(3)], cx);
+        for key in ["a", "b"] {
+            let skip = label_of(cx, &format!("bulk-env-skip-{key}")).unwrap();
+            assert!(skip.contains(EARLIER_CHECK), "{skip}");
+        }
+        click(cx, "prompt-confirm");
+        wave(&mut fake, Method::Post, ["/api/hosts/3/suspend"]);
+        assert_eq!(outcome_line("a", cx), Some(said));
+    }
+}
 
 // Focus while the check runs.
 
@@ -1163,6 +1323,28 @@ fn an_unseen_question_cannot_be_confirmed(cx: &mut TestAppContext) {
 
     click(cx, "prompt-confirm");
     wave(&mut fake, Method::Post, [STOP]);
+}
+
+/// Stop and suspend has its own question. The old answer must expire even
+/// when a second run on the host exits with identical guards.
+#[gpui::test]
+fn a_new_exited_run_rearms_stop_and_suspend(cx: &mut TestAppContext) {
+    let row = |generation| ended("a").direct_run(generation);
+    let (mut fake, list, cx) = open(cx, &[(row(1), 1)], &fleet()[..2], false, &["session-row-a"]);
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    answer(&mut fake, read, &[row(1).tabs(1)], cx);
+    show_next_frame(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    let at = test_support::center(cx, "prompt-confirm");
+    push(&mut fake, &["a"], &[(row(2), 1)], cx);
+    cx.update(|window, cx| test_support::click_before_redraw(at, window, cx));
+    settle(cx);
+    assert!(commands(&mut fake).is_empty());
+    assert!(drawn(cx, "prompt-confirm"));
+    click(cx, "prompt-confirm");
+    let [post] = wave(&mut fake, Method::Post, [STOP]);
+    assert_eq!(post.body.unwrap()["sessions"][0]["id"], "a");
 }
 
 /// Two runs can fail with identical visible words. A click before the new frame is shown

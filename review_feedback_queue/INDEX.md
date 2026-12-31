@@ -23,9 +23,6 @@ consequences.
 - [`stale-lock-retry-advice.md`](stale-lock-retry-advice.md) — Linux uninstall can suggest removing a stale lock without
   checking who owns it
 
-- [`marked-stop-first-tab.md`](marked-stop-first-tab.md) — Marked Stop still closes a first tab that appears during a
-  held click with confirmations skipped
-
 - [`replace-with-new-recovery.md`](replace-with-new-recovery.md) — Replace with can delete a newly refused message
   during hook setup when the original warning covered a draft
 

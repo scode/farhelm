@@ -19,6 +19,9 @@
 //!   ([`effective`], [`project`]): a filter or the Hosts panel hides a mark without forgetting it, a hidden mark is
 //!   never counted or acted on, and a listing that is not available shows none. Only a listing that proves a session
 //!   gone (`session::listing_proves_gone`) forgets its mark.
+//! - **A held click belongs to the offer at mouse-down.** The bar and menu reuse element IDs across redraws.
+//!   Mouse-up can therefore reach a new handler, even one that would close a terminal opened during the press.
+//!   Lifecycle and environment actions require the same offer since before the press, even before closing the menu.
 //! - **Targets never grow.** An action takes the targets as they were drawn, keeps only those still shown and marked
 //!   when it runs, and never adds one ([`admitted`]).
 //! - **The marked bar.** While any mark is effective, the heading's band holds "N marked", the applicable lifecycle
@@ -597,7 +600,10 @@ impl EnvControl {
         let drawn = (!matches!(surface, Surface::HeldBar))
             .then(|| self.frame.capture(action.clone(), disabled, window));
         let click = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-            if let Some(action) = drawn.as_ref().and_then(|drawn| drawn.shown()) {
+            if let Some(action) = drawn
+                .as_ref()
+                .and_then(|drawn| drawn.shown_before_press(cx))
+            {
                 let _ = list.update(cx, |list, cx| {
                     list.close_marked_menu(window, cx);
                     list.bulk_environment(action, window, cx);
@@ -1120,7 +1126,10 @@ impl SessionList {
                 .disabled(disabled)
                 .focus(focus)
                 .on_click(move |_, window, cx| {
-                    if let Some(drawn) = drawn.as_ref().and_then(|drawn| drawn.shown()) {
+                    if let Some(drawn) = drawn
+                        .as_ref()
+                        .and_then(|drawn| drawn.shown_before_press(cx))
+                    {
                         let _ = list.update(cx, |list, cx| {
                             list.bulk_lifecycle(action, drawn, window, cx)
                         });
@@ -1697,7 +1706,7 @@ impl MarkedMenu {
             .disabled(disabled)
             .focus(focus)
             .on_click(move |_, window, cx| {
-                if let Some(captured) = captured.shown() {
+                if let Some(captured) = captured.shown_before_press(cx) {
                     let _ = list.update(cx, |list, cx| {
                         // Closing the menu first puts focus back where it was before the menu opened, which the
                         // question then returns to when dismissed.

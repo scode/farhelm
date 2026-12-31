@@ -62,8 +62,13 @@ reason = "The summaries of row operations, checkout trash and the attention list
 
 [[allowance]]
 file = "INTERNALS.md"
+kind = "size"
+reason = "The marked action rule and its bar and menu regression tests take this file over 20 KB. Splitting the ownership of row actions, drag and drop, and checkout trash calls for the same module split as CONTRACT.md."
+
+[[allowance]]
+file = "INTERNALS.md"
 kind = "summary"
-reason = "29 rule summaries come to 5.0 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "The summaries for marked actions, drag and drop, checkout trash and naming exceed the 3 KB cap while they share this module."
 +++
 
 # Session list: contract
