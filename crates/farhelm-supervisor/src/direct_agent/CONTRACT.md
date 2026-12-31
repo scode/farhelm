@@ -716,7 +716,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   in a ready session retires unanswered mode and setting changes with a warning, as does a stop that names them
   (R-HCKBW), keeping any possible bypass warning without confirming the mode (older checkpoints, title mismatch,
   post-gap read, and ignored `rawInput` and `_meta` in detail). Omit optional times before refusing an otherwise
-  admissible request for size.
+  admissible request for size. On Claude (Farhelm) deny incomplete requests and fail on ambiguous SDK request IDs
+  (details below).
 
 **The protocol**
 
@@ -1600,7 +1601,9 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_the_ho
 
 **Claude (Farhelm).** Two live callbacks with the same SDK request ID end the exchange even when the second request
 would be refused. A tool call ID alone doesn't identify a callback. After settlement a new callback needs its own
-answer.
+answer. Only an omitted `agentID` means the root. An `mcp__` tool needs both the server name and its configuration
+source. A server tool named `AskUserQuestion` isn't a built-in question. Deny a malformed action by its valid callback
+ID without ending the conversation. Warn without quoting private input.
 
 **Codex (Farhelm).** Keep one table of pending server requests per run, forms included (R-FW5K0). A second request with
 an outstanding server ID makes a reply ambiguous, even from another thread or for an unsupported method. Fail the
@@ -1803,9 +1806,11 @@ conversation stays open. Viewers are not shown the request, and it does not make
 Once the adoption has caught up and there is room for the step (R-PS4ZX), it is answered cancelled with a warning,
 unless the agent has ended, and prompts that only it held back then go (R-S4ME6).
 
-enforced_by: test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::execute_drawers_keep_the_approval_raw,
-test:claude-v1.test.mjs::overlapping SDK request IDs end the exchange, test:claude-v1.test.mjs::permission
-input survives JSON and stays fixed through approval,
+enforced_by: test:claude-v1.test.mjs::overlapping SDK request IDs end the exchange, test:claude-v1.test.mjs::permission
+input survives JSON and stays fixed through approval, test:claude/requests.rs::origin_and_action_survive_decoding,
+test:claude/requests.rs::malformed_requests_remain_addressable,
+test:claude/requests.rs::server_names_do_not_identify_questions, test:claude/mod.rs::unchecked_call_is_denied_once,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::execute_drawers_keep_the_approval_raw,
 test:codex/recovery.rs::descending_pages_stop_at_the_open_turn_and_merge_by_both_ids,
 test:codex/recovery.rs::live_snapshots_win_except_for_a_withdrawal,
 test:codex/recovery.rs::only_a_completed_command_gets_an_orphan_finish,
