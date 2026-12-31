@@ -229,6 +229,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tree-sitter = { version = "0.27.1", default-features = false, features = ["std"] }
 tree-sitter-bash = "0.25.1"
+# GPUI's shaped glyphs omit the direction needed to locate a selection boundary.
+unicode-bidi = "0.3"
 # Extended grapheme clusters for the same recognition view: it folds a hyperlink's text one cluster at a time, so an
 # emoji sequence or a letter with its marks stays whole. Already in `Cargo.lock` through GPUI and its text shaping.
 unicode-segmentation = "1.13"

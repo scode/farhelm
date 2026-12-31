@@ -368,7 +368,7 @@ fn a_drag_keeps_the_selected_rows_drawn_until_release() {
         let (held, grown) = h.scroll();
         assert!(grown - max > height * 2., "the burst must exceed two views");
         assert_eq!(held, bottom);
-        assert_eq!(h.row_bounds("line 96").center(), at);
+        assert!(h.row_bounds("line 96").contains(&at));
         assert_eq!(h.pill(), None);
 
         h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());

@@ -787,6 +787,8 @@ pub(super) struct Layout {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct TableRows {
     pub(super) id: TableId,
+    /// A settled but unterminated body line may still grow on an interleaved append.
+    pub(super) tail: Option<usize>,
     /// Its rows in [`Layout::rows`]: the heading, then the body.
     pub(super) rows: Range<usize>,
     pub(super) columns: Vec<Align>,
@@ -928,20 +930,26 @@ impl SinceDraw {
 impl Transcript {
     /// A snapshot replaces the transcript apart from fold choices. Live metadata and the pinned
     /// subagents still count in stream order, but frequent updates leave the row cache alone.
-    pub(crate) fn apply(&mut self, event: DirectAgentOutput) {
+    /// Return the occurrence extended by an accepted live append, if any.
+    /// Selection needs the same revision and kind checks as the text itself.
+    pub(crate) fn apply(&mut self, event: DirectAgentOutput) -> Option<u64> {
         if matches!(
             event,
             DirectAgentOutput::SessionMetaUpdated(_) | DirectAgentOutput::SubagentsUpdated(_)
         ) {
             self.add(event);
-            return;
+            return None;
         }
         self.generation += 1;
-        match event {
-            DirectAgentOutput::Snapshot(snapshot) => self.rebuild(snapshot),
+        let appended = match event {
+            DirectAgentOutput::Snapshot(snapshot) => {
+                self.rebuild(snapshot);
+                None
+            }
             other => self.add(other),
-        }
+        };
         self.trim();
+        appended
     }
 
     /// Replace all session state. Carry fold choices and row anchors by identity, never by slot.
@@ -1134,14 +1142,21 @@ impl Transcript {
     /// Replace, append or withdraw one stream item without changing its place among later items.
     /// The first event in a cut snapshot can already be at a later revision. Replays never count
     /// history as new output. A live correction changes the row count like a fold does.
-    fn amend(&mut self, id: String, revision: u64, replace: bool, text: String, kind: TextKind) {
+    fn amend(
+        &mut self,
+        id: String,
+        revision: u64,
+        replace: bool,
+        text: String,
+        kind: TextKind,
+    ) -> Option<u64> {
         let known = self.text_slots.get(&id).copied();
         if let Some((slot, seen)) = known
             && (revision <= seen
                 || matches!(self.items[slot], Item::Thought { .. })
                     != matches!(kind, TextKind::Thought))
         {
-            return;
+            return None;
         }
         // The wire orders revisions. A duplicate withdrawal or a stale append must
         // not recreate a slot after the original text has gone.
@@ -1149,7 +1164,7 @@ impl Transcript {
             && let Some(index) = self.withdrawn.iter().position(|(key, _)| key == &id)
         {
             if self.withdrawn[index].1 >= revision {
-                return;
+                return None;
             }
             self.withdrawn.remove(index);
         }
@@ -1177,7 +1192,7 @@ impl Transcript {
                     },
                 });
             }
-            return;
+            return None;
         };
         // Removing a boundary can change grouping and even leave a turn empty.
         // A nonempty edit can affect only its own item.
@@ -1223,11 +1238,9 @@ impl Transcript {
             } else {
                 body.push_str(&text);
             }
-            // Interleaved output can resume a table whose measurements had already
-            // settled. The ordinary growing tail keeps its adaptive sizing history.
-            if replace
-                || (matches!(self.items[slot], Item::Reply { .. }) && self.after(slot).is_some())
-            {
+            // An append preserves both the text and table identities. The
+            // last line's measurement can expire without losing a held drag.
+            if replace {
                 self.occurrences[slot] = self.next_occurrence;
                 self.next_occurrence += 1;
             }
@@ -1235,6 +1248,7 @@ impl Transcript {
         if let Some(before) = before {
             self.fold_rows += row_delta(before, measure(self));
         }
+        (!replace).then(|| self.occurrences[slot])
     }
 
     /// A closed work group stays one row whatever the thought inside it says. A reply
@@ -1301,7 +1315,7 @@ impl Transcript {
 
     /// Add one non-snapshot event. A snapshot inside a snapshot's transcript is refused by the codec, and is ignored
     /// here. A phase change adds no item, but can hide or show the current run's startup notices.
-    fn add(&mut self, event: DirectAgentOutput) {
+    fn add(&mut self, event: DirectAgentOutput) -> Option<u64> {
         self.event_number += 1;
         // In a snapshot, use the loss marker to invalidate earlier activity even after the turn ends
         // (R-MG4R6, R-6A50T).
@@ -1411,19 +1425,21 @@ impl Transcript {
                 replace,
                 text,
                 observed_at_ms,
-            } => self.amend(
-                item_id,
-                revision,
-                replace,
-                text,
-                TextKind::Reply(observed_at_ms),
-            ),
+            } => {
+                return self.amend(
+                    item_id,
+                    revision,
+                    replace,
+                    text,
+                    TextKind::Reply(observed_at_ms),
+                );
+            }
             DirectAgentOutput::ThoughtDelta {
                 item_id,
                 revision,
                 replace,
                 text,
-            } => self.amend(item_id, revision, replace, text, TextKind::Thought),
+            } => return self.amend(item_id, revision, replace, text, TextKind::Thought),
 
             DirectAgentOutput::ToolCallStarted {
                 id,
@@ -1701,6 +1717,7 @@ impl Transcript {
             // It is about an attempt, not the conversation: the view that made it shows the reason at the form.
             DirectAgentOutput::QuestionResponseRefused { .. } => {}
         }
+        None
     }
 
     /// A form asked through call `id` was settled, so the call may have nothing left to show ([`ToolCall::absorbed`]).
@@ -1850,6 +1867,12 @@ impl Transcript {
     /// rows, which lets the view keep its laid-out rows between frames.
     pub(crate) fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// Items created from here on cannot own a row in the current layout.
+    /// Replacement gets a fresh number even when the text is unchanged.
+    pub(super) fn next_occurrence(&self) -> u64 {
+        self.next_occurrence
     }
 
     /// How many rows the model's own trims have dropped since it was made (from its front, or from just after the
@@ -3898,7 +3921,9 @@ fn reply_into(
                     columns: table.columns.clone(),
                     complete: table.complete,
                     growing,
-                    arriving: growing && table.lines.end == text.split('\n').count(),
+                    arriving: growing && table.lines.end == breaks + 1,
+                    tail: (!growing && table.lines.len() > 2 && table.lines.end == breaks + 1)
+                        .then_some(text.len()),
                     indent: if table.lead == 0 {
                         0
                     } else {
@@ -4636,7 +4661,8 @@ impl Row {
         self
     }
 
-    /// The clipboard gets the whole stat even where the folded row has room for only the status.
+    /// Check the complete label separately from the selected text and clipboard.
+    #[cfg(test)]
     pub(super) fn stat_text(&self) -> Option<String> {
         self.stat.as_ref().map(RowStat::text)
     }
@@ -6272,7 +6298,7 @@ mod tests {
             transcript.items()[1],
             Item::Reply {
                 text: "Hello".into(),
-                observed_at_ms: None
+                observed_at_ms: None,
             }
         );
         assert!(matches!(&transcript.items()[0], Item::Thought { text, .. } if text == "hmm"));

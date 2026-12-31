@@ -858,15 +858,21 @@ fn the_space_above_a_short_conversation_selects_nothing() {
         assert_eq!(drag_rows(&mut h, above, lower), writes);
         assert!(h.read(|view, _| view.selected_rows().is_none()));
 
-        let row = |bounds: gpui::Bounds<gpui::Pixels>| {
-            gpui::point(bounds.left() + px(60.), bounds.center().y)
-        };
-        let last = row(h.row_bounds("line 3"));
-        drag_rows(&mut h, row(first), last);
+        // One move can skip both earlier rows. The spacer extends a
+        // drag to the start, even though a press there selects nothing.
+        let last = h.read(|view, _| view.selection_point(2, 0, 6)).unwrap();
+        drag_rows(&mut h, last, above);
         assert_eq!(
             h.clipboard_text().as_deref(),
             Some("line 1\nline 2\nline 3")
         );
+        let middle = h.read(|view, _| view.selection_point(2, 0, 2)).unwrap();
+        let below = gpui::point(middle.x, view.bottom() + px(10.));
+        // A release can arrive without a preceding move at that position.
+        h.cx.simulate_mouse_down(middle, MouseButton::Left, Modifiers::none());
+        h.cx.simulate_mouse_up(below, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert_eq!(h.clipboard_text().as_deref(), Some("ne 3"));
     });
 }
 

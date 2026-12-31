@@ -16,3 +16,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-22 (R-458GX): `loopback_port` was split out of `tunnel_port`. The terminal had taken "no tunnel" to mean "not
   loopback", which let links the helm would refuse to tunnel open on the wrong machine; source: the maintainer's triage
   decision on outcome `trailing-non-strict-loopback-uri-bypasses-mac-refusal.md`.
+- 2026-12-30 (R-PDQXS) The maintainer chose terminal word separators for double-click in a direct-agent transcript
+  (`transcript-text-selection`). Sharing the set keeps words like `feature-sized` together in both places. A click on
+  punctuation or a space still has its own meaning in a terminal.

@@ -152,6 +152,8 @@ pub(super) struct Shown {
     tables: RefCell<Vec<(TableId, Hitbox)>>,
     /// How far down from the view's top a pinned heading reaches.
     pinned: Cell<Pixels>,
+    /// The same placement must serve a release without a preceding move.
+    pinned_row: Cell<Option<usize>>,
     /// A pinned scrollbar and one scrolling away below the last row can both
     /// land under the jump button. Only the lowest visible one can meet it.
     last_rail: Cell<Option<PlacedRail>>,
@@ -181,6 +183,7 @@ impl Shown {
     pub(super) fn clear(&self) {
         self.tables.borrow_mut().clear();
         self.pinned.set(px(0.));
+        self.pinned_row.set(None);
         self.last_rail.set(None);
         self.room.set(None);
         self.across.set((px(0.), px(0.)));
@@ -198,6 +201,13 @@ impl Shown {
     /// How far below the view's top the first row can be read, which a pinned heading decides.
     pub(super) fn readable_from(&self) -> Pixels {
         self.pinned.get()
+    }
+
+    /// A pinned title covers the body row at the same scroll coordinate.
+    pub(super) fn heading_at(&self, y: Pixels) -> Option<usize> {
+        self.pinned_row
+            .get()
+            .filter(|_| y >= px(0.) && y < self.pinned.get())
     }
 
     /// How much of the view the heading of the table at its top takes: its height, or nothing if it is too tall to be
@@ -223,9 +233,13 @@ struct Sizes {
     size: Pixels,
     /// `None` until the heading has been read.
     sizing: Option<Sizing>,
-    /// How many of the table's rows have been read, the heading included. They need no second look: a reply only ever
-    /// grows at its end, and one that replaces it is another occurrence with tables of its own.
+    /// How many of the table's rows have been read, the heading included.
     read: usize,
+    /// A settled reply can resume after other output. Only a measured,
+    /// unterminated body row can change without a new table identity.
+    tail: Option<usize>,
+    /// A surplus line belongs to Copy table but contributes no column widths.
+    measured_tail: bool,
     /// What the columns on screen were chosen for. `None` until a frame has shown any.
     weighed: Option<Weighed>,
     /// The room for the table in the last frame, in whole cells.
@@ -241,6 +255,7 @@ struct Sizes {
 #[derive(Clone, Copy, PartialEq)]
 struct Weighed {
     read: usize,
+    tail: Option<usize>,
     growing: bool,
     room: f32,
 }
@@ -284,6 +299,15 @@ impl Sizes {
             };
         }
         let end = table.rows.end - usize::from(table.arriving);
+        if self.measured_tail && self.tail != table.tail {
+            self.read -= 1;
+            if let Some(sizing) = self.sizing.take() {
+                self.sizing = Some(sizing.without_last_row());
+            }
+        }
+        self.tail = table.tail;
+        self.measured_tail =
+            table.tail.is_some() && matches!(rows[end - 1].text, RowText::Cells { .. });
         for index in table.rows.start + self.read..end {
             let row = &rows[index];
             if !matches!(row.text, RowText::Cells { .. }) {
@@ -347,6 +371,7 @@ impl Sizes {
         }
         let next = Weighed {
             read: self.read,
+            tail: self.tail,
             growing,
             room,
         };
@@ -407,6 +432,7 @@ impl Tables {
         rows: &[Row],
         sentences: &[RowSentence],
         width: Pixels,
+        unchanged_until: usize,
         face: &Face<'_>,
         hand: bool,
         window: &Window,
@@ -433,6 +459,20 @@ impl Tables {
                         most: px(0.),
                     }
                 });
+                // A click can already have copied the new rows before layout
+                // measures them. Check actual bytes only when a confirmed
+                // table changes, never on ordinary redraws.
+                if held.copy_feedback.read(cx).confirming()
+                    && (!table.complete
+                        || (table.rows.end > unchanged_until
+                            || held.sizes.read != table.rows.len())
+                            && !held
+                                .copy_feedback
+                                .read(cx)
+                                .confirming_text(&table.clipboard_text(sentences)))
+                {
+                    held.copy_feedback = cx.new(|_| CopyFeedback::default());
+                }
                 held.sizes.read(table, rows, sentences, face, window, cx);
                 // The first column's padding hangs into the gutter, so its text lines up with the prose around it.
                 let quote = if rows[table.rows.start].indented {
@@ -557,6 +597,7 @@ impl Tables {
 /// that what can't be seen can't be clicked either, and no text shows through.
 pub(super) struct TableBlock {
     pub(super) id: TableId,
+    pub(super) heading_row: usize,
     pub(super) tools: AnyElement,
     pub(super) head: AnyElement,
     pub(super) body: Vec<AnyElement>,
@@ -661,6 +702,7 @@ impl Element for TableBlock {
         head.origin.y += pinned;
         if pinned > px(0.) && head.bottom() > view.top() {
             self.shown.pinned.set(head.bottom() - view.top());
+            self.shown.pinned_row.set(Some(self.heading_row));
         }
         let mut body = Bounds::from_corners(
             point(view.left(), head.bottom()),
