@@ -69,3 +69,36 @@ desktop Settings flow and its shared recipe editor.
 Opus High reviewed each PR. Corrections included keeping the leave question from outliving a saved recipe. Both parts of
 the whole-stack spec review completed. I corrected and verified the summary and comments locally. Neon High suggested
 capitalizing the validation error. I kept the exact lowercase wording required by the plan.
+
+### Landing
+
+This was the only plan in the round. While it was being built, main gained two code changes. One disables
+Restart/Replace for marked sessions while every session that can start is already starting (#7529). The other makes the
+launcher ask for a fresh press before a YOLO answer wakes a sleeping host (#7531). I read both against this plan, and so
+did an independent reader. Neither affects it. Both change how sessions start, and this plan only changes what happens
+inside Settings and the recipe editor it shares with Add host.
+
+The rebase conflicted only in `TODO.md`, where this plan and main removed neighboring finished entries. I removed both.
+The code, tests and specs match the delivery exactly.
+
+Because of those changes on main, and because this plan edits rules about credentials, I had the whole rebased change
+reviewed again for spec compliance by two independent readers. They found no bugs. The rule changes match what you
+approved when the plan was written.
+
+They did find one developer note about Settings that the plan had made untrue. It still said that the question you get
+when leaving an edited recipe never comes up during a save and always offers Save. Now it can come up while Settings is
+saving something else, with Save unavailable. I corrected the note in #7535. No code or rule changed, so I closed this
+locally with the formatting and spec checks.
+
+The landing adds no leftovers to the ones in the report above.
+
+On Linux x86-64 I ran the desktop app's whole library suite on the rebased tree through the recorder, with
+`cargo nextest run --locked -p farhelm-gui --lib`. All 8,450 selected tests passed with no runtime skips (run
+`3db36e0e-22be-443e-ac23-f4630de31519`). The 28 tests left out are benchmarks and golden tools that only run when asked
+for. That run came before I corrected the note, which changed no code.
+
+`cargo fmt --all --check`, the test delay check, the changelog format check, `python3 -B scripts/spec-for check`,
+`python3 -B scripts/todo-picker.py check` and `dprint check` on the changed Markdown all passed.
+
+I reused the executor's Clippy result and screenshot comparison, since the rebase left the plan's code unchanged and
+main's changes were in other parts of the app.
