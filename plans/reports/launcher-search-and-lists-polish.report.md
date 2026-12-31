@@ -67,3 +67,26 @@ sentence with a fixture note and a citation in `0744dde6` and verified the corre
 review found one issue. The command form can sit beside search, so an empty permission search now points to “Runs in
 YOLO mode” by name. I updated its test too. These edits leave the layout and behavior unchanged. No screenshot scene
 shows that message, so the screenshot comparison still applies.
+
+### Landing
+
+Transcript selection, keeping warnings through Rename and cancelled text composition landed while this plan was in
+progress. The three launcher patches rebased unchanged. An independent review of the interactions and a full two-reader
+review of the launcher changes found no issue that needed a fix.
+
+Switching apps cancels a drag in the transcript independently of the launcher's list state. The changes to composition
+apply only to the conversation editor. Rename can change the live title and warnings while a launcher is open. Search
+still works on the draft and respects the restrictions on changing a host or folder.
+
+On Linux, all 1,852 selected tests passed on `fe15ebf0`, the same tree as `d466d4ef`. The filter excluded 6,591 tests.
+None skipped at runtime. Recorder run `6958909a-ffa7-4bd5-aa8c-ad59ebe494eb` used four test slots and no retries.
+
+`cargo nextest run --locked -p farhelm-gui --lib -E 'test(/^(launcher|environment_ui|hosts|components::tests::text_input|selection)::/) | test(composition) | test(app_switch)'`
+
+The following checks passed. The spec checker reported 371 warnings and no errors.
+
+`git diff --check origin/main HEAD && python3 -B scripts/spec-for check && python -B scripts/check-test-sleeps.py && cargo fmt --all -- --check && python3 scripts/check-agents-md.py && python3 -B scripts/todo-picker.py check && python3 releasing/check-changelog.py format && git diff --name-only --diff-filter=AM origin/main HEAD -- '*.md' | xargs dprint check`
+
+I reused the 900 Linux screenshot comparisons at `6960ef86` from run `6b7ce475-1ae4-469d-9add-9b09404998de` for the
+launcher layout. The later message change appears in none of those scenes, and the intervening changes leave their
+launcher state and layout intact. I skipped unrelated suites because the rebase introduced no other behavior changes.
