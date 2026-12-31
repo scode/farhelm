@@ -42,6 +42,90 @@ fn edit_rust_dev(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) 
     (helm, cx)
 }
 
+/// Keep Recipes visible with two dirty pages so the user can press Back before the first write completes.
+fn two_drafts(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let (mut helm, cx) = show(cx, vec![entry("rust-dev", idle(), Value::Null)]);
+    super::tests::type_a_checkout_draft(&mut helm, cx);
+    super::tests::click_section(cx, Section::Recipes);
+    open_editor_with(&mut helm, cx, "recipe-edit-rust-dev", json!([]));
+    fill(cx, "recipe-disk", "30");
+    (helm, cx)
+}
+
+/// A closing Save can catch up with the question opened by Back. Once the recipe write starts, Discard can
+/// no longer prevent it. Success must leave no question about a draft that no longer exists.
+#[gpui::test]
+fn the_leave_question_goes_with_the_recipe_saved_by_close(cx: &mut TestAppContext) {
+    let (mut helm, cx) = two_drafts(cx);
+    super::tests::ask_to_close_over_a_draft(cx);
+    click(cx, "prompt-confirm");
+    let checkout = one_command(&mut helm);
+    assert_eq!(
+        (checkout.method, checkout.path.as_str()),
+        (Method::Put, "/api/checkout-post-clone")
+    );
+    into_view(cx, "recipe-back");
+    click(cx, "recipe-back");
+    assert_eq!(label_of(cx, "prompt").as_deref(), Some(LEAVE));
+    assert_eq!(available(cx, "prompt-confirm"), Some(false));
+    assert_eq!(available(cx, "prompt-alternative-0"), Some(true));
+    helm.reply(checkout.id, 204, None);
+    settle(cx);
+    // Checkouts reads its value back before the recipe write on the same ordered channel.
+    let requests = sent(&mut helm);
+    let [read, recipe] = requests.as_slice() else {
+        panic!("expected a checkout read and a recipe write, got {requests:?}");
+    };
+    assert_eq!(
+        (read.method, read.path.as_str()),
+        (Method::Get, "/api/checkout-post-clone")
+    );
+    assert_eq!(
+        (recipe.method, recipe.path.as_str()),
+        (Method::Put, "/api/tensorlake/recipes/rust-dev")
+    );
+    helm.reply(read.id, 200, Some(json!({"command": "make setup"})));
+    settle(cx);
+    assert_eq!(available(cx, "prompt-alternative-0"), Some(false));
+    click(cx, "prompt-alternative-0");
+    assert_eq!(label_of(cx, "prompt").as_deref(), Some(LEAVE));
+    helm.reply(recipe.id, 200, Some(entry("rust-dev", idle(), Value::Null)));
+    settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert!(!drawn(cx, "recipe-editor"));
+    assert!(drawn(cx, "recipe-edit-rust-dev"));
+}
+
+/// Back must still offer a way out while another page is saving. Neither the footer nor the question may send
+/// the recipe early. The open question must track the reply without making the user leave and ask again.
+#[gpui::test]
+fn recipe_save_and_leave_wait_for_a_page_save(cx: &mut TestAppContext) {
+    let (mut helm, cx) = two_drafts(cx);
+    let save = super::tests::press_save_during_page_save(&mut helm, cx, "recipe-save");
+    click(cx, "recipe-back");
+    assert_eq!(label_of(cx, "prompt").as_deref(), Some(LEAVE));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert_eq!(
+        label_of(cx, "prompt-cancel").as_deref(),
+        Some("Keep editing")
+    );
+    assert_eq!(available(cx, "prompt-confirm"), Some(false));
+    assert_eq!(
+        label_of(cx, "prompt-confirm").as_deref(),
+        Some("Save: wait for Settings to finish saving.")
+    );
+    click(cx, "prompt-confirm");
+    assert_eq!(sent(&mut helm), []);
+    finish_a_closing_checkout_save(&mut helm, cx, save);
+    assert_eq!(available(cx, "prompt-confirm"), Some(true));
+    click(cx, "prompt-confirm");
+    let write = one_command(&mut helm);
+    assert_eq!(
+        (write.method, write.path.as_str()),
+        (Method::Put, "/api/tensorlake/recipes/rust-dev")
+    );
+}
+
 /// The shared prompt's title and available answers, whether it is the leave layer or the inline delete band.
 fn question(cx: &mut VisualTestContext) -> Option<(String, Vec<String>)> {
     let title = label_of(cx, "prompt")?;

@@ -105,7 +105,9 @@ error rule and its full list of best-effort exceptions are in the global part.
   host's settings, does nothing if its value changed by itself after the press began. Forms have one footer Save and
   Discard on pages with unsaved changes (the recipe and credential editors' actions too). Checkouts saves folder then
   command. In Settings and Host settings, only the switch and its short label are click targets for an immediate switch
-  change. The explanation stays selectable and copyable without changing the setting, including during a save.
+  change. The explanation stays selectable and copyable without changing the setting, including during a save. During a
+  page or closing Save, eligible Save buttons in the credential, recipe and custom agent editors stay busy and cannot
+  start a separate save.
 - R-NR1D5: Closing Settings first waits for an outstanding save (the check before a Tensorlake key's save included),
   Test, Clear (a host's **Clear cache** aside) or Delete. A refusal keeps it open, and any input meanwhile cancels the
   close (exceptions in detail). During a configuration transfer (R-5YFKT), a request to close Settings does nothing.
@@ -117,7 +119,7 @@ error rule and its full list of best-effort exceptions are in the global part.
   closing, two different unsaved Tensorlake keys, a Tensorlake key whose save has to ask first (R-QAZZH), or an earlier
   refused Save nobody has seen (R-NS0X3) keep Settings open. Whenever a saving close stops, show the affected page
   directly if the user waited. After the user moved on, preserve page, search, focus and text and show what failed even
-  during search (precedence and other stops in detail).
+  during search (precedence and other stops in detail). Editor saves cannot run ahead of the close (R-2743Q, R-H6N07).
 - R-7HPJ6: Settings close answers and page Saves apply only to the drafts present when they started; one with nothing
   left to save when its turn comes is skipped, and new or changed drafts stay in Settings for a fresh action.
 - R-56SP9: If a dialog or menu opened from Settings, an unanswered Tensorlake key question, an inline Delete
@@ -540,6 +542,10 @@ On **Voice**, the shortcut and microphone choice save immediately (R-GP73S). The
 The recipe and credential editors place their own actions in the footer as well. For Checkouts, the same Save writes the
 changed folder and command in order.
 
+While a page or closing Save runs, the credential, recipe and custom agent editors keep an eligible footer Save busy and
+ignore presses. A Save already disabled for another reason stays disabled. The recipe leave question has its own
+disabled answer (R-H6N07).
+
 A click on a switch that saves at once is ignored if the switch changed by itself after the mouse button went down. The
 next click acts on the value the switch then shows. Keys and a screen reader's press work as usual. This covers a host's
 permission and Tailscale switches too (R-G8CKR), so letting go of the button never grants a permission the user was
@@ -548,7 +554,9 @@ removing.
 In Settings and Host settings, only the switch and its short label are click targets for an immediate switch change. The
 explanation stays selectable and copyable without changing the setting, including during a save.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::credential_save_waits_for_a_page_save,
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::recipe_save_and_leave_wait_for_a_page_save,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::custom_agent_save_waits_for_a_page_save,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::each_switch_saves_its_own_preference_field_under_the_preferences_key,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::idle_auto_suspend_saves_only_minutes_and_blocks_import_and_close,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::one_checkout_save_writes_both_changed_fields_in_order,
@@ -622,6 +630,9 @@ earlier refused Save that left no unsaved edit (R-NS0X3), if nobody has seen it,
 done, and they stand. Show that failure unless something else keeps Settings open first (including R-56SP9), in which
 case a later close shows it.
 
+Throughout the sequence, eligible editor Save buttons stay busy and the recipe leave question disables Save. Otherwise
+an editor could save before its turn and the close could miss a delivery warning or repeat a refused request.
+
 All these page changes apply only if the user waited. For every reason a saving close stops, including a changed draft
 or a form busy with Test or Clear, judge moving on from the question's Save or the latest Close or Escape asking again
 (R-8E0C9). If the user moved on, leave their page, search, focus and text alone (R-V4P1S). Keep the result on its own
@@ -632,6 +643,7 @@ The close does not resume by itself. If the Tensorlake key question is already o
 closing, Settings stays open on it. **Discard** drops the typed key and the question with it.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_close_save_does_not_send_a_token_typed_after_the_question,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::close_save_stops_at_the_first_failure_and_shows_that_page,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_matching_reload_under_the_close_question_preserves_the_unseen_failure,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_closing_save_leaves_typing_in_checkouts,

@@ -22,10 +22,11 @@
 //!   it was asked for; a refused save keeps the editor open with the helm's words, as any refused save does. Discard
 //!   leaves at once. The question closes before its Save runs, so a local tunnel refusal can focus the input in
 //!   the editor just as a press of the editor's own Save does.
-//! - **Nothing leaves while a save is out.** Back and Cancel are unavailable while a save or a delete is out, as in the
+//! - **Nothing leaves during the recipe's own save.** Back and Cancel are unavailable while a save or a delete is out, as in the
 //!   old editor, and a close of Add host during a save stays and asks nothing (R-32JTB: waiting for the helm's round
-//!   trip is accepted), as Add host's own dismissal does while it is busy. So the question is never asked over a save
-//!   already out, and always offers Keep editing, Discard and Save. A close while a delete is out closes at once: the
+//!   trip is accepted), as Add host's own dismissal does while it is busy. A closing Settings save can reach this
+//!   recipe after Back asked. Discard then waits too, since the write can no longer be withdrawn. The question
+//!   goes away with the editor on success (R-2805S). A close while a delete is out closes at once: the
 //!   recipe is going, and the delete goes on as a save does. Both are recorded in
 //!   `docs/gpui/parity/settings-and-hosts.md`, "Deviations".
 //! - **Delete is the recipe's own work.** `DELETE /api/tensorlake/recipes/<name>` takes the recipe's key as
@@ -60,7 +61,7 @@ use crate::components::{HoverHelp, Tier};
 use crate::environment_ui::tensorlake_unconfirmed;
 use crate::focus::Mark;
 use crate::host_text::{HostText, Line};
-use crate::layers::Dismissal;
+use crate::layers::{Dismissal, Subject};
 use crate::operations::{Command, HelmMarker, NotStarted, OpKey, Outcome, Refusal, Work};
 use crate::prompt::{self, Answer, Question};
 use crate::session;
@@ -205,27 +206,43 @@ impl Editor {
         self.depart(departure, &mark, None, cx);
     }
 
-    /// Ask over the host dialog, with Keep editing, Discard and Save: never while a save is out (the module docs).
+    /// A pending recipe save prevents leaving. A save on another Settings page only rules out answering Save
+    /// until that page finishes, so the question can stay open across the reply.
     fn ask_leave(&mut self, departure: Departure, window: &mut Window, cx: &mut Context<Self>) {
         let mark = Mark::take(cx);
-        let mut question = Question::new(
-            "Save these changes before leaving?",
-            answer("Save", "Save these changes, then go back", Tier::Primary),
-            departure,
-        )
-        .cancel_answer(answer(
-            "Keep editing",
-            "Stay here with the unsaved changes",
-            Tier::Neutral,
-        ));
+        let editor = cx.weak_entity();
+        let confirm = answer("Save", "Save these changes, then go back", Tier::Primary)
+            .disabled_while(move |cx| {
+                editor
+                    .upgrade()
+                    .is_none_or(|editor| editor.read(cx).host.save_blocked(cx))
+                    .then_some("Wait for Settings to finish saving.")
+            });
+        let mut question = Question::new("Save these changes before leaving?", confirm, departure)
+            .cancel_answer(answer(
+                "Keep editing",
+                "Stay here with the unsaved changes",
+                Tier::Neutral,
+            ));
+        // Freeze only the initial focus. The same question can outlive the page save.
+        if self.host.save_blocked(cx) {
+            question = question.starts_on_cancel();
+        }
         let discard = cx.weak_entity();
+        let saving = discard.clone();
         question = question.alternative(
             answer(
                 "Discard",
                 "Discard these changes and go back",
                 Tier::Neutral,
             )
-            .discard(),
+            .discard()
+            .disabled_while(move |cx| {
+                saving
+                    .upgrade()
+                    .is_some_and(|editor| editor.read(cx).saving)
+                    .then_some("This recipe is being saved.")
+            }),
             move |departure, window, cx| {
                 let _ = discard.update(cx, |editor, cx| {
                     let mark = Mark::take(cx);
@@ -238,7 +255,7 @@ impl Editor {
         // only a Save that starts takes it away, in `Editor::started` (the module docs).
         prompt::ask(
             question,
-            None,
+            Some(Subject::of(&cx.entity())),
             &mark,
             move |departure, window, cx| {
                 let _ = save.update(cx, |editor, cx| {

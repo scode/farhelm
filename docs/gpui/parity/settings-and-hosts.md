@@ -1755,8 +1755,9 @@ Where the port does not match the old app, and why. Each stays until the work na
   (R-NR1D5): a done save lets the close go on, and a refused one keeps Settings open on the editor with the helm's
   words. Add host's embedded editor goes a different way: a close of Add host during its save stays and asks nothing, as
   Add host already did while it was busy, and is then dropped, so a done save returns to the form with Add host still
-  open (`a_close_while_the_recipe_save_is_out_stays_and_asks_nothing`). Either way the leave question is never asked
-  over a save and always offers Keep editing, Discard and Save.
+  open (`a_close_while_the_recipe_save_is_out_stays_and_asks_nothing`). Either way the leave question never opens over
+  the recipe's own save. During another Settings save it opens with Save unavailable. If a closing Save reaches the
+  recipe while the question is open, Discard waits for that write (R-H6N07).
 - **A close while a delete is out closes at once.** The old editor asked the leave question then, with every answer
   disabled, and dropped the close once the delete succeeded. Here Settings closes without asking: the recipe is going,
   and the delete goes on in the operation store, its refusal, if any, shown under the recipe's row.

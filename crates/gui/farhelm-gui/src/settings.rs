@@ -1006,7 +1006,7 @@ pub(crate) struct SettingsDialog {
     /// What a custom agent page's footer Save and Discard were last drawn offering, with whether they were enabled and
     /// busy ([`SettingsDialog::custom_footer`]). One per dialog rather than per editor, so returning to a page always
     /// draws a fresh snapshot the window has not presented yet.
-    custom_frame: crate::prompt::ActionFrame<custom_agents::FooterAction, (bool, bool)>,
+    custom_frame: crate::prompt::ActionFrame<custom_agents::FooterAction, (bool, bool, bool)>,
     /// A Close or Escape waiting for work to settle before it asks or closes (R-NR1D5).
     close_waiting: Option<editing::PendingClose>,
     /// The window the dialog is drawn in, for completions that arrive with no window at hand.
@@ -1116,6 +1116,14 @@ struct Handover {
     target: Target,
     mark: Mark,
     window: AnyWindowHandle,
+}
+
+/// A press can arrive after a page or closing Save started but before the footer repainted (R-G9KB0).
+/// Only the loop itself can dispatch an editor save then. A stale button from a closed dialog also has no work.
+fn editor_save_blocked(dialog: &WeakEntity<SettingsDialog>, cx: &App) -> bool {
+    dialog
+        .upgrade()
+        .is_none_or(|dialog| dialog.read(cx).save_loop.is_some())
 }
 
 impl SettingsDialog {
@@ -1336,8 +1344,10 @@ impl SettingsDialog {
                         .get_or_insert_with(|| cx.new(TensorlakeAccount::new))
                         .clone();
                     let scroll = self.page_scroll.clone();
-                    self.recipes =
-                        Some(cx.new(|cx| recipes::Recipes::new(account, scroll, window, cx)));
+                    let dialog = cx.weak_entity();
+                    self.recipes = Some(
+                        cx.new(|cx| recipes::Recipes::new(dialog, account, scroll, window, cx)),
+                    );
                 }
             }
         } else if let Some(recipes) = &self.recipes {
@@ -2603,12 +2613,14 @@ impl Render for SettingsDialog {
                 .recipes
                 .as_ref()
                 .and_then(|recipes| recipes.read(cx).editor())
-                .map(|editor| recipes::Editor::footer(&editor, true, cx)),
+                .map(|editor| recipes::Editor::footer(&editor, self.save_loop.is_some(), cx)),
             (false, Section::Credentials) => self
                 .credentials
                 .as_ref()
                 .and_then(|credentials| credentials.read(cx).visible_editor())
-                .map(|editor| credentials::Editor::footer(&editor, cx)),
+                .map(|editor| {
+                    credentials::Editor::footer(&editor, weak.clone(), self.save_loop.is_some(), cx)
+                }),
             (false, Section::CustomAgent(_) | Section::AddCustomAgent) => {
                 self.custom_footer(window, cx)
             }

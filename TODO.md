@@ -92,20 +92,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Guard blank credential replacement saves, preserve and label delivery warnings, and disable editor Save buttons
-  during Settings save loops.** In Settings → Credentials, disable Save while a replacement token is empty or
-  whitespace-only (rejecting blank replacements in the GUI while keeping the helm API's empty-replacement rule intact),
-  keep existing delivery warnings across Back/Cancel, adding a credential, or cleanly replacing/deleting a different
-  credential until the reported credential itself is cleanly replaced or deleted, and name the credential in both the
-  pinned banner and per-host lines with Retry-in-Hosts guidance. While any Settings save loop is running, mark eligible
-  Save buttons busy inside open Settings editors (credential, recipe, and custom-agent editors) with live save-loop
-  click guards, disable Save in the recipe leave prompt (starting focus on Keep editing), and remove the now-unreachable
-  `already_saving` join path while keeping Settings navigation and Search available and preserving `PendingClose` for
-  saves started before Close. Remove `review_feedback_queue/blank-credential-save-looks-like-retry.md`,
-  `review_feedback_queue/trailing-closing-settings-hide-missed-credential.md`, and
-  `review_feedback_queue/trailing-closing-save-resend-editor-save.md`. From plan `settings-save-and-warning-feedback`.
-  Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/credential-save-and-close-guards.md`.
-
 - **Check current Farhelm ID holder on Uninstall, session/checkout-cache refusals, and container duplicate-ID checks.**
   Update Uninstall refusals, failed session operations, clearing a managed checkout cache, and container duplicate-ID
   checks (Settings → Containers, Settings → Recipes, and the New container launcher) on a duplicate Farhelm host ID to

@@ -430,6 +430,8 @@ impl Editor {
     /// buttons while the editor is open.
     pub(in crate::settings) fn footer(
         editor: &Entity<Editor>,
+        dialog: WeakEntity<crate::settings::SettingsDialog>,
+        save_loop_active: bool,
         cx: &App,
     ) -> (AnyElement, Option<AnyElement>, bool) {
         let this = editor.read(cx);
@@ -468,6 +470,7 @@ impl Editor {
                 let _ = weak.update(cx, |editor, cx| editor.leave(window, cx));
             })
         };
+        let blank = this.secret_value().trim().is_empty();
         let save = Button::new(
             "credential-save",
             "Save",
@@ -475,10 +478,13 @@ impl Editor {
             Role::Button,
         )
         .tier(Tier::Primary)
-        .disabled(this.secret_value().trim().is_empty())
+        .disabled(blank)
         // Busy, not disabled, while saving, so a clicked Save keeps focus (R-7P3DR).
-        .busy(busy)
+        .busy(busy || (!blank && save_loop_active))
         .on_click(move |_, window, cx| {
+            if crate::settings::editor_save_blocked(&dialog, cx) {
+                return;
+            }
             // The field can be cleared before the disabled button is drawn.
             let _ = weak.update(cx, |editor, cx| {
                 if !editor.secret_value().trim().is_empty() {

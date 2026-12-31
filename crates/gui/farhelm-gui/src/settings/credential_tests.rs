@@ -80,6 +80,34 @@ fn show_credentials(helm: &mut FakeHelm, cx: &mut VisualTestContext, catalog: Va
     settle(cx);
 }
 
+/// A page save reserves the same sequence as a closing save (R-2743Q). The editor keeps the draft
+/// through both stale and busy presses and sends it only on a fresh press after the other save settles.
+#[gpui::test]
+fn credential_save_waits_for_a_page_save(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    super::tests::type_a_checkout_draft(&mut helm, cx);
+    click_section(cx, Section::Credentials);
+    let reads = sent(&mut helm);
+    answer(
+        &mut helm,
+        reads,
+        &json!([entry("ci-token", "github_token", 1, &[])]),
+    );
+    settle(cx);
+    press(cx, "credential-edit-ci-token");
+    fill(cx, "credential-secret", "fictional-token");
+    let save = super::tests::press_save_during_page_save(&mut helm, cx, "credential-save");
+    super::tests::finish_a_closing_checkout_save(&mut helm, cx, save);
+    press(cx, "credential-save");
+    let (_, method, path, body) = one_command(&mut helm);
+    assert_eq!(
+        (method, path.as_str()),
+        (Method::Put, "/api/credentials/ci-token")
+    );
+    assert_eq!(body, json!({"secret": "fictional-token"}));
+}
+
 /// The heading of the question Delete asks in the editor's footer.
 const DELETE_ASKED: &str = "Delete this credential?";
 
@@ -1230,6 +1258,8 @@ fn a_close_save_does_not_send_a_token_typed_after_the_question(cx: &mut TestAppC
         "the premise: the key's save goes out first"
     );
     fill(cx, "credential-secret", "fictional-later-token");
+    press(cx, "credential-save");
+    assert_eq!(sent(&mut helm), [], "Save cannot overtake the key write");
     helm.reply(key_save, 200, Some(account(true)));
     settle(cx);
     assert_eq!(
