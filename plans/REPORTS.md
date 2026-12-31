@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`replace-readonly-prompt-box`](reports/replace-readonly-prompt-box.report.md) landed 2026-12-29 in #7253, #7258: Keep a chat session's prompt box read-only while Replace is in flight, timed out, or waiting on its inline YOLO confirmation.
 - [`quit-tunnel-warning-timer`](reports/quit-tunnel-warning-timer.report.md) landed 2026-12-29 in #7265, #7266, #7267: Keep safe focus return when a card tunnel warning expires behind Quit, expires before its first paint, or uncovers a newly destructive control.
 - [`rename-preserves-status-loss`](reports/rename-preserves-status-loss.report.md) landed 2026-12-29 in #7274: Preserve the permanent status-loss mark across late rename replies.
 - [`trash-delete-all-snapshot`](reports/trash-delete-all-snapshot.report.md) landed 2026-12-29 in #7271: Bind Trash Delete all controls to their presented checkout batches.
