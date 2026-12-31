@@ -3877,7 +3877,7 @@ fn missing_custom_agent_keeps_its_id_and_distinct_field_errors(cx: &mut TestAppC
 
 /// With no second question from the host, only the presentation guard can
 /// keep an unseen permission increase from reaching the helm.
-fn permission_window(
+pub(super) fn permission_window(
     cx: &mut TestAppContext,
     mut start: LaunchDraft,
 ) -> (FakeHelm, &mut VisualTestContext) {

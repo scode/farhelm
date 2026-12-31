@@ -94,9 +94,9 @@ impl HookQuestion {
         self.failed_run.apply(source)
     }
 
-    /// The launcher is about to say that a waiting template was dropped. An answer launches too, so the open question
-    /// waits for the frame that says it (R-5BEXS).
-    pub(super) fn wait_for_dropped_template(&self, cx: &mut App) {
+    /// An answer can launch even when the footer cannot. Wait for a dropped template
+    /// notice or a recent fill even if the question's own words stayed the same (R-5BEXS, R-Q6GC6).
+    pub(super) fn wait_for_frame(&self, cx: &mut App) {
         if let Some(inline) = &self.inline {
             inline.wait_for_frame(cx);
         }

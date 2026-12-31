@@ -70,7 +70,8 @@ launcher-composer part, launch templates and quick launch in the templates-quick
   row cannot expose old history.
 - R-Q6GC6: A recent row fills every saved choice and destination; Enter on its highlight from the empty field launches,
   unless filling the form drops a waiting template (R-4VP47) or the press would wake a host without meeting R-MQ2SJ; a
-  query result only fills.
+  query result only fills. After a recent setup fills the form, ignore any separate Enter or Launch click begun before
+  the filled form appears.
 - R-BMT37: Folder search uses the bounded history, never a recursive walk; browsing asks the supervisor for one bounded
   directory level.
 - R-4KYS3: When a bounded scan skips child folders because their names aren't valid UTF-8, the supervisor reports the
@@ -429,9 +430,14 @@ test:crates/farhelm-helm/src/store.rs::create_history_evicts_by_creation_sequenc
 A recent row fills every saved choice and destination. Clicking it fills the form. When the empty command field's
 keyboard highlight is on that row, Enter also launches it through the ordinary Launch path. If the wake check in R-MQ2SJ
 fails, Enter fills the form and waits for a fresh press. If filling the form drops a waiting template, that Enter
-launches nothing (R-4VP47). A query result for a recent setup fills the form without launching.
+launches nothing (R-4VP47). A query result for a recent setup fills the form without launching. Ignore any separate
+launch press begun before the filled form appears, even if the tab and permissions stayed the same. Showing it before
+mouse-up doesn't count. This leaves Enter on the empty field's highlighted recent free to launch in that same press
+under the checks above.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::a_click_fills_and_enter_launches,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::recent_fills_wait_for_the_new_folder,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::launch_without_waits_for_the_recent_wrapper,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::recent_checkout_enter_across_suspension_fills_without_waking,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_suspended_recent_checkout_can_replace_a_new_environment_in_one_press,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::enter_on_a_recent_setup_that_drops_a_template_launches_nothing,

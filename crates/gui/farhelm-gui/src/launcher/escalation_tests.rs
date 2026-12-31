@@ -701,6 +701,37 @@ fn undo_from_command_preserves_the_previous_model_notice(cx: &mut TestAppContext
     assert_eq!(name_of(cx, "launcher-choice-notice"), Some(notice));
 }
 
+/// Undo can bring back either tab. The restored draft needs to appear even
+/// when it is safer than the choice that raised the warning.
+#[gpui::test]
+fn undo_waits_for_the_restored_tab(cx: &mut TestAppContext) {
+    for tab in [Tab::Agent, Tab::Command] {
+        let mut app = cx.new_app();
+        let mut start = super::launch_tests::command_draft();
+        start.edit_folder("/work".into());
+        start.choose_harness(LaunchHarness::Codex, None, None);
+        start.choose_permissions(Some(LaunchPermission::Guarded));
+        start.choose_tab(tab);
+        let (mut helm, cx) = launcher_on(&mut app, start);
+        super::view_tests::answer_catalog(&mut helm, cx, Some(json!([])));
+        test_support::click(cx, "launcher-search-row");
+        search(cx, "harness:opencode");
+        assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
+        if tab == Tab::Agent {
+            test_support::click(cx, "launcher-tabs-Command");
+        }
+        assert_ne!(draft(cx).tab, tab);
+        test_support::click(cx, "launcher-escalation-undo");
+        assert_eq!(draft(cx).tab, tab);
+        let body = super::search_view_tests::launch_after_presentation(&mut helm, cx);
+        assert_eq!(body["cwd"], "/work");
+        match tab {
+            Tab::Agent => assert_eq!(body["launch"]["harness"], "codex"),
+            Tab::Command => assert_eq!(body["command"]["command"], "true"),
+        }
+    }
+}
+
 /// Undo returns to the declared Command agent. A setup read left behind
 /// by search must stay retired, and a fresh read must restore the offer.
 #[gpui::test]

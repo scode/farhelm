@@ -694,6 +694,164 @@ fn a_model_taken_on_the_command_tab_switches_to_the_agent_tab(cx: &mut TestAppCo
     assert_eq!(draft.agent.model.as_deref(), Some("gpt-5"));
 }
 
+/// The normal helpers present a frame before each input. Keep all three launch attempts
+/// ahead of presentation, including a press whose release sees the new form. A fresh
+/// click must then send exactly one request, so a disabled form cannot pass this check.
+pub(super) fn launch_after_presentation(
+    helm: &mut farhelm_helm_client::fake::FakeHelm,
+    cx: &mut VisualTestContext,
+) -> serde_json::Value {
+    use gpui::{Modifiers, MouseButton};
+
+    test_support::press(cx, "enter", false);
+    test_support::release(cx, "enter");
+    assert!(creates(helm, cx).is_empty(), "early Enter");
+    let at = test_support::center(cx, "launcher-launch");
+    cx.simulate_click(at, Modifiers::none());
+    settle(cx);
+    assert!(creates(helm, cx).is_empty(), "early click");
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    test_support::show_next_frame(cx);
+    let at = test_support::nudge_held_pointer(cx, at);
+    assert!(test_support::bounds(cx, "launcher-launch").contains(&at));
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(cx);
+    assert!(creates(helm, cx).is_empty(), "press across presentation");
+    test_support::click(cx, "launcher-launch");
+    let sent = creates(helm, cx);
+    assert_eq!(sent.len(), 1);
+    sent.into_iter().next().unwrap().body.unwrap()
+}
+
+/// The starting list filters by folder, but a query can replace it. Both
+/// fills must appear even with the same agent and permissions.
+#[gpui::test]
+fn recent_fills_wait_for_the_new_folder(cx: &mut TestAppContext) {
+    for query in [false, true] {
+        let mut app = cx.new_app();
+        let folder = if query { "~" } else { "/work" };
+        let mut start = LaunchDraft::new(Some(1), folder.into(), None);
+        start.choose_harness(LaunchHarness::Claude, None, None);
+        start.choose_permissions(Some(LaunchPermission::Guarded));
+        let (mut helm, cx) = launcher_on(&mut app, start);
+        let selection = chosen(
+            LaunchHarness::Claude,
+            Some("saved-model"),
+            None,
+            Some(LaunchPermission::Guarded),
+        );
+        answer_history(&mut helm, cx, &history(vec![launched("/work", &selection)]));
+        if query {
+            type_in(cx, "recent:claude");
+            keys(cx, "enter");
+        } else {
+            super::view_tests::click_recent(cx, 0);
+        }
+        assert_eq!(draft(cx).folder.value(), "/work");
+        let body = launch_after_presentation(&mut helm, cx);
+        assert_eq!(body["cwd"], "/work");
+        assert_eq!(body["launch"]["model"], "saved-model");
+        assert_eq!(body["launch"]["harness"], "claude");
+        assert_eq!(body["launch"]["permissions"], "guarded");
+    }
+}
+
+/// A recent can leave the same tracking question over a different wrapper.
+/// Its launch answer must wait even when the agent and destination match.
+#[gpui::test]
+fn launch_without_waits_for_the_recent_wrapper(cx: &mut TestAppContext) {
+    use super::view_tests::{GROK, answer_read, click_recent, grok_read};
+    let mut setup = chosen(
+        LaunchHarness::GrokBuild,
+        None,
+        None,
+        Some(LaunchPermission::Guarded),
+    );
+    setup.wrapper_prefix = Some(vec!["env".into(), "CI=1".into()]);
+    // A default folder becoming explicit already invalidates the answer on its own.
+    let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+    start.edit_folder("/work".into());
+    let (mut helm, cx) = launcher_on(cx, start);
+    answer_history(&mut helm, cx, &history(vec![launched("/work", &setup)]));
+    assert!(!draft(cx).folder_is_the_default());
+    test_support::click(cx, GROK);
+    let read = grok_read(&mut helm, cx);
+    answer_read(&mut helm, cx, read, Some(false));
+    let answer = "prompt-alternative-1";
+    assert_eq!(name_of(cx, answer).as_deref(), Some("Launch without"));
+    click_recent(cx, 0);
+    assert!(draft(cx).agent.wrapper.contains("CI=1"));
+    let at = test_support::center(cx, answer);
+    cx.simulate_click(at, gpui::Modifiers::none());
+    settle(cx);
+    assert!(creates(&mut helm, cx).is_empty());
+    test_support::click(cx, answer);
+    let sent = creates(&mut helm, cx);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].body.as_ref().unwrap()["launch"]["wrapper_prefix"],
+        serde_json::json!(["env", "CI=1"])
+    );
+}
+
+/// Start Command at the same risk as the search result (R-MNKMN). With host
+/// confirmation off, only the change of tab can stop an early launch.
+#[gpui::test]
+fn custom_search_waits_for_the_agent_tab(cx: &mut TestAppContext) {
+    let mut start = super::launch_tests::command_draft();
+    start.choose_command_yolo(true);
+    let (mut helm, cx) = super::view_tests::permission_window(cx, start);
+    assert_eq!(draft(cx).tab, Tab::Command);
+    assert_eq!(draft(cx).command.effective_yolo(), Some(true));
+    test_support::click(cx, "launcher-search-row");
+    type_in(cx, "acme-code");
+    keys(cx, "enter");
+    assert_eq!(draft(cx).tab, Tab::Agent);
+    assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Yolo));
+    let body = launch_after_presentation(&mut helm, cx);
+    assert_eq!(body["launch"]["custom_agent"], "acme-code");
+}
+
+/// Search can leave a non-YOLO command for an equally safe agent. Neither
+/// a harness nor a model pick can rely on the permission increase guard.
+#[gpui::test]
+fn search_waits_for_the_agent_tab_at_equal_risk(cx: &mut TestAppContext) {
+    for query in ["harness:claude", "model:catalog-demo", "model:past-demo"] {
+        let mut app = cx.new_app();
+        let mut start = super::launch_tests::command_draft();
+        start.edit_folder("/work".into());
+        let (mut helm, cx) = launcher_on(&mut app, start);
+        if query == "model:past-demo" {
+            let past = chosen(LaunchHarness::Claude, Some("past-demo"), None, None);
+            answer_history(&mut helm, cx, &history(vec![launched("/work", &past)]));
+        } else {
+            answer_catalog(
+                &mut helm,
+                cx,
+                Some(serde_json::json!([
+                    {"id":"catalog-demo", "harness":"claude", "efforts":[]}
+                ])),
+            );
+        }
+        assert_eq!(draft(cx).tab, Tab::Command);
+        assert_eq!(draft(cx).command.effective_yolo(), Some(false));
+        test_support::click(cx, "launcher-search-row");
+        type_in(cx, query);
+        keys(cx, "enter");
+        assert_eq!(draft(cx).tab, Tab::Agent, "{query}");
+        assert_eq!(
+            LaunchHarness::Claude.request_permission(draft(cx).agent.permissions),
+            Some(LaunchPermission::Guarded)
+        );
+        let body = launch_after_presentation(&mut helm, cx);
+        assert_eq!(body["cwd"], "/work");
+        assert_eq!(body["launch"]["harness"], "claude");
+        if let Some(model) = query.strip_prefix("model:") {
+            assert_eq!(body["launch"]["model"], model);
+        }
+    }
+}
+
 /// A model pick can raise permissions from a shell or a non-YOLO command, even with OpenCode
 /// already selected behind Command. Both Enter and Launch must wait until YOLO appears.
 /// The click matters because Enter in the newly emptied search box has its own presentation guard.
