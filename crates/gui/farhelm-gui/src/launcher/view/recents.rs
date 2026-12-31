@@ -181,6 +181,9 @@ impl Launcher {
         // from, as the old launcher's did, rather than filling a host's folder into an environment that cannot use it.
         let before = matches!(surface, RecentSurface::CommandPane).then(|| self.visible_criteria());
         let previous_tab = self.draft.tab;
+        // Even a same-tab fill can change the destination. Only the Enter that took
+        // the highlighted row can launch without seeing the filled form (R-Q6GC6).
+        self.launch_revision += 1;
         self.draft.choose_placement(entry.target.clone());
         self.draft
             .restore_recent(&entry.selection, self.catalog.as_deref());
@@ -206,6 +209,10 @@ impl Launcher {
         self.drop_typed_model(window, cx);
         self.sync_fields(window, cx);
         self.changed(cx);
+        // A different wrapper in the same folder can leave the tracking offer open.
+        if let Some(state) = &self.hook_question {
+            state.wait_for_frame(cx);
+        }
         // Taking a setup can reveal an unanswered offer just before the
         // same Enter launches. Only a surviving choice gets that check.
         if self.draft.tab != previous_tab {

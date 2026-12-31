@@ -176,6 +176,10 @@ impl Launcher {
         let before = folders(&self.draft);
         // A pending listing belongs to the discarded draft even if the folder stays the same.
         self.browse.forget_pending();
+        // Undo can reveal a different launch even when it lowers permissions.
+        if self.draft.tab != banner.escalation.undo.tab {
+            self.launch_revision += 1;
+        }
         self.draft = *banner.escalation.undo;
         self.invalidate_preview_after_undo();
         if folders(&self.draft) != before {

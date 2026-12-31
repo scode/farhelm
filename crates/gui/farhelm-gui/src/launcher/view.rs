@@ -814,7 +814,7 @@ pub(crate) struct Launcher {
     /// This launcher's own entity, to tell its launch in the slot from another's (`launch::another_busy`).
     id: EntityId,
     source_frame: ActionFrame<SourceAction>,
-    /// Advance on template application, tab switches and agent picks that raise permissions.
+    /// Advance on template and recent fills, tab switches and agent picks that raise permissions.
     /// A changed Claude folder preview and the first resolution in Replace with also need a fresh frame.
     /// Even if two edits end at the same settings, a press that predates the last one can't launch them.
     launch_revision: u64,
@@ -1487,7 +1487,7 @@ impl Launcher {
         // An earlier drop's line may have been read. This one has not.
         self.template_dropped_frame.clear();
         if let Some(state) = &self.hook_question {
-            state.wait_for_dropped_template(cx);
+            state.wait_for_frame(cx);
         }
     }
 
@@ -2220,7 +2220,7 @@ impl Launcher {
         )
     }
 
-    /// Require a press after presentation when a template applies (R-TZDNA), a tab changes
+    /// Require a press after presentation when a template or recent fills the form (R-TZDNA, R-Q6GC6), a tab changes
     /// or an agent choice raises permissions (R-YPHS5), or the Claude folder preview changes
     /// (R-392EN). Revision zero leaves ordinary Enter launches alone, even before the first frame.
     fn shows_launch_revision(&self, shown: Option<&u64>) -> bool {

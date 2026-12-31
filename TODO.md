@@ -98,13 +98,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Recent setups.** A separate Enter or Launch click can start a filled setup before you see it. Ignore that press
-  until the new form appears. Press again if needed. Direct Enter on a highlighted recent in the starting list still
-  launches immediately. Long details can still cut off Custom. From plan `launcher-yolo-visible-before-enter`. Plan:
-  `plans/queue/show-setup-before-launch.md`.
-- **Agent and Command.** Undo on a permission warning or a search pick can run the other tab before it appears. Require
-  a fresh Enter or Launch click once the new tab is visible, even if permissions didn’t increase. From plan
-  `launcher-yolo-visible-before-enter`. Plan: `plans/queue/show-setup-before-launch.md`.
 - **Marked sessions.** The marked bar and menu can act on changes during a click. Require a fresh click if the action,
   targets, availability or consequences change, including the first terminal opening. Cover Stop, Delete,
   Restart/Replace and environment actions. Even a changed title may cost a click. Address the queued Stop finding here.

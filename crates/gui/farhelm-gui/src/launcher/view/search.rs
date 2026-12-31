@@ -550,7 +550,12 @@ impl Launcher {
             // focus); this covers a row taken while something else held focus.
             focus::focus_in_layer(&self.search.focus_handle(cx), &mark, window, cx);
         }
+        // Check the result of the edit so every route back to Agent waits for presentation.
+        let tab = self.draft.tab;
         self.apply_search_row(row, window, cx);
+        if self.draft.tab != tab {
+            self.launch_revision += 1;
+        }
         cx.notify();
     }
 

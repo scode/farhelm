@@ -118,13 +118,14 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 - R-WHFSN: If a highlighted or clicked choice disappeared, the field shows a fixed message, keeps the query and clears
   the highlight, and that Enter applies and launches nothing; a press on a search result, recent setup or template whose
   row is removed and redrawn before its release applies nothing and shows no message (detail).
-- R-YPHS5: Enter on a choice button applies it then launches through the ordinary path (or shows the refusal). Switching
-  tabs by keyboard or click only selects the tab. Wait for a fresh launch action after the new tab appears, even on a
-  host that skips YOLO confirmation. Any agent choice (Enter, Space, click or model pick, including custom agents) that
-  raises permissions above the displayed mode (R-5RZZ4), including YOLO after a shell, shows the new mode, keeps YOLO
-  and Custom visible in the fixed footer (R-A646P), and waits for a fresh launch action after the new mode appears, even
-  if the host skips YOLO confirmation. Dropping a waiting template launches nothing (R-4VP47). Custom instead focuses
-  its flags editor (other controls in detail).
+- R-YPHS5: Enter on a choice button applies it then launches through the ordinary path (or shows the refusal). Selecting
+  the inactive tab only switches tabs. After that switch or a tab change from search or permission Undo, wait for a
+  fresh launch action after the tab appears, even at the same or lower risk or on a host that skips YOLO confirmation.
+  Direct Enter on a highlighted recent keeps R-Q6GC6. Any agent choice (Enter, Space, click or model pick, including
+  custom agents) that raises permissions above the displayed mode (R-5RZZ4), including YOLO after a shell, shows the new
+  mode, keeps YOLO and Custom visible in the fixed footer (R-A646P), and waits for a fresh launch action after the new
+  mode appears, even if the host skips YOLO confirmation. Dropping a waiting template launches nothing (R-4VP47). Custom
+  instead focuses its flags editor (other controls in detail).
 - R-9XP79: In the editable folder field, Enter picks an arrow-highlighted dropdown entry without launching; with none
   highlighted it launches.
 - R-9RDJC: A held Enter never launches.
@@ -555,7 +556,10 @@ test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::enter_on_a_withd
 The choice buttons are the launch-kind tab, harness, effort and permissions. Enter on one applies that choice and then
 normally launches through the ordinary Launch path, or shows its refusal beside Launch. When Enter, Space, a navigation
 key or a click selects the inactive Agent or Command tab, ignore Enter and Launch clicks until the new tab appears on
-screen (R-TS3VJ). Enter on the selected tab keeps the ordinary rule.
+screen (R-TS3VJ). The same wait applies when taking a search result or using Undo on the permission warning changes the
+active tab, whether or not permissions increase. Ignore a launch click begun before presentation even if released
+afterward. Enter on a highlighted recent in the empty field follows R-Q6GC6. Enter on the selected tab keeps the
+ordinary rule.
 
 When an agent choice raises permissions to a higher danger group (R-5RZZ4), wait for a fresh Enter or Launch click after
 the new mode appears on screen. This covers built-in and custom agents chosen by Enter, Space or click, and model picks
@@ -574,6 +578,9 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::enter_on_a_harness_chip_chooses_it_and_presses_launch,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::enter_shows_the_higher_permission_before_launch,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::agent_picks_wait_for_yolo_before_enter_or_launch,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::search_waits_for_the_agent_tab_at_equal_risk,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::custom_search_waits_for_the_agent_tab,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::undo_waits_for_the_restored_tab,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::replacing_a_session_waits_for_the_selected_agents_permissions,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_model_pick_waits_for_yolo_to_be_shown,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::revealing_the_agent_tab_waits_for_presentation,
