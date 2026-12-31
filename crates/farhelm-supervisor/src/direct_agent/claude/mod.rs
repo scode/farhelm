@@ -168,10 +168,10 @@ impl Query {
             out.withdraw_unsent = true;
             self.replies.finish(out);
             self.tools.end(self.run_tag, out);
-            self.requests.end(out);
             if matches!(self.setup, Setup::Ready { .. }) || !self.tasks.is_empty() {
-                self.tasks.lost(out);
+                self.tasks.lost(&self.requests, out);
             }
+            self.requests.end(out);
             self.turns.fail(mode_conflict, out);
             out.notice(NoticeKind::Error, reason.into());
         }
@@ -229,7 +229,7 @@ impl Query {
                 if !setup::valid_uuid(&id) {
                     return Err(INVALID);
                 }
-                self.requests.withdraw(&id, out);
+                self.requests.withdraw(&id, &self.tasks, out);
                 Ok(())
             }
             Frame::Reply {
@@ -374,7 +374,8 @@ impl Query {
         self.confirmed |= self.turns.observe(&event, &self.session, out)?;
         if root {
             if system {
-                self.tasks.observe_with_tools(&event, &self.tools, out)?;
+                self.tasks
+                    .observe_with_tools(&event, &self.tools, &self.requests, out)?;
             }
             self.replies.observe(self.run_tag, &event, out)?;
             self.tools.observe(self.run_tag, &event, out)?;
@@ -925,6 +926,165 @@ pub(crate) mod tests {
             Some(json!({"v":1,"op":"reply","id":ask["id"],"action":"allow"}))
         );
         check_assigned(core, position, bytes, DriverPhase::Ready);
+    }
+
+    /// A waiting child takes priority over the visible runners. Its
+    /// siblings still count, even the one displaced from the roster.
+    /// Restoring the driver or answering just one of two requests
+    /// mustn't make the child look busy again.
+    #[farhelm_testtrace::test]
+    fn waiting_child_preserves_sibling_activity() {
+        use farhelm_proto::direct_agent::{DirectAgentOutput::SubagentsUpdated, SubagentState};
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        let session = q.session.clone();
+        let start = |n, run: &str| {
+            json!({"type":"event","event":{"type":"system",
+            "session_id":session,"subtype":"task_started","task_type":"local_agent",
+            "task_id":format!("child-{n}"),"run_id":run}})
+        };
+        for n in 1..=4 {
+            step(&mut q, &plan, start(n, "1"));
+        }
+        let running = q.view().subagents;
+        assert_eq!(running.background_count, 4);
+        assert_eq!(running.overflow, 1);
+        assert_eq!(running.rows[2].key, 3);
+        let live = step(&mut q, &plan, child_write(4));
+        let waiting = q.view().subagents;
+        assert!(matches!(live.events.last(), Some(SubagentsUpdated(s)) if s == &waiting));
+        assert_eq!(waiting.background_count, 3);
+        assert_eq!(waiting.overflow, 1);
+        assert_eq!(waiting.rows[2].key, 4);
+        assert_eq!(waiting.rows[2].state, SubagentState::Waiting);
+        assert_eq!(waiting.rows[2].started_at_ms, Some(30));
+        let mut another = child_write(5);
+        another["agentID"] = json!("child-4");
+        step(&mut q, &plan, another);
+        let mut q = restore(&q);
+        q.requests.validate(q.run_tag).unwrap();
+        assert_eq!(q.open_work().waiting, 2);
+        assert_eq!(q.view().subagents, waiting);
+        let withdraw = |n| json!({"type":"withdraw","id":child_write(n)["id"]});
+        step(&mut q, &plan, withdraw(4));
+        assert_eq!(q.view().subagents, waiting);
+        let mut out = Effects::observed(40);
+        let id = &q.view().pending_permissions[0].request_id;
+        q.input(approve(id), 40, &mut out).unwrap();
+        assert!(matches!(out.events.last(), Some(SubagentsUpdated(s)) if s == &running));
+        assert_eq!(q.view().subagents, running);
+
+        // A wait before the start can cover its first run only.
+        step(&mut q, &plan, child_write(6));
+        step(&mut q, &plan, start(6, "1"));
+        assert_eq!(q.view().subagents.background_count, 4);
+        step(&mut q, &plan, start(6, "2"));
+        assert_eq!(q.view().subagents.background_count, 5);
+        let mut current = child_write(7);
+        current["agentID"] = json!("child-6");
+        step(&mut q, &plan, current);
+        assert_eq!(q.view().subagents.background_count, 4);
+        let live = step(&mut q, &plan, withdraw(7));
+        assert!(matches!(live.events.last(), Some(SubagentsUpdated(s)) if s.background_count == 5));
+        assert_eq!(q.open_work().waiting, 1);
+    }
+
+    /// Callback delivery can overtake the event stream. Once the
+    /// previous run has ended, even an orphan without an ID, a new
+    /// request must follow the next run through adoption.
+    #[farhelm_testtrace::test]
+    fn approval_between_child_runs() {
+        use farhelm_proto::direct_agent::SubagentState;
+        for old in [None, Some("1")] {
+            let (plan, mut q) = opening();
+            step(
+                &mut q,
+                &plan,
+                json!({"type":"mode","mode":"auto","refused":false}),
+            );
+            let session = q.session.clone();
+            let event = |mut e: Value| {
+                e["session_id"] = json!(session);
+                e["type"] = json!("system");
+                json!({"type":"event","event":e})
+            };
+            for n in 1..=3 {
+                step(
+                    &mut q,
+                    &plan,
+                    event(
+                        json!({"subtype":"task_notification","task_id":format!("failed-{n}"),
+                    "task_type":"local_agent","run_id":"1","status":"failed"}),
+                    ),
+                );
+            }
+            let mut ended = json!({"subtype":"task_notification","task_id":"child-4","task_type":"local_agent"});
+            if let Some(id) = old {
+                ended["run_id"] = json!(id);
+                ended["status"] = json!("completed");
+            } else {
+                ended["status"] = json!("stopped");
+                ended["reason"] = json!("unfinished_at_resume");
+            }
+            step(&mut q, &plan, event(ended));
+            let view = q.view().subagents;
+            assert_eq!(view.rows.len(), 3);
+            assert!(view.rows.iter().all(|r| r.state == SubagentState::Failed));
+            assert_eq!(view.background_count, 0);
+            step(&mut q, &plan, child_write(4));
+            assert_eq!(q.open_work().waiting, 1);
+            let mut q = restore(&q);
+            step(
+                &mut q,
+                &plan,
+                event(json!({"subtype":"task_started","task_id":"child-4","run_id":"2"})),
+            );
+            let view = q.view().subagents;
+            assert_eq!(view.rows[2].state, SubagentState::Waiting);
+            assert_eq!(view.rows[2].key, 4);
+            assert_eq!(view.overflow, 1);
+            assert_eq!(view.background_count, 0);
+        }
+    }
+
+    /// Losing the run number under pressure would let a stale wait
+    /// suppress the only remaining evidence of background work.
+    #[farhelm_testtrace::test]
+    fn pending_approval_pins_task_identity() {
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        let session = q.session.clone();
+        let start = |run: &str| {
+            json!({"type":"event","event":{"type":"system","session_id":session,
+            "subtype":"task_started","task_type":"local_agent","task_id":"child-1","run_id":run}})
+        };
+        step(&mut q, &plan, child_write(1));
+        step(&mut q, &plan, start("1"));
+        assert_eq!(q.open_work().waiting, 1);
+        assert_eq!(q.view().subagents.background_count, 0);
+        for n in 1..=257 {
+            step(
+                &mut q,
+                &plan,
+                json!({"type":"event","event":{"type":"system","session_id":session,
+                "subtype":"task_notification","task_id":format!("child-{n}"),"run_id":"1","status":"completed"}}),
+            );
+        }
+        assert!(q.view().subagents.rows.is_empty());
+        step(&mut q, &plan, start("2"));
+        let view = q.view().subagents;
+        assert_eq!(view.rows[0].key, 1);
+        assert_eq!(view.background_count, 1);
+        assert!(!view.incomplete);
+        assert_eq!(q.open_work().waiting, 1);
     }
 
     /// A child can ask between root turns. Withdrawing one ask must

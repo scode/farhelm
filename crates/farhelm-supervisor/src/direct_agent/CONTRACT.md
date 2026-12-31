@@ -916,8 +916,9 @@ enforced_by: test:claude/mod.rs::callback_collision_survives_exit,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,
 test:codex/children.rs::a_command_outlives_its_turn_and_the_root_switch,
 test:codex/children.rs::tracking_limits_preserve_confirmed_work, test:claude/tasks.rs::background_is_a_level,
-test:claude/mod.rs::task_activity_across_adoption, test:claude/tasks.rs::registered_after_orphan,
-test:claude/tasks.rs::pause_before_removal, test:claude/tasks.rs::pending_background_work,
+test:claude/mod.rs::task_activity_across_adoption, test:claude/mod.rs::waiting_child_preserves_sibling_activity,
+test:claude/tasks.rs::registered_after_orphan, test:claude/tasks.rs::pause_before_removal,
+test:claude/tasks.rs::pending_background_work,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::background_changes_refresh_a_waiting_session,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::status_follows_the_session_state,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_waiting_form_reads_as_waiting_until_it_is_settled,
@@ -1329,7 +1330,8 @@ continue.
 
 Keep at most 256 Claude tasks and 256 recent task event IDs for duplicate detection. Bound each ID, role, description
 and progress line to 256 bytes. Evict settled entries unless an open call still needs them to match a receipt and
-notification. If ongoing work and pending matches fill the table, keep them and report incomplete coverage on overflow.
+notification or a pending approval needs the child's run number. If ongoing work and pending matches fill the table,
+keep them and report incomplete coverage on overflow.
 
 The host refuses a checkpoint over 16 MiB, and a refused checkpoint would stall write-ahead delivery (R-650Q4), so the
 budget (12 MiB) stays well below that. Trimming the transcript past its 2 MiB / 8192-event bound always drops the oldest
@@ -1447,7 +1449,8 @@ test:acp/tests.rs::unshown_tool_parts_preserve_only_known_diff_totals,
 test:acp/tests.rs::an_edit_with_an_overlong_path_still_counts_toward_the_total,
 test:transcript.rs::an_uncounted_diff_stays_uncounted_through_the_event_bound,
 test:claude/replies.rs::bounded_reply_history, test:claude/tools.rs::bounded_open_tools,
-test:claude/tasks.rs::bounded_task_activity, test:codex/requests/tests.rs::overflow_preserves_every_earlier_wait,
+test:claude/tasks.rs::bounded_task_activity, test:claude/mod.rs::pending_approval_pins_task_identity,
+test:codex/requests/tests.rs::overflow_preserves_every_earlier_wait,
 test:transcript.rs::a_replacement_rewrites_only_its_item,
 test:transcript.rs::an_oversized_replacement_stays_one_revision,
 test:codex/projection/tests.rs::withdrawals_survive_eviction_and_adoption,
@@ -2863,10 +2866,15 @@ patch applied. Never invent old and new file contents or repeat the cumulative `
 cannot be read in full, warn and clear the old proposal.
 
 **Claude children.** Pin only local agents. Keep one key per tracked task and a clock for the current activity interval.
-An undated observation stays undated on replay. Show up to three rows with failures ahead of running children,
-preserving the order of the selected tasks. Count the rest as overflow. Omit completed and paused children. For a
-running child, show the latest progress reported for that run after its assignment. A progress description doesn't
-replace the assignment. A last tool name says nothing about whether the tool is still running.
+An undated observation stays undated on replay. Show up to three rows with waiting children first, then failures, then
+running children, preserving the order of the selected tasks. Count the rest as overflow. Omit completed and paused
+children. For a running child, show the latest progress reported for that run after its assignment. A progress
+description doesn't replace the assignment. A last tool name says nothing about whether the tool is still running.
+
+A pending approval puts a running child in Waiting until its last request settles. Keep the clock across that wait.
+Claude identifies the child but supplies no run ID on a request. Use the run still open when the request arrives, or the
+next run if none has started or the last one has reported a terminal outcome. A request from an earlier run stays
+addressable but doesn't hide a resumed child's activity.
 
 **Codex children.** Keep their activity outside the transcript. Link a child by a `collabAgentToolCall` spawning it from
 the root or a verified parent, or by matching `parentThreadId` and `source.subAgent.thread_spawn.parent_thread_id` under
@@ -2968,6 +2976,7 @@ unverified display pair with it.
 
 enforced_by: test:transcript.rs::subagents_give_way_before_pending_decisions,
 test:claude/tasks.rs::bounded_task_activity, test:claude/tasks.rs::progress_belongs_to_one_run,
+test:claude/mod.rs::waiting_child_preserves_sibling_activity, test:claude/mod.rs::approval_between_child_runs,
 test:claude/mod.rs::child_retry_preserves_root_preview, test:claude/replies.rs::retry_retires_the_partial,
 test:claude/replies.rs::completions_follow_text_openings, test:claude/replies.rs::fallback_withdraws_only_named_replies,
 test:claude/mod.rs::unfinished_reply_precedes_turn_end, test:claude/tools.rs::reused_call_after_adoption,

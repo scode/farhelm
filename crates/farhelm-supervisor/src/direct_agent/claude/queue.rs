@@ -64,7 +64,9 @@ impl Query {
             Input::RespondPermission {
                 request_id,
                 option_id,
-            } => self.requests.answer(&request_id, Some(option_id), out),
+            } => self
+                .requests
+                .answer(&request_id, Some(option_id), &self.tasks, out),
             Input::Stop { target } => self.stop(target, out),
             Input::SetMode { .. } | Input::SetConfigOption { .. } => {
                 Err("Use Restart with… to change Claude's launch settings.".into())
@@ -183,7 +185,7 @@ impl Query {
             StopTarget::Prompt { prompt_id, .. } => self.turns.prompt_turn(&prompt_id),
             StopTarget::Turn { turn } => Some(turn),
             StopTarget::Request { request_id } => {
-                return self.requests.answer(&request_id, None, out);
+                return self.requests.answer(&request_id, None, &self.tasks, out);
             }
             StopTarget::Pending { .. } => None,
         };

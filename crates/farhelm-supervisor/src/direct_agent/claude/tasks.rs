@@ -3,8 +3,8 @@
 //! signal settles the root turn. A notification can finish a tool
 //! call only when its receipt independently identifies the task.
 
-use super::tools::Tools;
 use super::{Effects, INVALID, NoticeKind, valid};
+use super::{requests::Requests, tools::Tools};
 use crate::direct_agent::transcript::clamp_text;
 use farhelm_proto::direct_agent::{
     DIRECT_AGENT_SUBAGENT_ROWS, DirectAgentOutput, Subagent, SubagentState, Subagents, ToolOutcome,
@@ -39,7 +39,9 @@ struct Task {
     key: u64,
     id: String,
     run: Option<String>,
-    resumed: bool,
+    /// Zero for the original run. Claude orders runs by ID but doesn't
+    /// supply the next ID to callbacks that overtake their start.
+    resumes: u64,
     /// Only needed after a resume. Claude can still be delivering
     /// the original notification while the new run makes progress.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -123,7 +125,7 @@ impl Task {
             key,
             id: id.into(),
             run: run.map(str::to_owned),
-            resumed: false,
+            resumes: 0,
             original: None,
             agent: false,
             ambient: false,
@@ -233,6 +235,21 @@ impl Task {
 }
 
 impl Tasks {
+    /// A request after a terminal outcome can precede the new start,
+    /// including after orphan cleanup. Removal from the background
+    /// list alone can mean the same run moved to the foreground.
+    pub(super) fn request_run(&self, agent: &str) -> Result<u64, &'static str> {
+        let Some(t) = self.entries.iter().find(|t| t.id == agent) else {
+            return Ok(0);
+        };
+        match t.state {
+            State::Completed | State::Failed | State::Interrupted => {
+                t.resumes.checked_add(1).ok_or(INVALID)
+            }
+            _ => Ok(t.resumes),
+        }
+    }
+
     /// Omit untouched state so old format 15 fixtures keep their shape.
     pub(super) fn is_empty(&self) -> bool {
         self.last == 0 && self.recent.is_empty() && !self.incomplete
@@ -254,9 +271,9 @@ impl Tasks {
                 || t.key <= previous
                 || t.key > self.last
                 || t.run.as_ref().is_some_and(|s| !valid(s))
-                || t.resumed && t.run.is_none()
+                || t.resumes != 0 && t.run.is_none()
                 || t.original.as_ref().is_some_and(|s| {
-                    !t.resumed
+                    t.resumes == 0
                         || !valid(s)
                         || !t
                             .run
@@ -286,6 +303,7 @@ impl Tasks {
         e: &Value,
         now: Option<u64>,
         tools: &Tools,
+        requests: &Requests,
     ) -> Result<(), &'static str> {
         let id = e["task_id"].as_str().filter(|s| valid(s)).ok_or(INVALID)?;
         let run = match &e["run_id"] {
@@ -304,7 +322,7 @@ impl Tasks {
                     }
                     true
                 }
-                (Some(_), None) if t.resumed => {
+                (Some(_), None) if t.resumes != 0 => {
                     self.incomplete = true;
                     return Ok(());
                 }
@@ -321,8 +339,8 @@ impl Tasks {
                 *t = Task {
                     agent: t.agent,
                     role: t.role.take(),
-                    resumed: true,
-                    original: if t.resumed {
+                    resumes: t.resumes.checked_add(1).ok_or(INVALID)?,
+                    original: if t.resumes != 0 {
                         t.original.take()
                     } else {
                         t.run.take()
@@ -335,7 +353,9 @@ impl Tasks {
         } else {
             if self.entries.len() == LIMIT {
                 if let Some(i) = self.entries.iter().position(|t| {
-                    t.state.settled() && !tools.needs_task(&t.id, t.finish.as_ref().map(|f| f.call))
+                    t.state.settled()
+                        && !requests.tracks(&t.id)
+                        && !tools.needs_task(&t.id, t.finish.as_ref().map(|f| f.call))
                 }) {
                     self.entries.remove(i);
                 } else {
@@ -348,7 +368,7 @@ impl Tasks {
             self.entries.back_mut().unwrap()
         };
         t.merge(kind, e, now);
-        if !t.resumed {
+        if t.resumes == 0 {
             t.record_notification(kind, e, now, tools);
         }
         Ok(())
@@ -364,7 +384,7 @@ impl Tasks {
 
     #[cfg(test)]
     fn observe(&mut self, e: &Value, out: &mut Effects) -> Result<(), &'static str> {
-        self.observe_with_tools(e, &Tools::default(), out)
+        self.observe_with_tools(e, &Tools::default(), &Requests::default(), out)
     }
 
     /// Replace only background membership. A paused task also leaves
@@ -373,6 +393,7 @@ impl Tasks {
         &mut self,
         e: &Value,
         tools: &Tools,
+        requests: &Requests,
         out: &mut Effects,
     ) -> Result<(), &'static str> {
         let Some(
@@ -396,7 +417,7 @@ impl Tasks {
             self.recent.push_back(id.into());
         }
         let was_incomplete = self.incomplete;
-        let before = self.snapshot();
+        let before = self.project(requests);
         if kind == "background_tasks_changed" {
             let rows = e["tasks"].as_array().ok_or(INVALID)?;
             let ids: HashSet<_> = rows
@@ -412,10 +433,10 @@ impl Tasks {
                 }
             }
             for row in rows {
-                self.merge(kind, row, out.event_time, tools)?;
+                self.merge(kind, row, out.event_time, tools, requests)?;
             }
         } else {
-            self.merge(kind, e, out.event_time, tools)?;
+            self.merge(kind, e, out.event_time, tools, requests)?;
         }
         if !was_incomplete && self.incomplete {
             out.notice(
@@ -423,37 +444,46 @@ impl Tasks {
                 "Farhelm lost track of some Claude tasks. Use Stop to end all work.".into(),
             );
         }
-        self.publish(before, out);
+        self.publish(before, requests, out);
         Ok(())
     }
 
     /// The Query can still be running after the supervisor loses
     /// protocol continuity. None of its earlier counts are current.
-    pub(super) fn lost(&mut self, out: &mut Effects) {
-        let before = self.snapshot();
+    pub(super) fn lost(&mut self, requests: &Requests, out: &mut Effects) {
+        let before = self.project(requests);
         self.entries.clear();
         self.incomplete = true;
-        self.publish(before, out);
+        self.publish(before, requests, out);
     }
 
     /// Once the host reports exit there's no remaining activity.
-    pub(super) fn end(&mut self, out: &mut Effects) {
-        let before = self.snapshot();
+    pub(super) fn end(&mut self, requests: &Requests, out: &mut Effects) {
+        let before = self.project(requests);
         *self = Self::default();
-        self.publish(before, out);
+        self.publish(before, requests, out);
     }
 
     /// Live viewers see the same projection as a new attachment.
-    fn publish(&self, before: Subagents, out: &mut Effects) {
-        let after = self.snapshot();
+    pub(super) fn publish(&self, before: Subagents, requests: &Requests, out: &mut Effects) {
+        let after = self.project(requests);
         if after != before {
             out.event(DirectAgentOutput::SubagentsUpdated(after));
         }
     }
 
+    /// Task-only fixtures have no permission callbacks. Driver tests
+    /// that exercise both sources use the full viewer snapshot.
+    #[cfg(test)]
+    pub(super) fn snapshot(&self) -> Subagents {
+        self.project(&Requests::default())
+    }
+
     /// A shell command contributes to activity without getting an
     /// agent row. Row overflow is independent of tracking overflow.
-    pub(super) fn snapshot(&self) -> Subagents {
+    /// A wait changes the count and pin priority without overwriting
+    /// the task's own state or restarting its clock.
+    pub(super) fn project(&self, requests: &Requests) -> Subagents {
         let mut view = Subagents {
             incomplete: self.incomplete,
             ..Default::default()
@@ -461,6 +491,9 @@ impl Tasks {
         let mut pins = Vec::new();
         for t in self.entries.iter().filter(|t| !t.ambient) {
             let state = match t.state {
+                State::Running if t.agent && requests.waiting(&t.id, t.resumes) => {
+                    SubagentState::Waiting
+                }
                 State::Running => {
                     if t.agent || t.background {
                         view.background_count += 1;
@@ -481,9 +514,10 @@ impl Tasks {
         }
         view.overflow = pins.len().saturating_sub(DIRECT_AGENT_SUBAGENT_ROWS) as u32;
         pins.sort_by_key(|(_, state)| match state {
-            SubagentState::Failed => 0,
-            SubagentState::Running => 1,
-            _ => 2,
+            SubagentState::Waiting => 0,
+            SubagentState::Failed => 1,
+            SubagentState::Running => 2,
+            _ => 3,
         });
         pins.truncate(DIRECT_AGENT_SUBAGENT_ROWS);
         pins.sort_by_key(|(t, _)| t.key);
@@ -542,6 +576,7 @@ mod tests {
                 &json!({"subtype":"task_notification","task_id":"a",
             "tool_use_id":"tool","status":"stopped","reason":"worker_restart","run_id":"1"}),
                 &tools,
+                &Requests::default(),
                 &mut out,
             )
             .unwrap();
@@ -552,6 +587,7 @@ mod tests {
                     &json!({"subtype":"task_updated","task_id":i.to_string(),
                 "status":"completed"}),
                     &tools,
+                    &Requests::default(),
                     &mut out,
                 )
                 .unwrap();
@@ -574,6 +610,7 @@ mod tests {
                 .observe_with_tools(
                     &json!({"subtype":kind,"task_id":"a","run_id":run,"status":status,"tool_use_id":"tool"}),
                     &tools,
+                    &Requests::default(),
                     &mut out,
                 )
                 .unwrap();
@@ -583,6 +620,7 @@ mod tests {
             .observe_with_tools(
                 &json!({"subtype":"task_notification","task_id":"a","run_id":"1","tool_use_id":"tool","status":"completed"}),
                 &tools,
+                &Requests::default(),
                 &mut out,
             )
             .unwrap();

@@ -5,6 +5,7 @@ use super::super::{
     acp::{MAX_PENDING_PERMISSION_BYTES, MAX_PENDING_PERMISSIONS, fit_permission_times},
     json::Json,
 };
+use super::tasks::Tasks;
 use super::{
     Command, Decision, Effects, INVALID, NoticeKind, OutboundKind, Query, Setup, setup, valid,
 };
@@ -28,6 +29,9 @@ struct Wait {
     /// Keep the child identity for activity accounting. The quoted
     /// display isn't a lookup key for the task list.
     agent: String,
+    /// Local run number for activity accounting only. The callback
+    /// alone addresses an answer.
+    run: u64,
     request: PermissionRequest,
 }
 
@@ -41,6 +45,19 @@ pub(super) struct Requests {
 }
 
 impl Requests {
+    /// Eviction would reset the run number under a pending request.
+    pub(super) fn tracks(&self, agent: &str) -> bool {
+        self.pending.iter().any(|w| w.agent == agent)
+    }
+
+    /// Several calls from one run keep it waiting until the last
+    /// one settles. An older run can't hide its successor.
+    pub(super) fn waiting(&self, agent: &str, run: u64) -> bool {
+        self.pending
+            .iter()
+            .any(|w| w.agent == agent && w.run == run)
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.pending.is_empty() && self.grants.is_empty()
     }
@@ -105,6 +122,7 @@ impl Requests {
         &mut self,
         id: &str,
         option: Option<String>,
+        tasks: &Tasks,
         out: &mut Effects,
     ) -> Result<(), String> {
         let Some(index) = self.pending.iter().position(|w| w.request.request_id == id) else {
@@ -126,19 +144,23 @@ impl Requests {
         }
         .send(out, OutboundKind::PermissionAnswer)
         .map_err(|_| INVALID)?;
+        let before = tasks.project(self);
         let wait = self.pending.remove(index);
         if option.as_deref() == Some("allow") {
             self.grants.push(wait.callback);
         }
         resolve(wait.request.request_id, option, out);
+        tasks.publish(before, self, out);
         Ok(())
     }
 
     /// The adapter already settled an aborted callback. A grant in
     /// transit will get its own negative receipt.
-    pub(super) fn withdraw(&mut self, id: &str, out: &mut Effects) {
+    pub(super) fn withdraw(&mut self, id: &str, tasks: &Tasks, out: &mut Effects) {
         if let Some(i) = self.pending.iter().position(|w| w.callback == id) {
+            let before = tasks.project(self);
             resolve(self.pending.remove(i).request.request_id, None, out);
+            tasks.publish(before, self, out);
         }
     }
 
@@ -457,15 +479,18 @@ impl Query {
                 let action = parsed.take().expect("checked above");
                 if let Some(mut request) = action.permission(&id, cwd) {
                     request.requested_at_ms = out.event_time;
+                    let before = self.tasks.project(&self.requests);
                     self.requests.pending.push(Wait {
                         callback: callback.clone(),
                         sdk,
+                        run: self.tasks.request_run(&agent)?,
                         agent,
                         request,
                     });
                     if self.requests.fit() {
                         let wait = self.requests.pending.last().expect("just inserted");
                         out.event(Event::PermissionRequested(wait.request.clone()));
+                        self.tasks.publish(before, &self.requests, out);
                         return Ok(());
                     }
                     self.requests.pending.pop();
