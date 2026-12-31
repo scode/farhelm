@@ -66,3 +66,63 @@ verified the changes through two rounds of focused spec review. I corrected one 
 The whole-stack wording review led to three changes. The messages now say which IDs matched and identify the session’s
 host in file transfer and terminal errors. I kept the full direction to the Hosts panel in the main window for Uninstall
 as requested.
+
+### Landing
+
+This was the only plan in the round. While it was being built, main gained three small changes. One disables
+Restart/Replace for a group of marked sessions once every one that can start is already starting (#7529). One makes the
+launcher ask you to press again when its YOLO answer would wake a host that fell asleep after the question was drawn
+(#7531). The third lets only one save run at a time in Settings (#7530, #7535). I read all of them against this plan,
+and so did an independent reader. None of them affects it. During the landing main also got the faster way of landing a
+plan’s PRs (#7510), which this landing used. It changes no product code.
+
+The rebase conflicted only in `TODO.md`, where this plan and main removed neighboring finished entries. I removed both.
+Everything else in the plan came through the rebase unchanged.
+
+Because of those changes on main, and because this plan touches the rule about showing IDs that come from hosts, I had
+the whole rebased change reviewed again for spec compliance by five independent readers. They found no functional bugs.
+The rule still protects what it did before. The landing fixed these things.
+
+- The rule says these refusals show the conflicting Farhelm ID, with a short list of messages that may leave it out and
+  just send you to Hosts. The list was incomplete, so I added four (#7536). Three are a refused terminal or chat
+  connection, a notice about a session action that failed after Farhelm stopped waiting for it, and a failed launch into
+  a new Tensorlake sandbox. They leave the ID out on purpose, since they carry only plain text and the app would garble
+  a space in the ID there. The fourth is Checkout Trash (below). The code is unchanged. In these cases you have to look
+  up the conflicting ID in Hosts. The plan didn’t name these exceptions, so tell me if you want the ID in any of them.
+- When an agent asks for a container and is refused, the message no longer reads “window.; nothing was started”. That
+  slip was older than this plan (#7532).
+- I removed a review queue item because this plan already fixes what it described, a message claiming that a removed
+  entry still holds the ID (#7532).
+- I filled in two missing links between the rules, the code that has to follow them and their tests (#7532, #7536).
+- The plan had made one of the app’s internal error types large enough for Clippy to complain in four places. I fixed
+  that with a small change that doesn’t affect behavior (#7536).
+
+Two fresh readers checked the fixes to the rules, the agent message and the review queue, and agreed with them. Checkout
+Trash was their one addition. The Clippy fix came later and I checked it with Clippy and the app’s tests.
+
+One leftover. If a host turns out to share its Farhelm ID with another entry just as you list or delete its Checkout
+Trash, Trash now says “Farhelm ID conflict. Check the Hosts panel in the main window.” It doesn’t show the ID or name
+the other entry. Before this plan it did name an entry, though that could be the wrong one. The plan changed this
+message only as a side effect of a shared change. The advice is right and the case is rare. Showing the ID there means
+changing how Trash keeps its errors, so I left it out of the landing.
+
+On Linux x86-64 I ran the libraries of every crate this plan changes on the rebased tree with the landing's fixes, plus
+the agent command tests and the end-to-end tests for host connections and merged hosts. All 12,223 selected tests passed
+with no runtime skips (run `7bebdd16-ef55-4132-9d56-297b3a2e5881`,
+`cargo nextest run --locked --workspace --exclude farhelm-desktop -E …`). The desktop shell's 224 tests also passed (run
+`6c5d917d-43eb-4acd-9fe6-2bde81958385`, `cargo nextest run --locked -p farhelm-desktop --lib`). An earlier attempt ran
+out of memory while compiling, before any test started (run `d9357744-d704-47c6-b802-8cb306e1031c`).
+
+The report lists no Clippy run, so I ran it on every crate this plan changes, with all targets. It found the four
+warnings described above. After fixing them I ran Clippy again on the desktop app and shell, and the app’s whole library
+suite. All 8,462 tests passed with no runtime skips (run `968de594-cfd6-48f9-bd36-2534161537b5`). The fix touched only
+the app, so the other results above still hold.
+
+Nine other Clippy warnings are in code this plan didn’t write. They are already on main, where
+`cargo clippy … -- -D warnings` fails because of them. I left them alone.
+
+`cargo fmt --check`, the test delay check, the changelog format check, `python3 -B scripts/spec-for check`,
+`python3 -B scripts/todo-picker.py check`, `python3 scripts/check-agents-md.py` and `dprint check` on the Markdown the
+landing changed all passed.
+
+I skipped the screenshot comparison, since no screenshot scene shows these refusals.
