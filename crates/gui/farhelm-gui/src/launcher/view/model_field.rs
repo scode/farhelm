@@ -13,8 +13,8 @@
 //!   in the field; Up and Down move the highlighted row (the field hands them over instead of moving its caret), which
 //!   the list scrolls into view, at most 260 pixels tall; a click on a row picks it.
 //! - **Enter** applies the highlighted row, or else what was typed ([`super::super::model::model_enter_target`]), and
-//!   closes the list; a typed id another agent type owns, or one with no agent type to own it, stays in the field with
-//!   the reason under it. In every mode, Restart with included, Enter only chooses, with the list open or closed: a
+//!   closes the list on success. A refused id stays in the field with the reason under it.
+//!   In every mode, Restart with included, Enter only chooses, with the list open or closed: a
 //!   typed model is never launched by the key that entered it, and Launch (or Restart) is a separate press (the old
 //!   launcher's "choosing a model must not submit the launcher"; R-YPHS5 gives the model field its own Enter rule). A
 //!   held Enter (an auto-repeat) applies nothing, as the old field's did. Restart with holds the agent type, so its
@@ -85,8 +85,7 @@ enum Unapplied {
     /// was a filter for a row the user chose, so applying it as an ID would launch something they didn't choose
     /// (R-0S9JG, R-WHFSN).
     StaleRow,
-    /// The draft can't take the model: no agent type, or one that doesn't offer it ([`NEEDS_HARNESS`],
-    /// [`owned_elsewhere_message`]).
+    /// The model needs an agent, belongs to another agent, or has an invalid ID or provider.
     Refused(String),
 }
 
@@ -197,6 +196,7 @@ fn refusal(target: &ModelEnterTarget) -> Option<String> {
         ModelEnterTarget::Nothing
         | ModelEnterTarget::Option(_)
         | ModelEnterTarget::Custom { .. } => None,
+        ModelEnterTarget::InvalidModel(reason) => Some(reason.clone()),
         ModelEnterTarget::NeedsHarness(_) => Some(NEEDS_HARNESS.to_owned()),
         ModelEnterTarget::NeedsHarnessForFamily => {
             Some("Choose an agent for this model family".to_owned())
@@ -213,13 +213,19 @@ impl Launcher {
         self.model_field.list.is_open(window, cx)
     }
 
+    /// Ignore surrounding whitespace wherever the field's text stands for a model or filter. Leave the editor
+    /// alone so a refusal keeps the original text and the comparisons with the displayed choice stay literal.
+    fn model_query(&self, cx: &App) -> String {
+        self.model_input.text(cx).trim().to_owned()
+    }
+
     /// The list's rows for what is typed now. Restart with holds the agent type, so there the list never offers other
     /// agents' models, and has no show-all row (the old launcher's fixed-harness list).
     fn model_rows(&self, cx: &App) -> Vec<ModelOption> {
         let mut rows = model_options(
             self.catalog.as_deref().unwrap_or_default(),
             self.draft.agent.harness,
-            &self.model_input.text(cx),
+            &self.model_query(cx),
             self.model_field.show_all,
         );
         if self.draft.holds(Field::AgentType) {
@@ -247,7 +253,7 @@ impl Launcher {
         let target = family_target(
             self.catalog.as_deref().unwrap_or_default(),
             self.draft.agent.harness,
-            &self.model_input.text(cx),
+            &self.model_query(cx),
         );
         match target {
             Some(ModelEnterTarget::Option(option)) => rows.iter().position(|row| *row == option),
@@ -281,7 +287,7 @@ impl Launcher {
             && self.model_field.highlighted.is_none()
             && self.catalog.is_none()
             && self.catalog_error.is_none()
-            && is_catalog_family_word(&self.model_input.text(cx))
+            && is_catalog_family_word(&self.model_query(cx))
     }
 
     /// GPUI says the field took focus. It says so too when the window becomes active again with focus still here, which
@@ -487,14 +493,14 @@ impl Launcher {
         }
     }
 
-    /// The typed text a custom agent about to be chosen should take as its model. Its own model field takes any ID, so
-    /// text that only lacked an agent type, or the right one, fits there.
+    /// Hand the trimmed text to a custom agent's own model field. That field has its own validation rules.
     pub(super) fn typed_model_for_custom_agent(&self, cx: &App) -> Option<String> {
         (self.model_field.typed && self.model_field.error != Some(Unapplied::StaleRow))
-            .then(|| self.model_input.text(cx).to_string())
+            .then(|| self.model_query(cx))
     }
 
-    /// The user typed in the field.
+    /// Only nonblank text leaves a choice pending. Whitespace alone behaves like clearing the filter, so an arrow
+    /// highlight followed by Tab still counts as browsing.
     ///
     /// An edit that ends at the chosen model already on show typed nothing ([`Launcher::keep_chosen_model`]).
     ///
@@ -508,7 +514,7 @@ impl Launcher {
             return;
         }
         self.drop_waiting_templates(cx);
-        self.model_field.typed = !self.model_input.text(cx).is_empty();
+        self.model_field.typed = !self.model_query(cx).is_empty();
         self.model_field.error = None;
         self.model_field.highlighted = None;
         if !self.model_list_open(window, cx) {
@@ -623,7 +629,7 @@ impl Launcher {
         if by == Resolving::Leaving && self.model_field.highlighted == Some(ModelOption::ShowAll) {
             self.model_field.highlighted = None;
         }
-        let typed = self.model_input.text(cx);
+        let typed = self.model_query(cx);
         // A family shortcut still needs the release catalog. Keep the text and wait, so a pending answer can't store
         // the shortcut as an ID.
         if self.catalog.is_none()
@@ -657,7 +663,8 @@ impl Launcher {
                 self.close_model_list(window, cx);
                 self.chose(edit, window, cx);
             }
-            ModelEnterTarget::NeedsHarness(_)
+            ModelEnterTarget::InvalidModel(_)
+            | ModelEnterTarget::NeedsHarness(_)
             | ModelEnterTarget::NeedsHarnessForFamily
             | ModelEnterTarget::OwnedElsewhere { .. } => {
                 self.model_field.error = refusal(&target).map(Unapplied::Refused);
@@ -685,7 +692,7 @@ impl Launcher {
     fn typed_model_refusal(&self, cx: &App) -> Option<String> {
         let rows = self.model_rows(cx);
         let explicit = self.explicit_model_index(&rows);
-        refusal(&self.model_target(&rows, explicit, &self.model_input.text(cx)))
+        refusal(&self.model_target(&rows, explicit, &self.model_query(cx)))
     }
 
     /// A row picked by a click or by Enter. Show-all only switches the list; every other row is a completed choice,
@@ -790,7 +797,7 @@ impl Launcher {
             _ if self.catalog.is_none()
                 && self.catalog_error.is_none()
                 && self.model_field.list.opened()
-                && is_catalog_family_word(&self.model_input.text(cx)) =>
+                && is_catalog_family_word(&self.model_query(cx)) =>
             {
                 "Loading models…".to_owned()
             }
@@ -844,39 +851,65 @@ impl Launcher {
                     });
                 }
             }))
-            .child(field)
-            .child(tracker);
+            .child(field);
         let note = div()
             .id("launcher-model-hint")
             .role(Role::Label)
             .aria_label(SharedString::from(hint.clone()))
             .child(hint);
-        let mut rows = vec![
-            row(
-                "launcher-model-row",
-                label_with_note("Model", note, palette),
-                control,
-                palette,
-            )
-            .into_any_element(),
-        ];
-        rows.extend(self.changed_marker(Changed::Model, palette));
+        // Enter can leave the list open with a refusal. Anchor it below the last line of the
+        // remedy, even when it wraps. Only a press on the input should reopen the list.
+        let mut column = div().relative().flex().flex_col().min_w_0().child(control);
+        let marker = self.changed_marker(Changed::Model, palette);
         let shown = match &self.model_field.shown_at_press {
             Some(at_press) => at_press,
             None => &self.model_field.error,
         };
-        if let Some(error) = shown {
+        let status = shown.as_ref().map(|error| {
             let line = status_line("launcher-model-error", error.words(), palette);
             // Waiting for the list, or for the user once it is there, is no refusal, so it isn't drawn as one
             // (R-QXVGM).
-            let line = if matches!(error, Unapplied::Loading | Unapplied::ListArrived) {
+            if matches!(error, Unapplied::Loading | Unapplied::ListArrived) {
                 line.text_color(theme::color(palette.fg_1))
             } else {
                 line
-            };
-            rows.push(line.into_any_element());
+            }
+        });
+        if marker.is_some() || status.is_some() {
+            // The layer treats the entire anchor as inside. A press here, including in the
+            // gap above the message, is outside Model (R-BFTM7). Close on the actual hit
+            // so a list covering this area still receives its own presses.
+            column = column.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .pt(px(super::LABEL_GAP))
+                    .gap(px(super::LABEL_GAP))
+                    .children(marker)
+                    .children(status)
+                    .capture_any_mouse_down(cx.listener(|launcher, _, window, cx| {
+                        if launcher.model_list_open(window, cx) {
+                            if launcher.model_field.typed {
+                                // The input's deferred outside handler needs the highlighted
+                                // model to settle this edit, just as for a click on bare space.
+                                launcher.model_field.list.close(window, cx);
+                            } else {
+                                launcher.close_model_list(window, cx);
+                            }
+                            cx.notify();
+                        }
+                    })),
+            );
         }
-        Some(rows)
+        Some(vec![
+            row(
+                "launcher-model-row",
+                label_with_note("Model", note, palette),
+                column.child(tracker),
+                palette,
+            )
+            .into_any_element(),
+        ])
     }
 }
 

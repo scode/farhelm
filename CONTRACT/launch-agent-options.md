@@ -76,10 +76,11 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   OpenCode, a bare Zen name means `opencode/<model>`).
 - R-98DHP: Picking another harness's model from the full list switches harness; with no harness chosen, a typed known
   model fills in its owner; custom or shared IDs need an explicit harness (a borrowed catalog is not shared, detail).
-- R-PZTP9: Typing a family's versionless name exactly (ASCII case-insensitive) in the model field highlights its latest
-  model for the harness; Enter picks the full ID (owner rules in detail).
+- R-PZTP9: Typing a family's versionless name exactly (ignoring ASCII case and any whitespace around it) in the model
+  field highlights its latest model for the harness; Enter picks the full ID (owner rules in detail).
 - R-0WA5C: A family word or current model ID offered only by other agents gets a fixed refusal, naming the agent only
-  when a single agent offers it (wording in detail).
+  when a single agent offers it, except that the launcher's model field refuses another provider's ID under OpenCode as
+  R-DZD9X says (wording in detail).
 - R-XB084: An older model ID can still be used as a custom model on an explicitly chosen harness that has no entry for
   it.
 - R-SBTHP: The launcher and template editor list current models first and earlier family members under Older models;
@@ -457,14 +458,16 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::antigravity_acp_offers_a
 ### R-PZTP9: Family words in the model field
 
 Every model family has a versionless name such as `sol` or `glm-flash`. Typing that name exactly in the launcher's model
-field, ignoring ASCII case, highlights the family's latest model for the chosen harness, and Enter stores its full model
-ID, not the family word. Without a chosen harness, a family with one owner supplies that harness; a family with several
-owners asks the user to choose one. A variant borrowing another harness's catalog is not an owner (R-98DHP). Prefixes
-and full IDs keep their usual model-text behavior. Model words in the template editor and the command line are literal
-IDs, with no family shorthand. Launcher search treats an exact family word differently (the launcher-composer part).
+field, ignoring ASCII case and any whitespace around it, highlights the family's latest model for the chosen harness,
+and Enter stores its full model ID, not the family word. Without a chosen harness, a family with one owner supplies that
+harness; a family with several owners asks the user to choose one. A variant borrowing another harness's catalog is not
+an owner (R-98DHP). Prefixes and full IDs keep their usual model-text behavior. Model words in the template editor and
+the command line are literal IDs, with no family shorthand. Launcher search treats an exact family word differently (the
+launcher-composer part).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_family_word_highlights_and_applies_only_the_current_model,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_spaced_family_word_filters_and_highlights_its_model,
 test:crates/farhelm-helm/src/launches.rs::catalog_families_match_the_launchers_reserved_words
 
 ### R-0WA5C: Model offered only by other agents
@@ -474,7 +477,12 @@ to an agent that offers it.” If only one agent offers it, the message names th
 fable. Switch to Claude to use it.” A variant borrowing a catalog does not count as another agent offering it, so the
 message for a Gemini model still names Antigravity alone.
 
+In the launcher's model field, OpenCode refuses any provider prefix but its own before this check (R-DZD9X), so an ID
+such as `openai/gpt-6-luna` gets that refusal and its advice to leave Model blank, even while other agents offer the
+model. Saving or applying a template, and an agent's create, keep the ownership refusal (R-V8RAK, R-94924).
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::opencode_checks_the_provider_before_catalog_ownership,
 test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::wrong_agent_refusal_names_a_sole_owner_without_listing_multiple_owners,
 test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::a_borrowed_catalog_is_offered_as_the_borrowers_own,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::antigravity_acp_offers_antigravitys_models_as_its_own

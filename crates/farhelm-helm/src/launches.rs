@@ -9,10 +9,7 @@
 
 use farhelm_proto::{
     SessionLaunch, StreamKind,
-    launch::{
-        CLAUDE_EFFORTS, LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection,
-        validate_model_id,
-    },
+    launch::{CLAUDE_EFFORTS, LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection},
     launcher::LaunchCatalogModel,
     session_launch::{CONVERSATION_PLACEHOLDER, FARHELM_ARGS_PLACEHOLDER},
 };
@@ -582,7 +579,7 @@ pub(crate) fn recompose(selection: LaunchSelection) -> Result<SessionLaunch, Str
                 argv.extend(["--model".to_string(), model.clone()])
             }
             LaunchHarness::OpenCode => {
-                argv.splice(wrapper_len..wrapper_len, opencode_model_guard(model)?);
+                argv.splice(wrapper_len..wrapper_len, opencode_model_guard(model));
             }
             LaunchHarness::Goose | LaunchHarness::Pi | LaunchHarness::Omp => argv.extend([
                 // The explicit `--provider` makes provider intent
@@ -1621,10 +1618,14 @@ fn validate_selection(selection: &LaunchSelection) -> Result<(), String> {
             }
             return Err("a shell session does not accept a model choice".to_owned());
         }
-        validate_model_id(model)?;
-        if selection.harness == LaunchHarness::OpenCode {
-            opencode_model_argument(model)?;
-        }
+        // Agent create shares this refusal with the launcher. An empty --model is itself
+        // invalid, and omitting the flag can keep a template's model (R-64YSH).
+        selection
+            .harness
+            .validate_builtin_model_id(model)
+            .map_err(|reason| {
+                format!("{reason} On the command line, --model default uses the agent's default.")
+            })?;
         // Ownership and effort are the catalog's facts about the harness's
         // own spelling of the model, not the raw text: a bare OpenCode name
         // can equal another harness's catalog id (`LaunchHarness::
@@ -1689,33 +1690,21 @@ const OPENCODE_MODEL_GUARD: &str = concat!(
 
 /// Put these literal words immediately before the program. The fixed `$0`
 /// leaves the model-only JSON in `$1` and names the launcher in exec errors.
-fn opencode_model_guard(model: &str) -> Result<[String; 5], String> {
-    let qualified = opencode_model_argument(model)?;
+/// [`validate_selection`] has already checked the provider, so only qualification remains.
+fn opencode_model_guard(model: &str) -> [String; 5] {
+    let qualified = LaunchHarness::OpenCode.catalog_model_id(model);
     let json = serde_json::json!({ "model": qualified }).to_string();
     // OpenCode can substitute tokens such as `{env:NAME}` in configuration
     // text. Only the object's opening brace is syntax. Escape every other
     // one after serialization so JSON decoding recovers the exact name.
     let config = format!("{{{}", json[1..].replace('{', r"\u007b"));
-    Ok([
+    [
         "/bin/sh".into(),
         "-c".into(),
         OPENCODE_MODEL_GUARD.into(),
         "farhelm-opencode".into(),
         config,
-    ])
-}
-
-/// Return OpenCode's verified provider-qualified ID without changing
-/// the saved selection. Bare values are Zen model names; a slash therefore
-/// names a provider and must be OpenCode itself.
-fn opencode_model_argument(model: &str) -> Result<String, String> {
-    match model.split_once('/') {
-        None => Ok(LaunchHarness::OpenCode.catalog_model_id(model).into_owned()),
-        Some(("opencode", suffix)) if !suffix.is_empty() => Ok(model.to_string()),
-        Some((provider, _)) => Err(format!(
-            "OpenCode model {model:?} names provider {provider:?}; only the opencode provider is supported"
-        )),
-    }
+    ]
 }
 
 fn harness_efforts(harness: LaunchHarness) -> &'static [LaunchEffort] {
@@ -3208,11 +3197,9 @@ mod tests {
                 model: Some(model.into()),
                 ..bare.clone()
             };
-            assert!(
-                compile(invalid)
-                    .unwrap_err()
-                    .contains("only the opencode provider")
-            );
+            let refusal = compile(invalid).unwrap_err();
+            assert!(refusal.contains("Agent default"));
+            assert!(refusal.contains("--model default"));
         }
     }
 

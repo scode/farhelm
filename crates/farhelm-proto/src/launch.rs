@@ -636,6 +636,39 @@ impl LaunchHarness {
         }
     }
 
+    /// Check a built-in model before looking up its owner. In particular, a foreign provider is
+    /// never usable with OpenCode, even if the catalog lists the ID for some other agent.
+    /// Callers check `offers_model` first and use the registered agent's own rules for custom agents.
+    /// The launcher shows these errors directly, so keep the supplied text out of them.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub fn validate_builtin_model_id(self, model: &str) -> Result<(), String> {
+        validate_model_id_shape(model)?;
+        match self {
+            LaunchHarness::OpenCode => match model.split_once('/') {
+                None => Ok(()),
+                Some(("opencode", name)) if !name.is_empty() => Ok(()),
+                Some(("opencode", "")) => Err("Enter a model name after the OpenCode provider prefix. To use the model from your OpenCode configuration, leave Model blank (Agent default).".into()),
+                Some(_) => Err("Farhelm can only choose OpenCode's own models. To use the model from your OpenCode configuration, leave Model blank (Agent default).".into()),
+            },
+            LaunchHarness::Cursor
+            | LaunchHarness::Codex
+            | LaunchHarness::Claude
+            | LaunchHarness::Muse
+            | LaunchHarness::Goose
+            | LaunchHarness::Pi
+            | LaunchHarness::Omp
+            | LaunchHarness::Antigravity
+            | LaunchHarness::ClaudeDirect
+            | LaunchHarness::CodexDirect
+            | LaunchHarness::AntigravityAcp
+            | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
+            | LaunchHarness::Bash
+            | LaunchHarness::Zsh
+            | LaunchHarness::Custom => Ok(()),
+        }
+    }
+
     /// The release catalog's spelling of a model typed for this harness: the
     /// form every catalog lookup (ownership, effort offering) must compare,
     /// while the selection keeps the text the user typed.
@@ -647,8 +680,8 @@ impl LaunchHarness {
     /// typed text read an OpenCode launch of `gpt-6-luna` as a Codex model:
     /// the helm refused it and the browser switched the harness to Codex. A
     /// value that already names a provider is returned unchanged; whether
-    /// that provider is allowed is the helm's argv compiler's decision, not
-    /// this spelling's. A harness that borrows another's catalog rows
+    /// that provider is allowed is decided by [`Self::validate_builtin_model_id`].
+    /// A harness that borrows another's catalog rows
     /// ([`Self::model_catalog`]) spells models the way its lender does, so the
     /// borrower's text always meets the rows it is checked against. Every
     /// other harness's catalog ids are exactly what the user types.
@@ -1212,24 +1245,27 @@ pub const CLAUDE_EFFORTS: &[LaunchEffort] = &[
     LaunchEffort::Max,
 ];
 
-/// Check the shape shared by built-in model IDs. Only the helm knows which
-/// harness owns a catalog entry. A custom spelling still has to be one literal word.
-pub fn validate_model_id(model: &str) -> Result<(), String> {
+/// A model occupies one literal argument. Stored launches also need this check, independently
+/// of today's catalog and provider choices. Check the supplied bytes as-is.
+/// For input normalization see R-BFTM7 and R-V8RAK.
+fn validate_model_id_shape(model: &str) -> Result<(), String> {
     const MAX_MODEL_ID_BYTES: usize = 256;
     if model.is_empty() {
-        return Err("model id cannot be empty".to_string());
+        return Err("Model ID is empty. Enter a model ID or choose Agent default.".into());
     }
     if model.len() > MAX_MODEL_ID_BYTES {
-        return Err(format!("model id exceeds {MAX_MODEL_ID_BYTES} bytes"));
+        return Err(format!(
+            "Model ID is too long. Use at most {MAX_MODEL_ID_BYTES} bytes."
+        ));
     }
-    if model.starts_with('-')
-        || model.contains(char::is_control)
-        || model.contains(char::is_whitespace)
-    {
-        return Err("model id must be one literal non-option argument without whitespace or control characters".to_string());
+    if model.starts_with('-') {
+        return Err("Model ID cannot start with a hyphen.".into());
+    }
+    if model.contains(char::is_control) || model.contains(char::is_whitespace) {
+        return Err("Model ID cannot contain whitespace or control characters.".into());
     }
     if crate::session_launch::is_reserved_placeholder(model) {
-        return Err("model id cannot be a reserved launch placeholder".to_string());
+        return Err("Model ID is a reserved Farhelm placeholder. Choose another model.".into());
     }
     Ok(())
 }
@@ -1256,7 +1292,7 @@ impl LaunchSelection {
                     return Err("Choose Guarded or YOLO for Claude (Farhelm).".into());
                 }
                 if let Some(model) = &self.model {
-                    validate_model_id(model)?;
+                    validate_model_id_shape(model)?;
                 }
                 if let Some(effort) = &self.effort
                     && !effort
@@ -1645,6 +1681,51 @@ pub fn check_permission_flags(
 
 #[cfg(test)]
 mod tests {
+    /// Unknown models can still launch. Refuse only unsafe argument shapes and providers
+    /// OpenCode cannot use, even when a different agent accepts the same spelling.
+    #[test]
+    fn builtin_model_ids_reject_bad_arguments_before_catalog_lookup() {
+        use LaunchHarness::{Goose, OpenCode, Pi};
+
+        for harness in [OpenCode, Pi, Goose] {
+            // The launcher displays the reason as its own words, including for a model from a saved template.
+            for (invalid, reason) in [
+                ("", "empty"),
+                ("-private", "hyphen"),
+                ("two words", "whitespace"),
+                ("x\n", "control"),
+                ("a\0b", "control"),
+                (" leading", "whitespace"),
+                ("trailing ", "whitespace"),
+            ]
+            .into_iter()
+            .chain(
+                crate::session_launch::RESERVED_PLACEHOLDERS
+                    .iter()
+                    .map(|&id| (id, "placeholder")),
+            ) {
+                let error = harness.validate_builtin_model_id(invalid).unwrap_err();
+                assert!(error.contains(reason), "{invalid:?} gave {error:?}");
+                assert!(invalid.is_empty() || !error.contains(invalid));
+            }
+            assert!(harness.validate_builtin_model_id(&"é".repeat(128)).is_ok());
+            let long = "é".repeat(129);
+            let error = harness.validate_builtin_model_id(&long).unwrap_err();
+            assert!(error.contains("256") && !error.contains(&long));
+            for valid in ["custom", "x{cwd}", "opencode/name", "opencode/a/b"] {
+                harness.validate_builtin_model_id(valid).unwrap();
+            }
+        }
+        for model in ["opencode/", "OpenCode/name", "foreign/name", "/name"] {
+            let error = OpenCode.validate_builtin_model_id(model).unwrap_err();
+            assert!(error.contains("Agent default"));
+            assert_eq!(error.contains("Enter a model name"), model == "opencode/");
+            assert!(!error.contains(model));
+            Pi.validate_builtin_model_id(model).unwrap();
+            Goose.validate_builtin_model_id(model).unwrap();
+        }
+    }
+
     /// Reserve the new word for explicit SDK launches without making an
     /// old custom registration with the same spelling unreadable.
     #[test]

@@ -13,7 +13,9 @@ resume command (R-K14V2), and OpenCode's named starts gain no later plain Restar
 - R-HZN54: OpenCode's model is optional; when omitted, OpenCode's configured default is used.
 - R-5Y3MN: For an explicit OpenCode model, Farhelm suggests seven `opencode/` Zen models (list in detail).
 - R-DZD9X: OpenCode's custom model accepts a bare Zen name (passed as `opencode/<model>`) or `opencode/<model>`; any
-  other provider prefix is refused.
+  other provider prefix, or `opencode/` with no name, is refused for a launch. The launcher's model field and the helm's
+  launch validation say to leave Model blank to use the model from the user's OpenCode configuration (R-HZN54; templates
+  and command-line flags in detail).
 - R-0G9ZE: For a newly composed launch with a chosen model, Farhelm sets only `OPENCODE_CONFIG_CONTENT` after any
   wrapper and exits before starting OpenCode (without printing its value) if that variable is already set, leaving Model
   blank on the ordinary path (guard/copy/inheritance details in detail).
@@ -42,7 +44,15 @@ enforced_by: test:crates/farhelm-helm/src/launches.rs::opencode_suggestions_comp
 
 Either spelling of a suggested model is that OpenCode model, even where another harness offers the same bare name.
 
-enforced_by:
+An ID with another provider prefix or no name after `opencode/` is invalid. The launcher refuses it under Model as soon
+as the text is applied (R-BFTM7), and the helm refuses it in every launch it composes. Saving a template does not check
+the provider (R-V8RAK). When a template or a command-line flag names a model that only other agents currently offer, the
+catalog check answers first and says only that OpenCode does not offer it (R-94924, R-V8RAK). In the launcher, blank
+means **Agent default**. Emptying the field alone keeps a model already chosen, so the refusal names that choice.
+
+enforced_by: test:crates/farhelm-proto/src/launch.rs::builtin_model_ids_reject_bad_arguments_before_catalog_lookup,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_provider_refusal_clears_when_the_agent_accepts_it,
+test:crates/gui/farhelm-gui/src/launcher/request_tests.rs::a_saved_model_gets_the_same_check_before_catalog_ownership,
 test:crates/farhelm-helm/src/launches.rs::opencode_accepts_both_spellings_of_names_other_harnesses_also_list,
 test:crates/farhelm-helm/src/launches.rs::opencode_custom_qualification_preserves_one_literal_argument,
 test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::bare_opencode_names_stay_opencode_models, review

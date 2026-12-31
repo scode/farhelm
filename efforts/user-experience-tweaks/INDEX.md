@@ -14,7 +14,7 @@
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (2)
 - [Launch templates](#launch-templates) (1)
-- [Launcher](#launcher) (31)
+- [Launcher](#launcher) (29)
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (5)
 - [Requests and approvals](#requests-and-approvals) (2)
@@ -242,10 +242,6 @@
   sandbox or container shows one fixed line for a wait that can pass two minutes, with no elapsed time, no session name
   and no cancel, so a slow resume looks the same as a stuck one.
 
-- [`model-id-space-refused-at-launch.md`](model-id-space-refused-at-launch.md) — A model ID pasted with a trailing space
-  looks accepted in the launcher; Launch then fails with 'model id must be one literal non-option argument without
-  whitespace or control characters'.
-
 - [`custom-model-id-not-editable.md`](custom-model-id-not-editable.md) — Clicking into the launcher's Model field to fix
   one character of a long custom model ID empties the field, so the ID can be neither edited nor copied and has to be
   typed again.
@@ -257,10 +253,6 @@
 - [`restart-with-id-request-lacks-guidance.md`](restart-with-id-request-lacks-guidance.md) — When Farhelm has no saved
   conversation, Restart with asks for 'its ID or session file' but does not say where to find it, which of the two the
   agent takes, or that Replace with works without one.
-
-- [`opencode-provider-refused-without-remedy.md`](opencode-provider-refused-without-remedy.md) — Entering a model such
-  as anthropic/claude-x for OpenCode is accepted by the form and refused at Launch with 'only the opencode provider is
-  supported', without saying that a blank Model uses the user's own OpenCode setup.
 
 - [`conversation-id-folder-requirement-unsaid.md`](conversation-id-folder-requirement-unsaid.md) — Pasting a Claude
   conversation ID while another folder is selected starts a session that ends with 'no conversation found', and neither

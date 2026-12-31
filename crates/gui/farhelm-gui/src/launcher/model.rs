@@ -73,8 +73,10 @@ pub(crate) enum ModelEnterTarget {
     Nothing,
     /// The row moved to, or the catalog row the typed id names.
     Option(ModelOption),
-    /// A custom id, exactly as typed, under the chosen agent type.
+    /// A custom id under the chosen agent type, with surrounding whitespace removed.
     Custom { id: String, harness: LaunchHarness },
+    /// The chosen agent can't take this spelling, regardless of who offers the model.
+    InvalidModel(String),
     /// A typed id no agent type can own yet: [`NEEDS_HARNESS`].
     NeedsHarness(String),
     /// Several agent types offer this family word. Which agent to use is a separate choice.
@@ -161,12 +163,13 @@ pub(super) fn family_target(
 
 /// What Enter means, given the rows, the row moved to (`active`), the typed `draft` and the chosen agent type.
 ///
-/// A row moved to wins over the text. Otherwise an empty draft does nothing. With an agent type chosen, the draft is
-/// looked up in that type's own catalog spelling ([`LaunchHarness::catalog_model_id`], so a bare OpenCode name is
-/// OpenCode's model): an exact match is that catalog row, canonical spelling included; the type's other spelling of a
-/// known model keeps the typed text; an id only other types currently suggest is [`ModelEnterTarget::OwnedElsewhere`]; anything
-/// else is a custom id, kept byte for byte. With none chosen, a known id names its one owner, and anything else needs
-/// an agent type first.
+/// A row moved to wins over the text. Otherwise ignore surrounding whitespace and leave the choice alone if nothing
+/// remains. With no agent chosen, only a known id or family with a single owner can supply one.
+///
+/// With an agent chosen, check the spelling before looking up the owner (R-DZD9X). Look up the id as the agent
+/// spells it ([`LaunchHarness::catalog_model_id`]). A catalog match takes its canonical spelling, except that an
+/// exact bare OpenCode name stays bare. A current id offered only elsewhere gets [`ModelEnterTarget::OwnedElsewhere`].
+/// A custom id keeps the trimmed text.
 pub(crate) fn model_enter_target(
     options: &[ModelOption],
     active: Option<usize>,
@@ -174,8 +177,9 @@ pub(crate) fn model_enter_target(
     catalog: &[LaunchCatalogModel],
     harness: Option<LaunchHarness>,
 ) -> ModelEnterTarget {
-    // An agent type without a model choice draws no field, but a key from a frame before the switch can still arrive.
-    if harness.is_some_and(|harness| !harness.offers_model()) {
+    // A key from before an agent switch can still reach this field after it disappears. Registered agents have
+    // their own editor and grammar.
+    if harness.is_some_and(|harness| !harness.offers_model() || harness.uses_custom_catalog()) {
         return ModelEnterTarget::Nothing;
     }
     if let Some(index) = active {
@@ -185,8 +189,14 @@ pub(crate) fn model_enter_target(
             .map(ModelEnterTarget::Option)
             .unwrap_or(ModelEnterTarget::Nothing);
     }
-    if draft.trim().is_empty() {
+    let draft = draft.trim();
+    if draft.is_empty() {
         return ModelEnterTarget::Nothing;
+    }
+    if let Some(current) = harness
+        && let Err(reason) = current.validate_builtin_model_id(draft)
+    {
+        return ModelEnterTarget::InvalidModel(reason);
     }
     if let Some(target) = family_target(catalog, harness, draft) {
         return target;
