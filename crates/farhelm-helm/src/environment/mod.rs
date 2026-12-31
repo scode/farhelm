@@ -788,6 +788,9 @@ pub(crate) struct StatusUnanswered(
 pub(crate) struct EnvironmentPlace {
     pub(crate) place: Place,
     pub(crate) reason: Option<String>,
+    /// Raw values for the GUI when the reason is a Farhelm ID conflict.
+    /// The agent gets the same refusal via the plain-text reason.
+    pub(crate) duplicate_identity: Option<farhelm_proto::ui_channel::DuplicateIdentityRefusal>,
     pub(crate) creation: CreationPolicy,
 }
 

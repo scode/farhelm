@@ -451,6 +451,48 @@ async fn next_while_save_is_held(
         .expect("the channel should still be open")
 }
 
+/// The GUI trusts the split between prose and host text. Only an in-process
+/// extension can establish that split, even if a peer supplies plausible
+/// fields in both the body and a header. A replacement 500 describes a
+/// different failure, so it must discard even a genuine extension.
+#[farhelm_testtrace::test]
+async fn duplicate_identity_belongs_only_to_the_relayed_response() {
+    use farhelm_proto::ui_channel::DuplicateIdentitySurface;
+    let duplicate = DuplicateIdentityRefusal {
+        identity: "prod 1".into(),
+        holder_name: Some("build".into()),
+        surface: DuplicateIdentitySurface::Uninstall,
+    };
+    for (attach, oversized) in [(false, false), (true, false), (true, true)] {
+        let fields = duplicate.clone();
+        let router = axum::Router::new().route(
+            "/",
+            get(move || async move {
+                let json = serde_json::to_string(&fields).unwrap();
+                let body = if oversized {
+                    Body::from(vec![0_u8; MAX_REPLY_BODY + 1])
+                } else {
+                    Body::from(json.clone())
+                };
+                let mut response = (StatusCode::CONFLICT, body).into_response();
+                response
+                    .headers_mut()
+                    .insert("x-duplicate-identity", json.parse().unwrap());
+                if attach {
+                    response.extensions_mut().insert(fields);
+                }
+                response
+            }),
+        );
+        let reply = route(router, Request::new(Body::empty())).await.reply(1);
+        assert_eq!(reply.status, if oversized { 500 } else { 409 });
+        assert_eq!(
+            reply.duplicate_identity.as_ref(),
+            (attach && !oversized).then_some(&duplicate)
+        );
+    }
+}
+
 /// Serial admission is what makes the stream ordered (R-17MA0). A save held
 /// mid-flight, followed at once by a read that depends on it, must not let the
 /// read run first: the read's reply shows the saved value, and replies come in
@@ -2558,6 +2600,7 @@ async fn a_container_check_reaches_the_connected_ui_when_it_starts_and_when_it_e
     assert_eq!(
         container_check_of(&collections[1].entries, local),
         Some(ContainerCheckView {
+            duplicate_identity: None,
             checked_at: None,
             refreshing: false,
             usable: false,
@@ -2587,7 +2630,7 @@ async fn a_container_check_reaches_the_connected_ui_when_it_starts_and_when_it_e
         record
             .lock()
             .unwrap()
-            .push(places.view(&row).unwrap().refreshing);
+            .push(places.view(&row, &[]).unwrap().refreshing);
     });
 
     let status = http(
@@ -2605,6 +2648,7 @@ async fn a_container_check_reaches_the_connected_ui_when_it_starts_and_when_it_e
     assert_eq!(
         container_check_of(&started.upsert, local),
         Some(ContainerCheckView {
+            duplicate_identity: None,
             checked_at: None,
             refreshing: true,
             usable: false,
@@ -3205,7 +3249,7 @@ async fn a_recipe_edit_reaches_the_connected_ui_and_the_reads_start_nothing() {
 
     let hosts = harness.store.list_hosts().await.unwrap();
     let row = hosts.iter().find(|row| row.id == local).unwrap();
-    let check = harness.state.podman_places.view(row).unwrap();
+    let check = harness.state.podman_places.view(row, &[]).unwrap();
     assert!(!check.refreshing && check.checked_at.is_none(), "{check:?}");
     assert!(
         commands.seen.lock().unwrap().is_empty(),

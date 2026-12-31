@@ -205,9 +205,33 @@ pub enum ServerMessage {
     Displaced,
 }
 
+/// A duplicate Farhelm ID as established by the helm. The values are raw
+/// so the GUI can isolate each name and spell the ID exactly once. A match
+/// says nothing about whether the entries reach the same machine.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DuplicateIdentityRefusal {
+    /// The ID reported by the refused entry, which may differ from its saved ID.
+    pub identity: String,
+    /// The other entry's display name only if the helm confirmed it still
+    /// held this ID. Absence says nothing about what happened to that entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holder_name: Option<String>,
+    pub surface: DuplicateIdentitySurface,
+}
+
+/// Select the explanation without interpreting a potentially hostile body.
+/// Only a session or checkout-cache action needs to name the refused host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DuplicateIdentitySurface {
+    Uninstall,
+    HostAction { host_name: String },
+    ContainerCheck,
+}
+
 /// The helm's answer to one command.
 ///
-/// Debug omits every body. The untyped JSON can contain private host diagnostics.
+/// Debug omits the body and structured refusal. Both can name private host data.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Reply {
     /// The [`Command::id`] this answers.
@@ -228,6 +252,10 @@ pub struct Reply {
     /// absent decodes as empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<HelmMarker>,
+    /// Only a typed in-process response extension can supply this. A header
+    /// or body that looks like a duplicate refusal carries no such evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duplicate_identity: Option<DuplicateIdentityRefusal>,
     /// The response body: its JSON when it was JSON, its text as a JSON
     /// string otherwise, absent when it was empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1534,11 +1562,12 @@ pub struct EnableLingeringRequest {
 
 /// One host's Podman check as `GET /api/hosts` reports it: the readiness part
 /// of the helm's cached observation, never its executable path or proxy
-/// values. Every field is always present, `null` when unknown.
+/// values. A duplicate Farhelm ID adds raw fields for the GUI alongside the
+/// plain reason. Other checks omit `duplicate_identity`.
 ///
 /// The cache is process-local, so a helm that has not checked the host since
-/// it started reports `checked_at: null` with `usable: false`; that means "not
-/// checked yet", not "refused", and `reason` stays `null` until a check fails.
+/// it started reports `checked_at: null` with `usable: false`. The connection
+/// state can already rule out new work even without a completed check.
 /// Reading this never schedules a check. Asking for one does, as
 /// `POST /api/hosts/{id}/podman-probe` does, and so does work that finds no
 /// fresh check in the cache: a launch or a reconnect to a container session,
@@ -1556,10 +1585,13 @@ pub struct ContainerCheckView {
     /// A check of this host is running now. The previous result, if any,
     /// stays in the other fields until the running one finishes.
     pub refreshing: bool,
-    /// The latest finished check passed every prerequisite.
+    /// The latest finished check and current host state allow new work.
     pub usable: bool,
-    /// Why the latest finished check failed, in words meant for the user.
+    /// Why the check or current host state prevents new work.
     pub reason: Option<String>,
+    /// Only for the Farhelm ID conflict. Leave this absent for Podman account checks (R-PD32Z).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duplicate_identity: Option<DuplicateIdentityRefusal>,
     /// The command an administrator can run on the host to turn lingering on
     /// for the account there. Present only for a usable host whose last known
     /// setting was off, where sessions may end when the account's last login
@@ -2090,6 +2122,7 @@ mod tests {
             id: 1,
             status: 200,
             markers: vec![],
+            duplicate_identity: None,
             body: Some(value),
         });
         assert!(!format!("{entry:?} {reply:?}").contains(&failure.detail));
@@ -2349,6 +2382,99 @@ mod tests {
         }
     }
 
+    /// The GUI needs the original ID and names to escape each value once.
+    /// The channel preserves them separately from the plain refusal, while
+    /// diagnostics disclose neither source of host text.
+    #[test]
+    fn a_duplicate_refusal_survives_the_channel_but_stays_out_of_debug() {
+        use serde_json::{from_value, json, to_value};
+        let frame = ServerMessage::Reply(Reply {
+            id: 7,
+            status: 409,
+            markers: vec![],
+            duplicate_identity: Some(DuplicateIdentityRefusal {
+                identity: "prod 1".into(),
+                holder_name: Some("holder\nname".into()),
+                surface: DuplicateIdentitySurface::HostAction {
+                    host_name: "refused".into(),
+                },
+            }),
+            body: Some(json!("prod<U+0020>1")),
+        });
+        let wire = to_value(&frame).unwrap();
+        assert_eq!(wire["body"], "prod<U+0020>1");
+        assert_eq!(
+            wire["duplicate_identity"],
+            json!({
+                "identity": "prod 1",
+                "holder_name": "holder\nname",
+                "surface": {"host_action": {"host_name": "refused"}}
+            })
+        );
+        assert_eq!(from_value::<ServerMessage>(wire).unwrap(), frame);
+        let debug = format!("{frame:?}");
+        for private in ["duplicate_identity", "prod", "holder", "refused"] {
+            assert!(!debug.contains(private), "{debug}");
+        }
+    }
+
+    /// Container readiness reaches the GUI in three places. All must read
+    /// earlier payloads unchanged and distinguish a missing refusal from a
+    /// duplicate whose current holder the helm could not confirm.
+    #[test]
+    fn container_views_omit_absent_duplicates_and_keep_unconfirmed_ones() {
+        use crate::environment::{CreationOwnership, CreationScope, Place, RecipePlaceView};
+        use serde_json::{from_value, json, to_value};
+
+        let place = Place::PodmanHost(1);
+        let mut check = json!({"refreshing": false, "usable": false});
+        let mut view = json!({
+            "recipe": "build", "place": place,
+            "details": {"provider": "podman"},
+            "ready": false, "building": false, "cleanup_pending": false,
+            "creation": [{
+                "scope": CreationScope::new("build", place, CreationOwnership::Session, None),
+                "skip_authorized": false, "needs_build": true, "needs_prepare": true
+            }]
+        });
+        let bare_check = from_value::<ContainerCheckView>(check.clone()).unwrap();
+        let bare_view = from_value::<RecipePlaceView>(view.clone()).unwrap();
+        assert_eq!(bare_check.duplicate_identity, None);
+        assert_eq!(bare_view.duplicate_identity, None);
+        assert_eq!(bare_view.creation[0].duplicate_identity, None);
+        let encoded = to_value(&bare_view).unwrap();
+        for value in [
+            &to_value(bare_check).unwrap(),
+            &encoded,
+            &encoded["creation"][0],
+        ] {
+            assert!(value.get("duplicate_identity").is_none());
+        }
+
+        let wire = json!({"identity": "prod 1", "surface": "container_check"});
+        check["duplicate_identity"] = wire.clone();
+        view["duplicate_identity"] = wire.clone();
+        view["creation"][0]["duplicate_identity"] = wire;
+        let check = from_value::<ContainerCheckView>(check).unwrap();
+        let view = from_value::<RecipePlaceView>(view).unwrap();
+        let duplicate = Some(DuplicateIdentityRefusal {
+            identity: "prod 1".into(),
+            holder_name: None,
+            surface: DuplicateIdentitySurface::ContainerCheck,
+        });
+        assert_eq!(check.duplicate_identity, duplicate);
+        assert_eq!(view.duplicate_identity, duplicate);
+        assert_eq!(view.creation[0].duplicate_identity, duplicate);
+        assert_eq!(
+            from_value::<ContainerCheckView>(to_value(&check).unwrap()).unwrap(),
+            check
+        );
+        assert_eq!(
+            from_value::<RecipePlaceView>(to_value(&view).unwrap()).unwrap(),
+            view
+        );
+    }
+
     /// A reply's markers are additive on the wire: a reply that carries none
     /// keeps the exact JSON it had before markers existed, and a reply
     /// without the key decodes as carrying none, so the GUI reads every
@@ -2366,6 +2492,7 @@ mod tests {
                 id: 9,
                 status: 409,
                 markers: vec![HelmMarker::HostBusy],
+                duplicate_identity: None,
                 body: Some(serde_json::json!("wait")),
             })
         );
@@ -2374,6 +2501,7 @@ mod tests {
             id: 3,
             status: 409,
             markers: Vec::new(),
+            duplicate_identity: None,
             body: Some(serde_json::json!("busy")),
         };
         let json = serde_json::json!({ "id": 3, "status": 409, "body": "busy" });

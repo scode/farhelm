@@ -1781,7 +1781,7 @@ mod tests {
             "{detail}"
         );
         assert!(!detail.contains("private-config"));
-        let refusal = crate::sessions::session_refusal_for_test(&manager, host);
+        let refusal = crate::sessions::session_refusal_for_test(&manager, host).await;
         assert!(refusal.contains(&public), "{refusal}");
         assert!(!refusal.contains("private-"), "{refusal}");
         manager.shutdown_and_wait().await;

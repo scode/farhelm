@@ -1460,6 +1460,7 @@ fn container_hosts_are_checked_once_and_the_push_brings_the_checks_outcome(
             check_id: Some(1),
             lingering_target: None,
             lingering_unverified: false,
+            duplicate_identity: None,
         });
         hosts(&[build_box])
     };

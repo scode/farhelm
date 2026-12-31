@@ -2,7 +2,7 @@
 summary = "The helm's side of the UI channel: the seat (one UI per helm, displacement), pushed collections and how changes are found by re-running GETs, re-diff before each reply, the session-list query state."
 depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
 implements = ["helm-connection","session-list","session-identity","terminal-core","session-view","settings-and-preferences"]
-implements_rules = ["R-AM9XZ","R-2P4J5","R-7Y32C","R-J5VZS","R-AHFM9","R-1QVQG","R-9AFPY","R-XRY0V","R-K0SBY"]
+implements_rules = ["R-AM9XZ","R-2P4J5","R-7Y32C","R-J5VZS","R-AHFM9","R-1QVQG","R-9AFPY","R-XRY0V","R-K0SBY","R-ZTSHZ","R-JWFRY"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/ui_channel_tests.rs"
@@ -39,8 +39,9 @@ live in `crates/farhelm-proto/src/ui_channel.rs`.
 - R-EJKGK: The session-list query is the channel-local command `PUT /ui/session-query`, which the channel handles itself
   without routing; each accepted PUT replaces the whole query (omitted fields reset), while a refused one keeps the
   prior query.
-- R-K9Q1A: A reply relays status and body; only the closed set of helm-only headers set from the helm's typed refusals
-  crosses, as markers, so no host can set one.
+- R-K9Q1A: A reply relays status and body, a closed set of markers from helm-only headers and an optional duplicate-ID
+  refusal only from a helm handler's in-process response extension. No host can set a marker or issue a refusal on the
+  helm's behalf. A 500 replacing an oversized reply drops both markers and refusal.
 - R-B39R9: A segment with an encoded `/` or `\` is canonical and decodes, but the dispatcher refuses that command with
   an ordinary reply, so a host-supplied id cannot reset the GUI.
 - R-CS7NM: Other GUI reads (directory browse, repository history, trash list, launch history) are ordinary commands
@@ -126,12 +127,17 @@ review
 
 A reply relays the response's status and body. Of its headers, only the helm-only ones in `farhelm_proto::http` that the
 helm's own code sets from its typed refusals (a YOLO launch to confirm, a busy host, a stale connection and the like)
-cross, as markers, found by one lookup over that closed set for every route. A supervisor's text only ever reaches a
-body, so no host can set one. A route that starts marking a refusal with one of these headers needs no change to the
-channel; a new helm-only header needs a new `HelmMarker` variant.
+cross, as markers, found by one lookup over that closed set for every route. A supervisor's error text cannot set a
+marker. A route that starts marking a refusal with one of these headers needs no change to the channel; a new helm-only
+header needs a new `HelmMarker` variant.
+
+The helm attaches a `DuplicateIdentityRefusal` to the in-process response so the GUI can display the Farhelm ID once
+(R-ZTSHZ). Only this extension supplies the reply's `duplicate_identity`. Neither HTTP headers nor body content can set
+it. If the response body exceeds the relay limit, the replacement 500 carries no markers or refusal fields.
 
 enforced_by:
 test:crates/farhelm-helm/src/ui_channel_tests.rs::each_helm_marker_header_reaches_the_reply_and_nothing_else_does,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::duplicate_identity_belongs_only_to_the_relayed_response,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::a_yolo_launch_refused_over_a_real_channel_carries_its_markers
 
 ### R-B39R9: Encoded separators are refused, not reset

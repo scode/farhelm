@@ -6648,7 +6648,7 @@ mod tests {
             let listed = twin.map_or(ListedTwice::Unconfirmed, |holder| ListedTwice::Confirmed {
                 refused,
                 holder,
-                name: "\"twin\"".to_string(),
+                name: "twin".to_string(),
             });
             super::service::shared_identity(&listed, "shared")
         };
@@ -10834,7 +10834,7 @@ master.touch()
         match error.downcast_ref::<ProvisioningRequestError>() {
             Some(
                 ProvisioningRequestError::Refused(text)
-                | ProvisioningRequestError::RemoveInstead(text),
+                | ProvisioningRequestError::RemoveInstead(text, _),
             ) => text.clone(),
             _ => panic!("expected a provisioning refusal, got {error:#}"),
         }
@@ -12764,7 +12764,7 @@ if gate.exists():
         let linked_error = service.plan_uninstall(host).await.unwrap_err();
         assert!(matches!(
             linked_error.downcast_ref::<ProvisioningRequestError>(),
-            Some(ProvisioningRequestError::RemoveInstead(_))
+            Some(ProvisioningRequestError::RemoveInstead(_, None))
         ));
         let linked = refusal_text(linked_error);
         assert!(linked.contains(&lib.display().to_string()), "{linked}");
@@ -12776,7 +12776,7 @@ if gate.exists():
         let dangling_error = service.plan_uninstall(host).await.unwrap_err();
         assert!(matches!(
             dangling_error.downcast_ref::<ProvisioningRequestError>(),
-            Some(ProvisioningRequestError::RemoveInstead(_))
+            Some(ProvisioningRequestError::RemoveInstead(_, None))
         ));
         let dangling = refusal_text(dangling_error);
         assert!(dangling.contains("cannot resolve"), "{dangling}");
@@ -12892,7 +12892,7 @@ if gate.exists():
         let error = service.plan_uninstall(host).await.unwrap_err();
         assert!(matches!(
             error.downcast_ref::<ProvisioningRequestError>(),
-            Some(ProvisioningRequestError::RemoveInstead(_))
+            Some(ProvisioningRequestError::RemoveInstead(_, None))
         ));
         let refusal = refusal_text(error);
         assert!(refusal.contains("choose adopt"), "{refusal}");
@@ -12908,96 +12908,187 @@ if gate.exists():
         let with_container = service.plan_uninstall(host).await.unwrap_err();
         assert!(matches!(
             with_container.downcast_ref::<ProvisioningRequestError>(),
-            Some(ProvisioningRequestError::RemoveInstead(_))
+            Some(ProvisioningRequestError::RemoveInstead(_, None))
         ));
         assert_eq!(refusal_text(with_container), refusal);
         assert!(backend.operations.lock().unwrap().is_empty());
     }
 
-    /// A duplicate entry must name the owning entry as users see it, rather
-    /// than its destination or internal ID. If that entry was removed, the
-    /// frozen duplicate snapshot still refuses safely with a missing-name
-    /// fallback, and its advice switches to the remedy that still works
-    /// (Retry on this entry) instead of sending the user to the removed one.
+    /// The refusal can outlive the original holder's claim. A stale alias
+    /// could direct the user to the wrong host. Exercise both the HTTP text
+    /// and the raw GUI fields while the frozen connection stays unchanged.
     #[farhelm_testtrace::test]
-    async fn uninstall_duplicate_refusal_uses_the_twin_alias_and_missing_twin_fallback() {
+    async fn uninstall_duplicate_refusal_follows_the_current_holder() {
+        use farhelm_proto::ui_channel::{DuplicateIdentityRefusal, DuplicateIdentitySurface};
+        const ID: &str = "prod 1";
         let shared = || HostScript {
-            identity: Some("shared-uninstall-identity".into()),
+            identity: Some(ID.into()),
             ..HostScript::default()
         };
         let (builder, first) = FleetBuilder::new()
             .await
             .ssh("first.example", shared())
             .await;
-        let (builder, second) = builder.ssh("second.example", shared()).await;
+        let (builder, duplicate) = builder.ssh("second.example", shared()).await;
+        // Seed the claim before either actor starts, so the frozen entry
+        // doesn't depend on which connection completes first.
+        let row = stored_row(builder.store(), first).await;
+        assert_eq!(
+            builder
+                .store()
+                .record_first_contact(first, &DialedAs::of(&row), ID)
+                .await
+                .unwrap(),
+            crate::store::FirstContactOutcome::Recorded
+        );
         let harness = builder.start().await;
-        let (duplicate, twin) = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                for host in [first, second] {
-                    if let Some(HostState::Duplicate { twin, .. }) = harness.manager.state(host) {
-                        return (host, twin);
-                    }
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "one entry must reach the duplicate fixture state; first={:?}, second={:?}",
-                harness.manager.state(first),
-                harness.manager.state(second)
-            )
-        });
+        harness.await_refreshed_as(first, ID, 0).await;
         harness
-            .store
-            .update_alias(twin, Some("build box"))
-            .await
-            .unwrap();
+            .await_state(
+                duplicate,
+                |state| matches!(state, HostState::Duplicate { twin, .. } if *twin == first),
+            )
+            .await;
         let root = tempfile::tempdir().unwrap();
         let backend = FakeBackend::absent(root.path().to_path_buf());
         let service = service(&harness, backend.clone(), root.path());
-        for expected in [
-            "\"build box\"".to_string(),
-            format!("another entry (host {twin})"),
-        ] {
+
+        // A broken connection takes precedence over a container cleanup refusal.
+        register_container_on(&harness, duplicate).await;
+        assert!(
+            harness
+                .store
+                .referenced_place_reason(duplicate)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        let check = async |holder: Option<&str>| {
             assert!(
-                matches!(harness.manager.state(duplicate), Some(HostState::Duplicate { twin: owner, .. }) if owner == twin),
-                "fixture premise: the duplicate snapshot still names the original twin"
+                matches!(harness.manager.state(duplicate), Some(HostState::Duplicate { twin, ref identity }) if twin == first && identity == ID)
             );
-            let error = service.plan_uninstall(duplicate).await.unwrap_err();
-            assert!(matches!(
-                error.downcast_ref::<ProvisioningRequestError>(),
-                Some(ProvisioningRequestError::RemoveInstead(_))
-            ));
-            let text = refusal_text(error);
+            let response = provisioning_error(service.plan_uninstall(duplicate).await.unwrap_err());
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+            assert_eq!(
+                response.headers()[farhelm_proto::http::UNINSTALL_REMEDY_HEADER],
+                farhelm_proto::http::UNINSTALL_REMEDY_REMOVE
+            );
+            assert_eq!(
+                response.extensions().get::<DuplicateIdentityRefusal>(),
+                Some(&DuplicateIdentityRefusal {
+                    identity: ID.into(),
+                    holder_name: holder.map(str::to_owned),
+                    surface: DuplicateIdentitySurface::Uninstall,
+                })
+            );
+            let body = to_bytes(response.into_body(), 8192).await.unwrap();
+            let text = std::str::from_utf8(&body).unwrap();
+            let shown = holder.map_or_else(
+                || "matched another entry's ID".to_string(),
+                |name| format!("matches the ID of {name:?}"),
+            );
             assert!(
-                text.contains(&format!("same machine as {expected}")),
+                text.contains(&format!("Farhelm ID \"prod<U+0020>1\", which {shown}.")),
                 "{text}"
             );
-            if expected == "\"build box\"" {
-                assert!(text.contains("choose uninstall on \"build box\""), "{text}");
-            } else {
-                assert!(
-                    text.contains("press retry so this entry can connect to the machine"),
-                    "{text}"
-                );
-                assert!(!text.contains("choose uninstall on another"), "{text}");
-            }
+            assert!(
+                text.ends_with(super::uninstall_refusal::REMOVE_INSTEAD),
+                "{text}"
+            );
             assert!(backend.operations.lock().unwrap().is_empty());
-            if expected == "\"build box\"" {
-                // Deliberately retain the manager snapshot to exercise the same
-                // race as a removal between reading that snapshot and naming it.
-                harness.store.remove_ssh_host(twin).await.unwrap();
-            }
-        }
+        };
+        harness
+            .store
+            .update_alias(first, Some("build box"))
+            .await
+            .unwrap();
+        check(Some("build box")).await;
+
+        // Leave the first row in place so looking up the old numeric ID
+        // would still find a plausible name even after it lost the claim.
+        harness
+            .store
+            .adopt_identity(first, &DialedAs::of(&row), ID, "replacement")
+            .await
+            .unwrap();
+        check(None).await;
+        let third = harness
+            .store
+            .add_ssh_host("third.example", None, None)
+            .await
+            .unwrap();
+        let row = service.host_row(third).await.unwrap();
+        assert_eq!(
+            harness
+                .store
+                .record_first_contact(third, &DialedAs::of(&row), ID)
+                .await
+                .unwrap(),
+            crate::store::FirstContactOutcome::Recorded
+        );
+        check(Some("third.example")).await;
+        harness.store.remove_ssh_host(third).await.unwrap();
+        check(None).await;
     }
 
-    /// An SSH entry can reach the helm's own machine, whose reserved local
-    /// entry has no uninstall action in the panel. The refusal must name it
-    /// but direct the user to the command-line uninstall rather than a missing button.
+    /// A collision first seen after the plan must stop the confirmed run
+    /// before any removal. Progress has only a plain message, so point to
+    /// Hosts without feeding a pre-escaped ID through the GUI a second time.
     #[farhelm_testtrace::test]
-    async fn uninstall_duplicate_of_the_local_host_names_its_command_line_remedy() {
+    async fn uninstall_duplicate_at_confirmation_stops_before_removal() {
+        let (harness, host, _root, backend, service) = uninstall_fixture(Vec::new(), false).await;
+        let preview = service.plan_uninstall(host).await.unwrap();
+        backend.operations.lock().unwrap().clear();
+        let holder = harness
+            .store
+            .add_ssh_host("holder.example", None, None)
+            .await
+            .unwrap();
+        let row = stored_row(&harness.store, holder).await;
+        assert_eq!(
+            harness
+                .store
+                .record_first_contact(holder, &DialedAs::of(&row), "prod 1")
+                .await
+                .unwrap(),
+            crate::store::FirstContactOutcome::Recorded
+        );
+        harness
+            .fleet
+            .edit(host, |script| script.identity = Some("prod 1".into()));
+        harness.fleet.kill_connection(host);
+        harness
+            .await_state(
+                host,
+                |state| matches!(state, HostState::Duplicate { twin, .. } if *twin == holder),
+            )
+            .await;
+
+        service
+            .start_uninstall(
+                host,
+                ProvisionRequest {
+                    probe_id: preview.probe_id,
+                },
+            )
+            .await
+            .unwrap();
+        let view = wait_finished(&service, host).await;
+        assert_eq!(view.status, RunStatus::Failed, "{view:?}");
+        let text = view.message.as_deref().unwrap();
+        assert!(
+            text.contains("same Farhelm ID as \"holder.example\""),
+            "{text}"
+        );
+        assert!(text.contains("Hosts panel in the main window"), "{text}");
+        assert!(!text.contains("<U+"), "{text}");
+        assert!(backend.operations.lock().unwrap().is_empty());
+    }
+
+    /// Local has no panel Uninstall. Preserve its default label or user
+    /// alias and defer resolution to Hosts, just as for other holders.
+    #[farhelm_testtrace::test]
+    async fn uninstall_duplicate_of_the_local_host_uses_its_display_name() {
         let shared_identity = "local-uninstall-identity";
         let builder = FleetBuilder::new()
             .await
@@ -13029,17 +13120,18 @@ if gate.exists():
         for (alias, shown) in [(None, "Local (this machine)"), (Some("desk"), "desk")] {
             harness.store.update_alias(local, alias).await.unwrap();
             let error = service.plan_uninstall(remote).await.unwrap_err();
-            assert!(matches!(
-                error.downcast_ref::<ProvisioningRequestError>(),
-                Some(ProvisioningRequestError::RemoveInstead(_))
-            ));
-            let text = refusal_text(error);
+            let Some(ProvisioningRequestError::RemoveInstead(text, Some(duplicate))) =
+                error.downcast_ref()
+            else {
+                panic!("expected a duplicate refusal, got {error:#}");
+            };
+            assert_eq!(duplicate.holder_name.as_deref(), Some(shown));
             assert!(
-                text.contains(&format!("same machine as \"{shown}\"")),
+                text.contains(&format!("matches the ID of \"{shown}\"")),
                 "{text}"
             );
-            assert!(text.contains("run farhelm uninstall there"), "{text}");
-            assert!(!text.contains("choose uninstall on"), "{text}");
+            assert!(text.contains("Hosts panel in the main window"), "{text}");
+            assert!(!text.contains("run farhelm uninstall"), "{text}");
             assert!(backend.operations.lock().unwrap().is_empty());
         }
     }
@@ -13331,7 +13423,7 @@ if gate.exists():
                 Some(ProvisioningRequestError::Refused(text)) if connected => {
                     assert_eq!(*text, remove);
                 }
-                Some(ProvisioningRequestError::RemoveInstead(text)) if !connected => {
+                Some(ProvisioningRequestError::RemoveInstead(text, None)) if !connected => {
                     let gone = "If that machine is gone, remove the host to forget it.";
                     assert_eq!(*text, format!("{remove} {gone}"));
                 }

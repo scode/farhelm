@@ -1796,7 +1796,8 @@ const BUILD_STAMP_HEADER: &str = farhelm_proto::http::BUILD_STAMP_HEADER;
 /// - Otherwise, whatever [`SupervisorError`] is nearest the surface is
 ///   classified by ITS OWN `kind` verbatim — a non-connected host's refusal
 ///   reaches this function as an ordinary `SupervisorError` carrying
-///   `Conflict` (see `sessions::refusal_text`), for the same reading.
+///   `Conflict` (see `sessions::refusal_text`), except for a duplicate
+///   ID, whose typed `sessions::DuplicateSessionRefusal` also means conflict.
 ///
 /// Nothing classified anywhere in the chain, or a `SupervisorError` that
 /// already said `Internal` itself, both fall through to `Internal`: the
@@ -1869,6 +1870,7 @@ fn error_kind(e: &anyhow::Error) -> ErrorKind {
     if find_cause::<precondition::IncarnationStale>(e).is_some()
         || find_cause::<environment::lifecycle::HostBusy>(e).is_some()
         || find_cause::<sessions::EnvironmentUnasked>(e).is_some()
+        || find_cause::<sessions::DuplicateSessionRefusal>(e).is_some()
         || find_cause::<tensorlake::hosts::DeletionUnconfirmed>(e).is_some()
         || find_cause::<environment::recipes::RecipeCleanupUnconfirmed>(e).is_some()
     {
@@ -1982,8 +1984,12 @@ fn http_error(e: anyhow::Error) -> axum::response::Response {
     } else {
         message
     };
-    // The UI shows this body verbatim.
+    // HTTP and agent clients need plain text. The UI channel also gets
+    // the original values so the desktop can isolate and escape each once.
     let mut response = (status, message).into_response();
+    if let Some(duplicate) = find_cause::<sessions::DuplicateSessionRefusal>(&e) {
+        response.extensions_mut().insert(duplicate.0.clone());
+    }
     // Set only from the helm's own typed refusal, never from anything a
     // supervisor wrote: this is what tells a client to discard its intent and
     // re-read (see `precondition`'s module docs).

@@ -8,6 +8,7 @@ use crate::{AppState, http_error};
 use axum::extract::{Path as AxPath, State};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use farhelm_proto::ui_channel::DuplicateIdentityRefusal;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -20,11 +21,14 @@ pub(super) enum ProvisioningRequestError {
     /// supplied handoff or manual-install instruction.
     #[error("{0}")]
     Refused(String),
-    /// Uninstall cannot (or need not) remove the installation, and removing
-    /// the host from the list is the remedy: forgetting it, which leaves the
-    /// machine untouched, or for a Tensorlake host deleting its sandbox.
+    /// A container launch can fail its host check before admission. The GUI
+    /// needs the raw ID even though the HTTP body spells out its spaces.
+    #[error("{}", crate::manager::duplicate_refusal_text(.0))]
+    RefusedDuplicate(DuplicateIdentityRefusal),
+    /// Offer Remove for this entry only. A duplicate's raw ID and current
+    /// holder explain the refusal without authorizing an action on the holder.
     #[error("{0}")]
-    RemoveInstead(String),
+    RemoveInstead(String, Option<DuplicateIdentityRefusal>),
     #[error("This request expired or was already used. Start the action again.")]
     UnknownPlan,
     #[error(
@@ -381,13 +385,21 @@ pub(crate) fn provisioning_error(error: anyhow::Error) -> Response {
         let status = match request {
             ProvisioningRequestError::InvalidProbe(_) => StatusCode::BAD_REQUEST,
             ProvisioningRequestError::Refused(_)
-            | ProvisioningRequestError::RemoveInstead(_)
+            | ProvisioningRequestError::RefusedDuplicate(_)
+            | ProvisioningRequestError::RemoveInstead(..)
             | ProvisioningRequestError::UnknownPlan
             | ProvisioningRequestError::Busy
             | ProvisioningRequestError::SshRouteChanged => StatusCode::CONFLICT,
         };
         let mut response = (status, format!("{error:#}")).into_response();
-        if matches!(request, ProvisioningRequestError::RemoveInstead(_)) {
+        // Only helm-authored refusals carry raw fields across the UI channel.
+        // An identical message in a host's diagnostic grants nothing.
+        if let ProvisioningRequestError::RefusedDuplicate(duplicate)
+        | ProvisioningRequestError::RemoveInstead(_, Some(duplicate)) = request
+        {
+            response.extensions_mut().insert(duplicate.clone());
+        }
+        if matches!(request, ProvisioningRequestError::RemoveInstead(..)) {
             response.headers_mut().insert(
                 farhelm_proto::http::UNINSTALL_REMEDY_HEADER,
                 HeaderValue::from_static(farhelm_proto::http::UNINSTALL_REMEDY_REMOVE),
@@ -452,12 +464,45 @@ pub(crate) fn activate_pending_sign_in(
 mod tests {
     use super::*;
 
+    /// A container check and a remote diagnostic can say the same thing.
+    /// Only the typed error should reach the GUI with raw identity fields,
+    /// and neither should offer to remove the host.
+    #[test]
+    fn a_duplicate_container_refusal_carries_no_uninstall_remedy() {
+        let duplicate = DuplicateIdentityRefusal {
+            identity: "prod 1".into(),
+            holder_name: None,
+            surface: farhelm_proto::ui_channel::DuplicateIdentitySurface::ContainerCheck,
+        };
+        let error = ProvisioningRequestError::RefusedDuplicate(duplicate.clone());
+        let plain = provisioning_error(ProvisioningRequestError::Refused(error.to_string()).into());
+        let typed = provisioning_error(error.into());
+        for response in [&plain, &typed] {
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+            assert!(
+                !response
+                    .headers()
+                    .contains_key(farhelm_proto::http::UNINSTALL_REMEDY_HEADER)
+            );
+        }
+        assert!(
+            plain
+                .extensions()
+                .get::<DuplicateIdentityRefusal>()
+                .is_none()
+        );
+        assert_eq!(
+            typed.extensions().get::<DuplicateIdentityRefusal>(),
+            Some(&duplicate)
+        );
+    }
+
     /// The Remove action is offered only for the helm's typed remedy, so a
     /// remote diagnostic that happens to mention Remove cannot alter the UI.
     #[test]
     fn only_typed_uninstall_remedy_sets_the_remove_header() {
         let remove = provisioning_error(anyhow::Error::new(
-            ProvisioningRequestError::RemoveInstead("remove this host".into()),
+            ProvisioningRequestError::RemoveInstead("remove this host".into(), None),
         ));
         assert_eq!(remove.status(), StatusCode::CONFLICT);
         assert_eq!(

@@ -294,7 +294,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   different source. Report a snapshot larger than the proposed disk as incompatible for new creations, independently of
   freshness. With no job or failure, report unfinished container work even on an unsupported base and keep readiness
   unchanged. For a stale prepared image with only a preparation start, show the stale reason and pending cleanup without
-  promising renewal at next launch.
+  promising renewal at next launch. When a duplicate Farhelm ID blocks a place, include `duplicate_identity` (R-TDJDG)
+  on the place and each affected creation proposal. Omit it otherwise.
 - R-XG86S: A Podman Rebuild refuses as busy while a preparation-only job holds that recipe and place.
 - R-88QNM: A failed place check is kept in an existing recipe entry for that place, or else only in the build registry's
   memory, from which Settings shows it; it never creates an empty build record.
@@ -308,7 +309,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 - R-EKE6Y: Podman checks refresh in the background when the launcher opens, each host's through
   `POST /api/hosts/{id}/podman-probe`; no read schedules one and nothing gates opening the launcher on them.
 - R-PD32Z: Each local and ssh host's `/api/hosts` entry carries `container_check`, and a check's start and end bump the
-  fleet feed.
+  fleet feed. For a duplicate Farhelm ID refusal include `duplicate_identity` (R-TDJDG) on the check and name a holder
+  only if confirmed from the same host list. Omit the field otherwise.
 - R-1PB86: Turning lingering on requires the opaque target sent with the warning and changes nothing if a fresh check
   finds another machine or account. If the command's identity guard refuses, finish a new check before reporting the
   refusal (409 within the reply bound, R-A7P8K). Within one run of the helm a confirmed warning survives unreadable
@@ -1222,6 +1224,10 @@ test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_that_fails_afte
 
 ### R-Y8CT1: The recipe-place projection
 
+When duplicate Farhelm IDs prevent use of a place, `RecipePlaceView` and its affected `CreationProposal` entries carry
+`duplicate_identity` alongside the refusal. Omit the field otherwise. The raw Farhelm ID and a confirmed holder's
+display name let the GUI distinguish host text from its own words. Neither machine ID nor UID travels in this field.
+
 Keeping the refusal separate lets an unavailable row still explain both its build failure and its artifact freshness. On
 a container host with no job and no recorded failure, unfinished work is a status of its own: a recorded image that was
 never prepared is reported as incomplete preparation, a recorded build or preparation start without a recorded image as
@@ -1287,8 +1293,13 @@ when the latest check could not read the setting. It never carries the machine i
 feed bumps bring a check's start and end to a connected GUI through the hosts collection. The last completed check's
 `check_id` distinguishes checks that finish in the same second.
 
+For a duplicate Farhelm ID refusal, `container_check` also carries `duplicate_identity` with the raw Farhelm ID and the
+current holder's display name if confirmed from the same host list. Omit the field otherwise. This
+`DuplicateIdentityRefusal` contains neither machine ID nor UID.
+
 enforced_by:
 test:crates/farhelm-helm/src/ui_channel_tests.rs::a_container_check_reaches_the_connected_ui_when_it_starts_and_when_it_ends,
+test:crates/farhelm-helm/src/hosts.rs::container_checks_follow_the_current_farhelm_id_holder,
 test:crates/farhelm-helm/src/environment/podman_probe.rs::a_moved_claim_is_announced_before_publication_unlocks
 
 ### R-1PB86: Keep sessions running applies to the account shown

@@ -1211,6 +1211,7 @@ fn checked_container_host(warns: bool) -> CollectionState {
         check_id: Some(1),
         lingering_target: warns.then(|| "shown".into()),
         lingering_unverified: false,
+        duplicate_identity: None,
     });
     registry
 }
@@ -1237,6 +1238,7 @@ fn ready_container_place(warns: bool) -> [CollectionState; 2] {
         building: false,
         reason: None,
         unavailable_reason: None,
+        duplicate_identity: None,
         built_at: None,
         prepared_at: None,
         step: None,

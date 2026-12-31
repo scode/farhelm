@@ -3,7 +3,7 @@ summary = "The helm-GUI API surface: UI channel envelopes, lanes and pushed coll
 depends = ["crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/launch"]
 wire_depends = ["website","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/tensorlake"]
 implements = ["helm-connection","hosts-connection","hosts-provisioning","tensorlake-hosts","agent-cli-approvals","agent-cli-core","notifications-alerts","notifications-notices","environments-credentials","environments-recipes","hosts-ui","file-links","attachments","destructive-consent","settings-and-preferences","feedback-announcements-help","session-identity","agent-cli-environments","agent-cli-launch","agent-integration","desktop-chrome-and-ui","launch-agent-options","launcher-flow","session-creation","session-list","sessions-lifecycle","sessions-restart","direct-agents","session-status-row","session-view","terminal-core","environments-containers","environments-sandbox-sessions","checkouts","open-url-and-tunnels"]
-implements_rules = ["R-GTD84","R-CC2S1","R-6VHWT","R-2P4J5","R-AM5N4","R-CTAZT","R-PPJJJ","R-BBMQG","R-4QCZA","R-AHFM9","R-1QVQG","R-H4WEE","R-W9PAV","R-Z6GFB","R-D5TWK","R-VMD4Q","R-83Q6H"]
+implements_rules = ["R-GTD84","R-ZTSHZ","R-CC2S1","R-6VHWT","R-2P4J5","R-AM5N4","R-CTAZT","R-PPJJJ","R-BBMQG","R-4QCZA","R-AHFM9","R-1QVQG","R-H4WEE","R-W9PAV","R-Z6GFB","R-D5TWK","R-VMD4Q","R-83Q6H"]
 
 [[allowance]]
 file = "CONTRACT.md"
@@ -141,6 +141,11 @@ See `crates/farhelm-proto/src/ui_channel.rs` and its `path` module for the chann
   whether the attempt is running or the last one failed. Automatic probes and internal retries never set it. The running
   state ends however the attempt ends. Superseding the attempt or leaving Unreachable clears the report. Omit it when
   unset and default to absent on receipt. Absence establishes nothing.
+- R-TDJDG: Only the helm supplies `duplicate_identity` on a reply, container check, recipe place or creation proposal.
+  Keep the reported Farhelm ID and display names raw for the GUI. Name only a confirmed current holder. Omit the field
+  when absent and default to absent on receipt. Absence establishes nothing. Keep the plain reason and identify the
+  refusal surface. Only the helm handler's in-process extension supplies the field on a reply. A 500 replacing an
+  oversized response drops it and all markers. Reply Debug omits the field and body.
 - R-R013M: Two helm-only response headers (R-K9Q1A), `x-farhelm-delete-confirm-unconditional` and
   `x-farhelm-delete-confirm-force`, each its own `HelmMarker`, mark a refused single-session Delete that the user can
   override.
@@ -261,6 +266,22 @@ enforced_by: test:crates/farhelm-helm/src/http_contract_tests.rs::host_list_seri
 test:crates/farhelm-helm/src/manager.rs::user_retry_reports_running_then_failed,
 test:crates/farhelm-helm/src/manager.rs::a_hold_clears_a_running_user_retry,
 test:crates/farhelm-helm/src/manager.rs::a_replacement_actor_does_not_inherit_a_user_retry, review
+
+### R-TDJDG: Duplicate Farhelm ID refusals
+
+`Reply`, `ContainerCheckView`, `RecipePlaceView` and `CreationProposal` carry an optional `DuplicateIdentityRefusal`
+alongside the plain reason. Its `surface` identifies Uninstall, a host action (with the refused host's display name) or
+a container check. The reported `identity` and optional `holder_name` travel unescaped so the GUI can show spaces in the
+ID (R-ZTSHZ) without treating an escape as literal host text. An absent holder means the helm could not confirm one.
+
+Only an in-process response extension set by a helm handler can supply the field on a reply (R-K9Q1A). Never infer it
+from peer output or HTTP headers. A 500 replacing an oversized response drops it along with the markers. Debug output
+for a reply omits both the field and the body.
+
+enforced_by:
+test:crates/farhelm-proto/src/ui_channel.rs::a_replys_markers_are_left_out_when_empty_and_round_trip_when_present,
+test:crates/farhelm-proto/src/ui_channel.rs::a_duplicate_refusal_survives_the_channel_but_stays_out_of_debug,
+test:crates/farhelm-proto/src/ui_channel.rs::container_views_omit_absent_duplicates_and_keep_unconfirmed_ones, review
 
 ### R-R013M: Delete confirmations
 

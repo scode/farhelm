@@ -70,8 +70,8 @@ use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
 use axum::response::IntoResponse;
 use farhelm_proto::ui_channel::{
     ANNOUNCEMENTS_KEY, Availability, ClientMessage, Collection, CollectionChanges, CollectionMeta,
-    CollectionState, Command, HelmMarker, KeyedEntry, Lane, LateRename, ListCounts,
-    PREFERENCES_KEY, Reply, SESSION_QUERY_PATH, ServerMessage, SessionQuery,
+    CollectionState, Command, DuplicateIdentityRefusal, HelmMarker, KeyedEntry, Lane, LateRename,
+    ListCounts, PREFERENCES_KEY, Reply, SESSION_QUERY_PATH, ServerMessage, SessionQuery,
 };
 // `Method` alone is axum's, the router's method; this is the command's.
 use farhelm_proto::ui_channel::Method as WireMethod;
@@ -971,6 +971,7 @@ impl Channel {
                 Reply {
                     id,
                     status: StatusCode::BAD_REQUEST.as_u16(),
+                    duplicate_identity: None,
                     markers: Vec::new(),
                     body: Some(Value::String(message)),
                 }
@@ -1005,6 +1006,7 @@ impl Channel {
         let reply = |status: StatusCode, body: Option<Value>| Reply {
             id: command.id,
             status: status.as_u16(),
+            duplicate_identity: None,
             markers: Vec::new(),
             body,
         };
@@ -1050,6 +1052,9 @@ struct Routed {
     question_expiries: Option<crate::askpass::QuestionExpiries>,
     /// The helm-only markers among the response's headers ([`markers`]).
     markers: Vec<HelmMarker>,
+    /// Only the in-process handler can supply raw identity fields. Never infer
+    /// them from the body or headers, which can contain text from a peer.
+    duplicate_identity: Option<DuplicateIdentityRefusal>,
     body: Bytes,
 }
 
@@ -1060,6 +1065,7 @@ impl Routed {
             id,
             status: self.status.as_u16(),
             markers: self.markers,
+            duplicate_identity: self.duplicate_identity,
             body: reply_body(&self.body),
         }
     }
@@ -1068,7 +1074,7 @@ impl Routed {
 /// Run one request through the router and collect its reply.
 ///
 /// A body too large to relay turns the reply into a 500 of the channel's own,
-/// which carries no markers: they described the response that was dropped.
+/// which carries neither the original markers nor the dropped refusal's identity.
 async fn route(router: axum::Router, request: Request<Body>) -> Routed {
     let mut response = match router.oneshot(request).await {
         Ok(response) => response,
@@ -1076,6 +1082,9 @@ async fn route(router: axum::Router, request: Request<Body>) -> Routed {
     };
     let status = response.status();
     let markers = markers(response.headers());
+    let duplicate_identity = response
+        .extensions_mut()
+        .remove::<DuplicateIdentityRefusal>();
     let question_expiries = response
         .extensions_mut()
         .remove::<crate::askpass::QuestionExpiries>();
@@ -1083,12 +1092,14 @@ async fn route(router: axum::Router, request: Request<Body>) -> Routed {
         Ok(body) => Routed {
             status,
             question_expiries,
+            duplicate_identity,
             markers,
             body,
         },
         Err(error) => Routed {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             question_expiries: None,
+            duplicate_identity: None,
             markers: Vec::new(),
             body: Bytes::from(format!("the reply could not be relayed: {error}")),
         },

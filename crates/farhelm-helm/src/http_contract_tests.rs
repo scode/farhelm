@@ -325,6 +325,7 @@ fn host_list_body() -> serde_json::Value {
     // set somewhere. The rest leave `container_check` out, as a sandbox or
     // container host always does.
     hosts[0].container_check = Some(farhelm_proto::ui_channel::ContainerCheckView {
+        duplicate_identity: None,
         checked_at: Some(1_700_000_200),
         refreshing: true,
         usable: true,
@@ -335,6 +336,7 @@ fn host_list_body() -> serde_json::Value {
         lingering_unverified: false,
     });
     hosts[1].container_check = Some(farhelm_proto::ui_channel::ContainerCheckView {
+        duplicate_identity: None,
         checked_at: Some(1_700_000_300),
         refreshing: false,
         usable: false,
@@ -345,6 +347,7 @@ fn host_list_body() -> serde_json::Value {
         lingering_unverified: false,
     });
     hosts[8].container_check = Some(farhelm_proto::ui_channel::ContainerCheckView {
+        duplicate_identity: None,
         checked_at: Some(1_700_000_400),
         refreshing: false,
         usable: true,
@@ -353,6 +356,24 @@ fn host_list_body() -> serde_json::Value {
         check_id: Some(3),
         lingering_target: Some("a".repeat(64)),
         lingering_unverified: true,
+    });
+    // A refused check needs the raw fields alongside the HTTP explanation.
+    // The other checks pin omission when no identity is in dispute.
+    let duplicate = farhelm_proto::ui_channel::DuplicateIdentityRefusal {
+        identity: "identity2".into(),
+        holder_name: Some("host2".into()),
+        surface: farhelm_proto::ui_channel::DuplicateIdentitySurface::ContainerCheck,
+    };
+    hosts[6].container_check = Some(farhelm_proto::ui_channel::ContainerCheckView {
+        reason: Some(crate::manager::duplicate_refusal_text(&duplicate)),
+        duplicate_identity: Some(duplicate),
+        checked_at: None,
+        refreshing: false,
+        usable: false,
+        lingering_command: None,
+        check_id: None,
+        lingering_target: None,
+        lingering_unverified: false,
     });
     // An ordinary SSH host's own credential choices, every field set somewhere.
     // The local host and environment hosts leave `credentials` out.

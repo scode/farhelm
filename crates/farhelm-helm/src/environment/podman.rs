@@ -269,25 +269,25 @@ impl Podman {
         &self,
         audience: ProbeAudience,
     ) -> anyhow::Result<Vec<EnvironmentPlace>> {
-        Ok(self
-            .0
-            .store
-            .list_hosts()
-            .await?
-            .into_iter()
+        let rows = self.0.store.list_hosts().await?;
+        Ok(rows
+            .iter()
             .filter(|row| row.kind.can_host_environments())
             .map(|row| {
-                let reason = match self.0.places.view_for(&row, audience) {
-                    Ok(view) if view.usable => None,
-                    Ok(view) => Some(
-                        view.reason
-                            .unwrap_or_else(|| "this host needs a Podman check".into()),
-                    ),
-                    Err(_) => Some("this host cannot run containers".into()),
-                };
+                let (reason, duplicate_identity) =
+                    match self.0.places.view_for(row, &rows, audience) {
+                        Ok(view) if view.usable => (None, None),
+                        Ok(view) => (
+                            view.reason
+                                .or_else(|| Some("this host needs a Podman check".into())),
+                            view.duplicate_identity,
+                        ),
+                        Err(_) => (Some("this host cannot run containers".into()), None),
+                    };
                 EnvironmentPlace {
                     place: Place::PodmanHost(row.id),
                     reason,
+                    duplicate_identity,
                     creation: Default::default(),
                 }
             })

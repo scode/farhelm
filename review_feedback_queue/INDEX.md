@@ -4576,9 +4576,6 @@ consequences.
 - [`session-retargets-immutable-host-advice.md`](session-retargets-immutable-host-advice.md) — A session action or
   creation on a host with a changed or missing identity can suggest remedies absent from Hosts.
 
-- [`removed-duplicate-session-refusal.md`](removed-duplicate-session-refusal.md) — An attempted launch after removing a
-  duplicate can still say the deleted entry holds the machine.
-
 - [`credentials-discard-unseen-press.md`](credentials-discard-unseen-press.md) — A press begun on empty space as a
   refused save brings Discard back can still discard the unsaved choices.
 

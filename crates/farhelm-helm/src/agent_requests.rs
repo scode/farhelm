@@ -2232,7 +2232,7 @@ async fn create_for_agent(
             .agent_kind()
             .requires_goal_inspection()
     {
-        let (claim, _) = crate::sessions::host_client(state, resolved.host)?;
+        let (claim, _) = crate::sessions::host_client(state, resolved.host).await?;
         if let Some(error) = template_host_moved(
             resolved.template_identity.as_deref(),
             &claim,
@@ -2270,7 +2270,7 @@ async fn create_for_agent(
             );
             let launch = normalize_launch_workspace_trust(state, launch, destination).await?;
             if launch.pins_approval_cwd() {
-                let (claim, client) = crate::sessions::host_client(state, resolved.host)?;
+                let (claim, client) = crate::sessions::host_client(state, resolved.host).await?;
                 crate::precondition::incarnation_holds(&claim, composition_incarnation)?;
                 composition_incarnation = Some(claim.incarnation);
                 launch
@@ -2417,7 +2417,7 @@ async fn create_checkout_for_agent(
     intent_key: Option<String>,
     request_identity: Option<String>,
 ) -> anyhow::Result<AgentReply> {
-    let (claim, client) = crate::sessions::host_client(state, resolved.host)?;
+    let (claim, client) = crate::sessions::host_client(state, resolved.host).await?;
     if let Some(error) = template_host_moved(
         resolved.template_identity.as_deref(),
         &claim,
@@ -2946,7 +2946,7 @@ async fn approve_launch(
     let goal_consent = if let Some(named) = named_start
         && launch.agent_kind().requires_goal_inspection()
     {
-        let (claim, client) = crate::sessions::host_client(state, host)?;
+        let (claim, client) = crate::sessions::host_client(state, host).await?;
         crate::precondition::incarnation_holds(&claim, target_before)?;
         authorize(
             approval
@@ -3460,7 +3460,7 @@ async fn agent_restart(
             return Err(anyhow::Error::new(changed()));
         }
         check_card_launch(state, target.host, &shown).await?;
-        let (current, _) = crate::sessions::host_client(state, target.host)?;
+        let (current, _) = crate::sessions::host_client(state, target.host).await?;
         crate::precondition::incarnation_holds(&current, Some(claim.incarnation))
     };
     authorize(ApprovalAction::Restart {
@@ -3620,7 +3620,7 @@ async fn dispatch_agent_create(
     // The claim and the client come from ONE read, which is what lets every
     // write the create goes on to make revalidate against the connection it
     // was actually sent on (see `sessions::host_client`).
-    let (claim, client) = crate::sessions::host_client(state, resolved.host)?;
+    let (claim, client) = crate::sessions::host_client(state, resolved.host).await?;
     crate::precondition::incarnation_holds(&claim, dispatch.expected_incarnation)?;
     let host_name = resolved.host_name.as_str();
     if let Some(refusal) =
@@ -4895,7 +4895,7 @@ async fn clone_for_agent(
     let (host, host_name) = resolve_host(state, origin, target_host).await?;
     let mut cwd = request.cwd.unwrap_or(source.cwd);
     check_launch_folder(&cwd)?;
-    let (claim, client) = crate::sessions::host_client(state, host)?;
+    let (claim, client) = crate::sessions::host_client(state, host).await?;
     // The source's words must be vouched for before changing any of them.
     // Otherwise normalization could erase the mismatch a forged source
     // relies on to smuggle a different command under safe-looking choices.
@@ -4954,7 +4954,7 @@ async fn clone_for_agent(
             "the source session's owner changed while it was being read; run discovery again before retrying the clone".to_string(),
         )));
     }
-    let (current_claim, _) = crate::sessions::host_client(state, host)?;
+    let (current_claim, _) = crate::sessions::host_client(state, host).await?;
     crate::precondition::incarnation_holds(&current_claim, Some(claim.incarnation))?;
     // See `create_for_agent`'s own note on why both logged values are safe.
     info!(
@@ -5462,10 +5462,11 @@ async fn launch_environment_for_agent(
                     .to_string(),
             )
         })?;
+    // Some reasons are whole sentences that already end in a period.
     let unavailable = |reason: &str| {
         crate::SupervisorError::helm(
             ErrorKind::Unavailable,
-            format!("{reason}; nothing was started"),
+            format!("{}; nothing was started", reason.trim_end_matches('.')),
         )
     };
     if let Some(reason) = &available.reason {
@@ -5631,7 +5632,7 @@ async fn launch_environment_for_agent(
     // The new host normally has a published connection by now. If it was
     // lost in the moments since, the reply keeps the entry prefix and marks
     // itself stale rather than naming a host it cannot vouch for.
-    let claim = match crate::sessions::host_client(state, accepted.host_id) {
+    let claim = match crate::sessions::host_client(state, accepted.host_id).await {
         Ok((claim, _)) => claim,
         Err(_) => crate::manager::SessionClaim {
             host: accepted.host_id,
@@ -6474,7 +6475,9 @@ mod tests {
         let (client_side, peer) = tokio::io::duplex(64 * 1024);
         let _seen = spawn_create_responder(peer, None);
         let (h, local, remote) = creating_fleet(client_side, vec![session("asker", 1)]).await;
-        let (claim, _) = crate::sessions::host_client(&h.state, remote).unwrap();
+        let (claim, _) = crate::sessions::host_client(&h.state, remote)
+            .await
+            .unwrap();
         let bare = full_id(&h, local, "x");
         let expected = SessionRef::new(&claim.entry_uuid, &bare)
             .unwrap()
@@ -8813,7 +8816,7 @@ mod tests {
             if kind == ErrorKind::RestartNeedsStopConsent {
                 // A status change mustn't invalidate the approved launch.
                 target.status = SessionStatus::Running;
-                let (claim, _) = crate::sessions::host_client(&h.state, local).unwrap();
+                let (claim, _) = crate::sessions::host_client(&h.state, local).await.unwrap();
                 crate::sessions::record_session(&h.state, &claim, &target).await;
                 assert!(
                     h.store
@@ -11558,12 +11561,14 @@ mod tests {
     /// The remediation for version skew can name the host a second time.
     /// Both mentions must use the alias. After a sign-in question the
     /// refusal still names the host, but only Hosts gets the SSH evidence.
+    /// A duplicate names both entries as listed and spells out spaces in
+    /// the ID even though the agent gets only the plain-text explanation.
     #[farhelm_testtrace::test]
     async fn a_refusal_about_an_aliased_host_keeps_its_address_and_sign_in_output_back() {
         let (builder, remote) = FleetBuilder::new()
             .await
             .local(HostScript {
-                identity: Some("identity-local".to_string()),
+                identity: Some("prod 1".to_string()),
                 sessions: vec![session("asker", 1)],
                 ..HostScript::default()
             })
@@ -11652,6 +11657,17 @@ mod tests {
         );
         assert!(!unsigned.contains("private"), "{unsigned}");
         assert!(!unsigned.contains("user@builder"), "{unsigned}");
+
+        let duplicate = crate::manager::HostState::Duplicate {
+            twin: local,
+            identity: "prod 1".into(),
+        };
+        assert!(h.manager.hold_connection(remote, duplicate).await);
+        assert!(h.manager.status(remote).unwrap().client.is_none());
+        assert_eq!(
+            refusal().await,
+            r#"Request refused, so nothing was queued. "Build box" reported Farhelm ID "prod<U+0020>1", which matches the ID of "Local (this machine)". Resolve the conflict in the Hosts panel in the main window."#
+        );
     }
 
     /// Spec: once a host is aliased, its RAW destination stops resolving —
@@ -12378,6 +12394,7 @@ mod tests {
                 .expect("the source starts on the asking host");
         assert_eq!(old_claim.host, local, "the fixture starts with one owner");
         let (new_claim, _) = crate::sessions::host_client(&h.state, remote)
+            .await
             .expect("the destination host is connected");
 
         // The first two list requests are the fleet's initial refreshes.
@@ -12600,7 +12617,9 @@ mod tests {
         h.await_refreshed(local).await;
         h.await_refreshed(remote).await;
         trust_without_asking(&h).await;
-        let (creating_claim, _) = crate::sessions::host_client(&h.state, remote).unwrap();
+        let (creating_claim, _) = crate::sessions::host_client(&h.state, remote)
+            .await
+            .unwrap();
         assert!(
             creating_claim.identity.is_none(),
             "premise: no installation identity"
@@ -13805,7 +13824,9 @@ mod tests {
         let mut resolved = resolve_agent_create(&h.state, origin, AgentScope::Fleet, &request)
             .await
             .unwrap();
-        let (claim, client) = crate::sessions::host_client(&h.state, resolved.host).unwrap();
+        let (claim, client) = crate::sessions::host_client(&h.state, resolved.host)
+            .await
+            .unwrap();
         let launch = normalize_launch_workspace_trust(
             &h.state,
             resolved.resolution.launch,
@@ -19487,6 +19508,7 @@ mod tests {
                 .map(|host| crate::environment::EnvironmentPlace {
                     place: farhelm_proto::Place::PodmanHost(*host),
                     reason: None,
+                    duplicate_identity: None,
                     creation: Default::default(),
                 })
                 .into_iter()

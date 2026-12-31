@@ -193,6 +193,7 @@ impl FakeHelm {
             panic!("the fake helm cannot answer unknown or out-of-order command {id}");
         };
         let reply = Reply {
+            duplicate_identity: None,
             id,
             status,
             markers,

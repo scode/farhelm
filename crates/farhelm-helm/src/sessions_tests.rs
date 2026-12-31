@@ -157,7 +157,7 @@ mod captured_create_history {
             .await;
         let host = rest_harness::local_id(&h.store).await;
         h.await_refreshed(host).await;
-        let (claim, _) = create_target(&h.state, Some(host)).unwrap();
+        let (claim, _) = create_target(&h.state, Some(host)).await.unwrap();
         let before = snapshot(&h).await;
         let agent = CreateAcceptance {
             origin: super::super::CreateOrigin::Agent {
@@ -268,7 +268,7 @@ mod captured_create_history {
         let h = builder.start().await;
         h.await_refreshed_as(host, "history-a", 0).await;
         h.await_refreshed_as(other, "history-other", 0).await;
-        let (claim, client) = create_target(&h.state, Some(host)).unwrap();
+        let (claim, client) = create_target(&h.state, Some(host)).await.unwrap();
         let reply = client
             .create_session("~", "agent", None, 80, 24)
             .await
@@ -319,7 +319,7 @@ mod captured_create_history {
             "current-claim replay stays deduplicated"
         );
 
-        let (other_claim, _) = create_target(&h.state, Some(other)).unwrap();
+        let (other_claim, _) = create_target(&h.state, Some(other)).await.unwrap();
         for index in 1..=100 {
             let mut session = rest_harness::session(&format!("other-{index}"), index);
             session.creation_seq = Some(index as u64);
@@ -362,7 +362,7 @@ mod captured_create_history {
         }
         adopt(&h, host, "history-b").await;
         adopt(&h, host, "history-a").await;
-        let (current, _) = create_target(&h.state, Some(host)).unwrap();
+        let (current, _) = create_target(&h.state, Some(host)).await.unwrap();
         assert_eq!(current.identity, claim.identity);
         assert_eq!(current.entry_uuid, claim.entry_uuid);
         assert_ne!(current.incarnation, claim.incarnation);
@@ -438,7 +438,7 @@ mod captured_create_history {
             .await;
         let host = rest_harness::local_id(&h.store).await;
         h.await_refreshed(host).await;
-        let (claim, _) = create_target(&h.state, Some(host)).unwrap();
+        let (claim, _) = create_target(&h.state, Some(host)).await.unwrap();
         assert!(
             claim.identity.is_some(),
             "premise: history has durable identity"
@@ -575,7 +575,7 @@ async fn only_user_checkouts_teach_global_repository_history() {
         !h.manager.status(host).unwrap().is_session_owned,
         "fixture premise: a host added for continued use"
     );
-    let (claim, _) = host_client(&h.state, host).unwrap();
+    let (claim, _) = host_client(&h.state, host).await.unwrap();
     let user_repo = farhelm_proto::parse_github_repo("acme/user").unwrap();
     let agent = CreateOrigin::Agent {
         agent_wrapper_supplied: false,
@@ -775,6 +775,7 @@ async fn assert_new_environment_checkout(root: Option<&'static str>, canonical_r
             .codex_trust
     );
     let refused = super::create_target(&h.state, Some(owned))
+        .await
         .err()
         .expect("owned destination refused");
     assert_eq!(
@@ -898,7 +899,7 @@ async fn replace_with_on_a_session_owned_host_wakes_trash_for_an_archived_source
         fleet.edit(host, |script| {
             script.sessions.retain(|session| session.id != "source")
         });
-        let (claim, _) = crate::sessions::host_client(&state, host).unwrap();
+        let (claim, _) = crate::sessions::host_client(&state, host).await.unwrap();
         state
             .manager
             .forget_session(&claim, "source")
@@ -2747,7 +2748,9 @@ async fn delete_session_happy_path_returns_200_with_the_archive_fact() {
             .expect("waiting for the fixture to receive Delete")
             .expect("the fixture received Delete");
         let host = rest_harness::local_id(&harness.store).await;
-        let (claim, _) = crate::sessions::host_client(&harness.state, host).unwrap();
+        let (claim, _) = crate::sessions::host_client(&harness.state, host)
+            .await
+            .unwrap();
         harness
             .manager
             .forget_session(&claim, "sess-1")
@@ -4914,7 +4917,9 @@ impl LateOperation {
         harness
             .fleet
             .edit(host, |script| script.sessions.retain(|s| s.id != "sess-1"));
-        let (claim, _) = crate::sessions::host_client(&harness.state, host).unwrap();
+        let (claim, _) = crate::sessions::host_client(&harness.state, host)
+            .await
+            .unwrap();
         harness
             .manager
             .forget_session(&claim, "sess-1")
@@ -9830,7 +9835,7 @@ async fn a_create_that_lost_its_answer_may_still_start() {
                         .set_checkout_root(None, "/checkouts")
                         .await
                         .unwrap();
-                    let (claim, _) = super::create_target(&harness.state, None).unwrap();
+                    let (claim, _) = super::create_target(&harness.state, None).await.unwrap();
                     let config = harness.store.resolve_checkout_config(None).await.unwrap();
                     body["cwd"] = serde_json::json!("/checkouts/bar-1");
                     body["github_checkout"] = serde_json::json!({
@@ -13988,15 +13993,158 @@ async fn a_stop_refused_on_a_down_host_is_not_delivered_when_it_returns() {
     peer.await.unwrap();
 }
 
+/// A different entry may hold the ID by the time someone clicks Stop.
+/// The desktop needs raw values, HTTP and agent callers need one visible
+/// spelling, and transfers must leave the comparison to Hosts.
+#[farhelm_testtrace::test]
+async fn duplicate_session_refusal_names_only_the_current_holder() {
+    use crate::manager::HostState;
+    use farhelm_proto::ui_channel::{DuplicateIdentityRefusal, DuplicateIdentitySurface};
+    use rest_harness::{FleetBuilder, HostScript};
+
+    let (builder, former) = FleetBuilder::new()
+        .await
+        .local(HostScript {
+            identity: Some("prod 1".into()),
+            ..Default::default()
+        })
+        .await
+        .ssh(
+            "former",
+            HostScript {
+                identity: Some("different".into()),
+                ..Default::default()
+            },
+        )
+        .await;
+    let (builder, host) = builder
+        .ssh(
+            "build",
+            HostScript {
+                identity: Some("original".into()),
+                sessions: vec![rest_harness::session("owned", 100)],
+                ..Default::default()
+            },
+        )
+        .await;
+    let h = builder.start().await;
+    let local = rest_harness::local_id(&h.store).await;
+    for id in [local, former, host] {
+        h.await_refreshed(id).await;
+    }
+    let duplicate = HostState::Duplicate {
+        twin: former,
+        identity: "prod 1".into(),
+    };
+    assert!(h.manager.hold_connection(host, duplicate).await);
+    assert!(h.manager.status(host).unwrap().client.is_none());
+    assert_eq!(h.manager.status(former).unwrap().name, "former");
+    let rows = h.store.list_hosts().await.unwrap();
+    assert!(
+        rows.iter()
+            .any(|row| row.id == local && row.host_identity.as_deref() == Some("prod 1"))
+    );
+    assert!(
+        h.store
+            .has_cached_session(&store::SessionKey::new(host, "owned"))
+            .await
+            .unwrap()
+    );
+
+    for suffix in [
+        "stop",
+        "files/stat",
+        "files/download",
+        "attachments?filename=file",
+    ] {
+        let body = if suffix == "stop" {
+            "{}"
+        } else {
+            r#"{"path":"file"}"#
+        };
+        let request = axum::http::Request::post(
+            h.session_uri(host, &format!("/api/sessions/owned/{suffix}")),
+        )
+        .header("host", "127.0.0.1:7433")
+        .header("content-type", "application/json")
+        .header("content-length", body.len())
+        .body(axum::body::Body::from(body))
+        .unwrap();
+        let response = tower::ServiceExt::oneshot(h.router(), request)
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::CONFLICT,
+            "{suffix}"
+        );
+        let raw = response
+            .extensions()
+            .get::<DuplicateIdentityRefusal>()
+            .cloned();
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let text = std::str::from_utf8(&body).unwrap();
+        assert!(
+            text.contains("Hosts panel in the main window"),
+            "{suffix}: {text}"
+        );
+        assert!(!text.contains("former"), "{suffix}: {text}");
+        if suffix == "stop" {
+            let raw = raw.unwrap();
+            assert_eq!(raw.identity, "prod 1");
+            assert_eq!(raw.holder_name.as_deref(), Some("Local (this machine)"));
+            assert!(
+                matches!(raw.surface, DuplicateIdentitySurface::HostAction { host_name } if host_name == "build")
+            );
+            assert_eq!(
+                text,
+                r#"Request refused, so nothing was queued. "build" reported Farhelm ID "prod<U+0020>1", which matches the ID of "Local (this machine)". Resolve the conflict in the Hosts panel in the main window."#
+            );
+            assert_eq!(
+                text,
+                super::session_refusal_for_test(&h.manager, host).await
+            );
+        } else {
+            assert!(raw.is_none());
+            assert!(
+                text.contains("The session's host reported a Farhelm ID") && !text.contains("<U+"),
+                "{suffix}: {text}"
+            );
+        }
+    }
+}
+
+/// A connection can change between preflight and a grouped Stop or
+/// background launch. Its failure reaches the GUI without structured
+/// fields, even if the original routing error had an ID and holder.
+#[test]
+fn duplicate_background_failures_leave_the_escaped_id_in_hosts() {
+    let error = anyhow::Error::new(super::duplicate_action(
+        "build",
+        store::HostKind::Ssh,
+        "prod 1",
+        Some("owner".into()),
+    ))
+    .context("starting");
+    assert!(format!("{error:#}").contains("prod<U+0020>1"));
+    let message = super::background_failure(&error);
+    assert!(message.contains("matched another entry") && message.contains("Hosts panel"));
+    assert!(!message.contains("<U+") && !message.contains("owner"));
+    assert_eq!(
+        super::background_failure(&anyhow::anyhow!("offline").context("starting")),
+        "starting: offline"
+    );
+}
+
 /// Even states with no cached session need a useful refusal for creates.
 /// Check the words and evidence separately from the diagnostic phase. The
 /// stopped and suspended cases below also exercise each kind of machine.
-#[farhelm_testtrace::test]
-async fn refusal_text_names_every_non_connected_state() {
+#[test]
+fn refusal_text_names_every_non_connected_state() {
     use crate::manager::{HostState, UnreachableCause};
 
-    let h = rest_harness::idle_helm().await;
-    assert!(h.manager.status(7).is_none(), "the duplicate lost its twin");
     let cases = [
         (HostState::SignInNeeded, "needs SSH sign-in", "Sign in"),
         (
@@ -14102,7 +14250,7 @@ async fn refusal_text_names_every_non_connected_state() {
                 twin: 7,
                 identity: "identity-shared".to_string(),
             },
-            "same machine",
+            r#"Farhelm ID "identity-shared""#,
             "another entry",
         ),
         (
@@ -14114,7 +14262,7 @@ async fn refusal_text_names_every_non_connected_state() {
         ),
     ];
     for (state, words, detail) in cases {
-        let text = super::refusal_text(&h.manager, "Build box", store::HostKind::Ssh, &state);
+        let text = super::refusal_text("Build box", store::HostKind::Ssh, &state, None);
         if matches!(state, HostState::IdentityMismatch { .. }) {
             assert!(
                 !text.contains("identity-old") && !text.contains("identity-new"),
@@ -14154,16 +14302,15 @@ async fn refusal_text_names_every_non_connected_state() {
 
 /// A stopped remote supervisor needs action. The refusal must send the user
 /// to the host's Update command even though background probes continue.
-#[farhelm_testtrace::test]
-async fn stopped_remote_refusal_points_to_update_in_hosts() {
+#[test]
+fn stopped_remote_refusal_points_to_update_in_hosts() {
     use crate::manager;
 
     let state = manager::HostState::Unreachable {
         cause: manager::UnreachableCause::RemoteSupervisorStopped,
         last_error: "no supervisor is running".into(),
     };
-    let h = rest_harness::idle_helm().await;
-    let text = super::refusal_text(&h.manager, "Build box", crate::store::HostKind::Ssh, &state);
+    let text = super::refusal_text("Build box", crate::store::HostKind::Ssh, &state, None);
     for part in [
         "Farhelm isn't running",
         "Update",
@@ -14179,12 +14326,10 @@ async fn stopped_remote_refusal_points_to_update_in_hosts() {
 /// container is not a Tensorlake sandbox and the GUI shows this detail as it
 /// is (a real container run read "Tensorlake sandbox" for a paused container).
 /// A failed resume replaces the generic remedy with the actual failure.
-#[farhelm_testtrace::test]
-async fn a_suspended_hosts_refusal_is_worded_by_its_provider() {
+#[test]
+fn a_suspended_hosts_refusal_is_worded_by_its_provider() {
     use crate::manager::HostState;
     use store::HostKind;
-    let h = rest_harness::idle_helm().await;
-
     let suspended = |resume_failed: Option<&str>| HostState::Suspended {
         observed_at: 0,
         suspension: None,
@@ -14209,12 +14354,12 @@ async fn a_suspended_hosts_refusal_is_worded_by_its_provider() {
         ),
     ] {
         assert_eq!(
-            super::refusal_text(&h.manager, "Build box", kind, &suspended(None)),
+            super::refusal_text("Build box", kind, &suspended(None), None),
             refused(resumable),
             "{kind:?}"
         );
         assert_eq!(
-            super::refusal_text(&h.manager, "Build box", kind, &suspended(Some("quota"))),
+            super::refusal_text("Build box", kind, &suspended(Some("quota")), None),
             refused(failed),
             "{kind:?}, resume failed"
         );
@@ -14223,12 +14368,10 @@ async fn a_suspended_hosts_refusal_is_worded_by_its_provider() {
 
 /// A stopped host needs a start, even though the button says Resume. Name
 /// the right machine without losing the cause of a failed automatic start.
-#[farhelm_testtrace::test]
-async fn a_stopped_hosts_refusal_names_the_machine_remedy_and_start_failure() {
+#[test]
+fn a_stopped_hosts_refusal_names_the_machine_remedy_and_start_failure() {
     use crate::manager::HostState;
     use store::HostKind;
-    let h = rest_harness::idle_helm().await;
-
     for (kind, machine) in [
         (HostKind::Tensorlake, "Tensorlake sandbox"),
         (HostKind::Podman, "container"),
@@ -14236,10 +14379,10 @@ async fn a_stopped_hosts_refusal_names_the_machine_remedy_and_start_failure() {
     ] {
         let refusal = |start_failed| {
             super::refusal_text(
-                &h.manager,
                 "Build box",
                 kind,
                 &HostState::Stopped { start_failed },
+                None,
             )
         };
         let prefix = format!(
@@ -14255,7 +14398,7 @@ async fn a_stopped_hosts_refusal_names_the_machine_remedy_and_start_failure() {
 
 /// The routing snapshot must name the entry as Hosts does and keep the
 /// kind that determines which remedies actually exist. A duplicate should
-/// still name its twin without assuming deleting it is safe.
+/// name the confirmed holder without assuming deleting it is safe.
 #[farhelm_testtrace::test]
 async fn a_hosts_status_names_the_provider_its_kind_records() {
     use farhelm_proto::ProviderKind;
@@ -14301,7 +14444,7 @@ async fn a_hosts_status_names_the_provider_its_kind_records() {
                 recorded: "old".into(),
             },
         ] {
-            let refusal = super::refusal_text(&h.manager, &status.name, status.kind, &state);
+            let refusal = super::refusal_text(&status.name, status.kind, &state, None);
             assert!(
                 refusal.contains(name) && !refusal.contains("destination"),
                 "{refusal}"
@@ -14312,13 +14455,13 @@ async fn a_hosts_status_names_the_provider_its_kind_records() {
     // Removing a sandbox host can destroy the sandbox. Only Hosts can
     // give advice specific to the current pair of entries.
     let refusal = super::refusal_text(
-        &h.manager,
         "Build box",
         store::HostKind::Ssh,
         &crate::manager::HostState::Duplicate {
             twin: sandbox,
             identity: "shared".into(),
         },
+        Some("Status sandbox"),
     );
     for expected in ["Build box", "Status sandbox", "Hosts"] {
         assert!(refusal.contains(expected), "{refusal}");
@@ -15100,7 +15243,7 @@ async fn a_create_with_another_entries_suffix_returns_its_own_prefix() {
                 .unwrap()
         );
         let result: serde_json::Value = if disconnect {
-            let (claim, client) = create_target(&harness.state, Some(creator)).unwrap();
+            let (claim, client) = create_target(&harness.state, Some(creator)).await.unwrap();
             let reply = client
                 .create_session("/work", "agent", None, 80, 24)
                 .await
@@ -17411,7 +17554,7 @@ async fn create_with_valid_github_repo_without_a_root_points_to_settings() {
     let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
     let (observe, peer) = silent_supervisor(peer_side);
     let harness = rest_harness::spliced_helm(client_side).await;
-    let (claim, _) = super::create_target(&harness.state, None).unwrap();
+    let (claim, _) = super::create_target(&harness.state, None).await.unwrap();
     let preview = serde_json::json!({
         "canonical_root": "/old-root", "basename": "bar-1", "cwd": "/old-root/bar-1",
         "config_revision": 1, "host": claim.host.to_string(), "incarnation": claim.incarnation,
@@ -17542,7 +17685,7 @@ async fn fresh_rest_reconciliation_precedes_mutable_resolution_and_binds_install
         }
     });
     let harness = rest_harness::spliced_helm(client_side).await;
-    let (claim, _) = super::create_target(&harness.state, None).unwrap();
+    let (claim, _) = super::create_target(&harness.state, None).await.unwrap();
     harness
         .store
         .set_checkout_root(None, "/current-root")
@@ -17691,7 +17834,7 @@ async fn fresh_local_refusals_require_durable_proof() {
                 .await
                 .unwrap();
             let config = harness.store.resolve_checkout_config(None).await.unwrap();
-            let (claim, _) = super::create_target(&harness.state, None).unwrap();
+            let (claim, _) = super::create_target(&harness.state, None).await.unwrap();
             assert!(
                 harness
                     .store
@@ -17907,7 +18050,7 @@ async fn fresh_local_refusal_recovers_a_concurrent_winner_after_settings_change(
         config.codex_trust,
         "the first composed launch must start with trust enabled"
     );
-    let (claim, _) = super::create_target(&harness.state, None).unwrap();
+    let (claim, _) = super::create_target(&harness.state, None).await.unwrap();
     let mut request = serde_json::json!({
         "cwd": "", "launch": {"harness": "codex", "permissions": "guarded", "workspace_trust": false},
         "github_checkout": {"repo": "acme/bar", "preview": {
@@ -18017,7 +18160,7 @@ async fn fresh_create_refuses_a_contradictory_cwd() {
         .await
         .unwrap();
     let config = harness.store.resolve_checkout_config(None).await.unwrap();
-    let (claim, _) = super::create_target(&harness.state, None).unwrap();
+    let (claim, _) = super::create_target(&harness.state, None).await.unwrap();
     for (selector, value) in [
         (
             "command",
@@ -18126,7 +18269,7 @@ async fn github_repository_rest_preserves_recents_offline() {
     harness
         .await_state(host, |state| state.phase() == "unreachable-reprobing")
         .await;
-    assert!(super::host_client(&harness.state, host).is_err());
+    assert!(super::host_client(&harness.state, host).await.is_err());
     let (status, text) = get_json(&harness, "/api/github-repositories").await;
     assert_eq!(status, axum::http::StatusCode::OK, "{text}");
     let response: Vec<farhelm_proto::GithubRepo> = serde_json::from_value(text).unwrap();

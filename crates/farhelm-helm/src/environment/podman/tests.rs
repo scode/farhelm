@@ -535,7 +535,7 @@ async fn cached_probe_errors_keep_command_output_in_the_gui() {
         let desktop = reason(provider.places_for_gui().await.unwrap());
         assert!(desktop.contains("private-marker"), "{desktop}");
         assert_eq!(
-            provider.0.places.view(&row).unwrap().reason.unwrap(),
+            provider.0.places.view(&row, &[]).unwrap().reason.unwrap(),
             desktop
         );
         let admission = reason(provider.places().await.unwrap());

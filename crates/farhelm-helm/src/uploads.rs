@@ -38,7 +38,7 @@
 use crate::client::UploadGuard;
 use crate::manager::activity::MutationGuard;
 use crate::manager::peer_text;
-use crate::sessions::{resolve_session_ref, route_active_session};
+use crate::sessions::{resolve_session_ref, route_stream};
 use crate::{AppState, SupervisorError, http_error};
 use axum::extract::{Path as AxPath, Query, State};
 use axum::response::IntoResponse;
@@ -284,9 +284,7 @@ async fn relay_body(
     // refused with that host's state named, not half-relayed and then
     // abandoned.
     let key = resolve_session_ref(state, id).await.map_err(http_error)?;
-    let (_claim, client) = route_active_session(state, &key)
-        .await
-        .map_err(http_error)?;
+    let (_claim, client) = route_stream(state, &key).await.map_err(http_error)?;
     // A drop counts before the path reaches terminal input. Keep the host
     // awake through publication, including a wait for upload credit.
     let activity = state.manager.activity().mutation(key.host);

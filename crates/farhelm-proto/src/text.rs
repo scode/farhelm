@@ -11,9 +11,10 @@
 //!
 //! There are two answers, because there are two questions (R-99X1Y):
 //!
-//! - Text that is SHOWN goes through [`shown_chars`] (or [`escaped`], built on
-//!   it). It reads the whole string and spells out everything that draws as
-//!   nothing, except the selector inside a real emoji (R-07RYQ).
+//! - Ordinary text that is SHOWN goes through [`shown_chars`] (or [`escaped`],
+//!   built on it). It reads the whole string and spells out everything that
+//!   draws as nothing, except the selector inside a real emoji (R-07RYQ).
+//!   Identities the reader compares get the stricter [`escaped_identity`].
 //! - A value that is REFUSED, stripped, or written to a log is judged one
 //!   character at a time by [`is_presentation_unsafe`], a narrower set that
 //!   leaves variation selectors alone.
@@ -23,8 +24,8 @@
 //!
 //! The notation is shared too where the readers are the same: everything the
 //! desktop app shows (labels, link disclosures, startup alerts) writes an
-//! escaped character as `<U+XXXX>` through [`notation`] and [`escaped`]. Other
-//! surfaces keep a notation their own readers expect: the command line writes
+//! escaped character as `<U+XXXX>` through [`notation`]. A duplicate-ID refusal
+//! uses that same spelling for the ID on the command line. CLI tables write
 //! `\u{202e}` and `\x1b` inside fields whose backslashes it escapes first, so an
 //! agent parsing `farhelm agent sessions` reads one unambiguous form (the
 //! `--json` listings use JSON's own escapes, so a program decodes the real
@@ -236,7 +237,8 @@ fn selects_an_emoji(before: Option<char>, after: Option<char>) -> bool {
 
 /// Every character of `text` in order, each with whether a surface that shows
 /// `text` must spell it out instead of drawing it. This is the one decision
-/// behind everything Farhelm shows of peer-supplied text (R-07RYQ, R-BHA03).
+/// for ordinary peer-supplied text (R-07RYQ, R-BHA03). Compared IDs have
+/// their own stricter spelling in [`escaped_identity`].
 ///
 /// Pass the whole value, not a piece of it: an emoji selector is judged by the
 /// characters around it, so a piece cut between an emoji and its selector gets
@@ -299,6 +301,27 @@ pub fn needs_spelling_out(text: &str) -> bool {
 /// learns it once.
 pub fn notation(ch: char) -> String {
     format!("<U+{:04X}>", ch as u32)
+}
+
+/// One indivisible piece of [`escaped_identity`] for displays that abbreviate
+/// an ID. Cutting inside an escape would leave an ambiguous fragment.
+pub fn identity_token(ch: char) -> String {
+    if ch.is_ascii_graphic() && !matches!(ch, '<' | '(' | ')') {
+        ch.to_string()
+    } else {
+        notation(ch)
+    }
+}
+
+/// Spell a raw ID for comparison in Hosts, startup alerts and refusals
+/// (R-ZTSHZ). Even spaces and emoji selectors must be visible. Escaping
+/// `<` and parentheses keeps literal text distinct from an escape and
+/// from the empty ID's placeholder. Compare and store the raw ID.
+pub fn escaped_identity(raw: &str) -> String {
+    if raw.is_empty() {
+        return "(empty)".to_owned();
+    }
+    raw.chars().map(identity_token).collect()
 }
 
 /// Walk the displayed spelling one whole unit at a time. Each unit is one
@@ -392,6 +415,22 @@ mod tests {
         EMOJI_VARIATION_BASES, can_be_spelled_out, escaped, is_presentation_unsafe,
         needs_spelling_out, notation, shown_chars,
     };
+
+    /// A peer can send the exact text we use for a space or an empty ID.
+    /// Keep those spellings distinct and show even differences ordinary
+    /// host text hides, such as a selector inside an emoji.
+    #[farhelm_testtrace::test]
+    fn compared_identities_distinguish_spaces_escapes_and_empty_values() {
+        use super::escaped_identity;
+        assert_eq!(escaped_identity("prod 1"), "prod<U+0020>1");
+        assert_eq!(escaped_identity("prod<U+0020>1"), "prod<U+003C>U+0020>1");
+        assert_eq!(escaped_identity(""), "(empty)");
+        assert_eq!(escaped_identity("(empty)"), "<U+0028>empty<U+0029>");
+        assert_eq!(
+            escaped_identity(" \n\u{2764}\u{FE0F}"),
+            "<U+0020><U+000A><U+2764><U+FE0F>"
+        );
+    }
 
     /// Why this matters: four surfaces used to keep their own copies of this
     /// set and had drifted apart, so a zero-width character escaped in the

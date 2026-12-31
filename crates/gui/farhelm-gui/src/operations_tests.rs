@@ -1605,6 +1605,7 @@ fn a_keyless_sends_answer_is_its_body_and_its_refusal_is_worded_as_an_operations
 
     let answered = |status, body| {
         let reply = Ok(Reply {
+            duplicate_identity: None,
             id: 0,
             status,
             markers: Vec::new(),
@@ -1777,6 +1778,7 @@ fn a_reads_answer_decodes_and_its_refusal_is_worded_as_an_operations() {
 
     let decoded = |status, body| {
         let reply = Ok(Reply {
+            duplicate_identity: None,
             id: 0,
             status,
             markers: Vec::new(),

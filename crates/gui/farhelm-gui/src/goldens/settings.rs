@@ -1244,6 +1244,7 @@ fn containers_scene(
             check_id: Some(1),
             lingering_target: None,
             lingering_unverified: false,
+            duplicate_identity: None,
         });
     }
     if second_host_warns {

@@ -436,6 +436,7 @@ impl EnvironmentProvider for Tensorlake {
             },
         };
         Ok(vec![crate::environment::EnvironmentPlace {
+            duplicate_identity: None,
             place: farhelm_proto::Place::TensorlakeAccount,
             reason: self.api_key().await.err(),
             creation: crate::environment::CreationPolicy {
@@ -461,6 +462,7 @@ impl EnvironmentProvider for Tensorlake {
         use crate::environment::EnvironmentPlace;
         use farhelm_proto::tensorlake::SshKeyStatus;
         let mut account = EnvironmentPlace {
+            duplicate_identity: None,
             place: farhelm_proto::Place::TensorlakeAccount,
             reason: None,
             creation: Default::default(),

@@ -871,9 +871,88 @@ pub fn peer_text_capped(text: &str, cap: usize) -> String {
     }
 }
 
+// ---- Duplicate Farhelm IDs -------------------------------------------
+
+/// Keep the local entry recognizable even in a refusal shown away from Hosts.
+/// The UI needs the original spelling so it can isolate the name from surrounding text.
+pub(crate) fn listed_display_name(name: &str, kind: HostKind) -> String {
+    match (kind, name) {
+        (HostKind::Local, "this machine") => "Local (this machine)".to_owned(),
+        _ => name.to_owned(),
+    }
+}
+
+/// Plain diagnostics quote the name here. Structured replies leave quoting to the UI.
+pub(crate) fn listed_name(name: &str, kind: HostKind) -> String {
+    peer_text(&listed_display_name(name, kind))
+}
+
+/// The twin in the connection state identifies a past conflict. That entry can
+/// disappear or change identity before we explain the refusal (R-JWFRY).
+/// Use the same snapshot as the caller's host list when it already has one.
+pub(crate) fn duplicate_holder_in_rows(
+    rows: &[HostRow],
+    refused: HostId,
+    identity: &str,
+) -> Option<(HostKind, String)> {
+    rows.iter()
+        .find(|row| row.id != refused && row.host_identity.as_deref() == Some(identity))
+        .map(|row| (row.kind, listed_display_name(&row.display_name(), row.kind)))
+}
+
+/// A failed lookup costs us the holder's name. It cannot turn a connection
+/// refusal into a server error or make the historical twin trustworthy again.
+pub(crate) async fn duplicate_holder(
+    store: &HelmStore,
+    refused: HostId,
+    identity: &str,
+) -> Option<(HostKind, String)> {
+    match store.list_hosts().await {
+        Ok(rows) => duplicate_holder_in_rows(&rows, refused, identity),
+        Err(error) => {
+            warn!(host = refused, %error, "could not check the current Farhelm ID holder");
+            None
+        }
+    }
+}
+
+/// Background notices and file transfers cannot transport raw fields.
+/// Leave the comparison to Hosts so the GUI never escapes an escape.
+pub(crate) const DUPLICATE_NOTICE: &str = "This host reported a Farhelm ID that matched another entry. Resolve the conflict in the Hosts panel in the main window.";
+
+/// HTTP and the agent CLI need a readable refusal without a UI channel.
+/// This is the plain-text counterpart of the GUI's duplicate_identity_sentence (R-JWFRY, R-6DFVM).
+pub(crate) fn duplicate_refusal_text(
+    duplicate: &farhelm_proto::ui_channel::DuplicateIdentityRefusal,
+) -> String {
+    use farhelm_proto::ui_channel::DuplicateIdentitySurface;
+    let subject = match &duplicate.surface {
+        DuplicateIdentitySurface::HostAction { host_name } => format!(
+            "Request refused, so nothing was queued. {}",
+            peer_text(host_name)
+        ),
+        DuplicateIdentitySurface::Uninstall | DuplicateIdentitySurface::ContainerCheck => {
+            "This host".to_owned()
+        }
+    };
+    let holder = duplicate
+        .holder_name
+        .as_deref()
+        .map(|name| format!("matches the ID of {}", peer_text(name)))
+        .unwrap_or_else(|| "matched another entry's ID".to_owned());
+    let id = farhelm_proto::text::escaped_identity(&duplicate.identity);
+    let retry = if matches!(duplicate.surface, DuplicateIdentitySurface::Uninstall) {
+        " before choosing Uninstall again"
+    } else {
+        ""
+    };
+    format!(
+        "{subject} reported Farhelm ID \"{id}\", which {holder}. Resolve the conflict in the Hosts panel in the main window{retry}."
+    )
+}
+
 // ---- Session refresh -------------------------------------------------
 
-/// One host's list as a refresh drained it: the rows, and whether the
 /// Read a supervisor's whole session list in one reply and check it at
 /// ingress, returning the validated [`SessionListing`] — rows plus the
 /// supervisor's own `truncated` flag, which every consumer carries through
@@ -10192,7 +10271,7 @@ mod tests {
             .into_iter()
             .find(|row| row.id == host)
             .unwrap();
-        let refusal = crate::sessions::session_refusal_for_test(&manager, host);
+        let refusal = crate::sessions::session_refusal_for_test(&manager, host).await;
         manager.shutdown_and_wait().await;
 
         assert!(
@@ -10586,7 +10665,7 @@ mod tests {
             .await;
             let error = host.first_error().await;
             let report = host.report();
-            let refusal = crate::sessions::session_refusal_for_test(&host.manager, host.host);
+            let refusal = crate::sessions::session_refusal_for_test(&host.manager, host.host).await;
             assert!(
                 refusal.contains(&error) && !refusal.contains("private banner"),
                 "{refusal}"

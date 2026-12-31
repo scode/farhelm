@@ -588,13 +588,13 @@ enum AttachGoal {
     Connect,
 }
 
-/// What the registry confirmed when setup or Update refused a duplicate.
+/// What the registry confirmed when setup, Update or Uninstall refused a duplicate.
 pub(super) enum ListedTwice {
     /// A frozen duplicate can outlive the claim. An unreadable registry
     /// leaves us just as uncertain about the holder as a missing match.
     Unconfirmed,
     /// Both kinds and the holder's name come from the same registry read.
-    /// `listed_name` has already formatted the name for display.
+    /// Keep the display name raw. The GUI quotes it separately from our prose.
     Confirmed {
         refused: HostKind,
         holder: HostKind,
@@ -621,6 +621,7 @@ pub(super) fn shared_identity(listed: &ListedTwice, identity: &str) -> String {
             holder,
             name,
         } => {
+            let name = peer_text(name);
             let removal_only_forgets =
                 !holder.is_reserved_local() && !holder.removal_deletes_machine();
             let advice = if refused.destination_is_editable() {
@@ -2650,9 +2651,11 @@ impl ProvisioningService {
             return Err(anyhow::Error::new(match row.kind {
                 HostKind::Tensorlake => ProvisioningRequestError::RemoveInstead(
                     super::uninstall_refusal::TENSORLAKE_DELETE_INSTEAD.to_string(),
+                    None,
                 ),
                 HostKind::Podman => ProvisioningRequestError::RemoveInstead(
                     "Delete the container to remove its Farhelm installation.".to_string(),
+                    None,
                 ),
                 HostKind::Local | HostKind::Ssh => {
                     ProvisioningRequestError::Refused(LOCAL_UNINSTALL_HANDOFF.to_string())
@@ -2771,10 +2774,13 @@ impl ProvisioningService {
         Err(anyhow::Error::new(if connected {
             ProvisioningRequestError::Refused(reason)
         } else {
-            ProvisioningRequestError::RemoveInstead(format!(
-                "{reason}{}",
-                crate::environment::podman_probe::GONE_HOST_REMEDY
-            ))
+            ProvisioningRequestError::RemoveInstead(
+                format!(
+                    "{reason}{}",
+                    crate::environment::podman_probe::GONE_HOST_REMEDY
+                ),
+                None,
+            )
         }))
     }
 
@@ -2911,24 +2917,17 @@ impl ProvisioningService {
                     )));
                 }
                 if let Some(status) = &status {
-                    // The twin's kind says whether it has a panel uninstall
-                    // action. A removed twin still gets a useful fallback;
-                    // neither lookup grants authority to uninstall anything
-                    // through this unusable connection.
-                    let twin = if let HostState::Duplicate { twin, .. } = &status.state {
-                        self.twin_row(*twin)
-                            .await?
-                            .map(|row| (row.display_name(), row.kind))
-                    } else {
-                        None
+                    // The frozen state proves a collision, even if the ID
+                    // has since changed hands or nobody holds it anymore.
+                    let listed = self.listed_twice(host, &status.state).await?;
+                    let holder = match &listed {
+                        Some(ListedTwice::Confirmed { name, .. }) => Some(name.as_str()),
+                        Some(ListedTwice::Unconfirmed) | None => None,
                     };
-                    if let Some(message) = super::uninstall_refusal::unusable_host(
-                        &status.state,
-                        twin.as_ref().map(|(name, kind)| (name.as_str(), *kind)),
-                    ) {
-                        return Err(anyhow::Error::new(ProvisioningRequestError::RemoveInstead(
-                            message,
-                        )));
+                    if let Some(refusal) =
+                        super::uninstall_refusal::unusable_host(&status.state, holder)
+                    {
+                        return Err(refusal.into());
                     }
                 }
                 self.refuse_uninstall_of_referenced_place(host, false)
@@ -3065,6 +3064,7 @@ impl ProvisioningService {
                  remove it from the list instead, which leaves the host as it is",
                     lib_dir.path.display()
                 ),
+                None,
             )));
         }
         let unit = if reach.arch.is_macos() {
@@ -4141,6 +4141,16 @@ impl ProvisioningService {
                     .uninstall_plan(host, &row, Some(&pending.plan.target))
                     .await
                     .map_err(|error| {
+                        // Confirmation already answered. Progress has only a
+                        // plain message, so leave the ID in Hosts. Feeding
+                        // the HTTP spelling to the GUI would escape it twice.
+                        if let Some(ProvisioningRequestError::RemoveInstead(_, Some(duplicate))) = error.downcast_ref() {
+                            let holder = duplicate.holder_name.as_deref().map(peer_text)
+                                .unwrap_or_else(|| "another entry".to_string());
+                            return BackendFailure::new(format!(
+                                "This host reported the same Farhelm ID as {holder}. Resolve the conflict in the Hosts panel in the main window before choosing Uninstall again. {REMOVE_INSTEAD}"
+                            ), "");
+                        }
                         // Progress is an app surface. Formatting the error
                         // here would discard its app-only excerpt.
                         error
@@ -4440,23 +4450,15 @@ impl ProvisioningService {
             .find(|row| row.id == host)
             .ok_or(HostStoreError::HostNotFound(host))?
             .kind;
-        let listed = rows
-            .iter()
-            .find(|row| row.id != host && row.host_identity.as_deref() == Some(identity))
-            .map_or(ListedTwice::Unconfirmed, |row| ListedTwice::Confirmed {
+        let listed = crate::manager::duplicate_holder_in_rows(&rows, host, identity).map_or(
+            ListedTwice::Unconfirmed,
+            |(holder, name)| ListedTwice::Confirmed {
                 refused,
-                holder: row.kind,
-                name: super::uninstall_refusal::listed_name(&row.display_name(), row.kind),
-            });
+                holder,
+                name,
+            },
+        );
         Ok(listed)
-    }
-
-    /// The registry's current row for the other entry a
-    /// [`HostState::Duplicate`] names, for its display name: the connection
-    /// snapshot carries only an internal id. `None` once that entry is gone.
-    async fn twin_row(&self, twin: HostId) -> anyhow::Result<Option<HostRow>> {
-        let rows = self.store.list_hosts().await?;
-        Ok(rows.into_iter().find(|row| row.id == twin))
     }
 
     /// Check the identity even when the build or schema will refuse Update.

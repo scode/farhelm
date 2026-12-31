@@ -767,6 +767,7 @@ fn a_refused_or_lost_query_puts_the_answered_choice_back_with_one_line() {
         status: Status::Idle,
     };
     let refused = Reply {
+        duplicate_identity: None,
         id: 0,
         status: 400,
         markers: Vec::new(),

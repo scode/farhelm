@@ -227,7 +227,22 @@
         "phase": "duplicate",
         "twin": 2
       },
-      "is_session_owned": false
+      "is_session_owned": false,
+      "container_check": {
+        "check_id": null,
+        "checked_at": null,
+        "refreshing": false,
+        "usable": false,
+        "reason": "This host reported Farhelm ID \"identity2\", which matches the ID of \"host2\". Resolve the conflict in the Hosts panel in the main window.",
+        "duplicate_identity": {
+          "identity": "identity2",
+          "holder_name": "host2",
+          "surface": "container_check"
+        },
+        "lingering_command": null,
+        "lingering_target": null,
+        "lingering_unverified": false
+      }
     },
     {
       "alias": "alias8",

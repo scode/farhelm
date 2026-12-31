@@ -78,7 +78,7 @@
 //! match, so a supervisor from before protocol 77, which could still stream
 //! a terminal as raw bytes, fails the handshake as Needs update.
 
-use crate::sessions::{default_cols, default_rows, resolve_session_ref, route_active_session};
+use crate::sessions::{default_cols, default_rows, resolve_session_ref, route_stream};
 use crate::{AppState, SupervisorClient, SupervisorError, TermEvent, TermStream};
 use axum::extract::{Path as AxPath, Query, State, WebSocketUpgrade, ws};
 use axum::response::IntoResponse;
@@ -290,7 +290,7 @@ async fn attach_from_query(
 )> {
     let (terminal, lease) = resolve_attach_request(q)?;
     let key = resolve_session_ref(state, session_id).await?;
-    let (_claim, client) = route_active_session(state, &key).await?;
+    let (_claim, client) = route_stream(state, &key).await?;
     let (channel, stream) = client
         .attach_terminal_stream(
             &key.session_id,

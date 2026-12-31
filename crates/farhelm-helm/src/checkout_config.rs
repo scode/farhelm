@@ -81,7 +81,8 @@ pub(crate) async fn put_checkout_spare(
                 // this discard. Each send can outlive the save independently.
                 for host in state.manager.snapshots() {
                     if host.state.is_connected()
-                        && let Ok((claim, client)) = crate::sessions::host_client(&state, host.id)
+                        && let Ok((claim, client)) =
+                            crate::sessions::host_client(&state, host.id).await
                         && claim.incarnation == host.incarnation
                     {
                         let store = state.store.clone();
@@ -135,7 +136,7 @@ pub(crate) async fn clear_checkout_caches(
     within_host_reply_bound_saying(
         async move {
             let _activity = state.manager.activity().mutation(host);
-            let (_, client) = match host_client(&state, host) {
+            let (_, client) = match host_client(&state, host).await {
                 Ok(target) => target,
                 Err(error) => return crate::http_error(error),
             };
@@ -413,7 +414,7 @@ mod spare_tests {
             FakeSupervisor::accept(peer)
         );
         let local = rest_harness::local_id(&h.store).await;
-        let (_, client) = crate::sessions::host_client(&h.state, local).unwrap();
+        let (_, client) = crate::sessions::host_client(&h.state, local).await.unwrap();
         h.store.set_keep_spare(false).await.unwrap();
         assert!(
             !h.store
@@ -462,6 +463,7 @@ mod spare_tests {
     #[farhelm_testtrace::test]
     async fn cache_clear_requires_a_connected_host() {
         use crate::manager::{ConnectionStage, HostState, UnreachableCause};
+        use farhelm_proto::ui_channel::{DuplicateIdentityRefusal, DuplicateIdentitySurface};
         let h = rest_harness::idle_helm().await;
         let local = rest_harness::local_id(&h.store).await;
         let response = h.router().oneshot(clear(local + 1)).await.unwrap();
@@ -532,6 +534,19 @@ mod spare_tests {
             assert!(status.client.is_none());
             let response = h.router().oneshot(clear(local)).await.unwrap();
             assert_eq!(response.status(), StatusCode::CONFLICT);
+            // The historical twin cannot justify naming a holder. With
+            // no other row, only the refused host and ID reach the UI.
+            let duplicate = response.extensions().get::<DuplicateIdentityRefusal>();
+            if let HostState::Duplicate { identity, .. } = &status.state {
+                let raw = duplicate.unwrap();
+                assert_eq!(&raw.identity, identity);
+                assert!(raw.holder_name.is_none());
+                assert!(
+                    matches!(&raw.surface, DuplicateIdentitySurface::HostAction { host_name } if host_name == "Local (this machine)")
+                );
+            } else {
+                assert!(duplicate.is_none());
+            }
             let body = axum::body::to_bytes(response.into_body(), 4096)
                 .await
                 .unwrap();
@@ -544,10 +559,53 @@ mod spare_tests {
             // operation against this exact state.
             assert_eq!(
                 text,
-                crate::sessions::session_refusal_for_test(&h.manager, local)
+                crate::sessions::session_refusal_for_test(&h.manager, local).await
             );
             assert_eq!(h.fleet.dials(local), dials);
         }
+    }
+
+    /// A failed holder lookup costs us a name, not the reason for the
+    /// refusal. Keep the 409 and the raw ID for the Checkouts panel.
+    #[farhelm_testtrace::test]
+    async fn cache_clear_keeps_a_duplicate_conflict_when_the_registry_is_unreadable() {
+        use farhelm_proto::ui_channel::DuplicateIdentityRefusal;
+
+        let h = rest_harness::idle_helm().await;
+        let local = rest_harness::local_id(&h.store).await;
+        let duplicate = crate::manager::HostState::Duplicate {
+            twin: 7,
+            identity: "prod 1".into(),
+        };
+        assert!(h.manager.hold_connection(local, duplicate).await);
+        assert!(h.manager.status(local).unwrap().client.is_none());
+        // Break decoding after the actor has its routing snapshot. No
+        // connection change or retry is needed to reproduce a failed read.
+        h.store
+            .connection_for_test()
+            .lock()
+            .execute(
+                "UPDATE hosts SET alias = CAST(X'FF' AS TEXT) WHERE id = ?1",
+                [local],
+            )
+            .unwrap();
+        assert!(h.store.list_hosts().await.is_err());
+        let response = h.router().oneshot(clear(local)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let raw = response
+            .extensions()
+            .get::<DuplicateIdentityRefusal>()
+            .unwrap();
+        assert_eq!(raw.identity, "prod 1");
+        assert!(raw.holder_name.is_none());
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let text = std::str::from_utf8(&body).unwrap();
+        assert!(
+            text.contains(r#"Farhelm ID "prod<U+0020>1""#) && text.contains("another entry"),
+            "{text}"
+        );
     }
 
     /// A timeout only ends the window's wait. A late failure must release

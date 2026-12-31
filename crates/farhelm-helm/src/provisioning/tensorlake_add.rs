@@ -523,6 +523,11 @@ impl ProvisioningService {
             .into_iter()
             .find(|candidate| candidate.place == place)
             .ok_or_else(|| refused("the selected environment place is no longer available"))?;
+        // The host can become a duplicate after the launcher read its
+        // proposal. Send the current check's raw values with the refusal.
+        if let Some(duplicate) = available.duplicate_identity {
+            return Err(ProvisioningRequestError::RefusedDuplicate(duplicate).into());
+        }
         if let Some(reason) = available.reason {
             return Err(refused(reason));
         }
@@ -1481,7 +1486,7 @@ impl ProvisioningService {
                     && crate::find_cause::<crate::sessions::CreateUnanswered>(&error).is_some();
                 let failure = match cleanup {
                     Ok(()) => {
-                        let reason = format!("{error:#}");
+                        let reason = crate::sessions::background_failure(&error);
                         let message = format!("Not launched. {reason}");
                         notice_reason = launch.notify_if_unwaited.then_some(reason);
                         refused(message)
@@ -1496,7 +1501,7 @@ impl ProvisioningService {
                         if outcome_unknown {
                             crate::sessions::advise_unanswered(error, advice)
                         } else {
-                            let reason = format!("{error:#}");
+                            let reason = crate::sessions::background_failure(&error);
                             let gap = farhelm_proto::text::sentence_gap(&reason);
                             refused(format!("Not launched. {reason}{gap}{advice}"))
                         }

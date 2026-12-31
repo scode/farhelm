@@ -650,6 +650,9 @@ impl RecipeBuilds {
             None => Some("This place is no longer available.".into()),
         };
         let mut view = self.place_view(name, recipe, state, place, reason);
+        // Settings can still show the host's refusal for an old image
+        // whose recipe no longer offers a launch here.
+        view.duplicate_identity = listed.and_then(|current| current.duplicate_identity.clone());
         // Old artifacts remain visible for cleanup even after the base or
         // the place stops supporting new machines.
         let Some(current) = listed.filter(|_| recipe.base.supports(place.provider())) else {
@@ -681,6 +684,7 @@ impl RecipeBuilds {
                 needs_build,
                 needs_prepare: !view.ready,
                 unavailable_reason,
+                duplicate_identity: current.duplicate_identity.clone(),
             });
         }
         view
@@ -870,6 +874,7 @@ impl RecipeBuilds {
             building,
             reason: reason.or(freshness),
             unavailable_reason,
+            duplicate_identity: None,
             built_at,
             prepared_at,
             step,
@@ -1248,6 +1253,7 @@ async fn creation_proposals_separate_permission_from_freshness() {
     let mut account = EnvironmentPlace {
         place: Place::TensorlakeAccount,
         reason: None,
+        duplicate_identity: None,
         creation: CreationPolicy {
             skip_authorized: true,
             ..Default::default()
@@ -1270,6 +1276,7 @@ async fn creation_proposals_separate_permission_from_freshness() {
         &EnvironmentPlace {
             place: Place::PodmanHost(5),
             reason: None,
+            duplicate_identity: None,
             creation: Default::default(),
         },
     );

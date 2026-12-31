@@ -832,7 +832,7 @@ async fn stop_sessions_then_suspend(
     for (key, target) in keys.into_iter().zip(request.sessions) {
         let result = do_stop_session(state, &key, target.request, None)
             .await
-            .map_err(|error| format!("{error:#}"));
+            .map_err(|error| super::background_failure(&error));
 
         // The reply-bound helper only logs HTTP errors. Record each reason
         // here since even failures travel in a 200 and may arrive too late

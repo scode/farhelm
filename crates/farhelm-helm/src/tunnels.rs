@@ -2231,7 +2231,9 @@ mod tests {
 
     /// Record a session as a create's reply does, under the host's current connection.
     async fn record(harness: &Harness, host: HostId, id: &str) {
-        let (claim, _) = crate::sessions::host_client(&harness.state, host).unwrap();
+        let (claim, _) = crate::sessions::host_client(&harness.state, host)
+            .await
+            .unwrap();
         harness
             .manager
             .remember_session(

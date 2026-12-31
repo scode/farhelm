@@ -22,7 +22,7 @@
 //! the operation then fails against a dead client, which is an honest error,
 //! rather than succeeding against the wrong machine.
 //!
-//! Every non-connected state refuses identically, through `refusal_text`.
+//! Every non-connected state refuses with a conflict in `connected_session`.
 //! That uniformity is deliberate: unreachable is only the most common of
 //! the ways a host can fail to be connected — skew, identity mismatch, an
 //! unverified identity, a duplicate, a retired row, and a first connection
@@ -73,7 +73,7 @@ use axum::http::HeaderValue;
 use axum::response::IntoResponse;
 use farhelm_proto::notices::{LateAction, LateOutcome, LateProblem};
 use farhelm_proto::session_requests::BrowseDirectoryReply;
-use farhelm_proto::ui_channel::HelmMarker;
+use farhelm_proto::ui_channel::{DuplicateIdentityRefusal, DuplicateIdentitySurface, HelmMarker};
 use farhelm_proto::{
     ErrorKind, LaunchRequest, ResumeGoalConsent, ResumeGoalInspection, SessionLaunch,
 };
@@ -237,7 +237,7 @@ pub(crate) async fn github_checkout_preview(
     State(state): State<Arc<AppState>>,
     axum::Json(req): axum::Json<GithubCheckoutPreviewReq>,
 ) -> impl IntoResponse {
-    let (claim, client) = match host_client(&state, req.host) {
+    let (claim, client) = match host_client(&state, req.host).await {
         Ok(target) => target,
         Err(error) => return http_error(error),
     };
@@ -362,7 +362,7 @@ pub(crate) async fn browse_directory(
     State(state): State<Arc<AppState>>,
     axum::Json(req): axum::Json<BrowseDirectoryReq>,
 ) -> impl IntoResponse {
-    let (claim, client) = match host_client(&state, req.host) {
+    let (claim, client) = match host_client(&state, req.host).await {
         Ok(target) => target,
         Err(error) => return http_error(error),
     };
@@ -447,7 +447,7 @@ pub(crate) async fn list_checkout_trash(
         )));
     };
     let read = async {
-        let (claim, client) = host_client(&state, req.host)?;
+        let (claim, client) = host_client(&state, req.host).await?;
         crate::precondition::incarnation_holds(&claim, req.expected_incarnation)?;
         let listing =
             within_host_read_bound_until(deadline, client.list_checkout_trash(req.measure_sizes))
@@ -518,7 +518,7 @@ pub(crate) async fn delete_checkout_trash(
             // before the gate so that waiting behind a Trash listing, which holds no guard of its own, counts too.
             let _activity = state.manager.activity().mutation(req.host);
             let _request_guard = state.trash_requests.lock(req.host).await;
-            let (claim, client) = match host_client(&state, req.host) {
+            let (claim, client) = match host_client(&state, req.host).await {
                 Ok(target) => target,
                 Err(error) => return http_error(error),
             };
@@ -565,7 +565,7 @@ pub(crate) async fn launch_history(
     State(state): State<Arc<AppState>>,
     Query(query): Query<LaunchHistoryQuery>,
 ) -> impl IntoResponse {
-    let (claim, _) = match host_client(&state, query.host) {
+    let (claim, _) = match host_client(&state, query.host).await {
         Ok(target) => target,
         Err(error) => return http_error(error),
     };
@@ -809,21 +809,59 @@ fn session_reply(
 /// The client, installation identity, connection incarnation and entry UUID come
 /// from one status capture. A later retarget cannot attribute its reply to the
 /// replacement connection, and removal cannot erase the prefix of a successful reply.
-/// Every non-connected state refuses immediately; nothing queues for a host's return.
+/// No refusal waits for the host or queues work for its return.
 pub(crate) async fn route_session(
     state: &AppState,
     key: &store::SessionKey,
 ) -> anyhow::Result<(manager::SessionClaim, Arc<SupervisorClient>)> {
     let (host, status) = resolve_owner(state, key).await?;
-    connected_session(&state.manager, host, status)
+    connected_session(&state.store, host, status).await
+}
+
+/// Keep the raw fields for the desktop alongside the agent and HTTP
+/// explanation. Only the helm can produce this error, so a supervisor
+/// returning identical words can't supply a conflicting host name.
+#[derive(Debug, thiserror::Error)]
+#[error("{}", manager::duplicate_refusal_text(.0))]
+pub(crate) struct DuplicateSessionRefusal(pub(crate) DuplicateIdentityRefusal);
+
+/// The holder already has its Hosts label from the store lookup. Preserve
+/// both labels verbatim until each client renders them.
+fn duplicate_action(
+    name: &str,
+    kind: store::HostKind,
+    identity: &str,
+    holder_name: Option<String>,
+) -> DuplicateSessionRefusal {
+    DuplicateSessionRefusal(DuplicateIdentityRefusal {
+        surface: DuplicateIdentitySurface::HostAction {
+            host_name: manager::listed_display_name(name, kind),
+        },
+        identity: identity.to_owned(),
+        holder_name,
+    })
 }
 
 /// Bind the client and claim to the same connection that established membership.
-fn connected_session(
-    manager: &manager::ConnectionManager,
+/// The historical twin may have lost the ID since the failed dial. Check
+/// the current holder only to explain a refusal, never to reroute the action.
+async fn connected_session(
+    store: &store::HelmStore,
     host: store::HostId,
     status: manager::HostStatus,
 ) -> anyhow::Result<(manager::SessionClaim, Arc<SupervisorClient>)> {
+    let Some(client) = status.client else {
+        if let manager::HostState::Duplicate { identity, .. } = &status.state {
+            let holder = manager::duplicate_holder(store, host, identity)
+                .await
+                .map(|(_, name)| name);
+            return Err(duplicate_action(&status.name, status.kind, identity, holder).into());
+        }
+        return Err(anyhow::Error::new(SupervisorError::helm(
+            ErrorKind::Conflict,
+            refusal_text(&status.name, status.kind, &status.state, None),
+        )));
+    };
     let identity = match &status.state {
         manager::HostState::Connected { identity, .. } => identity.clone(),
         _ => None,
@@ -835,23 +873,18 @@ fn connected_session(
         incarnation: status.incarnation,
         identity,
     };
-    let client = status.client.ok_or_else(|| {
-        anyhow::Error::new(SupervisorError::helm(
-            ErrorKind::Conflict,
-            refusal_text(manager, &status.name, status.kind, &status.state),
-        ))
-    })?;
     Ok((claim, client))
 }
 
 /// Exercise a session refusal with the failed dial's public state.
 /// Only the Hosts snapshot carries the private diagnostic.
 #[cfg(test)]
-pub(crate) fn session_refusal_for_test(
+pub(crate) async fn session_refusal_for_test(
     manager: &manager::ConnectionManager,
     host: store::HostId,
 ) -> String {
-    let error = connected_session(manager, host, manager.status(host).unwrap())
+    let error = connected_session(manager.store(), host, manager.status(host).unwrap())
+        .await
         .err()
         .expect("the host has no connected client");
     // Agent replies include every cause, so a leak anywhere in the chain matters.
@@ -872,7 +905,7 @@ async fn restart_source(
 )> {
     let (host, status) = resolve_owner(state, key).await?;
     let live = status.live_sessions.clone();
-    let (claim, client) = connected_session(&state.manager, host, status)?;
+    let (claim, client) = connected_session(&state.store, host, status).await?;
     let launch = if let Some(rows) = live {
         let row = rows
             .iter()
@@ -918,19 +951,18 @@ pub(crate) async fn resolve_owner(
 }
 
 /// Give session operations and creates the same actionable refusal (R-85V5V).
-/// The name and kind belong to the routing snapshot. Only a duplicate needs
-/// a second lookup, for the other entry's display name. Keep the stable
-/// phase words for logs and agent listings.
+/// The name and kind belong to the routing snapshot. Supply a holder label
+/// only when the store confirms it still holds the reported ID.
 fn refusal_text(
-    manager: &manager::ConnectionManager,
     name: &str,
     kind: store::HostKind,
     state: &manager::HostState,
+    duplicate_holder: Option<&str>,
 ) -> String {
     use farhelm_proto::LifecycleDirection;
     use manager::{HostState, UnreachableCause};
 
-    let host = manager::peer_text(name);
+    let host = manager::listed_name(name, kind);
     let address_hint = if kind.destination_is_editable() {
         " If the address is wrong, change the SSH destination in Host settings."
     } else {
@@ -986,14 +1018,9 @@ fn refusal_text(
             "{host} didn't report its identity, so Farhelm can't verify the saved identity {}. Fix or update Farhelm on that host.{address_hint}",
             manager::peer_text(recorded)
         ),
-        // Which entry can be removed depends on both kinds (R-JWFRY).
-        // The twin can disappear between the routing decision and this lookup.
-        HostState::Duplicate { twin, .. } => {
-            let other = manager
-                .status(*twin)
-                .map(|row| manager::peer_text(&row.name))
-                .unwrap_or_else(|| "another entry".into());
-            format!("{host} reaches the same machine as {other}. Open Hosts to see your options.")
+        HostState::Duplicate { identity, .. } => {
+            return duplicate_action(name, kind, identity, duplicate_holder.map(str::to_owned))
+                .to_string();
         }
         HostState::Stopped { start_failed } => crate::environment::stopped_refusal(
             kind.environment_provider(),
@@ -1681,17 +1708,14 @@ pub(crate) fn no_such_host(host: store::HostId) -> anyhow::Error {
 ///
 /// An UNREGISTERED host is a 404 and a registered-but-not-connected host is
 /// a conflict, because they are different things to the caller: the first
-/// is a name that was never valid, the second is a condition that clears on
-/// its own once the host comes back.
+/// is a name that was never valid, the second may need action in Hosts.
 ///
-/// Synchronous, unlike [`route_session`]: naming a host outright skips the
-/// helm.db lookup the owner search needs, and the manager's published status
-/// is behind a plain lock. Nothing here awaits, so nothing here should
-/// pretend it might.
+/// Naming a host outright skips the session owner search. Only a duplicate
+/// refusal needs a local store read, to name the current holder.
 ///
 /// Visible to the crate because REST and agent creates both route through
 /// it.
-pub(crate) fn host_client(
+pub(crate) async fn host_client(
     state: &AppState,
     host: store::HostId,
 ) -> anyhow::Result<(manager::SessionClaim, Arc<SupervisorClient>)> {
@@ -1699,7 +1723,7 @@ pub(crate) fn host_client(
         .manager
         .status(host)
         .ok_or_else(|| no_such_host(host))?;
-    connected_session(&state.manager, host, status)
+    connected_session(&state.store, host, status).await
 }
 
 /// A create and its notice must agree on the host even when no routing
@@ -1730,7 +1754,7 @@ fn create_host(state: &AppState, host: Option<store::HostId>) -> anyhow::Result<
 /// The default is resolved by KIND rather than by a remembered id: the
 /// reserved local row is the one host every helm has, and a body that names
 /// no host means "here" — see [`CreateReq::host`].
-fn create_target(
+async fn create_target(
     state: &AppState,
     host: Option<store::HostId>,
 ) -> anyhow::Result<(manager::SessionClaim, Arc<SupervisorClient>)> {
@@ -1748,7 +1772,7 @@ fn create_target(
                 .to_string(),
         )));
     }
-    host_client(state, host)
+    host_client(state, host).await
 }
 
 /// Record what a host just told us about one session, where the serving
@@ -2016,7 +2040,7 @@ pub(crate) async fn create_in_session_sandbox(
     );
     req.host = Some(host);
     if let Some(checkout) = &mut req.github_checkout {
-        let (claim, client) = host_client(state, host)?;
+        let (claim, client) = host_client(state, host).await?;
         let mut title = req.title.clone().or_else(|| checkout.title.clone());
         // The machine did not exist at confirmation time. Resolve the accepted
         // repository and naming policy on this new installation, then retain
@@ -2091,8 +2115,8 @@ async fn create_session_request(
         None
     };
     let (claim, client) = match owned_target {
-        Some(host) => host_client(state, host)?,
-        None => create_target(state, req.host)?,
+        Some(host) => host_client(state, host).await?,
+        None => create_target(state, req.host).await?,
     };
     // Include checkout reconciliation and launch preparation. The agent
     // relay and Replace enter the create paths separately below.
@@ -2796,7 +2820,8 @@ async fn check_claude_policy(state: &AppState, host: store::HostId) -> anyhow::R
     }
     // Check the destination first. Asking for broader trust cannot make
     // an unsupported SSH host capable of running the adapter.
-    if !host_client(state, host)?
+    if !host_client(state, host)
+        .await?
         .1
         .peer_hello()
         .claude_direct_supported
@@ -4082,7 +4107,7 @@ async fn resolve_resume_goal(
                 ));
             }
             let (launch, _) = create_mode(&state.store, &mut request).await?;
-            let (claim, client) = host_client(state, create_host(state, request.host)?)?;
+            let (claim, client) = host_client(state, create_host(state, request.host)?).await?;
             crate::precondition::incarnation_holds(&claim, request.expected_incarnation)?;
             (
                 claim,
@@ -5472,7 +5497,7 @@ impl LateReport {
         };
         Some(Self {
             key,
-            detail: format!("{error:#}"),
+            detail: background_failure(error),
             problem: LateProblem {
                 action,
                 outcome,
@@ -7154,6 +7179,37 @@ pub(crate) async fn route_active_session(
     let routed = route_session(state, key).await?;
     cached_active_launch(state, key).await?;
     Ok(routed)
+}
+
+/// A delayed result may outlive its request. These messages travel as plain
+/// host text, without the typed ID that accompanies an immediate refusal.
+pub(crate) fn background_failure(error: &anyhow::Error) -> String {
+    if crate::find_cause::<DuplicateSessionRefusal>(error).is_some() {
+        manager::DUPLICATE_NOTICE.to_owned()
+    } else {
+        format!("{error:#}")
+    }
+}
+
+/// File transfers and terminal attachments bypass the UI channel. Their
+/// clients escape the whole error as host text, which would escape an ID
+/// a second time. Leave the comparison to Hosts on these routes.
+pub(crate) async fn route_stream(
+    state: &AppState,
+    key: &store::SessionKey,
+) -> anyhow::Result<(manager::SessionClaim, Arc<SupervisorClient>)> {
+    route_active_session(state, key).await.map_err(|error| {
+        if crate::find_cause::<DuplicateSessionRefusal>(&error).is_some() {
+            anyhow::Error::new(SupervisorError::helm(
+                ErrorKind::Conflict,
+                "Request refused, so nothing was queued. The session's host reported a Farhelm ID \
+                 that matched another entry's ID. Resolve the conflict in the Hosts panel in the main window."
+                    .to_owned(),
+            ))
+        } else {
+            error
+        }
+    })
 }
 
 /// Enforce the retired container's Delete-only rule, including on local

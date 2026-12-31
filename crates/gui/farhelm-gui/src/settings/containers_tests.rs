@@ -74,6 +74,7 @@ fn container_host(
         check_id: result.map(|(at, _)| at),
         lingering_target: None,
         lingering_unverified: false,
+        duplicate_identity: None,
     });
     view
 }

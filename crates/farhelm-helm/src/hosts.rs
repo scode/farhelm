@@ -286,13 +286,11 @@ pub use farhelm_proto::is_development_build;
 /// This takes `&AppState` and no axum
 /// extractor, so there is nothing to unwrap for a non-HTTP caller.
 pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>> {
-    let rows: std::collections::HashMap<HostId, HostRow> = state
-        .store
-        .list_hosts()
-        .await?
-        .into_iter()
-        .map(|row| (row.id, row))
-        .collect();
+    // Keep the full list for the container check. A holder need not
+    // have an actor yet or even be able to host containers itself.
+    let hosts = state.store.list_hosts().await?;
+    let rows: std::collections::HashMap<HostId, &HostRow> =
+        hosts.iter().map(|row| (row.id, row)).collect();
     let credentials = state.store.host_credentials().await?;
     let outbound_tunnels = state.store.host_tunnels().await?;
     let mut provisioning_warnings = state.store.provisioning_warnings().await?;
@@ -301,7 +299,7 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
         .snapshots()
         .into_iter()
         .map(|snapshot| {
-            let registry = rows.get(&snapshot.id);
+            let registry = rows.get(&snapshot.id).copied();
             HostView {
                 id: snapshot.id,
                 entry_uuid: snapshot.entry_uuid.clone(),
@@ -328,7 +326,7 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                     let place_name = target
                         .place()
                         .host()
-                        .and_then(|id| rows.get(&id))
+                        .and_then(|id| rows.get(&id).copied())
                         .map(HostRow::display_name);
                     Some(farhelm_proto::EnvironmentHostView {
                         name: handle.name().to_owned(),
@@ -360,7 +358,7 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                 // → Containers lists exactly the hosts that carry a check.
                 container_check: registry
                     .filter(|row| row.kind.can_host_environments())
-                    .and_then(|row| state.podman_places.view(row).ok())
+                    .and_then(|row| state.podman_places.view(row, &hosts).ok())
                     .map(|view| view.container_check()),
                 name: snapshot.display_name(),
                 destination: snapshot.destination.clone(),
@@ -2546,14 +2544,12 @@ pub(crate) async fn podman_probe(
     AxPath(host): AxPath<HostId>,
 ) -> axum::response::Response {
     let result = async {
-        let row = state
-            .store
-            .list_hosts()
-            .await?
-            .into_iter()
+        let rows = state.store.list_hosts().await?;
+        let row = rows
+            .iter()
             .find(|row| row.id == host)
             .ok_or_else(|| anyhow::Error::new(HostStoreError::HostNotFound(host)))?;
-        state.podman_places.view(&row)
+        state.podman_places.view(row, &rows)
     }
     .await;
     match result {
@@ -6723,6 +6719,145 @@ mod tests {
             "the host's session is listed once, under the entry that owns it"
         );
         assert_eq!(sessions["sessions"][0]["host"], original);
+    }
+
+    /// A duplicate stays frozen until Retry. In the meantime the original
+    /// holder can adopt another ID and a third entry can claim the old one.
+    /// The cached check, recipe and launch refusal must follow the registry
+    /// even without a fresh Podman check or a new hello on the refused row.
+    #[farhelm_testtrace::test]
+    async fn container_checks_follow_the_current_farhelm_id_holder() {
+        use crate::manager::HostState;
+        use crate::store::{DialedAs, FirstContactOutcome};
+        use farhelm_proto::ui_channel::{DuplicateIdentityRefusal, DuplicateIdentitySurface};
+        use farhelm_proto::{Place, RecipePlaceView, recipes::RecipeBase};
+
+        let builder = FleetBuilder::new().await.production_podman();
+        let store = builder.store();
+        let local = store.list_hosts().await.unwrap().remove(0);
+        let dialed = DialedAs::of(&local);
+        assert!(matches!(
+            store
+                .record_first_contact(local.id, &dialed, "prod 1")
+                .await
+                .unwrap(),
+            FirstContactOutcome::Recorded
+        ));
+        // A container-only recipe keeps its unavailable places in the list.
+        let mut recipe = crate::environment::recipes::tests_support::save();
+        recipe.base = RecipeBase::ContainerImage {
+            reference: "ubuntu:24.04".into(),
+            user: "dev".into(),
+        };
+        store
+            .create_tensorlake_recipe("dev".into(), recipe)
+            .await
+            .unwrap()
+            .unwrap();
+        let (builder, host) = builder
+            .ssh(
+                "duplicate.test",
+                HostScript {
+                    identity: Some("prod 1".into()),
+                    ..HostScript::default()
+                },
+            )
+            .await;
+        let harness = builder.start().await;
+        harness
+            .await_state(host, |state| {
+                matches!(state,
+                    HostState::Duplicate { twin, .. } if *twin == local.id
+                )
+            })
+            .await;
+        let store = &harness.store;
+        let path = format!("/api/hosts/{host}/podman-probe");
+        let (_, probe, _) = call(&harness, "GET", &path, None).await;
+        assert_eq!(
+            probe["duplicate_identity"]["holder_name"],
+            "Local (this machine)"
+        );
+        store
+            .adopt_identity(local.id, &dialed, "prod 1", "other")
+            .await
+            .unwrap();
+        let (_, probe, _) = call(&harness, "GET", &path, None).await;
+        assert!(probe["duplicate_identity"]["holder_name"].is_null());
+        let reason = probe["reason"].as_str().unwrap();
+        assert!(
+            reason.contains("another entry") && !reason.contains("Local"),
+            "{reason}"
+        );
+
+        let holder = store
+            .add_ssh_host("current.test", None, None)
+            .await
+            .unwrap();
+        let rows = store.list_hosts().await.unwrap();
+        let row = rows.iter().find(|row| row.id == holder).unwrap();
+        assert!(matches!(
+            store
+                .record_first_contact(holder, &DialedAs::of(row), "prod 1")
+                .await
+                .unwrap(),
+            FirstContactOutcome::Recorded
+        ));
+        let expected = DuplicateIdentityRefusal {
+            identity: "prod 1".into(),
+            holder_name: Some("current.test".into()),
+            surface: DuplicateIdentitySurface::ContainerCheck,
+        };
+        let text = crate::manager::duplicate_refusal_text(&expected);
+        assert!(
+            text.contains("\"prod<U+0020>1\"") && text.contains("\"current.test\""),
+            "{text}"
+        );
+        assert!(text.contains("Hosts panel in the main window"), "{text}");
+        let hosts = super::host_views(&harness.state).await.unwrap();
+        let check = hosts
+            .into_iter()
+            .find(|row| row.id == host)
+            .unwrap()
+            .container_check
+            .unwrap();
+        assert!(!check.usable);
+        assert_eq!(check.reason.as_ref(), Some(&text));
+        assert_eq!(check.duplicate_identity.as_ref(), Some(&expected));
+        let (_, places, _) = call(&harness, "GET", "/api/recipe-places", None).await;
+        let places: Vec<RecipePlaceView> = serde_json::from_value(places).unwrap();
+        let view = places
+            .iter()
+            .find(|view| view.place == Place::PodmanHost(host))
+            .unwrap();
+        assert_eq!(view.duplicate_identity.as_ref(), Some(&expected));
+        assert_eq!(view.unavailable_reason.as_ref(), Some(&text));
+        let proposal = view
+            .proposal(farhelm_proto::environment::CreationOwnership::Session)
+            .unwrap();
+        assert_eq!(proposal.duplicate_identity.as_ref(), Some(&expected));
+        assert_eq!(proposal.unavailable_reason.as_ref(), Some(&text));
+
+        let request = serde_json::from_value(serde_json::json!({
+            "recipe": "dev", "place": {"kind": "podman_host", "host": host},
+            "request": {"cwd": "~", "command": {"command": "true", "yolo": false}},
+        }))
+        .unwrap();
+        let response = crate::sessions::create_environment_session(
+            axum::extract::State(harness.state.clone()),
+            axum::Json(request),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            response.extensions().get::<DuplicateIdentityRefusal>(),
+            Some(&expected)
+        );
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        assert_eq!(body.as_ref(), text.as_bytes());
+        assert_eq!(store.list_hosts().await.unwrap().len(), rows.len());
     }
 
     /// A chosen identity must be durable and announced exactly once per

@@ -402,6 +402,10 @@ pub struct CreationProposal {
     pub needs_prepare: bool,
     /// First unmet prerequisite, independent of failures of earlier jobs.
     pub unavailable_reason: Option<String>,
+    /// Raw values for rendering a duplicate-ID prerequisite. Only the
+    /// scope goes back to the helm when the user answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duplicate_identity: Option<crate::ui_channel::DuplicateIdentityRefusal>,
 }
 
 /// A software build and a lazy installation can run independently. Keep both
@@ -464,6 +468,10 @@ pub struct RecipePlaceView {
     /// failure, unfinished work or a freshness message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable_reason: Option<String>,
+    /// Describes only `unavailable_reason`. The image's own `reason` can
+    /// still report a separate build failure or stale artifact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duplicate_identity: Option<crate::ui_channel::DuplicateIdentityRefusal>,
     pub built_at: Option<i64>,
     pub prepared_at: Option<i64>,
     pub step: Option<String>,

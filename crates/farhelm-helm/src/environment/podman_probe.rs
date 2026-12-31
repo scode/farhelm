@@ -9,7 +9,9 @@
 
 use crate::access::{BaseRoute, RemoteCommand, base_route};
 use crate::diagnostic::{CommandFailure, escaped_lines};
-use crate::manager::{ConnectionManager, HostState};
+use crate::manager::{
+    ConnectionManager, HostState, duplicate_holder_in_rows, duplicate_refusal_text,
+};
 use crate::provisioning::{
     CommandResult, ENABLE_LINGER_SCRIPT, linger_admin_command, linger_failure_reason,
     linger_log_stderr,
@@ -22,6 +24,7 @@ use crate::ssh::startup_banner::{
 use crate::store::{DialedAs, HelmStore, HostId, HostRow, PlaceClaim, PodmanPlaceIdentity};
 use crate::units::{MANAGER_ENVIRONMENT_BUSCTL_ARGS, ManagerEnvironment, ManagerValue};
 use anyhow::Context as _;
+use farhelm_proto::ui_channel::{DuplicateIdentityRefusal, DuplicateIdentitySurface};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
@@ -188,6 +191,10 @@ pub(crate) struct ProbeView {
     pub(crate) refreshing: bool,
     pub(crate) usable: bool,
     pub(crate) reason: Option<String>,
+    /// A GUI renders the raw ID and name separately. Escaping the
+    /// plain-text reason again would disguise spaces in the ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) duplicate_identity: Option<DuplicateIdentityRefusal>,
     /// The command an administrator can run to turn lingering on, present
     /// only for a usable host whose last known setting was off.
     pub(crate) lingering_command: Option<String>,
@@ -209,6 +216,7 @@ impl ProbeView {
             refreshing: self.refreshing,
             usable: self.usable,
             reason: self.reason.clone(),
+            duplicate_identity: self.duplicate_identity.clone(),
             lingering_command: self.lingering_command.clone(),
             lingering_target: self.lingering_target.clone(),
             lingering_unverified: self.lingering_unverified,
@@ -1550,8 +1558,10 @@ impl PodmanPlaces {
 
     /// Read locally without waiting on a host. A changed endpoint has no current
     /// result, regardless of the timestamp of the previous endpoint's probe.
-    pub(crate) fn view(&self, row: &HostRow) -> anyhow::Result<ProbeView> {
-        self.view_for(row, ProbeAudience::Desktop)
+    /// Pass the registry snapshot that supplied `row` to name the current
+    /// holder even if the collision outlived the original claim.
+    pub(crate) fn view(&self, row: &HostRow, rows: &[HostRow]) -> anyhow::Result<ProbeView> {
+        self.view_for(row, rows, ProbeAudience::Desktop)
     }
 
     /// Select the diagnosis under the same lock as the decision. An
@@ -1560,11 +1570,28 @@ impl PodmanPlaces {
     pub(super) fn view_for(
         &self,
         row: &HostRow,
+        rows: &[HostRow],
         audience: ProbeAudience,
     ) -> anyhow::Result<ProbeView> {
         let route = base_route(row)?;
         let ordinary_state = self.ordinary_state(row);
-        let ordinary_refusal = ordinary_state.as_ref().and_then(ordinary_identity_refusal);
+        let duplicate_identity = match &ordinary_state {
+            Some(HostState::Duplicate { identity, .. }) => Some(DuplicateIdentityRefusal {
+                identity: identity.clone(),
+                holder_name: duplicate_holder_in_rows(rows, row.id, identity).map(|(_, name)| name),
+                surface: DuplicateIdentitySurface::ContainerCheck,
+            }),
+            _ => None,
+        };
+        let ordinary_refusal = duplicate_identity
+            .as_ref()
+            .map(duplicate_refusal_text)
+            .or_else(|| {
+                ordinary_state
+                    .as_ref()
+                    .and_then(ordinary_identity_refusal)
+                    .map(str::to_owned)
+            });
         let cache = self.cache.lock().unwrap();
         // The registry can show a new installation before Adopt clears the
         // old check. The old actor cannot vouch for a snapshot of that row.
@@ -1574,7 +1601,7 @@ impl PodmanPlaces {
             .get(&row.id)
             .filter(|probe| current_actor && probe.route == route);
         let ready = probe.and_then(|probe| probe.result.as_ref().ok());
-        let reason = ordinary_refusal.map(str::to_owned).or_else(|| {
+        let reason = ordinary_refusal.or_else(|| {
             let probe = probe?;
             let (reason, failure) = match &probe.result {
                 Err(reason) => (reason, probe.failure.as_ref()),
@@ -1606,6 +1633,7 @@ impl PodmanPlaces {
             refreshing: cache.refreshing.contains_key(&row.id),
             usable,
             reason,
+            duplicate_identity,
             lingering_command: warning.map(|(_, command)| command.clone()),
             lingering_target: warning.map(|(identity, _)| self.lingering_target(row.id, identity)),
             lingering_unverified: warning.is_some()
@@ -1672,8 +1700,7 @@ impl PodmanPlaces {
         // new installation before another check can revoke the old choices.
         if ordinary_state
             .as_ref()
-            .and_then(ordinary_identity_refusal)
-            .is_some()
+            .is_some_and(is_ordinary_identity_refusal)
         {
             if row.host_identity.is_none() {
                 return store
@@ -2173,7 +2200,7 @@ impl PodmanPlaces {
                         None,
                     ),
                 },
-                Ok(_) if ordinary_state.as_ref().and_then(ordinary_identity_refusal).is_some() => (Some(CLAIM_NEEDS_REFRESH.into()), None),
+                Ok(_) if ordinary_state.as_ref().is_some_and(is_ordinary_identity_refusal) => (Some(CLAIM_NEEDS_REFRESH.into()), None),
                 Ok(ReadyPlace { identity: Err(reason), .. }) => (Some(reason.clone()), None),
                 Err(_) => (None, None),
             };
@@ -2239,14 +2266,22 @@ const CHANGED_PLACE: &str = "This container host now reaches a different machine
 const CLAIM_NEEDS_REFRESH: &str =
     "This container host needs a fresh Podman check. Press Refresh in Settings → Containers.";
 
+/// Claim settlement and publication care only about the admission gate.
+/// Never cache a holder's name there. It can change before the next read.
+fn is_ordinary_identity_refusal(state: &HostState) -> bool {
+    ordinary_identity_refusal(state).is_some()
+}
+
 /// Refreshing the Podman check won't resolve a host connection refusal.
 /// Name the main window's Hosts panel because the Hosts section in
 /// Settings has no Retry or Adopt command.
+///
+/// A background build or launch failure is free text that the GUI
+/// escapes as a whole. Only the live check in `view_for` can carry
+/// the ID and holder separately and show them escaped exactly once.
 fn ordinary_identity_refusal(state: &HostState) -> Option<&'static str> {
     match state {
-        HostState::Duplicate { .. } => Some(
-            "Farhelm already connects to this installation through another host. Use that host for new containers.",
-        ),
+        HostState::Duplicate { .. } => Some(crate::manager::DUPLICATE_NOTICE),
         HostState::IdentityMismatch { .. } => Some(
             "This host now reaches a different Farhelm installation. If this is an SSH host, check its SSH address. If you expected this change, open the Hosts panel in the main window and choose Adopt from this host’s menu.",
         ),
@@ -3612,13 +3647,13 @@ pub(super) mod tests {
         let row = current_row(&store, host).await.unwrap();
         assert_eq!(
             places
-                .view_for(&row, ProbeAudience::Admission)
+                .view_for(&row, &[], ProbeAudience::Admission)
                 .unwrap()
                 .reason
                 .unwrap(),
             public
         );
-        let inline = places.view(&row).unwrap().reason.unwrap();
+        let inline = places.view(&row, &[]).unwrap().reason.unwrap();
         assert!(
             inline.contains("refused. Host output: \"private-greeting\\n\""),
             "{inline}"
@@ -4061,7 +4096,7 @@ pub(super) mod tests {
         assert!(detail.contains("private fallback failure"));
         assert_eq!(detail.matches(refusal.to_string().as_str()).count(), 1);
         let view = places
-            .view(&current_row(&store, host).await.unwrap())
+            .view(&current_row(&store, host).await.unwrap(), &[])
             .unwrap();
         assert_eq!(view.reason.as_deref(), Some(error.to_string().as_str()));
         assert!(places.runtime(&store, host, None).await.is_ok());
@@ -4244,7 +4279,7 @@ pub(super) mod tests {
                 .contains("same machine and account as place-one.test")
         );
         let second_row = current_row(&store, second).await.unwrap();
-        assert!(!places.view(&second_row).unwrap().usable);
+        assert!(!places.view(&second_row, &[]).unwrap().usable);
         let (_, ready) = places.runtime(&store, second, None).await.unwrap();
         assert_eq!(ready.podman, PathBuf::from("/usr/bin/podman"));
     }
@@ -4466,7 +4501,7 @@ pub(super) mod tests {
                 .to_string()
                 .contains("different Farhelm installation")
         );
-        assert!(!places.view(&row).unwrap().usable);
+        assert!(!places.view(&row, &[]).unwrap().usable);
         assert!(places.runtime(&harness.store, host, None).await.is_ok());
         assert!(
             places.fresh(&harness.store, usable).await.is_ok(),
@@ -4508,7 +4543,7 @@ pub(super) mod tests {
             })
             .await;
         let before = current_row(&harness.store, host).await.unwrap();
-        assert!(places.view(&before).unwrap().checked_at.is_some());
+        assert!(places.view(&before, &[]).unwrap().checked_at.is_some());
         assert!(
             harness
                 .store
@@ -4526,12 +4561,12 @@ pub(super) mod tests {
                 .is_none(),
             "a late refusal about the old installation cannot settle a check for the adopted row",
         );
-        assert_eq!(places.view(&adopted_row).unwrap().checked_at, None);
+        assert_eq!(places.view(&adopted_row, &[]).unwrap().checked_at, None);
 
         harness.manager.adopt(host, "after").await.unwrap();
         let after = current_row(&harness.store, host).await.unwrap();
         assert_eq!(after.host_identity.as_deref(), Some("after"));
-        assert_eq!(places.view(&after).unwrap().checked_at, None);
+        assert_eq!(places.view(&after, &[]).unwrap().checked_at, None);
         assert_eq!(
             harness.store.podman_place_identity(host).await.unwrap(),
             None
@@ -4725,7 +4760,17 @@ pub(super) mod tests {
         assert_container_choices(store, Some(host)).await;
 
         let places = &harness.state.podman_places;
-        assert!(places.fresh(store, host).await.is_err());
+        // A fresh check that fails after launch admission can surface
+        // as free text. It mustn't include a pre-escaped ID.
+        let failure = places.fresh(store, host).await.err().unwrap().to_string();
+        assert!(
+            failure.contains("Hosts panel in the main window"),
+            "{failure}"
+        );
+        assert!(
+            !failure.contains("origin") && !failure.contains("<U+"),
+            "{failure}"
+        );
         let (_, ready) = places.runtime(store, host, None).await.unwrap();
         assert_eq!(ready.identity.unwrap(), observed);
         assert_eq!(
@@ -5038,6 +5083,7 @@ pub(super) mod tests {
         assert_eq!(seen[6], ["systemctl", "--user", "stop", unit]);
         assert!(commands.replies.lock().unwrap().is_empty());
         let view = ProbeView {
+            duplicate_identity: None,
             check_id: Some(1),
             lingering_target: None,
             lingering_unverified: false,
@@ -5144,7 +5190,7 @@ pub(super) mod tests {
                     let changed = service.changed.notified();
                     tokio::pin!(changed);
                     changed.as_mut().enable();
-                    if !service.view(row).unwrap().refreshing {
+                    if !service.view(row, &[]).unwrap().refreshing {
                         break;
                     }
                     changed.await;
@@ -5199,8 +5245,8 @@ pub(super) mod tests {
         }
         assert_eq!(joined, slot);
         assert_eq!(Arc::strong_count(&service), references);
-        assert!(service.view(&row).unwrap().refreshing);
-        assert!(!service.view(&row).unwrap().usable);
+        assert!(service.view(&row, &[]).unwrap().refreshing);
+        assert!(!service.view(&row, &[]).unwrap().usable);
         assert_eq!(
             store
                 .plant_remote_paths_for_tests(host, "/fixture/farhelm", "/fixture/state")
@@ -5211,7 +5257,7 @@ pub(super) mod tests {
         assert_eq!(base_route(&row).unwrap(), base_route(&configured).unwrap());
         commands.release.notify_one();
         wait_for_probe(&service, &configured).await;
-        assert!(!service.view(&configured).unwrap().usable);
+        assert!(!service.view(&configured, &[]).unwrap().usable);
         assert!(store.podman_place_identity(host).await.unwrap().is_none());
         let identity = parse_place_identity(TEST_PLACE_IDENTITY).unwrap();
         assert_eq!(
@@ -5229,14 +5275,14 @@ pub(super) mod tests {
             .expect("the newly configured entry must start a fresh check");
         commands.release.notify_one();
         wait_for_probe(&service, &row).await;
-        assert!(service.view(&row).unwrap().usable);
+        assert!(service.view(&row, &[]).unwrap().usable);
         assert!(service.ready(&row).is_ok());
         service
             .retarget(&store, host, "before.example")
             .await
             .unwrap();
         assert!(
-            service.view(&row).unwrap().usable,
+            service.view(&row, &[]).unwrap().usable,
             "a no-op retains the claim"
         );
         assert!(
@@ -5262,14 +5308,14 @@ pub(super) mod tests {
                 .is_none()
         );
         let changed = current_row(&store, host).await.unwrap();
-        assert!(!service.view(&changed).unwrap().usable);
+        assert!(!service.view(&changed, &[]).unwrap().usable);
         assert!(service.ready(&changed).is_err());
         service
             .retarget(&store, host, "before.example")
             .await
             .unwrap();
         let restored = current_row(&store, host).await.unwrap();
-        assert!(!service.view(&restored).unwrap().usable);
+        assert!(!service.view(&restored, &[]).unwrap().usable);
         commands.release.notify_one();
         // Retarget removed the slot, so only the probe's own reference can
         // witness its exit. Wait for that before checking for publication.
@@ -5280,7 +5326,7 @@ pub(super) mod tests {
         })
         .await
         .expect("the abandoned probe must exit after its held command answers");
-        assert!(!service.view(&restored).unwrap().usable);
+        assert!(!service.view(&restored, &[]).unwrap().usable);
         assert!(
             !store.owns_podman_place(restored, identity).await.unwrap(),
             "the pre-edit probe cannot re-claim the restored destination"
@@ -5303,7 +5349,7 @@ pub(super) mod tests {
             .await
             .expect("a fresh check must not wait for the abandoned route")
             .expect("the current endpoint passes its check");
-        assert!(service.view(&changed).unwrap().usable);
+        assert!(service.view(&changed, &[]).unwrap().usable);
         commands.release.notify_one();
     }
 
@@ -5348,7 +5394,7 @@ pub(super) mod tests {
                 .unwrap()
                 .is_none()
         );
-        assert!(!places.view(&row).unwrap().usable);
+        assert!(!places.view(&row, &[]).unwrap().usable);
 
         harness.manager.sync_registry().await.unwrap();
         harness.await_state(host, offline).await;

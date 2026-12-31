@@ -211,7 +211,7 @@ async fn settled(harness: &Harness, row: &HostRow, done: impl Fn(&ProbeView) -> 
             let changed = places.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            let view = places.view(row).unwrap();
+            let view = places.view(row, &[]).unwrap();
             if done(&view) {
                 return view;
             }
@@ -220,7 +220,10 @@ async fn settled(harness: &Harness, row: &HostRow, done: impl Fn(&ProbeView) -> 
     };
     match tokio::time::timeout(SETTLES, waiting).await {
         Ok(view) => view,
-        Err(_elapsed) => panic!("the check never got there: {:?}", places.view(row).unwrap()),
+        Err(_elapsed) => panic!(
+            "the check never got there: {:?}",
+            places.view(row, &[]).unwrap()
+        ),
     }
 }
 
@@ -240,7 +243,7 @@ async fn press(harness: &Harness, row: &HostRow) -> (StatusCode, String) {
     let check = harness
         .state
         .podman_places
-        .view(row)
+        .view(row, &[])
         .unwrap()
         .container_check();
     assert!(check.lingering_command.is_some(), "premise: the host warns");
@@ -298,7 +301,7 @@ async fn only_a_clear_off_warns_and_no_reading_makes_a_host_unusable() {
     ] {
         let commands = AccountHost::reading(reading);
         let (harness, row) = checked_helm(&commands).await;
-        let view = harness.state.podman_places.view(&row).unwrap();
+        let view = harness.state.podman_places.view(&row, &[]).unwrap();
         assert!(
             view.usable && view.reason.is_none(),
             "{reading:?}: {view:?}"
@@ -366,7 +369,7 @@ async fn an_unreadable_setting_on_a_replacement_retires_the_old_warning() {
         harness
             .state
             .podman_places
-            .view(&row)
+            .view(&row, &[])
             .unwrap()
             .lingering_command
             .is_some()
@@ -388,7 +391,7 @@ async fn a_lingering_read_from_another_login_cannot_authorize_a_warning() {
     let commands = AccountHost::reading(Reading::Fails);
     let (harness, row) = checked_helm(&commands).await;
     let places = &harness.state.podman_places;
-    assert!(places.view(&row).unwrap().lingering_command.is_none());
+    assert!(places.view(&row, &[]).unwrap().lingering_command.is_none());
     *commands.reading.lock().unwrap() = Reading::Says("dev\nno\n");
     *commands.hold.lock().unwrap() = Some(Step::Identity);
     places.refresh(harness.store.clone(), row.id).await.unwrap();
@@ -470,7 +473,7 @@ async fn turning_lingering_on_clears_the_warning() {
     let (harness, row) = checked_helm(&commands).await;
     let places = &harness.state.podman_places;
     assert_eq!(
-        places.view(&row).unwrap().lingering_command.as_deref(),
+        places.view(&row, &[]).unwrap().lingering_command.as_deref(),
         Some(DEV_COMMAND),
         "premise: the host warns"
     );
@@ -583,7 +586,7 @@ async fn a_press_changes_nothing_on_another_machine() {
         let commands = AccountHost::reading(Reading::Says("dev\nno\n"));
         let (harness, row) = checked_helm(&commands).await;
         let places = &harness.state.podman_places;
-        let before = places.view(&row).unwrap().lingering_target.unwrap();
+        let before = places.view(&row, &[]).unwrap().lingering_target.unwrap();
         *commands.identity.lock().unwrap() = replacement;
         *commands.reading.lock().unwrap() =
             Reading::Says(if lingers { "new\nyes\n" } else { "new\nno\n" });
@@ -600,7 +603,7 @@ async fn a_press_changes_nothing_on_another_machine() {
             usize::from(!expired)
         );
         assert_eq!(commands.checks(), 2);
-        let view = places.view(&row).unwrap();
+        let view = places.view(&row, &[]).unwrap();
         assert!(view.usable && !view.refreshing, "{view:?}");
         assert_eq!(view.lingering_target.is_some(), !lingers);
         assert_ne!(view.lingering_target, Some(before));
@@ -628,7 +631,7 @@ async fn a_failed_recheck_keeps_the_lingering_guards_own_refusal() {
     assert_eq!(*commands.guarded_requests.lock().unwrap(), 1);
     assert_eq!(commands.enables(), 0);
     assert_eq!(commands.checks(), 2);
-    let view = harness.state.podman_places.view(&row).unwrap();
+    let view = harness.state.podman_places.view(&row, &[]).unwrap();
     assert!(
         !view.usable && !view.refreshing && view.reason.is_some(),
         "{view:?}"
@@ -669,7 +672,7 @@ async fn a_lingering_press_reports_a_replacement_even_when_admission_fails() {
     assert_eq!(*commands.guarded_requests.lock().unwrap(), 0);
     assert_eq!(commands.enables(), 0);
     assert_eq!(commands.checks(), 2);
-    let view = harness.state.podman_places.view(&row).unwrap();
+    let view = harness.state.podman_places.view(&row, &[]).unwrap();
     assert!(!view.usable && !view.refreshing, "{view:?}");
     assert_eq!(view.reason.as_deref(), Some(CHANGED_PLACE));
     assert!(view.lingering_command.is_none());
@@ -682,7 +685,7 @@ async fn the_button_uses_only_an_opaque_target_for_this_entry_and_helm() {
     let commands = AccountHost::reading(Reading::Says("dev\nno\n"));
     let (harness, row) = checked_helm(&commands).await;
     let places = &harness.state.podman_places;
-    let view = places.view(&row).unwrap();
+    let view = places.view(&row, &[]).unwrap();
     let identity = parse_place_identity(TEST_PLACE_IDENTITY).unwrap();
     let target = view.lingering_target.as_ref().unwrap();
     for json in [
@@ -730,7 +733,7 @@ async fn a_silent_host_is_answered_at_the_bound_and_a_late_success_clears_the_wa
     assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{body}");
     assert!(body.contains("did not answer within 20 seconds"), "{body}");
     assert_eq!(commands.enables(), 1, "premise: the request was sent");
-    let view = harness.state.podman_places.view(&row).unwrap();
+    let view = harness.state.podman_places.view(&row, &[]).unwrap();
     assert_eq!(view.lingering_command.as_deref(), Some(DEV_COMMAND));
     tokio::time::resume();
 
@@ -773,7 +776,7 @@ async fn an_unreadable_check_after_a_timeout_keeps_the_last_confirmed_warning() 
     let target = harness
         .state
         .podman_places
-        .view(&row)
+        .view(&row, &[])
         .unwrap()
         .lingering_target
         .unwrap();
@@ -843,7 +846,7 @@ async fn a_check_that_read_the_old_setting_is_followed_by_another() {
 
     let (status, body) = press(&harness, &row).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    let view = places.view(&row).unwrap();
+    let view = places.view(&row, &[]).unwrap();
     assert!(view.refreshing, "premise: the held check still runs");
     commands.release.notify_one();
     let view = settled(&harness, &row, |view| view.lingering_command.is_none()).await;

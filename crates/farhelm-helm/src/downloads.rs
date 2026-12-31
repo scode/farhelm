@@ -5,7 +5,7 @@
 //! under one shared extension policy. Neither a hover nor a previous successful
 //! read reserves a file.
 
-use crate::sessions::{resolve_session_ref, route_active_session};
+use crate::sessions::{resolve_session_ref, route_stream};
 use crate::{AppState, DownloadGuard, http_error};
 use axum::extract::{Path as AxPath, State};
 use axum::response::IntoResponse;
@@ -117,8 +117,8 @@ fn same_type(requested: &Path, saved: &Path) -> bool {
 // shell expression; save mode is an explicit request to the desktop capability, which server helms refuse, and opening
 // is meaningful only with a native save and never names a local path.
 
-/// Resolve and inspect without moving bytes. The normal session-owner route
-/// supplies the same disconnected-host refusal as other session operations.
+/// Resolve and inspect without moving bytes. Like the download itself, a
+/// failed hover check can return only plain text to the desktop.
 /// Public references select the host/session pair here; the supervisor receives only its suffix.
 pub(crate) async fn stat_file(
     State(state): State<Arc<AppState>>,
@@ -127,7 +127,7 @@ pub(crate) async fn stat_file(
 ) -> axum::response::Response {
     let result = async {
         let key = resolve_session_ref(&state, &id).await?;
-        let (claim, client) = route_active_session(&state, &key).await?;
+        let (claim, client) = route_stream(&state, &key).await?;
         let info = client.stat_file(&key.session_id, &request.path).await?;
         let host = state
             .manager
@@ -183,7 +183,7 @@ pub(crate) async fn download_file(
     }
     let result = async {
         let key = resolve_session_ref(&state, &id).await?;
-        let (_, client) = route_active_session(&state, &key).await?;
+        let (_, client) = route_stream(&state, &key).await?;
         client.begin_download(&key.session_id, &request.path).await
     }
     .await;
@@ -2207,7 +2207,7 @@ mod tests {
         let key = resolve_session_ref(&h.state, &h.local_session_ref("sess-1"))
             .await
             .unwrap();
-        let (_, client) = route_active_session(&h.state, &key).await.unwrap();
+        let (_, client) = route_stream(&h.state, &key).await.unwrap();
         let request = FileRequest {
             path: "out/report.pdf".into(),
             save_to_downloads: true,

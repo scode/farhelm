@@ -2410,6 +2410,7 @@ fn recipe_places_bytes(recipe: &BundleRecipe, podman_places: u64) -> u64 {
                 building: false,
                 reason: None,
                 unavailable_reason: None,
+                duplicate_identity: None,
                 built_at: None,
                 prepared_at: None,
                 step: None,
@@ -2441,6 +2442,7 @@ fn place_proposals(
             needs_build: false,
             needs_prepare: false,
             unavailable_reason: None,
+            duplicate_identity: None,
         })
         .collect()
 }

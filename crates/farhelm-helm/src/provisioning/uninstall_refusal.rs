@@ -1,10 +1,10 @@
 //! Uninstall remedies describe the host the user sees, without exposing state-machine labels.
 //!
-//! These functions choose words only. The service retains every admission check and
-//! decides which refusals carry the typed permission to offer Remove instead.
+//! The service checks admission. Use RemoveInstead here for an answering but unusable supervisor (R-RZVT2).
 
-use crate::manager::{HostState, peer_text};
-use crate::store::HostKind;
+use super::http::ProvisioningRequestError;
+use crate::manager::{HostState, duplicate_refusal_text, peer_text};
+use farhelm_proto::ui_channel::{DuplicateIdentityRefusal, DuplicateIdentitySurface};
 
 pub(super) const REMOVE_INSTEAD: &str =
     "To stop using this host without uninstalling, choose Remove in this host's menu instead.";
@@ -17,25 +17,14 @@ pub(super) const TENSORLAKE_DELETE_INSTEAD: &str = "This host is a Tensorlake sa
      does not uninstall from it. Choose Delete sandbox instead, which terminates the sandbox and \
      deletes its snapshots";
 
-/// A host entry's name, quoted for a sentence that points the user at it.
+/// An answering but unusable supervisor blocks even an offline retry.
 ///
-/// Matches the GUI's label for the reserved default name; other names keep the
-/// user's alias.
-pub(super) fn listed_name(name: &str, kind: HostKind) -> String {
-    peer_text(match (kind, name) {
-        (HostKind::Local, "this machine") => "Local (this machine)",
-        _ => name,
-    })
-}
-
-/// Explain why an answering host cannot be checked before uninstalling it.
-///
-/// Only these states offer Remove: no usable connection exists through this
-/// entry, and removing the entry leaves the host untouched. A twin's name is a
-/// fresh display-name lookup, never an authority to uninstall through that entry.
-/// Its kind selects advice the other entry can actually carry out: the local
-/// host has no uninstall action in the panel.
-pub(super) fn unusable_host(state: &HostState, twin: Option<(&str, HostKind)>) -> Option<String> {
+/// The holder's raw display name is for the explanation only. A missing
+/// name (including at the post-sign-in check) leaves the refusal intact.
+pub(super) fn unusable_host(
+    state: &HostState,
+    holder: Option<&str>,
+) -> Option<ProvisioningRequestError> {
     let reason = match state {
         HostState::VersionSkew {
             peer_protocol,
@@ -72,8 +61,8 @@ pub(super) fn unusable_host(state: &HostState, twin: Option<(&str, HostKind)>) -
                 )
             }
         }
-        // The host list spells identities unambiguously, including spaces.
-        // Quoting them here would let the dialog collapse distinct values.
+        // Only duplicates carry raw fields to the dialog. Keep the pair
+        // of identities for an adoption decision together in Hosts.
         HostState::IdentityMismatch { .. } => {
             "Farhelm can't uninstall from this host: the Farhelm install at its ssh destination \
              is not the one this entry was set up with, for example because the host was \
@@ -98,47 +87,24 @@ pub(super) fn unusable_host(state: &HostState, twin: Option<(&str, HostKind)>) -
              host's settings"
                 .to_string()
         }
-        HostState::Duplicate { twin: owner, .. } => {
-            let other = twin
-                .map(|(name, kind)| listed_name(name, kind))
-                .unwrap_or_else(|| format!("another entry (host {owner})"));
-            let uninstall = match twin {
-                Some((_, HostKind::Local)) => "To remove Farhelm from the helm's own machine, \
-                    run farhelm uninstall there"
-                    .to_string(),
-                Some((_, HostKind::Ssh)) => format!(
-                    "To remove Farhelm from that machine, choose uninstall on {other}, \
-                     then remove this entry"
-                ),
-                // A sandbox has no uninstall; deleting it is how it goes.
-                Some((_, HostKind::Tensorlake)) => format!(
-                    "That machine is the Tensorlake sandbox of {other}. To stop using it, \
-                     delete that sandbox, then remove this entry"
-                ),
-                Some((_, HostKind::Podman)) => format!(
-                    "That machine is the container of {other}. To stop using it, delete that container, then remove this entry"
-                ),
-                // No twin means the registry no longer holds the entry that owned
-                // the machine: it was removed, and this entry stays a duplicate
-                // until Retry lets it connect (R-JWFRY's duplicate remedy). Pointing
-                // the user at the removed entry would be advice they cannot follow.
-                // Uninstall's ordinary checks still apply after the retry, so this
-                // promises only that uninstall can be chosen again, not that it
-                // will succeed.
-                None => "That entry has since been removed: press retry so this entry \
-                    can connect to the machine, then choose uninstall on this entry"
-                    .to_string(),
+        HostState::Duplicate { identity, .. } => {
+            let duplicate = DuplicateIdentityRefusal {
+                identity: identity.clone(),
+                holder_name: holder.map(str::to_owned),
+                surface: DuplicateIdentitySurface::Uninstall,
             };
-            format!(
-                "Farhelm can't uninstall through this entry: it reaches the same machine as \
-                 {other}, so nothing is connected through this one. {uninstall}. If this \
-                 entry should point somewhere else, change its ssh destination in its settings \
-                 and press retry"
-            )
+            let reason = duplicate_refusal_text(&duplicate);
+            return Some(ProvisioningRequestError::RemoveInstead(
+                format!("{reason} {REMOVE_INSTEAD}"),
+                Some(duplicate),
+            ));
         }
         _ => return None,
     };
-    Some(format!("{reason}. {REMOVE_INSTEAD}"))
+    Some(ProvisioningRequestError::RemoveInstead(
+        format!("{reason}. {REMOVE_INSTEAD}"),
+        None,
+    ))
 }
 
 /// Keep connection advice independent of internal retry phases and their spelling.
@@ -192,7 +158,7 @@ mod tests {
                 known_manager: None,
                 identity_unexpected: false,
             };
-            let text = unusable_host(&state, None).unwrap();
+            let text = unusable_host(&state, None).unwrap().to_string();
             assert!(text.contains(&peer_text(build)), "{text}");
             assert!(text.contains("0.9.0") && text.contains(remedy), "{text}");
             assert_plain_remove_refusal(&text);
@@ -201,8 +167,7 @@ mod tests {
     }
 
     /// An identity mismatch permits adoption; an unidentified install does not.
-    /// Identities belong in the host list, where spaces remain distinguishable,
-    /// rather than in this dialog's whitespace-collapsing refusal sentence.
+    /// Keep the comparison for Adopt in Hosts, where spaces remain visible.
     #[farhelm_testtrace::test]
     fn identity_refusals_keep_their_distinct_remedies_without_quoting_identities() {
         let recorded = "identity  old";
@@ -214,7 +179,8 @@ mod tests {
             },
             None,
         )
-        .unwrap();
+        .unwrap()
+        .to_string();
         for identity in [recorded, reported] {
             assert!(!mismatch.contains(identity), "{mismatch}");
             assert!(!mismatch.contains(&peer_text(identity)), "{mismatch}");
@@ -229,56 +195,40 @@ mod tests {
             },
             None,
         )
-        .unwrap();
+        .unwrap()
+        .to_string();
         assert!(unverified.contains("keeps checking") && unverified.contains("settings"));
         assert!(!unverified.contains("adopt"));
         assert_plain_remove_refusal(&unverified);
     }
 
-    /// The entry to uninstall through is named as in the host list. Once that
-    /// entry is gone, the refusal still names it by a fallback, but must not
-    /// send the user to it: the remedy that works is Retry on this entry,
-    /// then uninstall here.
+    /// Sign-in's second check has no holder lookup. The collision must
+    /// still block Uninstall, without guessing what happened to host 42.
     #[farhelm_testtrace::test]
-    fn twin_refusals_name_the_other_entry_or_its_missing_entry_fallback() {
+    fn a_duplicate_always_refuses_even_without_a_confirmed_holder() {
         let state = HostState::Duplicate {
             twin: 42,
-            identity: "shared".into(),
+            identity: "prod 1".into(),
         };
-        let text = unusable_host(&state, Some(("build\nbox", HostKind::Ssh))).unwrap();
-        assert!(
-            text.contains(r#"choose uninstall on "build\nbox""#),
-            "{text}"
-        );
-        assert!(text.contains("press retry"));
-        // The shared closing sentence also says "press retry", so pin the
-        // removed-entry advice's absence directly.
-        assert!(!text.contains("has since been removed"), "{text}");
-        assert_plain_remove_refusal(&text);
-
-        let removed = unusable_host(&state, None).unwrap();
-        assert!(
-            removed.contains("same machine as another entry (host 42)"),
-            "{removed}"
-        );
-        assert!(
-            removed.contains("press retry so this entry can connect to the machine, then choose uninstall on this entry"),
-            "{removed}"
-        );
-        assert!(
-            !removed.contains("choose uninstall on another"),
-            "{removed}"
-        );
-        assert_plain_remove_refusal(&removed);
-        for (name, shown) in [("desk", "desk"), ("this machine", "Local (this machine)")] {
-            let local = unusable_host(&state, Some((name, HostKind::Local))).unwrap();
-            assert!(
-                local.contains(&format!("same machine as \"{shown}\"")),
-                "{local}"
+        for (name, shown) in [
+            (Some("build\nbox"), r#"matches the ID of "build\nbox""#),
+            (None, "matched another entry's ID"),
+        ] {
+            let Some(ProvisioningRequestError::RemoveInstead(text, Some(duplicate))) =
+                unusable_host(&state, name)
+            else {
+                panic!("a duplicate must refuse Uninstall and offer Remove");
+            };
+            assert_eq!(duplicate.identity, "prod 1");
+            assert_eq!(duplicate.holder_name.as_deref(), name);
+            assert_eq!(duplicate.surface, DuplicateIdentitySurface::Uninstall);
+            assert_eq!(
+                text,
+                format!(
+                    "This host reported Farhelm ID \"prod<U+0020>1\", which {shown}. \
+                     Resolve the conflict in the Hosts panel in the main window before choosing Uninstall again. {REMOVE_INSTEAD}"
+                )
             );
-            assert!(local.contains("run farhelm uninstall there"), "{local}");
-            assert!(!local.contains("choose uninstall on"), "{local}");
-            assert_plain_remove_refusal(&local);
         }
     }
 

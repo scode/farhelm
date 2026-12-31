@@ -1428,13 +1428,13 @@ async fn a_podman_check_in_flight_is_withdrawn_with_the_host() {
             .await
             .expect("the probe never reached the identity read");
         assert!(
-            checking.view(&checked).unwrap().refreshing,
+            checking.view(&checked, &[]).unwrap().refreshing,
             "the premise: a check is in flight"
         );
     });
     let (status, body) = fixture.forget(&shown).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let view = places.view(&row).unwrap();
+    let view = places.view(&row, &[]).unwrap();
     assert!(!view.refreshing);
     assert_eq!(view.checked_at, None);
 
@@ -1446,7 +1446,7 @@ async fn a_podman_check_in_flight_is_withdrawn_with_the_host() {
         .await
         .expect("the probe did not finish");
     assert!(check.returned.load(Ordering::Relaxed));
-    let view = places.view(&row).unwrap();
+    let view = places.view(&row, &[]).unwrap();
     assert!(!view.refreshing);
     assert_eq!(view.checked_at, None);
     assert_eq!(

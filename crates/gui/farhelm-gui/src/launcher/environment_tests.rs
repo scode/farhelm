@@ -843,6 +843,7 @@ pub(crate) fn container_proposal(name: &str, host: i64, ready: bool) -> Creation
         needs_build: !ready,
         needs_prepare: !ready,
         unavailable_reason: None,
+        duplicate_identity: None,
     }
 }
 
@@ -874,11 +875,13 @@ pub(crate) fn sandbox_place(
             needs_build: false,
             needs_prepare: true,
             unavailable_reason: None,
+            duplicate_identity: None,
         }],
         ready: false,
         building: false,
         reason: None,
         unavailable_reason: None,
+        duplicate_identity: None,
         built_at: Some(1),
         prepared_at: None,
         step: None,
@@ -1224,6 +1227,7 @@ fn only_a_sandbox_asks_before_creating_unless_its_setting_skips_it() {
         needs_build: false,
         needs_prepare: false,
         unavailable_reason: None,
+        duplicate_identity: None,
     };
     let asking = account(true, ready_key("tl sbx ssh keys add"));
     let mut skipping = asking.clone();
@@ -1289,6 +1293,7 @@ fn a_second_account_read_never_grants_the_skip() {
         needs_build: false,
         needs_prepare: false,
         unavailable_reason: None,
+        duplicate_identity: None,
     };
     let read = |skips| {
         let mut account = account(true, ready_key("tl sbx ssh keys add"));

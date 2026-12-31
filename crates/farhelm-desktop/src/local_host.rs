@@ -9,7 +9,6 @@
 //! GPUI app receives over the UI channel, so there is no second description of a host to drift. Strict decoding is safe
 //! here because the desktop binary and the helm it embeds are always the same build.
 
-use farhelm_proto::text::notation;
 use farhelm_proto::ui_channel::HostView;
 use serde::Deserialize;
 
@@ -32,31 +31,11 @@ pub(crate) async fn decode_hosts(resp: reqwest::Response) -> Result<Vec<HostView
         .map_err(|e| e.to_string())
 }
 
-/// Show an identity so that two different ones can never look alike: everything but printable ASCII is escaped, and
-/// so are `<` (which starts an escape) and the parentheses of the `(empty)` placeholder, so neither can be imitated.
-/// Comparisons must still use the raw bytes. Ported from the old UI's `peer.rs`.
-///
-/// The GUI crate's `HostText::identity` spells identities the same way, and the two must agree: a refusal here and a
-/// question in the window name the same installation. This copy stays because it feeds a stderr line and a native
-/// alert, while `HostText` deliberately hands its spelling only to its own elements and accessible names; change the
-/// two together.
-///
-/// It takes the raw identity so the generated escapes go directly to the alert.
+/// Use the shared spelling for pre-window alerts (R-ZTSHZ).
+/// Pass the raw ID here and send the result straight to stderr or the native
+/// alert. Escaping it again would make a space look like a literal `<U+0020>`.
 pub(crate) fn display_identity(raw: &str) -> String {
-    // Only an empty identity needs the placeholder: every space gains a
-    // visible spelling, so an otherwise blank identity is never blank.
-    if raw.is_empty() {
-        return "(empty)".to_string();
-    }
-    raw.chars()
-        .map(|ch| {
-            if ch.is_ascii_graphic() && !matches!(ch, '<' | '(' | ')') {
-                ch.to_string()
-            } else {
-                notation(ch)
-            }
-        })
-        .collect()
+    farhelm_proto::text::escaped_identity(raw)
 }
 
 #[cfg(test)]

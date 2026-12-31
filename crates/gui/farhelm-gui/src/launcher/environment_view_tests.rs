@@ -446,6 +446,7 @@ fn web_place(ready: bool) -> RecipePlaceView {
         building: false,
         reason: None,
         unavailable_reason: None,
+        duplicate_identity: None,
         built_at: None,
         prepared_at: None,
         step: None,

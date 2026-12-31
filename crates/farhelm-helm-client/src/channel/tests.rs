@@ -69,6 +69,7 @@ impl Peer {
 
     fn reply(&self, id: u64) {
         self.send(ServerMessage::Reply(Reply {
+            duplicate_identity: None,
             id,
             status: 200,
             markers: Vec::new(),

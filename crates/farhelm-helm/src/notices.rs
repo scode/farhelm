@@ -2447,7 +2447,9 @@ pub(crate) mod tests {
         // No host-refresh wake may stand in for the cancelled observation.
         harness.refresh_to_completion(host).await;
         let before = harness.manager.events().revision();
-        let (claim, _) = crate::sessions::host_client(&harness.state, host).unwrap();
+        let (claim, _) = crate::sessions::host_client(&harness.state, host)
+            .await
+            .unwrap();
         let gate = harness.state.trash_requests.lock(host).await;
         let mut next = Box::pin(harness.state.trash_requests.lock(host));
         let mut registry = Box::pin(harness.manager.host_write_lock(host));
@@ -2498,7 +2500,9 @@ pub(crate) mod tests {
             .await;
         let host = rest_harness::local_id(&harness.store).await;
         harness.await_refreshed(host).await;
-        let (mut claim, _) = crate::sessions::host_client(&harness.state, host).unwrap();
+        let (mut claim, _) = crate::sessions::host_client(&harness.state, host)
+            .await
+            .unwrap();
         claim.incarnation += 1;
         let gate = harness.state.trash_requests.lock(host).await;
         observe_trash(&harness.state, claim, stuck("first"), gate)
