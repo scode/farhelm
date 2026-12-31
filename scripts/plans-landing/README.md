@@ -136,21 +136,23 @@ From a plain git clone of your own (never an executor's or the monitor's checkou
   open with an "At a glance" summary table (plan jump links, effort, Clean/FYI/decision badges, and summary); inside
   each plan, `decision_needed` items render in a warning callout separate from FYI leftovers and clean plans omit
   leftover filler. When any plan on the page belongs to an effort, pass `--efforts <efforts.json>` mapping each effort
-  slug to `{recommendation, status?, proposed_todos?}` (per-plan `recommendation` fields are refused): `status` is an
-  optional queue-state summary shown under the effort heading (e.g., in-flight plans and unplanned TODOs),
-  `recommendation` is the consolidated synthesis and next-step call for the effort, and `proposed_todos` is an optional
-  list of concrete TODOs proposed for `Continue`. The page looks up each brief via
-  `python3 -B scripts/todo-picker.py efforts --review <slug>...`, groups effort-linked plans up front under an effort
-  heading (preserving oldest-first order within each effort and ordering effort groups and standalone plans by their
-  oldest plan), and places one consolidated effort decision block (`effort:<effort-slug>` picker) after the effort's
-  plan(s). `--council` maps the slug of every plan with leftovers and every `effort:<effort-slug>` on the page to the
-  product council's opinion, `{record, items: [{about, outcome, opinion}], why, differed}`, or to
-  `{unavailable: <reason>}`. `record` is the decision record's path in the clone, from which the page copies the
-  members' answers, and `outcome` is `confident`, `tentative` or `deadlocked`. The texts are shown as written, so use no
-  Markdown. Plans with an available opinion (not `unavailable`) also get two council-following choices alongside
-  `Approve` on their own plan picker (`approve-follow-council` and `approve-follow-council-confident`). Each opinion
-  still gets its own `council:<key>` feedback picker after the plan's or effort's own, and nothing acts on that feedback
-  picker.
+  slug to one of two entries. Use `{"status": "Text selection is already queued."}` when there's nothing to decide. The
+  effort heading, link and plan approvals remain. Only a new decision about the broader effort gets a picker. For that,
+  pass `{recommendation, choices, status?, proposed_todos?}`. Give the source of the proposal and what it changes beyond
+  the individual plans in `recommendation`. In `choices`, explain `blank` and at least one applicable action from
+  `continue`, `reconsider`, `pause` and `finish`. For example,
+  `{"blank":"Leave both experiments unscheduled.","continue":"Draft a plan for the memory experiment for your approval.","reconsider":"Discuss which experiment to run first. Neither starts yet."}`.
+  Each explanation appears inside its button except `blank`, which appears beside them. Omit irrelevant actions. Supply
+  `proposed_todos` only for work requested by Continue. The page looks up each brief via
+  `python3 -B scripts/todo-picker.py efforts --review <slug>...`, groups plans by effort in oldest-first order and puts
+  any shared question after the group's reports. `--council` maps each plan with leftovers and each open
+  `effort:<effort-slug>` question to the product council's opinion,
+  `{record, items: [{about, outcome, opinion}], why, differed}`, or to `{unavailable: <reason>}`. `record` is the
+  decision record's path in the clone, from which the page copies the members' answers, and `outcome` is `confident`,
+  `tentative` or `deadlocked`. The texts are shown as written, so use no Markdown. Plans with an available opinion (not
+  `unavailable`) also get two council-following choices alongside `Approve` on their own plan picker
+  (`approve-follow-council` and `approve-follow-council-confident`). Each opinion still gets its own `council:<key>`
+  feedback picker after the plan's or effort's own, and nothing acts on that feedback picker.
 - `landing.py --checkout <clone> approve <slug>...` runs `queue approve` for each, from a fresh `origin/main` each time,
   and stops at the first failure. For linked plans first land the brief update per `plans/.agents/reviewing.md`. The
   command checks for the `## Review of <plan-slug>` heading. Check the contents against the current report yourself.

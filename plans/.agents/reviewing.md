@@ -88,51 +88,64 @@ The page holds every report in `REPORTS.md`, oldest first, cut down to what the 
 concise form the default on 2026-10-23. Multi-plan pages open with an "At a glance" summary table linking to each plan
 with Clean / FYI / Decision badges so the maintainer can spot what needs attention immediately. Effort-linked plans are
 grouped up front under an effort section headed with the effort title, a link to `efforts/<slug>.md`, the landed plan(s)
-in that effort, and an optional queue-status line (in-flight plans, unplanned TODOs), and end with one consolidated
-effort decision section (`effort:<effort-slug>` picker). Standalone plans stay at top level. Multiple landed plans from
-the same effort sit together under that single effort section in oldest-first order, and top-level sections (effort
-groups and standalone plans) appear in the order of their oldest plan in `REPORTS.md`. Each report gets, in this order:
-its attention badge(s), PRs, and summary line; one or two sentences on what was done, in plain product terms; then any
+in that effort, and an optional queue-status line. Only an open question about the effort gets a decision section
+(`effort:<effort-slug>` picker). Standalone plans stay at top level. Multiple landed plans from the same effort sit
+together under that single effort section in oldest-first order, and top-level sections (effort groups and standalone
+plans) appear in the order of their oldest plan in `REPORTS.md`. Each report gets, in this order: its attention
+badge(s), PRs, and summary line; one or two sentences on what was done, in plain product terms; then any
 `decision_needed` items separated into a warning callout and any minor FYI leftovers in a short list (clean plans omit
 leftover filler). Look for real gaps, known wrong behavior and risky untested paths with a concrete consequence. Filter
-a report's "Open questions" and Landing notes independently. Reserve "Decision needed:" for an unanticipated issue
-outside the effort and existing plans that requires a real product call the maintainer might plausibly answer
-differently from the default. Drop routine spec-wording alignments (such as tightening a summary line to match
-already-approved detail and code) and negligible accepted-gap housekeeping unless a genuinely noticeable user-facing
-guarantee is at stake. Keep each item concise — one or two clear sentences when that is enough, or as much concrete
-user-facing context as a decision needs so the maintainer can actually understand and act on it without opening the
-report. For every leftover shown on the page or in a one-at-a-time walkthrough, identify immediately who left it (the
-executor or the landing monitor) and include their brief explanation of why it was left over (for example, out of scope,
-ambiguous tradeoff, fenced off, or pre-existing). Keep that provenance and reason intact when summarizing; if an older
-report omitted the reason, say so rather than guessing. Leave out checks that ran, a database schema version bump on its
-own, changelog and release bookkeeping, documentation polish or stale user-facing docs pages (handled by dedicated docs
-refreshes, `website/AGENTS.md`, "Regular changes do not edit docs pages"), stale comments, test hygiene, screenshot
-refreshes, what the landing already fixed, flakes already recorded, caveats that are design choices the maintainer
-already made, and notes that something was not tried on a real Mac or in the real desktop app, unless the untried case
-is particular or risky. A leftover that a later commit verifiably resolved may say so beside it. Then the full report,
-collapsed; then a picker with an "Approve" choice — and, when the plan has an available council opinion, two more
-choices ("Approve and follow the council's recommendation" and "Go with the council's opinion where they are confident")
-— plus a free-text field; then, unless the plan is clean, the product council's opinion, with a picker of its own ("The
-council's opinion" below). Use the plan's slug as its stable picker id. The summary and the leftovers are the session's
-own clarified restatement of what the report and its Landing section raise (verified against the code or diffs whenever
-the report is unclear), never unrelated new review findings. The skill's Submit and wait mechanism collects the choices,
-comments and suggestions.
+a report's "Open questions" and Landing notes independently. Reserve "Decision needed:" for a choice specific to that
+report that existing decisions and plans leave open and the maintainer might plausibly answer differently from the
+default. Drop routine spec-wording alignments (such as tightening a summary line to match already-approved detail and
+code) and negligible accepted-gap housekeeping unless a genuinely noticeable user-facing guarantee is at stake. Keep
+each item concise — one or two clear sentences when that is enough, or as much concrete user-facing context as a
+decision needs so the maintainer can actually understand and act on it without opening the report. For every leftover
+shown on the page or in a one-at-a-time walkthrough, identify immediately who left it (the executor or the landing
+monitor) and include their brief explanation of why it was left over (for example, out of scope, ambiguous tradeoff,
+fenced off, or pre-existing). Keep that provenance and reason intact when summarizing; if an older report omitted the
+reason, say so rather than guessing. Leave out checks that ran, a database schema version bump on its own, changelog and
+release bookkeeping, documentation polish or stale user-facing docs pages (handled by dedicated docs refreshes,
+`website/AGENTS.md`, "Regular changes do not edit docs pages"), stale comments, test hygiene, screenshot refreshes, what
+the landing already fixed, flakes already recorded, caveats that are design choices the maintainer already made, and
+notes that something was not tried on a real Mac or in the real desktop app, unless the untried case is particular or
+risky. A leftover that a later commit verifiably resolved may say so beside it. Then the full report, collapsed; then a
+picker with an "Approve" choice — and, when the plan has an available council opinion, two more choices ("Approve and
+follow the council's recommendation" and "Go with the council's opinion where they are confident") — plus a free-text
+field; then, unless the plan is clean, the product council's opinion, with a picker of its own ("The council's opinion"
+below). Use the plan's slug as its stable picker id. The summary and the leftovers are the session's own clarified
+restatement of what the report and its Landing section raise (verified against the code or diffs whenever the report is
+unclear), never unrelated new review findings. The skill's Submit and wait mechanism collects the choices, comments and
+suggestions.
 
 For each effort that has one or more landed plans on the page, read `efforts/AGENTS.md` and the linked brief, and check
-`python3 -B scripts/todo-picker.py efforts` for anything already captured or queued for that effort. Review the
-report(s)' reassessment against the result on main, and pass one consolidated entry per effort via `--efforts`
-(`recommendation`, optional queue `status`, and optional `proposed_todos` list) rather than repeating recommendations on
-each plan; show the same single effort decision in a one-at-a-time walkthrough. Recommend how much to plan ahead in the
-next sitting based on confidence in the remaining details (balancing staying current against the human cost of extra
-planning sittings, and grouping related follow-ups per `plans/AGENTS.md`, "Follow-up TODO entries") — naming any
-concrete TODO(s) to capture in `proposed_todos`, noting any already-captured or queued work in `status`, or explaining
-why to wait or stop.
+`python3 -B scripts/todo-picker.py efforts` for anything already captured or queued for that effort. Review the reports
+against main, earlier decisions and the work already scheduled. Always reassess the effort. Ask only when the
+maintainer's answer would change what happens next. Apply the same test to the page and a walkthrough.
 
-Before flagging a decision, check the brief, earlier review decisions and work already tracked for the issue. Leave
-anticipated later work out of the leftovers. When it bears on the next step, discuss it once in the effort
-recommendation. Choosing whether to take that step belongs to the effort picker alone. If new evidence raises a separate
-question, explain what was unexpected and ask only about that consequence. Keep it separate when clarifying what
-Continue should capture, too. Apply the same distinction in a walkthrough.
+- Keep a follow-up that makes sense from one report with that report, even when the work belongs to an effort. Say who
+  raised it, what the approved change left out and what additional behavior is proposed. For example, if creating a
+  session now keeps matching filters, ask about extending that behavior to quick-switcher picks there. A plan
+  instruction or an adopted recommendation settles that scope once. Keep the effort link when planning it.
+- Reserve an effort question for a separate choice about the broader work, such as which of two directions to pursue
+  next after several experiments, changing an agreed sequence in light of new evidence, or ending the effort. Name the
+  reports or findings behind it and explain why deciding the individual plans leaves this choice open. Compare against
+  doing nothing. If the next step is already agreed, scheduled or waiting for results, omit the question. Reaffirming a
+  decision, recording progress or offering a generic opportunity to change course never counts.
+- Pass one entry per linked effort in `--efforts`. For a settled effort pass only `status` with the existing direction
+  or what is pending. Keep the heading, link and plan reviews. Omit the effort picker, effort-level council opinion and
+  rating. Otherwise supply a `recommendation`, optional `status`, and `choices` as described in
+  `scripts/plans-landing/README.md`. Size new work to the confidence horizon and group related follow-ups. Name concrete
+  new TODOs in `proposed_todos`.
+- Offer only meaningful alternatives. Write the consequence inside each button and explain leaving it blank beside them.
+  Name the change, what you’ll do on submission, what waits for separate approval and what existing work is unaffected.
+  For Reconsider name the question to discuss and what waits. For Pause or Finish name the outstanding work to settle
+  and what happens afterwards. No effort choice approves a report, authorizes landing a new plan or implicitly stops
+  queued work. Never describe already scheduled work as a result of clicking Continue.
+
+Have the cold reader explain why each effort question is still open after the plan choices, and how each option differs
+from leaving it blank. Move misplaced questions back to their plans and remove redundant ones. If a clarification
+changes where a question belongs, preserve earlier answers. Never require another approval for a report already decided.
 
 Write the body fragment as `page.html` in the private page directory above.
 `scripts/plans-landing/landing.py review-page` builds it from your summaries, written as JSON
@@ -218,11 +231,11 @@ When walking through a landed plan one at a time, check first whether it belongs
 announce the effort up front — its title, a link to `efforts/<slug>.md`, and which landed plan(s) awaiting review belong
 to it — before walking through the plan's details. When multiple landed plans awaiting review belong to the same effort,
 group them together under that effort in oldest-first order (ordering effort groups and standalone plans by their oldest
-plan in `REPORTS.md`), walk through each plan and its approval decision, and then present the effort decision /
-reassessment. Start each plan with plain-language context (`AGENTS.md`, "Talking to the user"): what the work was about,
-in product terms. Then walk the maintainer through the report rather than pasting it: what landed, the things they
-should know, the open questions and possible follow-ups, anything the Landing section adds (what it landed alongside,
-fixes made while landing), and a link to the full report on GitHub,
+plan in `REPORTS.md`), walk through each plan and its approval decision, and then ask any remaining effort question
+once. Start each plan with plain-language context (`AGENTS.md`, "Talking to the user"): what the work was about, in
+product terms. Then walk the maintainer through the report rather than pasting it: what landed, the things they should
+know, the open questions and possible follow-ups, anything the Landing section adds (what it landed alongside, fixes
+made while landing), and a link to the full report on GitHub,
 `https://github.com/<OWNER/NAME>/blob/main/plans/reports/<slug>.report.md`. Then ask for a decision:
 
 - approve: `queue approve`, which removes the plan's `REPORTS.md` line, its plan file and its report. The work stays on
@@ -264,10 +277,10 @@ left. Verify the result with `python3 -B scripts/todo-picker.py check`.
 
 ## The council's opinion
 
-Every landed plan on the page that has leftovers, and every effort, comes with what the product council would have said
-about it (`product-council/AGENTS.md`). The maintainer asked for this on 2026-12-23 to see how the council does on real
-plans and to tell it where it's wrong. The council never acts on its own, however confident it is, and its opinion never
-changes what the page says about a plan, what you recommend, or which leftovers count as decisions. Nothing in the
+Every plan with leftovers and every open effort question comes with what the product council would have said about it
+(`product-council/AGENTS.md`). The maintainer asked for this on 2026-12-23 to see how the council does on real plans and
+to tell it where it's wrong. The council never acts on its own, however confident it is, and its opinion never changes
+what the page says about a plan, what you recommend, or which leftovers count as decisions. Nothing in the
 `council:<slug>` feedback picker approves or instructs anything either. Only the maintainer's explicit choice on the
 plan's own picker (`approve-follow-council` or `approve-follow-council-confident`), or a written instruction in the
 plan's box, authorizes adopting the council's recommendations.
@@ -279,7 +292,7 @@ following `product-council/.agents/convening.md`, with your clone's `main` as th
   happen with it? Usual options are leaving it for good, fixing it now, and planning it as a follow-up;
 - for each of those plans, one more: now that this has landed, does anything else need to happen? This is where the
   council can bring up something in the report that you left out;
-- for each effort, what to do next: continue (with what), reconsider, pause or finish.
+- for each open effort question, which of the proposed next steps to take. Skip settled efforts.
 
 Skip the council for a clean plan, one with no called-for decisions and no FYIs. The maintainer doesn't want it asked
 when there is nothing to decide. If that leaves no questions at all, `council.json` is `{}`.
@@ -326,14 +339,14 @@ principles and the process". A plan that comes back for review after a follow-up
 
 ## Reviewing an effort
 
-Approval ends tracking for an individual plan. The single `effort:<effort-slug>` picker at the end of the effort section
+Approval ends tracking for an individual plan. When needed, the `effort:<effort-slug>` picker at the end of its section
 decides what to do with the larger effort as a whole. Neither choice implies the other: approving some plans while
 holding another back with a question works cleanly whether `effort:<effort-slug>` is left blank or answered. Read the
 plan text fields, the effort text field, and anchored comments first. Answer questions and resolve conflicting
 instructions before acting. An effort choice alone leaves unapproved reports open. Keep the answer on the page and
 record any settled direction and agreed wording in the brief against the reviewed plan slug(s) and landed PRs, leaving
 the effort open until every plan in it is resolved. When reopening review for remaining plans in that effort, show that
-settled decision with the recommendation and carry it forward unless revised or withdrawn. A blank picker on a fresh
+settled decision as status and carry it forward unless revised or withdrawn. A missing picker or a blank one on a fresh
 page doesn't withdraw it.
 
 On a partial submission, answer questions and prepare changes but leave both plan and effort pickers on the page. Defer
@@ -341,9 +354,7 @@ approval (including batch approval), follow-up, brief changes and successor capt
 plan and effort answers then, including unchanged earlier picks and withdrawals. The maintainer may have reached only
 some pickers when sending a partial answer.
 
-- **Continue** means plan the agreed next TODO(s) once for the effort (or keep already-queued work moving), sized to how
-  far ahead we are confident planning. Use the proposed scope unless the maintainer changes it. If the proposal was to
-  stop or the scope is unclear, settle it first.
+- **Continue** means plan the named new work once for the effort. Settle any unclear scope first.
 - **Reconsider** means revisit the approach with the maintainer. Record the new direction or outstanding questions.
   Leave the effort open with no new TODOs unless the maintainer also settles and requests them (and settle any
   already-linked TODOs or queued plans that no longer fit).
