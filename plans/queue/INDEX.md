@@ -9,7 +9,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `launcher-form-and-confirm-copy.md` — Hold Restart with controls steady across model-settle clicks, keep applied custom model IDs editable in place, name and mark unsupported saved choices, explain locked custom-command YOLO and dim disabled radios, tailor Restart with conversation guidance with a Replace fallback, disable template rows with a reason while Save as template is open, use neutral setup-changed cancel copy, and match YOLO answer verbs to Start, Restart, or Replace. (after `launcher-validation-errors.md`, `template-dialog-polish.md`, `launcher-search-and-lists-polish.md`)
 - [pending] `transcript-text-selection.md` — Select and copy text precisely in direct-agent replies and Markdown tables. (after `claude-conversation.md`)
 - [in-flight 24c6eb] `safe-return-to-chat-and-dictation.md` — Return safely from approvals and keep new dictation failures visible.
-- [in-flight 674534] `clear-stale-recipe-messages.md` — Clear obsolete recipe messages after import.
+- [complete] `clear-stale-recipe-messages.md` — Clear obsolete recipe messages after import.
 - [complete] `verify-app-after-reboot.md` — Check the Mac app after reboot before manual removal.
 - [in-flight d90086] `show-setup-before-launch.md` — Show filled setups and tab changes before a separate launch.
 - [complete] `marked-session-clicks.md` — Require a fresh click when marked session actions change.
