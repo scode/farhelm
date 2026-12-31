@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-const VERSION: u8 = 1;
+pub(super) const VERSION: u8 = 1;
 const LIMIT: usize = 1024 * 1024;
 const _: () = assert!(LIMIT <= agent_host::protocol::MAX_INPUT);
 
@@ -78,18 +78,34 @@ pub(super) enum Command<'a> {
 }
 
 impl Command<'_> {
+    /// Compare the saved object independent of serialization order.
+    /// The original bytes still own their place in the host input stream.
+    pub(super) fn value(&self) -> Result<Value, ()> {
+        let mut value = serde_json::to_value(self).map_err(|_| ())?;
+        value["v"] = VERSION.into();
+        Ok(value)
+    }
+
     /// Use the runtime's normal framing and charge the actual encoded
     /// size, including JSON escapes. A refusal leaves no intent to replay.
     pub(super) fn send(&self, out: &mut Effects, kind: OutboundKind) -> Result<(), ()> {
-        let mut value = serde_json::to_value(self).map_err(|_| ())?;
-        value["v"] = VERSION.into();
-        out.send(kind, &value);
+        out.send(kind, &self.value()?);
         if out.outbound.last().expect("just sent").bytes.len() > LIMIT {
             out.outbound.pop();
             return Err(());
         }
         Ok(())
     }
+}
+
+/// A journal entry must be exactly one complete line. A JSON parser
+/// alone would accept an extra line break inside the object.
+pub(super) fn saved_line(bytes: &[u8]) -> Option<Value> {
+    let line = bytes.strip_suffix(b"\n")?;
+    if bytes.len() > LIMIT || line.contains(&b'\n') {
+        return None;
+    }
+    serde_json::from_slice::<Json>(line).ok().map(Value::from)
 }
 
 /// The outer discriminator is closed. SDK notifications evolve inside

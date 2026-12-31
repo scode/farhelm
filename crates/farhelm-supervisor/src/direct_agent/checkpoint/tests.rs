@@ -1228,7 +1228,7 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
 /// never written again.
 ///
 /// Despite its name, which R-AE47K cites, this test no longer compares
-/// what this build writes with the goldens (only format 14's test does):
+/// what this build writes with the goldens (only format 15's test does):
 /// it checks adoption alone.
 ///
 /// Specified: [`check_adopted`] for format 1's fixtures in `v1/`.
@@ -1346,7 +1346,7 @@ fn format_five_blobs_match_the_golden_fixtures() {
 }
 
 /// A format 6 host still returns the recordings of its waiting and sent
-/// prompts after an upgrade (R-AE47K), though this build writes format 14.
+/// prompts after an upgrade (R-AE47K), though this build writes format 15.
 #[test]
 fn format_six_blobs_match_the_golden_fixtures() {
     let mut names = V2_NAMES.to_vec();
@@ -1356,7 +1356,7 @@ fn format_six_blobs_match_the_golden_fixtures() {
 
 /// A format 7 host still knows after an upgrade that its agent's output was
 /// lost, and which prompts are waiting (R-AE47K), though this build writes
-/// format 14. [`PROMPT_IDS`] was written after the other goldens, once
+/// format 15. [`PROMPT_IDS`] was written after the other goldens, once
 /// waiting prompts kept the ID they were sent with.
 #[test]
 fn format_seven_blobs_match_the_golden_fixtures() {
@@ -1465,13 +1465,21 @@ fn format_thirteen_blobs_match_the_golden_fixtures() {
     check_adopted(FORMAT_V13, &names);
 }
 
-/// New permission records cannot silently change either driver's
-/// established exchanges. Compare the new writer against its own bytes.
+/// Hosts upgraded from format 14 must keep their permission history.
 #[test]
 fn format_fourteen_blobs_match_the_golden_fixtures() {
     let written = written_fixtures();
     let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-    let goldens = check_adopted(FORMAT_V14, &names);
+    check_adopted(FORMAT_V14, &names);
+}
+
+/// Pin the writer as well as adoption. Changing a saved field could
+/// strand a host when the next supervisor tries to continue the turn.
+#[test]
+fn format_fifteen_blobs_match_the_golden_fixtures() {
+    let written = written_fixtures();
+    let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+    let goldens = check_adopted(FORMAT_V15, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
         let (_, mut golden_body) = frozen_part(&golden);
@@ -1490,8 +1498,8 @@ fn format_fourteen_blobs_match_the_golden_fixtures() {
         }
         assert_eq!(
             written_header,
-            header(FORMAT_V14),
-            "this build writes format 14"
+            header(FORMAT_V15),
+            "this build writes format 15"
         );
         assert_eq!(
             written_body, golden_body,
@@ -1500,7 +1508,7 @@ fn format_fourteen_blobs_match_the_golden_fixtures() {
     }
 }
 
-/// Writes format 14's golden fixtures that do not exist yet. Run by hand
+/// Writes format 15's golden fixtures that do not exist yet. Run by hand
 /// when adding a fixture or a format; never to make a failing comparison
 /// pass. It only creates files: an existing fixture is the record of bytes
 /// that running hosts hold. It never writes an older format's directory:
@@ -1510,7 +1518,7 @@ fn format_fourteen_blobs_match_the_golden_fixtures() {
 #[ignore = "writes tests/fixtures/direct-agent-checkpoint; run by hand only when adding fixtures"]
 fn write_golden_fixtures() {
     use std::io::Write as _;
-    let dir = golden_dir(FORMAT_V14);
+    let dir = golden_dir(FORMAT_V15);
     std::fs::create_dir_all(&dir).expect("fixture directory");
     for (name, blob) in written_fixtures() {
         let mut view = serde_json::to_vec_pretty(&restored_view(name, &blob)).expect("encodes");
@@ -1735,7 +1743,7 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
 fn a_clear_in_flight_restores_to_the_same_checkpoint() {
     let mut core = clearing_core(true);
     let blob = encode(core.checkpoint_body());
-    assert_eq!(blob[..6], header(FORMAT_V14)[..], "written in format 14");
+    assert_eq!(blob[..6], header(FORMAT_V15)[..], "written in format 15");
     let restored = decode(&blob).expect("decodes");
     let (driver, protocol) = restore_driver(
         AgentKind::AntigravityAcp,
@@ -2285,7 +2293,7 @@ fn switch_checks_require_format_twelve() {
     assert!(sent.remove("before").is_some());
     assert!(sent.remove("check").is_some());
     assert!(decode(&blob_in(FORMAT_V11, &body)).is_ok());
-    for format in [FORMAT_V12, FORMAT_V13, FORMAT_V14] {
+    for format in [FORMAT_V12, FORMAT_V13, FORMAT_V14, FORMAT_V15] {
         assert!(
             decode(&blob_in(format, &body)).is_err(),
             "format {format} must name the check"
@@ -2710,7 +2718,7 @@ type Break = Box<dyn Fn(&mut serde_json::Value)>;
 ///
 /// Specified: short, foreign, newer-format, non-object, unknown-field,
 /// over-bound, overlapping and non-base64 blobs are each `Unreadable`; only
-/// a format past 14 counts as a newer Farhelm's (format 0 is corruption).
+/// a format past 15 counts as a newer Farhelm's (format 0 is corruption).
 #[test]
 fn malformed_blobs_are_unreadable() {
     let good = encode(mid_turn_core().checkpoint_body());
@@ -2718,12 +2726,12 @@ fn malformed_blobs_are_unreadable() {
     assert!(matches!(decode(b"FHD"), Err(Unreadable::Short(3))));
     assert!(matches!(decode(b"FHTS\x00\x01{}"), Err(Unreadable::Magic)));
     let mut newer = good.clone();
-    newer[5] = 15;
+    newer[5] = 16;
     let Err(refusal) = decode(&newer) else {
-        panic!("format 15 is unknown");
+        panic!("format 16 is unknown");
     };
-    assert_eq!(refusal, Unreadable::Format(15));
-    assert!(refusal.is_newer_format(), "format 15 is a newer writer's");
+    assert_eq!(refusal, Unreadable::Format(16));
+    assert!(refusal.is_newer_format(), "format 16 is a newer writer's");
     let mut ancient = good.clone();
     ancient[5] = 0;
     let Err(refusal) = decode(&ancient) else {
@@ -3607,7 +3615,7 @@ fn transcript_recordings_require_format_six_and_valid_metadata() {
         recordings,
         prompt_id: None,
     };
-    for format in FORMAT_V1..=FORMAT_V14 {
+    for format in FORMAT_V1..=FORMAT_V15 {
         let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).expect("golden");
         let mut body = body_of(&golden);
         let mut check = |list: Value, expected| {
@@ -3676,7 +3684,7 @@ fn a_failed_load_restores_only_known_finish_times() {
     // Give the two histories different turn IDs so the replacement
     // stays observable even when both timestamps disappear.
     body["runtime"]["transcript"] = json!([finish(2, Some(61))]);
-    for format in FORMAT_V1..=FORMAT_V14 {
+    for format in FORMAT_V1..=FORMAT_V15 {
         let mut body = body.clone();
         if format < FORMAT_V10 {
             remove_prompt_record(&mut body);
@@ -3759,7 +3767,7 @@ fn an_exact_fit_pair_survives_adoption() {
     let mut core = adopted(&blob_of(&body));
     assert_eq!(snapshot_of(&core).pending_permissions, expected);
     let next = encode(core.checkpoint_body());
-    assert_eq!(next[..6], header(FORMAT_V14)[..]);
+    assert_eq!(next[..6], header(FORMAT_V15)[..]);
     assert_eq!(snapshot_of(&adopted(&next)).pending_permissions, expected);
 }
 
@@ -3981,7 +3989,7 @@ fn a_driver_state_must_fit_its_headers_format() {
 /// running and a permission request pending about it, restores with the
 /// request still naming `call-1`; the agent's update completing `call-1`
 /// then finishes it under `call-1`; and the checkpoint this build writes
-/// next is in format 14 and remembers `call-1` under its own ID, ended.
+/// next is in format 15 and remembers `call-1` under its own ID, ended.
 #[test]
 fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
     let golden = std::fs::read(golden_dir(FORMAT_V2).join("mid-turn.blob")).expect("golden");
@@ -4025,7 +4033,7 @@ fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
         )]
     );
     let written = encode(core.checkpoint_body());
-    assert_eq!(written[..6], header(FORMAT_V14)[..]);
+    assert_eq!(written[..6], header(FORMAT_V15)[..]);
     assert_eq!(
         body_of(&written)["driver"]["calls"],
         json!([{ "key": "call-1", "id": "call-1", "running": false }])
@@ -5102,7 +5110,7 @@ fn an_older_certain_turn_keeps_its_calls_without_their_saved_actions() {
 ///
 /// Spec: the golden mid-turn checkpoint of format 9 with a reading added is
 /// adopted with that reading and its one sent prompt still unread, and both
-/// survive a second adoption, now from format 14.
+/// survive a second adoption, now from format 15.
 #[test]
 fn a_format_9_context_reading_survives_beside_an_open_prompt() {
     let mut body = golden_mid_turn(FORMAT_V9, false);

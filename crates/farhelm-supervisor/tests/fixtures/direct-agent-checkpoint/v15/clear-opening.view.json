@@ -1,0 +1,107 @@
+{
+  "snapshot": {
+    "conversation": 0,
+    "meta": {
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [
+            {
+              "id": "flash",
+              "name": "Flash"
+            },
+            {
+              "id": "pro",
+              "name": "Pro"
+            }
+          ],
+          "current": "pro",
+          "id": "model",
+          "name": "Model"
+        }
+      ],
+      "current_mode": "auto",
+      "mid_turn_behavior": "split",
+      "modes": [
+        {
+          "id": "default",
+          "name": "Default"
+        },
+        {
+          "id": "auto",
+          "name": "Auto"
+        }
+      ],
+      "permissions": {
+        "binding": null,
+        "choices": [
+          {
+            "explanation": "Your permission rules still apply.",
+            "id": "default",
+            "name": "Default",
+            "risk": "restricted"
+          },
+          {
+            "explanation": "Allow edits and safe commands automatically. Your permission rules still apply.",
+            "id": "auto",
+            "name": "Auto",
+            "risk": "restricted"
+          }
+        ],
+        "clear_unavailable": null,
+        "current": "auto",
+        "pending": null,
+        "restore_on_clear": null,
+        "scope": "immediately",
+        "summary": {
+          "accepted_unrestricted": false,
+          "launch_bypass": false,
+          "observed_unrestricted": false,
+          "pending_elevation": false,
+          "possible_bypass": false,
+          "risk": "restricted",
+          "source": "reported"
+        },
+        "unavailable": "Can't change permissions: a new conversation is already being started. Press Escape to stop waiting."
+      }
+    },
+    "pending": {
+      "id": 5,
+      "kind": {
+        "can_give_up": true,
+        "named": false,
+        "t": "clear"
+      }
+    },
+    "phase": "ready",
+    "run": "unknown",
+    "t": "snapshot",
+    "transcript": [
+      {
+        "prompt_id": "initial-0123456789abcdef",
+        "t": "user_prompt",
+        "text": "fix the build"
+      },
+      {
+        "started_at_ms": 1004,
+        "t": "turn_started",
+        "turn": 1
+      },
+      {
+        "item_id": "i0123456789abcdef-17481",
+        "observed_at_ms": 1005,
+        "replace": false,
+        "revision": 1,
+        "t": "assistant_text_delta",
+        "text": "I fixed the build."
+      },
+      {
+        "finished_at_ms": 1006,
+        "stop_reason": "end_turn",
+        "t": "turn_finished",
+        "turn": 1
+      }
+    ]
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: None, waiting: false, exit: None, error: None, last_activity_ms: 1006, conversation: Some(\"conv-1\"), yolo_latched: false, permission_summary: Some(PermissionSummary { risk: Restricted, source: Reported, observed_unrestricted: false, accepted_unrestricted: false, possible_bypass: false, pending_elevation: false, launch_bypass: false }), ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false }"
+}

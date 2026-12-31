@@ -909,6 +909,13 @@ async fn format_fourteen_codex_golden_checkpoints_are_adopted() {
     adopts_context_and_switch(14).await;
 }
 
+/// A Codex session written alongside Claude sessions still has its
+/// own switch and usage state. Adoption must continue the same turn.
+#[tokio::test]
+async fn format_fifteen_codex_golden_checkpoints_are_adopted() {
+    adopts_context_and_switch(15).await;
+}
+
 /// A silent host cannot supply fresh evidence. Everything visible here
 /// must come from the saved turn and its original settings.
 async fn adopts_context_and_switch(format: u16) {

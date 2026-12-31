@@ -594,6 +594,16 @@ path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v13/"
 tag = "permanent"
 reason = "checkpoint format 13 goldens and their expected views (permanent surface, never regenerated)"
 
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v14/"
+tag = "permanent"
+reason = "checkpoint format 14 goldens and their expected views (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v15/"
+tag = "permanent"
+reason = "checkpoint format 15 goldens and their expected views (permanent surface, never regenerated)"
+
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
@@ -658,7 +668,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   Format 13 adds optional Codex context for the current run, conversation and model. Refuse the field under earlier
   headers even if null. Discard an unusable reading without losing the session. Preserve whether lost output or an early
   resumed goal could hide a turn-only reroute. Refuse this flag under earlier headers even if false or null (detail).
-  Write format 14 with optional run-scoped permission history. Keep all previous readers.
+  Format 14 adds optional run-scoped permission history. Write format 15. Only format 15 can name Claude. Preserve the
+  adapter version, setup, session, mode evidence, queue and SDK input UUIDs. Check writes before replay (detail).
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
   without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
   or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
@@ -672,6 +683,7 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   fits one event. Bound the Codex decision and worker records independently of the transcript. Keep up to 64 surfaced
   and 64 candidate MCP failures. Count ACP content parts Farhelm can't read or show in `omitted_parts`, except parts
   dropped because the stream can't carry their paths. Omit whole-call totals if any diff is unreadable.
+  Bound Claude's unread UUID links by the prompt record and its commands by the adapter frame limit.
 
 **What the user does reaches the agent once**
 
@@ -968,6 +980,12 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_stderr_line_
 
 ### R-AE47K: Checkpoints are read for good
 
+Format 15 adds `claude`. Refuse it under every earlier header. Keep the running adapter's version, launch paths, session
+UUID and confirmation, setup phase and deadline, requested permissions and evidence of auto or bypass, turn and result
+counters, outstanding interrupt and prompt queue. Never reopen the Query on adoption. Keep the SDK input UUID in
+`client_user_message_id` on each Claude prompt. Check each saved command against the adapter version, operation, launch
+and any associated UUID before replay. Preserve its original bytes and input position.
+
 Format 14 records the last request identity and run-long permission warnings separately from the viewer binding. Earlier
 formats cannot supply this history. Never reconstruct live authorization from storage alone.
 
@@ -977,8 +995,8 @@ renamed, retyped or removed, and a change that cannot keep that is a new format 
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
-This build writes format 14. The launch kind selects the driver. Its protocol must match the checkpoint's, and only
-formats 11 through 14 can name `codex`. Keep the run tag, request counter and outstanding calls with their absolute
+This build writes format 15. The launch kind selects the driver. Its protocol must match the checkpoint's, and only
+formats 11 through 15 can name `codex`. Keep the run tag, request counter and outstanding calls with their absolute
 deadlines, provider ID, root and confirmation state, active turn ID, initial prompt ID, failure and warning state and
 YOLO latch across adoption. Refuse inconsistent setup phases and repeated outstanding request IDs. Continue from the
 saved step, even partway through an opening reply. Never initialize an established connection again.
@@ -1025,10 +1043,10 @@ start still awaiting acceptance follows the ordinary acceptance rules. If the se
 withdraw its picks on restore instead (R-A6JEC).
 
 Format 11 adds the optional Guarded reviewer to the launch plan (only automatic review on Guarded Codex), and a distinct
-`client_user_message_id` to every Codex prompt in the write-ahead record and nowhere else (R-650Q4). Reject either field
-under an older header even when null. Save explicit queue intent and a held steer's target turn. An ACP queue holds
-neither field. Read the old ACP `mid_turn_prompts` flag as `Split` when true and `Wait` when false or absent. Never
-change that choice on adoption.
+`client_user_message_id` to every Codex prompt in the write-ahead record (also Claude prompts from format 15, R-650Q4).
+Reject either field under an older header even when null. Save explicit queue intent and a held steer's target turn. An
+ACP queue holds neither field. Read the old ACP `mid_turn_prompts` flag as `Split` when true and `Wait` when false or
+absent. Never change that choice on adoption.
 
 Keep the Codex turn number and every prompt ID it takes, including steers, even after their rows or record entries fall
 out. Save the outstanding submission with its text, files, client ID, target and any deferred stop or completion
@@ -1072,7 +1090,7 @@ what viewers see; and in the record of unwritten messages, the user's response t
 question in the transcript or `set_aside` is an ordinary event. Check the three fields' presence in raw JSON and refuse
 each under formats 1–7, even when null, false, zero or empty, and refuse that message kind there too (R-HADPJ). Adopting
 formats 1–7 starts with no forms offered and no question waiting: such a connection was never told that it may ask, and
-an adoption never tells it. Under formats 8–13 the waiting questions are held to the stream's bounds and to the rest of
+an adoption never tells it. Under formats 8–15 the waiting questions are held to the stream's bounds and to the rest of
 the state. A question on a connection never offered forms, outside the ready session's open turn or after that turn's
 cancel, with an ID this run did not mint for it, or sharing the agent's request ID with another question or a permission
 request makes the checkpoint unreadable (R-HADPJ).
@@ -1097,7 +1115,7 @@ the call's whole action again (R-2G0T3).
 
 Format 7 also keeps the ID the app gave a waiting prompt (`crates/farhelm-proto/src/direct_agent/CONTRACT.md`, R-QEZRK),
 optional, as a frozen field of `AcpState.queued`'s entries. Under formats before 7 refuse even a null one on a waiting
-prompt (R-HADPJ), and derive the missing IDs as above. On a waiting prompt under formats 7–13, an ID that isn't a valid
+prompt (R-HADPJ), and derive the missing IDs as above. On a waiting prompt under formats 7–15, an ID that isn't a valid
 stream ID makes the checkpoint unreadable (R-HADPJ). In the transcript and `set_aside` it is an ordinary part of the
 event, so an event with such an ID counts as one that can't be read (R-HADPJ).
 
@@ -1106,13 +1124,13 @@ Format 6 is still read and adopted. Its only addition to format 5's frozen state
 refuse even an empty or null list on a waiting prompt (R-HADPJ), and restore waiting prompts without recordings. The
 transcript's `UserPrompt` events and those in `set_aside` carry the list as a tolerant part. Drop it there when reading
 formats 1–5, and in any format when it can't be read or doesn't fit its prompt, and keep the prompt. On a waiting prompt
-under formats 6–13, such a list makes the checkpoint unreadable (R-HADPJ).
+under formats 6–15, such a list makes the checkpoint unreadable (R-HADPJ).
 
 Format 5 is still read and adopted. Its only addition to format 4's frozen state is optional `requested_at_ms` on each
 `PermissionWait` in `AcpState.permissions`. Under formats 1–4 refuse even a null field of that name in a wait (R-HADPJ)
 and restore waits with unknown start times. In both the transcript and the copy set aside during a load (`set_aside`),
 clear `TurnFinished.finished_at_ms` to `None` when reading formats 1–4. Earlier writers could date old output at
-reconnect. Formats 5–13 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. An orderly
+reconnect. Formats 5–15 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. An orderly
 stop saves again only for outstanding input or changes to the undelivered list (R-4TAK1), so observations since the last
 checkpoint can disappear on adoption. Never date them again from the replay.
 
@@ -1122,7 +1140,7 @@ IDs from launch selectors, `AcpState`'s saved pair and pending fallback, and the
 in such a run is indistinguishable from the opening defaults, so only a new switch can save a pair for Restart.
 
 Check field presence in the raw JSON. Refuse format 4's fields in either `plan` or `driver` under a format 1–3 header,
-even when false or null. Refuse `open_tools` from formats 1 and 2 under formats 3–13. Override IDs in either object must
+even when false or null. Refuse `open_tools` from formats 1 and 2 under formats 3–15. Override IDs in either object must
 fit the stream's ID bound. Format 4's optional `accepted_at` on the driver requires a saved pair and cannot exceed the
 checkpoint's output offset. Its absence means zero. Violations make the checkpoint unreadable (R-HADPJ).
 
@@ -1196,6 +1214,13 @@ test:codex/tests.rs::a_late_interrupt_error_cannot_rearm_a_new_turn,
 test:checkpoint/tests.rs::format_eleven_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::format_twelve_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::format_thirteen_blobs_match_the_golden_fixtures,
+test:checkpoint/tests.rs::format_fourteen_blobs_match_the_golden_fixtures,
+test:checkpoint/tests.rs::format_fifteen_blobs_match_the_golden_fixtures,
+test:runtime/tests.rs::format_fifteen_acp_golden_checkpoints_are_adopted,
+test:runtime/tests/codex.rs::format_fifteen_codex_golden_checkpoints_are_adopted,
+test:claude/mod.rs::adoption_preserves_the_assigned_prompt,
+test:claude/mod.rs::failure_with_an_outstanding_write_survives_adoption,
+test:claude/mod.rs::inconsistent_claude_checkpoint_is_refused,
 test:checkpoint/tests.rs::codex_context_requires_format_thirteen,
 test:runtime/tests/codex.rs::codex_context_follows_the_retained_tail,
 test:runtime/tests.rs::format_thirteen_acp_golden_checkpoints_are_adopted,
@@ -1265,6 +1290,9 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restore_refuses_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restore_refuses_a_state_whose_parts_contradict_each_other
 
 ### R-PS4ZX: Compact checkpoints
+
+Keep at most 64 unread Claude input UUIDs, each paired with one sent, unread prompt in the record. Keep prompt text in
+the existing queue and journal. A saved adapter command must still fit one 1 MiB frame including its newline.
 
 The host refuses a checkpoint over 16 MiB, and a refused checkpoint would stall write-ahead delivery (R-650Q4), so the
 budget (12 MiB) stays well below that. Trimming the transcript past its 2 MiB / 8192-event bound always drops the oldest
