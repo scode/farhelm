@@ -563,8 +563,7 @@ enforced_by: test:crates/farhelm/tests/agent_cli.rs::a_template_create_sends_its
 
 ### R-WB4DB: A template's prompt
 
-Beyond R-CJ1T5 (create and spawn take `--prompt` or `--prompt-file`): templates carry the same field, and the listing
-shows its text.
+Templates carry the same prompt field (R-CJ1T5), and the listing shows its text.
 
 enforced_by: review
 

@@ -121,10 +121,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   entry. If unconfirmed, suggest only Retry. For two SSH entries offer correcting the address or removing whichever
   entry you don’t want. Keep local and disposable host protections. From plan `host-connection-and-ssh-diagnostics`.
   Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/host-identity-and-retry-guidance.md`.
-- **Document prompt file names and lost replies.** Keep the CLI unchanged. Document the local Unix exception for
-  --prompt-file and distinguish safe listings from possible duplicate effects after connection loss. From plan
-  `agent-cli-errors-and-help`. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/agent-prompt-path-and-retry.md`.
 - **Credential delivery.** Ordinary Save can focus Add and scroll a missed delivery warning out of sight. Keep a compact
   warning above the list, make affected hosts and reasons reachable, and restore focus to the edited row or previous
   control. Keep the save-on-close behavior. Long lists still need scrolling. Reconnect unreachable hosts and restart

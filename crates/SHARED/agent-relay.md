@@ -32,8 +32,9 @@ agent-cli parts, and in open-url-and-tunnels for links.
 
 **Failure kinds**
 
-- R-8K281: `ErrorKind::Unavailable` means nothing holds the request, so a retry is free (cases, the mutating-verb
-  exception and the accepted second opening of a link in detail).
+- R-8K281: `ErrorKind::Unavailable` normally permits a free retry (cases in detail). After queueing, losing the helm
+  connection gives a mutation `Timeout` instead. Listings keep `Unavailable` and are safe to repeat. Links and notify
+  also keep `Unavailable`, but retrying can open a page or send a blocked alert twice.
 - R-56C4C: A `Timeout` on relay answer expiry means the request was queued and no answer came in time. Never claim
   delivery. For listings say nothing changed and how to retry (steps in detail). For every other verb warn that a retry
   may repeat the request. For mutations also tell the caller to check first. Other `Timeout` endings are in the detail.
@@ -61,7 +62,7 @@ agent-cli parts, and in open-url-and-tunnels for links.
 - R-XMMNT: The mutation fence is held until the helm answers or the connection dies, not released when the CLI's answer
   budget expires.
 - R-ZTKTN: Fence retention has a ten-minute last resort whose expiry retires the helm link rather than dropping the
-  guard.
+  guard. Queued requests still waiting for a reply follow R-66SF7. For a lost launch reply see the session check below.
 - R-091E8: A response for a `req_id` never issued retires the link immediately, on both legs of the relay.
 - R-J2N01: After the asking link dies, a delete of the asking session can proceed while a mutation it asked for still
   lands (accepted gap).
@@ -192,18 +193,17 @@ trip.
 enforced_by:
 test:crates/farhelm/tests/e2e/agent_relay.rs::two_peers_using_the_same_request_id_are_relayed_and_answered_apart
 
-### R-8K281: Unavailable means a retry is free
+### R-8K281: When Unavailable can mean a repeated action
 
-The relay's failure vocabulary is two kinds, split by whether a retry is free. `ErrorKind::Unavailable` means nothing is
-holding the request: no helm is connected to the host, its connection died before or during the request, the request
-could not be delivered onto that connection at all, or the helm itself is not in a state to answer (still starting up,
-shutting down, or serving a connection with no fleet behind it). A target host's supervisor also answers with it when it
-refuses before doing anything because every management slot is taken or, for a Restart or a new create, because a Linux
-host's systemd user manager is not usable. The helm passes that on. For a mutating verb, a connection lost after the
-request was queued is `Timeout` instead (R-66SF7). A link request is non-mutating (R-RNE2D), so it is `Unavailable` even
-when the connection is lost after the page opened, and a retry can open the page a second time. Accepted: a page opened
-twice loses nothing. A notify's retry can likewise send the blocked alert again, because every report sends one
-(`CONTRACT/notifications-alerts.md`, R-0880Z).
+`ErrorKind::Unavailable` normally means nothing is holding the request: no helm is connected to the host, its connection
+died before or during the request, the request could not be delivered onto that connection at all, or the helm itself is
+not in a state to answer (still starting up, shutting down, or serving a connection with no fleet behind it). A target
+host's supervisor also answers with it when it refuses before doing anything because every management slot is taken or,
+for a Restart or a new create, because a Linux host's systemd user manager is not usable. The helm passes that on. For a
+mutating verb, a connection lost after the request was queued is `Timeout` instead (R-66SF7). A link request is
+non-mutating (R-RNE2D), so it is `Unavailable` even when the connection is lost after the page opened, and a retry can
+open the page a second time. Accepted: a page opened twice loses nothing. A notify's retry can likewise send the blocked
+alert again, because every report sends one (`CONTRACT/notifications-alerts.md`, R-0880Z).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_request_with_no_helm_link_is_refused_as_no_helm_connected,
@@ -342,8 +342,13 @@ Bounding the fence by the link's life is only a bound if the link can be counted
 naming no pending entry is dropped (right for an ordinary late answer, indistinguishable from a helm answering under an
 id it already used). So retention has a last resort of its own, ten minutes (`AGENT_FENCE_RETAIN_TIMEOUT`), and its
 expiry retires the link rather than dropping the guard. Dropping the guard would be the same budget-shaped release on a
-longer clock, still guessing the mutation ended, whereas ending the connection makes every pending upcall on it resolve
-as the delivered-outcome-unknown ending the relay already speaks.
+longer clock, still guessing the mutation ended, whereas retiring the link ends the wait for other queued requests under
+R-66SF7. Mutations get `Timeout` with an unknown outcome and advice to check first. Listings, links and notify get
+`Unavailable`. Listings are safe to repeat. A retry can open a page or send a blocked alert twice.
+
+After a lost launch reply, check `farhelm agent sessions` for the new session before retrying. Its presence can't show
+that the agent read the prompt. Its absence needn't mean the launch failed. A blind retry can start a second session.
+The usual keyed retry rules still apply.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_retained_fence_is_released_when_its_last_bound_expires

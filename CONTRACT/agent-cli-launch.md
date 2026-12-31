@@ -99,8 +99,10 @@ parts; the GUI launcher's own rules are the launcher parts.
 
 **Initial prompts**
 
-- R-CJ1T5: `agent create` and ordinary `spawn` accept `--prompt` or `--prompt-file` (mutually exclusive, `-` is stdin);
-  templates carry the same prompt field.
+- R-CJ1T5: `agent create`, ordinary `spawn` and `agent template create` and `edit` take either `--prompt` or
+  `--prompt-file` for the same prompt field. A lone `-` for `--prompt-file` reads stdin. On Unix the CLI uses the exact
+  local path even for a non-UTF-8 name (R-039HR). File and stdin text must be UTF-8. The hidden `agent prompt` parser
+  shares this file handling and the command stays disabled.
 - R-HTJXG: An initial prompt shares the 64 KiB launch budget, allows newline and tab, and refuses other control
   characters; a `--prompt-file` must fit that budget as read, and its Windows (`\r\n`) and bare `\r` line endings then
   become `\n` before the control-character check.
@@ -445,10 +447,13 @@ enforced_by: review
 
 ### R-CJ1T5: Prompt flags
 
-`--prompt TEXT` and `--prompt-file PATH` are mutually exclusive, and `--prompt-file -` reads the text from stdin.
+`--prompt TEXT` and `--prompt-file PATH` are mutually exclusive, and `--prompt-file -` reads the text from stdin. Only
+the text goes into the request. A file error may show the name with undecodable bytes replaced.
 
 enforced_by: test:crates/farhelm/tests/agent_cli.rs::create_initial_prompt_reads_literal_file_and_stdin_text,
-test:crates/farhelm-proto/src/launcher.rs::initial_prompt_templates_roundtrip_and_preserve_application_rules
+test:crates/farhelm/src/main.rs::prompt_files_are_read_after_the_command_line_parses,
+test:crates/farhelm/tests/agent_cli.rs::prompt_refuses_invalid_literal_and_file_contents_before_dialing,
+test:crates/farhelm-proto/src/launcher.rs::initial_prompt_templates_roundtrip_and_preserve_application_rules, review
 
 ### R-HTJXG: The prompt's limits
 

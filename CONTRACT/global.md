@@ -80,8 +80,10 @@ are the qualities Farhelm is built around.
 
 **Supported environments**
 
-- R-039HR: Paths that are not valid UTF-8 are unsupported: every surface that meets one refuses it with a clear message
-  naming the path as well as it can, and nothing ever silently converts one into a different path.
+- R-039HR: Refuse a path that isn't valid UTF-8 with a clear message naming it as well as possible. One exception
+  applies on Unix. The CLI opens the exact local path supplied to `--prompt-file` even when the name isn't valid UTF-8.
+  The text must be UTF-8. A diagnostic may replace undecodable bytes, which can make names look alike. Never use the
+  displayed replacement as a path.
 - R-3EAYV: bash and zsh are the supported login shells; Bash must also be available for command launches, resume
   commands and wrapper prefixes; a Bash or Zsh session needs that shell on PATH; Farhelm neither requires nor looks for
   tmux.
@@ -334,12 +336,14 @@ changed" hints cause by the minimum gap the supervisor promises (R-ZHA8A).
 
 enforced_by: review
 
-### R-039HR: Paths must be valid UTF-8
+### R-039HR: Path encoding and the local `--prompt-file` exception
 
 This covers a working directory, a checkout root, the location of the farhelm program, its state directory and a local
 file attached to a session, its folders included. Nothing converts such a path, for example by replacing the bytes it
 cannot decode and then using the result as a path. Showing such a path in a log line or a message with those bytes
 replaced is fine; acting on the replaced text is not.
+
+The exception applies only to reading the local prompt file (R-CJ1T5). It covers the path including its parent folders.
 
 Coverage includes the state directory, hook setup, configuration bundles, attachments and Claude tool lookup. Review the
 remaining surfaces.
