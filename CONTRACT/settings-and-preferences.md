@@ -145,7 +145,9 @@ error rule and its full list of best-effort exceptions are in the global part.
   alone. Show terminal failures, including uncertainty after closing the import question, until acknowledged with OK.
   Keep definite replacement refusals in the question (R-D49ES). Return to the same page with each card's own result in
   view when it changes. Keep long messages readable by scrolling. Restore focus under R-DK175 and R-EN4P4. Reset and
-  covered or interrupted imports follow R-YBFYG and R-818J3. A destination or file chosen after Settings has gone
+  covered or interrupted imports follow R-YBFYG and R-818J3. If import succeeds or may have replaced the configuration,
+  clear earlier messages from settled recipe operations in Settings and New sandbox, even if Settings has closed.
+  Cancellation and definite refusal leave those messages alone. A destination or file chosen after Settings has gone
   exports or imports nothing, and a notice says so.
 - R-818J3: An import is refused while a Settings save, Test, Clear or Delete a close waits for, a leftover list's Delete
   question or Delete, a recipe Delete not yet answered, a **Clear cache** started since Settings opened and still
@@ -737,12 +739,19 @@ Show terminal failures, including uncertainty after closing the import question,
 definite replacement refusals in the question (R-D49ES). Return to the same page with each card's own result in view
 when it changes. When a result and button won't fit, show the result, or its top if even that won't fit. Keep long
 messages readable by scrolling. Restore focus under R-DK175 and R-EN4P4. Reset and covered or interrupted imports follow
-R-YBFYG and R-818J3.
+R-YBFYG and R-818J3. If import succeeds or may have replaced the configuration, clear earlier messages from settled
+recipe operations in Settings and New sandbox, even if Settings has closed. Cancellation and definite refusal leave
+those messages alone. An uncertain import can therefore hide a useful error. Retrying the recipe operation can show it
+again.
 
 Why: moving to a new laptop otherwise means redoing every host, template, recipe and agent by hand.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::export_asks_where_to_save_and_sends_the_credentials_choice,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_queued_recipe_delete_refuses_import_after_reopening_settings,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::possible_replacement_forgets_only_settled_recipe_results,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::abandoning_an_import_keeps_the_recipe_refusal,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_clears_the_always_update_failure_after_settings_is_gone,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::export_and_import_explain_what_remote_sessions_lose,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::both_transfers_refuse_while_a_save_is_out,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::transfers_block_settings_from_the_press_until_the_panel_returns,

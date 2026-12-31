@@ -98,10 +98,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Restored recipes.** Previous errors can tell you to delete a restored recipe again. Clear settled recipe messages in
-  Settings and New sandbox when import succeeds or may have succeeded. Keep them on cancellation or definite refusal. An
-  uncertain import can lose a useful error, but retrying can show it again. Close the existing finding with this fix.
-  From plan `import-waits-for-recipe-delete`. Plan: `plans/queue/clear-stale-recipe-messages.md`.
 - **Check the Mac app after rebooting.** When an update refuses an old installation or cannot read its version and
   uninstall cannot finish the job, tell the user to verify the app before deleting it by hand. Update the guide, rule
   and regression test together. From plan `uninstall-manual-advice`. Plan: `plans/queue/verify-app-after-reboot.md`.

@@ -5,7 +5,8 @@
 //! module instead of copying it. Here's the TLDR of its rules:
 //!
 //! - **One operation per recipe.** Every build goes out on [`OpKey::recipe`], so a press in one surface is busy in the
-//!   other, and a refusal shows in both until a later build starts ([`settle_refusals`]). The work belongs to the
+//!   other, and a refusal shows in both until a later build starts ([`settle_refusals`]) or an import may have
+//!   replaced the configuration. The work belongs to the
 //!   store and the helm, so closing either dialog cancels nothing.
 //! - **Only a build that showed a snapshot may replace one.** A build offered while the recipe shows no snapshot says so
 //!   in its request (R-327ED). If another build finished before the press arrives, the helm answers with the current
@@ -454,9 +455,9 @@ pub(super) const NOTHING_BUILT: TensorlakeRecipeDetails = TensorlakeRecipeDetail
 };
 
 /// What the operation store holds for the recipe `name`: whether work is out on its key, and the helm's words for the
-/// last refused work, until the next work starts or [`settle_refusals`] drops them. The key is the recipe's, so this
-/// can be a refused container rebuild, or a save or delete whose editor closed before it could show the refusal. Such a
-/// delete refused over hosts names them ([`RecipeUsers::sentence`]).
+/// last refused work, until new work, [`settle_refusals`] or a possible configuration replacement clears them.
+/// A recipe shares one key across rebuilds and saves or deletes whose editor closed before showing the refusal.
+/// A delete refused over hosts names them ([`RecipeUsers::sentence`]).
 pub(crate) fn recipe_work(name: &str, cx: &App) -> (bool, Option<HostSentence>) {
     let key = OpKey::recipe(name);
     session::current_operations(cx)

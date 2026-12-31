@@ -33,7 +33,9 @@ leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake
 - R-YBFYG: The Export & import page owns its export and inspection tasks, but the waits for the Save and Open panels
   outlive the page, so a choice made after it closes does nothing and posts a notice; the operation store runs the
   import on the import key and owns its wait, freeing the key when the request ends even if the page goes; an import
-  that may have committed resets every other lazily made section and the shared choices that save at once.
+  that may have committed resets every other lazily made section and the shared choices that save at once. Before
+  closing the question in that case, clear settled results on all recipe keys even if the page has gone. Leave pending
+  work and other keys alone. Cancellation and definite refusal clear no recipe results.
 
 **Footers and layout**
 
@@ -123,10 +125,16 @@ even if the page goes first. An import that succeeded, or whose answer leaves it
 refused presses (`SettingsDialog::configuration_replaced`) and closes the question; a refusal the helm gives before
 changing anything keeps them and the question. The same reset starts the drafts of the shared choices that save at once
 (the switches, idle auto-suspend, Appearance and the Terminal link choice) anew, so no failure line from before the
-import stays beside an imported value. This device's own App switch is not part of an import and stays. What the bundle
-reports and every local path reach the screen only as host text (R-07RYQ).
+import stays beside an imported value. This device's own App switch is not part of an import and stays. Apply the recipe
+reset in R-5YFKT before closing the question, independently of the page's lifetime. Include names absent from the
+catalog, since an import can bring them back. Keep pending work and results on other keys. What the bundle reports and
+every local path reach the screen only as host text (R-07RYQ).
 
 enforced_by: test:transfer_tests.rs::a_successful_import_makes_other_sections_read_again,
+test:transfer_tests.rs::a_queued_recipe_delete_refuses_import_after_reopening_settings,
+test:transfer_tests.rs::possible_replacement_forgets_only_settled_recipe_results,
+test:transfer_tests.rs::abandoning_an_import_keeps_the_recipe_refusal,
+test:transfer_tests.rs::an_import_clears_the_always_update_failure_after_settings_is_gone,
 test:transfer_tests.rs::a_successful_import_takes_earlier_choice_failures_away,
 test:transfer_tests.rs::bundle_metadata_and_blocker_names_reach_the_question_escaped,
 test:transfer_tests.rs::the_inspected_files_name_is_escaped_and_a_refused_inspection_says_why,
