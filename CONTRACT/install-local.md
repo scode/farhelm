@@ -151,9 +151,10 @@ uninstall command's own contract (`crates/farhelm/src/uninstall/CONTRACT.md`) an
 - R-6W247: On a volume where the locks cannot be taken, uninstall refuses and says how to remove Farhelm by hand.
 - R-99RQA: Every Mac refusal that tells the user to remove Farhelm by hand first says that Farhelm's background service
   keeps running after the app quits, and to restart the Mac with reopening windows turned off and not open Farhelm again
-  until removal is finished. When a lock refusal gives these steps, it tells the user to check after rebooting that the
-  app at the named path is the one they intend to remove and otherwise leave it alone. It also says to remove the
-  Terminal command only if it belongs to this installation and to keep other links and wrappers.
+  until removal is finished. Whenever a refusal gives these steps, including the installer's manual fallback for an old
+  installation or a missing or unreadable installed version, it tells the user to check after rebooting that the app at
+  the named path is the one they intend to remove and otherwise leave it alone. Lock refusals that give these steps also
+  say to remove the Terminal command only if it belongs to this installation and to keep other links and wrappers.
 - R-81WC2: Uninstall neither forcibly terminates agents nor claims all processes stopped, and explains the stopping
   prerequisite before removal, even with `--yes`.
 
@@ -696,11 +697,13 @@ uninstall had already stopped the app's supervisor and locked every version (R-Z
 ordinary `farhelm uninstall` works does not need it.
 
 The installer can fail to lock before checking ownership. Uninstall can fail before rechecking the app path from the
-preview. Either way the path can change during the restart, so the lock refusal tells the user to verify the app after
+preview. Even when the installer checked ownership before refusing an update, another app can take the same path during
+the restart. Both the manual fallback for that refusal and the lock refusals tell the user to verify the app after
 rebooting and leave it alone unless it is the Farhelm app they meant to remove.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/installation/install/tests.rs::an_update_below_the_floor_preserves_the_existing_installation,
+test:crates/farhelm-supervisor/src/installation/install/tests.rs::unknown_installation_records_refuse_and_expectations_still_run_first,
 test:crates/farhelm-supervisor/src/installation/install/tests.rs::an_unsupported_volume_refusal_puts_the_restart_before_deletion,
 test:crates/farhelm/src/uninstall/locks.rs::an_unsupported_installation_lock_requires_restart_before_deletion,
 test:crates/farhelm/src/uninstall.rs::a_refusal_keeps_its_causes_and_one_period_before_the_note

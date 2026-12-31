@@ -197,6 +197,35 @@ fn an_unsupported_volume_refusal_puts_the_restart_before_deletion() {
     );
 }
 
+/// A reboot can put a different app at the checked path. Only the fallback
+/// asks for a reboot, and it must make removal conditional for the app and
+/// both commands. Check the whole fallback so an unconditional step cannot
+/// slip in alongside the check.
+fn assert_manual_fallback(home: &Home, refusal: &Refusal) {
+    let advice = refusal.advice.join(" ");
+    let (primary, fallback) = advice
+        .split_once("If uninstall is unavailable, cannot start, or leaves the app, follow these steps instead. ")
+        .unwrap();
+    assert!(
+        primary.contains(
+            "Stop any Farhelm processes you started by hand. Then run farhelm uninstall."
+        ) && !primary.contains("restart")
+            && !primary.contains("reboot"),
+        "{advice}"
+    );
+    assert_eq!(
+        fallback,
+        format!(
+            "{MAC_MANUAL_REMOVAL_RESTART_STEP} After rebooting, check that {} is the Farhelm app \
+             you meant to remove. If it is, delete it by hand. Otherwise, leave it alone. \
+             Remove {} and {} only if they belong to this installation. Keep your data and unrelated files.",
+            home.app().display(),
+            home.path().join(".local/bin/farhelm").display(),
+            home.path().join(".local/bin/farhelm-desktop").display()
+        )
+    );
+}
+
 /// Both installer entry paths refuse an old source before any new app write.
 /// The failure must leave a usable old install, its ownership generation and
 /// command link intact, rather than merely returning a recognizable message.
@@ -234,21 +263,7 @@ fn an_update_below_the_floor_preserves_the_existing_installation() {
         assert_eq!(refusal.status, UPGRADE_TOO_OLD);
         assert!(refusal.message.contains("1.2.3") && refusal.message.contains("1.2.4"));
         let advice = refusal.advice.join(" ");
-        let (primary, fallback) = advice.split_once("If uninstall is unavailable").unwrap();
-        assert!(
-            primary.contains(
-                "Stop any Farhelm processes you started by hand. Then run farhelm uninstall."
-            ) && !primary.contains("restart")
-                && !primary.contains("reboot"),
-            "{advice}"
-        );
-        assert!(
-            fallback.contains(&format!(
-                "{MAC_MANUAL_REMOVAL_RESTART_STEP} Then remove {} by hand",
-                home.app().display()
-            )),
-            "{advice}"
-        );
+        assert_manual_fallback(&home, &refusal);
         assert!(
             advice.contains("data stays on disk") && advice.contains("may not carry over cleanly")
         );
@@ -306,6 +321,8 @@ fn fresh_and_supported_or_unknown_sources_can_install() {
 /// An absent or unreadable Installed record cannot authorize an update, while
 /// the updater's stale expectation must still win first. Oversize is a portable
 /// unreadable fixture even when a privileged runner could read mode-000 files.
+/// Without this record uninstall may not start, so the refusal must include
+/// the full manual removal instructions (R-99RQA).
 #[farhelm_testtrace::test]
 fn unknown_installation_records_refuse_and_expectations_still_run_first() {
     for oversized in [false, true] {
@@ -317,7 +334,16 @@ fn unknown_installation_records_refuse_and_expectations_still_run_first() {
         } else {
             std::fs::remove_file(&installed).unwrap();
         }
-        let before = std::fs::read(&installed).ok();
+        // Both cases give the same refusal. Check which one we actually
+        // set up and that the installer leaves it that way.
+        let assert_installed_record = || {
+            if oversized {
+                assert_eq!(std::fs::read(&installed).unwrap(), vec![b'x'; 4097]);
+            } else {
+                assert!(!installed.try_exists().unwrap());
+            }
+        };
+        assert_installed_record();
         let record = std::fs::read(home.app().join("Contents").join(RECORD_FILE)).unwrap();
         let refusal = install_with_floor(&home.request("1.3.0"), "1.2.0", &mut |_| {
             panic!("no new installation work with an unknown source")
@@ -325,8 +351,8 @@ fn unknown_installation_records_refuse_and_expectations_still_run_first() {
         .expect_err("cannot establish the source");
         assert_eq!(refusal.status, UPGRADE_TOO_OLD);
         assert!(refusal.message.contains("missing or unreadable"));
-        assert!(refusal.advice.join(" ").contains("cannot start"));
-        assert_eq!(std::fs::read(&installed).ok(), before);
+        assert_manual_fallback(&home, &refusal);
+        assert_installed_record();
         assert_eq!(
             std::fs::read(home.app().join("Contents").join(RECORD_FILE)).unwrap(),
             record
