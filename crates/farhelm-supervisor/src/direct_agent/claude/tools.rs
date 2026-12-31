@@ -3,7 +3,7 @@
 //! These rows are for display. A permission decision needs its own
 //! complete input even when the transcript still has the call.
 
-use super::{Effects, INVALID, NoticeKind};
+use super::{Effects, INVALID, NoticeKind, valid};
 use crate::direct_agent::transcript::{clamp_label, fit_body, wire_path};
 use farhelm_proto::direct_agent::{
     DirectAgentOutput as Event, ToolBody, ToolKind, ToolLocation, ToolOutcome,
@@ -56,12 +56,6 @@ pub(super) struct Tools {
     last: u64,
     open: VecDeque<Call>,
     results: VecDeque<String>,
-}
-
-/// Bound each opaque string independently of the adapter frame.
-/// A checkpoint can contain identifiers from hundreds of frames.
-fn valid(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
 }
 
 impl Tools {

@@ -683,9 +683,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   Reserve 20 messages per Codex step. Split long text appends at the event bound. A replacement or withdrawal always
   fits one event. Bound the Codex decision and worker records independently of the transcript. Keep up to 64 surfaced
   and 64 candidate MCP failures. Count ACP content parts Farhelm can't read or show in `omitted_parts`, except parts
-  dropped because the stream can't carry their paths. Omit whole-call totals if any diff is unreadable.
-  Bound Claude's unread UUID links by the prompt record and its commands by the adapter frame limit. Bound reply and tool tracking
-  (limits in detail).
+  dropped because the stream can't carry their paths. Omit whole-call totals if any diff is unreadable. Bound Claude's
+  unread UUID links by the prompt record and its commands by the adapter frame limit. Bound reply, tool and task
+  tracking (limits in detail).
 
 **What the user does reaches the agent once**
 
@@ -846,6 +846,12 @@ command is running, the session reads Waiting with `has_background_work` false. 
 goes uncounted by Stop, Restart, Suspend and automatic suspension. This avoids separate main turn tracking across
 confirmed and uncertain work checks (R-ZHVGQ, R-SCEC9).
 
+For Claude, count active local agents and other background tasks once each, pending work included. Exclude ambient
+watchers. A background snapshot replaces only background membership. Absence doesn't establish success. A task can
+resume with the same ID. Order run IDs within that task only. Ignore older runs and mark tracking incomplete for an
+ambiguous update. Keep paused tasks out of the count until an explicit resume or a new run. A list can still include a
+just-paused task.
+
 Report `background_work_unknown` separately when tracking is incomplete, including after a gap, on tracking overflow,
 while checking an early activity report or when a linked child's state is unknown. Missing evidence blocks automatic
 suspension (R-AM9XZ) but alone never requires consent to Restart (R-BQ832). Report these two flags only for a live
@@ -907,7 +913,9 @@ ordinary exit.
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,
 test:codex/children.rs::a_command_outlives_its_turn_and_the_root_switch,
-test:codex/children.rs::tracking_limits_preserve_confirmed_work,
+test:codex/children.rs::tracking_limits_preserve_confirmed_work, test:claude/tasks.rs::background_is_a_level,
+test:claude/mod.rs::task_activity_across_adoption, test:claude/tasks.rs::registered_after_orphan,
+test:claude/tasks.rs::pause_before_removal, test:claude/tasks.rs::pending_background_work,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::background_changes_refresh_a_waiting_session,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::status_follows_the_session_state,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_waiting_form_reads_as_waiting_until_it_is_settled,
@@ -1019,7 +1027,8 @@ last revision after splitting a long append (R-PS4ZX). Use the same adjacency ru
 For Claude, keep the run's reply number and revision counters across retries and adoption. Save the current stream's
 text block indexes and their item numbers, including stopped blocks awaiting completion. Refuse aliased item numbers.
 Keep the tool counter and each open root call's number, SDK ID, assistant message UUID and tool name. Reject duplicate
-call IDs and numbers. Several calls can belong to one assistant message.
+call IDs and numbers. Several calls can belong to one assistant message. Preserve task keys and the latest observed run
+per tracked task across adoption. Reject duplicate task IDs and keys.
 
 Codex identifies an item within a turn. Keep the mapping from turn and item to the supervisor's number, its kind,
 revision, open or closed state, observed start and any summary indices and preview still needed (R-PS4ZX). Keep the next
@@ -1233,6 +1242,7 @@ test:runtime/tests/codex.rs::format_fifteen_codex_golden_checkpoints_are_adopted
 test:claude/mod.rs::adoption_preserves_the_assigned_open, test:claude/mod.rs::adoption_preserves_the_assigned_prompt,
 test:claude/mod.rs::failure_with_an_outstanding_write_survives_adoption,
 test:claude/mod.rs::inconsistent_claude_checkpoint_is_refused,
+test:claude/tasks.rs::resumed_child_rejects_late_completion,
 test:checkpoint/tests.rs::codex_context_requires_format_thirteen,
 test:runtime/tests/codex.rs::codex_context_follows_the_retained_tail,
 test:runtime/tests.rs::format_thirteen_acp_golden_checkpoints_are_adopted,
@@ -1313,6 +1323,10 @@ identifier to 256 bytes. Keep reply text only in the transcript.
 Keep up to 256 open Claude root calls and 256 recent result envelope IDs. Bound IDs, including assistant message UUIDs,
 and tool names to 256 bytes. On overflow retire the oldest open call without a finish time and warn that the work may
 continue.
+
+Keep at most 256 Claude tasks and 256 recent task event IDs for duplicate detection. Bound each ID, role and description
+to 256 bytes. Evict settled entries first. If ongoing work alone fills the table, keep it and report incomplete coverage
+on overflow.
 
 The host refuses a checkpoint over 16 MiB, and a refused checkpoint would stall write-ahead delivery (R-650Q4), so the
 budget (12 MiB) stays well below that. Trimming the transcript past its 2 MiB / 8192-event bound always drops the oldest
@@ -1430,7 +1444,7 @@ test:acp/tests.rs::unshown_tool_parts_preserve_only_known_diff_totals,
 test:acp/tests.rs::an_edit_with_an_overlong_path_still_counts_toward_the_total,
 test:transcript.rs::an_uncounted_diff_stays_uncounted_through_the_event_bound,
 test:claude/replies.rs::bounded_reply_history, test:claude/tools.rs::bounded_open_tools,
-test:codex/requests/tests.rs::overflow_preserves_every_earlier_wait,
+test:claude/tasks.rs::bounded_task_activity, test:codex/requests/tests.rs::overflow_preserves_every_earlier_wait,
 test:transcript.rs::a_replacement_rewrites_only_its_item,
 test:transcript.rs::an_oversized_replacement_stays_one_revision,
 test:codex/projection/tests.rs::withdrawals_survive_eviction_and_adoption,
@@ -2803,6 +2817,10 @@ Use the file item's supplied changes, replacing the proposal on `patchUpdated`. 
 patch applied. Never invent old and new file contents or repeat the cumulative `turn/diff/updated`. If the changes
 cannot be read in full, warn and clear the old proposal.
 
+**Claude children.** Pin only local agents. Keep one key per tracked task and a clock for the current activity interval.
+An undated observation stays undated on replay. Show up to three rows with failures ahead of running children,
+preserving the order of the selected tasks. Count the rest as overflow. Omit completed and paused children.
+
 **Codex children.** Keep their activity outside the transcript. Link a child by a `collabAgentToolCall` spawning it from
 the root or a verified parent, or by matching `parentThreadId` and `source.subAgent.thread_spawn.parent_thread_id` under
 a known parent. A fork, shared session, send or wait doesn't prove ancestry. Treat early `subAgentActivity` as
@@ -2902,10 +2920,11 @@ still name them. If cutting the tail of `config_options` drops a selection, clea
 unverified display pair with it.
 
 enforced_by: test:transcript.rs::subagents_give_way_before_pending_decisions,
-test:claude/replies.rs::completions_follow_text_openings, test:claude/replies.rs::fallback_withdraws_only_named_replies,
-test:claude/mod.rs::unfinished_reply_precedes_turn_end, test:claude/tools.rs::reused_call_after_adoption,
-test:claude/tools.rs::background_flags_belong_to_the_tool, test:claude/tools.rs::withdraw_open_calls_by_message,
-test:claude/tools.rs::ambiguous_results_and_refused_agent, test:claude/mod.rs::root_tool_survives_until_gap_or_exit,
+test:claude/tasks.rs::bounded_task_activity, test:claude/replies.rs::completions_follow_text_openings,
+test:claude/replies.rs::fallback_withdraws_only_named_replies, test:claude/mod.rs::unfinished_reply_precedes_turn_end,
+test:claude/tools.rs::reused_call_after_adoption, test:claude/tools.rs::background_flags_belong_to_the_tool,
+test:claude/tools.rs::withdraw_open_calls_by_message, test:claude/tools.rs::ambiguous_results_and_refused_agent,
+test:claude/mod.rs::root_tool_survives_until_gap_or_exit,
 test:transcript.rs::fitting_keeps_selection_ids_until_their_options_are_cut,
 test:codex/children.rs::early_activity_requires_ancestry_and_keeps_the_first_clock,
 test:codex/children.rs::only_linked_children_compete_for_pins,

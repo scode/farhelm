@@ -117,7 +117,7 @@ impl DirectAgentDriver for Query {
         self.on_gap(unsent, plan, now, out);
     }
 
-    fn on_end(&mut self, _why: SessionEnd, _now: u64, out: &mut Effects) {
+    fn on_end(&mut self, why: SessionEnd, _now: u64, out: &mut Effects) {
         if matches!(
             self.phase(),
             DriverPhase::NotStarted | DriverPhase::Starting
@@ -128,6 +128,10 @@ impl DirectAgentDriver for Query {
         self.drop_waiting(out);
         self.replies.finish(out);
         self.tools.end(self.run_tag, out);
+        match why {
+            SessionEnd::AgentEnded => self.tasks.end(out),
+            SessionEnd::ProtocolBroken => self.tasks.lost(out),
+        }
         self.turns
             .end(farhelm_proto::direct_agent::StopReason::Cancelled, out);
     }
@@ -224,7 +228,7 @@ impl DirectAgentDriver for Query {
             pending_questions: vec![],
             meta: Default::default(),
             plan: vec![],
-            subagents: Default::default(),
+            subagents: self.tasks.snapshot(),
             yolo_latched: self.yolo_latched,
             conversation: self.confirmed.then(|| self.session.clone()),
             continues_no_conversation: false,
@@ -381,6 +385,7 @@ impl Query {
         self.turns.validate(record)?;
         self.replies.validate()?;
         self.tools.validate()?;
+        self.tasks.validate()?;
         Ok(())
     }
 }

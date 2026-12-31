@@ -5,9 +5,16 @@ mod queue;
 mod replies;
 mod runtime;
 mod setup;
+mod tasks;
 mod tools;
 mod turns;
 mod wire;
+
+/// Opaque SDK identifiers recur across hundreds of checkpoint entries.
+/// Reject unusable keys rather than truncating two into the same string.
+fn valid(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
+}
 
 /// Only the bound session's top-level replies can speak for a prompt.
 /// Claude can attribute child output by tool call, agent, or both.
@@ -57,6 +64,8 @@ pub(super) struct Query {
     replies: Replies,
     #[serde(default, skip_serializing_if = "tools::Tools::is_empty")]
     tools: tools::Tools,
+    #[serde(default, skip_serializing_if = "tasks::Tasks::is_empty")]
+    tasks: tasks::Tasks,
     queue: super::prompts::PromptQueue,
     /// The runtime reserves this ID before the handshake starts. Once
     /// released, the queue or the turn owns it across adoption.
@@ -86,6 +95,7 @@ impl Query {
             turns: Turns::default(),
             replies: Replies::default(),
             tools: tools::Tools::default(),
+            tasks: tasks::Tasks::default(),
             confirmed: false,
             yolo_latched: false,
             failure: None,
@@ -154,6 +164,9 @@ impl Query {
             out.withdraw_unsent = true;
             self.replies.finish(out);
             self.tools.end(self.run_tag, out);
+            if matches!(self.setup, Setup::Ready { .. }) || !self.tasks.is_empty() {
+                self.tasks.lost(out);
+            }
             self.turns.fail(mode_conflict, out);
             out.notice(NoticeKind::Error, reason.into());
         }
@@ -334,6 +347,9 @@ impl Query {
         }
         self.confirmed |= self.turns.observe(&event, &self.session, out)?;
         if root {
+            if system {
+                self.tasks.observe(&event, out)?;
+            }
             self.replies.observe(self.run_tag, &event, out)?;
             self.tools.observe(self.run_tag, &event, out)?;
         }
@@ -836,6 +852,33 @@ pub(crate) mod tests {
         init["event"]["permissionMode"] = json!("default");
         step(&mut q, &plan, init);
         assert_eq!(q.failure.as_deref(), Some(MODE));
+    }
+
+    /// An adopted child counts independently of a root prompt.
+    /// Loss withdraws the count, while exit removes uncertainty too.
+    #[farhelm_testtrace::test]
+    fn task_activity_across_adoption() {
+        use farhelm_proto::direct_agent::DirectAgentOutput::SubagentsUpdated;
+        let (plan, mut q) = opening();
+        let event = json!({"type":"event","event":{"type":"system","session_id":q.session,
+            "subtype":"task_started","task_id":"a","run_id":"1","task_type":"local_agent"}});
+        let out = step(&mut q, &plan, event);
+        let view = q.view();
+        assert_eq!(view.subagents.background_count, 1);
+        assert!(view.turn.is_none());
+        assert!(matches!(&out.events[..], [SubagentsUpdated(s)] if s == &view.subagents));
+        let mut q = restore(&q);
+        assert_eq!(q.view().subagents, view.subagents);
+        let mut out = Effects::default();
+        q.on_gap(&[], &plan, 32, &mut out);
+        assert!(q.view().subagents.incomplete);
+        assert_eq!(q.view().subagents.background_count, 0);
+        q.on_end(
+            crate::direct_agent::driver::SessionEnd::AgentEnded,
+            33,
+            &mut out,
+        );
+        assert_eq!(q.view().subagents, Default::default());
     }
 
     /// Ordinary heartbeats shouldn't consume the compatibility notice.
