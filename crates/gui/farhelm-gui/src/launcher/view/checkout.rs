@@ -186,7 +186,7 @@ pub(super) struct CheckoutState {
     /// The repository field: the chosen repository, or what is typed.
     pub(super) repository: TextInputState,
     /// The suggestions list under the repository field, with the row moved to with the arrows.
-    list: FieldList,
+    pub(super) list: FieldList,
     /// Repository history belongs to the helm. Load it once, independently of the selected destination.
     repositories: RepositoryHistory,
     preview: Latest<PreviewKey, PreviewAnswer>,
@@ -247,19 +247,8 @@ impl CheckoutState {
                 }
             });
         let handle = repository.focus_handle(cx);
-        // Deferred out of the focus phase, as the model field's are (`model_field`), so the list shows at once.
-        let focus = cx.on_focus(&handle, window, |_, window, cx| {
-            cx.defer_in(window, |launcher, window, cx| {
-                launcher.open_repository_list(window, cx);
-                cx.notify();
-            });
-        });
-        let blur = cx.on_blur(&handle, window, |_, window, cx| {
-            cx.defer_in(window, |launcher, window, cx| {
-                launcher.checkout.list.close(window, cx);
-                cx.notify();
-            });
-        });
+        let [focus, blur] =
+            Launcher::watch_list(super::ListControl::Repository, &handle, window, cx);
         CheckoutState {
             repository,
             list: FieldList::default(),
@@ -885,9 +874,10 @@ impl Launcher {
         self.changed(cx);
     }
 
-    /// Up or Down in the field: move the highlighted row, wrapping, while the list is open and has rows.
+    /// Up or Down opens even an empty list so the user can see the status of the history read.
     fn repository_arrow(&mut self, arrow: Vertical, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.repository_rows(cx).len();
+        self.open_repository_list(window, cx);
         if self.checkout.list.is_open(window, cx) && self.checkout.list.arrow(arrow, count) {
             cx.notify();
         }
@@ -930,15 +920,19 @@ impl Launcher {
     }
 
     /// Open the list under the field with nothing highlighted, unless it is open already. Not while the field is
-    /// read-only (the mode holds the destination).
-    fn open_repository_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.draft.holds(Field::Destination) || self.checkout.list.is_open(window, cx) {
+    /// read-only during a setup save or when the mode holds the destination.
+    pub(super) fn open_repository_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hook_save_holds_form(cx)
+            || self.draft.holds(Field::Destination)
+            || self.checkout.list.is_open(window, cx)
+        {
             return;
         }
         self.checkout.list.highlighted = None;
         self.checkout
             .list
             .open(REPOSITORY_LIST, draw_repository_rows, window, cx);
+        cx.notify();
     }
 
     /// The Where row chose `kind`: the draft's destination, with the fields it changes put back in step.
@@ -1126,6 +1120,19 @@ impl Launcher {
         div()
             .relative()
             .min_w_0()
+            // A click after Escape moves the caret without sending another focus event.
+            .capture_any_mouse_down(cx.listener(|launcher, _, window, cx| {
+                if launcher
+                    .checkout
+                    .repository
+                    .focus_handle(cx)
+                    .is_focused(window)
+                {
+                    cx.defer_in(window, |launcher, window, cx| {
+                        launcher.open_repository_list(window, cx);
+                    });
+                }
+            }))
             .child(field)
             .child(tracker)
             .into_any_element()

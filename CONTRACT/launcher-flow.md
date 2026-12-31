@@ -86,8 +86,8 @@ launcher-composer part, launch templates and quick launch in the templates-quick
   by substring (details in detail).
 - R-0XVZ2: Only arrow navigation highlights a folder entry; choosing fills the destination without launching; Local home
   also pins the local host.
-- R-NE0C2: Escape closes the folder dropdown before the launcher; Tab, blur, choosing or a submitting Enter close it;
-  typing reopens it.
+- R-NE0C2: Escape closes the folder dropdown before the launcher; Tab, leaving the field, choosing or a submitting Enter
+  close it (app switches leave it as it was); typing, Up/Down or clicking the focused field reopens it.
 - R-N11FS: Managed-checkout mode has no folder dropdown.
 
 **The folder check**
@@ -486,12 +486,14 @@ test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::an_empty_templat
 
 ### R-ZW3TV: The folder dropdown
 
-The editable folder field opens a grouped dropdown on focus or ArrowDown: up to eight remembered folders, newest first,
+The editable folder field opens a grouped dropdown when the user moves to it. While it has focus and the list is closed,
+a click in the field, Up or Down opens it again (R-NE0C2). The list has: up to eight remembered folders, newest first,
 under "Recent", and "Home" (~ on this host) and "Local home" (~ on this machine) under "Reset". An untouched prefilled
 field shows the newest eight; typing filters by case-insensitive substring. Long labels keep the path's end, with the
 whole path accessible and shown on hover.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::reopening_folder_and_switching_apps_keep_the_filter,
 test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::focusing_the_folder_lists_recent_folders_and_resets,
 test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::recent_folders_filter_only_typed_text_and_keep_eight,
 test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::a_folder_nobody_typed_does_not_filter_the_next_list,
@@ -508,11 +510,17 @@ test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::local_home_moves_
 
 ### R-NE0C2: Closing the folder dropdown
 
-Escape closes an open folder dropdown first, then can close the launcher. Tab, blur and choosing close the list; typing
-reopens it. An Enter that submits a launch also closes the list, whether the launch is accepted or refused, leaving a
-refused launch's controls reachable.
+Escape closes an open folder dropdown first, then can close the launcher. Tab, leaving the field and choosing close the
+list. Typing, Up, Down or a click in the focused field reopens it. Reopening on a click keeps the text and the filter,
+leaves the caret where the click put it, and highlights nothing. Switching to another app is not leaving the field: an
+open list stays open and keeps its highlight unless an update while away may have changed its rows, and a list closed
+with Escape stays closed. Coming back to another control closes it. An Enter that submits a launch also closes the list,
+whether the launch is accepted or refused, leaving a refused launch's controls reachable.
 
-enforced_by: test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::escape_and_tab_close_the_list_first,
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::reopening_folder_and_switching_apps_keep_the_filter,
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::new_history_while_away_drops_only_the_folder_highlight,
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::escape_and_tab_close_the_list_first,
 test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::a_held_escape_closes_one_list_and_keeps_the_launcher,
 test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::typing_filters_reopens_and_drops_the_highlight, review
 

@@ -692,6 +692,67 @@ fn managed_checkout_shares_the_address_and_places_the_folder_below_it(cx: &mut T
     assert!(name_of(cx, "launcher-checkout-folder").is_none());
 }
 
+/// A click after Escape should place the caret without picking a repository.
+/// Arrows can reopen the same filtered results at either end. Only a move to
+/// another field on return should dismiss them.
+#[test]
+fn reopening_repository_and_switching_apps_keep_the_query() {
+    super::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx, request) = checkout_open_with_history_pending(cx);
+        click_in_body(cx, "launcher-repository");
+        let focused = |cx: &mut VisualTestContext| {
+            read(cx, |launcher, window, cx| {
+                launcher.repository_focused(window, cx)
+            })
+        };
+        assert!(focused(cx));
+        test_support::keys(cx, "a c m e /");
+        request.answer(
+            &mut helm,
+            cx,
+            200,
+            repositories(&[("acme", "bar"), ("acme", "baz"), ("other", "x")]),
+        );
+        let first = "launcher-repository-option-acme/bar";
+        let last = "launcher-repository-option-acme/baz";
+        let list = "launcher-repository-list";
+        assert_eq!(super::view_tests::selected_state(cx, first), Some(false));
+        test_support::keys(cx, "escape");
+        assert!(focused(cx));
+        assert!(cx.debug_bounds(list).is_none());
+        super::view_tests::switch_apps(cx, false);
+        assert!(focused(cx));
+        assert!(cx.debug_bounds(list).is_none());
+        click_in_body(cx, "launcher-repository");
+        assert_eq!(super::view_tests::selected_state(cx, first), Some(false));
+        assert_eq!(super::view_tests::selected_state(cx, last), Some(false));
+        let checkout = draft(cx).checkout.unwrap();
+        assert_eq!(checkout.query, "acme/");
+        assert_eq!(checkout.repo, None);
+        test_support::keys(cx, "escape");
+        assert!(cx.debug_bounds(list).is_none());
+        test_support::keys(cx, "down");
+        assert_eq!(super::view_tests::selected_state(cx, first), Some(true));
+        test_support::keys(cx, "escape");
+        assert!(cx.debug_bounds(list).is_none());
+        test_support::keys(cx, "up");
+        assert_eq!(super::view_tests::selected_state(cx, last), Some(true));
+        super::view_tests::switch_apps(cx, false);
+        assert!(focused(cx));
+        assert_eq!(super::view_tests::selected_state(cx, last), Some(true));
+        super::view_tests::switch_apps(cx, true);
+        assert!(cx.debug_bounds(list).is_none());
+        assert_eq!(draft(cx).checkout.unwrap(), checkout);
+
+        click_in_body(cx, "launcher-repository");
+        assert!(focused(cx));
+        super::view_tests::reopen_at_start(cx, "launcher-repository", list);
+        assert!(cx.debug_bounds(list).is_some());
+        test_support::keys(cx, "x");
+        assert_eq!(draft(cx).checkout.unwrap().query, "xacme/");
+    });
+}
+
 /// Repository history is read on opening. Typing filters locally without another command; Enter selects
 /// the highlighted repository, closes the field's list and leaves Launch for a separate press.
 #[gpui::test]

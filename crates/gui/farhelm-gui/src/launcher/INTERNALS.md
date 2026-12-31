@@ -69,8 +69,8 @@ R-J3WHH; keep its own checks' authority over a prepared draft, R-AFV1Z) is state
 - R-FXEER: The host picker is a button with a list on the layer manager's non-focusing popover, so focus and every key
   stay on the button.
 - R-88QMK: In the host picker, Up, Down, Home and End browse without committing, Enter or Space picks, Escape, a press
-  outside or focus leaving close without a choice, and Enter on the closed picker presses the main action under the
-  choice controls' Enter rule (a held Enter never launches).
+  outside or focus leaving (switching apps does not count, R-D5KC3) close without a choice, and Enter on the closed
+  picker presses the main action under the choice controls' Enter rule (a held Enter never launches).
 - R-VEBV5: Host picker typeahead matches a case-insensitive name prefix, restarts after a one-second pause and cycles on
   a repeated letter when no name starts with the longer prefix.
 - R-1H5PE: Browsing the host picker never changes the draft; only a pick does, re-seeding a folder the user has not
@@ -284,7 +284,8 @@ enforced_by: test:view_tests.rs::the_host_picker_browses_with_arrows_and_enter
 Beyond R-D5KC3 (the picker's keyboard list), a press outside or focus leaving also closes without a choice, and Enter on
 the closed picker follows the choice controls' Enter rule.
 
-enforced_by: test:view_tests.rs::the_host_picker_browses_with_arrows_and_enter,
+enforced_by: test:view_tests.rs::switching_apps_preserves_the_host_choice_only_on_return_to_host,
+test:view_tests.rs::the_host_picker_browses_with_arrows_and_enter,
 test:launch_tests.rs::a_held_enter_on_the_closed_host_button_never_launches, review
 
 ### R-VEBV5: Host picker typeahead

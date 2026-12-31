@@ -37,7 +37,9 @@ checkouts-trash part.
 
 - R-XAFRE: The launcher and template editor share one segmented destination control: folder (folder glyph) or managed
   checkout (branch glyph).
-- R-A5CD9: Selecting managed checkout reveals a repository field and explains the directory's lifetime.
+- R-A5CD9: Selecting managed checkout reveals a repository field and explains the directory's lifetime. Clicking into
+  the focused field or pressing Up or Down reopens its closed suggestions; leaving the field closes them, but switching
+  apps does not (detail).
 - R-9T3AG: Empty, invalid or unselected repository input cannot launch, and never falls back to a previous folder.
 - R-R5P4D: Choosing a repository suggestion, or `gh:owner/repo` in the composer, explicitly requests a new checkout on
   the selected host, for both launch kinds.
@@ -352,7 +354,14 @@ review
 
 ### R-A5CD9: The repository field
 
+The list opens when the user moves to the field and, while focused, on typing, a click, Enter, Up or Down. Reopening
+keeps the text and chooses nothing, and a click leaves the caret where it landed. Down highlights the first suggestion
+and Up the last. A held destination or a Restart setup save (R-5BEXS) keeps the list closed. Switching to another app is
+not leaving the field: an open list stays open (with its highlight unless updates while away clear it), and a list
+closed with Escape stays closed. Coming back to another control closes it.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::reopening_repository_and_switching_apps_keep_the_query,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::managed_checkout_hides_the_folder_until_a_repository_is_chosen,
 review
 
