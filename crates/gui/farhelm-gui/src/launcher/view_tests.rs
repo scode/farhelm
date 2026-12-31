@@ -240,6 +240,50 @@ pub(crate) fn focused(cx: &mut VisualTestContext, field: Field) -> bool {
     })
 }
 
+/// Deliver a real inactive frame before returning. Moving focus to Name without clicking
+/// exercises the case where neither a press outside nor a second blur closes the old list.
+pub(super) fn switch_apps(cx: &mut VisualTestContext, return_to_name: bool) {
+    cx.deactivate_window();
+    settle(cx);
+    cx.update(|window, cx| {
+        assert!(!window.is_window_active());
+        if return_to_name {
+            let launcher = layers::last_opened::<Launcher>(cx).expect("launcher open");
+            let name = launcher.read(cx).name.focus_handle(cx);
+            let now = Mark::take(cx);
+            crate::focus::focus_in_layer(&name, &now, window, cx);
+        }
+        window.activate_window();
+    });
+    settle(cx);
+    assert!(cx.update(|window, _| window.is_window_active()));
+    if return_to_name {
+        assert!(read(cx, |launcher, window, cx| launcher
+            .name
+            .focus_handle(cx)
+            .is_focused(window)));
+    }
+}
+
+/// An app switch must preserve the host being browsed without committing it.
+/// Moving to Name on return must dismiss the menu without changing hosts.
+#[gpui::test]
+fn switching_apps_preserves_the_host_choice_only_on_return_to_host(cx: &mut TestAppContext) {
+    let cx = host_picker_on(cx, "~");
+    test_support::click(cx, "launcher-host");
+    assert!(host_focused(cx));
+    keys(cx, "home down");
+    let row = "launcher-host-option-2";
+    assert_eq!(selected_state(cx, row), Some(true));
+    switch_apps(cx, false);
+    assert!(host_focused(cx));
+    assert_eq!(selected_state(cx, row), Some(true));
+    assert_eq!(draft(cx).host, Some(1));
+    switch_apps(cx, true);
+    assert!(!has_node(cx, "launcher-host-list"));
+    assert_eq!(draft(cx).host, Some(1));
+}
+
 /// Whether the folder field holds focus.
 fn folder_focused(cx: &mut VisualTestContext) -> bool {
     focused(cx, Field::Folder)
@@ -5038,12 +5082,39 @@ pub(crate) fn click_in_body(cx: &mut VisualTestContext, selector: &'static str) 
     test_support::check(cx);
 }
 
+/// Click before the first character after Escape. A center click on a short query would
+/// leave the caret at the end even if reopening the list swallowed the click.
+pub(super) fn reopen_at_start(
+    cx: &mut VisualTestContext,
+    selector: &'static str,
+    list: &'static str,
+) {
+    keys(cx, "end escape");
+    assert!(cx.debug_bounds(list).is_none());
+    let field = bounds_in_body(cx, selector);
+    // Kit's padding only focuses the field. Aim just inside the first glyph so
+    // the editor itself handles the press and moves the caret.
+    let text_start = field.left() + gpui_component::Size::default().input_px();
+    let target = gpui::point(text_start + gpui::px(2.), field.center().y);
+    cx.simulate_click(target, gpui::Modifiers::none());
+    test_support::check(cx);
+}
+
 /// Scroll first so a test that splits a click across frames can use the same point for both events.
 /// Recomputing the point on release would hide a control moving out from under the pointer.
 pub(super) fn target_in_body(
     cx: &mut VisualTestContext,
     selector: &'static str,
 ) -> gpui::Point<gpui::Pixels> {
+    bounds_in_body(cx, selector).center()
+}
+
+/// Text inputs expose their bounds through the frame's driver record. Use the same
+/// scrolled field for clicks at the center and clicks near the first character.
+fn bounds_in_body(
+    cx: &mut VisualTestContext,
+    selector: &'static str,
+) -> gpui::Bounds<gpui::Pixels> {
     let bounds = |cx: &mut VisualTestContext| {
         test_support::frame(cx)
             .into_iter()
@@ -5056,12 +5127,12 @@ pub(super) fn target_in_body(
         super::browse_tests::scroll_body(cx, f32::from(body.center().y - target.y));
     }
     let body = test_support::bounds(cx, "launcher-body");
-    let target = bounds(cx).center();
+    let field = bounds(cx);
     assert!(
-        body.contains(&target),
+        body.contains(&field.center()),
         "the premise: {selector} is visible in the launcher body"
     );
-    target
+    field
 }
 
 /// The contract every field shown escaped keeps (`view::stored`): the field in row `field` shows `shown`; a click and

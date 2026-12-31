@@ -54,7 +54,8 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 - R-YYJ0Y: The launcher's host picker shows each ordinary host's mark and name in the list's existing order, including
   unavailable hosts labelled with their phase.
 - R-D5KC3: The host picker is a single-choice keyboard list (arrows, Home and End browse, Enter or Space choose,
-  typeahead, Escape closes unchanged); Enter on the closed field launches.
+  typeahead, Escape closes unchanged); Enter on the closed field launches. Switching to another app and back leaves an
+  open list and its highlight as they were.
 - R-BN12N: The host picker is disabled for the whole launch round trip and is empty before hosts arrive.
 - R-WZERZ: Session-owned environment hosts are omitted from ordinary destination choices.
 
@@ -114,7 +115,8 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 - R-ZVB57: Enter on an empty search with no highlight launches only a complete, valid selection through the ordinary
   Launch path; refusals are shown beside Launch (details in detail).
 - R-9TKH5: Spaces alone never launch; Escape or an outside click closes results without clearing the query; Enter on a
-  closed nonempty query reopens it, and a separate Enter picks the highlight.
+  closed nonempty query reopens it, and a separate Enter picks the highlight. Switching to another app and back leaves
+  the results and the highlight as they were.
 - R-WHFSN: If a highlighted or clicked choice disappeared, the field shows a fixed message, keeps the query and clears
   the highlight, and that Enter applies and launches nothing; a press on a search result, recent setup or template whose
   row is removed and redrawn before its release applies nothing and shows no message (detail).
@@ -285,7 +287,12 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_host_list_offers_eve
 Typeahead finds a name, and Escape closes the list without changing the destination. Enter on the closed field launches
 with the shown target.
 
-enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_host_picker_browses_with_arrows_and_enter,
+Switching apps by itself changes nothing, though updates while away keep their usual effect. Coming back to another
+control closes the list.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::switching_apps_preserves_the_host_choice_only_on_return_to_host,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_host_picker_browses_with_arrows_and_enter,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::typeahead_finds_a_host_and_escape_cancels,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::home_end_up_and_space_in_the_host_list
 
@@ -530,7 +537,12 @@ Spaces alone ask for a search or an empty box. Escape or a click outside search 
 clearing the query. Enter on a nonempty query with the results area closed first reopens it; a separate Enter picks the
 highlighted result from the current choices, or leaves the explanation in place when there is none.
 
+Switching to another app is not leaving the search box. Open results, the picked row and a highlighted recent setup or
+template stay, subject to normal updates while away (R-WHFSN). Coming back to another control closes them.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::switching_apps_keeps_the_search_pick_in_both_layouts,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::switching_apps_keeps_the_empty_search_highlight,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::enter_on_an_empty_box_presses_launch_and_spaces_do_not,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::escape_closes_the_results_and_keeps_the_query,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::the_inline_search_reflows_and_a_form_click_still_edits

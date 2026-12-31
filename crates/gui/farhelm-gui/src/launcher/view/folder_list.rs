@@ -243,7 +243,7 @@ impl Launcher {
     }
 
     /// The user typed in the folder field: the recents filter by the text from now on, the highlight goes (so Enter
-    /// launches again until an arrow picks a row), and a list Escape closed opens again (R-NE0C2: "typing reopens it").
+    /// launches again until an arrow picks a row), and a list Escape closed opens again (R-NE0C2).
     pub(super) fn folder_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.folder_list.filtering = true;
         self.folder_list.list.highlighted = None;
@@ -259,6 +259,9 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.hook_save_holds_form(cx) || self.draft.holds(Field::Destination) {
+            return;
+        }
         let count = self.folder_choices(cx).len();
         if !self.folder_list.list.is_open(window, cx) {
             self.folder_list.list.highlighted = None;
@@ -338,6 +341,9 @@ impl Launcher {
 
     /// Open the list under the folder field, as a popover that never takes focus.
     fn open_folder_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hook_save_holds_form(cx) || self.draft.holds(Field::Destination) {
+            return;
+        }
         self.folder_list
             .list
             .open(FOLDER_LIST, draw_folder_rows, window, cx);

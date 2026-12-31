@@ -480,6 +480,55 @@ fn escape_closes_the_results_and_keeps_the_query(cx: &mut TestAppContext) {
     );
 }
 
+/// In either layout Enter belongs to the template the user reached with Down,
+/// even after another app was in front. Returning to Name ends that choice.
+#[gpui::test]
+fn switching_apps_keeps_the_search_pick_in_both_layouts(cx: &mut TestAppContext) {
+    for narrow in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = new_launcher_with_templates(&mut app, None);
+        if narrow {
+            cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+            settle(cx);
+        }
+        assert_eq!(cx.debug_bounds("launcher-command-pane").is_none(), narrow);
+        answer_catalog(&mut helm, cx, Some(serde_json::json!([])));
+        type_in(cx, "tl:");
+        assert!(search_focused(cx));
+        keys(cx, "down");
+        assert_eq!(option_name(cx, 1).as_deref(), Some("Template: go"));
+        assert_eq!(option_selected(cx, 1), Some(true));
+        super::view_tests::switch_apps(cx, false);
+        assert!(search_focused(cx));
+        assert_eq!(option_selected(cx, 1), Some(true));
+        keys(cx, "enter");
+        assert_eq!(draft(cx).command.command, "true");
+
+        type_in(cx, "tl:");
+        assert!(results_shown(cx));
+        super::view_tests::switch_apps(cx, true);
+        assert!(!results_shown(cx));
+        assert_eq!(search_text(cx), "tl:");
+    }
+}
+
+/// With no query, Enter can launch. Switching apps must preserve the template
+/// highlight so that Enter still fills in the template instead.
+#[gpui::test]
+fn switching_apps_keeps_the_empty_search_highlight(cx: &mut TestAppContext) {
+    let (mut helm, cx) = new_launcher_with_templates(cx, None);
+    answer_catalog(&mut helm, cx, Some(serde_json::json!([])));
+    assert!(search_focused(cx));
+    assert_eq!(search_text(cx), "");
+    keys(cx, "down");
+    assert_eq!(selected_state(cx, "launcher-template-partial"), Some(true));
+    super::view_tests::switch_apps(cx, false);
+    assert!(search_focused(cx));
+    assert_eq!(selected_state(cx, "launcher-template-partial"), Some(true));
+    keys(cx, "enter");
+    assert_eq!(draft(cx).folder.value(), "/srv/partial");
+}
+
 /// The narrow popover closes through the layer manager. Reopening starts at the query's default, with no edit yet.
 #[gpui::test]
 fn reopening_the_narrow_popover_drops_its_old_arrow_pick(cx: &mut TestAppContext) {

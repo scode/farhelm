@@ -913,6 +913,8 @@ pub(crate) struct Launcher {
     opened: shown_text::Opened,
     /// The model field's list and what the user is doing in it.
     model_field: model_field::ModelField,
+    /// Only the control focused when the window went inactive can get a matching return.
+    window_left: Option<ListControl>,
     /// A press outside the model field can apply its text and dismiss a question. Keep the footer
     /// at least as tall until release so Launch stays under the pointer.
     footer_height: Rc<Cell<gpui::Pixels>>,
@@ -1051,7 +1053,85 @@ enum Input {
     Resume,
 }
 
+/// GPUI reports switching apps as a blur and a focus. Those events alone must leave the list untouched
+/// (R-BFTM7, R-9TKH5, R-NE0C2, R-D5KC3, R-A5CD9). Keep the control's identity only, so updates while
+/// away can still invalidate a choice.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ListControl {
+    Model,
+    Search,
+    Folder,
+    Host,
+    Repository,
+}
+
 impl Launcher {
+    /// GPUI drops redraw requests during the focus phase. Defer list changes until just after it,
+    /// when the new state can show at once.
+    fn watch_list(
+        control: ListControl,
+        handle: &gpui::FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> [Subscription; 2] {
+        let focus = cx.on_focus(handle, window, move |launcher, window, cx| {
+            if launcher.window_left == Some(control) {
+                launcher.window_left = None;
+                return;
+            }
+            cx.defer_in(window, move |launcher, window, cx| match control {
+                ListControl::Model => launcher.model_focused(window, cx),
+                ListControl::Folder => launcher.folder_focused(window, cx),
+                ListControl::Repository => launcher.open_repository_list(window, cx),
+                ListControl::Search | ListControl::Host => {}
+            });
+        });
+        let blur = cx.on_blur(handle, window, move |launcher, window, cx| {
+            if window.is_window_active() {
+                launcher.leave_list(control, window, cx);
+            } else {
+                launcher.window_left = Some(control);
+            }
+        });
+        [focus, blur]
+    }
+
+    /// Returning directly to a different control delivers no second blur. A click may already have
+    /// settled typed text, but a programmatic move gives us only the active frame to notice it.
+    fn follow_list_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(control) = self.window_left else {
+            return;
+        };
+        if !window.is_window_active() {
+            return;
+        }
+        let handle = match control {
+            ListControl::Model => self.model_input.focus_handle(cx),
+            ListControl::Search => self.search.focus_handle(cx),
+            ListControl::Folder => self.folder.focus_handle(cx),
+            ListControl::Host => self.host_focus.clone(),
+            ListControl::Repository => self.checkout.repository.focus_handle(cx),
+        };
+        if !handle.is_focused(window) {
+            self.window_left = None;
+            self.leave_list(control, window, cx);
+        }
+    }
+
+    /// Both draw and focus callbacks must settle edits after the frame so the footer redraws too (R-6A4K7).
+    fn leave_list(&mut self, control: ListControl, window: &mut Window, cx: &mut Context<Self>) {
+        cx.defer_in(window, move |launcher, window, cx| {
+            match control {
+                ListControl::Model => launcher.model_blurred(window, cx),
+                ListControl::Search => launcher.close_search(window, cx),
+                ListControl::Folder => launcher.folder_blurred(window, cx),
+                ListControl::Host => launcher.close_host_list(window, cx),
+                ListControl::Repository => launcher.checkout.list.close(window, cx),
+            }
+            cx.notify();
+        });
+    }
+
     fn new(
         draft: LaunchDraft,
         store: &Entity<HelmStore>,
@@ -1112,28 +1192,6 @@ impl Launcher {
                 TextInputEvent::Submitted { held } => launcher.search_enter(held, window, cx),
             },
         );
-        // Leaving the box (Tab, say) closes its results, as leaving the model field closes its list; deferred for the
-        // focus-phase reason given below.
-        let search_blur = cx.on_blur(&search.focus_handle(cx), window, |_, window, cx| {
-            cx.defer_in(window, |launcher, window, cx| {
-                launcher.close_search(window, cx);
-                cx.notify();
-            });
-        });
-        // The folder field's dropdown opens while the field has focus (`folder_list`), deferred for the focus-phase
-        // reason given below for the model field.
-        let folder_handle = folder.focus_handle(cx);
-        let folder_focus = cx.on_focus(&folder_handle, window, |_, window, cx| {
-            cx.defer_in(window, |launcher, window, cx| {
-                launcher.folder_focused(window, cx)
-            });
-        });
-        let folder_blur = cx.on_blur(&folder_handle, window, |_, window, cx| {
-            cx.defer_in(window, |launcher, window, cx| {
-                launcher.folder_blurred(window, cx)
-            });
-        });
-        let model_handle = model_input.focus_handle(cx);
         let model_events = model_input.subscribe(
             window,
             cx,
@@ -1145,29 +1203,7 @@ impl Launcher {
                 TextInputEvent::Submitted { held: true } => launcher.keep_chosen_model(window, cx),
             },
         );
-        // GPUI runs focus listeners inside the frame's focus phase, where a redraw request is dropped (`focus.rs` works
-        // around the same trap for its own listener), so opening and closing the list there would show only on some
-        // later frame. Each is deferred to just after, where it redraws at once.
-        let model_focus = cx.on_focus(&model_handle, window, |_, window, cx| {
-            cx.defer_in(window, |launcher, window, cx| {
-                launcher.model_focus_gained(window, cx)
-            });
-        });
-        let model_blur = cx.on_blur(&model_handle, window, |_, window, cx| {
-            cx.defer_in(window, |launcher, window, cx| {
-                launcher.model_blurred(window, cx)
-            });
-        });
-        // The host list closes when the host button loses focus (the old picker's blur), deferred for the same reason.
-        // Tab stops, as `focus::control_handle` makes every control's: the launcher owns these two because it focuses
-        // or watches them (Restart with starts on Cancel; leaving the host button closes its list).
         let host_focus = cx.focus_handle().tab_stop(true);
-        let host_blur = cx.on_blur(&host_focus, window, |_, window, cx| {
-            cx.defer_in(window, |launcher, window, cx| {
-                launcher.close_host_list(window, cx);
-                cx.notify();
-            });
-        });
         let mut fields: Vec<Subscription> = [
             (&folder, Input::Folder),
             (&name, Input::Name),
@@ -1244,16 +1280,15 @@ impl Launcher {
                 },
             ));
         }
-        fields.extend([
-            model_events,
-            model_focus,
-            model_blur,
-            host_blur,
-            search_events,
-            search_blur,
-            folder_focus,
-            folder_blur,
-        ]);
+        fields.extend([model_events, search_events]);
+        for (control, handle) in [
+            (ListControl::Model, model_input.focus_handle(cx)),
+            (ListControl::Host, host_focus.clone()),
+            (ListControl::Search, search.focus_handle(cx)),
+            (ListControl::Folder, folder.focus_handle(cx)),
+        ] {
+            fields.extend(Self::watch_list(control, &handle, window, cx));
+        }
         let repository = draft
             .checkout
             .as_ref()
@@ -1305,6 +1340,7 @@ impl Launcher {
             custom_effort,
             opened,
             model_field: model_field::ModelField::default(),
+            window_left: None,
             footer_height: Rc::default(),
             pinned_warning: None,
             reveal_wait: false,
@@ -3894,6 +3930,7 @@ impl Launcher {
 
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_list_focus(window, cx);
         // Success, presentation of a refusal and the question's own Cancel all release the editors.
         let held = self.hook_save_holds_form(cx);
         let released = self.setup_inputs_held && !held;
@@ -4030,6 +4067,16 @@ impl Render for Launcher {
             let on_arrow = weak.clone();
             Some(div()
                 .relative()
+                // Escape leaves focus here. Let the input place the caret before reopening the list.
+                .capture_any_mouse_down(cx.listener(|launcher, _, window, cx| {
+                    if launcher.folder.focus_handle(cx).is_focused(window) {
+                        cx.defer_in(window, |launcher, window, cx| {
+                            if !launcher.folder_list.list.is_open(window, cx) {
+                                launcher.folder_focused(window, cx);
+                            }
+                        });
+                    }
+                }))
                 .child(
                     self.launcher_input(
                         "launcher-folder",

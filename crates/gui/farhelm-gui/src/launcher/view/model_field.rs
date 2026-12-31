@@ -30,7 +30,7 @@
 //!   the list is different: its text is not tried by itself, and goes once another agent type is chosen.
 //! - **Switching to another app** is not leaving the field, though GPUI reports it with the same focus events. The text,
 //!   its reason, the highlighted row and the open or closed list stay as they were (R-BFTM7,
-//!   [`Launcher::model_blurred`]).
+//!   [`Launcher::watch_list`]).
 //! - **Escape** closes the list and puts the chosen model back in the field, discarding what was typed.
 //! - **The chosen model shown to a user still in the field** is selected, so the next key replaces it, and a click
 //!   into the field empties it as focusing does. Otherwise typing would join that text and leaving would apply both.
@@ -150,10 +150,6 @@ pub(super) struct ModelField {
     /// also when the user leaves the field. With text still in the field it stays when focus leaves, so the user can
     /// follow it to the agent it names. Typed text in a drawn field without focus always has one.
     error: Option<Unapplied>,
-    /// Whether the window went inactive while the field had focus, so that the focus event of its return is not the user
-    /// coming to the field ([`Launcher::model_blurred`]). A return that puts focus elsewhere at once sends the field no
-    /// focus event at all; [`Launcher::model_row`] sees that and treats the field as left.
-    window_left: bool,
     /// While a mouse press outside the field is held: the reason that was on show when it began, or `Some(None)` for no
     /// reason. That is what stays drawn until the release, whatever the press does to `error`. A line that came or went
     /// in between would move the controls below it out from under the pointer, and the user's click would do nothing.
@@ -290,14 +286,6 @@ impl Launcher {
             && is_catalog_family_word(&self.model_query(cx))
     }
 
-    /// GPUI says the field took focus. It says so too when the window becomes active again with focus still here, which
-    /// changes nothing: the user finds the field as they left it.
-    pub(super) fn model_focus_gained(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.model_field.window_left) {
-            self.model_focused(window, cx);
-        }
-    }
-
     /// The field took focus, or the user reopened its list there: empty it for typing and open the list. Text that could
     /// not be applied stays, with its reason and the list filtered by it, so the user can correct it.
     pub(super) fn model_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -317,14 +305,7 @@ impl Launcher {
     }
 
     /// The field lost focus: apply what was typed, or show the chosen model again if nothing was.
-    ///
-    /// The window going inactive, as when the user switches to another app, comes here too and is not the user finishing
-    /// with the field: they may only be looking up the id they are typing. So nothing changes then.
     pub(super) fn model_blurred(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !window.is_window_active() {
-            self.model_field.window_left = true;
-            return;
-        }
         if self.model_field.typed {
             self.settle_typed_model(window, cx);
         } else {
@@ -770,19 +751,6 @@ impl Launcher {
         let harness = self.draft.agent.harness;
         if harness.is_some_and(|harness| !harness.offers_model()) {
             return None;
-        }
-        // The window came back with focus somewhere else. The field got no focus event for that, and it is leaving the
-        // field. A click there has normally settled the text already ([`Launcher::model_pressed_outside`]); focus that
-        // moved without a press has not. Handled just after the frame, as the focus events are: a change made while the
-        // form is drawn would leave an outdated footer and lose its redraw (R-6A4K7).
-        if self.model_field.window_left
-            && window.is_window_active()
-            && !self.model_input.focus_handle(cx).is_focused(window)
-        {
-            self.model_field.window_left = false;
-            cx.defer_in(window, |launcher, window, cx| {
-                launcher.model_blurred(window, cx)
-            });
         }
         if self.model_field.list.follow(window, cx)
             && (self.model_field.list.escaped() || !self.model_field.typed)

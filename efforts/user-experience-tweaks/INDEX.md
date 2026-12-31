@@ -14,7 +14,7 @@
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (2)
 - [Launch templates](#launch-templates) (1)
-- [Launcher](#launcher) (27)
+- [Launcher](#launcher) (24)
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (5)
 - [Requests and approvals](#requests-and-approvals) (2)
@@ -210,9 +210,6 @@
 - [`neutral-launch-cancellation.md`](neutral-launch-cancellation.md) — The launcher blames the user for a setup change
   that may have arrived from elsewhere.
 
-- [`reopen-focused-path-lists.md`](reopen-focused-path-lists.md) — Clicking back into a focused Folder or Repository
-  field can leave its list closed.
-
 - [`sandbox-size-needs-label.md`](sandbox-size-needs-label.md) — A sandbox recipe without a description can hide its
   size.
 
@@ -229,14 +226,6 @@
 - [`typed-repository-not-selected.md`](typed-repository-not-selected.md) — A user who types `acme/bar` in Repository and
   presses Tab sees the field filled in, yet Launch answers "Select a GitHub repository before launching" until they go
   back and press Enter or click the same text in the list.
-
-- [`app-switch-closes-launcher-search.md`](app-switch-closes-launcher-search.md) — The launcher's `search_blur`
-  (`launcher/view.rs:882`) treats the window losing activation as leaving the field, so switching apps closes the search
-  results and forgets the row picked with the arrows (R-W091R; R-9TKH5 names only Escape and outside clicks).
-
-- [`app-switch-resets-launcher-lists.md`](app-switch-resets-launcher-lists.md) — Switching apps drops the highlighted
-  row in the launcher's folder, host and repository lists, closes the host list and reopens the other two even after
-  Escape (`launcher/view.rs:891`, `:930`, `launcher/view/checkout.rs:223`; R-NE0C2 may accept part of it).
 
 - [`wake-pill-shows-no-elapsed-time.md`](wake-pill-shows-no-elapsed-time.md) — A launch that first resumes a suspended
   sandbox or container shows one fixed line for a wait that can pass two minutes, with no elapsed time, no session name

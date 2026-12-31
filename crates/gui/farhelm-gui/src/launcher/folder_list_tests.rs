@@ -657,7 +657,7 @@ fn a_clone_folder_edit_filters_by_the_underlying_path(cx: &mut TestAppContext) {
 
 /// Typing filters the recents by what is typed (ignoring case), drops the highlight so Enter launches rather than
 /// taking a row, and reopens a list Escape closed; a click takes a row. Why: once the user types, the list is a search
-/// of their history (old `folder_suggestions`), and R-NE0C2 says "typing reopens it".
+/// of their history (old `folder_suggestions`), and typing also opens a closed list (R-NE0C2).
 #[gpui::test]
 fn typing_filters_reopens_and_drops_the_highlight(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_with_history(cx, &["/src/new", "/src/old"]);
@@ -1011,6 +1011,78 @@ fn a_folder_nobody_typed_does_not_filter_the_next_list(cx: &mut TestAppContext) 
         assert_eq!(filtered(cx), still_filtered, "{edit} over {typed}");
     }
     assert_eq!(draft(cx).name.value(), "review", "the last one applied");
+}
+
+/// A click after Escape reopens the filtered list without taking a row.
+/// A switch to another app must preserve both the closed list and, once
+/// reopened, the arrow choice until focus actually moves away.
+#[test]
+fn reopening_folder_and_switching_apps_keep_the_filter() {
+    super::view_tests::with_real_text_system(|cx| {
+        let (_helm, cx) = launcher_with_history(cx, &["/src/new", "/src/old"]);
+        focus_folder(cx);
+        test_support::select_all_text(cx);
+        cx.simulate_input("old");
+        settle(cx);
+        assert_eq!(folder_name(cx, 0).as_deref(), Some("/src/old"));
+        keys(cx, "escape");
+        assert!(!list_shown(cx));
+        super::view_tests::switch_apps(cx, false);
+        assert!(!list_shown(cx));
+        assert!(read(cx, |launcher, window, cx| launcher
+            .folder
+            .focus_handle(cx)
+            .is_focused(window)));
+        focus_folder(cx);
+        assert_eq!(folder_name(cx, 0).as_deref(), Some("/src/old"));
+        assert_eq!(first_selected(cx), Some(false));
+        assert_eq!(draft(cx).folder.value(), "old");
+        keys(cx, "down");
+        assert_eq!(first_selected(cx), Some(true));
+        super::view_tests::switch_apps(cx, false);
+        assert_eq!(first_selected(cx), Some(true));
+        super::view_tests::switch_apps(cx, true);
+        assert!(!list_shown(cx));
+        assert_eq!(draft(cx).folder.value(), "old");
+
+        focus_folder(cx);
+        super::view_tests::reopen_at_start(cx, "launcher-folder", "launcher-folder-list");
+        assert!(list_shown(cx));
+        keys(cx, "x");
+        assert_eq!(draft(cx).folder.value(), "xold");
+    });
+}
+
+/// Switching apps leaves the list open, but a history answer while away
+/// must still revoke a stale highlight before Enter can use its index.
+#[gpui::test]
+fn new_history_while_away_drops_only_the_folder_highlight(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_with_hosts(
+        cx,
+        LaunchDraft::new(Some(1), "/srv".into(), None),
+        fixture_hosts(&[0, 1]),
+    );
+    let reads = history_reads(&mut helm, cx);
+    let [(id, _)] = &reads[..] else {
+        panic!("one history read, not {reads:?}");
+    };
+    focus_folder(cx);
+    keys(cx, "down");
+    assert_eq!(first_selected(cx), Some(true));
+    cx.deactivate_window();
+    settle(cx);
+    assert!(cx.update(|window, _| !window.is_window_active()));
+    assert_eq!(first_selected(cx), Some(true));
+    helm.reply(*id, 200, Some(history(&["/src/new"])));
+    settle(cx);
+    assert_eq!(folder_name(cx, 0).as_deref(), Some("/src/new"));
+    assert_eq!(first_selected(cx), Some(false));
+    cx.update(|window, _| window.activate_window());
+    settle(cx);
+    assert_eq!(first_selected(cx), Some(false));
+    keys(cx, "enter");
+    assert!(shown_refusal(cx).is_some());
+    assert_eq!(draft(cx).folder.value(), "/srv");
 }
 
 /// A history answer that arrives while a row is highlighted drops the highlight, so Enter launches instead of taking
