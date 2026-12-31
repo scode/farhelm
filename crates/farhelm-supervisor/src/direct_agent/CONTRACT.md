@@ -651,9 +651,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   and authoritative Unknown once refused for good or until a later launch found after a restore first reports (in
   memory, second-restart gap in detail), unless Error applies (a gone host reads Exited); Stop while starting,
   `agent_ended`, and R-BDDCN precedence in detail). A pending permission or blocking form takes precedence over Running.
-  Report confirmed background work separately even while Waiting (accepted Codex child-permission gap in detail), and
-  incomplete coverage separately again. After a failed start send only Codex and Claude refusals, targeted containment
-  interrupts and the interrupt on a Claude mode conflict (detail).
+  Report confirmed background work separately even while Waiting (accepted Codex and Claude child-permission gap in
+  detail), and incomplete coverage separately again. After a failed start send only Codex and Claude refusals, targeted
+  containment interrupts and the interrupt on a Claude mode conflict (detail).
 - R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
 - R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting stderr, unless the run already failed;
   stderr closing is not. When a ready agent with no Error exits with a nonzero code or a signal, and not because the
@@ -862,10 +862,10 @@ count, even before its status catches up with its request. A sibling can still b
 by thread, turn and item even after a new turn starts. A root turn ending or being interrupted doesn't by itself end a
 command.
 
-Accepted gap: in Codex (Farhelm), when only a linked subagent awaits permission and no other subagent or outliving
-command is running, the session reads Waiting with `has_background_work` false. Even an active or steered main turn then
-goes uncounted by Stop, Restart, Suspend and automatic suspension. This avoids separate main turn tracking across
-confirmed and uncertain work checks (R-ZHVGQ, R-SCEC9).
+Accepted gap (temporarily accepted): in Codex (Farhelm) and Claude (Farhelm), when only a linked subagent awaits
+permission and no other subagent or outliving command is running, the session reads Waiting with `has_background_work`
+false. Even an active (or steered, in Codex) main turn then goes uncounted by Stop, Restart, Suspend and automatic
+suspension (R-ZHVGQ, R-SCEC9). Revisit for both agents under `efforts/direct-agent-experience.md`.
 
 For Claude, count active local agents and other background tasks once each, pending work included. Exclude ambient
 watchers. A background snapshot replaces only background membership. Absence doesn't establish success. A task can
