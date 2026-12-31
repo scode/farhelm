@@ -34,7 +34,7 @@ round's number. Writing the log is local; it reaches the records repository only
 
 Pushes follow the records rule (`plans/.agents/landing.md`): the records are pushed right before every step here that
 changes GitHub, so the remote copy of the monitor's reasoning never lags what GitHub shows. `claim` and `claim-land`
-push before `queue start-landing`, `land` at the start of each PR's turn (before its retarget, push, ready and merge),
+push before `queue start-landing`, `land` before it rebases and pushes the stack,
 `record` before `queue landed`, `land-docs-prs` before each PR it pushes, opens and lands (the `landing` record alone,
 since no round applies), and `round-end` before any reservation and at the end. Every other command pushes nothing.
 A failed push stops the command with exit 1 before the GitHub step it guards: Cloudflare is assumed available, so there is no
@@ -59,6 +59,7 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -74,13 +75,37 @@ EXIT_FAIL = 1
 EXIT_USAGE = 2
 EXIT_SKIP = 10
 
-# The queue script's own state commits on main. They are bookkeeping, not landed work, so the cross-plan review and
-# the post-landing comparison leave them out when listing what main gained.
-NOT_BOOKKEEPING = "~ description(glob:'chore(plans):*')"
+# Limits a revset to commits that are more than queue bookkeeping. The queue script's state commits are not landed work,
+# so the cross-plan review and the post-landing comparison leave them out when listing what main gained, and `land`
+# rebases over them without asking. Goes by the files a commit touches (the queue script writes only these), because
+# `chore(plans):` is also the title of PRs that change the planning scripts.
+NOT_BOOKKEEPING = '& files(~(root:"plans/queue" | root:"plans/reports" | root-file:"plans/REPORTS.md"))'
 
 # Fetches keep commits whose remote branch is gone (a merged PR's head) instead of abandoning them silently, so that
 # `round-end` can abandon exactly the landed heads it can name and nothing that belongs to someone else.
 FETCH = ["git", "fetch", "--remote", "origin", "--config", "git.abandon-unreachable-commits=false"]
+
+# How often, and for how long, `land` looks at GitHub while waiting for it to notice a push. It usually takes seconds.
+# The limit only decides when to give up and report, and a rerun of `land` picks up from whatever GitHub shows then.
+POLL_SECONDS = 2.0
+POLL_LIMIT_SECONDS = 300.0
+
+# Pull requests per GraphQL request. One request for many PRs is what keeps a long stack from costing a round trip each.
+PULLS_PER_REQUEST = 25
+
+# jj's editor when `land` rewords several commits at once (`reword`). jj hands it one file with a `JJ: describe <commit>`
+# line per commit; argv is the wanted messages by full commit id, as JSON, then that file.
+REWORD_EDITOR = """
+import json, re, sys
+want = json.load(open(sys.argv[1], encoding="utf-8"))
+out = []
+for line in open(sys.argv[2], encoding="utf-8"):
+    m = re.match(r"JJ: describe ([0-9a-f]+) ", line)
+    if m:
+        [message] = [text for commit, text in want.items() if commit.startswith(m[1])]
+        out.append(line + message + "\\n")
+open(sys.argv[2], "w", encoding="utf-8").write("".join(out))
+"""
 
 STATUS_RE = re.compile(r"^running, last checked .*$", re.M)
 CLAIM_LINE_RE = re.compile(r"^- Landing claim in progress: .*$", re.M)
@@ -237,6 +262,10 @@ def tested_commit(path: pathlib.Path, bookmark: str) -> str:
     raise Refusal(f"{path} records no tested commit for {bookmark}")
 
 
+def batches(items: list[str]) -> list[list[str]]:
+    return [items[i:i + PULLS_PER_REQUEST] for i in range(0, len(items), PULLS_PER_REQUEST)]
+
+
 # --- Running jj, gh and the queue -----------------------------------------------------------------------------------
 
 
@@ -326,6 +355,60 @@ class Ctx:
     def gh_json(self, *args: str):
         return json.loads(self.run(["gh", *args]).stdout)
 
+    def graphql(self, query: str) -> dict:
+        r = json.loads(self.run(["gh", "api", "graphql", "-f", f"query={query}"]).stdout)
+        if r.get("errors"):
+            raise Refusal(f"GitHub refused a request: {json.dumps(r['errors'])[:800]}")
+        return r["data"]
+
+    def pulls(self, numbers: list[str]) -> dict[str, dict]:
+        """The PRs by number, with what `land` needs to know of each. Asks for many in one request."""
+        owner, name = self.repo.split("/")
+        found = {}
+        for some in batches(numbers):
+            fields = "id state title body headRefName headRefOid baseRefName mergeCommit { oid }"
+            asks = " ".join(f"p{n}: pullRequest(number: {int(n)}) {{ {fields} }}" for n in some)
+            data = self.graphql(f'{{ repository(owner: "{owner}", name: "{name}") {{ {asks} }} }}')
+            found.update({n: data["repository"][f"p{n}"] for n in some})
+        return found
+
+    def retarget(self, bases: dict[str, str]) -> None:
+        """Set the base branch of each PR, given by its GraphQL id."""
+        for some in batches(list(bases)):
+            asks = " ".join(f"r{i}: updatePullRequest(input: {{pullRequestId: {json.dumps(pull)}, "
+                            f"baseRefName: {json.dumps(bases[pull])}}}) {{ clientMutationId }}"
+                            for i, pull in enumerate(some))
+            self.graphql(f"mutation {{ {asks} }}")
+
+    def advance_main(self, steps: list[tuple[str, str]]) -> None:
+        """Move main up one PR at a time: for each (PR's GraphQL id, commit), base the PR on main, and move main to the
+        commit only once GitHub answered that the PR is open, on main and at that commit. A PR closed or pushed to in the
+        second or so between that answer and the move still lands, at the commit that was prepared; GitHub has no
+        operation that checks and moves at once. Moves are never forced, so after a commit by anyone
+        else they fail. Raises at the first failure; the caller has to look at how far main got.
+
+        One request moves main to a PR's commit and then bases the next PR on main. Never put a PR's own two changes in
+        one request to save time: GitHub carries on after a failed one, so its commit could land while the PR is still
+        based on the PR below, and such a PR can never be merged."""
+        owner, name = self.repo.split("/")
+        data = self.graphql(f'{{ repository(owner: "{owner}", name: "{name}") '
+                            '{ ref(qualifiedName: "refs/heads/main") { id } } }')
+        ref = json.dumps(data["repository"]["ref"]["id"])
+
+        def base(pull: str) -> str:
+            return (f'base: updatePullRequest(input: {{pullRequestId: {json.dumps(pull)}, baseRefName: "main"}}) '
+                    "{ pullRequest { number state baseRefName headRefOid } }")
+
+        answer = self.graphql(f"mutation {{ {base(steps[0][0])} }}")
+        for i, (_, commit) in enumerate(steps):
+            pull = answer["base"]["pullRequest"]
+            if (pull["state"], pull["baseRefName"], pull["headRefOid"]) != ("OPEN", "main", commit):
+                raise Refusal(f"#{pull['number']} is {pull['state']} on {pull['baseRefName']} at {pull['headRefOid']}, "
+                              f"expected OPEN on main at {commit}")
+            move = (f"move: updateRef(input: {{refId: {ref}, oid: {json.dumps(commit)}, force: false}}) "
+                    "{ clientMutationId }")
+            answer = self.graphql(f"mutation {{ {move} {base(steps[i + 1][0]) if i + 1 < len(steps) else ''} }}")
+
     def queue(self, *args: str) -> subprocess.CompletedProcess:
         """`queue <verb>` from this checkout's own copy of the queue script, never raising: callers act on its exit."""
         return self.run([sys.executable, str(self.checkout / "scripts/plans-queue.py"), "--repo", self.repo, *args],
@@ -341,7 +424,7 @@ class Ctx:
         """Whether main shows this plan in `landing` under exactly this claim id. Checked before every push and merge:
         the maintainer may release a landing claim at any moment, and a released plan must not merge.
 
-        Uses `queue claim-check`, not `queue status`, which takes about ten seconds and runs twice per PR here. A check
+        Uses `queue claim-check`, not `queue status`, which takes about ten seconds. A check
         that could not be made raises: only exit 10 says the claim is gone."""
         r = self.queue("claim-check", slug, "--claim", claim)
         if r.returncode == 0:
@@ -439,6 +522,16 @@ def cmd_stack(ctx: Ctx, args) -> None:
     plans = read_plans(ctx.round_dir(args.round) / "plans.txt")
     if not plans:
         raise Refusal("plans.txt is empty")
+    for slug, bms in plans:
+        # The rebases below start at each plan's bottom bookmark, so a commit under it would be dropped without a word.
+        # Another plan's commits may be there: one that is stacked below this one in the round, or was in an earlier one.
+        of_plans = 'bookmarks(glob:"plan/*") | remote_bookmarks(glob:"plan/*")'
+        stray = ctx.jj("log", "--no-graph", "-r", f"main@origin..{bms[-1]} ~ ({of_plans})",
+                       "-T", 'commit_id.short(12) ++ " " ++ description.first_line() ++ "\\n"').strip()
+        if stray:
+            raise Refusal(f"{slug} sits on commits that are in no plan's PR:\n{stray}\nIf they have landed in another "
+                          f"form or belong to another plan, rebase {bms[0]} onto main@origin and run this again. "
+                          "Otherwise they need a PR")
     onto = "main@origin"
     for _slug, bms in plans:
         ctx.jj("rebase", "-s", bms[0], "-d", onto)
@@ -507,91 +600,267 @@ def cmd_tested(ctx: Ctx, args) -> None:
 # --- Landing one plan -----------------------------------------------------------------------------------------------
 
 
-def merge_one(ctx: Ctx, slug: str, claim: str, pr: str, bm: str, want: str) -> str:
-    """Guarded squash merge of one plan PR (landing.md, "A landing round", step 5).
+# How a stack lands. The branches are rebased and pushed once, all together, and then main is moved up over their commits,
+# instead of squash-merging PR by PR, where each next PR had to be rebased, pushed and rechecked by GitHub first. GitHub
+# marks a PR merged when its head turns up on its base branch. Tried against real PRs on 2026-12-30:
+#
+# - A PR based on main whose head GitHub has registered shows as merged, a draft included, with its own commit as the
+#   merge commit, and its branch is deleted as for any merge.
+# - A PR still based on the PR below it when its commit lands stays open, and can no longer be moved to main ("no new
+#   commits").
+# - A PR whose new head reaches GitHub together with main is CLOSED, not merged, and nothing reopens it. Hence
+#   `wait_for_heads`, which must never be skipped to save time.
+# - The diff a merged PR shows is taken from where main was when the PR was based on it. Basing the whole stack on main
+#   first and then moving main once gives every PR the diffs of all PRs below it. So each PR is based on main only when
+#   main is at the commit right below it (`Ctx.advance_main`).
+#
+# The commits on main are the PRs' own, so they have to look like the squash commits everything else expects:
+# `<PR title> (#<n>)`, which is how the release tooling knows which PRs a release holds, then the PR's description.
 
-    Before every attempt it confirms the landing claim is still this monitor's and that the PR is open, based on main,
-    and headed by exactly the commit that was pushed and tested; the merge passes `--match-head-commit`, so GitHub
-    refuses if the branch moved underneath. Main moves often through bookkeeping commits, so a refusal is re-read and
-    retried a few times rather than treated as fatal. Success is reported only once GitHub shows the PR as MERGED,
-    since `gh pr merge` can exit 0 without merging.
+
+def landed_message(pr: str, info: dict) -> str:
+    """The commit message a squash merge of this PR would get: its title with `(#<n>)`, then its description."""
+    title = info["title"].strip()
+    suffix = f"(#{pr})"
+    if not title.endswith(suffix):
+        title = f"{title} {suffix}"
+    body = "\n".join(line.rstrip() for line in (info["body"] or "").splitlines()).strip()
+    return f"{title}\n\n{body}" if body else title
+
+
+def stack_commits(ctx: Ctx, pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """(commit id, message) for each PR, bottom to top, after checking that what sits between main and the top bookmark
+    is one straight line of exactly one clean commit per PR. All of it is about to be on main, so anything else has to
+    stop the landing."""
+    template = ('commit_id ++ "\\t" ++ parents.map(|c| c.commit_id()).join(" ") ++ "\\t" ++ '
+                'if(conflict, "conflict", "") ++ "\\t" ++ local_bookmarks.map(|b| b.name()).join(" ") ++ "\\t" ++ '
+                'description.escape_json() ++ "\\n"')
+    out = ctx.jj("log", "--no-graph", "--reversed", "-r", f"main@origin..{pairs[-1][1]}", "-T", template)
+    rows = [line.split("\t", 4) for line in out.splitlines()]
+    conflicts = [names or commit[:12] for commit, _, conflict, names, _ in rows if conflict]
+    if conflicts:
+        raise Refusal(f"conflict at {', '.join(conflicts)}")
+    below = [main_commit(ctx), *(row[0] for row in rows)]
+    if (len(rows) != len(pairs) or any(bm not in row[3].split() for (_, bm), row in zip(pairs, rows))
+            or any(row[1] != parent for row, parent in zip(rows, below))):
+        listed = "\n".join(f"  {commit[:12]} {names or '(no bookmark)'}" for commit, _, _, names, _ in rows)
+        raise Refusal(f"expected exactly one commit per PR, in a line, between main and {pairs[-1][1]}, found:\n"
+                      f"{listed}\nsquash or remove the extra commits, then run this again")
+    return [(commit, "\n".join(line.rstrip() for line in json.loads(text).splitlines()).strip())
+            for commit, _, _, _, text in rows]
+
+
+def reword(ctx: Ctx, wanted: dict[str, str]) -> None:
+    """Give each commit (by id) its message, in one jj operation, since each one rewrites every commit above it."""
+    if len(wanted) == 1:
+        [(commit, message)] = wanted.items()
+        ctx.run(["jj", "-R", str(ctx.checkout), "describe", "-r", commit, "--stdin"], stdin=message)
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        messages = pathlib.Path(tmp) / "messages.json"
+        messages.write_text(json.dumps(wanted), encoding="utf-8")
+        editor = json.dumps([sys.executable, "-c", REWORD_EDITOR, str(messages)])
+        ctx.jj("--config", f"ui.editor={editor}", "describe", "-r", " | ".join(wanted))
+
+
+def prepare_stack(ctx: Ctx, pairs: list[tuple[str, str]], infos: dict[str, dict]) -> dict[str, str]:
+    """Rebase the stack onto main@origin and reword it, and return the commit to land for each PR."""
+    rebase = ctx.run(["jj", "-R", str(ctx.checkout), "rebase", "-s", pairs[0][1], "-d", "main@origin"])
+    print(rebase.stderr.strip()[-300:])
+    messages = [landed_message(pr, infos[pr]) for pr, _ in pairs]
+    commits = stack_commits(ctx, pairs)
+    wanted = {commit: message for (commit, now), message in zip(commits, messages) if now != message}
+    if wanted:
+        reword(ctx, wanted)
+        commits = stack_commits(ctx, pairs)
+        # `reword` relies on the layout of the file jj hands its editor, which jj says may change.
+        wrong = [pr for (pr, _), (_, now), message in zip(pairs, commits, messages) if now != message]
+        if wrong:
+            raise Refusal(f"rewording the commits did not work for {numbers_text(wrong)}")
+    return {pr: commit for (pr, _), (commit, _) in zip(pairs, commits)}
+
+
+def numbers_text(prs: list[str]) -> str:
+    return ", ".join(f"#{pr}" for pr in prs)
+
+
+def wait_for_pulls(ctx: Ctx, prs: list[str], done, what: str) -> None:
+    """Poll until `done(pr, info)` holds for every PR. A PR that GitHub closed without merging stops it at once."""
+    deadline = time.monotonic() + POLL_LIMIT_SECONDS
+    while True:
+        try:
+            infos = ctx.pulls(prs)
+        except Refusal:
+            # One failed read says nothing about the PRs, and stopping here could leave a landing half recorded.
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(POLL_SECONDS)
+            continue
+        closed = [pr for pr in prs if infos[pr]["state"] == "CLOSED"]
+        if closed:
+            raise Refusal(f"GitHub closed {numbers_text(closed)} without merging, while waiting for {what}")
+        waiting = [pr for pr in prs if not done(pr, infos[pr])]
+        if not waiting:
+            return
+        if time.monotonic() > deadline:
+            raise Refusal(f"gave up waiting for {what}; still missing for {numbers_text(waiting)}. Run `land` again to "
+                          "go on from here")
+        time.sleep(POLL_SECONDS)
+
+
+def wait_for_heads(ctx: Ctx, heads: dict[str, str]) -> None:
+    """Wait until GitHub shows every PR open and at the commit about to land. Moving main any earlier makes GitHub close
+    PRs instead of merging them (see the comment at the start of this section)."""
+    wait_for_pulls(ctx, list(heads), lambda pr, info: (info["state"], info["headRefOid"]) == ("OPEN", heads[pr]),
+                   "GitHub to show the pushed heads")
+
+
+def main_commit(ctx: Ctx) -> str:
+    return ctx.jj("log", "--no-graph", "-r", "main@origin", "-T", "commit_id").strip()
+
+
+def on_main(ctx: Ctx, commit: str) -> bool:
+    """Whether `commit` is in main as last fetched."""
+    return bool(ctx.jj("log", "--no-graph", "-r", f"present({commit}) & ::main@origin", "-T", "commit_id").strip())
+
+
+def bookmark_commits(ctx: Ctx, pairs: list[tuple[str, str]]) -> dict[str, str]:
+    """What each PR's local bookmark points at, or every candidate when a fetch left it conflicted."""
+    return {pr: " ".join(ctx.jj("log", "--no-graph", "-r", f'bookmarks(exact:"{bm}")', "-T",
+                                'commit_id ++ "\\n"').split()) for pr, bm in pairs}
+
+
+def moved_prs(ctx: Ctx, pairs: list[tuple[str, str]], expected: dict[str, str]) -> list[str]:
+    """What to say when a fetch moved a PR's bookmark, else nothing. A fetch takes over what someone pushed to the
+    branch, and the landing would then put that on main as if it had been reviewed and tested."""
+    now = bookmark_commits(ctx, pairs)
+    moved = [pr for pr, _ in pairs if now[pr] != expected[pr]]
+    return [f"someone pushed to {numbers_text(moved)} meanwhile. Look at what changed"] if moved else []
+
+
+def new_code(ctx: Ctx, since: str, own: list[str]) -> list[str]:
+    """What to say when main gained anything but bookkeeping since the commit `since`, else nothing. A clean rebase onto
+    it can still be wrong, and judging that is the monitor's job. `own` holds the plan's own commits that are on main,
+    which an earlier run may have put there without getting as far as a fetch."""
+    mine = "".join(f" ~ present({commit})" for commit in own)
+    others = ctx.jj("log", "--no-graph", "-r", f"(({since}..main@origin){mine}) {NOT_BOOKKEEPING}",
+                    "-T", 'commit_id.short(8) ++ " " ++ description.first_line() ++ "\\n"').strip()
+    return [f"main gained:\n{others}\nCheck that against the rest of the stack (landing.md, step 5)"] if others else []
+
+
+def stop_for(problems: list[str], landed: int) -> None:
+    """Refuse with every one of `problems`, or go on when there are none.
+
+    All at once, and before anything else can fail, because a fetch reports each change only once: the next run compares
+    with what this fetch brought in, and so takes whatever this run kept to itself as seen and judged."""
+    if problems:
+        raise Refusal(f"landing stopped after {landed} PRs, because {'; also, '.join(problems)}.\nRunning `land` again "
+                      "counts as having judged all of this, and lands whatever the bookmarks point at then")
+
+
+def log_landed(ctx: Ctx, slug: str, prs: list[str]) -> None:
+    """Make sure the monitor log names each of these landed PRs, in one entry for those it does not name yet. Called as
+    soon as they are known to be on main, since anything after that can still fail, and again on a rerun."""
+    said = " ".join(re.findall(rf"^- \S+ {re.escape(slug)} merged (.*)$", read_log(ctx.log), re.M))
+    new = [pr for pr in prs if f"#{pr}" not in re.findall(r"#\d+", said)]
+    if new:
+        # Not refreshing Status: the PRs have landed, so nothing after this may depend on the log's Status line.
+        append_history(ctx.log, f"{slug} merged {numbers_text(new)}", refresh_status=False)
+
+
+def publish(ctx: Ctx, slug: str, claim: str, pairs: list[tuple[str, str]], infos: dict[str, dict]) -> None:
+    """Get the stack's commits onto main: rebase, reword, push the branches with each PR based on the one below it, wait
+    for GitHub to show the new heads, and move main up over them.
+
+    Main only ever moves from a commit to its descendant, so if anyone else's commit gets in, the rest of the stack stays
+    off main. Bookkeeping commits do that about ten times an hour, and the next attempt simply rebases onto them. After
+    any other commit it stops (`new_code`). The same holds for the claim: releasing it is a commit on main, so after a
+    release nothing more of the plan can land, and the next attempt's claim check sees it. A release has to win a race
+    for that, since main moves every second or two here, so it often gets through only after the last PR.
     """
     for attempt in range(1, 7):
+        before = main_commit(ctx)
+        heads = prepare_stack(ctx, pairs, infos)
         if not ctx.claim_held(slug, claim):
-            raise ClaimLost(f"claim {claim} lost before merging #{pr}")
-        view = ctx.run(["gh", "pr", "view", pr, "-R", ctx.repo, "--json", "state,baseRefName,headRefName,headRefOid"],
-                       check=False)
-        if view.returncode != 0:
-            time.sleep(10)
-            continue
-        info = json.loads(view.stdout)
-        if info["state"] == "MERGED":
-            return f"MERGED {pr} head={want} (already)"
-        seen = (info["state"], info["baseRefName"], info["headRefName"], info["headRefOid"])
-        if seen != ("OPEN", "main", bm, want):
-            print(f"unexpected PR state for #{pr}: {' '.join(seen)} (want OPEN main {bm} {want})", flush=True)
-            time.sleep(10)
-            continue
-        merge = ctx.run(["gh", "pr", "merge", pr, "-R", ctx.repo, "--squash", "--match-head-commit", want],
-                        check=False)
-        if merge.returncode == 0:
-            state = ""
-            for _ in range(6):
-                state = ctx.gh_json("pr", "view", pr, "-R", ctx.repo, "--json", "state")["state"]
-                if state == "MERGED":
-                    return f"MERGED {pr} head={want}"
-                time.sleep(5)
-            raise Refusal(f"merge of #{pr} reported success but its state is {state}")
-        print(f"attempt {attempt} refused: {merge.stderr.strip()[:300]}", flush=True)
-        time.sleep(15)
-    raise Refusal(f"giving up on #{pr}")
+            raise ClaimLost(f"claim {claim} lost before pushing {slug}")
+        # Usually no PR needs moving, unless an earlier attempt already based it on main.
+        stacked = dict(zip([pr for pr, _ in pairs], ["main", *(bm for _, bm in pairs)]))
+        moves = {infos[pr]["id"]: base for pr, base in stacked.items() if infos[pr]["baseRefName"] != base}
+        if moves:
+            ctx.retarget(moves)
+        names = [arg for _, bm in pairs for arg in ("--bookmark", f"exact:{bm}")]
+        push = ctx.run(["jj", "-R", str(ctx.checkout), "git", "push", *names])
+        print(push.stderr.strip()[-600:], flush=True)
+        wait_for_heads(ctx, heads)
+        if not ctx.claim_held(slug, claim):
+            raise ClaimLost(f"claim {claim} lost before landing {slug}")
+        failure = None
+        try:
+            ctx.advance_main([(infos[pr]["id"], heads[pr]) for pr, _ in pairs])
+        except Refusal as err:
+            failure = err
+        ctx.fetch()
+        # Asked of main itself, whatever GitHub answered: a response may have been lost after the fact.
+        landed = [pr for pr, _ in pairs if on_main(ctx, heads[pr])]
+        print(f"{len(landed)} of {len(pairs)} PRs of {slug} are on main", flush=True)
+        log_landed(ctx, slug, landed)
+        if len(landed) == len(pairs):
+            return
+        reached = heads[landed[-1]] if landed else before
+        pairs = pairs[len(landed):]
+        stuck = [f"a step failed though nobody else moved main: {failure}"] if main_commit(ctx) == reached else []
+        stop_for([*stuck, *new_code(ctx, reached, []), *moved_prs(ctx, pairs, heads)], len(landed))
+        print(f"attempt {attempt}: main moved meanwhile; rebasing the rest onto it", flush=True)
+        infos = ctx.pulls([pr for pr, _ in pairs])
+    raise Refusal(f"giving up on {slug}: main moved during every attempt")
 
 
 def land_plan(ctx: Ctx, number: int, slug: str, claim: str, pairs: list[tuple[str, str]]) -> None:
-    """Land one claimed plan's PRs bottom-up: push the records, rebase each onto main@origin, refuse on conflicts,
-    retarget the PR to main, confirm the claim, push, wait until GitHub shows the pushed head, mark it ready and merge
-    it through `merge_one`. Each merge is appended to the monitor log. Leaves the plan in `landing`; notes and `queue
-    landed` are the caller's.
+    """Land one claimed plan's PRs: push the records, `publish` the whole stack to main, and wait until GitHub shows
+    every PR merged. Leaves the plan in `landing`; notes and `queue landed` are the caller's.
 
-    The records push opens each PR's turn because everything after it in the turn changes GitHub, and the log entry
-    for the previous PR's merge then reaches the records before the next PR is touched."""
-    for pr, bm in pairs:
-        ctx.push_records(f"round {number}: land {slug} #{pr}", number)
+    Can be run again after any failure. PRs whose commit is on main already are skipped, whether this or a merge by hand
+    put it there, and only waited for."""
+    prs = [pr for pr, _ in pairs]
+    # Finding the log can need the records server. Failing at that after a fetch would hide what the fetch brought in.
+    ctx.log
+    # Both as the monitor last saw them, before anything here fetches.
+    seen_main, seen_heads = main_commit(ctx), bookmark_commits(ctx, pairs)
+    infos = ctx.pulls(prs)
+    ctx.fetch()
+    commits = {pr: (infos[pr]["mergeCommit"] or {}).get("oid") or infos[pr]["headRefOid"] for pr in prs}
+    landed = [pr for pr in prs if on_main(ctx, commits[pr])]
+    log_landed(ctx, slug, landed)
+    problems = []
+    odd = [pr for pr, bm in pairs if infos[pr]["state"] == "CLOSED" or infos[pr]["headRefName"] != bm]
+    if odd:
+        problems.append(f"{numbers_text(odd)} closed without merging, or not for the bookmark in prs.txt")
+    elsewhere = [pr for pr in prs if infos[pr]["state"] == "MERGED" and pr not in landed]
+    if elsewhere:
+        problems.append(f"{numbers_text(elsewhere)} merged, but not into main")
+    if landed != prs[:len(landed)]:
+        problems.append(f"{numbers_text(landed)} are on main without the PRs below them")
+    left = [(pr, bm) for pr, bm in pairs if pr not in landed]
+
+    def news() -> list[str]:
+        """What fetching brought in since the monitor last looked. A landed PR is only the plan's own if its head is the
+        one the monitor had: someone may have pushed to it before merging it by hand. The PRs reported above have often
+        lost their branch, which is no push."""
+        own = [commits[pr] for pr in landed if infos[pr]["headRefOid"] == seen_heads[pr]]
+        now = bookmark_commits(ctx, left)
+        present = [(pr, bm) for pr, bm in left if now[pr] or pr not in (*odd, *elsewhere)]
+        return [*new_code(ctx, seen_main, own), *moved_prs(ctx, present, seen_heads)]
+
+    # With nothing left to land, news is no reason to stop, only the PRs themselves are.
+    stop_for([*problems, *(news() if left else [])], len(landed))
+    if left:
+        ctx.push_records(f"round {number}: land {slug} {numbers_text([pr for pr, _ in left])}", number)
+        # The records push can wait for over half an hour while their repository is failing.
         ctx.fetch()
-        print(ctx.run(["jj", "-R", str(ctx.checkout), "rebase", "-s", bm, "-d", "main@origin"]).stderr.strip()[-300:])
-        marks = ctx.jj("log", "-r", f"main@origin::{bm}", "--no-graph", "-T", 'if(conflict, "CONFLICT\\n", "")')
-        if "CONFLICT" in marks:
-            raise Refusal(f"conflict at {bm}")
-        retarget = ctx.run(["gh", "api", "-X", "PATCH", f"repos/{ctx.repo}/pulls/{pr}", "-f", "base=main"],
-                           check=False)
-        if retarget.returncode != 0:
-            base = ctx.gh_json("pr", "view", pr, "-R", ctx.repo, "--json", "baseRefName")["baseRefName"]
-            if base != "main":
-                raise Refusal(f"retargeting #{pr} to main failed")
-        if not ctx.claim_held(slug, claim):
-            raise ClaimLost(f"claim {claim} lost before pushing {bm}")
-        # The push's own exit is not trusted either way: the head check below is what decides.
-        push = ctx.run(["jj", "-R", str(ctx.checkout), "git", "push", "--bookmark", f"exact:{bm}"], check=False)
-        print((push.stdout + push.stderr).strip()[-300:])
-        want = ctx.jj("log", "-r", bm, "--no-graph", "-T", "commit_id").strip()
-        head = ""
-        for _ in range(20):
-            head = ctx.gh_json("pr", "view", pr, "-R", ctx.repo, "--json", "headRefOid")["headRefOid"]
-            if head == want:
-                break
-            time.sleep(3)
-        if head != want:
-            raise Refusal(f"GitHub does not show the pushed head {want} for #{pr} (shows {head})")
-        ctx.run(["gh", "pr", "ready", pr, "-R", ctx.repo])
-        # Mergeability is computed lazily after a push; wait for GitHub to decide before the first merge attempt.
-        for _ in range(40):
-            m = ctx.gh_json("pr", "view", pr, "-R", ctx.repo, "--json", "mergeable,mergeStateStatus")
-            if "UNKNOWN" not in (m["mergeable"], m["mergeStateStatus"]):
-                break
-            time.sleep(5)
-        print(merge_one(ctx, slug, claim, pr, bm, want), flush=True)
-        # Not refreshing Status here: a log edit that failed after a merge must not stop the rest of the landing.
-        append_history(ctx.log, f"{slug} merged #{pr}", refresh_status=False)
+        stop_for(news(), len(landed))
+        publish(ctx, slug, claim, left, infos)
+    wait_for_pulls(ctx, prs, lambda _, info: info["state"] == "MERGED",
+                   "GitHub to show the PRs merged (their commits are on main)")
     print("ALL-MERGED")
 
 
@@ -778,8 +1047,9 @@ def cmd_round_end(ctx: Ctx, args) -> None:
     prs = rd / "prs.txt"
     heads = []
     for _slug, pairs in (read_pairs(prs).items() if prs.exists() else []):
+        infos = ctx.pulls([pr for pr, _ in pairs])
         for pr, _bm in pairs:
-            info = ctx.gh_json("pr", "view", pr, "-R", ctx.repo, "--json", "state,headRefOid")
+            info = infos[pr]
             if info["state"] != "MERGED":
                 if not args.skip_unmerged:
                     raise Refusal(f"#{pr} is {info['state']}, refusing (pass --skip-unmerged to keep its head)")

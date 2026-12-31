@@ -414,8 +414,9 @@ boats or the SSH test worker: `.agents/boat.md` or `.agents/test-worker.md`.
 Re-read this list at every round boundary; every other instruction file read during the previous round counts as unread
 from then on.
 
-Fence: a round's plans are fixed when it starts; before each merge, confirm with `queue claim-check <slug> --claim <id>`
-that you still hold the claim; validation during a landing never ends on a clock.
+Fence: a round's plans are fixed when it starts; land plans with `landing.py land`, and before a merge made any other
+way confirm with `queue claim-check <slug> --claim <id>` that you still hold the claim; validation during a landing
+never ends on a clock.
 
 ### Plan reviewer ("review the plans", "show blocked plans", "check for blocked plans")
 

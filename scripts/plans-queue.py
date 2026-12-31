@@ -1241,7 +1241,7 @@ def apply(
     branch: str,
     formatter: Formatter,
     *,
-    attempts: int = 8,
+    attempts: int = 25,
     sleep: Callable[[float], None] = time.sleep,
     log: Callable[[str], None] = lambda s: print(s, file=sys.stderr),
 ) -> str:
@@ -1251,6 +1251,10 @@ def apply(
     the branch to a commit whose only parent is H with a non-forced update. GitHub accepts that only while the branch
     is still at H, so a concurrent writer makes the update fail as not-a-fast-forward and the attempt starts over from
     the new head, where the precondition is checked again. Main is never force-updated.
+
+    An attempt takes several seconds, and while the monitor lands a plan main moves every second or two, for over a
+    minute with a long stack. `attempts` therefore allows for a few minutes, so that a claim made meanwhile waits for the
+    landing instead of failing.
 
     A failure other than not-a-fast-forward may still have landed (a response lost on the way back), so before
     reporting an error the head is re-read: if it is the new commit or descends from it, the transition happened.

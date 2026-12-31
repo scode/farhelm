@@ -15,7 +15,7 @@ notes' text and their cold read stay with the monitor.
 - `notify.sh`: the plans notification send.
 - `cross-review.ts`: inventory and check the independent reader's coverage in round scratch.
 - `test-landing.py`: tests of `landing.py`'s log edits, round files, records pushes, claim check, notes rules and page
-  escaping.
+  escaping, and of `land` with real jj and git (a minute or two; needs `jj`).
 
 ## Arguments every command shares
 
@@ -36,7 +36,7 @@ module docstring describes each file.
 
 The commands push the records (`landing` and the round's `round/<N>`, or `landing` alone where no round applies) right
 before each GitHub-changing step they take, and a push that fails stops the command with exit 1 before that step:
-`claim` before `queue start-landing`, `land` at the start of each PR's turn, `record` before `queue landed`,
+`claim` before `queue start-landing`, `land` before it rebases and pushes the stack, `record` before `queue landed`,
 `land-docs-prs` before each PR, and `round-end` before any reservation and at the end. `log` and every other command
 only write locally. A GitHub change the monitor makes by hand (`queue block`, `queue answer`, `queue stop-landing`) and
 a notification it sends need their own push first (`plans/.agents/landing.md`).
@@ -71,8 +71,8 @@ directory, `<slug>` a plan, `<claim>` the id `claim` prints.
   bookmarks, now tracked) and the status head in the round's record. The round's plans are fixed from here on.
 - `landing.py bases --round <n>`: each plan's pushed base, main's non-bookkeeping commits since it, and any `plans/`
   path its stack touches (step 3).
-- `landing.py stack --round <n>`: stacks the plans in queue order on `main@origin` and lists each conflicted commit with
-  its files. Resolve conflicts by hand as a careful rebase.
+- `landing.py stack --round <n>`: stacks the plans in queue order on `main@origin` (refusing a plan that sits on commits
+  in no plan's PR) and lists each conflicted commit with its files. Resolve conflicts by hand as a careful rebase.
 - For an independent read run `cross-review.ts prepare` and `cross-review.ts check` as in "Accounting for a cross-plan
   read". The optional `landing.py diffs --round <n> --scratch <scratch> --oldest-base <commit>` writes a local overview
   excluding plans from main's diff. Skip it when reading the inventory's patches.
@@ -81,11 +81,17 @@ directory, `<slug>` a plan, `<claim>` the id `claim` prints.
 - For each plan, in queue order:
   - `landing.py claim --round <n> <slug>`: step 1. Writes `starting` to the log, pushes the records, runs
     `queue start-landing` (exit 10: no longer complete, skip it) and prints the claim id.
-  - `landing.py land --round <n> <slug> <claim>`: step 5. For each PR bottom-up it pushes the records, rebases onto
-    `main@origin`, refuses a conflict, retargets the PR to main, confirms the claim, pushes, waits until GitHub shows
-    the pushed head, marks it ready, and squash-merges with `--match-head-commit` after confirming the claim again. Ends
-    by comparing main with the tested tree. A failure leaves the claim held, for the monitor to block or stop the
-    landing per `landing.md`, except a failed records push, which is handled as described above.
+  - `landing.py land --round <n> <slug> <claim>`: step 5. Puts the whole stack on main in one go instead of merging PR
+    by PR: it pushes the records, rebases the stack onto `main@origin`, refuses a conflict or anything but one commit
+    per PR, gives each commit its PR's title with `(#<n>)` and its description, confirms the claim, pushes the branches,
+    waits until GitHub shows exactly those heads, confirms the claim again, and moves main up over the commits, never by
+    force. Before each PR's commit it checks that GitHub shows that PR open, on main and at that commit. If only
+    bookkeeping commits moved main meanwhile it starts over with what has not landed; after any other commit, one since
+    the monitor's last fetch included, it stops, for the monitor to check that commit against the rest of the stack. It
+    also stops when someone pushed to one of the PRs. Then it waits until GitHub shows every PR merged, and ends by
+    comparing main with the tested tree. The PRs stay drafts until they show as merged. After a failure, fix the cause
+    and run it again: it goes on from what GitHub shows. A failure leaves the claim held, for the monitor to block or
+    stop the landing per `landing.md`, except a failed records push, which is handled as described above.
   - `landing.py claim-land --round <n> <slug>` runs the two back to back.
   - Write `<record>/notes/<slug>.md` with a `CHECKS_PLACEHOLDER` line, and the round's shared checks in
     `<record>/notes/_checks.md`, then `landing.py assemble-notes --round <n> <slug>`, which writes `<slug>.final.md`

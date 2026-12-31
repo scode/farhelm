@@ -1304,9 +1304,11 @@ systemd or SSH substrate ran.
   council's opinion staying apart from the decisions, approval card badges matching their submitted actions, and the
   plan picker's council-following choices appearing only when an available opinion exists, the idle watcher's slow-mode
   timing after an error (`--interval 1800 --max-wait 3600`, then back to the default cap), and its reading of
-  `queue status` (between rounds, and in its mid-round `--blocks-only` mode, blocks alone) and of the origin remote. The
-  jj and gh sequences themselves are exercised only by real landings. Run them when those files change; seconds, no
-  network beyond Deno's first fetch of its `jsr:` imports.
+  `queue status` (between rounds, and in its mid-round `--blocks-only` mode, blocks alone) and of the origin remote.
+  `land` runs with real jj and git against a local origin and a stand-in for GitHub's PRs: commit messages, main moving
+  during the landing, a released claim, conflicts, extra commits, and running it again after a failure. The other jj and
+  gh sequences are exercised only by real landings. Run them when those files change; a minute or two, no network beyond
+  Deno's first fetch of its `jsr:` imports.
 - `python3 scripts/record-test-run.py --kind development --selection 'xtask records tool' --concurrency 'cargo test default threads' -- cargo test --manifest-path xtask/Cargo.toml --target-dir target/xtask`
   — the agent records tool behind `cargo xtask records` (`xtask/`, its own workspace; `.agents/agent-records.md`): unit
   tests of the config, record names, push permissions, command line, git environment, git version floor, push-retry
