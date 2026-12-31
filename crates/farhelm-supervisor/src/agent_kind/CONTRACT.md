@@ -109,8 +109,9 @@ run. The map of where each per-harness answer lives is the module docs of
   `farhelm` on `PATH`) is frozen, because Goose replays it on every resume.
 - R-A3KJQ: Goose's persisted reporter command holds no credential or session identity; Pi loads a private extension from
   Farhelm's state directory on every launch.
-- R-TA0BV: The Pi and OMP reporter invocations, the JSON their assets write to the hook, and the materialized asset
-  files are frozen; a new asset version is published beside the old ones, never over them.
+- R-TA0BV: Freeze the Pi and OMP reporter invocations and hook JSON and the private materialized files including the
+  Claude (Farhelm) adapter. Publish new files beside the old ones. Keep driving every shipped adapter stdio version and
+  retain golden fixtures for each.
 - R-YT575: The gated OMP asset is published as farhelm-conversation-v2.ts beside, never over, the gateless v1 file, with
   Pi's exact-bytes, private-file and no-follow rules.
 - R-G6Q9K: Pi's stored `pi:` locator bytes, bounds and layout stay exactly as they are; OMP's `omp:` locator sits beside
@@ -247,12 +248,10 @@ resume. Pi loads a private static extension from Farhelm's state directory on ev
 
 enforced_by: review
 
-### R-TA0BV: The Pi and OMP reporter surface is frozen
+### R-TA0BV: The Pi and OMP reporters and Claude adapter are frozen
 
-The surface is the `internal hook --vendor pi|omp` invocations their assets spawn, the JSON those assets write to the
-hook's stdin, and the materialized asset files a running launch loaded with `-e`.
-
-Why: a running launch loaded the materialized asset with `-e` and keeps using it.
+Pi and OMP keep using the files loaded with `-e`, their `internal hook --vendor pi|omp` invocations and stdin JSON.
+Publish the Claude adapter with the same private, exact-byte checks. Never sweep older versions at startup (R-A2BX8).
 
 enforced_by: test:crates/farhelm-supervisor/src/pi_extension.rs::published_assets_are_pinned_to_their_names,
 test:crates/farhelm-supervisor/src/pi_extension.rs::omp_gated_asset_publishes_beside_the_old_artifact, review

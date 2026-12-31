@@ -1,16 +1,16 @@
-//! Private materialization of the static vendor conversation reporters.
+//! Private materialization of the conversation reporters and Claude adapter.
 //!
 //! Each vendor's artifact lives under Farhelm's state rather than the vendor's
 //! configuration or project directories. A fixed versioned path is trusted
 //! only after its exact bytes have been checked through the same bounded,
 //! no-follow regular-file reader used for conversation records. A copy that a
 //! power loss left empty or cut short is written again, since nothing else
-//! would ever replace it and every later launch would go without the reporter.
+//! would ever replace it and every later launch would hit the same error.
 
 use anyhow::Context as _;
 use std::path::{Path, PathBuf};
 
-/// One vendor's extension artifact: where it is published and what its exact
+/// One vendor's host asset: where it is published and what its exact
 /// bytes are. The artifact is compiled into this binary, so the bytes on disk
 /// are never "whatever is there": a mismatched file is a collision to refuse,
 /// unless it is an incomplete copy of these bytes ([`materialize_asset`]).
@@ -67,6 +67,16 @@ pub(crate) const OMP_ASSET: VendorAsset = VendorAsset {
     source: include_bytes!("../assets/omp-conversation-v1.ts"),
 };
 
+/// The agent host keeps the Node process alive across supervisor upgrades.
+/// Keep the file identity separate from the protocol version. Even a change
+/// that preserves the protocol needs a new file name (R-TA0BV).
+#[cfg(test)]
+pub(crate) const CLAUDE_ADAPTER: VendorAsset = VendorAsset {
+    directory: "claude",
+    file_name: "claude-v1.mjs",
+    source: include_bytes!("direct_agent/claude-v1.mjs"),
+};
+
 /// The reporter extension a kind's launches load, if it has one: each
 /// locator-reporting kind needs its OWN vendor's artifact, because the
 /// reporters carry different event surfaces and different `vendor`
@@ -92,7 +102,7 @@ pub(crate) fn reporter_asset(kind: farhelm_proto::AgentKind) -> Option<VendorAss
     }
 }
 
-/// Return the path of one vendor's extension with its exact bytes in place,
+/// Return the path of one vendor's host asset with its exact bytes in place,
 /// writing the file when it is missing or incomplete.
 ///
 /// Incomplete means empty or a shorter beginning of the expected bytes, which
@@ -220,7 +230,7 @@ mod tests {
     }
 
     /// A file that a power loss left empty or cut short is written again,
-    /// for both vendors, with the exact bytes and private permissions.
+    /// for every vendor, with the exact bytes and private permissions.
     ///
     /// Why it matters: earlier releases published without syncing, and such a
     /// file was then refused at every later launch, so the host had no
@@ -241,6 +251,7 @@ mod tests {
         for (asset, lengths) in [
             (PI_ASSET, vec![0, 1, PI_ASSET.source.len() - 1]),
             (OMP_ASSET, vec![0, omp_cut, OMP_ASSET.source.len() - 1]),
+            (CLAUDE_ADAPTER, vec![0, 1, CLAUDE_ADAPTER.source.len() - 1]),
         ] {
             let state = farhelm_teststate::tempdir().expect("state directory");
             let path = materialize_asset(state.path(), &asset)
@@ -385,6 +396,33 @@ mod tests {
         );
     }
 
+    /// A new adapter must coexist with a running host's copy. A collision
+    /// at the current path must leave both files alone.
+    #[farhelm_testtrace::test]
+    async fn claude_adapter_keeps_other_versions_and_refuses_collisions() {
+        let state = farhelm_teststate::tempdir().expect("state directory");
+        let directory = state.path().join("integrations/claude");
+        crate::ensure_private_dir(&directory).await.unwrap();
+        let other = directory.join("other-version.mjs");
+        std::fs::write(&other, b"running").unwrap();
+        let path = materialize_asset(state.path(), &CLAUDE_ADAPTER)
+            .await
+            .unwrap();
+        assert_eq!(path, directory.join("claude-v1.mjs"));
+        assert_eq!(std::fs::read(&path).unwrap(), CLAUDE_ADAPTER.source);
+        std::fs::write(&path, b"collision").unwrap();
+        let error = materialize_asset(state.path(), &CLAUDE_ADAPTER)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("does not contain Farhelm's expected bytes")
+        );
+        assert_eq!(std::fs::read(path).unwrap(), b"collision");
+        assert_eq!(std::fs::read(other).unwrap(), b"running");
+    }
+
     /// Every published asset's bytes are pinned to its file name: changing
     /// an asset's source without giving it a new name fails here.
     ///
@@ -400,6 +438,11 @@ mod tests {
         use sha2::{Digest as _, Sha256};
         let pinned = [
             (
+                "claude",
+                "claude-v1.mjs",
+                "a4247635035e2dbbfa252af22d3ace632bb58a3c0d0fa1aab141e74de7ae4d34",
+            ),
+            (
                 "pi",
                 "farhelm-conversation-v3.ts",
                 "b60e95a692119c3c0fe19302dd19edc0fff7134660d663be42dd0e25c6ae8b2d",
@@ -410,12 +453,13 @@ mod tests {
                 "bfa0a909db4e488c85c12db0418e4e7ca6f953b56e5344a9bd1f474f49e52a12",
             ),
         ];
-        // Every asset a launch can load, from the per-kind map a new
-        // harness's asset is added to, so a new asset cannot skip this test.
+        // The per-kind map automatically includes new reporters. Add
+        // host children like the Claude adapter separately.
         let assets: Vec<VendorAsset> = farhelm_proto::AgentKind::ALL
             .iter()
             .copied()
             .filter_map(reporter_asset)
+            .chain([CLAUDE_ADAPTER])
             .collect();
         assert_eq!(
             assets.len(),

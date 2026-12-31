@@ -37,6 +37,8 @@ pub(crate) mod acp;
 mod ansi;
 pub(crate) mod antigravity;
 pub(crate) mod checkpoint;
+#[cfg(test)]
+mod claude;
 pub(crate) mod codex;
 pub(crate) mod driver;
 mod json;
