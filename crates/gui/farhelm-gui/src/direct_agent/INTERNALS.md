@@ -98,29 +98,30 @@ links are found and followed.
 
 - R-51AQN: Beyond R-QHC43, Enter without a menu follows the draft (typed, picked or a returned or dictated message).
   Only Escape drops unwritten picks on close. Open the never-focus menu on one-line `/` edits, running a picked setting
-  command or Enter on a matching fragment after dismissal without Escape. Enter on typed bare `/model` or `/effort`,
-  trailing spaces included, requests choices even after Escape. Keep the draft and explain missing choices, a waiting
-  blocking form or too little room (history and presentation limits in detail). Freeze rows except one late batch of
-  agent commands. If that batch introduces a `/permission` collision, insert Farhelm's `/permission` before Clear.
-  Preserve the highlight, including no highlight, when the batch arrives. Keep origin marks, headers, pills and
-  accessible prefixes. Agent command hover help explains the action first, then shows the escaped name and description
-  as far as the window's height allows. Wrap the highlighted agent command to at most eight lines and keep the others on
-  one. A highlight that moves rows changes click placement. Highlight the pick, nothing if absent. With no pick, prefer
-  exact match, current choice or first row. Leave a bare `/` unhighlighted if Clear comes first. One check covers Enter,
-  Tab and clicks (visibility, 400 ms and early keys in detail). Refuse withdrawn rows. The menu delays forms (R-YC4WY).
-  Escape cancels dictation first. Built-ins never queue. Show host-accepted selections on the strip. Freeze separate
-  current and selection marks in the menu, including their accessible names. Explain an idle pick's lifetime in both
-  choice menus and the strip's accessible description (phase conditions in detail). Outside composition, plain Page Up
-  and Page Down from the editor scroll an overflowing choice menu with a note without moving the highlight. An
-  unverified pair never settles a setting on reconnect. Clicks and `/clear` require the conversation shown uncovered.
-  `/clear` keeps chips. For live permissions require a fresh activation of a fully visible, unchanged offer. Where the
-  foot fits with a row, show the key hint under R-P8XKC and how many lines remain out of view below. Count agent
-  commands at one line and permission disclosures in full. Omit the foot if a permission choice or a restoring `/clear`
-  fits in full only without it. Refuse clears and setting submissions locally while a blocking form waits (R-P8XKC).
-  While a model or effort change is unanswered, also show this viewer's escaped input refusal beside the editor without
-  attribution unless a permission answer is in flight. If the setting wait ends without the requested value while
-  scrolled up and no refusal shows, warn of uncertainty and point to the bottom. Keep the reader's place and clear
-  either copy on reconnect.
+  command or Enter on a matching fragment after dismissal without Escape. A message opens no menu until its first word
+  is edited, including leading whitespace, a word extension or an identical paste over it. Enter on typed bare `/model`
+  or `/effort`, trailing spaces included, requests choices even after Escape. Keep the draft and explain missing
+  choices, a waiting blocking form or too little room (history and presentation limits in detail). Freeze rows except
+  one late batch of agent commands. If that batch introduces a `/permission` collision, insert Farhelm's `/permission`
+  before Clear. Preserve the highlight, including no highlight, when the batch arrives. Keep origin marks, headers,
+  pills and accessible prefixes. Agent command hover help explains the action first, then shows the escaped name and
+  description as far as the window's height allows. Wrap the highlighted agent command to at most eight lines and keep
+  the others on one. A highlight that moves rows changes click placement. Highlight the pick, nothing if absent. With no
+  pick, prefer exact match, current choice or first row. Leave a bare `/` unhighlighted if Clear comes first. One check
+  covers Enter, Tab and clicks (visibility, 400 ms and early keys in detail). Refuse withdrawn rows. The menu delays
+  forms (R-YC4WY). Escape cancels dictation first. Built-ins never queue. Show host-accepted selections on the strip.
+  Freeze separate current and selection marks in the menu, including their accessible names. Explain an idle pick's
+  lifetime in both choice menus and the strip's accessible description (phase conditions in detail). Outside
+  composition, plain Page Up and Page Down from the editor scroll an overflowing choice menu with a note without moving
+  the highlight. An unverified pair never settles a setting on reconnect. Clicks and `/clear` require the conversation
+  shown uncovered. `/clear` keeps chips. For live permissions require a fresh activation of a fully visible, unchanged
+  offer. Where the foot fits with a row, show the key hint under R-P8XKC and how many lines remain out of view below.
+  Count agent commands at one line and permission disclosures in full. Omit the foot if a permission choice or a
+  restoring `/clear` fits in full only without it. Refuse clears and setting submissions locally while a blocking form
+  waits (R-P8XKC). While a model or effort change is unanswered, also show this viewer's escaped input refusal beside
+  the editor without attribution unless a permission answer is in flight. If the setting wait ends without the requested
+  value while scrolled up and no refusal shows, warn of uncertainty and point to the bottom. Keep the reader's place and
+  clear either copy on reconnect.
 
 **Keys, attachments, drafts and copy**
 
@@ -1211,6 +1212,11 @@ test:tests.rs::a_typed_clear_cleared_and_recalled_still_runs_farhelms_clear,
 test:tests.rs::an_agent_clear_put_back_after_a_reattach_stays_a_prompt,
 test:tests.rs::typing_over_a_recalled_agent_clear_hands_it_to_farhelms_clear,
 test:tests.rs::editing_after_a_recalled_withdrawn_command_keeps_the_menu_closed,
+test:tests.rs::cancelled_composition_preserves_only_untouched_clear_messages,
+test:tests.rs::committing_over_the_whole_message_replaces_the_command_name,
+test:tests.rs::cancelling_over_one_of_two_identical_words_remembers_which,
+test:tests.rs::empty_preedit_over_an_argument_keeps_the_returned_name_literal,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::composer_edit_after_empty_preedit_starts_at_the_caret,
 test:tests.rs::a_put_back_agent_clear_stays_a_prompt_in_a_view_made_again,
 test:tests.rs::the_not_ready_note_shows_beside_a_recovered_prompt_after_a_restart,
 test:tests.rs::a_set_aside_completed_agent_command_keeps_its_record_in_the_history,

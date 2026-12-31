@@ -1522,32 +1522,68 @@ impl TextInputState {
     }
 
     /// Report each user edit to the composer, even a paste of exactly the selected text (R-51AQN).
+    /// Finish empty preedits so Kit reports the next edit with its own range.
     /// The earliest byte edited across all cursors tells the caller whether a replacement touched a name.
-    /// The flag distinguishes Undo from retyping the same words after clearing a recalled prompt.
+    /// A marked edit reports its origin separately. Only the owner can tell whether
+    /// unmarking restored the committed spelling. The flag distinguishes Undo from retyping.
     /// A clipboard read that Kit drops has no edits. The ordinary [`TextInputEvent::Changed`] drops equal
     /// replacements too, so use this in its place and keep [`Self::subscribe`] for Enter.
     pub(crate) fn subscribe_composer_edits<V: 'static>(
         &self,
         window: &mut Window,
         cx: &mut Context<V>,
-        on_edit: impl Fn(&mut V, Option<usize>, bool, &mut Window, &mut Context<V>) + 'static,
+        on_edit: impl Fn(&mut V, Option<usize>, Option<usize>, bool, &mut Window, &mut Context<V>)
+        + 'static,
     ) -> Subscription {
         let Field::Composer(area) = &self.0 else {
             return Subscription::new(|| {});
         };
-        // Kit reports a committed composition as a replacement of the entire document. Let the owner compare
-        // the text in that case. Taking byte zero literally would turn an argument edit into a command edit.
-        let composing = Rc::new(Cell::new(false));
-        let marked = composing.clone();
-        let observe = cx.observe(area, move |_, area, cx| {
-            marked.set(area.read(cx).is_composing());
+        // Kit reports a committed composition as a whole-document replacement.
+        // Deleting either copy in "/clear /clear" leaves the same bytes, so
+        // neither Kit's zero nor comparing words locates the deletion.
+        #[derive(Clone, Copy)]
+        enum Source {
+            Ordinary,
+            /// Byte where the visible mark begins, before a possible direct deletion.
+            Marked(usize),
+            /// Byte left at the caret, only for the edit emitted by unmarking.
+            EmptyUpdate(usize),
+        }
+        let source = Rc::new(Cell::new(Source::Ordinary));
+        let observed = source.clone();
+        let observe = cx.observe_in(area, window, move |_, area, window, cx| {
+            if area.read(cx).is_composing() {
+                use input::RopeExt as _;
+                area.update(cx, |state, cx| {
+                    if let Some(range) = state.marked_text_range(window, cx) {
+                        observed.set(Source::Marked(
+                            state.text().offset_utf16_to_offset(range.start),
+                        ));
+                    }
+                });
+            } else {
+                // Even a lone empty preedit leaves Kit's original text behind. Without
+                // unmark the next keystroke looks like a replacement from byte zero.
+                // After an ordinary edit Kit has no snapshot and unmark does nothing.
+                //
+                // An empty preedit over a selection can delete it. Bracket the edit
+                // that unmark emits in that case, excluding already queued edits
+                // such as an identical paste following a selection change.
+                // Kit collapses the selection to the deletion start.
+                let start = area.read(cx).selected_range().start;
+                let begin = observed.clone();
+                cx.defer(move |_| begin.set(Source::EmptyUpdate(start)));
+                area.update(cx, |state, cx| state.unmark_text(window, cx));
+                let finished = observed.clone();
+                cx.defer(move |_| finished.set(Source::Ordinary));
+            }
         });
         let completing = self.8.clone();
         let undo = self.10.clone();
         let edits = cx.subscribe_in(
             area,
             window,
-            move |view, _, event: &input::InputEditsEvent, window, cx| {
+            move |view, _area, event: &input::InputEditsEvent, window, cx| {
                 if completing.get() {
                     return;
                 }
@@ -1561,13 +1597,14 @@ impl TextInputState {
                     .map(|edit| edit.start_byte)
                     .min();
                 if let Some(first) = first {
-                    on_edit(
-                        view,
-                        (!composing.get()).then_some(first),
-                        undo.get(),
-                        window,
-                        cx,
-                    );
+                    let (start, mark) = match source.get() {
+                        Source::Ordinary => (Some(first), None),
+                        Source::EmptyUpdate(at) => (Some(at), None),
+                        // A commit can leave the caret anywhere after the mark,
+                        // including past a word it replaced with itself.
+                        Source::Marked(at) => (None, Some(at)),
+                    };
+                    on_edit(view, start, mark, undo.get(), window, cx);
                 }
             },
         );

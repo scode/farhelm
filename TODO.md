@@ -88,10 +88,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Keep a returned /clear literal after cancelling composition.** Preserve the message when the next edit leaves the
-  first word alone. Test this and intentional replacement of that word in returned and recalled messages. From plan
-  `ime-cancel-upload-returned-clear`. Plan: `plans/queue/cancelled-composition-and-literal-prompts.md`.
-
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to

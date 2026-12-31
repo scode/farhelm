@@ -1731,6 +1731,82 @@ fn composer(window: &mut Window, cx: &mut gpui::App) -> TextInputState {
     TextInputState::new_composer(1, window, cx)
 }
 
+/// A cancelled preedit must not make the next insertion look like a whole-document
+/// edit. An actual IME commit still leaves the comparison to the owner.
+#[gpui::test]
+fn composer_edit_after_empty_preedit_starts_at_the_caret(cx: &mut TestAppContext) {
+    let (cx, fields) = open_fields(cx, &[("box", composer)]);
+    let field = &fields[0];
+    let starts = Rc::new(RefCell::new(Vec::new()));
+    let recorded = starts.clone();
+    let (state, _subscription) = cx.update(|window, cx| {
+        field.update(cx, |field, cx| {
+            let subscription =
+                field
+                    .state
+                    .subscribe_composer_edits(window, cx, move |_, start, mark, _, _, _| {
+                        recorded.borrow_mut().push(start.or(mark));
+                    });
+            (field.state.clone(), subscription)
+        })
+    });
+    focus_field(cx, "box", field);
+    cx.simulate_input("/clear");
+    redraw(cx);
+    starts.borrow_mut().clear();
+    cx.update(|window, cx| state.compose_for_test(Some("日"), window, cx));
+    redraw(cx);
+    cx.update(|window, cx| state.compose_for_test(Some(""), window, cx));
+    redraw(cx);
+    assert_eq!(text_of(cx, &state), "/clear");
+    assert!(starts.borrow().is_empty());
+    cx.simulate_input(" ");
+    redraw(cx);
+    assert_eq!(*starts.borrow(), [Some("/clear".len())]);
+    cx.update(|window, cx| state.compose_for_test(Some("日"), window, cx));
+    redraw(cx);
+    cx.update(|window, cx| state.compose_for_test(None, window, cx));
+    redraw(cx);
+    assert_eq!(text_of(cx, &state), "/clear 日");
+    assert_eq!(
+        *starts.borrow(),
+        [Some("/clear".len()), Some("/clear ".len())]
+    );
+
+    // An empty update need not follow a visible mark. Over a selection it
+    // commits a deletion, but the next insertion still owns its own range.
+    for mark_first in [false, true] {
+        cx.update(|_, cx| state.select_ranges_for_test(std::slice::from_ref(&(7..10)), cx));
+        redraw(cx);
+        starts.borrow_mut().clear();
+        if mark_first {
+            cx.update(|window, cx| state.compose_for_test(Some("月"), window, cx));
+            redraw(cx);
+        }
+        cx.update(|window, cx| state.compose_for_test(Some(""), window, cx));
+        redraw(cx);
+        assert_eq!(text_of(cx, &state), "/clear ");
+        assert_eq!(*starts.borrow(), [Some(7)]);
+        cx.simulate_input("日");
+        redraw(cx);
+        assert_eq!(*starts.borrow(), [Some(7), Some(7)]);
+    }
+
+    // A direct cancellation after 日 reports a byte offset, not the
+    // input method's UTF-16 position.
+    cx.simulate_input("x");
+    redraw(cx);
+    cx.update(|_, cx| state.select_ranges_for_test(std::slice::from_ref(&(10..11)), cx));
+    redraw(cx);
+    starts.borrow_mut().clear();
+    cx.update(|window, cx| state.compose_for_test(Some("月"), window, cx));
+    redraw(cx);
+    cx.update(|window, cx| state.cancel_composition_for_test(window, cx));
+    redraw(cx);
+    assert_eq!(text_of(cx, &state), "/clear 日");
+    assert_eq!(*starts.borrow(), [Some(10)]);
+}
+
 /// Why this matters: an agent that closes gives up a paste by setting its message box's own text again, and a draft the
 /// user comes back to must be as they left it. Setting the text alone leaves one caret (R-F8PMQ).
 ///
