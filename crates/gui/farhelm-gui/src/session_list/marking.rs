@@ -1141,8 +1141,8 @@ impl SessionList {
         // Restart/Replace sits beside Stop, before Delete (`SessionList::bulk_start`). While a
         // host change is in flight it is busy, still focusable, with the reason as its help, as the open session's
         // header's Restart and Replace wait for one; a press that beats that frame leaves each row the same reason.
-        // While no marked session could start from here, it is drawn unavailable and says why, as Stop and Delete do
-        // while every environment they would act on is being deleted.
+        // With no marked session free to start, the bar and menu explain why, even when the only
+        // thing to wait for is an earlier start.
         let start = projection.start.then(|| {
             let mut discards = false;
             let mut resumes_claude = false;

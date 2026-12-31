@@ -96,12 +96,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   Permissions to Guarded right away, drops the waiting template with the usual message, and neither wakes nor launches
   (matching connected hosts). From plan `claude-conversation`. Plan: `plans/queue/sleeping-host-yolo-answers.md`.
 
-- **Disable marked Restart/Replace while all eligible marked sessions are already starting.** In both the marked bar and
-  the combined right-click menu for marked sessions, disable Restart/Replace when every eligible marked session is
-  already restarting, being replaced, or waiting its turn (including when other marked sessions are unavailable for
-  other reasons), with hover help and menu description explaining why, and re-enable it as soon as any marked session is
-  free to start. From plan `marked-session-clicks`. Plan: `plans/queue/disable-starting-marked-restart.md`.
-
 - **Guard blank credential replacement saves, preserve and label delivery warnings, and disable editor Save buttons
   during Settings save loops.** In Settings → Credentials, disable Save while a replacement token is empty or
   whitespace-only (rejecting blank replacements in the GUI while keeping the helm API's empty-replacement rule intact),

@@ -27,7 +27,7 @@ use super::bulk_tests::{
 use super::environment_tests::{
     Provider, connected, deleting, environment_host, push_host, registry, suspended_at,
 };
-use super::host_rail::tests::{filtered, hover_help};
+use super::host_rail::tests::{filtered, hover_help, node};
 use super::lifecycle_tests::{PERMANENT_REPLACE_ANSWER, drawn_inside, refuse_for_yolo};
 use super::marking::{COUNT_ID, Gesture, MENU_ID, MENU_START_ID};
 use super::marking_tests::{
@@ -151,17 +151,22 @@ pub(super) const START_HELP: &str = "Restart when possible, Replace when not\n\n
                                      Replace can also stop background jobs and closes those tabs. It discards the old \
                                      session and its output.";
 
+/// A resumable Claude session makes the warning depend on which rows this press can actually start.
+fn claude_session(key: &'static str) -> Fixture {
+    ended(key).agent_kind("claude-direct").launch(json!({
+        "kind":"agent",
+        "selection":{"harness":"claude-direct","permissions":"guarded","workspace_trust":true},
+        "start":farhelm_proto::launch::claude_adapter_command(None).unwrap(),
+        "resume":null
+    }))
+}
+
 /// Restart alone can take effect on the first click, so the help has to
 /// warn before the press. In a mixed batch only the resumed conversation
 /// gets the warning in the question (R-ZHVGQ).
 #[gpui::test]
 fn marked_claude_restart_warns_in_help_and_the_mixed_question(cx: &mut TestAppContext) {
-    let a = ended("a").agent_kind("claude-direct").launch(json!({
-        "kind":"agent",
-        "selection":{"harness":"claude-direct","permissions":"guarded","workspace_trust":true},
-        "start":farhelm_proto::launch::claude_adapter_command(None).unwrap(),
-        "resume":null
-    }));
+    let a = claude_session("a");
     let (mut fake, _list, cx) = open_list(cx, snapshot(&[(a, 0), (unresumable("b"), 0)], false));
     requests(&mut fake);
     mark(cx, &["session-row-a", "session-row-b"]);
@@ -2493,21 +2498,163 @@ fn a_suspended_host_and_a_running_agent_need_no_launch_edit(cx: &mut TestAppCont
     assert!(help.contains("Replace with…"), "{help}");
 }
 
-/// A restart-only batch runs immediately. A second click that started another batch over rows the first holds
-/// would leave each a false "another operation was in progress" line and clear the marks while the first still runs.
-/// With a and b exited on one host and marked, two presses send a's Restart once. Only b's queued
-/// line shows on its row, with no outcome line. Once a is answered b's Restart goes, and nothing else.
+/// Both surfaces must explain the wait, even when only some of the marks could ever start.
+const STARTING_HELP: &str = "The marked sessions that can start are already restarting, being replaced, or waiting their turn.";
+
+/// Check the actual control as well as the help. A no-op click could also mean dispatch skipped every row.
+fn assert_waiting(cx: &mut VisualTestContext, id: &'static str) {
+    let nodes = test_support::frame(cx);
+    assert!(node(&nodes, id).expect(id).disabled);
+    assert_eq!(hover_help(cx, id).as_deref(), Some(STARTING_HELP));
+}
+
+/// A refusal frees the first row even as the next takes its turn. The open menu has to update in place
+/// so a user can retry without dismissing and reopening it.
 #[gpui::test]
-fn a_second_press_leaves_the_rows_already_starting_alone(cx: &mut TestAppContext) {
-    let (mut fake, list, cx) = open_list(cx, snapshot(&[(ended("a"), 0), (ended("b"), 0)], false));
+fn a_refusal_reenables_the_bar_and_the_open_marked_menu(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(ended("a"), 0), (ended("b"), 0)], false));
     requests(&mut fake);
     mark(cx, &["session-row-a", "session-row-b"]);
-    test_support::click(cx, START_ID);
-    test_support::settle(cx);
-    test_support::click(cx, START_ID);
-    test_support::settle(cx);
+    press(cx);
     let first = settle_queries(&mut fake);
     assert_eq!(paths(&first), ["/api/sessions/a/restart"]);
+    assert_waiting(cx, START_ID);
+    open_marked_menu(cx, "session-row-b");
+    assert_waiting(cx, MENU_START_ID);
+    let description = |cx: &mut VisualTestContext, expected: &str| {
+        let nodes = test_support::frame(cx);
+        assert!(
+            super::tests::texts_within(&nodes, MENU_START_ID)
+                .iter()
+                .any(|text| text.text.as_ref() == expected)
+        );
+    };
+    description(cx, STARTING_HELP);
+    fake.reply(first[0].id, 409, Some(json!("restart refused")));
+    test_support::settle(cx);
+    assert_eq!(
+        paths(&settle_queries(&mut fake)),
+        ["/api/sessions/b/restart"]
+    );
+    assert!(drawn(cx, MENU_ID));
+    description(cx, super::bulk::START_HELP);
+    let nodes = test_support::frame(cx);
+    for id in [START_ID, MENU_START_ID] {
+        assert!(!node(&nodes, id).expect(id).disabled);
+    }
+}
+
+/// Replacement holds both the current and queued rows, just as Restart does, even after confirmation closes.
+#[gpui::test]
+fn queued_replacements_leave_no_free_mark(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(&[(unresumable("a"), 0), (unresumable("b"), 0)], false),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    confirm(cx);
+    assert_eq!(
+        paths(&settle_queries(&mut fake)),
+        ["/api/sessions/a/replace"]
+    );
+    assert_eq!(
+        label_of(cx, "session-replace-queued-b").as_deref(),
+        Some("Waiting to replace")
+    );
+    assert_waiting(cx, START_ID);
+}
+
+/// Resuming the frozen host won't release the other host's start. A retired mark can't participate at all.
+#[gpui::test]
+fn unavailable_marks_do_not_hide_a_pending_restart(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, suspended_at(0));
+    let mut state = snapshot(
+        &[(ended("a"), 0), (ended("b").host(3), 0), (retired("c"), 0)],
+        false,
+    );
+    state.push(registry(&host));
+    let (mut fake, _list, cx) = open_list(cx, state);
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b", "session-row-c"]);
+    assert_eq!(count(cx).as_deref(), Some("3 marked"));
+    press(cx);
+    assert_eq!(
+        paths(&settle_queries(&mut fake)),
+        ["/api/sessions/b/restart"]
+    );
+    assert_waiting(cx, START_ID);
+}
+
+/// Both presses see the enabled bar. Dispatch must check the live holds or the second press will
+/// report a conflict on rows the first press has just admitted.
+#[gpui::test]
+fn a_second_press_before_redraw_skips_both_held_rows(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(ended("a"), 0), (ended("b"), 0)], false));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    show_next_frame(cx);
+    let button = test_support::center(cx, START_ID);
+    cx.update(|window, cx| {
+        test_support::click_before_redraw(button, window, cx);
+        for key in ["a", "b"] {
+            assert_eq!(
+                outcome::in_flight(key, cx),
+                Some(crate::operations::Work::Restart)
+            );
+        }
+        test_support::click_before_redraw(button, window, cx);
+    });
+    test_support::settle(cx);
+    assert_eq!(
+        paths(&settle_queries(&mut fake)),
+        ["/api/sessions/a/restart"]
+    );
+    assert_eq!(markers(cx), ["a", "b"]);
+    assert_eq!(
+        label_of(cx, "session-restart-queued-b").as_deref(),
+        Some("Waiting to restart")
+    );
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+    assert_eq!(label_of(cx, "session-outcome-b"), None);
+}
+
+/// Adding c on another host enables another press. It must neither warn about resuming a again nor
+/// disturb b's place behind a. Sending c proves the second press reached dispatch.
+#[gpui::test]
+fn a_second_press_leaves_the_rows_already_starting_alone(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open_list(
+        cx,
+        snapshot(
+            &[
+                (claude_session("a"), 0),
+                (ended("b"), 0),
+                (ended("c").host(3), 0),
+            ],
+            false,
+        ),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    assert!(
+        hover_help(cx, START_ID)
+            .unwrap()
+            .contains(super::restart::CLAUDE_WARNING)
+    );
+    press(cx);
+    let first = settle_queries(&mut fake);
+    assert_eq!(paths(&first), ["/api/sessions/a/restart"]);
+    // The press dismissed the Claude warning. Leave the button before asking for fresh hover help.
+    let away = test_support::center(cx, COUNT_ID);
+    cx.simulate_mouse_move(away, None, gpui::Modifiers::none());
+    test_support::settle(cx);
+    assert_waiting(cx, START_ID);
+    mark(cx, &["session-row-c"]);
+    assert_eq!(hover_help(cx, START_ID).as_deref(), Some(START_HELP));
+    press(cx);
+    let second: Vec<_> = fake.commands().into_iter().filter(starts).collect();
+    assert_eq!(paths(&second), ["/api/sessions/c/restart"]);
     assert_eq!(
         label_of(cx, "session-restart-queued-b").as_deref(),
         Some("Waiting to restart")

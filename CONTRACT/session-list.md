@@ -105,12 +105,14 @@ sessions-lifecycle, and the main pane in session-view.
   pointing to its own Replace, unless session confirmations are skipped (and even then a row whose last known status is
   no longer reliable or whose unsent draft or recovery text would be lost asks first, R-4B1FS); an open terminal tab
   does not leave a row out, but makes the press ask (R-4B1FS).
-- R-QJK5S: Restart/Replace silently leaves out retired containerized sessions (marks kept) and sessions already
-  restarting or being replaced, and leaves out with a line saying so a session whose environment is busy.
-- R-T6SEX: Restart/Replace is unavailable with a reason while no marked session could start, and waits during a host
-  change. A row reached while the host change is in flight is not sent, and a row that by then shows another run or
-  would get a different action is skipped with a line saying why. If the row of a failed session isn't listed by then,
-  its Restart goes ahead without that check (accepted, R-4B1FS).
+- R-QJK5S: Restart/Replace silently skips retired containerized sessions and sessions already restarting, being
+  replaced, or waiting their turn. They keep their marks. A session skipped because its environment is busy gets a line
+  saying so.
+- R-T6SEX: The marked bar and combined marked menu explain why Restart/Replace is unavailable while no marked session is
+  free to start, including when all eligible sessions are already restarting, being replaced, or waiting their turn.
+  Restart/Replace waits during a host change. A row reached during the change is not sent, and a row that by then shows
+  another run or would get a different action is skipped with a line saying why. If the row of a failed session isn't
+  listed by then, its Restart goes ahead without that check (accepted, R-4B1FS).
 - R-E517W: A Restart/Replace row queued behind its host's other rows says **Waiting to restart** or **Waiting to
   replace**, as do the open session's header and recovery card, until its request is sent; from then on it shows the
   ordinary progress and refusals. The waiting line has no spinner or elapsed time. A Replace's YOLO question asks on its
@@ -727,24 +729,32 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::with_confirmat
 
 ### R-QJK5S: Rows Restart/Replace leaves out
 
-Retired containerized sessions are left out without a line and keep their marks, and so are sessions already restarting
-or being replaced. A session whose environment is being deleted, suspended, stopped or changing is left out with a line
-saying so.
+Retired containerized sessions are left out without a line and keep their marks. The same applies to sessions already
+restarting, being replaced, or waiting their turn when another mark is free to start or a press arrives before redraw.
+When every eligible session is already starting, the control is disabled with a reason (R-T6SEX). A session whose
+environment is being deleted, suspended, stopped or changing is left out with a line saying so.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/retired_tests.rs::the_marked_bar_leaves_a_retired_row_out_of_every_batch,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_second_press_before_redraw_skips_both_held_rows,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_second_press_leaves_the_rows_already_starting_alone,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_session_in_a_frozen_environment_is_left_out_with_its_reason
 
 ### R-T6SEX: When Restart/Replace waits or is unavailable
 
-While no marked session could start, the button is unavailable and says why. While a host change is in flight the button
-waits, with that reason as its help, and a row reached in that state is not sent; nor is a row whose state changed while
-it waited so that it now shows another run or would get something else, which says so instead. R-4B1FS says what happens
-to a session whose row isn't listed at its turn.
+While no marked session is free to start, the marked bar and the combined marked menu disable Restart/Replace and say
+why. If every eligible session is already restarting, being replaced, or waiting its turn, explain the wait even when
+other marks are unavailable for other reasons. Enable the control as soon as any marked session is free to start. While
+a host change is in flight the control waits, with that reason as its help, and a row reached in that state is not sent;
+nor is a row whose state changed while it waited so that it now shows another run or would get something else, which
+says so instead. R-4B1FS says what happens to a session whose row isn't listed at its turn.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::the_button_is_unavailable_while_no_marked_session_could_start,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_refusal_reenables_the_bar_and_the_open_marked_menu,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::queued_replacements_leave_no_free_mark,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::unavailable_marks_do_not_hide_a_pending_restart,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_second_press_leaves_the_rows_already_starting_alone,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::restart_replace_waits_for_a_host_change,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_host_change_that_begins_mid_batch_holds_back_the_rows_still_waiting,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_row_that_changes_while_it_waits_is_not_sent,
