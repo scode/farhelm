@@ -204,9 +204,16 @@ impl SettingsDialog {
         window: &Window,
         cx: &App,
     ) -> Option<(AnyElement, Option<AnyElement>, bool)> {
-        self.custom_editor()
-            .cloned()
-            .map(|editor| Editor::footer(&editor, &self.shown, &mut self.custom_frame, window, cx))
+        self.custom_editor().cloned().map(|editor| {
+            Editor::footer(
+                &editor,
+                &self.shown,
+                &mut self.custom_frame,
+                self.save_loop.is_some(),
+                window,
+                cx,
+            )
+        })
     }
 
     /// A deleted registration leaves the page, including when another app deleted it.
@@ -855,7 +862,8 @@ impl Editor {
     pub(super) fn footer(
         editor: &Entity<Self>,
         section: &Section,
-        frame: &mut ActionFrame<FooterAction, (bool, bool)>,
+        frame: &mut ActionFrame<FooterAction, (bool, bool, bool)>,
+        save_loop_active: bool,
         window: &Window,
         cx: &App,
     ) -> (AnyElement, Option<AnyElement>, bool) {
@@ -881,7 +889,8 @@ impl Editor {
                 section: section.clone(),
                 revision: this.edit_revision(cx),
             };
-            let action = frame.capture(shown, (dirty, busy), window);
+            let action = frame.capture(shown, (dirty, busy, save_loop_active), window);
+            let dialog = this.parent.clone();
             let delete = weak.clone();
             let (discard, discard_action) = (weak.clone(), action.clone());
             row = row
@@ -924,8 +933,11 @@ impl Editor {
                     )
                     // The catalog can match the draft before the receipt releases Save's keyboard focus.
                     .disabled(!dirty && !busy)
-                    .busy(busy)
+                    .busy(busy || (dirty && save_loop_active))
                     .on_click(move |_, window, cx| {
+                        if super::editor_save_blocked(&dialog, cx) {
+                            return;
+                        }
                         let Some(action) = action.shown_before_press(cx).cloned() else {
                             return;
                         };

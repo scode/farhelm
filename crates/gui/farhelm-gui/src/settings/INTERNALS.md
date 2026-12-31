@@ -11,7 +11,8 @@ leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake
 
 - R-4ZHP5: Closing Settings checks every loaded draft and runs each form's Save in sequence, waiting for each; a refusal
   stops the sequence and keeps Settings open. Reveal the affected form only if the user waited, otherwise report the
-  problem in place even during search (R-MBG7X).
+  problem in place even during search (R-MBG7X). During a page or closing SaveLoop, eligible editor Save buttons stay
+  busy and the recipe leave question disables Save. Check the live loop on activation, even before redraw.
 - R-4EZSC: A close asked while a form's save, Test, Clear or editor Delete (except a recipe's Delete and clearing a
   host's cached repositories, R-NR1D5), a switch's save or the close's own save sequence is out waits instead of asking,
   and resumes only after the form's follow-up updates.
@@ -84,7 +85,15 @@ Settings checks every loaded draft when asked to close and runs each form's own 
 completion before sending the next. A refusal stops the sequence and keeps Settings open. Apply R-MBG7X to every stop
 and skipped changed draft, including a form held by Test or Clear. Use the latest close press across the whole sequence.
 
+Only the loop may start an editor save while it runs. The footer and leave question can still show the previous frame
+when the loop starts, so their handlers must check the dialog again. This leaves no independent editor save to join
+midway through the sequence. PendingClose still waits for work that started before Close (R-4EZSC).
+
 enforced_by: test:tests.rs::close_save_stops_at_the_first_failure_and_shows_that_page,
+test:credential_tests.rs::credential_save_waits_for_a_page_save,
+test:recipe_leave_tests.rs::recipe_save_and_leave_wait_for_a_page_save,
+test:tests.rs::custom_agent_save_waits_for_a_page_save,
+test:credential_tests.rs::missed_hosts_from_a_close_waiting_on_the_editors_save_stay_in_view,
 test:tests.rs::a_refused_closing_save_leaves_typing_in_checkouts,
 test:tests.rs::a_closing_ntfy_refusal_is_visible_during_search,
 test:tests.rs::close_save_leaves_unlisted_forms_and_later_versions_unsaved,

@@ -258,15 +258,15 @@ pub(crate) fn stage_ntfy_refusal(window: &mut Window, cx: &mut App) -> Option<()
 
 type OnSaveSettled = Box<dyn FnOnce(bool, &mut App)>;
 
-/// The dialog's two one-shot hooks on a form's work. The save continuation lets the save loop join an explicit Save
-/// that a form already sent, or wait on one it just started. The close continuation lets a close that is waiting
+/// The dialog's two one-shot hooks on a form's work. The save continuation waits for a save the loop started.
+/// The close continuation lets a close that is waiting
 /// ([`PendingClose`]) resume when the form's save, Test, Clear or Delete settles, and hears whether it was refused.
 /// Both run after the entity update and the original completion's deferred field updates, so they may read the form
 /// and go on without reentering the form's update.
 #[derive(Default)]
 pub(super) struct SaveReceipt {
     then: Option<OnSaveSettled>,
-    /// With `then`, when a close's save loop sent or joined the save: the loop's latest press ([`SaveLoop::close`]),
+    /// With `then`, when a close's save loop sent the save: the loop's latest press ([`SaveLoop::close`]),
     /// read when asked.
     then_closes: Option<Rc<Cell<Mark>>>,
     close: Option<OnSaveSettled>,
@@ -303,7 +303,7 @@ impl SaveReceipt {
         self.close_press.is_some()
     }
 
-    /// A waiting close takes precedence over the save loop that sent or joined this save. Read before settling
+    /// A waiting close takes precedence over the save loop that sent this save. Read before settling
     /// the receipt. An independent save uses the editor's own press for focus.
     pub(super) fn close_press(&self) -> Option<Mark> {
         self.close_press
@@ -548,11 +548,9 @@ impl Edit {
         )
     }
 
-    /// Wait for an existing operation on this exact form. When starting a save, arm the receipt only after the
-    /// form admits it. A synchronous validation failure already owns its inline error.
+    /// Arm the receipt only after the form admits the save. A synchronous validation failure owns its inline error.
     fn save(
         &self,
-        already_saving: bool,
         closes: Option<Rc<Cell<Mark>>>,
         window: &mut Window,
         cx: &mut App,
@@ -561,7 +559,7 @@ impl Edit {
         macro_rules! settle_with {
             ($view:expr, $save:expr) => {
                 $view.update(cx, |form, cx| {
-                    if already_saving || ($save)(form, cx) {
+                    if ($save)(form, cx) {
                         form.save_receipt.wait(closes, then);
                         true
                     } else {
@@ -624,13 +622,12 @@ pub(super) struct PageAction {
 pub(super) struct SaveLoop {
     remaining: VecDeque<ApprovedEdit>,
     /// All receipts share the close question's Save press so a fresh Close or Escape governs every save
-    /// the loop sends or joins.
+    /// the loop sends.
     close: Option<Rc<Cell<Mark>>>,
     /// For a loop that came from a page's Save: that press. A refusal shows its page only if the user has done nothing
     /// since (R-6EQWQ, [`SettingsDialog::reveal_loop_failure`]).
     page_press: Option<Mark>,
-    /// Prefer the last skipped draft when showing what still needs saving. It may be discarded or saved on its
-    /// own before the loop ends, so decide whether to show it only then.
+    /// Prefer the last skipped draft if it still needs saving. It may have been discarded before the loop ends.
     changed: Option<EntityId>,
     /// A saved credential can still miss hosts. Keep Settings open for the report on the Credentials overview.
     has_delivery_warnings: bool,
@@ -1052,6 +1049,21 @@ impl SettingsDialog {
 
     // ---- The save loop ----------------------------------------------------------------------------------------------
 
+    /// Start the actual page loop without navigating away from the editor whose last drawn button a test presses.
+    /// Driving the Checkouts footer would redraw first and never exercise the handler on that old button.
+    #[cfg(test)]
+    pub(super) fn start_checkout_loop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let approved: Vec<_> = self
+            .edits(cx)
+            .into_iter()
+            .filter(|edit| matches!(edit, Edit::Checkout(_)))
+            .map(|edit| edit.approval(cx))
+            .collect();
+        assert_eq!(approved.len(), 1);
+        self.start_loop(approved, Mark::take(cx), false, window, cx);
+        assert!(self.save_loop.is_some());
+    }
+
     /// Send `approved` one at a time, each after the one before it is saved. `press` is the input that asked: the close
     /// question's Save when the loop `closes` Settings, a page's Save otherwise. A close Save first stays on an open
     /// Tensorlake key question, which only its own answers settle, and refuses two different replacement keys, since it
@@ -1095,7 +1107,7 @@ impl SettingsDialog {
     }
 
     /// Send the next approved draft that is still loaded, or finish the loop. One with nothing left to save
-    /// (discarded before its turn, saved by its own editor or being deleted, say) is skipped without a word, whatever
+    /// (discarded before its turn or being deleted, say) is skipped without a word, whatever
     /// version was approved and whatever else its form has out: sending it would save a value nobody asked for, or be
     /// refused by the form with no reason to show. A draft changed since its approval is left in Settings for a fresh
     /// action (R-7HPJ6). One that a Test or Clear now holds stops the loop as a refusal
@@ -1132,18 +1144,18 @@ impl SettingsDialog {
         cx.notify();
     }
 
-    /// Send `edit`'s save, or join the one it already has out (its editor's own Save, pressed while the loop ran).
+    /// Editors cannot start another save during the loop (R-4ZHP5). A save already out when the user asked to
+    /// close was handled by [`PendingClose`] before the question opened.
     fn dispatch_edit(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         let dialog = cx.weak_entity();
         let handle = window.window_handle();
         let reports = self.delivery_generation(cx);
         let finished = edit.clone();
-        let already_saving = edit.state(cx) == EditState::Saving;
         let closes = self
             .save_loop
             .as_ref()
             .and_then(|save_loop| save_loop.close.clone());
-        let started = edit.save(already_saving, closes, window, cx, move |saved, cx| {
+        let started = edit.save(closes, window, cx, move |saved, cx| {
             let _ = handle.update(cx, |_, window, cx| {
                 let _ = dialog.update(cx, |dialog, cx| {
                     dialog.edit_finished(&finished, saved, reports, window, cx)

@@ -230,6 +230,16 @@ pub(in crate::settings) enum Host {
 }
 
 impl Host {
+    /// Only Settings sequences saves across pages. Add host has no enclosing Settings save to wait for.
+    fn save_blocked(&self, cx: &App) -> bool {
+        match self {
+            Self::Recipes(parent) => parent.upgrade().is_none_or(|recipes| {
+                crate::settings::editor_save_blocked(&recipes.read(cx).dialog, cx)
+            }),
+            Self::AddHost(_) => false,
+        }
+    }
+
     /// Whether the editor draws Back above its title: in Settings, where it returns to the list; not in Add host,
     /// where the editor's Cancel is the way back to the form, as the old `in_add_host` editor had no Back.
     fn has_back(&self) -> bool {
@@ -591,6 +601,9 @@ impl Editor {
     /// has already returned focus by the time it calls us. A closing Settings save calls
     /// [`Self::save`] directly since the user may be typing on another page.
     fn save_visible(&mut self, mark: &Mark, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.host.save_blocked(cx) {
+            return false;
+        }
         let sent = self.save(cx);
         if !sent && let Some(input) = self.invalid_tunnel(cx) {
             // The pinned error takes space from the scrolling form on either mount.
@@ -780,10 +793,11 @@ impl Editor {
     /// the inline delete confirmation occupies the row (the third return value).
     pub(in crate::settings) fn footer(
         editor: &Entity<Editor>,
-        in_settings: bool,
+        save_loop_active: bool,
         cx: &App,
     ) -> (AnyElement, Option<AnyElement>, bool) {
         let this = editor.read(cx);
+        let in_settings = this.host.has_back();
         let weak = editor.downgrade();
         let busy = this.busy();
         let question = this
@@ -865,7 +879,7 @@ impl Editor {
                 .refused(this.saved.is_some() && !this.dirty(cx))
                 // Busy, not disabled, while saving, so a pressed Save keeps focus (R-7P3DR); disabled while a delete is
                 // out, which has the busy look on Delete.
-                .busy(this.saving)
+                .busy(this.saving || (!this.deleting && save_loop_active))
                 .disabled(this.deleting)
                 .on_click(move |_, window, cx| {
                     let _ = weak.update(cx, |editor, cx| {

@@ -493,6 +493,8 @@ pub(crate) type Source = (String, Place);
 /// The Recipes section, a view of its own that Settings makes the first time the section shows in an opening and keeps
 /// until the dialog closes (see the module docs).
 pub(super) struct Recipes {
+    /// The leave question needs the live save state even when the Settings footer is behind the question.
+    dialog: gpui::WeakEntity<super::SettingsDialog>,
     /// Settings shares this scroll position between the list and the editor that replaces it.
     page_scroll: ScrollHandle,
     /// The opening's Tensorlake account, shared with Credentials and Tensorlake, which says whether a key is saved
@@ -530,12 +532,14 @@ impl Recipes {
     /// The section, reading whether a key is saved from the opening's `account`, and asking the helm to check every
     /// container host once.
     pub(super) fn new(
+        dialog: gpui::WeakEntity<super::SettingsDialog>,
         account: Entity<TensorlakeAccount>,
         page_scroll: ScrollHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let recipes = Recipes {
+            dialog,
             page_scroll,
             account,
             pulse: None,

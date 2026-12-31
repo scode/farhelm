@@ -5829,12 +5829,6 @@ consequences.
   template without placement for editing beside a disposable session shows this machine and potentially a local recent
   folder instead of a fresh environment with the same recipe and place.
 
-- [`trailing-closing-settings-hide-missed-credential.md`](trailing-closing-settings-hide-missed-credential.md) — A
-  credential can be saved but fail to reach hosts while Settings closes without showing the warning.
-
-- [`trailing-closing-save-resend-editor-save.md`](trailing-closing-save-resend-editor-save.md) — A rejected credential
-  replacement can be sent again and succeed without another press after the error.
-
 - [`trailing-credential-editor-save-reads-live.md`](trailing-credential-editor-save-reads-live.md) — Saving a credential
   can submit a name or value that hasn't appeared on screen yet.
 

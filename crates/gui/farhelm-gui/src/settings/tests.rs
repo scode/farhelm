@@ -5816,7 +5816,53 @@ pub(super) fn start_a_closing_checkout_save(
     one_put(helm, Field::PostClone.path()).0
 }
 
-/// Answer the closing Save [`start_a_closing_checkout_save`] left out as done. Its answer sends the field's read-back,
+/// Press an eligible editor Save on both sides of the redraw that makes it busy. The old handler must check
+/// the live loop, and the busy button must still accept focus. Leave Checkouts unanswered for the caller.
+pub(super) fn press_save_during_page_save(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    id: &'static str,
+) -> u64 {
+    test_support::show_next_frame(cx);
+    assert_eq!(available(cx, id), Some(true));
+    let at = test_support::center(cx, id);
+    cx.update(|window, cx| {
+        let dialog = layers::last_opened::<super::SettingsDialog>(cx).unwrap();
+        dialog.update(cx, |dialog, cx| dialog.start_checkout_loop(window, cx));
+        test_support::click_before_redraw(at, window, cx);
+    });
+    settle(cx);
+    let save = one_put(helm, Field::PostClone.path()).0;
+    reach(cx, id);
+    keys(cx, "enter");
+    click(cx, id);
+    assert_eq!(sent(helm), [], "the editor must wait for Checkouts");
+    save
+}
+
+/// The custom agent footer must respect the page save even though it has its own actions. Discard remains available,
+/// and once the write finishes a fresh press must still send the command the user typed.
+#[gpui::test]
+fn custom_agent_save_waits_for_a_page_save(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail_with_example_code(cx);
+    open_settings(cx);
+    type_a_checkout_draft(&mut helm, cx);
+    click_nav(cx, "settings-section-custom-example-code");
+    fill(cx, "custom-agent-command", "~/bin/example-v2");
+    let id = "custom-agent-save-custom-example-code";
+    let save = press_save_during_page_save(&mut helm, cx, id);
+    assert_eq!(
+        available(cx, "custom-agent-discard-custom-example-code"),
+        Some(true)
+    );
+    finish_a_closing_checkout_save(&mut helm, cx, save);
+    test_support::show_next_frame(cx);
+    click(cx, id);
+    let (_, body) = one_command(&mut helm, Method::Put, "/api/custom-agents/example-code");
+    assert_eq!(body["command"], "~/bin/example-v2");
+}
+
+/// Answer the checkout Save left out as done. Its answer sends the field's read-back,
 /// which is left unanswered: the close does not wait for it.
 pub(super) fn finish_a_closing_checkout_save(
     helm: &mut FakeHelm,

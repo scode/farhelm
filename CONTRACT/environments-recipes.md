@@ -99,7 +99,10 @@ Tensorlake hosts in the tensorlake-hosts part.
   snapshot or image at that place.
 - R-H6N07: The recipe editor replaces the list in place; leaving it by its own Back or Cancel with unsaved changes asks
   whether to save, discard or keep editing, and closing Settings includes the draft in the dialog's unsaved-changes
-  question, except while the recipe's Delete is out (R-NS0X3; a save in flight: R-DBKX9).
+  question, except while the recipe's Delete is out (R-NS0X3; a save in flight: R-DBKX9). During a Settings save
+  (R-2743Q), an eligible footer Save stays busy and the leave question disables Save with a reason and opens on **Keep
+  editing**. If a closing Save reaches the recipe, Discard waits for that write and the question closes with the editor
+  on success. This does not affect the editor in Add host.
 - R-TCEW9: Recipe Delete confirms in the pinned footer; in either unsaved-changes question, Keep editing leaves it open
   and a Save that starts removes it (R-2805S).
 - R-KZRQX: If Podman reports no image for an interrupted capture, Delete asks again with **Delete anyway** and warns an
@@ -545,7 +548,13 @@ recipe's Delete is out, the draft is left out of that question and does not hold
 after Settings has closed, the edits are gone. Accepted, because the user has just agreed to delete the whole recipe
 (R-NS0X3).
 
-enforced_by:
+If a page or closing Save is running in Settings, the leave question explains why Save is unavailable. It opens on
+**Keep editing** (R-YNKQ8) and enables Save again if the question is still open when the sequence ends. If the close
+starts saving this recipe while the question is open, Discard becomes unavailable for the duration of that write
+(R-DBKX9). Success removes the question with its editor (R-2805S).
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::recipe_save_and_leave_wait_for_a_page_save,
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::the_leave_question_goes_with_the_recipe_saved_by_close,
 test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::new_recipe_opens_the_editor_in_place_and_back_returns_to_the_list,
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::every_way_out_asks_first_and_keep_editing_stays,
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::a_close_from_another_section_shows_recipes_first,
