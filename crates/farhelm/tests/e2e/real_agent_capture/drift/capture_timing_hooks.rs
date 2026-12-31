@@ -171,7 +171,7 @@ fn checks(harness: LaunchHarness) -> HarnessChecks {
             ..none
         },
         Antigravity | Muse | Grok | Pi | Cursor | OpenCode | Bash | Zsh | Custom
-        | AntigravityAcp | CodexDirect => none,
+        | AntigravityAcp | ClaudeDirect | CodexDirect => none,
     }
 }
 
@@ -254,6 +254,7 @@ fn turn_reports(harness: LaunchHarness) -> &'static [&'static str] {
         | LaunchHarness::Zsh
         | LaunchHarness::Custom
         | LaunchHarness::AntigravityAcp
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::CodexDirect => &[],
     }
 }

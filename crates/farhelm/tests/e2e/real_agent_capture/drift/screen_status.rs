@@ -120,7 +120,7 @@ fn untrusted_launch(harness: LaunchHarness) -> Option<UntrustedLaunch> {
         Muse => Some(UntrustedLaunch::MuseGuarded),
         Antigravity => Some(UntrustedLaunch::AntigravityEmptyTrustList),
         // A directly integrated agent has no screen, so no trust question to read on one.
-        AntigravityAcp | CodexDirect => None,
+        AntigravityAcp | ClaudeDirect | CodexDirect => None,
         Goose | GrokBuild | Grok | Pi | Omp | Cursor | OpenCode | Bash | Zsh | Custom => None,
     }
 }
@@ -132,8 +132,8 @@ fn lists_claude_trust_prompt(harness: LaunchHarness) -> bool {
     use LaunchHarness::*;
     match harness {
         Claude => true,
-        Codex | Muse | Antigravity | AntigravityAcp | CodexDirect | Goose | GrokBuild | Grok
-        | Pi | Omp | Cursor | OpenCode | Bash | Zsh | Custom => false,
+        Codex | Muse | Antigravity | AntigravityAcp | ClaudeDirect | CodexDirect | Goose
+        | GrokBuild | Grok | Pi | Omp | Cursor | OpenCode | Bash | Zsh | Custom => false,
     }
 }
 
@@ -257,8 +257,8 @@ fn activity(harness: LaunchHarness) -> Option<Activity> {
         Claude => Some(Activity::ClaudeDialogs),
         Codex => Some(Activity::CodexDialogs),
         Muse => Some(Activity::MusePrompts),
-        Antigravity | AntigravityAcp | CodexDirect | Goose | GrokBuild | Grok | Pi | Omp
-        | Cursor | OpenCode | Bash | Zsh | Custom => None,
+        Antigravity | AntigravityAcp | ClaudeDirect | CodexDirect | Goose | GrokBuild | Grok
+        | Pi | Omp | Cursor | OpenCode | Bash | Zsh | Custom => None,
     }
 }
 

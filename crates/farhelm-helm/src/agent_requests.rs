@@ -5904,6 +5904,7 @@ fn agent_label(info: &farhelm_proto::SessionInfo) -> String {
                 | LaunchHarness::Omp
                 | LaunchHarness::Antigravity
                 | LaunchHarness::AntigravityAcp
+                | LaunchHarness::ClaudeDirect
                 | LaunchHarness::CodexDirect
                 | LaunchHarness::Bash
                 | LaunchHarness::Zsh

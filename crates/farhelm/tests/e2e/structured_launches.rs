@@ -250,6 +250,7 @@ printf '%s\n' 'grok 1.0.106'
                     | LaunchHarness::Zsh
                     | LaunchHarness::Custom
                     | LaunchHarness::AntigravityAcp
+                    | LaunchHarness::ClaudeDirect
                     | LaunchHarness::CodexDirect => {
                         unreachable!("the vendor fixture covers built-in agent executables")
                     }
@@ -287,6 +288,7 @@ printf '%s\n' 'grok 1.0.106'
                 | LaunchHarness::Zsh
                 | LaunchHarness::Custom
                 | LaunchHarness::AntigravityAcp
+                | LaunchHarness::ClaudeDirect
                 | LaunchHarness::CodexDirect => {
                     unreachable!("the fixture has no model flag for this launch type")
                 }
@@ -321,6 +323,7 @@ printf '%s\n' 'grok 1.0.106'
                 | LaunchHarness::Zsh
                 | LaunchHarness::Custom
                 | LaunchHarness::AntigravityAcp
+                | LaunchHarness::ClaudeDirect
                 | LaunchHarness::CodexDirect => {
                     unreachable!("the fixture has no effort flag for this launch type")
                 }
@@ -343,6 +346,7 @@ printf '%s\n' 'grok 1.0.106'
                 | LaunchHarness::Zsh
                 | LaunchHarness::Custom
                 | LaunchHarness::AntigravityAcp
+                | LaunchHarness::ClaudeDirect
                 | LaunchHarness::CodexDirect => None,
             };
             if let Some(flag) = flag {
@@ -540,6 +544,7 @@ pub(crate) fn fake_agent_launch(
         | LaunchHarness::Zsh
         | LaunchHarness::Custom
         | LaunchHarness::AntigravityAcp
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::CodexDirect => None,
     };
     let resume = suffix.map(|suffix| {
@@ -860,6 +865,7 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
             | LaunchHarness::Zsh
             | LaunchHarness::Custom
             | LaunchHarness::AntigravityAcp
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect => {
                 unreachable!("the fixture has no model flag for this launch type")
             }
@@ -893,6 +899,7 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
             | LaunchHarness::Zsh
             | LaunchHarness::Custom
             | LaunchHarness::AntigravityAcp
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect => {
                 unreachable!("the fixture has no effort flag for this launch type")
             }
@@ -919,6 +926,7 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
             | LaunchHarness::Zsh
             | LaunchHarness::Custom
             | LaunchHarness::AntigravityAcp
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect => return,
         };
         assert!(

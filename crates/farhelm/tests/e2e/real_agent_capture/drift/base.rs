@@ -131,7 +131,7 @@ fn command_probe(kind: LaunchHarness) -> Option<CommandProbe> {
         Codex => Some(CommandProbe::Codex),
         OpenCode => Some(CommandProbe::OpenCode),
         Claude | Antigravity | Goose | GrokBuild | Grok | Muse | Pi | Omp | Cursor | Bash | Zsh
-        | Custom | AntigravityAcp | CodexDirect => None,
+        | Custom | AntigravityAcp | ClaudeDirect | CodexDirect => None,
     }
 }
 

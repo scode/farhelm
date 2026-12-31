@@ -346,7 +346,7 @@ fn rotation_spec(harness: LaunchHarness) -> Option<RotationSpec> {
         // Shells and custom agents have no vendor command. A custom agent's own reporter owns its timing.
         Bash | Zsh | Custom => return None,
         // The protocol handles conversation changes for direct agents. There's no terminal menu to drive.
-        AntigravityAcp | CodexDirect => return None,
+        AntigravityAcp | ClaudeDirect | CodexDirect => return None,
     })
 }
 

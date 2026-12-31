@@ -901,7 +901,7 @@ systemd or SSH substrate ran.
   the script, the bridge's wiring in `farhelm-gui` or `farhelm-desktop`, or the app's startup changes. Rejected images
   stay in the run directory under unique names that later captures cannot overwrite. The scenario tests check that
   staged history accepts Grok Build and refuses Cursor and old Grok. The wire name check covers both `codex` and
-  `codex-direct`.
+  `codex-direct` and checks that the app still excludes `claude-direct` from decoding.
 - `python3 -B scripts/test-gui-screenshot-batch.py` — the page `scripts/gui-screenshot-batch.py` builds to compare the
   GPUI app with the old app's reference pictures (`docs/gpui/screenshot-batch.md`): unported reference scenes say "not
   yet ported" and pictures the batch did not take say "not captured in this batch", mockups are labelled, a capture sits

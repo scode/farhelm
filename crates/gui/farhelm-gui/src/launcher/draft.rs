@@ -1910,7 +1910,8 @@ pub const fn harness_label(harness: LaunchHarness) -> &'static str {
         LaunchHarness::Codex => "Codex",
         LaunchHarness::Claude => "Claude",
         LaunchHarness::Antigravity => "Antigravity",
-        LaunchHarness::CodexDirect
+        LaunchHarness::ClaudeDirect
+        | LaunchHarness::CodexDirect
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Grok
         | LaunchHarness::GrokBuild => harness.display_name(),

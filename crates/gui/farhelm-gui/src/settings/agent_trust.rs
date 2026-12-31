@@ -130,6 +130,7 @@ impl TrustAgent {
             LaunchHarness::Pi => Some(Self::Pi),
             LaunchHarness::Antigravity => Some(Self::Antigravity),
             LaunchHarness::AntigravityAcp
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect
             | LaunchHarness::Cursor
             | LaunchHarness::Goose

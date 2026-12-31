@@ -54,6 +54,7 @@ fn modes(harness: LaunchHarness) -> Vec<Mode> {
         | LaunchHarness::Zsh
         | LaunchHarness::Custom
         | LaunchHarness::AntigravityAcp
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::CodexDirect => return Vec::new(),
     };
     if reads_non_yolo_footer(harness) && harness.offers_permission(Guarded) {
@@ -76,6 +77,7 @@ fn modes(harness: LaunchHarness) -> Vec<Mode> {
             | LaunchHarness::Zsh
             | LaunchHarness::Custom
             | LaunchHarness::AntigravityAcp
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect => {
                 unreachable!("a permission drift case must have explicit Custom words")
             }
@@ -241,7 +243,7 @@ fn delimited_custom(harness: LaunchHarness) -> Option<DelimitedCustom> {
             selector: "--conversation",
         }),
         Claude | Codex | Muse | GrokBuild | Grok | Omp | Goose | Cursor | Pi | OpenCode | Bash
-        | Zsh | Custom | AntigravityAcp | CodexDirect => None,
+        | Zsh | Custom | AntigravityAcp | ClaudeDirect | CodexDirect => None,
     }
 }
 

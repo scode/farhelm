@@ -42,6 +42,10 @@ crate::enum_with_all! {
         /// Earlier sessions and templates retain the original Grok choice. A stored
         /// `grok` must never silently select the unified CLI.
         Grok,
+        /// SDK launches stay internal until the helm can check consent and folder trust.
+        /// Keep the spelling available to custom agents until then.
+        #[serde(rename = "claude-direct", skip_deserializing)]
+        ClaudeDirect,
         Codex,
         /// The app-server integration has its own wire identity. A stored `codex` always opens a terminal.
         #[serde(rename = "codex-direct")]
@@ -142,7 +146,13 @@ impl LaunchHarness {
     /// The fixed choices for new launches, including the shells. Declaration order also determines
     /// discovery order. Keep the two Codex choices adjacent with terminal Codex first.
     pub const BUILT_INS: &'static [Self] = match Self::ALL {
-        [Self::Cursor, Self::Grok, built_ins @ .., Self::Custom] => built_ins,
+        [
+            Self::Cursor,
+            Self::Grok,
+            Self::ClaudeDirect,
+            built_ins @ ..,
+            Self::Custom,
+        ] => built_ins,
         _ => panic!(
             "the built-in choices must sit between unavailable types and the custom catalog marker"
         ),
@@ -156,6 +166,7 @@ impl LaunchHarness {
             Self::Grok => LaunchCompatibility::OldGrok,
             Self::GrokBuild => LaunchCompatibility::UnifiedGrok,
             Self::Codex
+            | Self::ClaudeDirect
             | Self::CodexDirect
             | Self::Claude
             | Self::Muse
@@ -203,6 +214,9 @@ impl LaunchHarness {
 
     /// A refusal without advice, for callers that know which field to change.
     pub fn unoffered_reason(self) -> Option<String> {
+        if !self.is_retired() && !self.uses_custom_catalog() && !Self::BUILT_INS.contains(&self) {
+            return Some(format!("{} is unavailable", self.display_name()));
+        }
         self.is_retired()
             .then(|| format!("{} is no longer offered", self.display_name()))
     }
@@ -240,6 +254,7 @@ impl LaunchHarness {
         match self {
             Self::Cursor => "Cursor",
             Self::Codex => "Codex",
+            Self::ClaudeDirect => "Claude (Farhelm)",
             Self::CodexDirect => "Codex (Farhelm)",
             Self::Claude => "Claude Code",
             Self::Muse => "Muse Code",
@@ -272,6 +287,7 @@ impl LaunchHarness {
             | Self::Grok
             | Self::GrokBuild
             | Self::Antigravity
+            | Self::ClaudeDirect
             | Self::CodexDirect
             | Self::AntigravityAcp
             | Self::Bash
@@ -295,6 +311,7 @@ impl LaunchHarness {
             | Self::Grok
             | Self::GrokBuild
             | Self::Antigravity
+            | Self::ClaudeDirect
             | Self::CodexDirect
             | Self::AntigravityAcp
             | Self::Custom => false,
@@ -305,7 +322,7 @@ impl LaunchHarness {
     /// (part `direct-agents`); this answer is the one place an integration is marked experimental.
     pub const fn is_experimental(self) -> bool {
         match self {
-            Self::CodexDirect | Self::AntigravityAcp => true,
+            Self::ClaudeDirect | Self::CodexDirect | Self::AntigravityAcp => true,
             Self::Cursor
             | Self::Codex
             | Self::Claude
@@ -333,6 +350,7 @@ impl LaunchHarness {
     /// ([`crate::launcher::LaunchCatalogModel::offered_by`]) rather than comparing its `harness` with this one.
     pub const fn model_catalog(self) -> LaunchHarness {
         match self {
+            Self::ClaudeDirect => Self::Claude,
             Self::CodexDirect => Self::Codex,
             Self::AntigravityAcp => Self::Antigravity,
             Self::Cursor
@@ -360,7 +378,11 @@ impl LaunchHarness {
     /// its integration is a protocol Farhelm cannot speak to an arbitrary command line (R-YHNGN).
     pub const fn declarable_by_command(self) -> bool {
         match self {
-            Self::Bash | Self::Zsh | Self::CodexDirect | Self::AntigravityAcp => false,
+            Self::Bash
+            | Self::Zsh
+            | Self::ClaudeDirect
+            | Self::CodexDirect
+            | Self::AntigravityAcp => false,
             Self::Cursor
             | Self::Codex
             | Self::Claude
@@ -389,7 +411,7 @@ impl LaunchHarness {
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom => false,
-            LaunchHarness::Muse => !named,
+            LaunchHarness::Muse | LaunchHarness::ClaudeDirect => !named,
             LaunchHarness::Cursor
             | LaunchHarness::Codex
             | LaunchHarness::Claude
@@ -414,7 +436,9 @@ impl LaunchHarness {
     /// skipped the stream-kind dispatch and must not silently run the agent without the user's message.
     pub fn initial_prompt_arguments(self, prompt: &str) -> Result<Vec<String>, String> {
         match self {
-            LaunchHarness::CodexDirect | LaunchHarness::AntigravityAcp => Err(format!(
+            LaunchHarness::ClaudeDirect
+            | LaunchHarness::CodexDirect
+            | LaunchHarness::AntigravityAcp => Err(format!(
                 "{} takes its initial prompt as the first protocol turn, not as an argument",
                 self.display_name()
             )),
@@ -486,6 +510,7 @@ impl LaunchHarness {
         use crate::AgentKind;
         match self {
             LaunchHarness::Codex => AgentKind::Codex,
+            LaunchHarness::ClaudeDirect => AgentKind::ClaudeDirect,
             LaunchHarness::CodexDirect => AgentKind::CodexDirect,
             LaunchHarness::Claude => AgentKind::Claude,
             LaunchHarness::Muse => AgentKind::Muse,
@@ -529,6 +554,7 @@ impl LaunchHarness {
             | LaunchHarness::Grok
             | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
@@ -546,6 +572,7 @@ impl LaunchHarness {
     pub const fn offers_workspace_trust(self) -> bool {
         match self {
             LaunchHarness::Claude
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect
             | LaunchHarness::Codex
             | LaunchHarness::Muse
@@ -583,6 +610,7 @@ impl LaunchHarness {
             | LaunchHarness::Omp
             | LaunchHarness::OpenCode
             | LaunchHarness::Antigravity
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Custom => true,
@@ -614,9 +642,9 @@ impl LaunchHarness {
             LaunchHarness::OpenCode if !model.contains('/') => {
                 Cow::Owned(format!("opencode/{model}"))
             }
-            LaunchHarness::CodexDirect | LaunchHarness::AntigravityAcp => {
-                self.model_catalog().catalog_model_id(model)
-            }
+            LaunchHarness::ClaudeDirect
+            | LaunchHarness::CodexDirect
+            | LaunchHarness::AntigravityAcp => self.model_catalog().catalog_model_id(model),
             LaunchHarness::OpenCode
             | LaunchHarness::Cursor
             | LaunchHarness::Codex
@@ -650,6 +678,7 @@ impl LaunchHarness {
             | LaunchHarness::Pi
             | LaunchHarness::Omp
             | LaunchHarness::Antigravity
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Custom => true,
@@ -683,6 +712,7 @@ impl LaunchHarness {
             | LaunchHarness::Grok
             | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp => Some(LaunchPermission::Guarded),
         }
@@ -780,6 +810,7 @@ impl LaunchHarness {
             | LaunchHarness::Goose
             | LaunchHarness::Pi
             | LaunchHarness::OpenCode
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
@@ -809,7 +840,7 @@ impl LaunchHarness {
             | LaunchHarness::Cursor
             | LaunchHarness::OpenCode
             | LaunchHarness::Custom => true,
-            LaunchHarness::Bash | LaunchHarness::Zsh => false,
+            LaunchHarness::ClaudeDirect | LaunchHarness::Bash | LaunchHarness::Zsh => false,
         }
     }
 
@@ -822,6 +853,7 @@ impl LaunchHarness {
             LaunchHarness::Goose | LaunchHarness::OpenCode => "session ID",
             LaunchHarness::Claude
             | LaunchHarness::Codex
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect
             | LaunchHarness::Muse
             | LaunchHarness::Antigravity
@@ -847,6 +879,7 @@ impl LaunchHarness {
             | LaunchHarness::Grok
             | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Goose
@@ -879,6 +912,7 @@ impl LaunchHarness {
             LaunchHarness::Goose => NamedConversationCapture::ExistingReporter,
             LaunchHarness::Cursor
             | LaunchHarness::OpenCode
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::Bash
             | LaunchHarness::Zsh => NamedConversationCapture::Never,
         }
@@ -930,7 +964,9 @@ impl LaunchHarness {
                 LaunchPermission::Yolo | LaunchPermission::Custom
             ),
             // The supervisor negotiates the protocol mode. Arbitrary permission flags could contradict it.
-            LaunchHarness::CodexDirect | LaunchHarness::AntigravityAcp => {
+            LaunchHarness::ClaudeDirect
+            | LaunchHarness::CodexDirect
+            | LaunchHarness::AntigravityAcp => {
                 matches!(
                     permission,
                     LaunchPermission::Yolo | LaunchPermission::Guarded
@@ -1174,6 +1210,7 @@ impl LaunchSelection {
             LaunchHarness::Cursor
             | LaunchHarness::Grok
             | LaunchHarness::Codex
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::Claude
             | LaunchHarness::Muse
             | LaunchHarness::Goose
@@ -1507,6 +1544,26 @@ pub fn check_permission_flags(
 
 #[cfg(test)]
 mod tests {
+    /// Staging a driver must leave existing launch words alone. Until the
+    /// helm can admit Claude, only a custom agent can have this spelling.
+    #[test]
+    fn claude_direct_is_internal_only() {
+        let harness = LaunchHarness::ClaudeDirect;
+        assert!(!LaunchHarness::BUILT_INS.contains(&harness));
+        assert!(harness.require_offered().is_err());
+        assert!(serde_json::from_str::<LaunchHarness>(r#""claude-direct""#).is_err());
+        assert_eq!(crate::custom_agents::validate_id("claude-direct"), Ok(()));
+        assert_eq!(harness.agent_kind(), crate::AgentKind::ClaudeDirect);
+        assert!(harness.guarded_flags().is_empty());
+        assert!(harness.supports_initial_prompt(false));
+        assert!(!harness.supports_initial_prompt(true));
+        assert!(!harness.offers_named_conversation());
+        assert_eq!(
+            harness.named_conversation_capture(),
+            super::NamedConversationCapture::Never
+        );
+    }
+
     /// Literal messages must remain positional data, even when they look like
     /// options or Farhelm placeholders. None of these argv shapes opts into
     /// a harness's noninteractive print/exec mode.
@@ -1537,7 +1594,9 @@ mod tests {
                     super::LaunchHarness::Antigravity => {
                         assert_eq!(args, [format!("--prompt-interactive={text}")])
                     }
-                    super::LaunchHarness::CodexDirect | super::LaunchHarness::AntigravityAcp => {
+                    super::LaunchHarness::ClaudeDirect
+                    | super::LaunchHarness::CodexDirect
+                    | super::LaunchHarness::AntigravityAcp => {
                         unreachable!()
                     }
                     super::LaunchHarness::Goose
@@ -1604,6 +1663,7 @@ mod tests {
         for harness in [
             LaunchHarness::Claude,
             LaunchHarness::Codex,
+            LaunchHarness::ClaudeDirect,
             LaunchHarness::CodexDirect,
             LaunchHarness::Muse,
             LaunchHarness::Grok,
@@ -1727,7 +1787,9 @@ mod tests {
         let offered = LaunchHarness::ALL
             .iter()
             .copied()
+            // require_offered itself reads BUILT_INS. Derive the expected list independently.
             .filter(|agent| !agent.is_retired() && !agent.uses_custom_catalog())
+            .filter(|agent| *agent != LaunchHarness::ClaudeDirect)
             .collect::<Vec<_>>();
         assert_eq!(LaunchHarness::BUILT_INS, offered);
     }
@@ -1786,6 +1848,13 @@ mod tests {
                 false,
             ),
             (Claude, true, true, Some(LaunchPermission::Guarded), false),
+            (
+                ClaudeDirect,
+                true,
+                true,
+                Some(LaunchPermission::Guarded),
+                false,
+            ),
             (Muse, true, true, Some(LaunchPermission::Guarded), false),
             (Goose, true, true, Some(LaunchPermission::Yolo), false),
             (Pi, true, true, Some(LaunchPermission::Yolo), true),
@@ -1855,6 +1924,7 @@ mod tests {
             | LaunchHarness::Grok
             | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
@@ -1869,6 +1939,7 @@ mod tests {
             ),
             (LaunchHarness::Omp, &[Guarded, Yolo, Custom, Approve][..]),
             (LaunchHarness::Codex, &[Guarded, Yolo, Custom][..]),
+            (LaunchHarness::ClaudeDirect, &[Guarded, Yolo][..]),
             (LaunchHarness::CodexDirect, &[Guarded, Yolo][..]),
             (LaunchHarness::Claude, &[Guarded, Yolo, Custom][..]),
             (LaunchHarness::Muse, &[Guarded, Yolo, Custom][..]),
@@ -2319,13 +2390,17 @@ mod tests {
     /// efforts of the agent it drives, without becoming a second owner of them; a second owner
     /// would make a bare `--model gemini-4-neon` ambiguous (R-CYK8Y).
     ///
-    /// Each direct variant borrows its terminal counterpart's rows. Both are experimental and neither can be
-    /// declared on a command launch.
+    /// Each direct variant borrows its terminal counterpart's rows, is experimental
+    /// and cannot be declared on a command launch.
     #[test]
     fn antigravity_acp_borrows_antigravity_models_and_is_experimental() {
         for &harness in LaunchHarness::ALL {
-            let borrowed =
-                [LaunchHarness::CodexDirect, LaunchHarness::AntigravityAcp].contains(&harness);
+            let borrowed = [
+                LaunchHarness::ClaudeDirect,
+                LaunchHarness::CodexDirect,
+                LaunchHarness::AntigravityAcp,
+            ]
+            .contains(&harness);
             assert_eq!(harness.model_catalog() != harness, borrowed, "{harness:?}");
             assert_eq!(harness.is_experimental(), borrowed, "{harness:?}");
             assert_eq!(
@@ -2334,6 +2409,10 @@ mod tests {
                 "{harness:?}"
             );
         }
+        assert_eq!(
+            LaunchHarness::ClaudeDirect.model_catalog(),
+            LaunchHarness::Claude
+        );
         assert_eq!(
             LaunchHarness::CodexDirect.model_catalog(),
             LaunchHarness::Codex

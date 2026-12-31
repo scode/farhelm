@@ -3417,8 +3417,8 @@ mod workspace_trust_tests {
         }
     }
 
-    /// Only the two Codex launches share a switch. Enabling it must leave
-    /// every other agent's trust unchanged.
+    /// Claude and Codex each share a trust switch with their direct variant.
+    /// Enabling either switch must leave every other agent's trust unchanged.
     #[test]
     fn workspace_trust_settings_remain_independent() {
         for enabled_harness in [
@@ -3444,7 +3444,9 @@ mod workspace_trust_tests {
                     launches::workspace_trust_enabled(harness, &config),
                     harness == enabled_harness
                         || (harness, enabled_harness)
-                            == (LaunchHarness::CodexDirect, LaunchHarness::Codex),
+                            == (LaunchHarness::CodexDirect, LaunchHarness::Codex)
+                        || (harness, enabled_harness)
+                            == (LaunchHarness::ClaudeDirect, LaunchHarness::Claude),
                     "{enabled_harness:?} enabled, composing {harness:?}",
                 );
             }

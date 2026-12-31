@@ -2542,7 +2542,7 @@ impl AgentKind {
     pub fn display_name(self) -> Option<&'static str> {
         match self {
             AgentKind::Claude => Some("Claude"),
-            AgentKind::ClaudeDirect => Some("Claude (Farhelm)"),
+            AgentKind::ClaudeDirect => Some(LaunchHarness::ClaudeDirect.display_name()),
             AgentKind::Codex => Some("Codex"),
             AgentKind::CodexDirect => Some(LaunchHarness::CodexDirect.display_name()),
             AgentKind::Goose => Some("Goose"),

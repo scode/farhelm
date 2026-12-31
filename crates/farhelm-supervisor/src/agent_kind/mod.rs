@@ -97,6 +97,8 @@
 //!   requests use `request_permission`. `stored_permission` treats old agent
 //!   launches with no recorded mode as YOLO. `program_arguments` supplies
 //!   fixed words such as Goose's subcommand and Grok Build's `--no-leader`.
+//!   Claude (Farhelm) gets its complete command from `claude_adapter_command`
+//!   in `farhelm-proto/src/launch.rs` so the supervisor can check it too.
 //!   `launches::validate_custom_options` checks the custom permission words
 //!   against the selected harness's requirements.
 //!   Check Goose's environment, OMP's approval mode and the workspace-trust
@@ -830,6 +832,7 @@ impl FarhelmArgs {
                 ..Self::none()
             },
             LaunchHarness::Antigravity
+            | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
@@ -1099,6 +1102,7 @@ pub(crate) fn config_overrides(
         // No other harness has a per-launch configuration file, so none carries effort, trust or Guarded settings in
         // one. Their Guarded is a command-line flag set or a protocol mode alone (R-ANTM3).
         LaunchHarness::Antigravity
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::CodexDirect
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Bash
@@ -2479,6 +2483,7 @@ pub(crate) fn edits_config_for_workspace_trust(harness: LaunchHarness) -> bool {
     match harness {
         LaunchHarness::Claude => true,
         LaunchHarness::Antigravity
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::CodexDirect
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Bash
@@ -3304,6 +3309,7 @@ fn antigravity_trust_slot(
         | LaunchHarness::Omp
         | LaunchHarness::OpenCode
         | LaunchHarness::Pi
+        | LaunchHarness::ClaudeDirect
         | LaunchHarness::CodexDirect
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Bash
