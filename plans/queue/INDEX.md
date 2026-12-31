@@ -9,4 +9,3 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `transcript-text-selection.md` — Select and copy text precisely in direct-agent replies and Markdown tables. (after `claude-conversation.md`)
 - [complete] `rename-keeps-session-warnings.md` — Keep lost status and permission warnings through Rename.
 - [complete] `cancelled-composition-and-literal-prompts.md` — Keep returned and recalled messages literal after cancelling composition.
-- [landing 620ba2] `host-identity-and-retry-guidance.md` — Explain duplicate host IDs and pin the existing Retry schedule.

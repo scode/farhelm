@@ -64,3 +64,25 @@ original refresh count and an ID whose quoted form exceeds the normal error leng
 I addressed the wording review's nine findings locally. The advice now distinguishes SSH hosts, makes removal
 conditional on Hosts showing the same conflict and tells you to retry if you keep the entry. In saved messages I used
 “sandbox or container” to describe what gets deleted. Hosts itself names the specific menu command.
+
+### Landing
+
+This was the only plan in the round. Since it started, the Claude work changed how Farhelm handles late session updates,
+and other changes affected the launcher and Settings. None changed which host holds an ID or the Retry schedule. I kept
+both sides of the TODO and decision history edits.
+
+The independent cross-plan and full spec reviews found one comment to correct. The host menu also opens from the rail. I
+verified that route locally and corrected the comment. The instructions already point to a valid route, so I left the
+wording alone.
+
+All 1,079 selected tests passed on Linux x86-64, including the current holder on all three surfaces, setup and Update,
+the Podman messages and Retry. No selected test skipped at runtime. Run `fbcc3065-47d4-4429-a2cc-7133560cd574` used
+`python3 scripts/record-test-run.py` with four test slots and no retries at `af30c22e`, the tree at `02fe97eb`. I reused
+that run at `96cbef82` because only the comment changed.
+
+`cargo nextest run --locked -p farhelm-helm -p farhelm-gui --lib -E 'test(/^hosts::/) | test(/^session_pane::unavailable/) | test(/^manager::tests::/) | test(/^environment::podman_probe::/) | test(duplicate) | test(registration) | test(twin) | test(identity) | test(retry_on_a_connected_host) | test(unverified)'`
+
+Rust and changed Markdown formatting, whitespace, TODO, instruction, changelog and test delay checks passed. I checked
+Rust formatting and whitespace again on the comment edit. The final `scripts/spec-for check` found 370 warnings and no
+errors. I skipped unrelated runtime suites and screenshots because the rebase changed no executable behavior or
+displayed text from the reviewed PRs.

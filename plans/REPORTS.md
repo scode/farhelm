@@ -10,3 +10,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`marked-session-clicks`](reports/marked-session-clicks.report.md) landed 2026-12-31 in #7498: Require a fresh click when marked session actions change.
 - [`agent-prompt-path-and-retry`](reports/agent-prompt-path-and-retry.report.md) landed 2026-12-31 in #7495: Document local prompt files and retries after lost replies.
 - [`settings-save-and-warning-feedback`](reports/settings-save-and-warning-feedback.report.md) landed 2026-12-31 in #7502: Keep credential delivery warnings visible and clarify Settings feedback.
+- [`host-identity-and-retry-guidance`](reports/host-identity-and-retry-guidance.report.md) landed 2026-12-31 in #7501, #7504: Explain duplicate host IDs and pin the existing Retry schedule.
