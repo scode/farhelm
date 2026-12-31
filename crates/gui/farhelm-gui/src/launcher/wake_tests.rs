@@ -687,6 +687,241 @@ fn yolo_source_dispatched<'a>(
 
 const RESUME_SOURCE: &str = "/api/hosts/9/resume";
 
+/// A stale answer must not even start the permanent host write. Watch it alongside both lifecycle
+/// routes and ordinary creates so a mistaken change of operation can't look like a refusal.
+fn yolo_operations(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> Vec<FakeCommand> {
+    answer_except(helm, cx, |command| {
+        command.path == "/api/sessions"
+            || [
+                "/resume",
+                "/restart",
+                "/replace",
+                "/stop",
+                "/yolo-without-asking",
+            ]
+            .iter()
+            .any(|suffix| command.path.ends_with(suffix))
+    })
+}
+
+/// Each stage needs the preceding reply. An early launch alongside Resume would bypass the wake guard.
+fn only_operation(helm: &mut FakeHelm, cx: &mut VisualTestContext, path: &str) -> FakeCommand {
+    let sent = yolo_operations(helm, cx);
+    let [one]: [FakeCommand; 1] = sent.try_into().unwrap_or_else(|sent| {
+        panic!(
+            "expected only {path}, got {sent:?}, refusal {:?}",
+            shown_refusal(cx)
+        )
+    });
+    assert_eq!(one.path, path);
+    one
+}
+
+/// Vary only which frame receives the click. Both paths have the same sleeping host in the store.
+fn answer_on_sleep(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    host: &HostView,
+    phase: &str,
+    button: &'static str,
+    shown: bool,
+) {
+    // Present the question before dispatch. Inline prompts ignore answers to a frame still being drawn.
+    crate::test_support::show_next_frame(cx);
+    assert!(label(cx, button).is_some());
+    assert!(!name_of(cx, "launcher-launch").unwrap().contains(phase));
+    if shown {
+        publish_host(helm, cx, host);
+        crate::test_support::show_next_frame(cx);
+        assert!(name_of(cx, "launcher-launch").unwrap().contains(phase));
+        click(cx, button);
+    } else {
+        click_across_change(cx, host, button);
+        crate::test_support::show_next_frame(cx);
+        assert_published_host(cx, host);
+    }
+}
+
+/// Stopping the source is already part of Restart and Replace. Waking its host is a separate
+/// consequence that must have been visible when the user answered, even for Stop asking.
+#[gpui::test]
+fn source_yolo_answers_wake_only_a_host_shown_asleep(cx: &mut TestAppContext) {
+    for sleeping in sleeping_hosts() {
+        for restart in [false, true] {
+            for button in [
+                "prompt-confirm",
+                "prompt-alternative-0",
+                "prompt-alternative-1",
+            ] {
+                for shown in [false, true] {
+                    source_answer_on_sleep(
+                        &mut cx.new_app(),
+                        sleeping.clone(),
+                        restart,
+                        button,
+                        shown,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Follow a shown wake through reconnection to check the answer survives the new incarnation.
+/// For an unseen wake, the refreshed form must explain how to try the same operation again.
+fn source_answer_on_sleep(
+    cx: &mut TestAppContext,
+    (kind, asleep, phase): (&str, HostStateView, &str),
+    restart: bool,
+    button: &'static str,
+    shown: bool,
+) {
+    let (route, verb) = if restart {
+        ("/api/sessions/a/restart", "\"Stop and restart\"")
+    } else {
+        ("/api/sessions/a/replace", "Replace")
+    };
+    let (mut helm, cx, mut host) = source_launcher(cx, kind, route, |window, cx| {
+        if restart {
+            super::entry::open_restart_with("a", window, cx)
+        } else {
+            super::entry::open_replace_with("a", window, cx)
+        }
+    });
+    click(cx, "launcher-launch");
+    let first = only_operation(&mut helm, cx, route);
+    refuse_for_yolo(&mut helm, cx, first.id);
+    host.state = asleep;
+    answer_on_sleep(&mut helm, cx, &host, phase, button, shown);
+    if !shown {
+        assert!(yolo_operations(&mut helm, cx).is_empty());
+        assert!(label(cx, "launcher-host-name").unwrap().ends_with(phase));
+        let warning = shown_refusal(cx).unwrap();
+        assert!(warning.ends_with(&format!("Launching would have woken the host. Review the current setup and press {verb} again.")), "{warning}");
+        assert_eq!(
+            super::view_tests::draft(cx).agent.permissions,
+            Some(farhelm_proto::LaunchPermission::Yolo)
+        );
+        return;
+    }
+    if button == "prompt-alternative-1" {
+        let write = only_operation(&mut helm, cx, "/api/hosts/9/yolo-without-asking");
+        helm.reply(write.id, 200, Some(json!({})));
+        settle(cx);
+    }
+    let resume = only_operation(&mut helm, cx, RESUME_SOURCE);
+    helm.reply(resume.id, 200, None);
+    settle(cx);
+    assert!(yolo_operations(&mut helm, cx).is_empty());
+    host.incarnation += 1;
+    host.state = connected_as(&host);
+    publish_host(&mut helm, cx, &host);
+    let body = only_operation(&mut helm, cx, route).body.unwrap();
+    let guarded = button == "prompt-alternative-0";
+    assert_eq!(body["confirm_yolo"], !guarded, "{body}");
+    let agent = if restart {
+        &body["with"]
+    } else {
+        &body["with"]["launch"]
+    };
+    assert_eq!(
+        agent["permissions"],
+        if guarded { "guarded" } else { "yolo" },
+        "{body}"
+    );
+}
+
+/// While models are outstanding Guarded only edits the draft. In every launcher mode the edit
+/// must cancel the pick, even when the sleeping host hasn't been drawn yet.
+#[gpui::test]
+fn guarded_cancels_a_waiting_template_without_waking(cx: &mut TestAppContext) {
+    for sleeping in sleeping_hosts() {
+        for mode in ["new", "clone", "restart", "replace"] {
+            for shown in [false, true] {
+                guarded_during_catalog_retry(&mut cx.new_app(), sleeping.clone(), mode, shown);
+            }
+        }
+    }
+}
+
+/// Fail the initial catalog read so the user can launch, then hold the retry open across
+/// the Guarded click. The late reply must not apply the template's Low effort over Medium.
+fn guarded_during_catalog_retry(
+    cx: &mut TestAppContext,
+    (kind, asleep, phase): (&str, HostStateView, &str),
+    mode: &str,
+    shown: bool,
+) {
+    use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchPermission};
+    let (mut helm, cx) = super::replace_with_tests::window_with_marked_template(
+        cx,
+        session("a"),
+        farhelm_proto::launcher::TemplateFields {
+            effort: Some(Some(LaunchEffort::Low.into())),
+            ..Default::default()
+        },
+    );
+    let mut host: HostView =
+        serde_json::from_value(fixture_hosts(&[0, 8]).entries[1].value.clone()).unwrap();
+    host.kind = kind.into();
+    host.state = connected_as(&host);
+    publish_host(&mut helm, cx, &host);
+    assert!(cx.update(|window, cx| match mode {
+        "new" => super::entry::open_new(window, cx),
+        "clone" => super::entry::open_clone("a", window, cx),
+        "restart" => super::entry::open_restart_with("a", window, cx),
+        "replace" => super::entry::open_replace_with("a", window, cx),
+        _ => unreachable!(),
+    }));
+    settle(cx);
+    super::folder_default_tests::edit_draft(cx, |draft| {
+        if matches!(mode, "new" | "clone") {
+            draft.choose_host(host.id, "~".into());
+            draft.edit_folder("/work".into());
+            let _ = draft.choose_harness(LaunchHarness::Codex, None, None);
+            draft.choose_permissions(Some(LaunchPermission::Yolo));
+        }
+        draft.choose_effort(Some(LaunchEffort::Medium));
+    });
+    super::view_tests::answer_catalog(&mut helm, cx, None);
+    click(cx, "launcher-launch");
+    let route = match mode {
+        "restart" => "/api/sessions/a/restart",
+        "replace" => "/api/sessions/a/replace",
+        _ => "/api/sessions",
+    };
+    let first = only_operation(&mut helm, cx, route);
+    refuse_for_yolo(&mut helm, cx, first.id);
+    super::view_tests::click_in_body(cx, "launcher-catalog-retry");
+    crate::test_support::keys(cx, crate::actions::QUICK_LAUNCH_CHORD);
+    let reads = answer_except(&mut helm, cx, |c| c.path.ends_with("launch-catalog"));
+    let [catalog] = &reads[..] else {
+        panic!("expected one retry, got {reads:?}")
+    };
+    assert!(
+        super::view_tests::read(cx, |launcher, _, _| launcher.has_waiting_template()),
+        "the template must be waiting for models on {kind} in {mode}"
+    );
+    host.state = asleep;
+    answer_on_sleep(&mut helm, cx, &host, phase, "prompt-alternative-0", shown);
+    assert_eq!(
+        name_of(cx, "launcher-note").as_deref(),
+        Some("Template not applied because you changed the setup."),
+        "{kind} {mode} shown={shown}"
+    );
+    assert_eq!(
+        super::view_tests::draft(cx).agent.permissions,
+        Some(LaunchPermission::Guarded)
+    );
+    assert!(yolo_operations(&mut helm, cx).is_empty());
+    helm.reply(catalog.id, 200, Some(json!([])));
+    settle(cx);
+    let draft = super::view_tests::draft(cx);
+    assert_eq!(draft.agent.permissions, Some(LaunchPermission::Guarded));
+    assert_eq!(draft.agent.effort, Some(LaunchEffort::Medium));
+    assert!(yolo_operations(&mut helm, cx).is_empty());
+}
+
 /// Leave source lifecycle traffic unanswered while draining independent reads.
 fn source_commands(
     helm: &mut FakeHelm,

@@ -92,14 +92,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Sleeping-host YOLO answers in Restart with…/Replace with… and waiting templates.** In Restart with… and Replace
-  with… on a Tensorlake sandbox or Podman container, if the host falls asleep right before clicking a YOLO or Guarded
-  answer in the inline "Confirm YOLO launch" prompt (before the form updates to show the host asleep), stop without
-  waking, refresh the form to show the sleeping host with the wake explanation, and wait for a fresh press. Also fix
-  clicking the Guarded button on a sleeping host while a picked template is waiting for the model list so it switches
-  Permissions to Guarded right away, drops the waiting template with the usual message, and neither wakes nor launches
-  (matching connected hosts). From plan `claude-conversation`. Plan: `plans/queue/sleeping-host-yolo-answers.md`.
-
 - **Guard blank credential replacement saves, preserve and label delivery warnings, and disable editor Save buttons
   during Settings save loops.** In Settings → Credentials, disable Save while a replacement token is empty or
   whitespace-only (rejecting blank replacements in the GUI while keeping the helm API's empty-replacement rule intact),

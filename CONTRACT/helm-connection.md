@@ -383,6 +383,7 @@ test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_an_
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_waits_for_the_template_repair_to_be_shown,
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::restart_with_wakes_only_a_host_shown_asleep,
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::replace_with_wakes_only_a_host_shown_asleep,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::source_yolo_answers_wake_only_a_host_shown_asleep,
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_long_host_name_leaves_its_phase_on_screen, review
 
 ### R-NX2GG: Stale controls the helm will refuse

@@ -79,8 +79,8 @@ pub struct YoloAsk {
     warning: Option<String>,
     /// The launch shown with this question. The host write can start it only while it still matches.
     shown: Option<ShownYoloLaunch>,
-    /// A waiting template blocks the launch but still allows a Guarded edit.
-    /// Bind that edit to the connection the launcher showed, too.
+    /// Bind every one-off answer on a connected host to the connection shown, including a Guarded
+    /// edit that cancels a waiting template. That edit needs no connection on a sleeping host.
     shown_connection: Option<u64>,
 }
 
@@ -395,8 +395,10 @@ impl Launcher {
 
     /// A one-off answer can reach the old button before a redraw. R-45WFZ covers changes the prompt has drawn.
     /// Only the launcher can check whether the host now needs waking.
-    /// Compare before switching to Guarded so a stale press leaves the draft alone. The permanent answer checks
-    /// the whole launch before both the write and the retry.
+    /// Check before switching to Guarded so a refused launch leaves the draft alone. When a template
+    /// waits, the Guarded handler cancels it and returns before submitting. That edit cannot wake
+    /// the host even if it fell asleep before redraw. The permanent answer checks the whole launch
+    /// before both the write and the retry.
     fn accepts_yolo_destination(
         &mut self,
         ask: &YoloAsk,
@@ -437,7 +439,7 @@ impl Launcher {
             }
             return false;
         }
-        if self.ends_a_run()
+        if edit_only
             || !self.press_wakes(cx)
             || matches!(&ask.shown, Some(ShownYoloLaunch::Wake(wake)) if &wake.install == target.installation())
         {
@@ -806,7 +808,7 @@ fn stale_launcher_answer(
             // closed.
             launcher.pressed = true;
             launcher.note = None;
-        } else if !launcher.ends_a_run() && launcher.press_wakes(cx) {
+        } else if launcher.press_wakes(cx) {
             // A newly sleeping host changes what the answer would do even when every
             // setting remains as the user left it.
             launcher.note = Some(super::Note::StaleAnswer(StaleAnswer::Wake));
