@@ -52,3 +52,27 @@ found that reviewing the launcher alone would miss the import promise. I added t
 verified that the launcher alone now selects it. I also checked the client documentation against the server’s response
 and cancellation rules and linked them in the comment. I verified these last corrections locally. No in-app wording
 changed, so I skipped the user-facing text review.
+
+### Landing
+
+The launcher and Settings also changed in this round. The rebase kept the checks for a changed launch form alongside the
+check that an import invalidates an old recipe message. Saving a credential still leaves its delivery warning alone. No
+further fix was needed.
+
+This round covered approval and dictation controls, recipe imports, Mac removal advice, launcher setup, marked actions,
+CLI prompt paths and retries, and Settings feedback. I ran full independent spec reviews on each rebased plan and
+checked how the changes work together, including the Claude work on main.
+
+On Linux x86-64, `python3 scripts/record-test-run.py` recorded two runs of
+`cargo nextest run --locked -p farhelm-supervisor -p farhelm-gui --lib -E '<selection>'` with four slots and no retries.
+The first passed 3,164 tests at `bc1cf4b5` (run `77397d34-388d-4e55-9790-4f4e453e532e`). After the landing fixes I reran
+the selection and added permission Copy, steering and chat questions. All 3,270 passed at `aed379d0`, the same tree as
+`04224be1` (run `210e074d-c9fb-43fb-a439-078cff66e761`). No selected test skipped at runtime. The final selection was
+
+`test(/^installation::/) | test(/^settings::/) | test(/^launcher::/) | test(/^operations::/) | test(/^session_list::bulk/) | test(/^session_list::marking_tests::/) | test(/^approvals::/) | test(/^session_pane::/) | test(/^voice::/) | test(/^focus/) | test(/^layers::/) | test(enter_on_a_recent_setup) | test(approval) | test(dictation) | test(credential_delivery) | test(recording) | test(return_focus) | test(permission_copy) | test(steering) | test(/^direct_agent::tests::questions::/)`
+
+The final tree passed `git diff --check`, `cargo fmt --all -- --check`, `dprint check` on changed Markdown, the test
+delay, instruction, TODO and changelog checks and `scripts/spec-for check` (370 warnings, no errors). I used no earlier
+test results in place of these runs. I skipped unrelated suites and screenshots because the fixes concern input timing
+and a warning outside the captured scenes. The Mac change is advice only, so I didn’t install or reboot. The CLI plan
+changed only written rules.
