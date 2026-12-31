@@ -198,7 +198,7 @@ impl Query {
             _ if self.failure.is_some() => Ok(()),
             Frame::Loaded { .. }
             | Frame::LoadFailed { .. }
-            | Frame::OpenFailed
+            | Frame::OpenFailed { .. }
             | Frame::Catalog { .. }
             | Frame::Mode { .. } => {
                 if let Frame::Catalog { clear, active, .. } = &frame {

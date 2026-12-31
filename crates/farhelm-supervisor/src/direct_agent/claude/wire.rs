@@ -136,7 +136,9 @@ pub(super) enum Frame {
     LoadFailed {
         reason: String,
     },
-    OpenFailed,
+    OpenFailed {
+        reason: Option<String>,
+    },
     Catalog {
         version: Option<String>,
         active: Option<String>,
@@ -323,7 +325,16 @@ mod tests {
                     cwd: Some("/work".into()),
                 },
             ),
-            (r#"{"v":1,"type":"open_failed"}"#, Frame::OpenFailed),
+            (
+                r#"{"v":1,"type":"open_failed"}"#,
+                Frame::OpenFailed { reason: None },
+            ),
+            (
+                r#"{"v":1,"type":"open_failed","reason":"folder"}"#,
+                Frame::OpenFailed {
+                    reason: Some("folder".into()),
+                },
+            ),
             (
                 r#"{"v":1,"type":"load_failed","reason":"missing"}"#,
                 Frame::LoadFailed {

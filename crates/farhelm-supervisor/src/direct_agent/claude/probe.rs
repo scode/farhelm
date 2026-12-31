@@ -3,7 +3,7 @@
 //! the old session. This exchange has no place in the live input journal.
 
 use super::super::driver::LaunchPlan;
-use super::setup;
+use super::setup::{self, FOLDER};
 use super::wire::{self, Frame};
 use crate::bounded_command::GroupChild;
 use crate::direct_agent::probe;
@@ -18,7 +18,6 @@ use tokio::time::{Duration, Instant, timeout_at};
 const OUTPUT_CAP: usize = 64 * 1024;
 
 const INVALID: &str = "Couldn't check Claude on the session host. Check that the launch command can run Node.js 20 or later.";
-const FOLDER: &str = "Claude couldn't verify the selected folder on the session host.";
 const NPM: &str =
     "Couldn't find the global npm installation. Install Node.js with npm on the session host.";
 

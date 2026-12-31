@@ -168,13 +168,32 @@ async function lookup(sdk, c) {
   }
 }
 
+/** Only the wrapped process can check which folder and home the SDK
+ * will see. Verify the supervisor's binding before importing anything
+ * and again before query, without reporting the user's home. */
+function boundFolder(cwd) {
+  try {
+    const home = process.env.HOME;
+    if (!home || !isAbsolute(home) || cwd === "/" || process.cwd() !== cwd || realpathSync(cwd) !== cwd) return false;
+    // Node caches cwd(). A rename followed by a new folder at the
+    // approved path would leave the process in the old one.
+    const actual = statSync(".", { bigint: true });
+    const approved = statSync(cwd, { bigint: true });
+    if (actual.dev !== approved.dev || actual.ino !== approved.ino) return false;
+    const resolved = realpathSync(home);
+    return statSync(resolved).isDirectory() && resolved !== cwd && !resolved.startsWith(cwd + "/");
+  } catch {
+    return false;
+  }
+}
+
 /** Readiness ends before opening a Query. No prompt or launch policy
  * travels on this pipe, even for a Restart of a running conversation. */
 async function probe(c) {
   let reason = "folder";
   try {
-    const cwd = realpathSync(c.cwd);
-    if (cwd === "/" || cwd !== c.cwd) throw Error();
+    const cwd = c.cwd;
+    if (!boundFolder(cwd)) throw Error();
     reason = "npm";
     const path = inspect(installed("npm", cwd), ["root", "-g"]);
     if (!isAbsolute(path) || /[\x00-\x1f]/.test(path)) throw Error();
@@ -447,6 +466,7 @@ async function events() {
 
 async function run() {
   let sdk;
+  let folder;
   for await (const c of commands()) {
     if (stopping) break;
     if (!sdk) {
@@ -455,6 +475,11 @@ async function run() {
         return stop(0);
       }
       if (c.op !== "load") throw Error();
+      if (!boundFolder(c.cwd)) {
+        write({ type: "load_failed", reason: "folder" });
+        return stop(1);
+      }
+      folder = c.cwd;
       let loaded;
       try {
         loaded = await load(c.root);
@@ -467,6 +492,10 @@ async function run() {
       write({ type: "loaded", version: loaded.version, ...await lookup(sdk, c) });
     } else if (!live) {
       if (c.op !== "open" || !isAbsolute(c.cli) || !["auto", "bypassPermissions"].includes(c.mode)) throw Error();
+      if (c.cwd !== folder || !boundFolder(folder)) {
+        write({ type: "open_failed", reason: "folder" });
+        return stop(1);
+      }
       opening = true;
       live = sdk.query({
         prompt: prompts(),
