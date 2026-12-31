@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`resize-scrollback-surplus`](reports/resize-scrollback-surplus.report.md) landed 2026-12-29 in #7264, #7269: Stop blank-screen clears from evicting resize scrollback surplus and cap live resize surplus at 1,000,000 cells.
 - [`ctrl-c-cancel-turn-commands`](reports/ctrl-c-cancel-turn-commands.report.md) landed 2026-12-29 in #7270: Keep Ctrl+C from cancelling a chat turn while a minimized blocking question still shows on screen.
 - [`replace-readonly-prompt-box`](reports/replace-readonly-prompt-box.report.md) landed 2026-12-29 in #7253, #7258: Keep a chat session's prompt box read-only while Replace is in flight, timed out, or waiting on its inline YOLO confirmation.
 - [`quit-tunnel-warning-timer`](reports/quit-tunnel-warning-timer.report.md) landed 2026-12-29 in #7265, #7266, #7267: Keep safe focus return when a card tunnel warning expires behind Quit, expires before its first paint, or uncovers a newly destructive control.
