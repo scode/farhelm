@@ -87,12 +87,13 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
   is offered; detail); other permission actions appear only when the harness can represent them; the Command tab offers
   none.
 - R-1EK0W: Bash and Zsh appear in a Shells group after the agent chips and in their own search group; typing `bash` or
-  `zsh` preselects it, Enter picks it, a second Enter launches.
+  `zsh` preselects it, and typing `shell` or `terminal` offers both with Bash preselected (a custom agent or model with
+  exactly that ID comes first); Enter picks it, a second Enter launches.
 - R-5N5HH: An exact family word in launcher search preselects its latest model (first matching owning harness if none
   chosen). A word naming both an agent (registration ID for custom agents) and a family picks the agent when none is
   selected; a shell or an agent no longer offered counts as none.
-- R-1BKS4: `name:foo` sets the whole value as the session name; `host:foo` filters hosts and `host:local` picks the
-  helm-local host even if aliased; its default label is `Local (this machine)`.
+- R-1BKS4: `name:foo` sets the whole value as the session name; `host:foo` filters hosts and offered new environments,
+  and `host:local` picks the helm-local host even if aliased; its default label is `Local (this machine)`.
 - R-CZ78B: Unmatched unlabelled search text offers one visible Set session name row; accepting it sets the name and
   clears the box without launching.
 - R-EDRXC: Beyond R-CZ78B, unmatched text that starts with an unknown label also gets the name row, and search text
@@ -100,11 +101,11 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 - R-P3FVM: Beyond R-CZ78B, accepting a host search action also clears the search without launching.
 - R-17G3N: Accepting a search result applies it and clears the box while keeping focus there, except Custom moves focus
   to its flags editor.
-- R-PZ31S: Scoped queries with no results show a live reason (missing name, no match, pending list, empty template
-  catalog, folder or setup history not read, or repository owner/repo form); on the Agent tab, an unmatched effort or
-  permission query with no offered row asks for a harness first when none is chosen, and an effort word waits for a
-  model list its agent still needs (detail). On a failed or offline folder read suggest typing a path only when the
-  folder can change.
+- R-PZ31S: Scoped queries with no results show a live reason (missing name, no match, a setting the chosen agent or tab
+  lacks (detail), pending list, empty template catalog, folder or setup history not read, or repository owner/repo
+  form); on the Agent tab, an unmatched effort or permission query with no offered row asks for a harness first when
+  none is chosen, and an effort word waits for a model list its agent still needs (detail). On a failed or offline
+  folder read suggest typing a path only when the folder can change.
 - R-VPVPC: Invalid `gh:` input cannot launch a hidden existing directory.
 - R-ZN25R: Host, installation, destination, title, title auto-numbering state, agent or observed configuration changes
   invalidate an undispatched checkout preview; late responses cannot restore it or steal focus.
@@ -376,10 +377,26 @@ parenthesized suffix of its agent name. Otherwise put the group behind them. Kee
 highlight the first usable match beyond the suffix. Show unavailable folder picks disabled. Registered custom agents and
 shells have groups of their own and do not count here. `harness:` queries are unaffected.
 
+A built-in agent also matches its full product name (`claude code`, `muse code`), and both shells match `shell` and
+`terminal`, only when the query is the whole word or phrase, in any case. Matching a fragment would put a shell ahead of
+a folder, model or effort the letters were meant for. An exact agent label, custom-agent registration ID or model ID is
+preselected before a product-name or shell alias. Saved folders and recent setups also match their path with the home
+folder written as `~`. Under `recent:`, every whitespace-separated word of the query must match something the setup
+saves or its row shows, in any order: destination (stored or `~`-abbreviated), host with its phase or placement/recipe,
+agent (label, product name, `shell` for Bash and Zsh, or custom-agent ID and current display name), wrapper prefix,
+retired container marker, and — for non-shell setups (R-8TXJ4) — model, effort and effective permission (including a
+default permission). Unlabelled text matches setups only by destination, agent and model, so effort and permission words
+keep their own rows. Search compares the stored text, never its escaped form.
+
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::model_rows_follow_the_chosen_agent,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::effort_rows_follow_the_agent_and_its_model,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::templates_are_offered_only_under_tl,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::recent_setups_match_their_place_agent_and_model,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::recent_words_describe_one_setup_in_any_order,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::recent_shells_match_only_their_visible_shell_words,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::an_environment_setup_names_its_own_placement,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::whole_aliases_yield_to_exact_ids,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::alias_fragments_do_not_preempt_other_choices,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::suffix_only_setups_yield_to_agents_with_either_folder_policy,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::the_first_usable_match_beyond_the_suffix_wins_without_reordering_history,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::enter_on_farhelm_only_changes_projects_for_a_match_beyond_the_suffix,
@@ -410,7 +427,7 @@ test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_permission_equa
 
 ### R-1EK0W: The Shells group
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::whole_aliases_yield_to_exact_ids,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::exact_bash_word_picks_and_launches_without_agent_options,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::exact_zsh_word_picks_and_launches_without_agent_options,
 review
@@ -434,8 +451,14 @@ test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::agent_and_model_words_
 
 ### R-1BKS4: `name:` and `host:`
 
+The new environments are the Host picker's (R-W2PMD), found by the names it shows and listed after the hosts. Taking one
+does what picking it there does.
+
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::name_and_host_labels_offer_only_their_own_rows,
-review
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::host_search_appends_the_offered_environments,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::host_search_picks_a_new_environment,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_withdrawn_environment_preserves_the_query,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::replace_refuses_a_new_environment_from_search, review
 
 ### R-CZ78B: Set session name
 
@@ -478,6 +501,11 @@ harness first when none is chosen (R-6HS4Y says when an agent no longer offered 
 chosen there that offers efforts, an effort word or `effort:` query with no offered row says, until the model list is
 read, that the efforts are loading or could not be loaded. Such a word offers no session name meanwhile (R-CZ78B).
 
+When the chosen agent or tab lacks the setting, the reason says so, even while the model list loads: `model:` over an
+agent that takes no model, `effort:` over an agent or shell that takes none, `perms:` over a shell, and `effort:` on the
+Command tab. On the Command tab `perms:` points to that tab's own YOLO choice. `model:` over a shell, over an agent no
+longer offered, or on the Command tab says that no model matches, since it searches every agent's models (R-5N5HH).
+
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::empty_results_say_why_and_warn_only_on_a_miss,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::a_fixed_folder_suppresses_only_the_path_advice,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::an_empty_template_catalog_is_not_a_search_miss,
@@ -485,6 +513,7 @@ test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::choice_words_before_a_
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_scoped_miss_says_why_and_enter_changes_nothing,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::choice_words_treat_a_retired_agent_as_none_but_not_a_shell,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::a_model_miss_names_the_model_field_only_where_there_is_one,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::empty_scopes_explain_unavailable_settings,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::effort_words_wait_for_the_model_list,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::only_an_awaited_effort_word_is_held_back_from_the_name_row,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::an_unread_history_is_not_a_miss,

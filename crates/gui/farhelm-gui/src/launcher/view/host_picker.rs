@@ -84,7 +84,7 @@ pub(super) struct HostPicker {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum HostChoiceId {
+pub(super) enum HostChoiceId {
     Existing(i64),
     New(ProviderKind),
 }
@@ -311,7 +311,12 @@ impl Launcher {
 
     /// Resolve the pick against the live menu. A row that vanished while the list was open cannot take a new target
     /// merely because that target now occupies its old position.
-    fn pick_host_choice(&mut self, id: HostChoiceId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_host_choice(
+        &mut self,
+        id: HostChoiceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.browse_pending() || self.hook_save_holds_form(cx) {
             return;
         }
@@ -549,7 +554,7 @@ fn host_words(id: impl Into<gpui::ElementId>, host: &HostView) -> HostSentence {
 }
 
 /// Use the same environment mark the sidebar shows after a successful launch into this provider.
-fn environment_mark(provider: ProviderUi, ink: theme::Token) -> impl IntoElement {
+pub(super) fn environment_mark(provider: ProviderUi, ink: theme::Token) -> impl IntoElement {
     svg()
         .path(provider.mark().path())
         .size(px(MARK))

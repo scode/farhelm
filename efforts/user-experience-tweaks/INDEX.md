@@ -14,7 +14,7 @@
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (2)
 - [Launch templates](#launch-templates) (1)
-- [Launcher](#launcher) (24)
+- [Launcher](#launcher) (20)
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (5)
 - [Requests and approvals](#requests-and-approvals) (2)
@@ -275,25 +275,9 @@
   `opus` in the launcher preselects 'Set session name: opus'; `claude opus` and `opus high` do the same with or without
   an agent (`launcher/search.rs:867`).
 
-- [`search-empty-message-names-missing-control.md`](search-empty-message-names-missing-control.md) — `model:` with Grok
-  or a shell, `effort:` with Cursor, OpenCode or Grok and `perms:yolo` on the Command tab say 'No ... matches', although
-  the agent or tab has no such setting (`launcher/search.rs:968`).
-
-- [`host-search-cannot-find-new-environments.md`](host-search-cannot-find-new-environments.md) — Typing `host:sandbox`
-  or `host:container` in the launcher answers 'No host matches', while the Host picker in the same form lists New
-  sandbox and New container (`launcher/search.rs:670`).
-
-- [`recent-search-misses-words-on-row.md`](recent-search-misses-words-on-row.md) — `recent:` finds nothing for an
-  effort, permission, recipe or `~/` path printed on the row, or for two words such as `codex widgets`
-  (`launcher/search.rs:843`).
-
 - [`recent-list-leaves-out-setups-unsaid.md`](recent-list-leaves-out-setups-unsaid.md) — The Recent list shows only this
   folder's setups plus any repository or sandbox setup, cut to three; nothing says more exist or mentions `recent:`, and
   a narrow window shows no list (`launcher/recents.rs:177`).
-
-- [`agent-search-misses-common-names.md`](agent-search-misses-common-names.md) — The launcher's search knows agents only
-  by their short label, so `claude code`, `shell` and `terminal` preselect 'Set session name' and no agent is chosen
-  (`launcher/search.rs:510`).
 
 - [`command-box-omits-name-label.md`](command-box-omits-name-label.md) — Typing `website` to name a session offers only
   a saved folder or recent setups if one contains the word; 'Set session name' is missing and the launcher never

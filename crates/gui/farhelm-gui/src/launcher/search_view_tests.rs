@@ -1289,6 +1289,84 @@ fn the_command_field_shows_a_searchable_short_host_example(cx: &mut TestAppConte
     assert_eq!(draft(cx).host, Some(2));
 }
 
+/// An accidental launch can use either route, depending on whether it ran before
+/// or after the provider pick changed the destination.
+fn assert_no_launch(helm: &mut farhelm_helm_client::fake::FakeHelm, cx: &mut VisualTestContext) {
+    let sent = super::environment_launch_tests::answer_except(helm, cx, |command| {
+        matches!(
+            command.path.as_str(),
+            "/api/sessions" | "/api/environment-sessions"
+        )
+    });
+    assert!(sent.is_empty(), "unexpected launch: {sent:?}");
+}
+
+/// Picking a provider from search must enter the same environment as the Host menu.
+/// The next word belongs in the cleared search field, without starting the session.
+#[gpui::test]
+fn host_search_picks_a_new_environment(cx: &mut TestAppContext) {
+    let (mut helm, cx) = super::environment_launch_tests::window_with(
+        cx,
+        super::launch_tests::command_draft(),
+        fixture_hosts(&[0]),
+        super::environment_launch_tests::plain_preferences(),
+    );
+    // Finish the initial reads with a runnable command so a stray Enter could launch it.
+    assert_no_launch(&mut helm, cx);
+    assert!(search_focused(cx));
+    type_in(cx, "host:container");
+    assert_eq!(
+        option_name(cx, 0).as_deref(),
+        Some("New container · experimental")
+    );
+    keys(cx, "enter");
+    assert_eq!(
+        draft(cx).target,
+        Some(super::environment_tests::container("web", 1))
+    );
+    assert!(search_text(cx).is_empty());
+    assert!(search_focused(cx));
+    assert!(!results_shown(cx));
+    assert_no_launch(&mut helm, cx);
+}
+
+/// Losing the last host withdraws the Host menu's environment offers too. A click
+/// on the previous frame must preserve the query and explain why it did nothing.
+#[gpui::test]
+fn a_withdrawn_environment_preserves_the_query(cx: &mut TestAppContext) {
+    let (mut helm, cx) = new_launcher(cx);
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    settle(cx);
+    assert!(search_focused(cx));
+    type_in(cx, "host:sandbox");
+    assert!(option_name(cx, 0).is_some_and(|name| name.starts_with("New sandbox")));
+    let row = search_option(cx, 0);
+    let at = test_support::center(cx, row);
+    cx.update(|window, cx| {
+        withdraw_presented_choice::<HostView>("1", cx);
+        test_support::click_before_redraw(at, window, cx);
+    });
+    settle(cx);
+    assert_stale_choice(cx, "host:sandbox");
+    assert!(draft(cx).target.is_none());
+    assert_no_launch(&mut helm, cx);
+}
+
+/// Replace holds the host even when the proposed destination would be new.
+#[gpui::test]
+fn replace_refuses_a_new_environment_from_search(cx: &mut TestAppContext) {
+    let source = super::draft_tests::session(codex(None, None, None));
+    let (_helm, cx) = launcher_on(cx, LaunchDraft::replace_with("a", &source, Some(1)));
+    assert!(search_focused(cx));
+    type_in(cx, "host:sandbox");
+    keys(cx, "enter");
+    assert_eq!(
+        name_of(cx, "launcher-search-refusal").as_deref(),
+        Some("You can't change the host during a replace.")
+    );
+    assert!(draft(cx).target.is_none());
+}
+
 /// A host result can be withdrawn between paint and click. In a narrow launcher the old popover must close so the
 /// inline warning is visible, with the query and destination still intact.
 #[gpui::test]

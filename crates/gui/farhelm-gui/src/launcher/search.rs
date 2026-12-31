@@ -7,9 +7,9 @@
 //! `finish_search_results`, `empty_search_message`, `default_search_index`, `grouped_search_results`) at reference
 //! commit `24bc0580`. Here's the TLDR:
 //!
-//! - **One choice at a time.** A query is never split into words: it offers rows, and accepting one makes one change
+//! - **One choice at a time.** A query offers rows, and accepting one makes one change
 //!   and clears the box, so a whole setup is built word, Enter, word, Enter. A spaced phrase (`smart approve`) is
-//!   matched whole.
+//!   matched whole, except under `recent:` where separate words can describe different parts of one setup.
 //! - **Labels.** Only the first colon can end a label, and only the known labels count, case-insensitively: `name:`,
 //!   `host:`, `harness:`, `model:`, `effort:`, `perms:`, `folder:`, `recent:`, `gh:` and `tl:`. Anything else before
 //!   the first colon leaves the whole query unlabelled, so `vendor:model:v2` still finds that model.
@@ -46,10 +46,10 @@ use farhelm_proto::launcher::{
 };
 use farhelm_proto::session_requests::{LaunchHistoryEntry, LaunchHistoryReply};
 use farhelm_proto::ui_channel::HostView;
-use farhelm_proto::{GithubRepo, LaunchEffort, LaunchHarness, LaunchPermission};
+use farhelm_proto::{GithubRepo, LaunchEffort, LaunchHarness, LaunchPermission, ProviderKind};
 use gpui::{ElementId, SharedString};
 
-use super::draft::{Tab, harness_label, repo_identifier};
+use super::draft::{Tab, harness_label, joined, repo_identifier};
 use super::model::OLDER_MODELS;
 use super::recents::{
     RecentFilter, destination_label, placement, ranked, retired_setup, selection_summary,
@@ -58,10 +58,13 @@ use super::view::{HostLabel, host_name_with_phase};
 use super::words::{
     EXPERIMENTAL_BADGE, EXPERIMENTAL_HINT, HARNESS_SEARCH_ORDER, guarded_permission_help,
 };
+use crate::environment_ui::ProviderUi;
 use crate::host_text::{HostSentence, HostText};
 use crate::permission::words::{
-    DEFAULT_EFFORT_HELP, DEFAULT_EFFORT_WORD, effort_label, effort_word, permission_tooltip,
+    DEFAULT_EFFORT_HELP, DEFAULT_EFFORT_WORD, effort_label, effort_word, launch_effort_label,
+    permission_tooltip,
 };
+use crate::session_list::abbreviate_home;
 use crate::templates::rows::{self as template_rows, Row as TemplateRow};
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -242,6 +245,8 @@ pub enum Row {
         name: String,
         label: HostLabel,
     },
+    /// A provider, resolved to a live target only when the user picks it.
+    NewEnvironment(ProviderKind),
     Harness(LaunchHarness),
     /// A registration's ID selects it even after the display name changes.
     CustomAgent {
@@ -340,7 +345,7 @@ impl Row {
     pub const fn group(&self) -> Group {
         match self {
             Row::Name(_) => Group::Names,
-            Row::Host { .. } => Group::Hosts,
+            Row::Host { .. } | Row::NewEnvironment(_) => Group::Hosts,
             Row::Harness(harness) if harness.is_shell() => Group::Shells,
             Row::Harness(_) => Group::Harnesses,
             Row::CustomAgent { .. } => Group::CustomAgents,
@@ -366,6 +371,7 @@ impl Row {
             Row::Name(name) => sentence
                 .text("Set session name: ")
                 .host(&HostText::from_host(name.as_str())),
+            Row::NewEnvironment(provider) => sentence.text(ProviderUi(*provider).segment()),
             Row::Host { label, .. } => label.append_to(sentence.text("Host: ")),
             Row::Harness(harness) => {
                 let label = if harness.is_shell() { "Shell" } else { "Agent" };
@@ -466,6 +472,7 @@ impl Row {
                     .host(&HostText::from_host(name.as_str()))
                     .text("\" as the session's name");
             }
+            Row::NewEnvironment(provider) => ProviderUi(*provider).segment_help().to_owned(),
             Row::Host { .. } => "Run the session on this host".to_owned(),
             Row::Harness(harness) if harness.is_shell() => {
                 format!("Start a {} shell", harness_label(*harness))
@@ -517,7 +524,8 @@ impl Row {
         sentence.text(words)
     }
 
-    /// The word an exact query preselects the row by, if it can be preselected.
+    /// The primary word of this choice. Only after checking all groups for exact
+    /// words does the search consider a product name or shell alias.
     fn exact_word(&self) -> Option<String> {
         match self {
             Row::Harness(harness) => Some(harness_word(*harness)),
@@ -529,6 +537,7 @@ impl Row {
             Row::Permission(permission) => Some(permission.word().to_owned()),
             Row::Host { name, .. } => Some(name.to_ascii_lowercase()),
             Row::Name(_)
+            | Row::NewEnvironment(_)
             | Row::UsePath(_)
             | Row::BrowsePath(_)
             | Row::Folder(_)
@@ -541,6 +550,12 @@ impl Row {
 /// A harness's search word: its label, lowercased (`opencode`, not the protocol's `open_code`).
 fn harness_word(harness: LaunchHarness) -> String {
     harness_label(harness).to_ascii_lowercase()
+}
+
+/// Only a whole alias should compete with a folder like farhelm or an effort like Minimal.
+fn matches_alias(harness: LaunchHarness, lower: &str) -> bool {
+    harness.display_name().eq_ignore_ascii_case(lower)
+        || (harness.is_shell() && matches!(lower, "shell" | "terminal"))
 }
 
 /// Whether a lowercased query finds the agent's search word only in the parentheses at the end
@@ -557,6 +572,45 @@ fn matches_only_in_parentheses(word: &str, lower: &str) -> bool {
             .is_some_and(|(name, suffix)| suffix.contains(lower) && !name.contains(lower))
 }
 
+/// A scoped query can describe one setup in any order. Use the raw fields behind the
+/// summary, including the effective permission a launch would use if none was saved.
+fn recent_matches(
+    entry: &LaunchHistoryEntry,
+    placement: &HostLabel,
+    destination: &str,
+    inputs: &Inputs<'_>,
+    query: &str,
+) -> bool {
+    let selection = &entry.selection;
+    let harness = selection.harness;
+    let mut fields = vec![
+        destination.to_owned(),
+        abbreviate_home(destination),
+        placement.search_text(),
+        harness_label(harness).to_owned(),
+        harness.display_name().to_owned(),
+        joined(selection.wrapper_prefix.as_deref()),
+    ];
+    if let Some(id) = &selection.custom_agent {
+        fields.push(id.clone());
+        if let Some(agent) = inputs.custom_agents.iter().find(|agent| agent.id == *id) {
+            fields.push(agent.display_name.clone());
+        }
+    }
+    if selection.container.is_some() {
+        fields.push("container".to_owned());
+    }
+    if harness.is_shell() {
+        fields.push("shell".to_owned());
+    } else {
+        fields.push(selection.model.as_deref().unwrap_or("Default").to_owned());
+        fields.push(launch_effort_label(selection.effort.as_ref()).to_owned());
+        fields.push(super::recents::permission_value(selection).to_owned());
+    }
+    let text = fields.join(" ").to_lowercase();
+    query.split_whitespace().all(|word| text.contains(word))
+}
+
 /// Whether `value` looks like a path, which offers "Use this path": it starts with `/`, `~` or `.`, or holds a `/`.
 fn path_shaped(value: &str) -> bool {
     value.starts_with(['/', '~', '.']) || value.contains('/')
@@ -567,7 +621,7 @@ fn path_shaped(value: &str) -> bool {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /// What the search reads besides the query: the draft's tab, agent type, permission and model, the model catalog, and
-/// the registry's hosts.
+/// the registry's hosts and the Host menu's offers.
 pub struct Inputs<'a> {
     pub query: &'a str,
     pub tab: Tab,
@@ -585,6 +639,8 @@ pub struct Inputs<'a> {
     pub catalog_pending: bool,
     /// Every host the registry lists; the search leaves out session-owned ones itself, as the old one did.
     pub hosts: &'a [HostView],
+    /// In Host picker order, empty until there are hosts.
+    pub offered_environments: &'a [ProviderKind],
     /// Every template as the templates' rows give it (`crate::templates::rows::rows` with an empty filter: the store's
     /// templates in the helm's order), or why the templates cannot be listed, which a `tl:` query shows in place of rows.
     pub templates: Result<&'a [TemplateRow], &'a HostSentence>,
@@ -720,7 +776,8 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
     } else {
         (scope, colliding_harness)
     };
-    // Template names compare by Unicode lowercase, as they are matched; every other row by ASCII lowercase.
+    // Template names compare by Unicode lowercase. Recent queries and custom display
+    // names do their own Unicode matching below. The ordinary shortcuts use ASCII.
     let lower = match scope {
         Scope::Templates => value.to_lowercase(),
         _ => value.to_ascii_lowercase(),
@@ -759,12 +816,19 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
                 });
             }
         }
+        for &provider in inputs.offered_environments {
+            if matches(&ProviderUi(provider).segment().to_ascii_lowercase()) {
+                rows.push(Row::NewEnvironment(provider));
+            }
+        }
     }
     if any(Scope::Harness) && !blank_all {
         rows.extend(
             HARNESS_SEARCH_ORDER
                 .iter()
-                .filter(|harness| matches(&harness_word(**harness)))
+                .filter(|&&harness| {
+                    matches(&harness_word(harness)) || matches_alias(harness, &lower)
+                })
                 .map(|harness| Row::Harness(*harness)),
         );
         let unicode = value.to_lowercase();
@@ -902,17 +966,34 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
         if any(Scope::Folder) && !blank_all {
             for folder in &history.folders {
                 let row = Row::Folder(folder.display_cwd.clone());
-                if matches(&folder.display_cwd.to_ascii_lowercase()) && !rows.contains(&row) {
+                if (matches(&folder.display_cwd.to_ascii_lowercase())
+                    || matches(&abbreviate_home(&folder.display_cwd).to_ascii_lowercase()))
+                    && !rows.contains(&row)
+                {
                     rows.push(row);
                 }
             }
         }
-        // A recent setup keeps the registration ID even after a rename or deletion. Search the current display
-        // name too, since that is what the user sees in the row.
+        // Only recent: can combine words from unrelated fields. Keep the bare query
+        // whole so that agent, effort and permission shortcuts remain usable.
+        // Both searches keep the registration ID searchable after a rename or deletion.
         if any(Scope::Recent) && !blank_all {
             let unicode = value.to_lowercase();
             let start = rows.len();
             for entry in ranked(history, &RecentFilter::default(), None) {
+                let destination = destination_label(entry);
+                let Some(placement) = placement(entry, inputs.host, inputs.hosts) else {
+                    continue;
+                };
+                if scope == Scope::Recent {
+                    if recent_matches(entry, &placement, &destination, inputs, &unicode) {
+                        rows.push(Row::Recent {
+                            placement,
+                            entry: Box::new(entry.clone()),
+                        });
+                    }
+                    continue;
+                }
                 let selection = &entry.selection;
                 let custom = selection.custom_agent.as_deref().is_some_and(|id| {
                     matches(id)
@@ -920,7 +1001,8 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
                             agent.id == id && agent.display_name.to_lowercase().contains(&unicode)
                         })
                 });
-                let destination = destination_label(entry).to_ascii_lowercase();
+                let abbreviated = matches(&abbreviate_home(&destination).to_ascii_lowercase());
+                let destination = destination.to_ascii_lowercase();
                 let agent = harness_word(selection.harness);
                 let model = selection
                     .model
@@ -929,18 +1011,15 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
                     .to_ascii_lowercase();
                 // Keep phrases spanning fields searchable. A suffix hit counts as weak only when
                 // the same word doesn't also name the destination, model or registration.
-                if !custom && !matches(&format!("{destination} {agent} {model}")) {
+                if !custom && !abbreviated && !matches(&format!("{destination} {agent} {model}")) {
                     continue;
                 }
-                let Some(placement) = placement(entry, inputs.host, inputs.hosts) else {
-                    continue;
-                };
-                if scope == Scope::All
-                    && preferred_setup.is_none()
+                if preferred_setup.is_none()
                     && !inputs.recents_held
                     && !retired_setup(selection)
                     && !(inputs.missing_setup)(entry)
                     && (custom
+                        || abbreviated
                         || matches(&destination)
                         || matches(&model)
                         || !matches_only_in_parentheses(&agent, &lower))
@@ -1084,6 +1163,8 @@ fn default_index(
                             family.is_some_and(|model| model.offered_by(*harness) && model.id == *id)))
             })
         })
+        // A registration or model can own the exact word "terminal".
+        .or_else(|| rows.iter().position(|row| matches!(row, Row::Harness(harness) if matches_alias(*harness, lower))))
         .unwrap_or(0)
 }
 
@@ -1125,6 +1206,11 @@ fn empty_message(
     if inputs.query.is_empty() {
         return None;
     }
+    // Use the actual choice here. Search treats shells as unchosen for model words
+    // because picking a model can switch the draft to its agent.
+    let chosen = inputs
+        .harness
+        .filter(|h| inputs.tab == Tab::Agent && !h.is_retired());
     let (text, warning) = if needs_harness {
         ("Choose an agent first", true)
     } else {
@@ -1133,13 +1219,31 @@ fn empty_message(
             Scope::Name => ("Type a session name after name:", false),
             Scope::Host => ("No host matches", true),
             Scope::Harness => ("No agent or shell matches", true),
+            Scope::Model if chosen.is_some_and(|h| !h.is_shell() && !h.offers_model()) => {
+                ("This agent has no model choice", true)
+            }
             Scope::Model if inputs.catalog_pending => ("Loading models…", false),
             Scope::Model if model_field(inputs) => (
                 "No model matches. Enter a custom model ID in the Model field instead.",
                 true,
             ),
             Scope::Model => ("No model matches", true),
+            Scope::Effort if inputs.tab == Tab::Command => {
+                ("Commands have no effort setting", true)
+            }
+            Scope::Effort if chosen.is_some_and(LaunchHarness::is_shell) => {
+                ("Shells have no effort setting", true)
+            }
+            Scope::Effort if chosen.is_some_and(|h| !h.offers_effort()) => {
+                ("This agent has no effort setting", true)
+            }
             Scope::Effort => ("No effort matches", true),
+            Scope::Perms if inputs.tab == Tab::Command => {
+                ("Use “Runs in YOLO mode” for a command", true)
+            }
+            Scope::Perms if chosen.is_some_and(LaunchHarness::is_shell) => {
+                ("Shells have no permission setting", true)
+            }
             Scope::Perms => ("No permissions match", true),
             Scope::Folder => match inputs.host_history {
                 HistoryState::Read => ("No folder matches", true),

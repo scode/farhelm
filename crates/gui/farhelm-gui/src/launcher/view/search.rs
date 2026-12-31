@@ -55,6 +55,7 @@ use gpui::{
 
 use super::field_list::{Drawn, FieldList, step};
 use super::host_name_with_phase;
+use super::host_picker::{HostChoiceId, environment_mark};
 use super::recents::{RecentRefusal, RecentSurface, recent_hover, wrapper_tail};
 use super::{LAUNCH_CANCELED, Launcher, TEMPLATE_AND_LAUNCH_DROPPED, TEMPLATE_DROPPED};
 use crate::assets::{Icon, TERMINAL_FONT};
@@ -62,6 +63,7 @@ use crate::components::{
     HoverHelp, OptionRow, Role, ScrollBox, Vertical, chips_and_words, command_field,
     command_heading, command_icon_tile, key_chip, scroll_detail_page, warn_badge,
 };
+use crate::environment_ui::ProviderUi;
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity::short_name;
@@ -322,6 +324,11 @@ impl Launcher {
                 .ordered::<farhelm_proto::custom_agents::CustomAgent>(),
             catalog_pending: self.catalog.is_none() && self.catalog_error.is_none(),
             hosts: &hosts,
+            offered_environments: &if scoped(&query).0 == Scope::Host {
+                self.search_providers(&hosts, cx)
+            } else {
+                Vec::new()
+            },
             templates: templates.as_deref(),
             history: history.as_ref(),
             host_history: self.host_history_state(cx),
@@ -330,6 +337,18 @@ impl Launcher {
             repositories: &repositories,
             repository_history: self.repository_read(),
         })
+    }
+
+    /// Search and stale clicks must agree with the Host menu even while the registry
+    /// is empty. Keep only the identities so a pick resolves the current target.
+    fn search_providers(&self, hosts: &[HostView], cx: &App) -> Vec<farhelm_proto::ProviderKind> {
+        if hosts.is_empty() {
+            return Vec::new();
+        }
+        self.offered_environments(cx)
+            .iter()
+            .map(|target| target.provider())
+            .collect()
     }
 
     /// Forget the keyboard's explicit choice when the user closes the results or edits the field.
@@ -591,6 +610,9 @@ impl Launcher {
                     .iter()
                     .any(|folder| folder.display_cwd == *path)
             }),
+            Row::NewEnvironment(provider) => !self
+                .search_providers(&self.hosts(cx), cx)
+                .contains(provider),
             Row::Host { id, .. } => self
                 .store
                 .read(cx)
@@ -650,7 +672,11 @@ impl Launcher {
         if self.browse_pending()
             && matches!(
                 row,
-                Row::Host { .. } | Row::Github(_) | Row::Recent { .. } | Row::BrowsePath(_)
+                Row::Host { .. }
+                    | Row::NewEnvironment(_)
+                    | Row::Github(_)
+                    | Row::Recent { .. }
+                    | Row::BrowsePath(_)
             )
         {
             return Some(super::BROWSE_PENDING.into());
@@ -676,7 +702,7 @@ impl Launcher {
             {
                 (Field::AgentType, "agent type")
             }
-            Row::Host { .. } => (Field::Host, "host"),
+            Row::Host { .. } | Row::NewEnvironment(_) => (Field::Host, "host"),
             // A recent setup sets the agent type too, but the old refusal named the destination, which every mode that
             // holds the agent type also holds.
             Row::UsePath(_)
@@ -705,6 +731,9 @@ impl Launcher {
                 self.draft.edit_name(name);
                 self.sync_fields(window, cx);
                 self.changed(cx);
+            }
+            Row::NewEnvironment(provider) => {
+                self.pick_host_choice(HostChoiceId::New(provider), window, cx)
             }
             Row::Host { id, .. } => self.pick_host(id, window, cx),
             Row::Harness(harness) => self.choose_harness(harness, window, cx),
@@ -1217,6 +1246,7 @@ fn search_option_id(row: &Row) -> String {
     let harness = |harness: &farhelm_proto::launch::LaunchHarness| format!("{harness:?}");
     let (kind, parts): (&str, Vec<String>) = match row {
         Row::Name(name) => ("name", vec![name.clone()]),
+        Row::NewEnvironment(provider) => ("new-environment", vec![format!("{provider:?}")]),
         Row::Host { id, .. } => ("host", vec![id.to_string()]),
         Row::Harness(agent) => ("agent", vec![harness(agent)]),
         Row::CustomAgent { id, .. } => ("custom-agent", vec![id.clone()]),
@@ -1279,6 +1309,7 @@ fn environment_refusal(row: &Row) -> Option<&'static str> {
         | Row::Github(_)
         | Row::Name(_)
         | Row::Host { .. }
+        | Row::NewEnvironment(_)
         | Row::Harness(_)
         | Row::CustomAgent { .. }
         | Row::Template(_)
@@ -1391,6 +1422,16 @@ fn draw_search_rows(
             let words = row
                 .words(SharedString::from(format!("{id}-words")), collections)
                 .named_by_parent();
+            // Keep the account qualification in both layouts and in the accessible name.
+            // It may change while a provider stays available.
+            let words = if let Row::NewEnvironment(provider) = row
+                && let Some(tag) =
+                    ProviderUi(*provider).launch_offer_tag(launcher.account.settings().ok())
+            {
+                words.text(" · ").text(tag)
+            } else {
+                words
+            };
             let label = row.label(&words, collections);
             let help = row.help(
                 harness,
@@ -1436,6 +1477,20 @@ fn draw_search_rows(
                 )
             } else {
                 match row {
+                    Row::NewEnvironment(provider) => div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(environment_mark(
+                            ProviderUi(*provider),
+                            if selected {
+                                palette.on_fill
+                            } else {
+                                palette.fg_1
+                            },
+                        ))
+                        .child(words.underline_matches(query))
+                        .into_any_element(),
                     Row::Recent { entry, placement } => recent_lines(
                         &id,
                         entry,
