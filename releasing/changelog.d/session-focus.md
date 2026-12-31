@@ -4,8 +4,9 @@ kind: fixed
 You can now press Command+B on Mac or Ctrl+Shift+B on Linux from the session header, transcript or a question to
 reach Sessions. Press it again to return to an answer you were writing if the field is still open.
 
-After an approval or a warning opened from one, pressing Enter no longer accidentally stops a turn with an unsent
-answer, discards a recording or cancels an editor with unsaved changes.
+When you leave an approval or a dialog opened from one, focus skips buttons that would discard edits, cancel live
+dictation, delete a recording or stop a turn with an unsent answer. If the previous control is gone or skipped in
+chat, focus returns to the question or transcript so Enter can’t send an answer or draft by mistake.
 
 If a tunnel request expires while the Quit question is open, cancelling Quit keeps Enter away from Discard on a
 saved recording.

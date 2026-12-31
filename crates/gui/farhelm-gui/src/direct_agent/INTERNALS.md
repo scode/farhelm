@@ -71,7 +71,7 @@ links are found and followed.
 
 - R-40VYY: Focus on the surface's handle forwards to the prompt editor (or the transcript scroll stop once closed); an
   inert surface keeps none. With a form in the editor's place (R-YC4WY), it goes to the editor until the user takes the
-  form up, then to the form.
+  form up, then to the form. A return from an approval follows R-EN4P4 if the prior control disappears.
 - R-7Q1B1: With the slash menu closed, Tab from the editor reaches the permission answers first, even on macOS. Tab
   selects nothing. The request's Copy button stays outside the scrolling details, between them and the answers in
   forward Tab order where buttons are stops. In the answers Up and Down select, focus and reveal an option (endpoints in
@@ -746,6 +746,10 @@ on: the options, the text field of a step without options, or the review's Submi
 the body instead (R-K1HWE). When the form goes, whoever settled it, focus that was in it goes back to the editor.
 Minimize does the same. A form that only opened by itself leaves the editor focused, so home is still the editor.
 
+During a return from an approval card or its dialog, follow R-EN4P4 if a focused control disappears, including on the
+first frame back. A draft may have gained an attachment by then. Give the coordinator that frame to choose the neutral
+destination before forwarding focus to the editor.
+
 enforced_by: test:tests/questions.rs::a_question_is_answered_in_the_editors_place,
 test:tests/questions.rs::choosing_the_session_returns_to_choices_after_editing_optional_text,
 test:tests/questions.rs::the_next_form_follows_the_one_just_answered,
@@ -813,6 +817,9 @@ The chips keep their Tab stops even while unavailable (`.busy(true)`) so the key
 (R-1S9PD). When an engaged form takes the editor's place, put Cancel after the form. Activating Cancel returns focus to
 the editor or the engaged form. If Cancel disappears while focused, follow R-40VYY to recover focus (R-8GH0R). On a
 closed session focus goes to the transcript. An inert view keeps no focus.
+
+The ordinary handoffs when Queue, Replace’s Cancel or the permission request’s Copy disappears yield to R-EN4P4 during a
+return from an approval (R-40VYY).
 
 On a closed surface the read-only draft is a named stop whenever it is drawn, short text included. It comes after the
 attachment chips and before Copy draft. An inert surface draws neither.

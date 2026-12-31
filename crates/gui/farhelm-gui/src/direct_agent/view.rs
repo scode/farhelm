@@ -11789,11 +11789,12 @@ impl DirectAgentView {
         // A reconnect can replace the controls even when the same request
         // still waits. Leave focus alone if the user already moved on.
         let old_copy = self.left_ask_copy.take();
-        if old_copy
-            .as_ref()
-            .is_some_and(|copy| copy.is_focused(window))
+        let should_forward = |copy: &FocusHandle| {
+            copy.is_focused(window) && !focus::pending_card_return(copy, window, cx)
+        };
+        if old_copy.as_ref().is_some_and(should_forward)
             || self.rendered_ask.as_ref().is_some_and(|ask| {
-                ask.copy.is_focused(window) && (self.inert || self.current_ask().is_none())
+                should_forward(&ask.copy) && (self.inert || self.current_ask().is_none())
             })
         {
             self.return_from_answers(window, cx);
@@ -12704,6 +12705,7 @@ impl DirectAgentView {
             .filter(|_| !self.inert && self.closed().is_none());
         if !matches!(lock, Some(ReplaceLock::YoloQuestion))
             && self.replace_cancel_focus.is_focused(window)
+            && !focus::pending_card_return(&self.replace_cancel_focus, window, cx)
         {
             self.forward_focus(window, cx);
         }
@@ -12786,7 +12788,9 @@ impl DirectAgentView {
             || self.blocking_question()
             || self.dock_open()
         {
-            if self.queue_focus.is_focused(window) {
+            if self.queue_focus.is_focused(window)
+                && !focus::pending_card_return(&self.queue_focus, window, cx)
+            {
                 self.forward_focus(window, cx);
             }
             return None;
@@ -14245,8 +14249,14 @@ impl Render for DirectAgentView {
             // Enter at home would send the prompt, or answer a form that opened by itself.
             // A question the user took up supplies its own neutral frame instead, even
             // with a draft behind it.
-            if !self.dock_engaged() && (self.has_draft(cx) || self.dock_open()) {
-                focus::card_home(&self.focus, &self.transcript_stop, window, cx);
+            if !self.dock_engaged() {
+                let target = if self.has_draft(cx) || self.dock_open() {
+                    &self.transcript_stop
+                } else {
+                    // An upload can still supply the first chip before the return settles.
+                    &self.focus
+                };
+                focus::card_home(&self.focus, target, window, cx);
             }
             // The tables' controls are inside it: Page Up and the like go on scrolling from them, and Tab brings the
             // one it reaches into view.

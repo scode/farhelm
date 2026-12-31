@@ -57,8 +57,8 @@
 //!   what held it when the layer opened (R-DK175), unless its opener named home or a fixed control instead
 //!   ([`Dialog::returns_to`], [`Popover::returns_to`]); the button that opened a dialog or menu, named too, gets focus
 //!   back only when it is what held focus then (never after a macOS click). A card's dialog closing over a
-//!   confirmation or menu follows the safe order in R-EN4P4. So does a card's warning that would return
-//!   to a control that discards work. A press reaches a
+//!   confirmation or menu follows the safe order in R-EN4P4. Other card dialogs and warnings keep the
+//!   opener unless it disappears or would discard work. A press reaches a
 //!   dialog's empty-space rule only after the controls under it have handled it, and one that gave focus to a control
 //!   (a click into a text field) is not a press on empty space (the focus coordinator's [`focus::OnPress::Focus`]).
 //! - **A popover's card takes the pointer from what it covers.** It has no veil, so the page around it stays live, but
@@ -307,7 +307,7 @@ struct Layer {
     /// What held focus when the layer opened, so closing it can return focus there.
     opener: Option<WeakFocusHandle>,
     /// Where the keyboard was, independent of which control the user clicked ([`opened_from_approval_card`]).
-    /// By the time a warning closes, its card and even the weak opener's target can be gone.
+    /// By the time a dialog closes, its card and even the weak opener's target can be gone.
     opener_on_card: bool,
     /// A mouse press on the card can leave the keyboard on Delete underneath it. The origin survives
     /// independently of keyboard focus and of the card itself.
@@ -341,7 +341,7 @@ struct Layer {
     /// [`Popover::traps_tab`] off, whose Tab follows the page instead ([`tab_through`]).
     traps_tab: bool,
     /// Where closing it returns focus: `opener`, unless its opener named home or a control ([`Dialog::returns_to`],
-    /// [`Popover::returns_to`]). A raised warning from a card overrides this with `CardWarning`.
+    /// [`Popover::returns_to`]). For a card's dialog the exposed surface decides at close.
     returns_to: focus::ReturnTo,
     /// What a dismissal of it does ([`Dialog::on_dismiss`], [`Popover::on_dismiss`]); `None` always closes.
     on_dismiss: Option<DismissHook>,
@@ -1991,9 +1991,11 @@ fn close_taking(
             _ if bottom.from_card && stack.read(cx).requires_safe_return(window, cx) => {
                 focus::ReturnTo::Safe
             }
+            // Quit can inherit a card dialog's origin without its drawing order (R-9B0KF).
+            // Add host and its replacements need the same protection as a raised warning.
+            _ if bottom.from_card => focus::ReturnTo::CardDialog,
             focus::ReturnTo::HomeOnEscape if why == CloseCause::Dismissed => focus::ReturnTo::Home,
             focus::ReturnTo::HomeOnEscape => focus::ReturnTo::Opener,
-            // Quit can inherit the card warning return without its drawing order (R-9B0KF).
             other => other.clone(),
         };
         focus::return_to(
@@ -2880,18 +2882,14 @@ pub fn above_approval_region(id: LayerId, window: &mut Window, cx: &mut App) {
     stack.update(cx, |stack, cx| {
         if let Some(layer) = stack.layers.iter_mut().find(|layer| layer.id == id) {
             layer.above_region = true;
-            // A surviving Quit inherits the return policy but must not keep covering cards (R-9B0KF).
-            if layer.from_card {
-                layer.returns_to = focus::ReturnTo::CardWarning;
-            }
             cx.notify();
         }
     });
 }
 
 /// Say that the open layer `id` was opened from an approval card, so that it belongs to no layer and no other layer's
-/// close takes it ([`close`], rule 2 of the parent rules). Closing over a question or menu, or closing a warning
-/// over a control that discards work, then follows R-EN4P4 even if the card never held focus.
+/// close takes it ([`close`], rule 2 of the parent rules). R-EN4P4 then protects the return even if the card never
+/// held focus, including when the control underneath disappears or begins to discard work.
 /// Every opener that a card's control calls makes this call
 /// in the same update as a successful open, before anything can close the layer under it: Tunnel and open's warning
 /// and the agent's Add host, together with every layer that add opens later in Add host's place (the setup
@@ -2918,10 +2916,6 @@ pub fn opened_from_approval_card(id: LayerId, window: &mut Window, cx: &mut App)
         if let Some(layer) = layer {
             layer.parent = None;
             layer.from_card = true;
-            // Either marker can arrive first. Together they select CardWarning (R-EN4P4).
-            if layer.above_region {
-                layer.returns_to = focus::ReturnTo::CardWarning;
-            }
         }
     });
 }

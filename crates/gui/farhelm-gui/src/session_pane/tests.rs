@@ -4298,6 +4298,8 @@ mod voice {
         sessions.entries[0].value["launch"]["selection"]["harness"] = "antigravity-acp".into();
         helm.connect(vec![
             sessions,
+            // As in live(), include the collection so a later Add host request reaches the pane.
+            crate::approvals::region_tests::waiting(&[]),
             preferences_state(farhelm_proto::ui_channel::Preferences {
                 visit_history: vec!["a".into()],
                 welcome_seen: Some(true),
@@ -8322,6 +8324,27 @@ mod voice {
                     ready(&mut fleet, &mic, index);
                     switch_while_recording(&mut fleet, &mic, index);
                     assert_eq!(saved_audio(&folder, before.id), [1, 0, 2, 0, 3, 0, 4, 0]);
+                    // The old take would survive an accidental Cancel. Check the new
+                    // speech too before deliberately rolling the continuation back.
+                    if !escape {
+                        fleet
+                            .cx
+                            .update(|_, cx| focus::set_click_focuses_controls(true, cx));
+                        test_support::focus_without_pressing(fleet.cx, "voice-cancel");
+                        crate::layers_tests::cancel_card_warning(fleet.cx);
+                        assert!(terminal_focused(fleet.cx));
+                        keys(fleet.cx, "enter");
+                        settle(fleet.cx);
+                        assert!(
+                            fleet
+                                .cx
+                                .update(|_, cx| controller::status(cx).unwrap().continuing)
+                        );
+                        assert_eq!(saved_audio(&folder, before.id), [1, 0, 2, 0, 3, 0, 4, 0]);
+                        fleet
+                            .cx
+                            .update(|_, cx| focus::set_click_focuses_controls(false, cx));
+                    }
                 }
                 if escape {
                     keys(fleet.cx, "escape");
@@ -8608,6 +8631,55 @@ mod voice {
         assert_eq!(one_upload(&mut transfers).0, "a");
     }
 
+    /// A live Cancel drops speech even before Ready. Losing a card over it or closing
+    /// its warning should let Enter reach the terminal with the microphone still open.
+    #[gpui::test]
+    fn card_return_skips_live_cancel(cx: &mut TestAppContext) {
+        use crate::approvals::region_tests::{push, stop};
+        let (mut fleet, mic, mut transfers) = live(cx);
+        fleet.cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(true, cx));
+        assert!(fleet.cx.update(controller::press));
+        fleet.cx.update(controller::release);
+        settle(fleet.cx);
+        assert_eq!(
+            test_support::label(fleet.cx, "voice-readiness").as_deref(),
+            Some("Opening microphone…")
+        );
+        for listening in [false, true] {
+            if listening {
+                ready(&mut fleet, &mic, 0);
+            }
+            test_support::focus_without_pressing(fleet.cx, "voice-cancel");
+            if listening {
+                crate::layers_tests::cancel_card_warning(fleet.cx);
+            } else {
+                push(&mut fleet.helm, &[stop("r", "box")], &[]);
+                settle(fleet.cx);
+                assert!(test_support::focus_in(fleet.cx, "voice-cancel"));
+                keys(fleet.cx, crate::actions::FOCUS_APPROVAL_CHORD);
+                assert!(test_support::focus_in(fleet.cx, "approval-r-from-copy"));
+                push(&mut fleet.helm, &[], &["r"]);
+                settle(fleet.cx);
+            }
+            assert!(terminal_focused(fleet.cx));
+            advance(fleet.cx, Duration::from_millis(600));
+            keys(fleet.cx, "enter");
+            settle(fleet.cx);
+            assert!(matches!(
+                fleet.input(0).as_slice(),
+                [(GridInput::Key { key, .. }, true)] if key == "Enter"
+            ));
+            assert!(fleet.cx.update(|_, cx| controller::active(cx)));
+        }
+        click(fleet.cx, "voice-cancel");
+        settle(fleet.cx);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert!(transfers.take().is_empty());
+    }
+
     /// An interrupted recording has two Discard buttons as the user switches sessions.
     /// After dismissing a card's warning over either one, a fresh Enter reaches the
     /// current terminal and the same audio remains available for deliberate discard.
@@ -8647,11 +8719,10 @@ mod voice {
         assert!(fleet.cx.update(|_, cx| recordings::waiting(cx).is_empty()));
     }
 
-    /// Quit inherits the expired warning's safe return, but not its place above cards. Enter after
-    /// cancelling Quit must reach the terminal even if Discard had focus when the card opened its warning.
+    /// Quit inherits the expired dialog's safe return, but not the tunnel warning's place above cards.
+    /// After either a warning or Add host, Enter must reach the terminal and leave the recording intact.
     #[gpui::test]
     fn quit_outlives_card_warning_over_recording_discard(cx: &mut TestAppContext) {
-        use crate::approvals::region_tests::{offer_tunnel, push};
         let (mut fleet, mic, _transfers) = live(cx);
         fleet.cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
         let folder = save_recordings(fleet.cx);
@@ -8665,29 +8736,94 @@ mod voice {
             draft.draft.text = "unfinished".into();
             crate::drafts::keep_prompt("b", draft, cx);
         });
-        offer_tunnel(&mut fleet.helm, cx);
+        for expire in [expire_warning_under_quit, expire_add_under_quit] {
+            expire(fleet.cx, &mut fleet.helm);
+            assert!(terminal_focused(fleet.cx));
+            keys(fleet.cx, "enter");
+            settle(fleet.cx);
+            assert!(matches!(
+                fleet.input(0).as_slice(),
+                [(GridInput::Key { key, .. }, true)] if key == "Enter"
+            ));
+            assert_eq!(kept(&mut fleet).unwrap().id, id);
+            assert_eq!(saved_audio(&folder, id), [1, 0, 2, 0]);
+        }
+    }
+
+    /// Only the warning draws above the card. Expiring it leaves Quit open below the cards.
+    fn expire_warning_under_quit(cx: &mut VisualTestContext, helm: &mut FakeHelm) {
+        use crate::approvals::region_tests::{offer_tunnel, push};
+        offer_tunnel(helm, cx);
         test_support::focus_without_pressing(cx, "voice-discard");
         click(cx, "approval-a-answer-tunnel-and-open");
         settle(cx);
         assert!(cx.update(|w, cx| crate::layers::above_approval_region_open(w, cx)));
         cx.dispatch_action(crate::actions::Quit);
         settle(cx);
-        push(&mut fleet.helm, &[], &["a"]);
+        push(helm, &[], &["a"]);
         settle(cx);
         assert!(!cx.update(|w, cx| crate::layers::above_approval_region_open(w, cx)));
         assert!(test_support::drawn(cx, "prompt-cancel"));
         click(cx, "prompt-cancel");
         settle(cx);
         assert!(!test_support::any_open(cx));
-        assert!(terminal_focused(cx));
+    }
+
+    /// Add host sits below cards, unlike the raised tunnel warning. Quit must
+    /// inherit the approval's return policy even after the request disappears.
+    /// The caller leaves a draft to make Quit ask before closing.
+    fn expire_add_under_quit(cx: &mut VisualTestContext, helm: &mut FakeHelm) {
+        use crate::approvals::region_tests::{host_add, push};
+        cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
+        push(helm, &[host_add("add", "Build", "ops@new.example")], &[]);
+        settle(cx);
+        advance(cx, crate::approvals::answers::ARM_DELAY);
+        test_support::focus_without_pressing(cx, "voice-discard");
+        click(cx, "approval-add-answer-allow");
+        settle(cx);
+        assert!(test_support::drawn(cx, "add-host-cancel"));
+        cx.dispatch_action(crate::actions::Quit);
+        settle(cx);
+        assert!(test_support::drawn(cx, "prompt-cancel"));
+        push(helm, &[], &["add"]);
+        settle(cx);
+        assert!(!test_support::drawn(cx, "add-host-cancel"));
+        assert!(test_support::drawn(cx, "prompt-cancel"));
+        click(cx, "prompt-cancel");
+        settle(cx);
+        assert!(!test_support::any_open(cx));
+        advance(cx, Duration::from_millis(600));
+    }
+
+    /// The same return in chat has two ways to lose work. Enter must neither
+    /// discard the recording nor send the draft through the ordinary home.
+    #[gpui::test]
+    fn quit_outlives_agent_add_over_chat_discard(cx: &mut TestAppContext) {
+        let (cx, view, mic, mut agent, mut helm, _transfers) = live_chat(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        let main = cx.update(|window, _| window.window_handle());
+        cx.cx
+            .update(|cx| crate::desktop::quit_when_closed(main, cx));
+        cx.simulate_input("unfinished");
+        settle(cx);
+        assert_eq!(
+            view.read_with(cx, |v, cx| v.draft(cx)).as_deref(),
+            Some("unfinished")
+        );
+        interrupt_chat_mic(cx, &mic);
+        expire_add_under_quit(cx, &mut helm);
+        assert_eq!(
+            test_support::focused_id(cx).as_deref(),
+            Some(crate::direct_agent::view::TRANSCRIPT_STOP_ID)
+        );
         keys(cx, "enter");
         settle(cx);
-        assert!(matches!(
-            fleet.input(0).as_slice(),
-            [(GridInput::Key { key, .. }, true)] if key == "Enter"
-        ));
-        assert_eq!(kept(&mut fleet).unwrap().id, id);
-        assert_eq!(saved_audio(&folder, id), [1, 0, 2, 0]);
+        assert!(agent.received().is_empty());
+        assert_eq!(
+            view.read_with(cx, |v, cx| v.draft(cx)).as_deref(),
+            Some("unfinished")
+        );
+        assert!(test_support::drawn(cx, "voice-discard"));
     }
 
     /// A banner restyles its actions. Discard must still be unsafe for a card return there
@@ -8712,8 +8848,36 @@ mod voice {
         keys(fleet.cx, "escape");
         assert!(test_support::focus_in(fleet.cx, "voice-continue"));
         visit(fleet.cx, "voice-discard");
-        keys(fleet.cx, "escape");
+        // A terminal needs even the key that arrives before deferred focus
+        // recovery. Settling between Escape and Enter would hide a lost key.
+        fleet.cx.update(|window, cx| {
+            use crate::direct_agent::tests::keyboard_event;
+            let escape = gpui::Keystroke::parse("escape").unwrap();
+            window.dispatch_event(
+                gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                    native_key: None,
+                    keystroke: escape.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+                    native_key: None,
+                    keystroke: escape,
+                }),
+                cx,
+            );
+            window.dispatch_event(keyboard_event("enter", false), cx);
+        });
+        test_support::release(fleet.cx, "enter");
+        settle(fleet.cx);
         assert!(terminal_focused(fleet.cx));
+        assert!(matches!(
+            fleet.input(0).as_slice(),
+            [(GridInput::Key { key, .. }, true)] if key == "Enter"
+        ));
         assert_eq!(kept(&mut fleet).unwrap().id, id);
 
         click(fleet.cx, "session-row-b");
@@ -10056,6 +10220,43 @@ mod recent {
         assert!(agents.borrow_mut()[0].0.received().is_empty());
     }
 
+    /// A harmless Continue can disappear with the recording either before the
+    /// warning closes or on the first frame afterwards. Neither loss should put
+    /// Enter on the reviewed answers' Submit button.
+    #[gpui::test]
+    fn card_warning_loses_its_opener_over_review(cx: &mut TestAppContext) {
+        use crate::voice::recordings;
+        for before_close in [true, false] {
+            let mut app = cx.new_app();
+            let (mut fleet, agents) = conversations(&mut app, &[direct("a")]);
+            fleet.ready_agent(&agents, 0);
+            fleet
+                .cx
+                .update(|_, cx| focus::set_click_focuses_controls(true, cx));
+            super::voice::interrupt_chat_recording(fleet.cx);
+            review_answers(&mut fleet, &agents);
+            test_support::focus_without_pressing(fleet.cx, "voice-continue");
+            let warning = crate::layers_tests::open_card_warning(fleet.cx);
+            fleet.cx.update(|window, cx| {
+                let id = recordings::waiting(cx)[0].id;
+                recordings::discard(id, cx);
+                if !before_close {
+                    crate::layers::close(warning, window, cx);
+                }
+            });
+            settle(fleet.cx);
+            assert!(!fleet.drawn("voice-continue"));
+            if before_close {
+                assert!(test_support::any_open(fleet.cx));
+                keys(fleet.cx, "escape");
+            }
+            assert!(!test_support::any_open(fleet.cx));
+            test_support::show_next_frame(fleet.cx);
+            assert_neutral_question(&mut fleet, &agents);
+            app.quit();
+        }
+    }
+
     /// Discard is outside the question. Skipping it must preserve the recording
     /// without sending the reviewed answers through ordinary home forwarding.
     #[gpui::test]
@@ -10126,6 +10327,149 @@ mod recent {
             remove: Vec::new(),
         });
         settle(fleet.cx);
+    }
+
+    /// Delete ordinarily asks first. A card still skips it as a danger button.
+    /// Falling back to the composer would put a draft one Enter away from sending.
+    #[gpui::test]
+    fn card_return_skips_delete_without_sending_the_draft(cx: &mut TestAppContext) {
+        let (mut fleet, agents) = conversations(cx, &[direct("a")]);
+        fleet.ready_agent(&agents, 0);
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(true, cx));
+        fleet.cx.simulate_input("keep this draft");
+        settle(fleet.cx);
+        let view = fleet.conversation().upgrade().unwrap();
+        let draft = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).draft(cx));
+        assert_eq!(draft(fleet.cx).as_deref(), Some("keep this draft"));
+        test_support::focus_without_pressing(fleet.cx, "session-header-delete");
+        let delete = test_support::focused_handle(fleet.cx);
+        assert!(
+            fleet
+                .cx
+                .update(|w, cx| focus::is_destructive(&delete, w, cx)
+                    && !focus::discards_immediately(&delete, w, cx))
+        );
+        let card = crate::layers_tests::install_card(
+            fleet.cx,
+            Rc::new(|_| Some(gpui::point(px(10.), px(100.)))),
+        );
+        assert!(test_support::focused(fleet.cx, &delete));
+        card.take_focus(fleet.cx);
+        card.disappear(fleet.cx);
+        assert_eq!(
+            test_support::focused_id(fleet.cx).as_deref(),
+            Some(TRANSCRIPT_STOP_ID)
+        );
+        question_key(fleet.cx, "enter");
+        assert_eq!(draft(fleet.cx).as_deref(), Some("keep this draft"));
+        assert!(agents.borrow_mut()[0].0.received().is_empty());
+    }
+
+    /// Queue and the permission request's Copy normally hand focus to the
+    /// prompt on removal. On the first frame back from a card or its warning, even a
+    /// fresh Enter must leave the draft unsent and focus on the transcript.
+    #[gpui::test]
+    fn card_return_loses_a_chat_button_before_the_next_frame(cx: &mut TestAppContext) {
+        use crate::direct_agent::{tests::three_way_ask, view::ASK_COPY_ID};
+        use farhelm_proto::direct_agent::{MidTurnBehavior, PermissionOutcome, StopReason};
+        for (button, warning) in [
+            ("direct-agent-queue", false),
+            ("direct-agent-queue", true),
+            (ASK_COPY_ID, false),
+            (ASK_COPY_ID, true),
+        ] {
+            let mut app = cx.new_app();
+            let (mut fleet, agents) = conversations(&mut app, &[direct("a")]);
+            fleet
+                .cx
+                .update(|_, cx| focus::set_click_focuses_controls(true, cx));
+            {
+                let mut streams = agents.borrow_mut();
+                let agent = &mut streams[0].0;
+                agent.attach();
+                let DirectAgentOutput::Snapshot(mut initial) = snapshot(vec![], None, vec![])
+                else {
+                    unreachable!()
+                };
+                initial.meta.mid_turn_behavior = MidTurnBehavior::Steer;
+                deliver(agent, DirectAgentOutput::Snapshot(initial));
+                agent.replay_complete();
+                deliver(
+                    agent,
+                    DirectAgentOutput::TurnStarted {
+                        turn: 1,
+                        started_at_ms: 0,
+                    },
+                );
+            }
+            settle(fleet.cx);
+            let view = fleet.conversation().upgrade().unwrap();
+            assert!(
+                fleet
+                    .cx
+                    .update(|window, cx| view.read(cx).voice_focused(window, cx))
+            );
+            fleet.cx.simulate_input("keep this draft");
+            settle(fleet.cx);
+            let draft = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).draft(cx));
+            assert_eq!(draft(fleet.cx).as_deref(), Some("keep this draft"));
+            let removal = if button == ASK_COPY_ID {
+                deliver(
+                    &mut agents.borrow_mut()[0].0,
+                    DirectAgentOutput::PermissionRequested(three_way_ask("r1", None)),
+                );
+                settle(fleet.cx);
+                DirectAgentOutput::PermissionResolved {
+                    resolved_at_ms: None,
+                    request_id: "r1".into(),
+                    outcome: PermissionOutcome::Selected {
+                        option_id: "o-no".into(),
+                    },
+                }
+            } else {
+                DirectAgentOutput::TurnFinished {
+                    turn: 1,
+                    stop_reason: StopReason::EndTurn,
+                    finished_at_ms: Some(1),
+                }
+            };
+            test_support::focus_without_pressing(fleet.cx, button);
+            let opener = test_support::focused_handle(fleet.cx);
+            let dialog = if warning {
+                Some(crate::layers_tests::open_card_warning(fleet.cx))
+            } else {
+                let card = crate::layers_tests::install_card(
+                    fleet.cx,
+                    Rc::new(|_| Some(gpui::point(px(10.), px(100.)))),
+                );
+                assert!(test_support::focused(fleet.cx, &opener));
+                card.take_focus(fleet.cx);
+                None
+            };
+            // A separate stream update would draw and settle the button before it vanished.
+            fleet.cx.update(|window, cx| {
+                if let Some(id) = dialog {
+                    crate::layers::close(id, window, cx);
+                } else {
+                    focus::leave_approval_card(window, cx);
+                }
+                assert!(opener.is_focused(window));
+                view.update(cx, |view, cx| view.deliver_now(removal, cx));
+            });
+            settle(fleet.cx);
+            assert!(!fleet.drawn(button));
+            assert_eq!(
+                test_support::focused_id(fleet.cx).as_deref(),
+                Some(TRANSCRIPT_STOP_ID)
+            );
+            test_support::advance(fleet.cx, ASK_GUARD);
+            question_key(fleet.cx, "enter");
+            assert_eq!(draft(fleet.cx).as_deref(), Some("keep this draft"));
+            assert!(agents.borrow_mut()[0].0.received().is_empty());
+            app.quit();
+        }
     }
 
     /// Without a form, Delete can still lose the prompt. The usual home would

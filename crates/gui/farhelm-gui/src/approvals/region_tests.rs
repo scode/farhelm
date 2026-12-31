@@ -5040,7 +5040,7 @@ fn an_agents_host_add_arriving_leaves_a_typed_add_host_draft_alone(cx: &mut Test
 }
 
 /// An agent's request `id`, titled `title`, to add `destination` under the alias `newbox`.
-fn host_add(id: &str, title: &str, destination: &str) -> PendingApproval {
+pub(crate) fn host_add(id: &str, title: &str, destination: &str) -> PendingApproval {
     let mut add = stop(id, "build");
     add.session.title = Some(title.to_owned());
     add.action = ApprovalAction::HostAdd {

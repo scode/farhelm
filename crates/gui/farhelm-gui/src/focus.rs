@@ -39,8 +39,8 @@
 //!   what was focused at the time. Tab and Shift+Tab inside a dialog stay there. Closing a layer normally returns focus to
 //!   where it was before it opened (R-DK175), or home or a control its opener named instead ([`ReturnTo`]; the button
 //!   that opened it gets focus back only if it held focus then, which a macOS click never gives it). A card's dialog
-//!   closing over a confirmation or menu follows R-EN4P4 even when the card never held focus. So does a
-//!   warning opened from a card if returning focus would put unsaved work one Enter away from loss. When the focused
+//!   closing over a confirmation or menu follows R-EN4P4 even when the card never held focus. So does a card dialog
+//!   or warning when the opener is missing or would put unsaved work one Enter away from loss. When the focused
 //!   control disappears inside a dialog or menu, focus moves to the closest remaining control there (by the controls'
 //!   last drawn positions), and to the layer itself only when no control is left. A menu traps Tab like a dialog
 //!   (R-KR9GC: "Inside a dialog or menu focus stays inside"). A popover that never takes focus (a list floating under
@@ -820,7 +820,7 @@ enum ControlKind {
     Button(ButtonFocus),
 }
 
-/// A card's warning can return to Delete if it asks first, but never to a button that
+/// A card's dialog can return to Delete if it asks first, but never to a button that
 /// immediately discards work (R-DK175). Ordinary card recovery skips both (R-XY93X).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ButtonFocus {
@@ -961,13 +961,19 @@ fn allow_external_focus(handle: &FocusHandle, window: &Window, cx: &mut App) -> 
 /// Set the window's home: where focus goes whenever nothing holds it and no layer that holds focus is open. The
 /// selected session's terminal is home (R-S0XCJ); `None` leaves the window without one. If nothing
 /// holds focus now, it goes home at once if the frame on screen draws home, and otherwise once a frame does
-/// ([`settle_home`]); home never takes focus from a control that holds it.
+/// ([`settle_home`]). A card return waiting for that frame keeps its place
+/// even if the session announces home again. Home never takes focus from a control that holds it.
 pub fn set_home(home: Option<&FocusHandle>, window: &mut Window, cx: &mut App) {
     let Some(state) = state(window, cx) else {
         return;
     };
     state.update(cx, |state, _| state.home = home.map(FocusHandle::downgrade));
-    if holds_nothing(window, cx) && !layers::focus_layer_open(window, cx) {
+    if holds_nothing(window, cx)
+        && !layers::focus_layer_open(window, cx)
+        && !window
+            .focused(cx)
+            .is_some_and(|handle| pending_card_return(&handle, window, cx))
+    {
         recover(window, cx);
         reveal_focused(window, cx);
     }
@@ -1396,7 +1402,18 @@ fn settle_home(frame_focus: Option<FocusHandle>, window: &mut Window, cx: &mut A
             // confirmation disappears. Judge the action drawn for the next Enter.
             let check_discard = returned.check_discard;
             state.update(cx, |state, _| state.card_return = None);
-            // A question under the warning may also be drawing for the first time.
+            // The root stood in for a page without a drawn neutral destination at close.
+            // Only this first uncovered frame can tell us where a chat keeps Enter safe.
+            if holds_nothing(window, cx)
+                && !layers::focus_layer_open(window, cx)
+                && let Some(home) = drawn_home(window, cx)
+            {
+                let target = chat_return(&home, window, cx).unwrap_or(home);
+                apply(Move::Recover(&target), window, cx);
+                reveal_focused(window, cx);
+                return;
+            }
+            // A question under the dialog may also be drawing for the first time.
             // Only now can a safe return see its Cancel inside the container.
             let retry = discards(&focused, window, cx)
                 || (!check_discard && layers::top_container(window, cx).as_ref() == Some(&focused));
@@ -2675,12 +2692,25 @@ pub(crate) fn is_destructive(handle: &FocusHandle, window: &Window, cx: &App) ->
     control_kind(handle, window, cx).is_some_and(ControlKind::destructive)
 }
 
-/// A card warning over an ordinary editor preserves its normal return unless that
+/// A card dialog over an ordinary editor preserves its normal return unless that
 /// destination would immediately lose work. Carry that distinction through the
 /// first frame, when an opener still drawn at close can disappear or start discarding work.
 struct CardReturn {
     target: WeakFocusHandle,
     check_discard: bool,
+}
+
+/// A disappearing button normally passes focus to the editor during render.
+/// On the first frame back from a card, leave that move to the coordinator
+/// so it can choose a destination where Enter cannot send a draft.
+pub(crate) fn pending_card_return(handle: &FocusHandle, window: &Window, cx: &App) -> bool {
+    state(window, cx).is_some_and(|state| {
+        state
+            .read(cx)
+            .card_return
+            .as_ref()
+            .is_some_and(|returned| returned.target == handle.downgrade())
+    })
 }
 
 /// Let tests distinguish a changed action on the same button from a replacement button.
@@ -2689,7 +2719,7 @@ pub(crate) fn discards_immediately(handle: &FocusHandle, window: &Window, cx: &A
     discards(handle, window, cx)
 }
 
-/// A danger button that asks first still qualifies for ordinary warning return.
+/// A danger button that asks first still qualifies for ordinary dialog return.
 fn discards(handle: &FocusHandle, window: &Window, cx: &App) -> bool {
     matches!(control_kind(handle, window, cx), Some(ControlKind::Button(button)) if button.discards)
 }
@@ -2853,9 +2883,9 @@ pub enum ReturnTo {
     /// R-EN4P4 applies because a card's dialog exposed a question or menu.
     /// Openers must not request this directly. Only the close knows what is still underneath.
     Safe,
-    /// A warning opened from an approval card over an ordinary editor or page.
+    /// A dialog or warning opened from an approval card over an ordinary editor or page.
     /// Only the layer manager knows its origin. Keep safe openers, even on the card.
-    CardWarning,
+    CardDialog,
     /// What held focus when the dialog opened: R-DK175, "Closing something the user opened returns focus to where it
     /// was before it opened". Every dialog but those below.
     Opener,
@@ -2949,10 +2979,10 @@ pub(crate) fn return_to(
         });
     }
     let opener = opener.and_then(WeakFocusHandle::upgrade);
-    let warning = target == ReturnTo::CardWarning;
+    let card_dialog = target == ReturnTo::CardDialog;
     let mut safe = target == ReturnTo::Safe;
     let (named, undrawn) = match target {
-        // A mouse press can leave the prior control focused until the warning opens. Keyboard entry
+        // A mouse press can leave the prior control focused until the dialog opens. Keyboard entry
         // instead leaves the card as opener, so use the surface's memory of focus before that visit.
         ReturnTo::Safe => {
             let prior = opener.clone().filter(|_| !opener_on_card);
@@ -2995,7 +3025,7 @@ pub(crate) fn return_to(
         ReturnTo::Control(control) | ReturnTo::Always(control) => (None, Some(control)),
         // The layer manager turns `HomeOnEscape` into `Home` or `Opener` before it gets here; reaching here unturned,
         // it was not a dismissal.
-        ReturnTo::Home | ReturnTo::Opener | ReturnTo::HomeOnEscape | ReturnTo::CardWarning => {
+        ReturnTo::Home | ReturnTo::Opener | ReturnTo::HomeOnEscape | ReturnTo::CardDialog => {
             (None, None)
         }
     };
@@ -3011,12 +3041,12 @@ pub(crate) fn return_to(
         .filter(|instead| {
             layers::top_container(window, cx).is_some_and(|top| top.contains(instead, window))
         });
-    // Pass over an undrawn opener when a control was named to take its place or the opener was on a card. An
+    // Pass over an undrawn opener for a card dialog, a named replacement or an opener on a card. An
     // ordinary close leaves it to recovery: the frame on screen drew focus in the closing layer, so the next frame
     // reports the loss, and recovery takes the closest control. A card that is still drawn may be about to go
     // too. `apply` remembers where focus went before the next frame, so that loss also follows R-EN4P4.
     let opener = opener.filter(|opener| {
-        (!warning && !opener_on_card && instead.is_none()) || is_drawn(opener, window, cx)
+        (!card_dialog && !opener_on_card && instead.is_none()) || is_drawn(opener, window, cx)
     });
     if !safe && opener_on_card && opener.is_none() && named.is_none() {
         return_from_card(instead, window, cx);
@@ -3029,7 +3059,7 @@ pub(crate) fn return_to(
     } else {
         named.or(opener).or_else(|| instead.clone())
     };
-    let place = if warning
+    let place = if card_dialog
         && place
             .as_ref()
             .is_some_and(|handle| discards(handle, window, cx))
@@ -3049,10 +3079,11 @@ pub(crate) fn return_to(
                 let mark = Mark::take(cx);
                 state.update(cx, |state, _| {
                     state.returned = Some((mark, place.downgrade()));
-                    state.card_return = (opener_on_card || safe || warning).then(|| CardReturn {
-                        target: place.downgrade(),
-                        check_discard: warning && !opener_on_card && !safe,
-                    });
+                    state.card_return =
+                        (opener_on_card || safe || card_dialog).then(|| CardReturn {
+                            target: place.downgrade(),
+                            check_discard: card_dialog && !opener_on_card && !safe,
+                        });
                 });
             }
             apply(Move::To(&place), window, cx);
@@ -3072,7 +3103,7 @@ pub(crate) fn return_to(
                 }
             }
         }
-        None => recover_checking_discard(warning, window, cx),
+        None => recover_checking_discard(card_dialog, window, cx),
     }
     reveal_focused(window, cx);
 }
@@ -3128,8 +3159,9 @@ struct CardHome {
     frame: WeakFocusHandle,
 }
 
-/// The active editor supplies this alternative while drawing. Ordinary session
-/// selection still takes the user to the active field, body or Submit.
+/// The active editor supplies this alternative while drawing. Passing home itself
+/// marks an empty chat, whose draft may change before the next frame. Ordinary
+/// session selection still takes the user to the active field, body or Submit.
 pub(crate) fn card_home(
     home: &FocusHandle,
     frame: &FocusHandle,
@@ -3233,30 +3265,19 @@ fn card_return_target(
         {
             let kind = control_kind(&control, window, cx);
             if !kind.is_some_and(ControlKind::destructive) {
+                // Escape can restore a control that only the old frame still draws.
+                // Prepaint will already see focus off the card when that control goes.
+                remember_page_return(&control, window, cx);
                 return Some(control);
             }
             if let Some(group) =
                 editor_return(None, |group| group.contains(&control, window), window, cx)
             {
+                remember_page_return(&group, window, cx);
                 return Some(group);
             }
-            // A header action or recording notice can lose work outside the editor.
-            // The ordinary home move could submit an answer or prompt instead.
-            if matches!(kind, Some(ControlKind::Button(button)) if button.discards)
-                && let Some(home) = drawn_home(window, cx)
-                && let Some(registration) = state(window, cx)?
-                    .read(cx)
-                    .card_home
-                    .as_ref()
-                    .and_then(WeakEntity::upgrade)
-                && registration.read(cx).home.upgrade().as_ref() == Some(&home)
-                && let Some(frame) = registration.read(cx).frame.upgrade()
-                && is_drawn(&frame, window, cx)
-            {
-                return Some(frame);
-            }
         }
-        return resting_place(window, cx);
+        return card_resting_place(window, cx);
     };
     // The covering layer's fallback arrives directly if the opener was already gone at close, or through
     // the one-frame preference if focus went back to the card just before it disappeared (R-RW94D).
@@ -3287,6 +3308,52 @@ fn card_return_target(
     Some(target)
 }
 
+/// An opener that vanished leaves the same risk as one we skipped. Enter at ordinary
+/// chat home can submit a prompt or an answer. Use the neutral stop drawn for that
+/// chat, never a stale registration from a different session (R-EN4P4).
+fn card_resting_place(window: &Window, cx: &mut App) -> Option<FocusHandle> {
+    // Only an empty chat needs to wait for a draft that could arrive with
+    // an upload before redraw. A terminal needs its very next key, even
+    // one dispatched before settle_home runs.
+    let target = drawn_home(window, cx)
+        .and_then(|home| match chat_return(&home, window, cx) {
+            None => Some(home),
+            Some(target) if target != home => Some(target),
+            Some(_) => None,
+        })
+        .or_else(|| root_handle(window, cx))?;
+    remember_page_return(&target, window, cx);
+    Some(target)
+}
+
+/// A question frame can itself disappear before the return settles. Keep
+/// the same one-frame protection for that fallback as for the original control.
+/// A newer focus move supersedes it in `remember_focus`.
+fn remember_page_return(target: &FocusHandle, window: &Window, cx: &mut App) {
+    if let Some(state) = state(window, cx) {
+        state.update(cx, |state, _| {
+            state.card_return = Some(CardReturn {
+                target: target.downgrade(),
+                check_discard: true,
+            });
+        });
+    }
+}
+
+/// Only the chat that owns the drawn home can override it. A terminal
+/// must not inherit a registration from a previously selected chat.
+fn chat_return(home: &FocusHandle, window: &Window, cx: &App) -> Option<FocusHandle> {
+    if let Some(registration) =
+        state(window, cx).and_then(|state| state.read(cx).card_home.as_ref()?.upgrade())
+        && registration.read(cx).home.upgrade().as_ref() == Some(home)
+        && let Some(frame) = registration.read(cx).frame.upgrade()
+        && is_drawn(&frame, window, cx)
+    {
+        return Some(frame);
+    }
+    None
+}
+
 /// Ordinary recovery, including a control vanishing *inside* a dialog (for a card, see [`return_from_card`]).
 /// Focus goes home with no layer open. In the topmost layer it goes to the closest remaining control (R-KR9GC),
 /// or the container if none is left. A [`recover_in_layer_to`] preference that still holds overrides that choice
@@ -3298,7 +3365,7 @@ fn recover(window: &mut Window, cx: &mut App) {
     recover_checking_discard(false, window, cx);
 }
 
-/// A vanished opener can leave Cancel closest to the warning. Check the same
+/// A vanished opener can leave Cancel closest to the card dialog. Check the same
 /// candidate ordinary recovery would pick, preserving a harmless neighbor.
 fn recover_checking_discard(check_discard: bool, window: &mut Window, cx: &mut App) {
     if let Some(container) = layers::top_container(window, cx) {
@@ -3310,8 +3377,15 @@ fn recover_checking_discard(check_discard: bool, window: &mut Window, cx: &mut A
         } else {
             apply(Move::Recover(&target), window, cx);
         }
-    } else if let Some(resting) = resting_place(window, cx) {
-        apply(Move::Recover(&resting), window, cx);
+    } else {
+        let target = if check_discard {
+            card_resting_place(window, cx)
+        } else {
+            resting_place(window, cx)
+        };
+        if let Some(resting) = target {
+            apply(Move::Recover(&resting), window, cx);
+        }
     }
 }
 

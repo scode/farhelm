@@ -367,7 +367,7 @@ even while an answer is in flight. That keeps the return from reaching the quest
 it (R-JM7S7).
 
 An inline question has no layer of its own. In a dialog, its owner's layer supplies the safe-return control. On the
-page, focus goes home instead of back to a destructive answer (R-EN4P4).
+page, skip a destructive answer and use the page fallback in R-EN4P4.
 
 enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_expiring_over_delete_returns_to_cancel,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_card_skips_a_cancel_that_discards_writing,

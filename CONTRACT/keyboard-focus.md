@@ -152,9 +152,9 @@ the test in R-8E0C9.
 - R-JM7S7: Enter on a focused dialog container presses its enabled main action, even a destructive confirmation; a
   dialog without one main action does nothing.
 - R-DK175: Closing something the user opened returns focus to where it was before it opened, on every platform, also
-  when the button that opened it never held focus (exceptions in detail: R-JV4T2, R-M8STH, R-W310D and approval-card
-  dialogs or warnings closing over confirmations or menus, and approval-card warnings returning to a control that would
-  discard edits, withdraw unsent answers or delete a kept recording, R-EN4P4).
+  when the button that opened it never held focus (exceptions in detail: R-JV4T2, R-M8STH, R-W310D and the safe returns
+  from approval-card dialogs and warnings over confirmations or menus, when the previous control is missing in chat or
+  when returning would discard work, R-EN4P4).
 - R-KR9GC: Inside a dialog or menu focus stays inside; when the focused control goes, focus moves to the closest
   remaining control there (or one named by the action or update that removed it, R-RW94D), never out, except that a
   session's, group's or marked-session sidebar menu, a host's menu or a focused prompt setting menu closes instead
@@ -875,14 +875,17 @@ outside the editor before the question opened (R-W310D; when focus was inside th
 When a dialog or warning opened from an approval card closes over a confirmation or menu, follow R-EN4P4 whether it
 opened by mouse or keyboard and whether it closed by dismissal, expiry or completion of a background save. Return to the
 prior control only if it is still available and safe. Otherwise prefer Cancel in a confirmation or a safe item in a
-menu. Never return to a destructive control. Also follow R-EN4P4 when a warning opened from an approval card would
-return to a control that discards unsaved work, withdraws unsent answers or deletes a kept recording, even outside a
-confirmation or menu.
+menu. Never return to a destructive control. Also follow R-EN4P4 when a dialog or warning opened from an approval card
+would return to a control that discards unsaved work, withdraws unsent answers, cancels live dictation or deletes a kept
+recording, even outside a confirmation or menu. This includes Add host, its setup confirmation and Add host reopened
+after refusal. Use the same chat fallback when the previous control is gone.
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::escape_closes_the_dialog_and_focus_returns_to_its_opener,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_warning_returns_safely_while_its_opener_survives,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::card_warning_skips_settings_cancel,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::card_warning_skips_recording_discard,
+test:crates/gui/farhelm-gui/src/approvals/host_add_tests.rs::agent_add_and_its_replacements_skip_discard,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::card_warning_loses_its_opener_over_review,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_dialog_skips_delete_in_a_menu,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_dialog_naming_a_control_no_longer_drawn_does_not_return_focus_to_it,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::under_the_macos_click_rule_cancel_returns_focus_where_it_was_before_the_press,

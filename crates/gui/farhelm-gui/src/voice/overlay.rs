@@ -564,6 +564,8 @@ pub(crate) fn draw(
         .first_click_only(true)
         .on_dark(!terminal)
         .tier(Tier::Neutral)
+        // Even while the microphone opens, Cancel can lose the new take (R-2P4J5).
+        .discards(true)
         .on_click(|_, _, cx| controller::cancel(cx));
         pill = pill.child(cancel);
         pill = pill.child(
