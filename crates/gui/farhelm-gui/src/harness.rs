@@ -116,7 +116,7 @@ pub(crate) const fn glyph(harness: LaunchHarness) -> HarnessGlyph {
 #[warn(clippy::wildcard_enum_match_arm)]
 pub(crate) const fn kind_glyph(kind: AgentKind) -> HarnessGlyph {
     match kind {
-        AgentKind::Claude => HarnessGlyph::Claude,
+        AgentKind::Claude | AgentKind::ClaudeDirect => HarnessGlyph::Claude,
         AgentKind::Antigravity | AgentKind::AntigravityAcp => HarnessGlyph::Antigravity,
         AgentKind::Codex | AgentKind::CodexDirect => HarnessGlyph::Codex,
         AgentKind::Goose => HarnessGlyph::Goose,

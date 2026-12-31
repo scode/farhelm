@@ -975,23 +975,15 @@ fn restored(name: &str, blob: &[u8]) -> (DirectAgentOutput, String) {
     let restored = decode(blob).expect("a golden blob decodes");
     // As on adoption, the launch supplies the expected kind independently
     // of the protocol name the checkpoint claims.
-    let (driver, protocol) = if name.starts_with("claude-") {
-        use crate::direct_agent::{PROTOCOL_CLAUDE, claude::Query, driver::DirectAgentDriver};
-        assert_eq!(restored.protocol, PROTOCOL_CLAUDE);
-        let query = Query::restore(restored.driver.clone()).expect("Claude driver");
-        (
-            Box::new(query) as Box<dyn DirectAgentDriver>,
-            PROTOCOL_CLAUDE,
-        )
+    let kind = if name.starts_with("claude-") {
+        AgentKind::ClaudeDirect
+    } else if name.starts_with("codex-") {
+        AgentKind::CodexDirect
     } else {
-        let kind = if name.starts_with("codex-") {
-            AgentKind::CodexDirect
-        } else {
-            AgentKind::AntigravityAcp
-        };
-        restore_driver(kind, &restored.protocol, restored.driver.clone())
-            .expect("its driver restores")
+        AgentKind::AntigravityAcp
     };
+    let (driver, protocol) = restore_driver(kind, &restored.protocol, restored.driver.clone())
+        .expect("its driver restores");
     let core = Core::restore(restored, 0, driver, protocol).expect("consistent prompt state");
     let status = core.status();
     (core.snapshot(), format!("{status:?}"))
@@ -1524,6 +1516,30 @@ fn format_fifteen_blobs_match_the_golden_fixtures() {
             "{name} changed the checkpoint format's own fields"
         );
     }
+}
+
+/// A valid Claude checkpoint mustn't cause a terminal session or
+/// another direct agent to start speaking the adapter's protocol.
+#[test]
+fn claude_adoption_requires_the_matching_launch_kind() {
+    let blob =
+        include_bytes!("../../../tests/fixtures/direct-agent-checkpoint/v15/claude-opening.blob");
+    let saved = decode(blob).expect("format 15");
+    let adopt = |kind| restore_driver(kind, &saved.protocol, saved.driver.clone());
+    assert!(adopt(AgentKind::ClaudeDirect).is_ok());
+    // A decode error would mean we already handed the saved state
+    // to the wrong driver. Reject the mismatch before that point.
+    for kind in [
+        AgentKind::Claude,
+        AgentKind::AntigravityAcp,
+        AgentKind::CodexDirect,
+    ] {
+        assert!(matches!(adopt(kind), Err(Unreadable::Bound(_))), "{kind:?}");
+    }
+    assert!(matches!(
+        restore_driver(AgentKind::ClaudeDirect, "codex", saved.driver),
+        Err(Unreadable::Bound(_))
+    ));
 }
 
 /// Writes format 15's golden fixtures that do not exist yet. Run by hand

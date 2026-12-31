@@ -182,7 +182,7 @@ fn identity_is_resume_selector(kind: AgentKind) -> bool {
     match kind {
         Grok => true,
         Claude | Codex | Goose | Pi | Omp | Antigravity | Muse | Custom | AntigravityAcp
-        | CodexDirect | Generic => false,
+        | ClaudeDirect | CodexDirect | Generic => false,
     }
 }
 

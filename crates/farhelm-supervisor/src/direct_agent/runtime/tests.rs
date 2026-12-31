@@ -1,6 +1,6 @@
 //! The runtime: its core against scripted host records, and the whole
 //! runtime against real agent hosts (started from this test binary,
-//! `crate::hosts::test_program`) running scripted ACP and Codex peers.
+//! `crate::hosts::test_program`) running scripted protocol peers.
 
 use std::os::unix::fs::OpenOptionsExt;
 use std::time::Duration;
@@ -11753,6 +11753,20 @@ pub(crate) async fn host(script: &str, checkpoint: Vec<u8>) -> Host {
     }
 }
 
+/// Close only the supervisor side. Reading Info takes over the socket,
+/// so wait for the runtime to relinquish it before inspecting the host.
+async fn close_runtime(host: &Host, handle: &DirectAgentHandle) -> Info {
+    assert!(handle.delivered(WAIT).await);
+    handle.close();
+    until(handle, "runtime close", |s| {
+        matches!(s.link, Link::Closed { .. })
+    })
+    .await;
+    let info = agent_host_info(&host.config.socket).await;
+    assert_eq!(info.child_exit, None, "the scripted peer exited");
+    info
+}
+
 /// The scripted peer has a reader on the FIFO by the time the thread
 /// ID prefix reaches the core. A nonblocking open also catches an exit
 /// between observing that prefix and releasing the rest of the answer.
@@ -13911,6 +13925,58 @@ async fn format_fourteen_acp_golden_checkpoints_are_adopted() {
 async fn format_fifteen_acp_golden_checkpoints_are_adopted() {
     adopts_acp_goldens(15).await;
     adopts_golden_mid_turn(15, "permission-history").await;
+}
+
+/// The initial checkpoint still owes the host one Load. The opening
+/// checkpoint already spent its setup budget, so a replacement supervisor
+/// must return the prompt before either saved write reaches the host.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_fifteen_claude_golden_checkpoints_are_adopted() {
+    // The partial line acknowledges the file write without completing
+    // an SDK reply that could advance setup. Keep stdout open in both
+    // peers. Redirecting it to /dev/null would signal a protocol failure.
+    let mut initial = host(
+        r#"IFS= read -r line && printf '%s\n' "$line" >request && printf x
+while IFS= read -r line; do :; done"#,
+        golden_blob(15, "claude-initial"),
+    )
+    .await;
+    initial.config.kind = AgentKind::ClaudeDirect;
+    let handle = DirectAgentHandle::start(initial.config.clone());
+    until_core(&handle, "the first Claude request", |core| {
+        core.stdout.partial == b"x"
+    })
+    .await;
+    let info = close_runtime(&initial, &handle).await;
+    let raw = std::fs::read(initial.dir.path().join("request")).unwrap();
+    assert_eq!(info.input_accepted, raw.len() as u64);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&raw).unwrap(),
+        serde_json::json!({"v":1,"op":"load","root":"/global","cwd":"/home/user/project"})
+    );
+
+    let blob = golden_blob(15, "claude-opening");
+    let saved = checkpoint::decode(&blob).unwrap();
+    assert_eq!(saved.driver["setup"]["opening"]["deadline_ms"], 60020);
+    let mut opening = host("while IFS= read -r line; do :; done", blob).await;
+    opening.config.kind = AgentKind::ClaudeDirect;
+    let handle = DirectAgentHandle::start(opening.config.clone());
+    until_core(
+        &handle,
+        "the expired Claude setup to return the prompt",
+        |core| core.undelivered.contains("later"),
+    )
+    .await;
+    with_core(&handle, |core| {
+        assert!(
+            core.driver.save()["failure"]
+                .as_str()
+                .unwrap()
+                .starts_with("Claude didn't finish starting in time.")
+        );
+        assert!(!core.driver.queued("later"));
+    });
+    assert_eq!(close_runtime(&opening, &handle).await.input_accepted, 0);
 }
 
 /// Exercise every ACP fixture introduced through the split turn.

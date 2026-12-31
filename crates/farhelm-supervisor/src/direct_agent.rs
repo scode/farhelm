@@ -16,9 +16,9 @@
 //!    host (`checkpoint`), derives status, and serves viewers. It knows no
 //!    protocol: it drives one through the thin `driver::DirectAgentDriver`
 //!    trait.
-//! 2. **The protocol driver** (`acp` or `codex`) speaks ACP version 1 or
-//!    the Codex app-server protocol. Both turn lines and user input into
-//!    effects without doing I/O.
+//! 2. **The protocol driver** speaks ACP version 1, the Codex app-server
+//!    protocol or the Claude adapter's stdio protocol. Each turns lines
+//!    and user input into effects without doing I/O.
 //! 3. **The harness adapter** (`antigravity`): what is one agent's own on
 //!    top of its protocol (Antigravity's Guarded mode, its instructions
 //!    key).
@@ -37,7 +37,6 @@ pub(crate) mod acp;
 mod ansi;
 pub(crate) mod antigravity;
 pub(crate) mod checkpoint;
-#[cfg(test)]
 pub(crate) mod claude;
 pub(crate) mod codex;
 pub(crate) mod driver;
@@ -71,7 +70,7 @@ static ANTIGRAVITY_ACP: antigravity::AntigravityAcp = antigravity::AntigravityAc
 fn requires_session_uploads(kind: AgentKind) -> bool {
     match direct_driver(kind) {
         Some(DirectDriver::CodexDirect) => true,
-        Some(DirectDriver::AntigravityAcp) | None => false,
+        Some(DirectDriver::ClaudeDirect | DirectDriver::AntigravityAcp) | None => false,
     }
 }
 
@@ -85,7 +84,7 @@ pub fn takes_prompt_mid_turn_for_test(kind: AgentKind) -> bool {
     match direct_driver(kind) {
         Some(DirectDriver::AntigravityAcp) => ANTIGRAVITY_ACP.takes_prompt_mid_turn(),
         Some(DirectDriver::CodexDirect) => true,
-        None => false,
+        Some(DirectDriver::ClaudeDirect) | None => false,
     }
 }
 
@@ -102,6 +101,9 @@ pub(crate) fn new_driver(
     run_tag: u64,
 ) -> Option<(Box<dyn DirectAgentDriver>, &'static str)> {
     match direct_driver(kind)? {
+        // A new Query needs both paths from the host's readiness check.
+        // No launch supplies them here yet.
+        DirectDriver::ClaudeDirect => None,
         DirectDriver::CodexDirect => {
             Some((Box::new(codex::CodexDriver::new(run_tag)), PROTOCOL_CODEX))
         }
@@ -157,6 +159,7 @@ pub(crate) fn restore_driver(
         )));
     };
     let expected = match driver {
+        DirectDriver::ClaudeDirect => PROTOCOL_CLAUDE,
         DirectDriver::CodexDirect => PROTOCOL_CODEX,
         DirectDriver::AntigravityAcp => PROTOCOL_ACP,
     };
@@ -167,6 +170,7 @@ pub(crate) fn restore_driver(
     }
     let invalid = |error: String| Unreadable::Body(format!("the driver state: {error}"));
     let restored: Box<dyn DirectAgentDriver> = match driver {
+        DirectDriver::ClaudeDirect => Box::new(claude::Query::restore(saved).map_err(invalid)?),
         DirectDriver::CodexDirect => Box::new(codex::CodexDriver::restore(saved).map_err(invalid)?),
         DirectDriver::AntigravityAcp => {
             Box::new(acp::AcpDriver::restore(&ANTIGRAVITY_ACP, saved).map_err(invalid)?)

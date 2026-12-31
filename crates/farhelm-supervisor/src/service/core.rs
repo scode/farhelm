@@ -139,6 +139,7 @@ fn terminal_owns_thread(kind: AgentKind, value: &str, thread_id: &str) -> bool {
         AgentKind::Codex => crate::agent_kind::codex::CodexLocator::parse(value)
             .is_ok_and(|locator| locator.thread_id.as_deref() == Some(thread_id)),
         AgentKind::AntigravityAcp
+        | AgentKind::ClaudeDirect
         | AgentKind::CodexDirect
         | AgentKind::Claude
         | AgentKind::Goose
@@ -9427,6 +9428,7 @@ impl Supervisor {
             | AgentKind::Pi
             | AgentKind::Grok
             | AgentKind::Antigravity
+            | AgentKind::ClaudeDirect
             | AgentKind::CodexDirect
             | AgentKind::AntigravityAcp
             | AgentKind::Muse
@@ -9466,6 +9468,7 @@ impl Supervisor {
             | AgentKind::Goose
             | AgentKind::Muse
             | AgentKind::Antigravity
+            | AgentKind::ClaudeDirect
             | AgentKind::CodexDirect
             | AgentKind::AntigravityAcp
             | AgentKind::Custom
@@ -19090,11 +19093,13 @@ impl Supervisor {
             )),
             // A directly integrated agent's identity arrives over its
             // protocol; a hook report claiming one is never admitted.
-            AgentKind::CodexDirect | AgentKind::AntigravityAcp => Err(RequestError::new(
-                ErrorKind::Conflict,
-                "a directly integrated agent reports its conversation over its protocol, not \
+            AgentKind::ClaudeDirect | AgentKind::CodexDirect | AgentKind::AntigravityAcp => {
+                Err(RequestError::new(
+                    ErrorKind::Conflict,
+                    "a directly integrated agent reports its conversation over its protocol, not \
                  through a hook",
-            )),
+                ))
+            }
         }
     }
 
@@ -36362,7 +36367,7 @@ exit 1
             AgentKind::Omp => "omp",
             AgentKind::Grok => "grok",
             AgentKind::Antigravity => "agy",
-            AgentKind::CodexDirect | AgentKind::AntigravityAcp => {
+            AgentKind::ClaudeDirect | AgentKind::CodexDirect | AgentKind::AntigravityAcp => {
                 return IntegrationSnapshot {
                     custom_reporting: None,
                     restart_compatibility_refusal: None,
@@ -36586,6 +36591,7 @@ exit 1
             AgentKind::Antigravity,
             AgentKind::Grok,
             AgentKind::Custom,
+            AgentKind::ClaudeDirect,
             AgentKind::CodexDirect,
             AgentKind::AntigravityAcp,
             AgentKind::Generic,
