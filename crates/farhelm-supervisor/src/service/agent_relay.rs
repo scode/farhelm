@@ -172,9 +172,10 @@ struct Pending {
 /// `mutating` rides along rather than being re-derived because
 /// [`HelmLink::fail_all`] no longer has the verb: by the time a connection
 /// dies, the request that was sent on it is gone, and the difference
-/// between "nothing happened, retry freely" and "this may already have
-/// taken effect" is exactly what the asking agent must be told. See
-/// [`HelmLink::fail_all`] for why the two endings cannot share one message.
+/// between a non-mutating `Unavailable` ending (R-8K281) and a mutation's
+/// outcome-unknown `Timeout` ending (R-66SF7) is exactly what the asking
+/// agent must be told. See [`HelmLink::fail_all`] for why the two endings
+/// cannot share one message.
 struct PendingUpcall {
     answer: oneshot::Sender<AgentOutcome>,
     /// [`AgentVerb::is_mutating`] for the request this entry is waiting on.
@@ -468,12 +469,12 @@ impl HelmLink {
     /// unless the send succeeded — so the helm may well have received a
     /// mutation (a rename/stop/restart, or a create/clone that puts a new
     /// session on some host), performed it, and lost only the answer. Calling
-    /// that `Unavailable`, whose whole contract is "the request was never
-    /// delivered and nothing happened", would invite the asking agent to
-    /// repeat a mutation that already took effect. `Timeout` is the kind
-    /// that already means "delivered, outcome unknown", so that is what a
-    /// mutation gets. A listing has nothing to double-apply and keeps the
-    /// friendlier, accurate `Unavailable`.
+    /// that `Unavailable` would invite the asking agent to repeat a mutation
+    /// that may already have taken effect. `Timeout` is the kind for
+    /// "queued, outcome unknown" (R-56C4C, R-66SF7), so that is what a
+    /// mutation gets. Listings have nothing to double-apply and links/notify
+    /// accept possible duplicate opens/alerts (R-8K281), so non-mutating
+    /// verbs keep `Unavailable`.
     pub(crate) async fn fail_all(&self) {
         let mut pending = self.pending.lock().await;
         pending.closed = true;
@@ -550,12 +551,12 @@ fn answer_budget_expired(
 /// connection died, in the two vocabularies that situation has.
 ///
 /// `cause` completes the sentence "the helm's connection closed …". For a
-/// read-only verb the answer is simply [`unavailable`]: nothing durable was
-/// at stake, and the remedy is to make a helm reachable and ask again. For
-/// a mutating verb the same facts mean something a caller must act on
+/// non-mutating verb the answer is [`unavailable`] (R-8K281: listings are
+/// safe to repeat, and links/notify accept possible duplicate opens/alerts).
+/// For a mutating verb the same facts mean something a caller must act on
 /// differently — the mutation may already have happened — so the kind
-/// becomes [`ErrorKind::Timeout`] ("delivered, outcome unknown") and the
-/// remedy becomes "look before you retry".
+/// becomes [`ErrorKind::Timeout`] (queued, outcome unknown, per R-56C4C and
+/// R-66SF7) and the remedy becomes "look before you retry".
 fn connection_lost_after_queueing(cause: &str, mutating: bool) -> AgentOutcome {
     if !mutating {
         return unavailable(&format!("the helm's connection closed {cause}"));
@@ -1100,11 +1101,10 @@ mod tests {
     /// exactly the same code, and the facts are identical — the request was
     /// accepted by the writer queue, the connection then died, nobody knows
     /// what the helm did with it. What differs is the CONSEQUENCE of being
-    /// wrong: `Unavailable` tells the asking agent that nothing happened
-    /// and it may send the request again, which for a rename/stop/restart
-    /// that already took effect is an instruction to apply it twice.
-    /// `Timeout`'s documented contract is "delivered, outcome unknown",
-    /// which is the truth here.
+    /// wrong: `Unavailable` on a mutation would encourage repeating a
+    /// rename/stop/restart that may already have taken effect. `Timeout`
+    /// means "queued, outcome unknown" (R-56C4C, R-66SF7), which is the
+    /// truth here.
     ///
     /// Driven through `fail_all` rather than by dropping the link, because
     /// `fail_all` is the path a real connection teardown takes and the one

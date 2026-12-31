@@ -424,12 +424,12 @@ test:crates/farhelm-helm/src/agent_requests.rs::full_self_targets_cannot_enter_d
 
 ### R-66SF7: A lost connection after queueing is outcome-unknown for a mutation
 
-A connection lost after the request was queued is reported to a mutating caller as `Timeout` ("delivered, outcome
-unknown") rather than `Unavailable` ("never delivered, retry freely"), with a remedy that says to look at the session
-before retrying: the change may already have taken effect, and the retry-safe kind would be an invitation to apply it
-twice. A listing keeps `Unavailable`, having nothing to double-apply. So do a notify, whose repeat refreshes the same
-mark (R-QDESX) but can send the blocked alert again (`CONTRACT/notifications-alerts.md`, R-0880Z), and a link request
-(R-RNE2D), although its retry can open the page a second time, which is accepted (R-8K281).
+A connection lost after the request was queued is reported to a mutating caller as `Timeout` (queued, outcome unknown —
+never claiming confirmed delivery, per R-56C4C and R-JMKA8) rather than `Unavailable`, with a remedy that says to look
+at the session before retrying: the change may already have taken effect, and `Unavailable` would invite applying a
+mutation twice. A listing keeps `Unavailable`, having nothing to double-apply. So do a notify, whose repeat refreshes
+the same mark (R-QDESX) but can send the blocked alert again (`CONTRACT/notifications-alerts.md`, R-0880Z), and a link
+request (R-RNE2D), although its retry can open the page a second time, which is accepted (R-8K281).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_connection_lost_after_queueing_is_unknown_only_for_a_mutation,
@@ -441,7 +441,7 @@ test:crates/farhelm-proto/src/lib.rs::notify_takes_no_fence_asks_nobody_and_keep
 
 The mutation vocabulary is a rule about a phase, not a list of failures, and every hop applies it the same way: once a
 mutation has been handed to the next hop, the only endings that may speak plainly are the expected success reply and a
-refusal the peer itself authored. Everything else is delivered-outcome-unknown for a mutating verb:
+refusal the peer itself authored. Everything else is queued-outcome-unknown (`Timeout`, R-56C4C) for a mutating verb:
 
 - the link dying;
 - a frame that will not decode;
