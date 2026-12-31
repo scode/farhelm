@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`dictation-pill-feedback`](reports/dictation-pill-feedback.report.md) landed 2026-12-29 in #7336, #7343, #7352: Keep the dictation microphone picker open while choosing, avoid an empty level bar under Reduce Motion or inactive windows, and say when a dictated prompt is added without sending.
 - [`approval-card-safety`](reports/approval-card-safety.report.md) landed 2026-12-29 in #7342, #7347: Show product and custom agent display names on approval cards (pausing answers on live renames) and give overflowing approval card bodies with no focusable controls a keyboard scroll stop.
 - [`installer-startup-guidance`](reports/installer-startup-guidance.report.md) landed 2026-12-29 in #7338, #7346: Warn on unsupported login shells, show the real network error and ~/.curlrc hint when the Mac installer cannot reach get.farhelm.io, and give plain-English Mac startup failure alerts with recovery steps.
 - [`prompt-and-form-ergonomics`](reports/prompt-and-form-ergonomics.report.md) landed 2026-12-29 in #7350, #7354, #7358: Restore the prompt cursor at the end after switching sessions, require × to remove attachments with full-name hover and continuous paste numbering, keep slash-menu and form keyboard hints accurate, mark overflowing menus and forms (revealing pre-selected options), and add Copy to agent permission requests.
