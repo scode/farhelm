@@ -646,8 +646,6 @@ impl Render for HostsPanel {
                     )),
                 };
                 let operations = operations.as_ref().map(|operations| operations.read(cx));
-                // A duplicate's details name the other entry and word their advice by its kind.
-                let twin = |id: i64| hosts.iter().copied().find(|host| host.id == id);
                 drawn = hosts
                     .iter()
                     .enumerate()
@@ -709,7 +707,7 @@ impl Render for HostsPanel {
                         };
                         self.row(
                             &input,
-                            &twin,
+                            &identity::duplicate_holder(collections, host.id),
                             toggles.remove(&host.id),
                             &weak,
                             pulse,
@@ -964,12 +962,12 @@ impl HostsPanel {
     /// One host's row (`.host-row`): its header line ending in its menu `toggle` (with the inline status of a run in
     /// progress under it), any missing-machine or local reopen advice, any disclosed connection failure, details
     /// while open, the last refusal of work on it (open or not), then a run's steps while open.
-    /// `twin` finds a host by id for a duplicate's details; `panel`
+    /// `holder` resolves a duplicate's reported installation ID for this frame. `panel`
     /// is what a run's Collapse folds it in, and `pulse` the running pulse's opacity for this frame.
     fn row<'a>(
         &self,
         input: &RowInput,
-        twin: &impl Fn(i64) -> Option<&'a HostView>,
+        holder: &impl Fn(&str) -> Option<&'a HostView>,
         toggle: Option<AnyElement>,
         panel: &WeakEntity<HostsPanel>,
         pulse: f32,
@@ -1108,7 +1106,7 @@ impl HostsPanel {
             .as_ref()
             .filter(|_| self.details || chosen);
         let mut lines: Vec<AnyElement> = if open {
-            phase::detail_lines(host, twin, input.zone, failure.is_some())
+            phase::detail_lines(host, holder, input.zone, failure.is_some())
                 .into_iter()
                 // A first setup can still be installing Farhelm when the dial finds it missing.
                 // Don't point at Update until the menu offers it. Keep the dial evidence either way.
@@ -1127,7 +1125,7 @@ impl HostsPanel {
             phase::connection_line(
                 host,
                 SharedString::from(format!("host-detail-{id}-0")),
-                twin,
+                holder,
                 input.zone,
             )
             .into_iter()

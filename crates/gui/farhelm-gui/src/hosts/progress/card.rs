@@ -265,6 +265,7 @@ struct Card {
 
 impl Card {
     /// Host `host`'s card as things stand, or `None` when the host is not listed or has no running run.
+    /// A duplicate's advice can change on a push to another host alone.
     fn read(host: i64, cx: &App) -> Option<Card> {
         let run = running(host, cx)?;
         let store = session::current_store(cx)?;
@@ -281,11 +282,10 @@ impl Card {
         else {
             return None;
         };
-        let twin = |id: i64| collections.get::<HostView>(&HostView::key(id));
         let connection = phase::connection_line(
             &entry,
             format!("host-card-connection-{host}"),
-            twin,
+            identity::duplicate_holder(collections, host),
             local_time::zone(cx),
         );
         let message = run.message.as_deref().map(|message| {

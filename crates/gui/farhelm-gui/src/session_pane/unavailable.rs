@@ -218,7 +218,8 @@ pub(crate) const RESUME_ID: &str = "session-unavailable-resume";
 pub(crate) const RESUME_FAILURE_ID: &str = "session-unavailable-resume-failure";
 
 impl Notice {
-    /// The notice for `row`, whose host the registry in `collections` places (or fails to).
+    /// A failed host refresh replaces the whole diagnosis here. Hosts keeps last-read
+    /// rows, but the session card needs a current host before it can offer a menu.
     pub(crate) fn of(row: &SessionRow, collections: &Collections, zone: Zone) -> Notice {
         let failure = match collections
             .meta(Collection::Hosts)
@@ -227,8 +228,6 @@ impl Notice {
             Some(Availability::Unavailable { error }) => Some(error.as_str()),
             Some(Availability::Available) | None => None,
         };
-        // A duplicate's lines name the entry that holds the same machine as its own row shows it.
-        let twin = |id: i64| collections.get::<HostView>(&HostView::key(id));
         // A blank registry name needs the generic fallback on an ordinary host.
         // An environment's recipe still names it even when the row has no name.
         let explanation_host = environment::host_sentence(EXPLANATION_ID, row, Some(collections))
@@ -241,7 +240,7 @@ impl Notice {
             &row.info.status,
             HostLookup::of(collections, row.host),
             failure,
-            twin,
+            identity::duplicate_holder(collections, row.host),
             zone,
         )
     }
@@ -272,7 +271,7 @@ pub(crate) fn notice<'a>(
     last: &SessionStatus,
     lookup: HostLookup<'_>,
     failure: Option<&str>,
-    twin: impl Fn(i64) -> Option<&'a HostView>,
+    holder: impl Fn(&str) -> Option<&'a HostView>,
     zone: Zone,
 ) -> Notice {
     let explanation_host = host_name
@@ -284,7 +283,7 @@ pub(crate) fn notice<'a>(
         last,
         lookup,
         failure,
-        twin,
+        holder,
         zone,
     )
 }
@@ -298,7 +297,7 @@ fn notice_with_labels<'a>(
     last: &SessionStatus,
     lookup: HostLookup<'_>,
     failure: Option<&str>,
-    twin: impl Fn(i64) -> Option<&'a HostView>,
+    holder: impl Fn(&str) -> Option<&'a HostView>,
     zone: Zone,
 ) -> Notice {
     let cause = match lookup {
@@ -336,7 +335,7 @@ fn notice_with_labels<'a>(
                 .as_ref()
                 .and_then(|f| f.sign_in.as_deref())
             else {
-                return phase::host_evidence(evidence_line(), host, &twin, zone);
+                return phase::host_evidence(evidence_line(), host, &holder, zone);
             };
             let line = match crate::sign_in::outcome_words(host) {
                 Some(words) => evidence_line().text(words).text(" "),
@@ -344,12 +343,12 @@ fn notice_with_labels<'a>(
             };
             return line.host_lines(&HostText::from_host(message));
         }
-        phase::evidence(evidence_line(), &host.state, &twin, zone)
+        phase::evidence(evidence_line(), &host.state, &holder, zone)
     };
     let mut indicator = Indicator::Spinner;
     let (advice, open_hosts) = match lookup {
         HostLookup::Known(host) => {
-            let advice = phase::remedy(explanation.clone(), host, &twin);
+            let advice = phase::remedy(explanation.clone(), host, &holder);
             let target = phase::fixed_in_hosts(host, advice.as_ref()).then_some(host.id);
             (advice, target)
         }
@@ -383,12 +382,12 @@ fn notice_with_labels<'a>(
                 Some(phase::host_evidence(
                     if host.is_session_owned { detail } else { evidence_line() },
                     host,
-                    &twin,
+                    &holder,
                     zone,
                 )),
             ),
             HostStateView::Stopped { .. } => {
-                (phase::host_evidence(explanation, host, &twin, zone), None)
+                (phase::host_evidence(explanation, host, &holder, zone), None)
             }
             HostStateView::EnvironmentChanging { direction, .. } => (
                 named(explanation, false).text(match direction {
@@ -400,7 +399,7 @@ fn notice_with_labels<'a>(
                         " is resuming. Farhelm will reconnect when it's ready."
                     }
                 }),
-                Some(phase::host_evidence(evidence_line(), host, &twin, zone)),
+                Some(phase::host_evidence(evidence_line(), host, &holder, zone)),
             ),
             HostStateView::Deleting { failure: None } => (
                 named(explanation, false)
@@ -427,7 +426,7 @@ fn notice_with_labels<'a>(
                 }),
                 Some(evidence(host)),
             ),
-            // These have advice, with rare exceptions (this computer listed twice beside a sandbox, a version mismatch
+            // These have advice, with rare exceptions (this computer reporting a sandbox's ID, a version mismatch
             // without a remedy). The host does answer there, so the card says only that it isn't connected, and the
             // evidence line why.
             HostStateView::SignInNeeded

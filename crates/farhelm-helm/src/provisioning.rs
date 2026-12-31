@@ -3028,6 +3028,133 @@ mod tests {
         backend.probe.lock().unwrap().is_some()
     }
 
+    /// Setup can learn of a duplicate from discovery before the sessions
+    /// connection sees it. The refusal must name the confirmed holder and
+    /// leave both entries intact. Either SSH entry can be removed, but the
+    /// built-in entry must stay.
+    #[farhelm_testtrace::test]
+    async fn setup_discovery_explains_a_duplicate_on_an_existing_entry() {
+        let harness = harness().await;
+        let store = &harness.store;
+        let holder = store
+            .add_ssh_host("holder.example", None, None)
+            .await
+            .unwrap();
+        store.update_alias(holder, Some("Build box")).await.unwrap();
+        let row = stored_row(store, holder).await;
+        assert_eq!(
+            store
+                .record_first_contact(holder, &DialedAs::of(&row), "test-identity")
+                .await
+                .unwrap(),
+            crate::store::FirstContactOutcome::Recorded
+        );
+        let destination = "second.example";
+        let ssh = store.add_ssh_host(destination, None, None).await.unwrap();
+        let ssh_target = ProbeDestination::SshHost {
+            host: ssh,
+            destination: destination.into(),
+        };
+        let either = "correct the wrong SSH address or remove whichever entry you don't want";
+        for (host, target, recorded, advice) in [
+            (ssh, ssh_target.clone(), None, either),
+            (ssh, ssh_target, Some("original"), either),
+            (
+                local_row(&harness).await,
+                ProbeDestination::Local,
+                None,
+                "remove the other entry",
+            ),
+        ] {
+            assert_eq!(stored_row(store, host).await.host_identity, None);
+            // Try the same discovery after the SSH entry has recorded a
+            // different ID. The store now reports a mismatch first.
+            if let Some(id) = recorded {
+                let row = stored_row(store, host).await;
+                assert_eq!(
+                    store
+                        .record_first_contact(host, &DialedAs::of(&row), id)
+                        .await
+                        .unwrap(),
+                    crate::store::FirstContactOutcome::Recorded
+                );
+            }
+            let root = tempfile::tempdir().unwrap();
+            let backend = FakeBackend::supervisor(root.path().to_path_buf());
+            let service = service(&harness, backend.clone(), root.path());
+            let error = service
+                .probe(ProbeRequest {
+                    target,
+                    remote_farhelm: None,
+                    remote_state_dir: None,
+                    new_entry: None,
+                })
+                .await
+                .unwrap_err();
+            assert!(!probe_unused(&backend));
+            let Some(ProvisioningRequestError::Refused(message)) = error.downcast_ref() else {
+                panic!("expected a setup refusal for host {host}: {error:#}");
+            };
+            // Retained failures render the whole chain. An appended store
+            // error could name a holder that is no longer current.
+            assert_eq!(format!("{error:#}"), *message);
+            assert_eq!(
+                message,
+                &format!(
+                    "Farhelm couldn't register this supervisor because the reported Farhelm ID \
+                     (\"test-identity\") matched \"Build box\" when Farhelm checked. \
+                     If Hosts shows the same conflict, {advice}. If you keep this entry, choose Retry from its menu."
+                )
+            );
+            assert_eq!(
+                stored_row(store, host).await.host_identity.as_deref(),
+                recorded
+            );
+            assert_eq!(
+                stored_row(store, holder).await.host_identity.as_deref(),
+                Some("test-identity")
+            );
+        }
+    }
+
+    /// Update's probe can see another entry's ID before the connection
+    /// does. Preserve the refresh, but don't tell the user to adopt an ID
+    /// the other entry already holds.
+    #[farhelm_testtrace::test]
+    async fn update_probe_explains_a_duplicate_before_the_connection_sees_it() {
+        let (builder, host) = FleetBuilder::new()
+            .await
+            .ssh(
+                "second.example",
+                HostScript {
+                    identity: Some("original".into()),
+                    ..HostScript::default()
+                },
+            )
+            .await;
+        let (builder, holder) = builder
+            .ssh(
+                "holder.example",
+                HostScript {
+                    identity: Some("test-identity".into()),
+                    ..HostScript::default()
+                },
+            )
+            .await;
+        let harness = builder.start().await;
+        harness.await_refreshed_as(host, "original", 0).await;
+        harness.await_refreshed_as(holder, "test-identity", 0).await;
+        let before = harness.manager.nudge_revision(host);
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::supervisor(root.path().to_path_buf());
+        let service = service(&harness, backend, root.path());
+        let refusal = refused_update(service.plan_update(host).await.unwrap_err());
+        assert!(refusal.contains("matched \"holder.example\""), "{refusal}");
+        assert!(refusal.contains("remove whichever entry"), "{refusal}");
+        assert!(!refusal.contains("Adopt"), "{refusal}");
+        assert_eq!(harness.manager.nudge_revision(host), before + 1);
+    }
+
     /// Discovery of a running supervisor must retain the policy which authenticated the peer.
     #[farhelm_testtrace::test]
     async fn tailscale_discovery_registers_the_route_that_authenticated() {
@@ -5561,8 +5688,9 @@ mod tests {
                 name: "duplicate",
                 refuse: |script| script.identity = Some("twin-identity".to_string()),
                 expect: &[
-                    "\"twin.example\" in your list of hosts has the same host ID (\"twin-identity\")",
-                    "Remove that host",
+                    "Farhelm ID (\"twin-identity\") matched \"twin.example\" when Farhelm checked",
+                    "If Hosts shows the same conflict, correct the wrong SSH address or remove whichever entry you don't want",
+                    "If you keep this entry, choose Retry from its menu",
                 ],
             },
         ];
@@ -6337,13 +6465,13 @@ mod tests {
     }
 
     /// UPDATE is not an identity-resolution mechanism: both frozen mismatch
-    /// and duplicate rows are refused before host inspection begins, each in
-    /// one sentence of Farhelm's own that says what to do about it.
+    /// and duplicate rows are refused before host inspection begins.
     ///
     /// Why the wording matters: these refusals used to read as output of the
     /// host, and a host listed twice was told apart only by an internal
-    /// number nothing on screen shows. Once the other entry is removed, the
-    /// advice is Retry alone.
+    /// number nothing on screen shows. The frozen duplicate can outlive
+    /// adoption, a third entry claiming the ID and removal. Only name the
+    /// holder as of each refusal. Without one, advise Retry alone.
     #[farhelm_testtrace::test]
     async fn update_refuses_identity_freeze_states() {
         let (builder, mismatch_host) = FleetBuilder::new()
@@ -6426,23 +6554,62 @@ mod tests {
             .plan_update(duplicate)
             .await
             .expect_err("duplicate identity must refuse UPDATE");
-        let other = if duplicate == first {
-            "second.example"
-        } else {
-            "first.example"
-        };
-        assert_eq!(
-            refused_update(error),
+        let other = if duplicate == first { second } else { first };
+        let confirmed = |name: &str| {
             format!(
-                "Farhelm can't update this host because {other:?} in your list of hosts has the \
-                 same host ID (\"shared-identity\"). Remove that host or change this host's \
-                 destination, then choose Retry."
+                "Farhelm can't update this host because the reported Farhelm ID (\"shared-identity\") \
+                 matched {name:?} when Farhelm checked. If Hosts shows the same conflict, correct the wrong SSH \
+                 address or remove whichever entry you don't want. If you keep this entry, choose Retry from its menu."
             )
+        };
+        let row = service.host_row(other).await.unwrap();
+        assert_eq!(row.host_identity.as_deref(), Some("shared-identity"));
+        assert_eq!(refused_update(error), confirmed(&row.display_name()));
+
+        // Change only the registry. The actor's frozen report must still
+        // point to the original entry even after the ID changes hands.
+        harness
+            .store
+            .adopt_identity(other, &DialedAs::of(&row), "shared-identity", "replacement")
+            .await
+            .unwrap();
+        const UNCONFIRMED: &str = "Farhelm can't update this host because the reported Farhelm ID \
+             (\"shared-identity\") matched another entry, but Farhelm couldn't confirm which entry \
+             still has it. Choose Retry from this host's menu in Hosts.";
+        assert_eq!(
+            refused_update(service.plan_update(duplicate).await.unwrap_err()),
+            UNCONFIRMED
+        );
+        let third = harness
+            .store
+            .add_ssh_host("third.example", None, None)
+            .await
+            .unwrap();
+        harness
+            .store
+            .update_alias(third, Some("New holder"))
+            .await
+            .unwrap();
+        let row = service.host_row(third).await.unwrap();
+        assert!(matches!(
+            harness
+                .store
+                .record_first_contact(third, &DialedAs::of(&row), "shared-identity")
+                .await
+                .unwrap(),
+            crate::store::FirstContactOutcome::Recorded
+        ));
+        assert!(
+            matches!(harness.manager.state(duplicate), Some(HostState::Duplicate { twin, .. }) if twin == other)
+        );
+        assert_eq!(
+            refused_update(service.plan_update(duplicate).await.unwrap_err()),
+            confirmed("New holder")
         );
 
         // The user follows that advice but hasn't pressed Retry yet.
-        let removed = if duplicate == first { second } else { first };
-        harness.store.remove_host_row(removed, None).await.unwrap();
+        harness.store.remove_host_row(third, None).await.unwrap();
+        harness.store.remove_host_row(other, None).await.unwrap();
         assert!(
             matches!(
                 harness.manager.state(duplicate),
@@ -6452,9 +6619,7 @@ mod tests {
         );
         assert_eq!(
             refused_update(service.plan_update(duplicate).await.unwrap_err()),
-            "Farhelm can't update this host because another host had the same host ID \
-             (\"shared-identity\"), but it has since been removed. Choose Retry to connect this \
-             host."
+            UNCONFIRMED
         );
         assert!(backend.operations.lock().unwrap().is_empty());
     }
@@ -6474,47 +6639,56 @@ mod tests {
     /// The local host beside an entry that can't be forgotten gets no advice.
     #[farhelm_testtrace::test]
     fn a_shared_identity_never_advises_removing_a_host_that_is_not_just_forgotten() {
-        const TWICE: &str = "\"twin\" in your list of hosts has the same host ID (\"shared\")";
-        let text = |kind, twin: Option<HostKind>| {
-            let twin = twin.map(|kind| ("\"twin\"".to_string(), kind));
-            super::service::shared_identity(&super::service::ListedTwice { kind, twin }, "shared")
+        const TWICE: &str =
+            "the reported Farhelm ID (\"shared\") matched \"twin\" when Farhelm checked";
+        const STILL: &str = "If Hosts shows the same conflict";
+        const RETRY: &str = "If you keep this entry, choose Retry from its menu";
+        let text = |refused, twin: Option<HostKind>| {
+            use super::service::ListedTwice;
+            let listed = twin.map_or(ListedTwice::Unconfirmed, |holder| ListedTwice::Confirmed {
+                refused,
+                holder,
+                name: "\"twin\"".to_string(),
+            });
+            super::service::shared_identity(&listed, "shared")
         };
-        let deleted = "Remove that host and choose Retry, or delete this host from its menu";
+        let deleted =
+            "remove the other entry or use this host's menu to delete its sandbox or container";
         let cases = [
             (
                 HostKind::Ssh,
-                "Remove that host or change this host's destination, then choose Retry",
-                Some("Remove this host, or change its destination and choose Retry"),
+                "correct the wrong SSH address or remove whichever entry you don't want",
+                Some("remove this entry or correct its SSH address"),
             ),
             (
                 HostKind::Tensorlake,
                 deleted,
-                Some("Delete this host from its menu"),
+                Some("use this host's menu to delete its sandbox or container"),
             ),
             (
                 HostKind::Podman,
                 deleted,
-                Some("Delete this host from its menu"),
+                Some("use this host's menu to delete its sandbox or container"),
             ),
-            (HostKind::Local, "Remove that host, then choose Retry", None),
+            (HostKind::Local, "remove the other entry", None),
         ];
         for (kind, forgettable, kept) in cases {
             assert_eq!(
                 text(kind, Some(HostKind::Ssh)),
-                format!("{TWICE}. {forgettable}"),
+                format!("{TWICE}. {STILL}, {forgettable}. {RETRY}"),
                 "{kind:?}"
             );
             for twin in [HostKind::Local, HostKind::Tensorlake, HostKind::Podman] {
                 let expected = match kept {
-                    Some(advice) => format!("{TWICE}. {advice}"),
-                    None => TWICE.to_string(),
+                    Some(advice) => format!("{TWICE}. {STILL}, {advice}. {RETRY}"),
+                    None => format!("{TWICE}. Check Hosts for the current status"),
                 };
                 assert_eq!(text(kind, Some(twin)), expected, "{kind:?} beside {twin:?}");
             }
             assert_eq!(
                 text(kind, None),
-                "another host had the same host ID (\"shared\"), but it has since been removed. \
-                 Choose Retry to connect this host",
+                "the reported Farhelm ID (\"shared\") matched another entry, but Farhelm couldn't \
+                 confirm which entry still has it. Choose Retry from this host's menu in Hosts",
                 "{kind:?}"
             );
         }
@@ -8015,6 +8189,85 @@ mod tests {
                  destination first."
             )
         );
+        assert!(backend.operations.lock().unwrap().is_empty());
+    }
+
+    /// Setup and Update retain registration failures separately. A valid
+    /// ID whose quoted form fills the diagnostic excerpt must leave the
+    /// holder and remedy visible in both runs.
+    #[farhelm_testtrace::test]
+    async fn confirmed_add_and_update_keep_duplicate_advice_after_a_long_escaped_id() {
+        let identity = "\u{1}".repeat(256);
+        let quoted = crate::manager::peer_text(&identity);
+        assert_ne!(
+            crate::diagnostic::display_lines(&quoted),
+            quoted,
+            "the ordinary diagnostic excerpt must cut the quoted ID"
+        );
+        let (builder, holder) = FleetBuilder::new()
+            .await
+            .ssh(
+                "holder.example",
+                HostScript {
+                    identity: Some(identity.clone()),
+                    ..HostScript::default()
+                },
+            )
+            .await;
+        let (builder, target) = builder.ssh("update.example", HostScript::default()).await;
+        let harness = builder.start().await;
+        harness.await_refreshed_as(holder, &identity, 0).await;
+        harness.await_refreshed(target).await;
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::absent(root.path().to_path_buf());
+        let service = service(&harness, backend.clone(), root.path());
+        let response = service
+            .probe(known_ssh_probe("race.example"))
+            .await
+            .unwrap();
+        let ProbeResponse::Provisionable { probe_id, .. } = response else {
+            panic!("initial absence must return a plan")
+        };
+        *backend.repeat_probe.lock().unwrap() = Some(RepeatProbe {
+            identity: Some(identity),
+            dial_farhelm: root.path().join("late/farhelm"),
+            dial_state_dir: Some(root.path().join("late/state")),
+        });
+        let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
+        let add = wait_finished(&service, accepted.host_id).await;
+
+        // With no ID on record, Update accepts the probe's ID at planning.
+        // The same answer at confirmation takes it to registration.
+        assert_eq!(stored_row(&harness.store, target).await.host_identity, None);
+        let plan = service.plan_update(target).await.unwrap();
+        let accepted = service
+            .start_update(
+                target,
+                ProvisionRequest {
+                    probe_id: plan.probe_id,
+                },
+            )
+            .await
+            .unwrap();
+        let update = wait_finished(&service, accepted.host_id).await;
+        for (operation, view) in [("Add", add), ("Update", update)] {
+            assert_eq!(view.status, RunStatus::Failed, "{operation}");
+            let message = view.message.unwrap();
+            assert!(!message.contains('\u{1}'), "{operation}");
+            assert!(message.contains(&quoted), "{operation}: {message}");
+            assert!(
+                message.contains("matched \"holder.example\""),
+                "{operation}: {message}"
+            );
+            assert!(
+                message.contains("remove whichever entry"),
+                "{operation}: {message}"
+            );
+            assert!(
+                message.ends_with("choose Retry from its menu."),
+                "{operation}: {message}"
+            );
+        }
         assert!(backend.operations.lock().unwrap().is_empty());
     }
 

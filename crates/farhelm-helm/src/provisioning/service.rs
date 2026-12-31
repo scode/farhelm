@@ -562,7 +562,7 @@ fn attach_refusal(state: &HostState, listed_twice: Option<&ListedTwice>) -> Opti
             format!("{REFUSED}: it {}", unverified_identity_remedy(recorded))
         }
         HostState::Duplicate { identity, .. } => {
-            format!("{REFUSED}: {}", shared_identity(listed_twice?, identity))
+            format!("{REFUSED}: {}.", shared_identity(listed_twice?, identity))
         }
         // Not a refusal of the supervisor, but just as final for this run:
         // nothing is dialed while the sandbox is suspended, so waiting out
@@ -588,15 +588,18 @@ enum AttachGoal {
     Connect,
 }
 
-/// The two entries behind a [`HostState::Duplicate`], as the message about it
-/// needs them ([`shared_identity`]).
-pub(super) struct ListedTwice {
-    /// The kind of the refused entry, the one the message is about.
-    pub(super) kind: HostKind,
-    /// The other entry's listed name ([`super::uninstall_refusal::listed_name`])
-    /// and its kind. The host stays marked as listed twice until Retry, so the
-    /// other entry may be gone by now (`None`).
-    pub(super) twin: Option<(String, HostKind)>,
+/// What the registry confirmed when setup or Update refused a duplicate.
+pub(super) enum ListedTwice {
+    /// A frozen duplicate can outlive the claim. An unreadable registry
+    /// leaves us just as uncertain about the holder as a missing match.
+    Unconfirmed,
+    /// Both kinds and the holder's name come from the same registry read.
+    /// `listed_name` has already formatted the name for display.
+    Confirmed {
+        refused: HostKind,
+        holder: HostKind,
+        name: String,
+    },
 }
 
 /// Why a host listed twice is refused, and the way out (R-JWFRY).
@@ -608,41 +611,69 @@ pub(super) struct ListedTwice {
 /// is told about its own Delete, where it has one. The Hosts panel words the
 /// same choices with the menu's own command names.
 ///
-/// Once the other entry is gone, asking the user to remove it would be advice
-/// they can't follow; Retry alone is what's left.
+/// A failed run can stay visible after a claim changes hands. Date the
+/// match to the refusal and defer to Hosts for the current conflict.
 pub(super) fn shared_identity(listed: &ListedTwice, identity: &str) -> String {
     let identity = peer_text(identity);
-    match &listed.twin {
-        Some((twin, kind)) => {
-            let removal_only_forgets = !kind.is_reserved_local() && !kind.removal_deletes_machine();
-            let advice = if listed.kind.destination_is_editable() {
+    match listed {
+        ListedTwice::Confirmed {
+            refused,
+            holder,
+            name,
+        } => {
+            let removal_only_forgets =
+                !holder.is_reserved_local() && !holder.removal_deletes_machine();
+            let advice = if refused.destination_is_editable() {
                 if removal_only_forgets {
-                    "Remove that host or change this host's destination, then choose Retry"
+                    "correct the wrong SSH address or remove whichever entry you don't want"
                 } else {
-                    "Remove this host, or change its destination and choose Retry"
+                    "remove this entry or correct its SSH address"
                 }
             } else {
-                match (removal_only_forgets, listed.kind.removal_deletes_machine()) {
+                match (removal_only_forgets, refused.removal_deletes_machine()) {
                     (true, true) => {
-                        "Remove that host and choose Retry, or delete this host from its menu"
+                        "remove the other entry or use this host's menu to delete its sandbox or container"
                     }
-                    (true, false) => "Remove that host, then choose Retry",
-                    (false, true) => "Delete this host from its menu",
+                    (true, false) => "remove the other entry",
+                    (false, true) => "use this host's menu to delete its sandbox or container",
                     // Neither entry can be given up without losing a machine, so there is nothing to advise.
                     (false, false) => {
                         return format!(
-                            "{twin} in your list of hosts has the same host ID ({identity})"
+                            "the reported Farhelm ID ({identity}) matched {name} when Farhelm checked. Check Hosts for the current status"
                         );
                     }
                 }
             };
-            format!("{twin} in your list of hosts has the same host ID ({identity}). {advice}")
+            format!(
+                "the reported Farhelm ID ({identity}) matched {name} when Farhelm checked. \
+                 If Hosts shows the same conflict, {advice}. If you keep this entry, choose Retry from its menu"
+            )
         }
-        None => format!(
-            "another host had the same host ID ({identity}), but it has since been removed. \
-             Choose Retry to connect this host"
+        ListedTwice::Unconfirmed => format!(
+            "the reported Farhelm ID ({identity}) matched another entry, but Farhelm couldn't \
+             confirm which entry still has it. Choose Retry from this host's menu in Hosts"
         ),
     }
+}
+
+/// A collision found during registration is a conflict both on the
+/// initial probe and when a running supervisor appears at confirmation.
+fn registration_refusal(reason: &str) -> anyhow::Error {
+    ProvisioningRequestError::Refused(format!(
+        "Farhelm couldn't register this supervisor because {reason}."
+    ))
+    .into()
+}
+
+/// Registration bounds and quotes each peer value before composing its
+/// duplicate refusal. Applying the diagnostic excerpt limit to the whole
+/// message could cut off the remedy after a long escaped ID. Keep display
+/// escaping, and keep the excerpt limit for all other registration errors.
+fn registration_failure(context: &str, error: anyhow::Error) -> BackendFailure {
+    if let Some(ProvisioningRequestError::Refused(message)) = error.downcast_ref() {
+        return BackendFailure::new(crate::diagnostic::escaped_lines(message), "");
+    }
+    BackendFailure::own(context, format!("{error:#}"))
 }
 
 /// Why Update is refused for a host that reports another identity than the
@@ -1778,13 +1809,8 @@ impl ProvisioningService {
                                 actual: Some(recorded),
                             }));
                         }
-                        FirstContactOutcome::Collision { owner, owner_label } => {
-                            return Err(anyhow::Error::new(HostStoreError::IdentityClaimed {
-                                host: row.id,
-                                identity,
-                                owner,
-                                owner_label,
-                            }));
+                        FirstContactOutcome::Collision { .. } => {
+                            return Err(self.registration_collision(row.id, &identity).await);
                         }
                         FirstContactOutcome::StaleAttempt { .. } => {
                             return Err(anyhow::Error::new(HostStoreError::StaleAttempt {
@@ -1822,7 +1848,8 @@ impl ProvisioningService {
                     .map(path_text)
                     .transpose()?
                     .or_else(|| remote_state_dir.clone());
-                self.store
+                let result = self
+                    .store
                     .register_probed_ssh_host_with_mode(
                         destination,
                         farhelm.as_deref(),
@@ -1835,7 +1862,25 @@ impl ProvisioningService {
                             .map(|(id, entry)| (*id, entry.as_str())),
                         discovered.as_ref().is_some_and(|dial| dial.through_entry),
                     )
-                    .await?
+                    .await;
+                // A new destination refused before registration has no entry
+                // to retry. Keep the store's separate advice for that case.
+                if let Err(error) = &result {
+                    match error.downcast_ref() {
+                        Some(HostStoreError::IdentityClaimed { host, identity, .. }) => {
+                            return Err(self.registration_collision(*host, identity).await);
+                        }
+                        // Registration compares a recorded ID before looking for
+                        // another holder. Here `expected` is the probe's ID.
+                        Some(HostStoreError::IdentityMismatch { host, expected, .. }) => {
+                            if let Some(reason) = self.claimed_mismatch(*host, expected).await {
+                                return Err(registration_refusal(&reason));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                result?
             }
         };
         let reconciled = async {
@@ -3883,9 +3928,9 @@ impl ProvisioningService {
                         )
                         .await
                         .map_err(|error| {
-                            BackendFailure::own(
+                            registration_failure(
                                 "registering the supervisor found at confirmation",
-                                format!("{error:#}"),
+                                error,
                             )
                         })?;
                         Ok(Revalidation::UseAsIs(format!(
@@ -4078,10 +4123,7 @@ impl ProvisioningService {
                 self.register(registration, plan, discovered, None)
                     .await
                     .map_err(|error| {
-                        BackendFailure::own(
-                            "recording the confirmed UPDATE target",
-                            format!("{error:#}"),
-                        )
+                        registration_failure("recording the confirmed UPDATE target", error)
                     })?;
                 Ok(Revalidation::Execute)
             }
@@ -4340,27 +4382,73 @@ impl ProvisioningService {
         Ok(None)
     }
 
-    /// What the message about `host` in `state` says of its two entries when
-    /// `state` is a [`HostState::Duplicate`], and `None` for any other state.
-    /// Read from the registry, because the connection's own state carries only
-    /// the other entry's internal id. Fails when `host` itself is no longer
-    /// listed, so there is nobody left to advise.
+    /// Setup or Update can discover a collision before the sessions
+    /// connection does. Replace the store error here. Keeping it as a
+    /// cause would append its earlier holder to the advice in retained runs.
+    async fn registration_collision(&self, host: HostId, identity: &str) -> anyhow::Error {
+        match self.duplicate_claim(host, identity).await {
+            Ok(listed) => registration_refusal(&shared_identity(&listed, identity)),
+            Err(error) => error,
+        }
+    }
+
+    /// A fresh probe can find a mismatch before the connection notices
+    /// a collision. Advise against adoption only for a confirmed match.
+    /// A mismatch alone doesn't establish that another entry ever held
+    /// this ID, so the historical duplicate message would be misleading.
+    async fn claimed_mismatch(&self, host: HostId, reported: &str) -> Option<String> {
+        let listed = self.duplicate_claim(host, reported).await.ok()?;
+        match listed {
+            ListedTwice::Confirmed { .. } => Some(shared_identity(&listed, reported)),
+            ListedTwice::Unconfirmed => None,
+        }
+    }
+
+    /// Resolve a frozen duplicate's holder, returning None for other
+    /// connection states. Discovery can call `duplicate_claim` directly.
     async fn listed_twice(
         &self,
         host: HostId,
         state: &HostState,
     ) -> anyhow::Result<Option<ListedTwice>> {
-        let HostState::Duplicate { twin, .. } = state else {
+        let HostState::Duplicate { identity, .. } = state else {
             return Ok(None);
         };
-        let rows = self.store.list_hosts().await?;
-        let row = |id| rows.iter().find(|row| row.id == id);
-        let kind = row(host).ok_or(HostStoreError::HostNotFound(host))?.kind;
-        let twin = row(*twin).map(|row| {
-            let name = super::uninstall_refusal::listed_name(&row.display_name(), row.kind);
-            (name, row.kind)
-        });
-        Ok(Some(ListedTwice { kind, twin }))
+        self.duplicate_claim(host, identity).await.map(Some)
+    }
+
+    /// Resolve the reported ID again for a duplicate refusal. The entry
+    /// named by the frozen connection could have adopted a different ID,
+    /// leaving a third entry free to claim this one. Compare raw IDs and
+    /// take both kinds and the holder's name from the same registry read.
+    /// Only a successful read can establish that the refused entry
+    /// itself is gone. That still fails the request.
+    async fn duplicate_claim(&self, host: HostId, identity: &str) -> anyhow::Result<ListedTwice> {
+        let rows = match self.store.list_hosts().await {
+            Ok(rows) => rows,
+            Err(error) => {
+                tracing::warn!(
+                    host,
+                    error = %format_args!("{error:#}"),
+                    "could not check which entry holds the duplicate Farhelm ID"
+                );
+                return Ok(ListedTwice::Unconfirmed);
+            }
+        };
+        let refused = rows
+            .iter()
+            .find(|row| row.id == host)
+            .ok_or(HostStoreError::HostNotFound(host))?
+            .kind;
+        let listed = rows
+            .iter()
+            .find(|row| row.id != host && row.host_identity.as_deref() == Some(identity))
+            .map_or(ListedTwice::Unconfirmed, |row| ListedTwice::Confirmed {
+                refused,
+                holder: row.kind,
+                name: super::uninstall_refusal::listed_name(&row.display_name(), row.kind),
+            });
+        Ok(listed)
     }
 
     /// The registry's current row for the other entry a
@@ -4387,6 +4475,9 @@ impl ProvisioningService {
             None => Some(update_identity_unverified(expected)),
             Some(reported) if reported != expected => {
                 self.refresh_after_refusal(host, automatic).await;
+                if let Some(reason) = self.claimed_mismatch(host, reported).await {
+                    return Some(format!("Farhelm can't update this host because {reason}."));
+                }
                 Some(changed_identity_refusal(expected, reported))
             }
             Some(_) => None,
@@ -5084,7 +5175,6 @@ impl ProvisioningService {
                         );
                     }
                 }
-                // Without this error, a list that can't be read would be told as the other entry being removed.
                 let listed = self.listed_twice(host, &status.state);
                 let listed = listed.await.map_err(|error| {
                     BackendFailure::new(format!("Couldn't read your list of hosts: {error:#}"), "")
@@ -5357,6 +5447,73 @@ fn attach_needs_rerun(error: &BackendFailure) -> bool {
         || error
             .context
             .starts_with("Couldn't read your list of hosts: ")
+}
+
+/// When the registry read fails, Update's refusal check and the Attach
+/// refusal text must offer Retry alone. Check the Re-run decision too,
+/// since it can add conflicting advice after the refusal is rendered.
+#[cfg(test)]
+#[farhelm_testtrace::test]
+async fn unreadable_duplicate_holder_only_advises_retry() {
+    use crate::rest_harness::{FleetBuilder, HostScript};
+
+    let (builder, host) = FleetBuilder::new()
+        .await
+        .ssh(
+            "duplicate.example",
+            HostScript {
+                identity: Some("shared".into()),
+                ..HostScript::default()
+            },
+        )
+        .await;
+    let local = builder
+        .store()
+        .list_hosts()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.kind.is_reserved_local())
+        .unwrap();
+    builder
+        .store()
+        .record_first_contact(local.id, &DialedAs::of(&local), "shared")
+        .await
+        .unwrap();
+    let harness = builder.start().await;
+    let state = harness
+        .await_state(
+            host,
+            |state| matches!(state, HostState::Duplicate { twin, .. } if *twin == local.id),
+        )
+        .await;
+    let service = &harness.state.provisioning;
+
+    // Fail the read for the refusal itself. Planning's earlier lookup of
+    // the host to update needs a readable registry to get this far.
+    harness
+        .store
+        .connection_for_test()
+        .lock()
+        .execute(
+            "UPDATE hosts SET alias = CAST(X'FF' AS TEXT) WHERE id = ?1",
+            [local.id],
+        )
+        .unwrap();
+    assert!(harness.store.list_hosts().await.is_err());
+    const REASON: &str = "the reported Farhelm ID (\"shared\") matched another entry, but Farhelm couldn't \
+        confirm which entry still has it. Choose Retry from this host's menu in Hosts";
+    assert_eq!(
+        service.untrusted_update_refusal(host).await.unwrap(),
+        Some(format!("Farhelm can't update this host because {REASON}."))
+    );
+    let listed = service.listed_twice(host, &state).await.unwrap();
+    let failure = attach_refusal(&state, listed.as_ref()).unwrap();
+    assert_eq!(
+        failure.rendered_for_app(),
+        format!("the helm refused the supervisor this run installed: {REASON}.")
+    );
+    assert!(!attach_needs_rerun(&failure));
 }
 
 /// Why a setup or Update fails although its own steps went through: the supervisor that answered, or refused, the

@@ -111,8 +111,8 @@ module promises on top of that product rule.
 
 **Connection states**
 
-- R-SKZ9H: A row's connection is always in exactly one state, and the refusal states stay distinct from unreachable
-  (list in detail).
+- R-SKZ9H: A row's connection is always in exactly one state. Refusals stay distinct from unreachable (list in detail).
+  A duplicate records the collision at detection. Name another entry only when its current claim is confirmed (R-JWFRY).
 - R-SRMYE: The version-skew state carries both protocol versions, the peer's build and remediation text, and, when
   another helm is known to manage the host, that helm's tag, which the remediation text names.
 - R-ZE16Y: When SSH asks a question the host shows that it waits for sign-in, unless it already shows an ownership
@@ -433,8 +433,9 @@ The states are:
 - **identity-mismatch**: frozen, carrying both identities, connecting nothing until the user adopts or fixes the
   destination;
 - **identity-unverified**: the peer cannot confirm the recorded identity, so nothing is connected (R-6E0GJ);
-- **duplicate**: this entry's identity is already another entry's; frozen like identity-mismatch, connecting nothing
-  until a Retry, an edit of the entry or a helm restart asks again, while the entry stays visible naming the other one;
+- **duplicate**: another entry held the reported Farhelm ID when checked. The entry stays visible and frozen, connecting
+  nothing until Retry, a connection edit or a helm restart asks again. The recorded collision alone cannot establish who
+  still holds the ID. Follow R-JWFRY for naming and remedies;
 - **retired** (R-VHDXM).
 
 Environment hosts add **suspended** (the provider confirms suspension or reports a failed resume, and nothing is
@@ -466,9 +467,9 @@ enforced_by: review
 
 ### R-K156Q: Duplicates win over mismatches
 
-An entry that recorded one install and now reaches another entry's machine is therefore a duplicate. An adopt prompt
-shown before the other entry recorded the identity turns into the duplicate state when its adoption is refused, because
-the refusal starts the entry's next attempt.
+An entry that recorded one install and now receives an ID another entry holds is therefore a duplicate, even if the
+installs are on different machines. An adopt prompt shown before the other entry recorded the identity turns into the
+duplicate state when its adoption is refused, because the refusal starts the entry's next attempt.
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::a_second_entry_reaching_a_known_identity_is_a_duplicate,
 test:crates/farhelm-helm/src/manager.rs::a_refused_adoption_of_a_claimed_identity_becomes_a_duplicate,

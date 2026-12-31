@@ -1362,6 +1362,33 @@ fn changed_identity() -> HostStateView {
     }
 }
 
+/// A changed claim updates the evidence and advice without a session push.
+/// The card keeps Open Hosts for Retry, but loses it when the registry itself fails.
+#[gpui::test]
+fn duplicate_remedy_follows_the_current_host_list(cx: &mut TestAppContext) {
+    use crate::hosts::tests::{check_duplicate_changes, duplicate_hosts, hosts};
+    let mut initial = snapshot(&[(a(true), 0)], false);
+    initial.push(hosts(&duplicate_hosts()));
+    let (mut main, _) = open(cx, initial);
+    check_duplicate_changes(&mut main.helm, main.cx, |cx| {
+        assert_eq!(label_of(cx, OPEN_HOSTS_ID).as_deref(), Some("Open Hosts"));
+        format!(
+            "{} {}",
+            label_of(cx, DETAIL_ID).unwrap(),
+            label_of(cx, EXPLANATION_ID).unwrap()
+        )
+    });
+    assert_eq!(label_of(main.cx, OPEN_HOSTS_ID), None);
+    assert_eq!(
+        label_of(main.cx, EXPLANATION_ID).as_deref(),
+        Some("Couldn't refresh host status.")
+    );
+    assert_eq!(
+        label_of(main.cx, DETAIL_ID).as_deref(),
+        Some("registry locked")
+    );
+}
+
 /// A card can send the user to a menu only if there's something to do there. Check
 /// the target against the explanation, including the same refusal on different kinds
 /// of host and the two different ways of updating an older remote installation.
@@ -1457,7 +1484,7 @@ fn open_hosts_follows_the_remedy() {
             &SessionStatus::Running,
             HostLookup::Known(&view),
             None,
-            |id| (id == other.id).then_some(&other),
+            |id| (id == "same").then_some(&other),
         );
         let words = card.explanation.accessible_name();
         assert_eq!(
@@ -1627,7 +1654,7 @@ fn notice<'a>(
     last: &SessionStatus,
     lookup: HostLookup<'_>,
     failure: Option<&str>,
-    twin: impl Fn(i64) -> Option<&'a HostView>,
+    twin: impl Fn(&str) -> Option<&'a HostView>,
 ) -> Notice {
     let host_name = HostText::from_host(host_name);
     notice_in(Some(&host_name), last, lookup, failure, twin, Zone::UTC)
@@ -1927,9 +1954,9 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         words_for(duplicate.clone()),
         (
             "Session unavailable — duplicate host".to_owned(),
-            "In Hosts, remove other-box or change this host's SSH destination, then choose Retry.".to_owned(),
+            "In Hosts, correct the wrong SSH address or remove whichever entry you don't want. If you keep this entry, choose Retry from its menu.".to_owned(),
             Some(
-                "buildbox: This address points to the same machine as other-box (host ID install-1), so Farhelm didn't connect it again."
+                "buildbox: This host reported the Farhelm ID (install-1) recorded for other-box, so Farhelm didn't connect."
                     .to_owned()
             ),
         )
@@ -1939,8 +1966,8 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         lines(&notice("buildbox", &SessionStatus::Running, HostLookup::Known(&after_removal), None, |_| None)),
         (
             "Session unavailable — duplicate host".to_owned(),
-            "Choose Retry from this host's menu in Hosts to connect it.".to_owned(),
-            Some("buildbox: Another host had this host ID (install-1), but it has since been removed.".to_owned()),
+            "Choose Retry from this host's menu in Hosts to check again.".to_owned(),
+            Some("buildbox: Another entry had this Farhelm ID (install-1) when Farhelm tried to connect.".to_owned()),
         )
     );
     assert_eq!(
@@ -2183,7 +2210,7 @@ fn last_statuses() -> [SessionStatus; 3] {
 
 /// Why this matters: a host that answers but may not be used has no reconnecting to wait for, so the sentence for a
 /// silent host would be false there. Nearly every such state has advice; these have none (R-08DR0, R-JWFRY).
-/// Specified: this computer listed twice beside a sandbox, where neither entry can be given up, and a version mismatch
+/// Specified: this computer reporting a sandbox's ID, where neither entry can be given up, and a version mismatch
 /// for which the helm sent no remedy each say only that the host isn't connected, over the evidence of why, whatever
 /// the session's last status was.
 #[test]
@@ -2201,10 +2228,7 @@ fn a_refused_host_without_advice_is_said_to_be_unconnected() {
         other_manager: None,
     };
     let sandbox = crate::hosts::tests::host(5, "tensorlake", connected());
-    for (state, evidence) in [
-        (duplicate, "points to the same machine as"),
-        (skew, "0.39.0"),
-    ] {
+    for (state, evidence) in [(duplicate, "reported the Farhelm ID"), (skew, "0.39.0")] {
         let host = crate::hosts::tests::host(2, "local", state);
         for last in last_statuses() {
             let card = notice("buildbox", &last, HostLookup::Known(&host), None, |_| {

@@ -30,10 +30,10 @@ fn lines_in(state: HostStateView, zone: Zone) -> Vec<(Kind, String)> {
         .collect()
 }
 
-/// [`lines_of`] with `twin` finding hosts by id.
+/// [`lines_of`] with a lookup by reported installation ID.
 fn lines_with_twin<'a>(
     state: HostStateView,
-    twin: impl Fn(i64) -> Option<&'a HostView>,
+    twin: impl Fn(&str) -> Option<&'a HostView>,
 ) -> Vec<(Kind, String)> {
     lines_on("ssh", state, twin)
 }
@@ -42,7 +42,7 @@ fn lines_with_twin<'a>(
 fn lines_on<'a>(
     kind: &str,
     state: HostStateView,
-    twin: impl Fn(i64) -> Option<&'a HostView>,
+    twin: impl Fn(&str) -> Option<&'a HostView>,
 ) -> Vec<(Kind, String)> {
     detail_lines(&host(2, kind, state), twin, Zone::UTC, false)
         .into_iter()
@@ -361,9 +361,9 @@ fn the_local_remedy_stays_out_of_the_plain_evidence_line() {
     }
 }
 
-/// Why this matters: the phases that wait for a person must say what to do, and the duplicate's names the entry that
-/// already holds the machine by the name the user knows it by (R-JWFRY). Specified: each phase's evidence and remedy,
-/// the skew's remedy verbatim from the helm (none when blank), and the duplicate with the twin's name.
+/// Phases that wait for a person must explain what happened and what to do.
+/// Keep the helm's version advice verbatim unless blank. For a duplicate,
+/// name the confirmed holder of the ID as it appears in Hosts (R-JWFRY).
 #[test]
 fn phases_that_wait_for_a_person_say_what_to_do() {
     let mut skewed = skew(1, 2);
@@ -432,17 +432,16 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
     };
     let gpu = aliased(host(3, "ssh", connected()), "gpu-1", "dev@gpu-1.invalid");
     assert_eq!(
-        lines_with_twin(duplicate, |id| (id == 3).then_some(&gpu)),
+        lines_with_twin(duplicate, |id| (id == "id-9").then_some(&gpu)),
         [
             (
                 Kind::Evidence,
-                "This address points to the same machine as gpu-1 (host ID id-9), so Farhelm didn't connect it \
-                 again."
+                "This host reported the Farhelm ID (id-9) recorded for gpu-1, so Farhelm didn't connect."
                     .to_owned()
             ),
             (
                 Kind::Remedy,
-                "In Hosts, remove gpu-1 or change this host's SSH destination, then choose Retry.".to_owned()
+                "In Hosts, correct the wrong SSH address or remove whichever entry you don't want. If you keep this entry, choose Retry from its menu.".to_owned()
             ),
         ]
     );
@@ -561,7 +560,7 @@ fn install_ids_are_spelled_so_two_ids_never_look_alike() {
         identity: tricky.into(),
     });
     assert!(
-        duplicate[0].1.contains(&format!("({spelled}),")),
+        duplicate[0].1.contains(&format!("({spelled})")),
         "{duplicate:?}"
     );
 }
@@ -574,8 +573,8 @@ fn a_removed_duplicate_needs_only_retry_in_hosts_and_progress() {
         twin: 3,
         identity: "id-9".into(),
     };
-    let evidence = "Another host had this host ID (id-9), but it has since been removed.";
-    let remedy = "Choose Retry from this host's menu in Hosts to connect it.";
+    let evidence = "Another entry had this Farhelm ID (id-9) when Farhelm tried to connect.";
+    let remedy = "Choose Retry from this host's menu in Hosts to check again.";
     assert_eq!(
         lines_of(state.clone()),
         [
@@ -597,8 +596,7 @@ fn a_removed_duplicate_needs_only_retry_in_hosts_and_progress() {
 ///
 /// Specified: for an SSH entry that duplicates the local host, a sandbox, a container or a host of a kind this build
 /// does not know, the remedy is to remove this host or change its SSH destination, and the evidence still names the
-/// other entry. The two cases where the other entry can be given up, an SSH host and one no longer listed, are
-/// [`phases_that_wait_for_a_person_say_what_to_do`]'s.
+/// other entry. Two ordinary SSH entries give the user a choice instead.
 #[test]
 fn a_duplicate_never_advises_removing_a_host_that_is_not_just_forgotten() {
     for kind in ["local", "tensorlake", "podman", "future-kind"] {
@@ -609,17 +607,16 @@ fn a_duplicate_never_advises_removing_a_host_that_is_not_just_forgotten() {
             identity: "id-9".into(),
         };
         assert_eq!(
-            lines_with_twin(duplicate, |id| (id == 3).then_some(&other)),
+            lines_with_twin(duplicate, |id| (id == "id-9").then_some(&other)),
             [
                 (
                     Kind::Evidence,
-                    "This address points to the same machine as the-other (host ID id-9), so Farhelm didn't connect \
-                     it again."
+                    "This host reported the Farhelm ID (id-9) recorded for the-other, so Farhelm didn't connect."
                         .to_owned()
                 ),
                 (
                     Kind::Remedy,
-                    "In Hosts, remove this host or change its SSH destination and choose Retry.".to_owned()
+                    "In Hosts, remove this entry, or correct its SSH address and choose Retry.".to_owned()
                 ),
             ],
             "{kind}"
@@ -648,19 +645,22 @@ fn identity_advice_names_only_what_the_kind_of_host_has() {
     a_sandbox.name = "build-sandbox".into();
     let listed = [&forgettable, &this_computer, &a_sandbox];
     // What the row says to do about `state`. The premise, on every call: the evidence line is there whether or not
-    // there is advice, and it names the entry that holds the machine or explains its removal.
+    // there is advice, and it names a holder only for a confirmed match.
     let advice = |kind: &str, state: HostStateView| -> Option<String> {
         let holder = match &state {
             HostStateView::Duplicate { twin, .. } => Some(
                 listed
                     .iter()
                     .find(|host| host.id == *twin)
-                    .map_or("has since been removed", |host| host.name.as_str()),
+                    .map_or("when Farhelm tried to connect", |host| host.name.as_str()),
             ),
             _ => None,
         };
         let lines = lines_on(kind, state, |id| {
-            listed.iter().find(|host| host.id == id).copied()
+            listed
+                .iter()
+                .find(|host| format!("id-{}", host.id) == id)
+                .copied()
         });
         assert_eq!(lines[0].0, Kind::Evidence, "{kind}: {lines:?}");
         if let Some(holder) = holder {
@@ -681,7 +681,7 @@ fn identity_advice_names_only_what_the_kind_of_host_has() {
     };
     let duplicate_of = |twin| HostStateView::Duplicate {
         twin,
-        identity: "id-9".into(),
+        identity: format!("id-{twin}"),
     };
     let unlisted = 9;
 
@@ -708,12 +708,12 @@ fn identity_advice_names_only_what_the_kind_of_host_has() {
             (
                 duplicate_of(forgettable.id),
                 format!(
-                    "In Hosts, remove gpu-1 and choose Retry, or choose {delete} from this host's menu."
+                    "In Hosts, remove gpu-1 and choose Retry on this entry, or choose {delete} from this entry's menu."
                 ),
             ),
             (
                 duplicate_of(unlisted),
-                "Choose Retry from this host's menu in Hosts to connect it.".to_owned(),
+                "Choose Retry from this host's menu in Hosts to check again.".to_owned(),
             ),
             (
                 duplicate_of(this_computer.id),
@@ -750,11 +750,11 @@ fn identity_advice_names_only_what_the_kind_of_host_has() {
             ),
             (
                 duplicate_of(forgettable.id),
-                Some("In Hosts, remove gpu-1, then choose Retry."),
+                Some("In Hosts, remove gpu-1, then choose Retry from this host's menu."),
             ),
             (
                 duplicate_of(unlisted),
-                Some("Choose Retry from this host's menu in Hosts to connect it."),
+                Some("Choose Retry from this host's menu in Hosts to check again."),
             ),
             (duplicate_of(a_sandbox.id), None),
         ];

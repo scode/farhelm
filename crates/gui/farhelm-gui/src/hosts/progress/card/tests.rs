@@ -159,6 +159,22 @@ fn push_run(fake: &mut FakeHelm, view: &ProvisioningView, cx: &mut VisualTestCon
 
 // ---- Which hosts get a card ----------------------------------------------------------------------------------------
 
+/// A setup can keep its card open longer than a matching ID stays on the same
+/// entry. Even without a separate remedy line, a failed refresh leaves only Retry.
+#[gpui::test]
+fn duplicate_guidance_follows_the_current_host_list(cx: &mut TestAppContext) {
+    use crate::hosts::tests::{check_duplicate_changes, duplicate_hosts};
+    let (mut fake, harness, cx) = open(cx, &duplicate_hosts(), &[setup(RunStatus::Running)]);
+    assert!(show(&harness, 2, cx));
+    let connection =
+        |cx: &mut VisualTestContext| label(&frame(cx), "host-card-connection-2").unwrap();
+    check_duplicate_changes(&mut fake, cx, connection);
+    assert_eq!(
+        connection(cx),
+        "Another entry had this Farhelm ID (id<U+0020>9) when Farhelm tried to connect. Choose Retry from this host's menu in Hosts to check again."
+    );
+}
+
 /// Why this matters: the card stands for a run going on (the old app published a card source only for a running run),
 /// and an owner that offers it for anything else would show an empty or stale card. Specified: a host with a running
 /// setup gets a card; a host whose run failed or completed, and a host with no run, get none.

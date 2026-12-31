@@ -6652,12 +6652,9 @@ mod tests {
     /// A second entry reaching an already-registered install surfaces as an
     /// entry needing resolution, while the machine is served only once.
     ///
-    /// R-JWFRY's rule that Farhelm never connects two entries to one machine
-    /// and the user's ability to fix a mistyped address have to coexist, and
-    /// this is how: the duplicate ENTRY is visible (so the user can remove
-    /// the other entry or change this one's destination, then Retry) but
-    /// connects nothing and contributes no sessions, so the machine's
-    /// sessions appear once, under the entry that holds it.
+    /// Keep the duplicate visible so the user can correct a mistyped
+    /// address or remove an unwanted SSH entry. Only the entry holding
+    /// the ID may contribute sessions (R-JWFRY).
     #[farhelm_testtrace::test]
     async fn a_second_entry_for_one_install_is_marked_duplicate_and_serves_nothing() {
         let harness = lone_local_helm().await;

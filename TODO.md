@@ -108,19 +108,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - **Keep a returned /clear literal after cancelling composition.** Preserve the message when the next edit leaves the
   first word alone. Test this and intentional replacement of that word in returned and recalled messages. From plan
   `ime-cancel-upload-returned-clear`. Plan: `plans/queue/cancelled-composition-and-literal-prompts.md`.
-- **Container host checks.** Two identity errors point to “Hosts”, which can mean Settings → Hosts. Name the main
-  window’s Hosts panel for Retry and Adopt. You still leave Settings to get there. From plan `settings-and-ntfy-ux`.
-  Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/host-identity-and-retry-guidance.md`.
-- **Connected Retry.** Correct the written rule and test a failed first attempt with a simulated clock. The app stays
-  the same. Retry on a connected host can make up to six extra attempts over a little more than a minute before
-  returning to 45-second checks. That small extra load buys faster recovery. An already unreachable host gets one
-  immediate try before slow checks. From plan `host-connection-and-ssh-diagnostics`. Effort:
-  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/host-identity-and-retry-guidance.md`.
-- **Duplicate entries.** Today Farhelm can call two entries the same machine and recommend removing the working one. In
-  Hosts, session cards, setup and Update, explain the matching Farhelm ID. Verify who still holds it before naming an
-  entry. If unconfirmed, suggest only Retry. For two SSH entries offer correcting the address or removing whichever
-  entry you don’t want. Keep local and disposable host protections. From plan `host-connection-and-ssh-diagnostics`.
-  Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/host-identity-and-retry-guidance.md`.
 
 ## Near term
 

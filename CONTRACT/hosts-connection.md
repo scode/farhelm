@@ -95,9 +95,11 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   (R-NQMYN). For an ordinary SSH host only, explain how to cancel and correct the address. When a user-started Update
   finds a changed identity, Farhelm refreshes the connection so Hosts can offer Adopt without a Retry if the connection
   confirms the mismatch. It keeps sign-in waits and existing Adopt or Take over offers.
-- R-JWFRY: An entry reaching a machine another entry holds connects nothing, names that entry and asks the user to fix
-  one, where there is a safe way to (detail); Farhelm never connects two entries to one machine or resolves this on its
-  own. Once the other entry is gone, Hosts and setup or Update refusals ask only for Retry for every host kind.
+- R-JWFRY: Farhelm refuses a second connection for a Farhelm installation ID another entry holds and never resolves the
+  conflict on its own. Hosts, the unavailable session card and setup and Update refusals explain the matching ID without
+  claiming the machines are the same. Name only a confirmed current holder. Otherwise suggest only Retry for every host
+  kind. For two SSH entries suggest correcting the address or removing whichever entry the user doesn’t want. Keep the
+  local and disposable host limits in the detail.
 - R-NQMYN: The adoption question explains that all five host permissions reset to asking. On an ordinary SSH host it
   also explains that the host loses its credential choices and outbound tunnels. Adoption makes those changes and clears
   any persisted setup or Update warning. On an ordinary SSH host it sets the credential choices to None and clears the
@@ -384,8 +386,8 @@ test:crates/gui/farhelm-gui/src/hosts/add/tests.rs::a_blank_alias_is_sent_as_non
 
 ### R-0JSSM: Adding an existing destination is refused
 
-An existing entry is set up again from its own row instead. What counts as already present is the destination exactly as
-typed, plus R-JWFRY's identity check, which refuses a second entry reaching a machine another entry holds.
+An existing entry is set up again from its own row instead. Farhelm checks the exact destination before contact. R-JWFRY
+separately covers a reported Farhelm ID another entry holds.
 
 Why: it is almost certainly a mistake.
 
@@ -559,22 +561,32 @@ test:crates/farhelm-helm/src/manager.rs::adopting_a_mismatched_identity_purges_t
 test:crates/farhelm-helm/src/manager.rs::a_skewed_host_keeps_who_manages_it,
 test:crates/farhelm-helm/src/provisioning/automatic.rs::eligibility_uses_age_and_protocol_without_downgrading
 
-### R-JWFRY: Two entries never share a machine
+### R-JWFRY: Two entries cannot connect under one Farhelm ID
 
-The entry says which entry holds the machine, by name, and asks the user to remove that entry or change this one's
-destination and then press Retry. When the other entry cannot simply be forgotten (the computer Farhelm runs on, which
-has no Remove, or a sandbox or container, whose removal deletes it), it asks the user to remove this entry or change its
-destination instead. An entry without a destination to change names only what it has: a sandbox or container offers
-deleting itself, and the computer Farhelm runs on offers only removing the other entry, where that merely forgets it.
-Where not even that is possible, the entry names the other one and gives no advice. Once the other entry has been
-removed, the entry says so and asks only for Retry, whatever the kind of host, and so does the refusal of a setup or
-Update.
+A refusal can outlive the other entry’s claim. It may have been removed or adopted a different ID. Check which other
+entry currently has the reported ID on record before naming it or suggesting a fix. If that cannot be confirmed, give
+only Retry advice, including in the progress card. A missing match alone doesn’t establish that an entry was removed.
+
+For two ordinary SSH entries, suggest correcting the wrong address or removing whichever entry the user doesn’t want. If
+only the refused entry is an SSH entry, suggest changing its address or removing it. For a refused local or disposable
+entry, suggest removing the other entry only if it is an ordinary SSH entry. A refused sandbox or container may also
+offer its own Delete. Never suggest deleting the other sandbox or container or removing the local entry. Where no fix
+applies, name the confirmed holder without advice. Retry applies to the refused entry if kept. Container host
+restrictions still apply (R-S6JK2).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::identity_advice_names_only_what_the_kind_of_host_has,
 test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::a_removed_duplicate_needs_only_retry_in_hosts_and_progress,
 test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::a_duplicate_never_advises_removing_a_host_that_is_not_just_forgotten,
+test:crates/gui/farhelm-gui/src/hosts/tests.rs::duplicate_details_follow_the_current_host_list,
+test:crates/gui/farhelm-gui/src/hosts/progress/card/tests.rs::duplicate_guidance_follows_the_current_host_list,
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::duplicate_remedy_follows_the_current_host_list,
+test:crates/farhelm-helm/src/provisioning.rs::setup_discovery_explains_a_duplicate_on_an_existing_entry,
+test:crates/farhelm-helm/src/provisioning.rs::update_probe_explains_a_duplicate_before_the_connection_sees_it,
+test:crates/farhelm-helm/src/provisioning/service.rs::unreadable_duplicate_holder_only_advises_retry,
 test:crates/farhelm-helm/src/provisioning.rs::a_shared_identity_never_advises_removing_a_host_that_is_not_just_forgotten,
+test:crates/farhelm-helm/src/provisioning.rs::update_refuses_identity_freeze_states,
+test:crates/farhelm-helm/src/provisioning.rs::a_refused_supervisor_fails_the_update_with_the_refusal,
 test:crates/farhelm-helm/src/manager.rs::a_second_entry_reaching_a_known_identity_is_a_duplicate,
 test:crates/farhelm-helm/src/hosts.rs::a_second_entry_for_one_install_is_marked_duplicate_and_serves_nothing,
 test:crates/farhelm-helm/src/manager.rs::a_frozen_duplicate_never_dials_again_on_its_own

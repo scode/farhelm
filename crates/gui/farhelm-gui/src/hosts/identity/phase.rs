@@ -6,7 +6,7 @@
 //! `Unrecognized` phase is not ported: the GUI decodes the helm's state into a closed type, and a state it cannot
 //! decode breaks the channel instead of reaching a row.
 //!
-//! Everything a host or the helm reported (builds, identities, errors, the skew remedy, a twin's name) stays host text:
+//! Everything a host or the helm reported (builds, identities, errors, the skew remedy, a holder's name) stays host text:
 //! a detail line is a [`HostSentence`], with each host value isolated so its direction cannot reorder the app's
 //! words around it. Builds, a connected host's identity and the destination use the monospace face.
 
@@ -300,10 +300,8 @@ pub(crate) fn failure_line(line: HostSentence, failure: &ConnectionFailure) -> H
     line.host_lines(&pushed(&failure.detail))
 }
 
-/// An install id the helm pushed for this host, in the identity spelling ([`HostText::identity`]): every space and
-/// other non-ASCII or look-alike character written out, so two ids the user compares (recorded against reported, this
-/// entry's against its twin's) never look alike, as R-ZTSHZ asks of identities and the old app's `display_identity`
-/// did.
+/// Spell out spaces and look-alikes so the user can compare a reported installation ID
+/// with one on record (R-ZTSHZ). Lookups always use the original value.
 fn install_id(value: &str) -> HostText {
     HostText::identity(value)
 }
@@ -319,9 +317,8 @@ pub(crate) enum Kind {
 /// and ordinary SSH hosts, live tunnel health and one line per mapping precede any credential delivery
 /// warning. Then come the destination behind an alias, the evidence for the phase and the remedy where
 /// waiting will not help. Hosts draws the local reopen instruction separately, ahead of the last connection error
-/// (R-PJQMQ). `twin` finds another host by id, since the duplicate lines name the entry that holds the
-/// same machine and advise by its kind, or gives `None` when the registry does not list it. `zone` is the viewer's
-/// time zone, for the times the evidence gives.
+/// (R-PJQMQ). [`super::duplicate_holder`] supplies the current name and kind for a duplicate's advice.
+/// Show times in the viewer's time zone.
 ///
 /// When `failure_shown`, Last connection error already covers the last failed attempt. Keep the current
 /// attempt and the local supervisor's plain explanation. Neither is part of the duplicated diagnostic.
@@ -330,7 +327,7 @@ pub(crate) enum Kind {
 /// and the agent bridge find a row's lines.
 pub(crate) fn detail_lines<'a>(
     host: &HostView,
-    twin: impl Fn(i64) -> Option<&'a HostView>,
+    holder: impl Fn(&str) -> Option<&'a HostView>,
     zone: Zone,
     failure_shown: bool,
 ) -> Vec<(Kind, HostSentence)> {
@@ -372,10 +369,10 @@ pub(crate) fn detail_lines<'a>(
         HostStateView::Connecting { attempt, stage, .. } if failure_shown => {
             Some(line.text(attempt_progress(*attempt, stage)))
         }
-        _ => Some(host_evidence(line, host, &twin, zone)),
+        _ => Some(host_evidence(line, host, &holder, zone)),
     };
     lines.extend(phase.map(|line| (Kind::Evidence, line)));
-    let last = remedy(numbered(lines.len()), host, &twin);
+    let last = remedy(numbered(lines.len()), host, &holder);
     lines.extend(last.map(|line| (Kind::Remedy, line)));
     lines
 }
@@ -383,24 +380,24 @@ pub(crate) fn detail_lines<'a>(
 /// The progress card's connection detail for `host`, drawn under `id`. Keep the error here even when Hosts
 /// shows it separately. Return `None` while the host is connected, when the card has no
 /// connection section (the old card's `host_state_detail`, shown only while `!is_connected`). The card follows the host
-/// entry, not the run, so a host that reconnects mid-run loses the section at the next push. `twin` finds a duplicate's
-/// other entry, as for the row, and `zone` is the viewer's, for the times the line gives. After the other
-/// entry has gone, include the Retry instruction here too. The card has no separate remedy line.
+/// entry, so a host that reconnects mid-run loses the section at the next push. Include a duplicate's
+/// advice here too. The card has no separate remedy line.
 pub(crate) fn connection_line<'a>(
     host: &HostView,
     id: impl Into<gpui::ElementId>,
-    twin: impl Fn(i64) -> Option<&'a HostView>,
+    holder: impl Fn(&str) -> Option<&'a HostView>,
     zone: Zone,
 ) -> Option<HostSentence> {
-    match host.state {
-        HostStateView::Connected { .. } => None,
-        HostStateView::Duplicate { twin: other, .. } if twin(other).is_none() => Some(
-            host_evidence(HostSentence::new(id), host, &twin, zone)
-                .text(" ")
-                .text(DUPLICATE_RETRY),
-        ),
-        _ => Some(host_evidence(HostSentence::new(id), host, &twin, zone)),
+    if matches!(host.state, HostStateView::Connected { .. }) {
+        return None;
     }
+    let line = host_evidence(HostSentence::new(id), host, &holder, zone);
+    if matches!(host.state, HostStateView::Duplicate { .. })
+        && let Some(advice) = remedy(line.clone().text(" "), host, &holder)
+    {
+        return Some(advice);
+    }
+    Some(line)
 }
 
 /// Keep the exact resource name in Details even if the row above shows
@@ -469,7 +466,7 @@ fn lifecycle_infinitive(direction: &LifecycleDirection, starting: bool) -> &'sta
 pub(crate) fn host_evidence<'a>(
     line: HostSentence,
     host: &HostView,
-    twin: &impl Fn(i64) -> Option<&'a HostView>,
+    holder: &impl Fn(&str) -> Option<&'a HostView>,
     zone: Zone,
 ) -> HostSentence {
     if host.state == HostStateView::SignInNeeded
@@ -520,7 +517,7 @@ pub(crate) fn host_evidence<'a>(
                 None => line,
             }
         }
-        _ => evidence(line, &host.state, twin, zone),
+        _ => evidence(line, &host.state, holder, zone),
     }
 }
 
@@ -554,7 +551,7 @@ fn attempt_progress(attempt: u32, stage: &ConnectionStage) -> String {
 pub(crate) fn evidence<'a>(
     line: HostSentence,
     state: &HostStateView,
-    twin: &impl Fn(i64) -> Option<&'a HostView>,
+    holder: &impl Fn(&str) -> Option<&'a HostView>,
     zone: Zone,
 ) -> HostSentence {
     match state {
@@ -648,17 +645,17 @@ pub(crate) fn evidence<'a>(
             )
             .host(&install_id(recorded))
             .text(")."),
-        HostStateView::Duplicate { twin: id, identity } => match twin(*id) {
+        HostStateView::Duplicate { identity, .. } => match holder(identity) {
             Some(other) => line
-                .text("This address points to the same machine as ")
+                .text("This host reported the Farhelm ID (")
+                .host(&install_id(identity))
+                .text(") recorded for ")
                 .host(&display_name(other))
-                .text(" (host ID ")
-                .host(&install_id(identity))
-                .text("), so Farhelm didn't connect it again."),
+                .text(", so Farhelm didn't connect."),
             None => line
-                .text("Another host had this host ID (")
+                .text("Another entry had this Farhelm ID (")
                 .host(&install_id(identity))
-                .text("), but it has since been removed."),
+                .text(") when Farhelm tried to connect."),
         },
         HostStateView::Retired { reason } => {
             if reason.trim().is_empty() {
@@ -788,7 +785,7 @@ pub(crate) const LOCAL_REMEDY: &str = "Quit and reopen Farhelm to start the loca
 pub(crate) fn remedy<'a>(
     line: HostSentence,
     host: &HostView,
-    twin: &impl Fn(i64) -> Option<&'a HostView>,
+    holder: &impl Fn(&str) -> Option<&'a HostView>,
 ) -> Option<HostSentence> {
     let kind = HostKind::of(host);
     let delete = kind
@@ -851,8 +848,8 @@ pub(crate) fn remedy<'a>(
                  automatically once it reports its ID again."
             )))
         }
-        HostStateView::Duplicate { twin: id, .. } => {
-            duplicate_remedy(line, kind, delete, twin(*id))
+        HostStateView::Duplicate { identity, .. } => {
+            duplicate_remedy(line, kind, delete, holder(identity))
         }
         HostStateView::Retired { .. } => {
             Some(line.text("Choose Retry from this host's menu in Hosts to reconnect."))
@@ -883,17 +880,9 @@ pub(crate) fn adopting_resets(kind: HostKind) -> String {
     warning
 }
 
-/// Removing the other entry leaves this one waiting for an explicit Retry (R-Y54PP).
-const DUPLICATE_RETRY: &str = "Choose Retry from this host's menu in Hosts to connect it.";
-
-/// [`remedy`] for an entry of `kind` whose machine another entry, `other`, already holds: which of the two to give up.
-/// `other` is `None` once that entry is no longer listed, and `delete` is the entry's own Delete command, if it has one.
-///
-/// The advice is to remove the other entry only where that merely forgets it ([`HostKind::removal_only_forgets`]). The
-/// computer Farhelm runs on has no Remove at all, and removing a sandbox or a container deletes its machine, so beside
-/// one of those the entry to give up is this one (R-JWFRY). Where this entry cannot be given up either (this computer
-/// beside a sandbox), there is nothing safe to advise, and the answer is `None`: the evidence line alone says which
-/// entry holds the machine.
+/// A matching ID doesn't tell us which entry the user wants to keep. Offer either SSH entry,
+/// but never suggest removing the local host or destroying the other entry's environment.
+/// If neither entry has a safe action, the evidence stands alone (R-JWFRY).
 fn duplicate_remedy(
     line: HostSentence,
     kind: HostKind,
@@ -901,24 +890,25 @@ fn duplicate_remedy(
     other: Option<&HostView>,
 ) -> Option<HostSentence> {
     let Some(other) = other else {
-        return Some(line.text(DUPLICATE_RETRY));
+        return Some(line.text("Choose Retry from this host's menu in Hosts to check again."));
     };
     if kind.edits_destination() {
         return Some(if HostKind::of(other).removal_only_forgets() {
-            line.text("In Hosts, remove ")
-                .host(&display_name(other))
-                .text(" or change this host's SSH destination, then choose Retry.")
+            line.text(
+                "In Hosts, correct the wrong SSH address or remove whichever entry you don't want. \
+                       If you keep this entry, choose Retry from its menu.",
+            )
         } else {
-            line.text("In Hosts, remove this host or change its SSH destination and choose Retry.")
+            line.text("In Hosts, remove this entry, or correct its SSH address and choose Retry.")
         });
     }
     if HostKind::of(other).removal_only_forgets() {
         let line = line.text("In Hosts, remove ").host(&display_name(other));
         return Some(match delete {
             Some(delete) => line.text(format!(
-                " and choose Retry, or choose {delete} from this host's menu."
+                " and choose Retry on this entry, or choose {delete} from this entry's menu."
             )),
-            None => line.text(", then choose Retry."),
+            None => line.text(", then choose Retry from this host's menu."),
         });
     }
     delete.map(|delete| line.text(format!("Choose {delete} from this host's menu in Hosts.")))

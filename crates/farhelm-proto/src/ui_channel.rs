@@ -1668,9 +1668,10 @@ pub enum HostStateView {
     /// starts identifying itself again recovers unaided.
     #[serde(rename = "identity-unverified")]
     IdentityUnverified { recorded: String },
-    /// This ENTRY reaches a machine another entry already holds. Nothing is
-    /// connected through it until the user resolves it (R-JWFRY says how) and
-    /// presses Retry.
+    /// The reported Farhelm ID matched the one recorded for `twin` at the
+    /// failed attempt. Cloned machines can share an ID, and the holder can
+    /// change before Retry. Check the current readable host list for the ID
+    /// before naming a holder or suggesting a removal (R-JWFRY).
     #[serde(rename = "duplicate")]
     Duplicate { twin: i64, identity: String },
     /// A transition, including a suspension first observed at the provider.

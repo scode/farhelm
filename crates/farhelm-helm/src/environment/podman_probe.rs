@@ -2239,16 +2239,19 @@ const CHANGED_PLACE: &str = "This container host now reaches a different machine
 const CLAIM_NEEDS_REFRESH: &str =
     "This container host needs a fresh Podman check. Press Refresh in Settings → Containers.";
 
+/// Refreshing the Podman check won't resolve a host connection refusal.
+/// Name the main window's Hosts panel because the Hosts section in
+/// Settings has no Retry or Adopt command.
 fn ordinary_identity_refusal(state: &HostState) -> Option<&'static str> {
     match state {
         HostState::Duplicate { .. } => Some(
             "Farhelm already connects to this installation through another host. Use that host for new containers.",
         ),
         HostState::IdentityMismatch { .. } => Some(
-            "This host now reaches a different Farhelm installation. Check its SSH destination or adopt the new installation from Hosts before starting containers.",
+            "This host now reaches a different Farhelm installation. If this is an SSH host, check its SSH address. If you expected this change, open the Hosts panel in the main window and choose Adopt from this host’s menu.",
         ),
         HostState::IdentityUnverified { .. } => Some(
-            "Farhelm could not verify the installation on this host. Check its SSH destination and press Retry in Hosts before starting containers.",
+            "Farhelm could not verify the installation on this host. If this is an SSH host, check its SSH address. Open the Hosts panel in the main window and choose Retry from this host’s menu.",
         ),
         _ => None,
     }
@@ -4382,6 +4385,32 @@ pub(super) mod tests {
             *observations.lock().unwrap(),
             [(true, None, false), (false, Some(expected), true)]
         );
+    }
+
+    /// Settings shows this error beside its own Hosts section. Point to
+    /// the main window in both cases and reserve Adopt for an expected
+    /// replacement. An unverified peer gave us no ID to adopt.
+    #[farhelm_testtrace::test]
+    fn ordinary_identity_remedies_point_to_the_main_hosts_panel() {
+        let changed = ordinary_identity_refusal(&HostState::IdentityMismatch {
+            recorded: "old".into(),
+            reported: "new".into(),
+        })
+        .unwrap();
+        let unverified = ordinary_identity_refusal(&HostState::IdentityUnverified {
+            recorded: "old".into(),
+        })
+        .unwrap();
+        for (message, action) in [(changed, "Adopt"), (unverified, "Retry")] {
+            assert!(
+                message.contains(&format!(
+                    "Hosts panel in the main window and choose {action} from this host’s menu"
+                )),
+                "{message}"
+            );
+        }
+        assert!(changed.contains("If you expected this change"), "{changed}");
+        assert!(!unverified.contains("Adopt"), "{unverified}");
     }
 
     /// An ordinary supervisor can refuse its registered identity even when

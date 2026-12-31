@@ -129,8 +129,8 @@ review
 ### R-X4HJ6: The Mac's supervisor has an owner too
 
 The Mac runs a normal supervisor. A second helm must take it over explicitly. Even after losing its registry the app
-offers Take over in Hosts on a compatible ownership refusal. For a duplicate, Hosts names the entry that already holds
-this computer so the user can remove an extra SSH entry and choose Retry on the built-in entry.
+offers Take over in Hosts on a compatible ownership refusal. For a duplicate, the window stays open so the user can
+follow the instructions in Hosts (R-JWFRY).
 
 On a protocol mismatch the other Farhelm's four-character ID may come from an earlier connection. Changing versions can
 disconnect that Farhelm.

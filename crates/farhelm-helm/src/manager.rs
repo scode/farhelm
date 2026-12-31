@@ -590,39 +590,35 @@ pub enum HostState {
         /// confirm.
         recorded: String,
     },
-    /// This entry reaches an identity that ANOTHER registry entry already
-    /// holds — two rows, one machine.
+    /// Another entry held the reported Farhelm ID when the store checked. A
+    /// cloned machine can report the same ID as the original. This entry
+    /// stays visible but disconnected (R-JWFRY).
     ///
-    /// Connects nothing (R-JWFRY: Farhelm never connects two entries to one
-    /// machine and never resolves this on its own), so the machine is
-    /// reached only through `twin`, while this entry stays visible with a
-    /// message that names `twin` and a way out where there is a safe one.
+    /// The holder can change while this refusal stays frozen. Look up
+    /// the reported ID again before naming an entry in recovery advice.
     ///
-    /// Entered on the STORE's answer, not on a check this side made first:
-    /// the identity claim is resolved inside the same transaction that
-    /// would have recorded it (see [`HelmStore::record_first_contact`]), so
-    /// two entries racing one host cannot both believe they won.
+    /// On first contact, [`HelmStore::record_first_contact`] checks the
+    /// claim in the transaction that records it (R-PHTF0). A separate
+    /// check would race another entry claiming the same ID.
     ///
     /// Frozen with NO timer, like [`Self::IdentityMismatch`]: nothing
     /// re-checks the registry on its own. A Retry, an edit of this entry
     /// (see [`ConnectionManager::sync_registry`]), or a helm restart starts
-    /// a fresh attempt, which the store answers again; once the twin is
-    /// removed or retargeted, that attempt connects. An earlier version
+    /// a fresh attempt. The store checks the claim again. The attempt
+    /// can connect only if no other entry holds the ID by then, even if
+    /// the original holder is gone. An earlier version
     /// re-read the registry every [`Cadence::reprobe`] to resolve the
     /// collision unaided, which cost its own race handling for a rare case
     /// whose remedy is a deliberate user action anyway.
     ///
-    /// "Connects nothing" is precise about one boundary worth stating: an
-    /// identity is only knowable from a hello, so discovering the
-    /// collision costs exactly one connection, which is then dropped
-    /// immediately and never reopened while this state holds. The same is
-    /// true of [`Self::IdentityMismatch`]. There is no way to learn who is
-    /// at the other end without asking.
+    /// If the hello reveals the collision, the actor drops the connection.
+    /// A pending Take over can detect a collision before dialing, using
+    /// the ID from an earlier hello. Either way the actor stays disconnected
+    /// while frozen.
     Duplicate {
-        /// The registry row that already owns this identity.
+        /// The registry row that owned this ID when the store refused it.
         twin: HostId,
-        /// The shared identity, so a renderer can name the collision
-        /// without a second lookup.
+        /// The raw ID to compare with current registry claims.
         identity: String,
     },
     /// Exactly one timestamp (Unix ms) is present (R-43KJ4). A Farhelm request holds
@@ -4056,15 +4052,11 @@ impl ConnectionManager {
         {
             drop(publication);
             drop(serialized);
-            // Another entry holds the identity this mismatch offered, which
-            // no adoption can take (R-JWFRY: never two entries on one
-            // machine). That is a duplicate, and the actor would only learn
-            // so on its next attempt, which a mismatch never makes on its
-            // own; it is typical for a reinstalled host whose new entry was
-            // added after the old one had already shown its prompt. So start
-            // that attempt now, and the entry turns into the duplicate
-            // message that names the holder, instead of keeping a prompt
-            // that can only be refused again.
+            // Another entry can claim the ID while the adoption prompt is
+            // open, for example when a reinstalled host is added again.
+            // Adoption can't take that ID (R-JWFRY). The mismatch has no
+            // timer, so retry now to replace the stale prompt with current
+            // advice.
             if matches!(
                 error.downcast_ref::<HostStoreError>(),
                 Some(HostStoreError::IdentityClaimed { .. })
@@ -18207,14 +18199,9 @@ mod tests {
         }
     }
 
-    /// Removing the other entry and pressing Retry resolves a duplicate,
-    /// and nothing resolves it before the Retry.
-    ///
-    /// Why it matters: this is the remedy the duplicate message tells the
-    /// user to take (R-JWFRY: remove that entry or change this one's
-    /// destination, then press Retry), so it has to work end to end. The
-    /// state has no timer of its own any more, so the entry must stay
-    /// frozen until the Retry even though its cause is gone.
+    /// Removing the other SSH entry frees the ID but leaves this entry
+    /// frozen. The user who kept it must be able to connect by pressing
+    /// Retry (R-JWFRY), without waiting for a timer or restarting the helm.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn retry_clears_a_duplicate_once_the_other_entry_is_gone() {
         let fixture = fixture(Cadence::default(), |store, transport| async move {
@@ -18367,15 +18354,9 @@ mod tests {
 
     /// A duplicate never dials again on its own.
     ///
-    /// "Connects nothing" is the whole content of the duplicate state, and
-    /// it is a claim about the network, not about the state label:
-    /// discovering the collision costs exactly one connection, and after
-    /// that the entry waits for the user. A timer that dialed would mean two
-    /// entries holding connections to one machine, which R-JWFRY forbids,
-    /// in the one place it is hardest to notice, since the extra connection
-    /// is invisible in the state. The dial count is pinned across several
-    /// re-probe intervals, which is what distinguishes "not dialing" from
-    /// "not dialing yet".
+    /// This peer's hello reveals the collision. A timer could keep trying
+    /// the same ID without ever changing the visible state. Count attempts
+    /// across several probe intervals to catch that silent retry (R-JWFRY).
     #[farhelm_testtrace::test(start_paused = true)]
     async fn a_frozen_duplicate_never_dials_again_on_its_own() {
         let fixture = fixture(Cadence::default(), |store, transport| async move {
