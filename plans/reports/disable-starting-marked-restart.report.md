@@ -41,3 +41,23 @@ skipped broader suites because the change only affects the availability and help
 Opus passed the change. I added coverage for a second click before redraw and checked that a refusal lets the next
 session start. After whole-stack spec review I clarified the rule for queued sessions and corrected comments about
 individual starts. I verified those edits locally. The user-facing text review found no issues.
+
+### Landing
+
+This was the only plan in the round. Only the queue and delivery report changed on main since the plan branched. The
+goal stayed the same and the rebased diff matched the delivery byte for byte. No landing fixes were needed.
+
+I skipped another interaction review and spec review. The report and execution log confirm that both readers finished
+the whole-stack review at `9a31479b`. The executor checked the final summary and comment edits through `d172fdd8`
+against that review. They clarify which sessions are queued without changing the action or its tests. The keyboard focus
+difference described above remains a separate question.
+
+I reused the 126 passing tests at `9a31479b` from run `f93cfe16-1949-4e96-b87f-2c2228503c0d` and the test delay check.
+The executor recorded only the text edits above after that run, and the rebased tree at `9abfce3f` matched the delivered
+tree outside the plan records. I skipped further runtime tests because the existing selection covers both controls and a
+second press before redraw.
+
+These checks and `rustfmt --edition 2024 --check` on the changed Rust files passed. The spec checker reported 373
+warnings and no errors.
+
+`git diff --check origin/main HEAD && python3 -B scripts/spec-for check && python3 -B scripts/todo-picker.py check && python3 releasing/check-changelog.py format && git diff --name-only --diff-filter=AM origin/main HEAD -- '*.md' | xargs dprint check`
