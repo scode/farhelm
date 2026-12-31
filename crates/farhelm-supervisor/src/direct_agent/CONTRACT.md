@@ -1028,7 +1028,8 @@ For Claude, keep the run's reply number and revision counters across retries and
 text block indexes and their item numbers, including stopped blocks awaiting completion. Refuse aliased item numbers.
 Keep the tool counter and each open root call's number, SDK ID, assistant message UUID and tool name. Reject duplicate
 call IDs and numbers. Several calls can belong to one assistant message. Preserve task keys and the latest observed run
-per tracked task across adoption. Reject duplicate task IDs and keys.
+per tracked task across adoption. Preserve the receipt's task ID or conflict, the original run ID across resumes and
+each matching notification's call number, outcome and observation time. Reject duplicate task IDs and keys.
 
 Codex identifies an item within a turn. Keep the mapping from turn and item to the supervisor's number, its kind,
 revision, open or closed state, observed start and any summary indices and preview still needed (R-PS4ZX). Keep the next
@@ -1325,8 +1326,8 @@ and tool names to 256 bytes. On overflow retire the oldest open call without a f
 continue.
 
 Keep at most 256 Claude tasks and 256 recent task event IDs for duplicate detection. Bound each ID, role and description
-to 256 bytes. Evict settled entries first. If ongoing work alone fills the table, keep it and report incomplete coverage
-on overflow.
+to 256 bytes. Evict settled entries unless an open call still needs them to match a receipt and notification. If ongoing
+work and pending matches fill the table, keep them and report incomplete coverage on overflow.
 
 The host refuses a checkpoint over 16 MiB, and a refused checkpoint would stall write-ahead delivery (R-650Q4), so the
 budget (12 MiB) stays well below that. Trimming the transcript past its 2 MiB / 8192-event bound always drops the oldest
@@ -2788,12 +2789,19 @@ its message, even across stream stop. Show unmatched answers separately. Never a
 interrupted or incomplete previews and keep the preview when the final text was omitted. Withdraw tracked answers by the
 SDK event IDs Claude supersedes or retracts. A fallback alone doesn't identify the affected reply.
 
-Show a root tool from its complete assistant block. Only a root result for that open ID can finish it. Ignore duplicate
-result envelopes in the retained window. A launch in the background, a detached request or a staged edit doesn't
-establish completion. Keep the call open when the result lacks the flags needed to tell. Refuse a root tool result
-without a session. Never infer command status from text. Mark omitted output. Retire open calls when Claude retracts
-their assistant message, on loss or on exit (R-MG4R6). For a foreground delegation, show the text of the completed Agent
-report on its call. Omit the model-facing trailer and never treat a launch receipt as a report.
+Show a root tool from its complete assistant block. Only a root result for that open ID or a matching notification as
+described below can finish it. Ignore duplicate result envelopes in the retained window. A launch in the background, a
+detached request or a staged edit doesn't establish completion. Keep the call open when the result lacks the flags
+needed to tell. Refuse a root tool result without a session. Never infer command status from text. Mark omitted output.
+Retire open calls when Claude retracts their assistant message, on loss or on exit (R-MG4R6). For a foreground
+delegation, show the text of the completed Agent report on its call. Omit the model-facing trailer and never treat a
+launch receipt as a report.
+
+For a background command, monitor or delegation, match the receipt's task ID and the notification's tool use ID to the
+same open root call in either order. A resumed task can keep the original tool link. Never use its later run, a
+membership change or an orphan cleanup to finish that call. Use the notification's observation time when known. Keep
+conflicting receipts unlinked. A late notification for the original run can finish the call without changing the resumed
+task's status.
 
 For Codex, match root items by turn and item, even between turns or after another turn has started. The prompt record
 handles echoes of the user's own submissions (R-ACCKR). Only a matching open item takes a delta. An `agentMessage`
@@ -2925,6 +2933,7 @@ test:claude/tasks.rs::bounded_task_activity, test:claude/replies.rs::completions
 test:claude/replies.rs::fallback_withdraws_only_named_replies, test:claude/mod.rs::unfinished_reply_precedes_turn_end,
 test:claude/tools.rs::reused_call_after_adoption, test:claude/tools.rs::background_flags_belong_to_the_tool,
 test:claude/tools.rs::foreground_agent_report, test:claude/tools.rs::agent_completion_without_text,
+test:claude/mod.rs::background_receipt_across_adoption, test:claude/tasks.rs::task_links_are_run_scoped,
 test:claude/tools.rs::withdraw_open_calls_by_message, test:claude/tools.rs::ambiguous_results_and_refused_agent,
 test:claude/mod.rs::root_tool_survives_until_gap_or_exit,
 test:transcript.rs::fitting_keeps_selection_ids_until_their_options_are_cut,

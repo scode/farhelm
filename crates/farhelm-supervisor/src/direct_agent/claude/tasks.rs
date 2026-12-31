@@ -1,11 +1,13 @@
 //! Claude reports both individual task changes and a complete list of
 //! background tasks. A list says nothing about the foreground. Neither
-//! signal settles the root turn or proves the outcome of a tool call.
+//! signal settles the root turn. A notification can finish a tool
+//! call only when its receipt independently identifies the task.
 
+use super::tools::Tools;
 use super::{Effects, INVALID, NoticeKind, valid};
 use crate::direct_agent::transcript::clamp_text;
 use farhelm_proto::direct_agent::{
-    DIRECT_AGENT_SUBAGENT_ROWS, DirectAgentOutput, Subagent, SubagentState, Subagents,
+    DIRECT_AGENT_SUBAGENT_ROWS, DirectAgentOutput, Subagent, SubagentState, Subagents, ToolOutcome,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -38,6 +40,10 @@ struct Task {
     id: String,
     run: Option<String>,
     resumed: bool,
+    /// Only needed after a resume. Claude can still be delivering
+    /// the original notification while the new run makes progress.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    original: Option<String>,
     agent: bool,
     ambient: bool,
     background: bool,
@@ -45,6 +51,21 @@ struct Task {
     started: Option<u64>,
     role: Option<String>,
     description: Option<String>,
+    /// The notification may arrive before the tool's launch receipt.
+    /// Tie it to the local call number while the SDK ID still names
+    /// that call. A later call can reuse the SDK ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    finish: Option<Finish>,
+}
+
+/// The original notification has its own outcome and timestamp.
+/// Neither can be recovered from the latest task status.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Finish {
+    call: u64,
+    outcome: ToolOutcome,
+    at: Option<u64>,
 }
 
 /// Removal only says that a task left the background list. The
@@ -73,6 +94,24 @@ impl State {
 }
 
 impl Task {
+    /// Only call for the original run. An orphan notification
+    /// describes cleanup by a different process.
+    fn record_notification(&mut self, kind: &str, e: &Value, at: Option<u64>, tools: &Tools) {
+        if kind != "task_notification" || !e["reason"].is_null() || self.finish.is_some() {
+            return;
+        }
+        let Some(call) = tools.notified_call(e) else {
+            return;
+        };
+        let outcome = match e["status"].as_str() {
+            Some("completed") => ToolOutcome::Completed,
+            Some("failed") => ToolOutcome::Failed,
+            Some("stopped") => ToolOutcome::Cancelled,
+            _ => return,
+        };
+        self.finish = Some(Finish { call, at, outcome });
+    }
+
     /// An update can precede the start. Until it carries activity
     /// evidence, neither a clock nor a running count is justified.
     fn new(key: u64, id: &str, run: Option<&str>) -> Self {
@@ -81,6 +120,7 @@ impl Task {
             id: id.into(),
             run: run.map(str::to_owned),
             resumed: false,
+            original: None,
             agent: false,
             ambient: false,
             background: false,
@@ -88,6 +128,7 @@ impl Task {
             started: None,
             role: None,
             description: None,
+            finish: None,
         }
     }
 
@@ -160,7 +201,7 @@ impl Tasks {
     }
 
     /// Reject aliases before a journal entry can settle the wrong task.
-    pub(super) fn validate(&self) -> Result<(), &'static str> {
+    pub(super) fn validate(&self, last_call: u64) -> Result<(), &'static str> {
         let mut seen = HashSet::new();
         let mut previous = 0;
         if self.entries.len() > LIMIT
@@ -176,6 +217,17 @@ impl Tasks {
                 || t.key > self.last
                 || t.run.as_ref().is_some_and(|s| !valid(s))
                 || t.resumed && t.run.is_none()
+                || t.original.as_ref().is_some_and(|s| {
+                    !t.resumed
+                        || !valid(s)
+                        || !t
+                            .run
+                            .as_ref()
+                            .is_some_and(|r| s.encode_utf16().lt(r.encode_utf16()))
+                })
+                || t.finish
+                    .as_ref()
+                    .is_some_and(|f| f.call == 0 || f.call > last_call)
                 || [&t.role, &t.description]
                     .into_iter()
                     .flatten()
@@ -190,7 +242,13 @@ impl Tasks {
 
     /// The SDK orders run IDs as strings within one task. Use UTF-16
     /// ordering to agree with JavaScript even for non-ASCII identifiers.
-    fn merge(&mut self, kind: &str, e: &Value, now: Option<u64>) -> Result<(), &'static str> {
+    fn merge(
+        &mut self,
+        kind: &str,
+        e: &Value,
+        now: Option<u64>,
+        tools: &Tools,
+    ) -> Result<(), &'static str> {
         let id = e["task_id"].as_str().filter(|s| valid(s)).ok_or(INVALID)?;
         let run = match &e["run_id"] {
             Value::Null => None,
@@ -201,6 +259,9 @@ impl Tasks {
             let new_run = match (t.run.as_deref(), run) {
                 (Some(old), Some(new)) if old != new => {
                     if old.encode_utf16().gt(new.encode_utf16()) {
+                        if t.original.as_deref() == Some(new) {
+                            t.record_notification(kind, e, now, tools);
+                        }
                         return Ok(());
                     }
                     true
@@ -223,13 +284,21 @@ impl Tasks {
                     agent: t.agent,
                     role: t.role.take(),
                     resumed: true,
+                    original: if t.resumed {
+                        t.original.take()
+                    } else {
+                        t.run.take()
+                    },
+                    finish: t.finish.take(),
                     ..Task::new(t.key, id, run)
                 };
             }
             t
         } else {
             if self.entries.len() == LIMIT {
-                if let Some(i) = self.entries.iter().position(|t| t.state.settled()) {
+                if let Some(i) = self.entries.iter().position(|t| {
+                    t.state.settled() && !tools.needs_task(&t.id, t.finish.as_ref().map(|f| f.call))
+                }) {
                     self.entries.remove(i);
                 } else {
                     self.incomplete = true;
@@ -241,12 +310,33 @@ impl Tasks {
             self.entries.back_mut().unwrap()
         };
         t.merge(kind, e, now);
+        if !t.resumed {
+            t.record_notification(kind, e, now, tools);
+        }
         Ok(())
+    }
+
+    /// A status patch or removal alone doesn't tell us that the SDK
+    /// delivered a result for this specific tool use.
+    pub(super) fn outcome(&self, id: &str, call: u64) -> Option<(ToolOutcome, Option<u64>)> {
+        let t = self.entries.iter().find(|t| t.id == id)?;
+        let finish = t.finish.as_ref().filter(|f| f.call == call)?;
+        Some((finish.outcome, finish.at))
+    }
+
+    #[cfg(test)]
+    fn observe(&mut self, e: &Value, out: &mut Effects) -> Result<(), &'static str> {
+        self.observe_with_tools(e, &Tools::default(), out)
     }
 
     /// Replace only background membership. A paused task also leaves
     /// the list, but its later running patch still belongs to it.
-    pub(super) fn observe(&mut self, e: &Value, out: &mut Effects) -> Result<(), &'static str> {
+    pub(super) fn observe_with_tools(
+        &mut self,
+        e: &Value,
+        tools: &Tools,
+        out: &mut Effects,
+    ) -> Result<(), &'static str> {
         let Some(
             kind @ ("task_started"
             | "task_updated"
@@ -284,10 +374,10 @@ impl Tasks {
                 }
             }
             for row in rows {
-                self.merge(kind, row, out.event_time)?;
+                self.merge(kind, row, out.event_time, tools)?;
             }
         } else {
-            self.merge(kind, e, out.event_time)?;
+            self.merge(kind, e, out.event_time, tools)?;
         }
         if !was_incomplete && self.incomplete {
             out.notice(
@@ -382,6 +472,79 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// Keep the original receipt through eviction pressure. A resumed
+    /// agent can reuse the link, but only run 1 can finish this call.
+    #[farhelm_testtrace::test]
+    fn task_links_are_run_scoped() {
+        let mut tasks = Tasks::default();
+        let mut out = Effects::observed(10);
+        let mut tools = Tools::default();
+        tools
+            .observe(
+                1,
+                &json!({"type":"assistant","uuid":"root","blocks":[
+            {"type":"tool_use","name":"Agent","id":"tool"}]}),
+                &mut out,
+            )
+            .unwrap();
+        tools.observe(1, &json!({"type":"user","blocks":[
+            {"type":"tool_result","tool_use_id":"tool","async_launched":true,"async_agent_id":"a"}]}), &mut out).unwrap();
+        tasks
+            .observe_with_tools(
+                &json!({"subtype":"task_notification","task_id":"a",
+            "tool_use_id":"tool","status":"stopped","reason":"worker_restart","run_id":"1"}),
+                &tools,
+                &mut out,
+            )
+            .unwrap();
+        assert_eq!(tasks.outcome("a", 1), None);
+        for i in 0..LIMIT {
+            tasks
+                .observe_with_tools(
+                    &json!({"subtype":"task_updated","task_id":i.to_string(),
+                "status":"completed"}),
+                    &tools,
+                    &mut out,
+                )
+                .unwrap();
+        }
+        assert_eq!(tasks.entries.len(), LIMIT);
+        // The patch below could recreate the entry if we evicted it.
+        assert!(
+            tasks
+                .entries
+                .iter()
+                .any(|t| t.id == "a" && t.run.as_deref() == Some("1"))
+        );
+        for (kind, run, status) in [
+            ("task_updated", "1", "completed"),
+            ("task_started", "2", "running"),
+            ("task_notification", "0", "completed"),
+            ("task_notification", "2", "failed"),
+        ] {
+            tasks
+                .observe_with_tools(
+                    &json!({"subtype":kind,"task_id":"a","run_id":run,"status":status,"tool_use_id":"tool"}),
+                    &tools,
+                    &mut out,
+                )
+                .unwrap();
+            assert_eq!(tasks.outcome("a", 1), None);
+        }
+        tasks
+            .observe_with_tools(
+                &json!({"subtype":"task_notification","task_id":"a","run_id":"1","tool_use_id":"tool","status":"completed"}),
+                &tools,
+                &mut out,
+            )
+            .unwrap();
+        assert_eq!(
+            tasks.outcome("a", 1),
+            Some((ToolOutcome::Completed, Some(10)))
+        );
+        assert_eq!(tasks.outcome("a", 2), None);
+    }
+
     /// A snapshot can precede a start. Neither that start nor the
     /// next snapshot gets to erase an unrelated foreground worker.
     #[farhelm_testtrace::test]
@@ -440,7 +603,7 @@ mod tests {
         assert_eq!(old.rows[0].state, SubagentState::Interrupted);
         let mut tasks: Tasks =
             serde_json::from_value(serde_json::to_value(tasks).unwrap()).unwrap();
-        tasks.validate().unwrap();
+        tasks.validate(0).unwrap();
         tasks
             .observe(
                 &json!({"subtype":"task_started","task_id":"a","run_id":"1",
@@ -578,7 +741,7 @@ mod tests {
         tasks.observe(&start, &mut out).unwrap();
         let mut tasks: Tasks =
             serde_json::from_value(serde_json::to_value(tasks).unwrap()).unwrap();
-        tasks.validate().unwrap();
+        tasks.validate(0).unwrap();
         let mut end =
             json!({"subtype":"task_notification","task_id":"a","run_id":"1","status":"completed"});
         tasks.observe(&end, &mut out).unwrap();
@@ -646,8 +809,8 @@ mod tests {
                 .count(),
             1
         );
-        tasks.validate().unwrap();
+        tasks.validate(0).unwrap();
         tasks.entries[1].id = tasks.entries[0].id.clone();
-        assert!(tasks.validate().is_err());
+        assert!(tasks.validate(0).is_err());
     }
 }
