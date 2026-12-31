@@ -4318,3 +4318,83 @@ Use Model, Effort and Permissions or type /model, /effort and /permission. A bus
 when only permission changes are blocked.
 
 Approved 2026-12-30. No additional work requested.
+
+## Review of claude-conversation
+
+[#7241](https://github.com/scode/farhelm/pull/7241/changes),
+[#7257](https://github.com/scode/farhelm/pull/7257/changes),
+[#7268](https://github.com/scode/farhelm/pull/7268/changes),
+[#7275](https://github.com/scode/farhelm/pull/7275/changes),
+[#7281](https://github.com/scode/farhelm/pull/7281/changes),
+[#7282](https://github.com/scode/farhelm/pull/7282/changes),
+[#7284](https://github.com/scode/farhelm/pull/7284/changes),
+[#7285](https://github.com/scode/farhelm/pull/7285/changes),
+[#7286](https://github.com/scode/farhelm/pull/7286/changes),
+[#7287](https://github.com/scode/farhelm/pull/7287/changes),
+[#7288](https://github.com/scode/farhelm/pull/7288/changes),
+[#7289](https://github.com/scode/farhelm/pull/7289/changes),
+[#7291](https://github.com/scode/farhelm/pull/7291/changes),
+[#7292](https://github.com/scode/farhelm/pull/7292/changes),
+[#7295](https://github.com/scode/farhelm/pull/7295/changes),
+[#7313](https://github.com/scode/farhelm/pull/7313/changes),
+[#7316](https://github.com/scode/farhelm/pull/7316/changes),
+[#7319](https://github.com/scode/farhelm/pull/7319/changes),
+[#7323](https://github.com/scode/farhelm/pull/7323/changes),
+[#7327](https://github.com/scode/farhelm/pull/7327/changes),
+[#7332](https://github.com/scode/farhelm/pull/7332/changes),
+[#7335](https://github.com/scode/farhelm/pull/7335/changes),
+[#7341](https://github.com/scode/farhelm/pull/7341/changes),
+[#7345](https://github.com/scode/farhelm/pull/7345/changes),
+[#7348](https://github.com/scode/farhelm/pull/7348/changes),
+[#7353](https://github.com/scode/farhelm/pull/7353/changes),
+[#7355](https://github.com/scode/farhelm/pull/7355/changes),
+[#7356](https://github.com/scode/farhelm/pull/7356/changes),
+[#7357](https://github.com/scode/farhelm/pull/7357/changes),
+[#7359](https://github.com/scode/farhelm/pull/7359/changes),
+[#7360](https://github.com/scode/farhelm/pull/7360/changes),
+[#7361](https://github.com/scode/farhelm/pull/7361/changes),
+[#7362](https://github.com/scode/farhelm/pull/7362/changes),
+[#7366](https://github.com/scode/farhelm/pull/7366/changes),
+[#7368](https://github.com/scode/farhelm/pull/7368/changes),
+[#7370](https://github.com/scode/farhelm/pull/7370/changes),
+[#7378](https://github.com/scode/farhelm/pull/7378/changes),
+[#7382](https://github.com/scode/farhelm/pull/7382/changes),
+[#7384](https://github.com/scode/farhelm/pull/7384/changes),
+[#7386](https://github.com/scode/farhelm/pull/7386/changes),
+[#7389](https://github.com/scode/farhelm/pull/7389/changes),
+[#7392](https://github.com/scode/farhelm/pull/7392/changes),
+[#7394](https://github.com/scode/farhelm/pull/7394/changes),
+[#7400](https://github.com/scode/farhelm/pull/7400/changes),
+[#7402](https://github.com/scode/farhelm/pull/7402/changes),
+[#7405](https://github.com/scode/farhelm/pull/7405/changes),
+[#7408](https://github.com/scode/farhelm/pull/7408/changes),
+[#7412](https://github.com/scode/farhelm/pull/7412/changes),
+[#7414](https://github.com/scode/farhelm/pull/7414/changes),
+[#7417](https://github.com/scode/farhelm/pull/7417/changes),
+[#7419](https://github.com/scode/farhelm/pull/7419/changes),
+[#7420](https://github.com/scode/farhelm/pull/7420/changes),
+[#7423](https://github.com/scode/farhelm/pull/7423/changes),
+[#7426](https://github.com/scode/farhelm/pull/7426/changes),
+[#7429](https://github.com/scode/farhelm/pull/7429/changes),
+[#7436](https://github.com/scode/farhelm/pull/7436/changes),
+[#7439](https://github.com/scode/farhelm/pull/7439/changes),
+[#7441](https://github.com/scode/farhelm/pull/7441/changes),
+[#7442](https://github.com/scode/farhelm/pull/7442/changes),
+[#7444](https://github.com/scode/farhelm/pull/7444/changes),
+[#7445](https://github.com/scode/farhelm/pull/7445/changes),
+[#7446](https://github.com/scode/farhelm/pull/7446/changes),
+[#7449](https://github.com/scode/farhelm/pull/7449/changes),
+[#7451](https://github.com/scode/farhelm/pull/7451/changes),
+[#7454](https://github.com/scode/farhelm/pull/7454/changes),
+[#7482](https://github.com/scode/farhelm/pull/7482/changes),
+[#7483](https://github.com/scode/farhelm/pull/7483/changes), [#7484](https://github.com/scode/farhelm/pull/7484/changes)
+
+Experimental **Claude (Farhelm)** landed for local and SSH Linux x86-64 hosts, with opt-in enablement, separate
+folder-trust consent, approvals, multi-select questions, `/clear`, Restart, and recovery across supervisor replacement.
+
+Approved 2026-12-31. Keep the effort open under the existing sequence (text selection next, then shared SQLite
+conversation history). Stop/Restart proceeding while a subagent waits for approval is temporarily accepted for Claude
+(Farhelm) alongside Codex (Farhelm), and both that follow-up milestone (for Codex and Claude) and macOS session-host
+support for Claude (Farhelm) were recorded in [#7522](https://github.com/scode/farhelm/pull/7522/changes). No change to
+first-use consent timing while macOS support is pending. The two pre-existing sleeping-host launcher issues surfaced
+during review are being planned separately as standalone work (`sleeping-host-yolo-answers`).
