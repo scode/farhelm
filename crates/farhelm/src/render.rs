@@ -13,7 +13,6 @@
 //! program has to read the exact values back.
 
 use farhelm_proto::{AgentListingKind, AgentReply};
-use std::io::Write;
 
 /// The one-line warning a cut listing owes its reader, or `None` for a
 /// complete one.
@@ -536,40 +535,9 @@ pub(crate) fn listing_json(envelope: &serde_json::Value) -> anyhow::Result<Strin
     let mut out = Vec::new();
     envelope.serialize(&mut serde_json::Serializer::with_formatter(
         &mut out,
-        HiddenAsEscapes,
+        farhelm_proto::text::HiddenAsEscapes,
     ))?;
     Ok(String::from_utf8(out)?)
-}
-
-/// `serde_json`'s compact format, except that the characters [`farhelm_proto::text::shown_chars`] marks become `\uXXXX`.
-///
-/// `serde_json` writes only what JSON requires as escapes: the quote, the backslash and the controls below U+0020. DEL,
-/// the C1 controls and the invisible or direction-changing characters are legal inside a JSON string, so it passes them
-/// through.
-///
-/// This works on the pieces of a string between `serde_json`'s own escapes, not on the finished text. There, the end of
-/// an escape would stand beside the next character, and an emoji selector is judged by the character before it. A piece
-/// loses nothing by being judged alone, since no character that `serde_json` escapes can be part of an emoji.
-struct HiddenAsEscapes;
-
-impl serde_json::ser::Formatter for HiddenAsEscapes {
-    fn write_string_fragment<W: ?Sized + Write>(
-        &mut self,
-        writer: &mut W,
-        fragment: &str,
-    ) -> std::io::Result<()> {
-        for (ch, spelled_out) in farhelm_proto::text::shown_chars(fragment) {
-            if spelled_out {
-                // JSON has no notation for a code point above U+FFFF other than its surrogate pair.
-                for unit in ch.encode_utf16(&mut [0; 2]) {
-                    write!(writer, "\\u{unit:04x}")?;
-                }
-            } else {
-                writer.write_all(ch.encode_utf8(&mut [0; 4]).as_bytes())?;
-            }
-        }
-        Ok(())
-    }
 }
 
 /// Cut `cell` to [`MAX_CELL_WIDTH`] characters, marking the cut with `…`.

@@ -840,3 +840,6 @@ cited rule; nothing here is a current rule.
 - 2026-12-29 (R-A6JEC) The maintainer requires the resolved folder and current trust before Claude (Farhelm) runs
   project code, even for a folder already trusted by terminal Claude. Home and its ancestors are excluded. See the
   settled choices in plan `claude-conversation`.
+- 2026-12-29 (R-2G0T3) The maintainer requires the session folder, requesting child if any, exact tool and complete
+  input for Claude (Farhelm) approvals. A partial action must be denied. See the settled choices in plan
+  `claude-conversation`.

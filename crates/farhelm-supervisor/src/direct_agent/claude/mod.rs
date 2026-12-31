@@ -202,7 +202,7 @@ impl Query {
                 if !setup::valid_uuid(&id) {
                     return Err(INVALID);
                 }
-                let reason = requests::refusal(fields);
+                let reason = requests::refusal(fields, &id, &plan.cwd);
                 Command::Reply {
                     id: &id,
                     decision: Decision::Deny,

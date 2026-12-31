@@ -716,8 +716,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   in a ready session retires unanswered mode and setting changes with a warning, as does a stop that names them
   (R-HCKBW), keeping any possible bypass warning without confirming the mode (older checkpoints, title mismatch,
   post-gap read, and ignored `rawInput` and `_meta` in detail). Omit optional times before refusing an otherwise
-  admissible request for size. On Claude (Farhelm) deny incomplete requests and fail on ambiguous SDK request IDs
-  (details below).
+  admissible request for size. On Claude (Farhelm) require the session folder, origin, exact tool and whole input to fit
+  together. Deny incomplete or oversized requests and fail on ambiguous SDK request IDs (details below).
 
 **The protocol**
 
@@ -1604,7 +1604,9 @@ would be refused. A tool call ID alone doesn't identify a callback. After settle
 answer. Only an omitted `agentID` means the root. An `mcp__` tool needs both the server name and its configuration
 source. A server tool named `AskUserQuestion` isn't a built-in question. Deny a malformed action by its valid callback
 ID without ending the conversation. Warn without quoting private input. Keep the SDK's prompt and matching ask rule
-separate from the action. The rule can name an alias and come from a different source than the server.
+separate from the action. The rule can name an alias and come from a different source than the server. Keep the session
+folder, requesting agent, tool, server details, blocked path, prompt, reason, rule and complete input together whenever
+supplied. Charge the quoted request against the pending permission budget. Never shorten it to fit.
 
 **Codex (Farhelm).** Keep one table of pending server requests per run, forms included (R-FW5K0). A second request with
 an outstanding server ID makes a reply ambiguous, even from another thread or for an unsupported method. Fail the
@@ -1811,6 +1813,9 @@ enforced_by: test:claude-v1.test.mjs::overlapping SDK request IDs end the exchan
 input survives JSON and stays fixed through approval, test:claude/requests.rs::origin_and_action_survive_decoding,
 test:claude/requests.rs::malformed_requests_remain_addressable,
 test:claude/requests.rs::server_names_do_not_identify_questions, test:claude/mod.rs::unchecked_call_is_denied_once,
+test:claude/requests.rs::permission_separates_action_from_prompt,
+test:claude/requests.rs::root_permission_keeps_the_rule_and_input,
+test:claude/requests.rs::permission_charges_the_displayed_action,
 test:claude/requests.rs::ask_rule_keeps_its_own_origin, test:claude-v1.test.mjs::ask rule context stays separate from
 the tool input, test:codex/recovery.rs::descending_pages_stop_at_the_open_turn_and_merge_by_both_ids,
 test:codex/recovery.rs::live_snapshots_win_except_for_a_withdrawal,
