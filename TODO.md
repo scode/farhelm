@@ -121,18 +121,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   entry. If unconfirmed, suggest only Retry. For two SSH entries offer correcting the address or removing whichever
   entry you don’t want. Keep local and disposable host protections. From plan `host-connection-and-ssh-diagnostics`.
   Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/host-identity-and-retry-guidance.md`.
-- **Credential delivery.** Ordinary Save can focus Add and scroll a missed delivery warning out of sight. Keep a compact
-  warning above the list, make affected hosts and reasons reachable, and restore focus to the edited row or previous
-  control. Keep the save-on-close behavior. Long lists still need scrolling. Reconnect unreachable hosts and restart
-  agents to pick up changed values. From plan `settings-navigation-and-validation`. Effort:
-  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/settings-save-and-warning-feedback.md`.
-- **Test alert.** Say “the saved topic” instead of “this topic” on success. Send test still uses the saved settings.
-  Save edits to test them. Acceptance still doesn’t prove the phone received it. From plan
-  `settings-navigation-and-validation`. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/settings-save-and-warning-feedback.md`.
-- **Confirmations.** Remove doubled punctuation when restoring confirmations fails. Keep the failure reason followed by
-  the warning that confirmations may still be off. From plan `settings-navigation-and-validation`. Effort:
-  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/settings-save-and-warning-feedback.md`.
 
 ## Near term
 

@@ -921,7 +921,9 @@ pub(super) fn group(
             .text(choice.failure(sent))
             .host(reason);
         if matches!(choice, Choice::SkipSessionConfirmations) && !sent {
-            sentence = sentence.text(". Confirmations may still be off for this helm.");
+            sentence = sentence
+                .text(crate::host_text::sentence_gap(reason))
+                .text("Confirmations may still be off for this helm.");
         }
         host_failure_line(id, sentence, cx)
     });

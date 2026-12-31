@@ -27,8 +27,10 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
   explicit opt-in configuration export with credentials included.
 - R-87W6Z: A failed credential save keeps the draft and shows its reason; closing Settings counts the credential draft
   as unsaved.
-- R-JTP60: A successful credential save with failed deliveries closes and clears the editor and shows the failures on
-  the Credentials overview.
+- R-JTP60: A successful credential save that missed hosts closes and clears the editor. Keep a compact warning visible
+  above the scrolling Credentials overview and make each affected host and reason reachable by keyboard and pointer.
+  After ordinary Save, return focus to the previous control or edited row if the user waited. A close that sent or
+  awaits the save follows R-MBG7X.
 - R-CQFT2: Credential Delete is unavailable while a recipe or ordinary SSH host uses it, naming the recipes and hosts;
   reference changes refresh an open editor without losing its unsaved text.
 - R-YX7JW: Credentials includes the Tensorlake API key form (Save, Test, Clear), labelled **Tensorlake API key** there
@@ -178,11 +180,13 @@ test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::two_drafts_on_cred
 
 ### R-JTP60: A save whose deliveries failed
 
-A successful save with failed deliveries closes and clears the secret editor, and shows the delivery failures on the
-Credentials overview.
+Returning focus can scroll a long list past every failure. Keep the warning in view while the list scrolls. For ordinary
+Save, follow R-DK175 and R-V4P1S. When Settings is closing, keep the missed-host lines in view if the user waited
+(R-MBG7X).
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_replacement_sends_only_the_secret_and_shows_the_hosts_it_did_not_reach
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_replacement_sends_only_the_secret_and_shows_the_hosts_it_did_not_reach,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::ordinary_missed_delivery_returns_to_edit_with_a_visible_warning
 
 ### R-CQFT2: Delete while a recipe or host uses a credential
 

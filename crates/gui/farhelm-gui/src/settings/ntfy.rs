@@ -190,7 +190,7 @@ pub(super) fn tested_line(outcome: Option<TestOutcome>) -> String {
         }
     });
     format!(
-        "The ntfy server accepted the test alert{detail}. If nothing arrived, check that your ntfy app is subscribed to this topic."
+        "The ntfy server accepted the test alert{detail}. If nothing arrived, check that your ntfy app is subscribed to the saved topic."
     )
 }
 
@@ -1876,19 +1876,19 @@ mod tests {
         };
         assert_eq!(
             tested_line(None),
-            "The ntfy server accepted the test alert. If nothing arrived, check that your ntfy app is subscribed to this topic."
+            "The ntfy server accepted the test alert. If nothing arrived, check that your ntfy app is subscribed to the saved topic."
         );
         assert_eq!(
             line(Priority::Default, QuietHoursNow::Inactive),
-            "The ntfy server accepted the test alert (Default). If nothing arrived, check that your ntfy app is subscribed to this topic."
+            "The ntfy server accepted the test alert (Default). If nothing arrived, check that your ntfy app is subscribed to the saved topic."
         );
         assert_eq!(
             line(Priority::Low, QuietHoursNow::Active),
-            "The ntfy server accepted the test alert (Low \u{2014} quiet hours). If nothing arrived, check that your ntfy app is subscribed to this topic."
+            "The ntfy server accepted the test alert (Low \u{2014} quiet hours). If nothing arrived, check that your ntfy app is subscribed to the saved topic."
         );
         assert_eq!(
             line(Priority::High, QuietHoursNow::Silenced),
-            "The ntfy server accepted the test alert (High \u{2014} quiet hours are active and set to Off, so real alerts are silenced). If nothing arrived, check that your ntfy app is subscribed to this topic."
+            "The ntfy server accepted the test alert (High \u{2014} quiet hours are active and set to Off, so real alerts are silenced). If nothing arrived, check that your ntfy app is subscribed to the saved topic."
         );
     }
 

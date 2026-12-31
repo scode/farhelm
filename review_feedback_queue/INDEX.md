@@ -1617,8 +1617,8 @@ consequences.
   nothing wrong.
 
 - [`blank-credential-save-looks-like-retry.md`](blank-credential-save-looks-like-retry.md) — A replaced token that
-  missed a host leaves a line that names neither the token nor a next step, and pressing Save again with the field empty
-  closes as success and sends nothing.
+  missed a host leaves a line that doesn't name the token. Pressing Save again with the field empty closes as success
+  and sends nothing.
 
 - [`saved-secret-cannot-be-checked.md`](saved-secret-cannot-be-checked.md) — The credential, Tensorlake key and ntfy
   token fields show only dots with no Show button, so a wrong paste is noticed only when an agent fails; the SSH sign-in
