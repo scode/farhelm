@@ -1049,6 +1049,16 @@ pub(crate) mod tests {
                 json!({"file_path":"/work/a","offset":1,"limit":20,"allow_large":true}),
             ),
             ("Read", json!({"file_path":"/work/book.pdf","pages":"2-3"})),
+            ("Glob", json!({"pattern":"**/*.rs"})),
+            ("Glob", json!({"pattern":"*.rs","path":"/work/src"})),
+            (
+                "Grep",
+                json!({"pattern":"a\nb","path":"../src","glob":"*.rs","type":"rust",
+                "output_mode":"content","-A":1,"-B":2,"-i":true,"-o":false,"-n":false,
+                "multiline":true,"head_limit":0,"offset":3}),
+            ),
+            ("Grep", json!({"pattern":"x","-C":0})),
+            ("Grep", json!({"pattern":"x","context":2})),
         ] {
             let (plan, mut q) = opening();
             step(
@@ -1081,6 +1091,12 @@ pub(crate) mod tests {
             let [ToolBody::Text { text }] = wait.body.as_slice() else {
                 panic!("expected exact input")
             };
+            // A relative or missing search path doesn't establish that
+            // the session folder shown above the input is the search root.
+            assert_eq!(
+                text.contains("Claude searches from its current folder"),
+                matches!(name, "Glob" | "Grep") && input["path"] != "/work/src"
+            );
             let shown = text
                 .lines()
                 .last()

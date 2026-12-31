@@ -327,14 +327,19 @@ impl Request {
         }
     }
 
-    /// Recognize the built-in file operations we can show in full.
+    /// Recognize built-in file operations and searches we can show in full.
     /// Leave the SDK's input intact, including omitted defaults. For
     /// instance an empty replacement deletes text, whereas a missing
     /// replacement doesn't describe an edit we can approve.
     fn file_action(&self) -> bool {
         let input = &self.input;
-        if self.mcp_server.is_some()
-            || !matches!(input.get("file_path"), Some(Json::Text(path)) if path.starts_with('/') && !path.contains('\0'))
+        if self.mcp_server.is_some() {
+            return false;
+        }
+        if matches!(self.name.as_str(), "Glob" | "Grep") {
+            return self.search();
+        }
+        if !matches!(input.get("file_path"), Some(Json::Text(path)) if path.starts_with('/') && !path.contains('\0'))
         {
             return false;
         }
@@ -360,6 +365,30 @@ impl Request {
         }
     }
 
+    /// Both searches can omit the path. Leave it omitted in the
+    /// approval since the session folder needn't be Claude's current
+    /// directory. Only Grep takes filters and output options.
+    fn search(&self) -> bool {
+        if !self.input.contains_key("pattern") {
+            return false;
+        }
+        self.input
+            .iter()
+            .all(|(key, value)| match (key.as_str(), value) {
+                ("pattern" | "path", Json::Text(s)) => !s.is_empty() && !s.contains('\0'),
+                _ if self.name != "Grep" => false,
+                ("glob" | "type", Json::Text(s)) => !s.is_empty() && !s.contains('\0'),
+                ("output_mode", Json::Text(mode)) => {
+                    matches!(mode.as_str(), "content" | "files_with_matches" | "count")
+                }
+                ("-B" | "-A" | "-C" | "context" | "head_limit" | "offset", Json::Number(n)) => {
+                    n.is_u64()
+                }
+                ("-n" | "-i" | "-o" | "multiline", Json::Bool(_)) => true,
+                _ => false,
+            })
+    }
+
     /// What the viewer would have to show for a one-time tool decision.
     /// Passing this size check says nothing about whether the tool is
     /// supported or whether the other outstanding asks leave enough room.
@@ -373,6 +402,14 @@ impl Request {
         }
         // The callback doesn't say where a particular command will run.
         writeln!(text, "Session folder: {}", quoted(cwd)).unwrap();
+        if self.mcp_server.is_none()
+            && matches!(self.name.as_str(), "Glob" | "Grep")
+            && !matches!(self.input.get("path"), Some(Json::Text(path)) if path.starts_with('/'))
+        {
+            text.push_str(
+                "Claude searches from its current folder, which may differ from the session folder.\n",
+            );
+        }
         let child = self.agent.is_some();
         if let Some(agent) = self.agent {
             writeln!(text, "Subagent: {}", quoted(&agent)).unwrap();
@@ -510,7 +547,7 @@ impl Query {
         }
     }
 
-    /// Only admit a complete file operation after setup. A child has
+    /// Only admit complete file operations and searches after setup. A child has
     /// no root transcript row, even if the SDK tool IDs coincide.
     /// Keep declining defaultToNo until the viewer can suppress its
     /// single-key approval shortcut.
@@ -715,6 +752,44 @@ mod tests {
             assert_eq!(parse(ask.clone()).unwrap().file_action(), expected, "{ask}");
             ask["mcpServer"] = json!({"source":"project","name":"files"});
             assert!(!parse(ask).unwrap().file_action());
+        }
+    }
+
+    /// Omitting the search path lets Claude choose its default. A
+    /// malformed path or filter must never get that same treatment.
+    #[farhelm_testtrace::test]
+    fn search_approval_requires_a_known_shape() {
+        for name in ["Glob", "Grep"] {
+            for (input, expected) in [
+                (json!({"pattern":"x"}), true),
+                (json!({"pattern":"x","path":"src"}), true),
+                (json!({"path":"/a"}), false),
+                (json!({"pattern":""}), false),
+                (json!({"pattern":"a\0b"}), false),
+                (json!({"pattern":false}), false),
+                (json!({"pattern":"x","path":null}), false),
+                (json!({"pattern":"x","path":""}), false),
+                (json!({"pattern":"x","path":"a\0b"}), false),
+                (json!({"pattern":"x","other":true}), false),
+                (json!({"pattern":"x","-i":false}), name == "Grep"),
+                (json!({"pattern":"x","-n":1}), false),
+                (json!({"pattern":"x","glob":false}), false),
+                (json!({"pattern":"x","glob":""}), false),
+                (json!({"pattern":"x","type":"a\0b"}), false),
+                (json!({"pattern":"x","context":-1}), false),
+                (json!({"pattern":"x","head_limit":0.5}), false),
+                (json!({"pattern":"x","output_mode":"files"}), false),
+                (json!({"pattern":"x","output_mode":"count"}), name == "Grep"),
+                (
+                    json!({"pattern":"x","output_mode":"files_with_matches"}),
+                    name == "Grep",
+                ),
+            ] {
+                let mut ask = json!({"name":name,"input":input});
+                assert_eq!(parse(ask.clone()).unwrap().file_action(), expected, "{ask}");
+                ask["mcpServer"] = json!({"source":"project","name":"files"});
+                assert!(!parse(ask).unwrap().file_action());
+            }
         }
     }
 
