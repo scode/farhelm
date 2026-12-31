@@ -88,10 +88,10 @@ those decisions in its driver. Shared code never compares harnesses (the agent_k
 The driver gives the runtime its earliest outstanding deadline in Unix milliseconds. Wake even on a silent stream. Check
 again under the runtime lock before handing over input, including on a busy stream. Wait for journal replay and room for
 a whole step first. A reply or exit may already be in the journal. Leave broken startup input to R-650Q4's grace period.
-Codex allows 30 minutes for initialization, which can wait on checkout preparation, and 60 seconds for each subsequent
-setup request. An expired mandatory setup request fails the exchange and asks for an immediate checkpoint. Expiry of a
-clear abandons the candidate. All history reads after a gap share one deadline (R-2G0T3). Adoption never renews a
-deadline.
+Codex initialization and Claude SDK loading allow 30 minutes because they can wait on checkout preparation. Codex allows
+60 seconds for each subsequent setup request. Claude allows 60 seconds total for opening the Query and checking auto. An
+expired mandatory setup request fails the exchange and asks for an immediate checkpoint. Expiry of a clear abandons the
+candidate. All history reads after a gap share one deadline (R-2G0T3). Adoption never renews a deadline.
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::exactly_the_direct_agent_kinds_have_a_driver,
 test:runtime/tests.rs::an_unanswered_handshake_expires_after_replay_at_its_original_deadline, review

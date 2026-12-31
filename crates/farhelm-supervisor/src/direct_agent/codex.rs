@@ -31,8 +31,8 @@ use serde_json::{Value, json};
 use super::{
     checkpoint::Restored,
     driver::{
-        DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OpenWork, OutboundKind,
-        SessionEnd, StepBound,
+        DirectAgentDriver, DriverPhase, DriverView, Effects, INITIALIZE_MS, LaunchPlan, OpenWork,
+        OutboundKind, SessionEnd, StepBound,
     },
     prompts::PromptState,
     transcript::{clamp_text, fits_stream_id},
@@ -43,10 +43,7 @@ use rpc::ServerId;
 const MAX_PENDING: usize = 32;
 const MAX_DETAIL: usize = 4096;
 
-/// Only initialization shares its deadline with the launch shim's
-/// checkout preparation. Later requests reach an already running server.
-/// Neither budget limits a turn or time spent considering an approval.
-const INITIALIZE_MS: u64 = 30 * 60 * 1000;
+/// This limits a single RPC, never a turn or time spent considering an approval.
 const RPC_MS: u64 = 60 * 1000;
 
 /// The variant fixes both how to write the request and how to interpret

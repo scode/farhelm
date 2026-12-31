@@ -706,17 +706,19 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 **The protocol**
 
-- R-A6JEC: Codex checks the gateway, provider, instructions and effective permissions before accepting a root. Resume
-  only the verified target, holding the launch prompt behind any automatic goal turn. Model and effort picks apply to
-  the next user turn. Save them only on confirmation (detail). On ACP restore launch permissions on clear and apply
-  mode, model and effort before the first turn and after `/clear` (a model or effort the agent does not offer is a
-  warning: R-ZE9PQ). Save the active pair on an accepted `/model` or `/effort`. When plain Restart carries it, its exact
-  IDs replace both launch selectors (an absent ID leaves that setting to the agent), and a fallback at Restart or
-  `/clear` updates it only when setup finishes normally. Warn when any setting answer, the user's own included, reports
-  another value or omits the requested choice, or, for the user's own mode change, does not say which mode is active. A
-  named start continues by resume or load or fails (uncontinuable runs capture nothing new and withdraw Restart of that
-  launch; unusable or >128 B opening IDs, a resume or load answered with another conversation, and a protocol version
-  other than 1 fail; load replay, superseded changes and answer order in detail).
+- R-A6JEC: Claude (Farhelm) checks the SDK, executable, resume target, model and effort before the first prompt. Guarded
+  also requires advertised auto support and explicit acceptance (versions and tool exclusions in detail). Codex checks
+  the gateway, provider, instructions and effective permissions before accepting a root. Resume only the verified
+  target, holding the launch prompt behind any automatic goal turn. Model and effort picks apply to the next user turn.
+  Save them only on confirmation (detail). On ACP restore launch permissions on clear and apply mode, model and effort
+  before the first turn and after `/clear` (a model or effort the agent does not offer is a warning: R-ZE9PQ). Save the
+  active pair on an accepted `/model` or `/effort`. When plain Restart carries it, its exact IDs replace both launch
+  selectors (an absent ID leaves that setting to the agent), and a fallback at Restart or `/clear` updates it only when
+  setup finishes normally. Warn when any setting answer, the user's own included, reports another value or omits the
+  requested choice, or, for the user's own mode change, does not say which mode is active. A named start continues by
+  resume or load or fails (uncontinuable runs capture nothing new and withdraw Restart of that launch; unusable or >128
+  B opening IDs, a resume or load answered with another conversation, and a protocol version other than 1 fail; load
+  replay, superseded changes and answer order in detail).
 - R-GB1W8: Codex keeps client and server IDs separate and fails on ambiguous messages or unanswered setup requests. Keep
   routine MCP startup quiet. Show failures once per attempt and root warnings safely. For unknown root updates give one
   compatibility notice and log only a safe method identifier (detail). Codex accepts only a consistent latest-call
@@ -1842,6 +1844,17 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_resumed_runs
 
 ### R-A6JEC: Launch settings and conversations
 
+**Claude (Farhelm).** Require a stable Agent SDK from 0.3.354 and Claude Code from 2.1.354. Check the capabilities even
+on newer versions. On Restart require the SDK lookup to match both the captured session and the bound folder before
+opening the Query. Never start fresh on a failed lookup.
+
+Check the current context's model against the SDK catalog and any explicit selection. Require a resolved ID and support
+for any requested effort. Guarded requires both auto support on that model and an accepted switch reporting auto. Only
+an authorized YOLO launch requests bypass. Exclude plan and worktree switches, cron, scheduled wakeups, remote triggers,
+workflows and push notifications. Require a registered blocking hook to deny Agent calls requesting isolation (worktree
+or remote) even when no permission prompt would appear. Block worktree creation through the SDK as well, since an agent
+definition can request it independently. Preserve each deadline on adoption (R-CR9TC).
+
 **Codex (Farhelm).** Begin with `initialize` on the stable API, opting into explicit gateway handling (R-04E0J). Require
 an absolute Codex home. Send `initialized`, then `account/gatewayOAuth/read`. Require a provider ID and no error. When
 authentication is required the status must be `succeeded`. Otherwise it must be null. A missing, inconsistent or
@@ -2037,7 +2050,10 @@ request or a pending change (R-HCKBW) and a conversation clear, which do not nam
 is the way on within the run, and Replace starts over. Such a run saved while starting fails at its next setup step. A
 run an earlier build saved with an empty or control-character ID is handled the same way.
 
-enforced_by: test:codex/open.rs::automatic_goal_before_resume_holds_the_launch_prompt,
+enforced_by: test:claude/setup.rs::guarded_needs_both_checks,
+test:claude/setup.rs::capabilities_belong_to_the_selection, test:claude/setup.rs::resume_checks_the_target_before_open,
+test:claude/setup.rs::incompatible_or_unexpected_replies_stop_setup,
+test:codex/open.rs::automatic_goal_before_resume_holds_the_launch_prompt,
 test:codex/open.rs::bad_resume_interrupts_an_early_goal_without_starting_another_thread,
 test:codex/settings.rs::repeated_cursor_discards_partial_choices,
 test:codex/settings.rs::only_a_confirmed_switch_replaces_the_saved_pair,
