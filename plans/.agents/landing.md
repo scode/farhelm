@@ -64,16 +64,15 @@ round. Push right before anything that changes GitHub (a landing claim verb, `an
 stack, marking a PR ready, a merge, a TODO or docs PR), and also at moments that change nothing on GitHub but that a
 replacement monitor would otherwise repeat: before each notification you send (except the one reporting that a records
 push failed), right after recording a block as left for the maintainer, when stopping, and at the end of every round.
-`scripts/plans-landing/landing.py` does the pushes its own commands need (`claim`, each PR's turn inside `land`,
-`record`, `land-docs-prs`, `round-end`); push by hand before the GitHub steps you take yourself. A usage error (exit 2
-from a hand-run `records` call or from `landing.py`, or running `cargo xtask` from a subdirectory) is a bad command line
-to fix and rerun before proceeding (`plans/.agents/outside-files.md`, "Files outside the repository"). An operational
-records failure (exit 1 from `records`, a `cargo` build failure, or a records failure inside a `landing.py` command)
-means: do not take that step, notify, leave any landing claim where it is (this is not a block and not a
-`stop-landing`), write `stopped` with the reason to the Status section, and stop. Writing the log needs the records
-remote too, since `path landing` fetches first; when it cannot be reached, write the Status line by hand in `log.md` in
-the directory `path landing` printed earlier (the landing slot's clone: `log.md` in `farhelm/landing/` under
-`~/.fh-records/clones/landing/`).
+`scripts/plans-landing/landing.py` does the pushes its own commands need (`claim`, `land`, `record`, `land-docs-prs`,
+`round-end`); push by hand before the GitHub steps you take yourself. A usage error (exit 2 from a hand-run `records`
+call or from `landing.py`, or running `cargo xtask` from a subdirectory) is a bad command line to fix and rerun before
+proceeding (`plans/.agents/outside-files.md`, "Files outside the repository"). An operational records failure (exit 1
+from `records`, a `cargo` build failure, or a records failure inside a `landing.py` command) means: do not take that
+step, notify, leave any landing claim where it is (this is not a block and not a `stop-landing`), write `stopped` with
+the reason to the Status section, and stop. Writing the log needs the records remote too, since `path landing` fetches
+first; when it cannot be reached, write the Status line by hand in `log.md` in the directory `path landing` printed
+earlier (the landing slot's clone: `log.md` in `farhelm/landing/` under `~/.fh-records/clones/landing/`).
 
 ### A landing round
 
@@ -258,17 +257,23 @@ Then, for each `[complete]` plan in queue order:
    (`plans/.agents/outside-files.md`, "The maintainer's settings"), or the maintainer has asked for Tensorlake in this
    flow, run the slow builds, lints and suites there per `.agents/boat.md`, `.agents/test-worker.md` or
    `.agents/tensorlake.md`, within the budget the maintainer gave.
-5. Land the stack bottom-up per `jjstack`, marking each PR ready as it lands, and record each merged PR in the monitor
-   log. Before each merge, run `queue claim-check <slug> --claim <id>`, never the much slower `queue status`, and merge
-   only if it exits 0. If it exits 10, the maintainer released the claim, so stop landing that plan and treat it as
-   released (`plans/.agents/landing.md`, "Starting and resuming"); for any other exit see `plans/.agents/queue.md`.
-   Bookkeeping commits make main move often, so a merge refused because the base branch changed means re-read and retry,
-   not stop; if main gained non-bookkeeping changes, check them against the stack (running step 2's landing
-   spec-compliance review if step 2 had skipped on the bookkeeping-only rule and reassessing the review choice for
-   changed interactions), and if a PR head had to be edited before merging, check the delta against
-   `.agents/spec-compliance-review.md`, "Repeating a review" (Tier 0, Tier 1b `--since <prev-tip>`, or Tier 2 as
-   applicable). `landing.py land` does this step for a claimed plan, with that claim check and a head guard before each
-   merge, and then compares main with the tree the checks tested (`landing.py tested` records it when they start).
+5. Land the stack with `landing.py land`. It puts all of the plan's commits on main in one go, after which GitHub shows
+   each PR as merged, and records them in the monitor log. When it stops, its message says why; once that is dealt with,
+   run it again and it goes on from there. If GitHub keeps showing a PR open although its commit is on main,
+   `queue landed` will refuse, so keep the claim and notify instead of blocking the plan. Never push main by hand:
+   moving it before GitHub has registered the rebased branches makes GitHub close PRs without merging them. If `land`
+   cannot be used, merge bottom-up per `jjstack` instead, marking each PR ready as it lands. Before each merge done that
+   way, run `queue claim-check <slug> --claim <id>`, never the much slower `queue status`, and merge only if it exits 0.
+   If it exits 10, the maintainer released the claim, so stop landing that plan and treat it as released
+   (`plans/.agents/landing.md`, "Starting and resuming"); for any other exit see `plans/.agents/queue.md`. Bookkeeping
+   commits make main move often, so a merge refused because the base branch changed means re-read and retry, not stop
+   (`land` retries by itself, but stops when main gained anything else while it ran); if main gained non-bookkeeping
+   changes, check them against the stack (running step 2's landing spec-compliance review if step 2 had skipped on the
+   bookkeeping-only rule and reassessing the review choice for changed interactions), and if a PR head had to be edited
+   before merging, check the delta against `.agents/spec-compliance-review.md`, "Repeating a review" (Tier 0, Tier 1b
+   `--since <prev-tip>`, or Tier 2 as applicable). `land` makes the same claim check before it pushes the branches and
+   again before it moves main, and then compares main with the tree the checks tested (`landing.py tested` records it
+   when they start).
 6. Write the landing notes. They become the report's `### Landing` section, which the maintainer reads after the fact,
    so follow `plans/.agents/maintainer-writing.md`, "Writing for the maintainer", and `plans/AGENTS.md`, "Public-repo
    hygiene", and use `####` or deeper headings if any. Say what else landed in the same round or since the stack was

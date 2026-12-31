@@ -4,14 +4,15 @@
 These cover the parts that can be wrong without any jj or GitHub call failing: the monitor log edits a resume relies
 on, the round files every later step reads, where both live in the agent records, the records pushes that must come
 before each GitHub-changing step (and stop the command when they fail), the claim check that guards every merge, the
-landing notes' assembly rules and the review page's escaping. The jj and gh sequences themselves are exercised only by
-real landings; a fake of either would test the fake. Seconds, no network.
+landing notes' assembly rules and the review page's escaping. `LandStack` runs `land` with real jj and git against a
+local origin, with GitHub played by `FakeGitHub`, whose rules come from trying them on real PRs. The other jj and gh
+sequences are exercised only by real landings. About a minute, no network.
 
 The records tool and the queue script are replaced by small stand-ins written into a temporary directory: the records
 command is injected through `landing.main`'s `records` argument, and the queue stand-in sits at the temporary
 checkout's `scripts/plans-queue.py`, where `landing.py` runs the queue from. Both append one line per call to a shared
-calls file, which is how the tests see the order of pushes and queue verbs. No test runs cargo, jj or gh against real
-state, and none changes the test process's environment.
+calls file, which is how the tests see the order of pushes and queue verbs. No test runs cargo or gh, jj and git
+only ever see temporary repositories, and none changes the test process's environment.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import io
 import json
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -278,17 +280,6 @@ class PushesBeforeGitHub(RecordsCase):
         self.assertFalse(any(c.startswith("queue") for c in self.calls()), self.calls())
         self.assertIn("abc123 recording.", self.claim_line())
 
-    def test_land_pushes_before_touching_the_first_pr(self):
-        """`land` opens each PR's turn with a push. With the push failing, the command stops naming the records push
-        (not a jj or gh failure, which is what a later step failing would show) and says the claim is still held."""
-        self.make_fail("push")
-        code, _, err = self.run_landing("land", "--round", "1", "a", "abc123")
-        self.assertEqual(code, 1)
-        self.assertIn("records push landing round/1 failed", err)
-        self.assertIn("claim abc123 still held", err)
-        self.assertEqual([c for c in self.calls() if c.startswith("records push")][0].split(" -m ")[1],
-                         "round 1: land a #11")
-
     def test_land_docs_prs_pushes_the_landing_record_first(self):
         """`land-docs-prs` changes GitHub from its first step on, so it pushes the `landing` record (no round applies)
         before anything else, and a failed push stops it there."""
@@ -464,34 +455,461 @@ class ClaimCheck(RecordsCase):
         self.assertFalse(self.held("in-flight abc123"))
         self.assertFalse(self.held("", code=10))
 
-    def test_a_lost_claim_stops_before_the_push_and_before_the_merge(self):
-        """With the claim released, `land_plan` stops without pushing or marking the PR ready, `merge_one` stops before
-        its first `gh` call, and the command says the plan is released rather than that the claim is still held."""
-
-        class LostClaim(landing.Ctx):
-            def run(self, cmd, check=True, stdin=None):
-                ran.append(cmd)
-                return subprocess.CompletedProcess(cmd, 0, "", "")
-
-            def claim_held(self, slug, claim):
-                return False
-
-        ran = []
-        ctx = LostClaim(self.checkout, "o/n", self.records)
-        with self.assertRaisesRegex(landing.ClaimLost, "treat it as released"):
-            landing.land_and_verify(ctx, 1, "foo", "abc123", [("7", "plan/foo/01-x")])
-        self.assertTrue(ran)
-        self.assertFalse([c for c in ran if "push" in c or "ready" in c], ran)
-        ran.clear()
-        with self.assertRaises(landing.ClaimLost):
-            landing.merge_one(ctx, "foo", "abc123", "7", "plan/foo/01-x", "c0ffee")
-        self.assertEqual(ran, [])
-
     def test_a_check_that_could_not_be_made_stops_the_landing(self):
         """A GitHub error, or a queue script without the verb (exit 2), neither passes nor reads as a release."""
         for code in (2, 3):
             with self.assertRaisesRegex(landing.Refusal, f"claim-check failed \\({code}\\)"):
                 self.held("", code=code)
+
+
+class FakeGitHub(landing.Ctx):
+    """A `Ctx` whose jj and git are real, with a local bare repository as `origin`, and whose GitHub is played here.
+
+    A PR's head is read from the bare repository, and it shows as merged once it is based on main and its head is in
+    main, which is the behavior `landing.py` describes above `landed_message`. `lag` is how many reads still show each
+    pushed head as the old one, `diffs` holds the commits each PR's page shows, fixed when it is based on main,
+    `before_step` runs with the step's index before main moves to each commit, to race it, and `stuck` holds PRs whose
+    base cannot be changed. Like GitHub, it goes on with a request's later changes after one failed.
+    """
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.origin = self.checkout.parent / "origin.git"
+        self.prs, self.shown, self.lag, self.held = {}, {}, 0, [True] * 99
+        self.before_step = lambda step: None
+        self.mains_while_lagging = []
+        self.diffs = {}
+        self.stuck, self.step = set(), 0
+
+    def git(self, *args):
+        return subprocess.run(["git", "--git-dir", str(self.origin), *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def run(self, cmd, check=True, stdin=None):
+        if cmd[0] == "gh":
+            raise AssertionError(f"unexpected {cmd}")
+        return super().run(cmd, check, stdin)
+
+    def claim_held(self, slug, claim):
+        return self.held.pop(0)
+
+    def pulls(self, numbers):
+        lagging = self.lag > 0
+        self.lag -= 1
+        if lagging:
+            self.mains_while_lagging.append(self.git("rev-parse", "main"))
+        out = {}
+        for n in numbers:
+            pr = self.prs[n]
+            if not lagging:
+                self.shown[n] = self.git("rev-parse", pr["headRefName"])
+            head = self.shown[n]
+            merged = pr["baseRefName"] == "main" and head in self.git("rev-list", "main").split()
+            out[n] = {"id": n, "number": int(n), "body": "", "state": "MERGED" if merged else "OPEN",
+                      "mergeCommit": {"oid": head} if merged else None, **pr, "headRefOid": head}
+        return out
+
+    def retarget(self, bases):
+        for n, base in bases.items():
+            self.prs[n]["baseRefName"] = base
+
+    def graphql(self, query):
+        if not query.startswith("mutation"):
+            return {"repository": {"ref": {"id": "MAIN"}}}
+        answer, errors = {}, []
+        for change in re.finditer(r'(base): \w+\(input: {pullRequestId: "(\d+)"|(move): .*?oid: "(\w+)"', query):
+            if change[1]:
+                n = change[2]
+                if n in self.stuck:
+                    errors.append(f"cannot move #{n}")
+                    continue
+                self.retarget({n: "main"})
+                head = self.git("rev-parse", self.prs[n]["headRefName"])
+                self.diffs[n] = self.git("rev-list", f"main..{head}").split()
+                answer["base"] = {"pullRequest": self.pulls([n])[n]}
+            else:
+                self.before_step(self.step)
+                self.step += 1
+                if self.git("rev-parse", "main") not in self.git("rev-list", change[4]).split():
+                    errors.append("not a fast forward")
+                else:
+                    self.git("update-ref", "refs/heads/main", change[4])
+        if errors:
+            raise landing.Refusal("; ".join(errors))
+        return answer
+
+
+@unittest.skipUnless(shutil.which("jj"), "needs jj")
+class LandStack(RecordsCase):
+    """`land` puts a whole plan on main with one push. What it must never do: move main before GitHub shows the final
+    heads (GitHub then closes PRs instead of merging them), land over someone else's commit, land without the claim, or
+    put anything on main that is not one of the plan's PRs."""
+
+    PAIRS = [("11", "plan/a/01-x"), ("12", "plan/a/02-y"), ("13", "plan/a/03-z")]
+
+    @classmethod
+    def setUpClass(cls):
+        """Build the checkout and its origin once. Each test copies them, since a dozen jj commands take seconds."""
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.template = pathlib.Path(tmp.name)
+        checkout = cls.template / "checkout"
+        checkout.mkdir()
+
+        def run(*cmd):
+            subprocess.run(cmd, cwd=checkout, check=True, capture_output=True)
+
+        def commit(message, text, bookmark):
+            (checkout / "f").write_text(text, encoding="utf-8")
+            run("jj", "commit", "-m", message)
+            run("jj", "bookmark", "set", bookmark, "-r", "@-")
+
+        run("git", "init", "-q", "--bare", "-b", "main", str(cls.template / "origin.git"))
+        run("jj", "git", "init", "--colocate", ".")
+        # Repository config, so that neither this machine's jj identity nor its absence matters.
+        run("jj", "config", "set", "--repo", "user.name", "T")
+        run("jj", "config", "set", "--repo", "user.email", "t@example.com")
+        run("jj", "metaedit", "--update-author")
+        run("jj", "git", "remote", "add", "origin", str(cls.template / "origin.git"))
+        commit("base", "0\n", "main")
+        for i, (pr, bm) in enumerate(cls.PAIRS):
+            # Every PR edits the same file, so they only apply in order.
+            commit(f"change {pr}", "".join(f"{k}\n" for k in range(i + 2)), bm)
+        run("jj", "git", "push", "--bookmark", "main", *[a for _, bm in cls.PAIRS for a in ("--bookmark", bm)])
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(setattr, landing, "POLL_SECONDS", landing.POLL_SECONDS)
+        self.addCleanup(setattr, landing, "POLL_LIMIT_SECONDS", landing.POLL_LIMIT_SECONDS)
+        landing.POLL_SECONDS, landing.POLL_LIMIT_SECONDS = 0, 10
+        shutil.copytree(self.template, self.top, dirs_exist_ok=True, symlinks=True)
+        # The copied checkout still names the template's origin.
+        subprocess.run(["git", "-C", str(self.checkout), "remote", "set-url", "origin", str(self.top / "origin.git")],
+                       check=True)
+        self.ctx = FakeGitHub(self.checkout, "o/n", self.records)
+        for i, (pr, bm) in enumerate(self.PAIRS):
+            base = self.PAIRS[i - 1][1] if i else "main"
+            self.ctx.prs[pr] = {"title": f"feat: part {pr}", "headRefName": bm, "baseRefName": base}
+        self.ctx.prs["12"]["body"] = "Why.\r\n\r\nMore \"why\" \\\\ é.\r\n"
+        self.ctx.pulls([pr for pr, _ in self.PAIRS])
+
+    def jj(self, *args):
+        return self.ctx.jj(*args)
+
+    def commit(self, message, path, text):
+        (self.checkout / path).write_text(text, encoding="utf-8")
+        self.jj("commit", "-m", message, path)
+
+    def land(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            landing.land_plan(self.ctx, 1, "a", "abc123", self.PAIRS)
+        return out.getvalue()
+
+    def subjects(self):
+        return self.ctx.git("log", "--reverse", "--format=%s", "main").splitlines()
+
+    def someone_moves_main(self, path="plans/queue/x.md", subject="chore(plans): theirs"):
+        """A commit made straight on origin's main, by default one like the queue script's."""
+        clone = self.top / f"clone-{len(self.subjects())}"
+        subprocess.run(["git", "clone", "-q", str(self.top / "origin.git"), str(clone)], check=True)
+        (clone / path).parent.mkdir(parents=True, exist_ok=True)
+        (clone / path).write_text("theirs\n", encoding="utf-8")
+        for args in (["add", "."], ["-c", "user.name=O", "-c", "user.email=o@example.com", "commit", "-qm",
+                      subject],
+                     ["push", "-q", "origin", "main"]):
+            subprocess.run(["git", "-C", str(clone), *args], check=True)
+
+    THEIRS = "chore(plans): theirs"
+    LANDED = ["feat: part 11 (#11)", "feat: part 12 (#12)", "feat: part 13 (#13)"]
+
+    def test_the_stack_lands_with_squash_style_messages(self):
+        """One commit per PR on the newest main, titled as the release tooling needs, with the PR's description; every
+        PR merged; one log entry; and another plan stacked above is neither landed nor left behind."""
+        self.commit("next plan", "g", "1\n")
+        self.jj("bookmark", "set", "plan/b/01-q", "-r", "@-")
+        self.someone_moves_main()
+        self.assertIn("ALL-MERGED", self.land())
+        self.assertEqual(self.subjects(), ["base", self.THEIRS, *self.LANDED])
+        self.assertEqual(self.ctx.git("log", "-1", "--format=%b", "main~1"), 'Why.\n\nMore "why" \\\\ é.')
+        self.assertEqual(self.ctx.git("show", "main:f"), "0\n1\n2\n3")
+        self.assertIn("a merged #11, #12, #13", self.log.read_text(encoding="utf-8"))
+        above = self.jj("log", "--no-graph", "-r", "main@origin..plan/b/01-q", "-T", "description")
+        self.assertEqual(above, "next plan\n")
+
+    def test_main_waits_for_github_to_show_every_head(self):
+        """While GitHub still shows the old heads, main does not move."""
+        self.someone_moves_main()
+        before = self.ctx.git("rev-parse", "main")
+        held = self.ctx.claim_held
+        self.ctx.claim_held = lambda *args: (setattr(self.ctx, "lag", 3) if len(self.ctx.held) == 99 else None,
+                                             held(*args))[1]
+        self.land()
+        self.assertEqual(self.ctx.mains_while_lagging, [before] * 3)
+        self.assertEqual(self.subjects()[-3:], self.LANDED)
+
+    def test_a_commit_that_gets_in_is_kept(self):
+        """Someone's commit can land right before the stack or in the middle of it. It stays, what already landed stays,
+        and the rest goes on top. Every PR still shows only its own commit."""
+        for step, order in ((0, [self.THEIRS, *self.LANDED]),
+                            (2, [*self.LANDED[:2], self.THEIRS, self.LANDED[2]])):
+            with self.subTest(step=step):
+                if step:
+                    self.tearDown()
+                    self.setUp()
+                races = {step: self.someone_moves_main}
+                self.ctx.before_step = lambda i: races.pop(i, lambda: None)()
+                self.assertIn("main moved meanwhile", self.land())
+                self.assertEqual(self.subjects(), ["base", *order])
+                self.assertEqual([len(shown) for shown in self.ctx.diffs.values()], [1, 1, 1])
+
+    def test_a_release_during_the_landing_stops_it(self):
+        """A release is a commit on main, so nothing more can land after it, and the next claim check sees it. Also
+        covers the claim being gone at the first check, before anything is pushed."""
+        heads = self.ctx.git("rev-parse", *[bm for _, bm in self.PAIRS])
+        self.ctx.held = [False]
+        with self.assertRaises(landing.ClaimLost):
+            self.land()
+        self.assertEqual(self.ctx.git("rev-parse", *[bm for _, bm in self.PAIRS]), heads)
+        self.ctx.held = [True, True, False]
+        self.ctx.before_step = lambda step: self.someone_moves_main() if step == 1 else None
+        with self.assertRaises(landing.ClaimLost):
+            self.land()
+        self.assertEqual(self.subjects(), ["base", self.LANDED[0], self.THEIRS])
+        self.assertEqual(self.ctx.held, [])
+
+    def test_code_that_gets_in_stops_the_landing(self):
+        """Anything but bookkeeping landing meanwhile needs the monitor's judgment before the rest goes on top of it,
+        since a clean rebase can still be wrong. What landed is logged, and running it again goes on from there. It goes
+        by the files: a PR that changes the planning scripts has the same kind of title as bookkeeping."""
+        code = "chore(plans): code"
+        self.ctx.before_step = lambda step: self.someone_moves_main("scripts/x", code) if step == 1 else None
+        with self.assertRaisesRegex(landing.Refusal, r"(?s)after 1 PRs, because main gained:.*chore\(plans\): code"):
+            self.land()
+        self.assertIn("a merged #11\n", self.log.read_text(encoding="utf-8") + "\n")
+        self.land()
+        self.assertEqual(self.subjects(), ["base", self.LANDED[0], code, *self.LANDED[1:]])
+        self.assertIn("a merged #12, #13", self.log.read_text(encoding="utf-8"))
+
+    def test_code_since_the_last_fetch_stops_it_before_the_start(self):
+        """Code that reached main after the monitor last looked needs the same judgment, so the first run only says so."""
+        self.someone_moves_main("scripts/x", "fix: code")
+        with self.assertRaisesRegex(landing.Refusal, "(?s)after 0 PRs, because main gained:.*fix: code"):
+            self.land()
+        self.assertEqual(self.subjects(), ["base", "fix: code"])
+        self.land()
+        self.assertEqual(self.subjects(), ["base", "fix: code", *self.LANDED])
+
+    def push_to_pr(self, bookmark):
+        """Someone amends a PR's branch on origin."""
+        clone = self.top / "pusher"
+        subprocess.run(["git", "clone", "-q", "-b", bookmark, str(self.top / "origin.git"), str(clone)], check=True)
+        (clone / "unreviewed").write_text("x\n", encoding="utf-8")
+        for args in (["add", "."], ["-c", "user.name=O", "-c", "user.email=o@example.com", "commit", "-q", "--amend",
+                                    "--no-edit"], ["push", "-qf", "origin", bookmark]):
+            subprocess.run(["git", "-C", str(clone), *args], check=True)
+
+    def test_a_push_to_a_pr_is_never_taken_over(self):
+        """A fetch moves the local bookmark along with a branch someone pushed to. That commit was never reviewed or
+        tested, so it must not land, neither from the first fetch nor when bookkeeping makes the landing start over."""
+
+        def race(step):
+            if step == 1:
+                self.push_to_pr(self.PAIRS[2][1])
+                self.someone_moves_main()
+
+        self.ctx.before_step = race
+        with self.assertRaisesRegex(landing.Refusal, "someone pushed to #13 meanwhile"):
+            self.land()
+        self.assertEqual(self.subjects(), ["base", self.LANDED[0], self.THEIRS])
+        self.tearDown()
+        self.setUp()
+        self.push_to_pr(self.PAIRS[2][1])
+        with self.assertRaisesRegex(landing.Refusal, "someone pushed to #13 meanwhile"):
+            self.land()
+        self.assertEqual(self.subjects(), ["base"])
+
+    def test_everything_a_fetch_brought_in_is_reported_at_once(self):
+        """The next run takes what an earlier fetch brought in as judged, so one that names only the first problem lets
+        the others land unseen. That goes for a failing records push too, which must not come before the report."""
+        def both():
+            self.push_to_pr(self.PAIRS[2][1])
+            self.someone_moves_main("scripts/x", "fix: code")
+
+        both_named = "(?s)main gained:.*fix: code.*someone pushed to #13 meanwhile"
+        self.make_fail("push")
+        both()
+        with self.assertRaisesRegex(landing.Refusal, both_named):
+            self.land()
+        self.tearDown()
+        self.setUp()
+        self.ctx.before_step = lambda step: both() if step == 1 else None
+        with self.assertRaisesRegex(landing.Refusal, both_named):
+            self.land()
+        self.assertEqual(self.subjects(), ["base", self.LANDED[0], "fix: code"])
+        # A step that failed by itself must not hide a push either.
+        self.tearDown()
+        self.setUp()
+        self.ctx.stuck = {"12"}
+        self.ctx.before_step = lambda step: self.push_to_pr(self.PAIRS[2][1])
+        with self.assertRaisesRegex(landing.Refusal, "(?s)cannot move #12.*someone pushed to #13 meanwhile"):
+            self.land()
+
+    def test_the_plans_own_commits_are_not_news(self):
+        """A landing that dies before its fetch leaves its own PRs on main unseen. The next run goes on from there
+        instead of asking the monitor to judge them, but still reports anything else."""
+        for code in (False, True):
+            with self.subTest(code=code):
+                if code:
+                    self.tearDown()
+                    self.setUp()
+                real, fetches = self.ctx.fetch, []
+
+                def dies():
+                    fetches.append(1)
+                    if len(fetches) == 3:
+                        raise landing.Refusal("network")
+                    real()
+
+                self.ctx.fetch, self.ctx.stuck = dies, {"12"}
+                with self.assertRaisesRegex(landing.Refusal, "^network"):
+                    self.land()
+                self.assertEqual(self.subjects(), ["base", self.LANDED[0]])
+                self.ctx.fetch, self.ctx.stuck = real, set()
+                if code:
+                    self.someone_moves_main("scripts/x", "fix: code")
+                    with self.assertRaisesRegex(landing.Refusal, r"after 1 PRs, because main gained:\n\w+ fix: code\n"):
+                        self.land()
+                else:
+                    self.land()
+                    self.assertEqual(self.subjects(), ["base", *self.LANDED])
+
+    def test_a_push_shows_through_a_merge_or_a_close(self):
+        """Merging or closing the PR afterwards must not hide that someone pushed to it. Closing one and deleting its
+        branch is no push, though."""
+        bottom, top = self.PAIRS[0][1], self.PAIRS[2][1]
+        self.push_to_pr(bottom)
+        self.ctx.git("update-ref", "refs/heads/main", f"refs/heads/{bottom}")
+        with self.assertRaisesRegex(landing.Refusal, "after 1 PRs, because main gained:\n\\w+ change 11"):
+            self.land()
+        self.tearDown()
+        self.setUp()
+        self.push_to_pr(top)
+        self.ctx.prs["13"]["state"] = "CLOSED"
+        with self.assertRaisesRegex(landing.Refusal, "(?s)#13 closed without merging.*someone pushed to #13"):
+            self.land()
+        self.tearDown()
+        self.setUp()
+        self.ctx.git("update-ref", "-d", f"refs/heads/{top}")
+        self.ctx.pulls = lambda numbers, real=self.ctx.pulls: {
+            **real([n for n in numbers if n != "13"]),
+            "13": {**self.ctx.prs["13"], "state": "CLOSED", "mergeCommit": None, "headRefOid": self.ctx.shown["13"]}}
+        with self.assertRaises(landing.Refusal) as stopped:
+            self.land()
+        self.assertNotIn("pushed", str(stopped.exception))
+
+    def test_an_unreachable_log_stops_it_before_the_fetch(self):
+        """Looking the log up after the fetch would lose what the fetch brought in if it failed."""
+        self.push_to_pr(self.PAIRS[2][1])
+        self.make_fail("path")
+        ctx, self.ctx = self.ctx, FakeGitHub(self.checkout, "o/n", self.records)
+        self.ctx.prs, self.ctx.shown = ctx.prs, ctx.shown
+        with self.assertRaisesRegex(landing.Refusal, "records path"):
+            self.land()
+        (self.records_root / "fail-path").unlink()
+        with self.assertRaisesRegex(landing.Refusal, "someone pushed to #13"):
+            self.land()
+
+    def test_a_pr_that_cannot_be_based_on_main_does_not_land(self):
+        """If only its commit landed, the PR could never be merged, and so the plan never recorded as landed."""
+        self.ctx.stuck = {"12"}
+        with self.assertRaisesRegex(landing.Refusal, "nobody else moved main: cannot move #12"):
+            self.land()
+        self.assertEqual(self.subjects(), ["base", self.LANDED[0]])
+        self.ctx.stuck = set()
+        self.land()
+        self.assertEqual(self.subjects(), ["base", *self.LANDED])
+
+    def test_a_pr_closed_or_pushed_during_the_landing_does_not_land(self):
+        """The maintainer can reject or change a PR while the ones below it land."""
+
+        def close(step):
+            if step == 0:
+                self.ctx.prs["13"]["state"] = "CLOSED"
+
+        self.ctx.before_step = close
+        with self.assertRaisesRegex(landing.Refusal, "after 2 PRs.*#13 is CLOSED"):
+            self.land()
+        self.assertEqual(self.subjects(), ["base", *self.LANDED[:2]])
+
+    def test_a_pr_merged_into_another_branch_is_not_landed(self):
+        """GitHub calls that merged too, but nothing of it is on main."""
+        self.ctx.prs["11"]["state"] = "MERGED"
+        with self.assertRaisesRegex(landing.Refusal, "#11 merged, but not into main"):
+            self.land()
+
+    def test_conflicts_and_extra_commits_land_nothing(self):
+        """A conflict with main, or a commit in the stack that is no PR's, is refused before any push."""
+        self.jj("new", "--insert-after", self.PAIRS[0][1], "-m", "stray")
+        with self.assertRaisesRegex(landing.Refusal, "(?s)exactly one commit per PR.*no bookmark"):
+            self.land()
+        self.jj("abandon", "@")
+        self.someone_moves_main("f")
+        with self.assertRaisesRegex(landing.Refusal, "main gained"):
+            self.land()
+        with self.assertRaisesRegex(landing.Refusal, "conflict at plan/a/01-x"):
+            self.land()
+        self.assertEqual(self.subjects(), ["base", self.THEIRS])
+
+    def test_stack_refuses_a_commit_that_no_pr_holds(self):
+        """`stack` rebases each plan from its bottom bookmark, so a commit below that would silently stay behind, unless
+        it is another plan's. A bookmark that is no plan's does not make it a PR."""
+        (self.round_dir(1) / "plans.txt").write_text("a plan/a/01-x plan/a/02-y plan/a/03-z\n", encoding="utf-8")
+        args = argparse.Namespace(round=1)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            landing.cmd_stack(self.ctx, args)
+        self.assertIn("TOP plan/a/03-z", out.getvalue())
+        self.jj("new", "--insert-before", self.PAIRS[0][1], "-m", "stray")
+        self.jj("bookmark", "create", "helper", "-r", "@")
+        with self.assertRaisesRegex(landing.Refusal, "(?s)a sits on commits that are in no plan's PR.*stray"):
+            landing.cmd_stack(self.ctx, args)
+        self.jj("bookmark", "create", "plan/b/01-q", "-r", "@")
+        with contextlib.redirect_stdout(io.StringIO()):
+            landing.cmd_stack(self.ctx, args)
+
+    def test_a_failed_records_push_lands_nothing(self):
+        """The records push comes before the first change to GitHub, and its failure stops the landing."""
+        self.make_fail("push")
+        with self.assertRaisesRegex(landing.Refusal, "records push landing round/1 failed"):
+            self.land()
+        self.assertEqual(self.subjects(), ["base"])
+
+    def test_running_it_again_finishes_what_is_left(self):
+        """After a failure, PRs already merged are skipped. With everything on main, nothing is pushed again."""
+        landing.land_plan(self.ctx, 1, "a", "abc123", self.PAIRS[:1])
+        self.land()
+        self.assertEqual(self.subjects(), ["base", *self.LANDED])
+        self.ctx.before_step = lambda step: self.fail("moved main again")
+        self.assertIn("ALL-MERGED", self.land())
+        # On main, but GitHub has not caught up yet: wait, without rebasing or pushing.
+        self.ctx.prs["13"]["state"] = "OPEN"
+        real, reads = self.ctx.pulls, []
+
+        def catches_up(numbers):
+            reads.append(numbers)
+            if len(reads) == 3:
+                del self.ctx.prs["13"]["state"]
+            return real(numbers)
+
+        self.ctx.pulls = catches_up
+        self.assertIn("ALL-MERGED", self.land())
+        self.assertEqual(self.subjects(), ["base", *self.LANDED])
+
+    def test_a_pr_github_closed_is_reported(self):
+        """A PR closed without merging is never reported as landed."""
+        self.ctx.prs["12"]["state"] = "CLOSED"
+        with self.assertRaisesRegex(landing.Refusal, "#12 closed without merging"):
+            self.land()
+        self.assertEqual(self.subjects(), ["base"])
 
 
 class Notes(unittest.TestCase):
