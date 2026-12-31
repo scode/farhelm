@@ -53,3 +53,33 @@ corrections. No in-app wording changed, so the text review did not apply.
 
 Both reviewers found the combined changes compliant with the specs at `081bf623`. The keyboard shortcuts note above came
 from that review.
+
+### Landing
+
+The rebase kept Claude’s dictation restriction alongside the new recording warning. The Settings changes in this round
+affect ordinary saves. They leave the special return from an approval in place.
+
+The independent review found that Queue could disappear as a turn ended and hand focus to the prompt before the app
+noticed the missing button. Escape from a card could also lose track of the previous control before the first redraw.
+The landing fix keeps the return protected through that redraw, including when Queue, Copy or Cancel Replace goes away.
+The follow-up reviews caught two more timing cases. A chat can gain an attachment while focus returns, and a terminal
+must get the first key even before the screen redraws. The final change waits only where the chat needs the new frame
+and passed independent review of the changes.
+
+This round covered approval and dictation controls, recipe imports, Mac removal advice, launcher setup, marked actions,
+CLI prompt paths and retries, and Settings feedback. I ran full independent spec reviews on each rebased plan and
+checked how the changes work together, including the Claude work on main.
+
+On Linux x86-64, `python3 scripts/record-test-run.py` recorded two runs of
+`cargo nextest run --locked -p farhelm-supervisor -p farhelm-gui --lib -E '<selection>'` with four slots and no retries.
+The first passed 3,164 tests at `bc1cf4b5` (run `77397d34-388d-4e55-9790-4f4e453e532e`). After the landing fixes I reran
+the selection and added permission Copy, steering and chat questions. All 3,270 passed at `aed379d0`, the same tree as
+`04224be1` (run `210e074d-c9fb-43fb-a439-078cff66e761`). No selected test skipped at runtime. The final selection was
+
+`test(/^installation::/) | test(/^settings::/) | test(/^launcher::/) | test(/^operations::/) | test(/^session_list::bulk/) | test(/^session_list::marking_tests::/) | test(/^approvals::/) | test(/^session_pane::/) | test(/^voice::/) | test(/^focus/) | test(/^layers::/) | test(enter_on_a_recent_setup) | test(approval) | test(dictation) | test(credential_delivery) | test(recording) | test(return_focus) | test(permission_copy) | test(steering) | test(/^direct_agent::tests::questions::/)`
+
+The final tree passed `git diff --check`, `cargo fmt --all -- --check`, `dprint check` on changed Markdown, the test
+delay, instruction, TODO and changelog checks and `scripts/spec-for check` (370 warnings, no errors). I used no earlier
+test results in place of these runs. I skipped unrelated suites and screenshots because the fixes concern input timing
+and a warning outside the captured scenes. The Mac change is advice only, so I didn’t install or reboot. The CLI plan
+changed only written rules.
