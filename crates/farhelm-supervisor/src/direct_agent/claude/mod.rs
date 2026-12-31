@@ -2,6 +2,7 @@
 mod input;
 pub(crate) mod probe;
 mod queue;
+mod replies;
 mod runtime;
 mod setup;
 mod turns;
@@ -18,6 +19,7 @@ fn root(event: &serde_json::Value, session: &str) -> bool {
 use super::driver::{Effects, OutboundKind};
 use super::prompts::QueuedPrompt;
 use farhelm_proto::direct_agent::NoticeKind;
+use replies::Replies;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use setup::Setup;
@@ -50,6 +52,8 @@ pub(super) struct Query {
     noticed_unknown: bool,
     clear_available: bool,
     turns: Turns,
+    #[serde(default, skip_serializing_if = "Replies::is_empty")]
+    replies: Replies,
     queue: super::prompts::PromptQueue,
     /// The runtime reserves this ID before the handshake starts. Once
     /// released, the queue or the turn owns it across adoption.
@@ -77,6 +81,7 @@ impl Query {
             noticed_unknown: false,
             clear_available: false,
             turns: Turns::default(),
+            replies: Replies::default(),
             confirmed: false,
             yolo_latched: false,
             failure: None,
@@ -143,6 +148,7 @@ impl Query {
             self.confirmed = false;
             self.drop_waiting(out);
             out.withdraw_unsent = true;
+            self.replies.finish(out);
             self.turns.fail(mode_conflict, out);
             out.notice(NoticeKind::Error, reason.into());
         }
@@ -311,7 +317,20 @@ impl Query {
                 self.clear_available = event["clear"].as_bool().ok_or(INVALID)?;
             }
         }
+        // A replayed assistant message after a result mustn't start
+        // another autonomous turn. Emit new text after its turn clock.
+        let root = root(&event, &self.session);
+        if root && !self.replies.accept(&event)? {
+            return Ok(());
+        }
+        // Keep a warning about an unfinished preview inside its turn.
+        if root && kind == "result" {
+            self.replies.finish(out);
+        }
         self.confirmed |= self.turns.observe(&event, &self.session, out)?;
+        if root {
+            self.replies.observe(self.run_tag, &event, out)?;
+        }
         Ok(())
     }
 }
@@ -1047,6 +1066,49 @@ pub(crate) mod tests {
         assert!(!q.yolo_latched && !q.available());
     }
 
+    /// A result without a final block leaves a preview behind. Its
+    /// warning belongs to this turn, before the clock closes.
+    #[farhelm_testtrace::test]
+    fn unfinished_reply_precedes_turn_end() {
+        use farhelm_proto::direct_agent::DirectAgentOutput as Event;
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        let session = q.session.clone();
+        let mut observe = |event: Value| {
+            let mut frame = json!({"type":"event","event":event});
+            frame["event"]["session_id"] = json!(session);
+            step(&mut q, &plan, frame).events
+        };
+        let start = observe(
+            json!({"type":"stream_event","kind":"message_start","message_id":"m","uuid":"a"}),
+        );
+        assert!(matches!(start.as_slice(), [Event::TurnStarted { .. }]));
+        let preview = observe(
+            json!({"type":"stream_event","kind":"content_block_start","index":0,"text":"part","uuid":"b"}),
+        );
+        assert!(matches!(
+            preview.as_slice(),
+            [Event::AssistantTextDelta { .. }]
+        ));
+        let end = observe(
+            json!({"type":"result","result_index":0,"queued_turn_count":0,"is_error":false,"subtype":"success"}),
+        );
+        assert!(matches!(
+            end.as_slice(),
+            [
+                Event::Notice {
+                    kind: NoticeKind::Warning,
+                    ..
+                },
+                Event::TurnFinished { .. }
+            ]
+        ));
+    }
+
     /// An actual switch to bypass must survive the error and
     /// adoption. Repeated status messages can't send two interrupts.
     #[farhelm_testtrace::test]
@@ -1061,7 +1123,8 @@ pub(crate) mod tests {
         step(
             &mut q,
             &plan,
-            json!({"type":"event","event":{"type":"assistant","session_id":session}}),
+            json!({"type":"event","event":{"type":"assistant","session_id":session,
+                "uuid":"621137dd-094c-4234-82b2-ab1b768baf2a","blocks":[]}}),
         );
         assert!(q.turns.active().is_some());
         let status = json!({"type":"event","event":{"type":"system","subtype":"status","session_id":session,"permissionMode":"bypassPermissions"}});

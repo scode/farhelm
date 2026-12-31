@@ -218,7 +218,7 @@ pub(crate) struct Effects {
     pub(crate) withdraw_unsent: bool,
     /// Events for the transcript and every viewer.
     pub(crate) events: Vec<DirectAgentOutput>,
-    /// Index of the first append to a new text stream. One Codex notification
+    /// Index of the first append to a new text stream. A Codex or Claude notification
     /// carries at most one delta. The runtime needs its boundary for replay,
     /// even when the live viewer has nothing to replace.
     pub(crate) first_append: Option<usize>,
