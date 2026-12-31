@@ -71,3 +71,28 @@ screenshot differences. The whole-stack spec review at 6c3ad984 found the Enter 
 An independent delta review verified the repairs at 13006f39. Gemini 4 Neon High via Antigravity suggested two wording
 improvements. Both went into #7518, keeping the explanation of which agents offer the model. I verified those final
 wording and assertion changes locally through 9fdafe48. No outstanding findings.
+
+### Landing
+
+This was the only plan in the round. Main gained only plan records, including the queue update, this report and
+approvals for other plans. All three patches matched the delivery, and the complete diff was byte for byte identical
+after rebase. The goal was unchanged. No landing fixes were needed.
+
+I skipped another interaction review and spec review on that basis. The execution log confirms both readers covered the
+stack at `6c3ad984`. An independent review checked the Enter fix and the two corrected rule summaries at `13006f39`. The
+final local check covered two messages and their matching assertions through `9fdafe48`.
+
+I reused the recorded Linux runs listed above because the rebased tree at `dc3ad4bb` matched `9fdafe48` outside the plan
+records. For `cargo nextest run --locked -p farhelm-gui --lib` I used the results at `2129dde0`, `dfc199ea`, `9f44caf6`
+and `610f9ea3` only for cases unaffected by later edits. The 89 Restart tests at `13006f39` covered the Enter repair.
+The two wording tests at `7ae884da` covered the final messages. The executor verified the tree match to the delivered
+tip.
+
+The smoke checks at `610f9ea3` still cover the confirmation actions. Clipboard paste remains unverified in that run. The
+screenshot comparison at `af77c8c3` still covers the layout because the repaired Enter case and transient notices don't
+appear in those scenes. I didn't repeat runtime tests or run the full workspace suite since the rebase introduced no new
+behavior.
+
+The following checks passed on the rebased stack. The spec checker reported 371 warnings and no errors.
+
+`git diff --check origin/main HEAD && python3 -B scripts/spec-for check && python -B scripts/check-test-sleeps.py && cargo fmt --all -- --check && python3 scripts/check-agents-md.py && python3 -B scripts/todo-picker.py check && python3 releasing/check-changelog.py format && git diff --name-only --diff-filter=AM origin/main HEAD -- '*.md' | xargs dprint check`
