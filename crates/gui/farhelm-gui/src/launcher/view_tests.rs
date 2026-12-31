@@ -4725,15 +4725,139 @@ fn five_effort_options_are_still_segments(cx: &mut TestAppContext) {
     }
 }
 
+/// A saved-choice refusal belongs to exactly one control. Check the warning as a screen reader
+/// gets it, including that a hidden control leaves no status behind.
+fn assert_choice_warning(cx: &mut VisualTestContext, expected: Option<(&str, &str)>) {
+    for id in [
+        "launcher-model-error",
+        "launcher-effort-error",
+        "launcher-permissions-error",
+    ] {
+        let warning = node_of(cx, id);
+        if let Some((_, words)) = expected.filter(|(field, _)| *field == id) {
+            let warning = warning.unwrap_or_else(|| panic!("missing {id}"));
+            assert_eq!(warning.role, Some(Role::Status));
+            assert_eq!(test_support::spoken(&warning), Some(words));
+        } else {
+            assert!(warning.is_none(), "unexpected {id}");
+        }
+    }
+}
+
+/// A cloned model can turn out to be another agent's when the list arrives. Give the same
+/// sole-owner advice under Model and at Launch. A refusal of fresh typing takes precedence.
+#[gpui::test]
+fn a_saved_model_names_its_owner_until_a_typed_error_takes_over(cx: &mut TestAppContext) {
+    let source = super::draft_tests::session(codex(Some("sonnet"), None, None));
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::clone_of(&source, Some(1)));
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("sonnet"));
+    assert_choice_warning(cx, None);
+    answer_catalog(&mut helm, cx, Some(model_catalog()));
+    let reason = "Codex doesn't offer sonnet. Switch to Claude to use it.";
+    assert_choice_warning(cx, Some(("launcher-model-error", reason)));
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(shown_refusal(cx), Some(format!("Not launched. {reason}")));
+    click_in_body(cx, "launcher-model");
+    assert!(focused(cx, Field::Model));
+    keys(cx, "- x enter");
+    let reason = LaunchHarness::Codex
+        .validate_builtin_model_id("-x")
+        .unwrap_err();
+    assert_choice_warning(cx, Some(("launcher-model-error", &reason)));
+}
+
+/// Restart holds the agent. A saved model owned elsewhere needs a way out
+/// that works without changing the agent in this dialog.
+#[gpui::test]
+fn a_saved_foreign_model_explains_how_to_switch_on_restart(cx: &mut TestAppContext) {
+    let mut source = super::draft_tests::session(codex(Some("sonnet"), None, None));
+    source.restart_offer = RestartOffer::Resume;
+    let (mut helm, cx) = launcher_on(
+        cx,
+        LaunchDraft::restart_with("missing", &source, Some(1)).unwrap(),
+    );
+    answer_catalog(&mut helm, cx, Some(model_catalog()));
+    let reason = "Codex doesn't offer sonnet. Switch to Claude to use it. Use Replace with… to switch, or choose another model here.";
+    assert_choice_warning(cx, Some(("launcher-model-error", reason)));
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(shown_refusal(cx), Some(format!("Restart error. {reason}")));
+}
+
+/// OpenCode has no Effort control, and a pending catalog can't change that. Reset choices
+/// works in Clone but would restore the same effort in Restart with. Supply a stored resume
+/// command explicitly to exercise that case even though ordinary OpenCode launches omit it.
+#[gpui::test]
+fn hidden_effort_advice_follows_the_launch_mode(cx: &mut TestAppContext) {
+    let mut selection = super::draft_tests::selection(LaunchHarness::OpenCode);
+    selection.effort = Some(LaunchEffort::High.into());
+    let mut source = super::draft_tests::session(super::draft_tests::agent_launch(selection, true));
+    source.restart_offer = RestartOffer::Resume;
+    for (opening, refusal) in [
+        (
+            LaunchDraft::clone_of(&source, Some(1)),
+            "Not launched. OpenCode doesn't offer High effort. Choose another agent or press Reset choices before launching.",
+        ),
+        (
+            LaunchDraft::restart_with("missing", &source, Some(1)).unwrap(),
+            "Restart error. OpenCode doesn't offer High effort. Use Replace with… to start a fresh session instead.",
+        ),
+    ] {
+        let (_helm, cx) = launcher_on(cx, opening);
+        assert_eq!(draft(cx).agent.effort, Some(LaunchEffort::High));
+        assert!(!has_node(cx, "launcher-effort"));
+        assert_choice_warning(cx, None);
+        test_support::click(cx, "launcher-launch");
+        assert_eq!(shown_refusal(cx).as_deref(), Some(refusal));
+    }
+}
+
+/// A carried model on an agent without either choice has no control to mark. The refusal
+/// names Reset choices, which is available even with both fields hidden.
+#[gpui::test]
+fn hidden_model_advice_does_not_point_to_a_missing_field(cx: &mut TestAppContext) {
+    let mut selection = super::draft_tests::selection(LaunchHarness::GrokBuild);
+    selection.model = Some("saved".into());
+    let source = super::draft_tests::session(super::draft_tests::agent_launch(selection, false));
+    let (_helm, cx) = launcher_on(cx, LaunchDraft::clone_of(&source, Some(1)));
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("saved"));
+    assert!(!has_node(cx, "launcher-model"));
+    assert_choice_warning(cx, None);
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some(
+            "Not launched. Grok Build 2.x doesn't take a model or effort. Choose another agent or press Reset choices before launching."
+        )
+    );
+    test_support::click(cx, "launcher-reset");
+    assert_eq!(draft(cx).agent.model, None);
+}
+
+/// Only Restart with sends the draft's permission verbatim. Inject a choice that its
+/// normal baseline would normalize to YOLO, to cover the refusal if one survives.
+#[gpui::test]
+fn unsupported_permission_marks_only_permissions(cx: &mut TestAppContext) {
+    let mut source = super::draft_tests::session(codex(None, None, None));
+    source.restart_offer = RestartOffer::Resume;
+    let mut restart = LaunchDraft::restart_with("missing", &source, Some(1)).unwrap();
+    restart.agent.permissions = Some(LaunchPermission::Chat);
+    let (_helm, cx) = launcher_on(cx, restart);
+    assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Chat));
+    let reason =
+        "Codex doesn't offer Chat permissions. Choose another permission mode before launching.";
+    assert_choice_warning(cx, Some(("launcher-permissions-error", reason)));
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(shown_refusal(cx), Some(format!("Restart error. {reason}")));
+}
+
 /// An effort the launch already carries stays offered, in its place, when the model does not offer it (old
 /// `displayed_efforts`), so a Clone of an older launch shows what it carries; but it refuses the press, and once the
 /// user picks another effort it is no longer offered, since a Clone has no stored launch to go back to, unlike Restart
 /// with ([`restart_with_keeps_its_stored_effort_offered`]). Ported from launcher-enter.spec's "launcher effort dropdown
 /// preserves an unsupported inherited choice until a native edit". Why: showing Max chosen while quietly sending another
 /// effort would launch something other than what the launcher shows. Specified: a Clone of a Codex launch with Max,
-/// against a catalog whose Codex model offers only low, medium and high, offers Max after High, chosen; Launch says
-/// "Not launched. This saved choice is no longer supported by the current catalog; choose a compatible model or
-/// effort" and sends nothing; after a click on High, Max is gone and Launch sends effort high.
+/// against a catalog whose Codex model offers only low, medium and high, offers Max after High, chosen.
+/// Both Effort and Launch name Max. Picking High clears the warning, removes Max and sends High on Launch.
 #[gpui::test]
 fn a_carried_effort_the_model_does_not_offer_stays_offered(cx: &mut TestAppContext) {
     let source = super::draft_tests::session(codex(None, Some(LaunchEffort::Max), None));
@@ -4750,7 +4874,9 @@ fn a_carried_effort_the_model_does_not_offer_stays_offered(cx: &mut TestAppConte
     let order: Vec<String> = test_support::frame(cx)
         .into_iter()
         .filter_map(|node| node.element_id.map(|id| id.to_string()))
-        .filter(|id| id.starts_with("launcher-effort-") && !id.ends_with("-row"))
+        .filter(|id| {
+            id.starts_with("launcher-effort-") && !id.ends_with("-row") && !id.ends_with("-error")
+        })
         .collect();
     assert_eq!(
         order,
@@ -4762,19 +4888,17 @@ fn a_carried_effort_the_model_does_not_offer_stays_offered(cx: &mut TestAppConte
             "launcher-effort-Max"
         ]
     );
+    let reason = "Codex doesn't offer Max effort. Choose another effort before launching.";
+    assert_choice_warning(cx, Some(("launcher-effort-error", reason)));
     test_support::click(cx, "launcher-launch");
-    assert_eq!(
-        shown_refusal(cx).as_deref(),
-        Some(
-            "Not launched. The saved model or effort is no longer supported. Choose a different one before launching."
-        )
-    );
+    assert_eq!(shown_refusal(cx), Some(format!("Not launched. {reason}")));
     assert!(
         super::launch_tests::creates(&mut helm, cx).is_empty(),
         "the refused press sent nothing"
     );
     test_support::click(cx, "launcher-effort-High");
     assert_eq!(draft(cx).agent.effort, Some(LaunchEffort::High));
+    assert_choice_warning(cx, None);
     assert!(
         !has_node(cx, "launcher-effort-Max"),
         "with no stored launch to keep it for, Max is no longer offered"
@@ -5827,18 +5951,13 @@ fn restart_with_model_enter_chooses_without_restarting(cx: &mut TestAppContext) 
         None,
         "nor does Enter in the closed field"
     );
-    // A model that is not applied refuses the restart, so it cannot quietly keep the old model: `sonnet` belongs to
-    // another agent type, so Enter applies nothing. The
-    // field shows the picked model now, and typing would add to it, so focus leaves it (Tab) and comes back with a
-    // click, which empties it.
+    // Coming back selects the custom ID. Typing replaces it with a model another agent owns,
+    // so Enter must refuse it and a later Restart mustn't quietly use the old ID.
     keys(cx, "tab");
     click_in_body(cx, "launcher-model");
-    assert_eq!(
-        model_text(cx),
-        "",
-        "the premise: the field is empty for typing"
-    );
+    assert_eq!(model_text(cx), "my-model");
     keys(cx, "s o n n e t enter");
+    assert_eq!(model_text(cx), "sonnet");
     assert_eq!(
         shown_refusal(cx),
         None,

@@ -42,7 +42,7 @@ use super::custom_registration::{CustomRegistration, deleted_refusal};
 use farhelm_helm_client::Collections;
 use farhelm_proto::conversation::validate_launch_conversation;
 use farhelm_proto::launcher::{
-    FolderPathIssue, LaunchCatalogModel, TemplateNameKind, check_folder_path, compatible_efforts,
+    FolderPathIssue, TemplateNameKind, check_folder_path, compatible_efforts,
 };
 use farhelm_proto::recipes::RecipeView;
 use farhelm_proto::session_requests::{
@@ -50,20 +50,23 @@ use farhelm_proto::session_requests::{
 };
 use farhelm_proto::ui_channel::{Availability, Collection, HostStateView, HostView};
 use farhelm_proto::{
-    AcceptedGithubPreview, CommandLaunch, DeleteGuard, GithubCheckoutRequest, LaunchHarness,
-    LaunchPermission, LaunchSelection, LaunchTarget, RETIRED_CONTAINER_REASON, SessionLaunch,
-    check_permission_flags, join_permission_flags, split_permission_flags, split_wrapper_prefix,
+    AcceptedGithubPreview, CommandLaunch, DeleteGuard, GithubCheckoutRequest, LaunchEffort,
+    LaunchHarness, LaunchPermission, LaunchSelection, LaunchTarget, RETIRED_CONTAINER_REASON,
+    SessionLaunch, check_permission_flags, join_permission_flags, split_permission_flags,
+    split_wrapper_prefix,
 };
 
 use gpui::SharedString;
 
 use super::draft::{
     Catalog, ENVIRONMENT_HOME, FOLDER_INSTALLATION_MOVED, Field, LaunchDraft, Mode, Restart,
-    RestartBaseline, Tab, joined, repo_identifier,
+    RestartBaseline, Tab, harness_label, joined, repo_identifier,
 };
+use super::model::owned_elsewhere_message;
 use crate::environment_ui::{LaunchAvailability, ProviderUi, Remedy};
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::hosts::offers::{HostKind, resumable, setup_unfinished};
+use crate::permission::words::{effort_label, permission_display};
 use crate::settings::Link;
 
 /// The facts used to check a draft. A creation proposal belongs to the individual
@@ -494,18 +497,14 @@ impl LaunchDraft {
                     return Some(format!("Custom agent {field}: {reason}"));
                 }
             }
-        } else if selection.harness.offers_model()
-            && let Some(model) = &selection.model
-            && let Err(reason) = selection.harness.validate_builtin_model_id(model)
-        {
-            // A template can supply a model without going through the field. Give the same provider advice even
-            // when the catalog would also refuse it (R-DZD9X). Check the stored spelling as it would be sent.
+        } else if let Some(reason) = builtin_model_error(&selection) {
             return Some(reason);
-        } else if !selection_fits_catalog(&selection, catalog) {
-            return Some(
-                "The saved model or effort is no longer supported. Choose a different one before launching."
-                    .to_owned(),
-            );
+        } else if let Some(issue) = selection_incompatibility(&selection, catalog) {
+            return Some(issue.message(
+                self,
+                selection.harness,
+                (self.agent.effort, self.agent.model.is_some()),
+            ));
         }
         if self.wrapper_error().is_some() {
             return Some("Correct the wrapper prefix before launching".to_owned());
@@ -519,6 +518,23 @@ impl LaunchDraft {
             return Some(capitalized(&error));
         }
         self.named_start_error()
+    }
+
+    /// The field to mark even when an earlier prerequisite (e.g. the host) blocks Launch. Custom agents
+    /// have their own literal fields. Bad flag syntax and an invalid model spelling have their own errors.
+    pub(super) fn catalog_incompatibility(
+        &self,
+        catalog: Catalog<'_>,
+    ) -> Option<CatalogIncompatibility> {
+        let selection = self.agent_selection()?;
+        if selection.harness.uses_custom_catalog()
+            || builtin_model_error(&selection).is_some()
+            || (selection.permissions == Some(LaunchPermission::Custom)
+                && selection.permission_flags.is_none())
+        {
+            return None;
+        }
+        selection_incompatibility(&selection, catalog)
     }
 
     /// An unchanged launch needs an edit or a conversation (R-RXD4A). Once edited, both command lines get the
@@ -1120,60 +1136,130 @@ fn environment_refusal(environment: &LaunchTarget, target: Target<'_>) -> Option
     }
 }
 
-/// Whether `selection` still fits what the catalog offers. Without a catalog read, nothing the catalog decides
-/// (which models an agent owns, which efforts a model takes) refuses a choice; what needs no catalog is still checked
-/// (old `selection_fits_catalog` and `selection_is_compatible` in `launch_composer.rs` at the reference commit).
-fn selection_fits_catalog(selection: &LaunchSelection, catalog: Catalog<'_>) -> bool {
-    match catalog {
-        Some(catalog) => selection_is_compatible(selection, catalog),
-        None => {
-            (selection.effort.is_none() || selection.harness.offers_effort())
-                && selection_is_compatible(
-                    &LaunchSelection {
-                        effort: None,
-                        ..selection.clone()
-                    },
-                    &[],
+/// Check the stored spelling as it would be sent. A template can bypass the model field, and OpenCode's
+/// provider advice takes precedence even when another agent owns that model (R-DZD9X).
+fn builtin_model_error(selection: &LaunchSelection) -> Option<String> {
+    if !selection.harness.offers_model() {
+        return None;
+    }
+    selection
+        .harness
+        .validate_builtin_model_id(selection.model.as_deref()?)
+        .err()
+}
+
+/// The first incompatible choice in the request, shared by the launch refusal and the marker under the field.
+/// Only the release catalog's spelling of a model may go into the message. The saved id can be host text.
+#[derive(Clone, Debug)]
+pub(super) enum CatalogIncompatibility {
+    ModelOwnedElsewhere {
+        catalog_id: String,
+        owners: Vec<LaunchHarness>,
+    },
+    UnsupportedModelForAgent,
+    EffortNotOffered,
+    PermissionNotOffered,
+    Other,
+}
+
+impl CatalogIncompatibility {
+    /// The warning and Launch give the same advice. A press outside Model can clear the effort and change
+    /// whether a model is set, so the marker supplies the values shown when the press began.
+    pub(super) fn message(
+        &self,
+        draft: &LaunchDraft,
+        harness: LaunchHarness,
+        (effort, has_model): (Option<LaunchEffort>, bool),
+    ) -> String {
+        let agent = harness_label(harness);
+        // Restart with holds the agent and Reset choices restores the very value being refused.
+        let hidden_remedy = if draft.holds(Field::AgentType) {
+            "Use Replace with… to start a fresh session instead."
+        } else {
+            "Choose another agent or press Reset choices before launching."
+        };
+        match self {
+            Self::ModelOwnedElsewhere { catalog_id, owners } => {
+                let mut reason = owned_elsewhere_message(catalog_id, harness, owners);
+                if draft.holds(Field::AgentType) {
+                    reason.push_str(" Use Replace with… to switch, or choose another model here.");
+                }
+                reason
+            }
+            Self::UnsupportedModelForAgent => {
+                format!("{agent} doesn't take a model or effort. {hidden_remedy}")
+            }
+            Self::EffortNotOffered => {
+                let effort = effort_label(effort);
+                if harness.offers_effort() {
+                    let model = if has_model { " for this model" } else { "" };
+                    format!(
+                        "{agent} doesn't offer {effort} effort{model}. Choose another effort before launching."
+                    )
+                } else {
+                    format!("{agent} doesn't offer {effort} effort. {hidden_remedy}")
+                }
+            }
+            Self::PermissionNotOffered if harness.is_shell() => {
+                format!("{agent} doesn't take a permission mode. {hidden_remedy}")
+            }
+            Self::PermissionNotOffered => {
+                let permission = permission_display(draft.agent.permissions);
+                format!(
+                    "{agent} doesn't offer {permission} permissions. Choose another permission mode before launching."
                 )
+            }
+            Self::Other => format!(
+                "The saved permission settings aren't valid for {agent}. Choose a permission mode before launching."
+            ),
         }
     }
 }
 
-/// The catalog-dependent half of [`selection_fits_catalog`]: flags that fit their permission, no model or effort on an
-/// agent without that choice, an effort the model or agent offers, and a permission the agent offers. An older
-/// model's spelling can still be a custom ID on another agent. A current model's spelling needs one of its owners.
-fn selection_is_compatible(selection: &LaunchSelection, catalog: &[LaunchCatalogModel]) -> bool {
+/// Check what the launcher would send. Without a catalog read, only agent-wide restrictions apply.
+/// A failed or pending read says nothing about which models an agent owns or which efforts a model takes.
+fn selection_incompatibility(
+    selection: &LaunchSelection,
+    catalog: Catalog<'_>,
+) -> Option<CatalogIncompatibility> {
+    let harness = selection.harness;
     if check_permission_flags(selection.permissions, selection.permission_flags.as_deref()).is_err()
     {
-        return false;
+        return Some(CatalogIncompatibility::Other);
     }
-    if !selection.harness.offers_model()
-        && (selection.model.is_some() || selection.effort.is_some())
-    {
-        return false;
+    if !harness.offers_model() && (selection.model.is_some() || selection.effort.is_some()) {
+        return Some(CatalogIncompatibility::UnsupportedModelForAgent);
     }
-    // Read through the agent's own catalog spelling, as the helm does: a bare OpenCode name is OpenCode's model.
-    let mut owned = None;
-    if let Some(model) = &selection.model {
-        let id = selection.harness.catalog_model_id(model);
-        let mut known = catalog.iter().filter(|candidate| candidate.id == id);
-        owned = known
-            .clone()
-            .find(|model| model.offered_by(selection.harness));
-        if owned.is_none() && known.any(|model| model.latest) {
-            return false;
+    if let (Some(catalog), Some(model)) = (catalog, &selection.model) {
+        // An older spelling can still be a custom id elsewhere. A borrower can use its lender's
+        // rows, but only actual catalog rows count when naming the owners (R-0WA5C).
+        let id = harness.catalog_model_id(model);
+        let known = catalog.iter().filter(|candidate| candidate.id == id);
+        if !known.clone().any(|row| row.offered_by(harness)) {
+            let mut latest = known.filter(|row| row.latest).peekable();
+            if let Some(row) = latest.peek() {
+                return Some(CatalogIncompatibility::ModelOwnedElsewhere {
+                    catalog_id: row.id.clone(),
+                    owners: latest.map(|model| model.harness).collect(),
+                });
+            }
         }
     }
-    let effort_fits = selection.effort.as_ref().is_none_or(|value| {
-        value.known().is_some_and(|effort| match owned {
-            Some(model) => model.efforts.contains(&effort),
-            None => compatible_efforts(selection.harness, None, catalog).contains(&effort),
-        })
-    });
-    let permission_fits = selection
+    if let Some(value) = &selection.effort {
+        let fits = match catalog {
+            None => harness.offers_effort(),
+            Some(catalog) => value.known().is_some_and(|effort| {
+                compatible_efforts(harness, selection.model.as_deref(), catalog).contains(&effort)
+            }),
+        };
+        if !fits {
+            return Some(CatalogIncompatibility::EffortNotOffered);
+        }
+    }
+    selection
         .permissions
-        .is_none_or(|permission| selection.harness.offers_permission(permission));
-    effort_fits && permission_fits
+        .filter(|permission| !harness.offers_permission(*permission))
+        .map(|_| CatalogIncompatibility::PermissionNotOffered)
 }
 
 /// A shared rule's error as the launcher shows it: the same words with a capital first letter.

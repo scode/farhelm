@@ -3517,7 +3517,7 @@ impl Launcher {
             fields.push(self.flags_editor(harness, palette));
             fields.extend(self.changed_marker(Changed::Flags, palette));
         }
-        if let Some(notice) = &self.notice {
+        if let Some(notice) = self.shown_notice() {
             fields.push(
                 choices::status_line("launcher-choice-notice", notice.clone(), palette)
                     .into_any_element(),

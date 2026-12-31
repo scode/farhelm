@@ -427,8 +427,66 @@ fn a_catalog_misfit_refuses_only_against_a_read_catalog() {
         draft
             .refusal(target(&hosts, Some(&catalog)), None)
             .as_deref(),
+        Some("Claude doesn't offer gpt-6-luna. Switch to Codex to use it.")
+    );
+}
+
+/// Older entries neither reserve a spelling nor count as current owners. A borrowed catalog
+/// counts for using the model, but doesn't turn a sole owner into several.
+#[test]
+fn saved_model_ownership_counts_only_current_catalog_rows() {
+    let hosts = hosts();
+    let mut catalog = catalog();
+    let mut draft = draft();
+    draft.choose_harness(LaunchHarness::Claude, None, None);
+    draft.agent.model = Some(catalog[0].id.clone());
+    catalog[0].latest = false;
+    assert_eq!(draft.refusal(target(&hosts, Some(&catalog)), None), None);
+    catalog.push(LaunchCatalogModel {
+        harness: LaunchHarness::Antigravity,
+        latest: true,
+        ..catalog[0].clone()
+    });
+    assert_eq!(
+        draft
+            .refusal(target(&hosts, Some(&catalog)), None)
+            .as_deref(),
+        Some("Claude doesn't offer gpt-6-luna. Switch to Antigravity to use it.")
+    );
+    catalog[0].latest = true;
+    assert_eq!(
+        draft
+            .refusal(target(&hosts, Some(&catalog)), None)
+            .as_deref(),
+        Some("Claude doesn't offer gpt-6-luna. Switch to an agent that offers it.")
+    );
+    draft.agent.harness = Some(LaunchHarness::AntigravityAcp);
+    assert_eq!(draft.refusal(target(&hosts, Some(&catalog)), None), None);
+}
+
+/// A known model can be stricter than its agent. Name the effort, but don't echo a model id
+/// that may have come from the source host.
+#[test]
+fn saved_effort_refusal_distinguishes_a_selected_model() {
+    let hosts = hosts();
+    let mut catalog = catalog();
+    catalog.push(LaunchCatalogModel {
+        id: "another".into(),
+        efforts: vec![LaunchEffort::High],
+        ..catalog[0].clone()
+    });
+    let mut draft = draft();
+    draft.choose_harness(LaunchHarness::Codex, None, None);
+    draft.choose_effort(Some(LaunchEffort::High));
+    assert_eq!(draft.refusal(target(&hosts, Some(&catalog)), None), None);
+    draft.agent.model = Some(catalog[0].id.clone());
+    assert_eq!(draft.refusal(target(&hosts, None), None), None);
+    assert_eq!(
+        draft
+            .refusal(target(&hosts, Some(&catalog)), None)
+            .as_deref(),
         Some(
-            "The saved model or effort is no longer supported. Choose a different one before launching."
+            "Codex doesn't offer High effort for this model. Choose another effort before launching."
         )
     );
 }

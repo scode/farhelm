@@ -14,7 +14,7 @@
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (2)
 - [Launch templates](#launch-templates) (1)
-- [Launcher](#launcher) (17)
+- [Launcher](#launcher) (14)
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (5)
 - [Requests and approvals](#requests-and-approvals) (2)
@@ -210,9 +210,6 @@
 - [`neutral-launch-cancellation.md`](neutral-launch-cancellation.md) — The launcher blames the user for a setup change
   that may have arrived from elsewhere.
 
-- [`model-change-moves-restart-controls.md`](model-change-moves-restart-controls.md) — The Changed marker moves controls
-  under a click in **Restart with…**.
-
 - [`launch-pill-covers-agent-prompt.md`](launch-pill-covers-agent-prompt.md) — While a new container or sandbox is
   prepared, its progress box lies over the bottom middle of the window, where agents draw their input line, for the
   whole wait, and it cannot be closed, moved or shrunk.
@@ -224,10 +221,6 @@
 - [`wake-pill-shows-no-elapsed-time.md`](wake-pill-shows-no-elapsed-time.md) — A launch that first resumes a suspended
   sandbox or container shows one fixed line for a wait that can pass two minutes, with no elapsed time, no session name
   and no cancel, so a slow resume looks the same as a stuck one.
-
-- [`custom-model-id-not-editable.md`](custom-model-id-not-editable.md) — Clicking into the launcher's Model field to fix
-  one character of a long custom model ID empties the field, so the ID can be neither edited nor copied and has to be
-  typed again.
 
 - [`custom-command-yolo-lock-unexplained.md`](custom-command-yolo-lock-unexplained.md) — In a command launch, setting
   Agent type to a custom agent changes the user's 'Runs in YOLO mode: No' to Yes and makes No do nothing, with no reason
@@ -248,10 +241,6 @@
 - [`templates-dead-while-saving-template.md`](templates-dead-while-saving-template.md) — While Save as template is open,
   templates in the launcher's side list and search still look available, but a click or Enter on one does nothing and
   gives no reason (`launcher/view/search.rs:443`, `search/start.rs:122`).
-
-- [`saved-choice-refusal-names-neither.md`](saved-choice-refusal-names-neither.md) — Cloning a session whose effort its
-  model no longer offers says 'The saved model or effort is no longer supported' and marks neither, while the form shows
-  the old effort as an ordinary button (`launcher/request.rs:446`).
 
 - [`folder-field-never-completes-paths.md`](folder-field-never-completes-paths.md) — The Folder field opens a list that
   filters as the user types, but it knows only folders used before, so a new folder's whole path has to be typed from

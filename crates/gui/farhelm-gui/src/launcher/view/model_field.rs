@@ -2,12 +2,13 @@
 //! combobox (`launch_controls.rs`, `LaunchControls`, and its handlers in `list/create_form.rs`, at reference commit
 //! `24bc0580`).
 //!
-//! How it behaves, as the old one did:
+//! The field has the following behaviors.
 //!
 //! - **Closed**, the field shows the chosen model, or "Agent default", with a label note saying how many catalog
 //!   models the agent type has. The field grows within the model and permissions row, and the list matches its width.
-//! - **Focusing it**, or a click, Up or Down in the focused field while its list is closed, empties it for typing,
-//!   unless it holds typed text that could not be applied, and opens the list (R-CE2QH). Typing opens it too. The list
+//! - **Focusing it**, or a click, Up or Down in the focused field while its list is closed, opens the list (R-CE2QH).
+//!   An applied custom id stays selected for copying or editing. Unapplied text stays as a filter. Otherwise the
+//!   field opens empty with the current choice as its placeholder. Typing opens it too. The list
 //!   has the default, the agent type's catalog models (or every type's, after the "Show models from all agents"
 //!   row), filtered by what is typed. The list is the layer manager's non-focusing popover, so focus and every key stay
 //!   in the field; Up and Down move the highlighted row (the field hands them over instead of moving its caret), which
@@ -32,8 +33,7 @@
 //!   its reason, the highlighted row and the open or closed list stay as they were (R-BFTM7,
 //!   [`Launcher::watch_list`]).
 //! - **Escape** closes the list and puts the chosen model back in the field, discarding what was typed.
-//! - **The chosen model shown to a user still in the field** is selected, so the next key replaces it, and a click
-//!   into the field empties it as focusing does. Otherwise typing would join that text and leaving would apply both.
+//! - **The chosen model shown to a user still in the field** is selected, so the next key replaces it.
 //!   Moving the caret first edits the id in place. Words that are no id ("Agent default", or an id's spelled-out
 //!   form) are only the focused field's placeholder, so no key can make them part of a typed id
 //!   ([`Launcher::shown_model`]).
@@ -58,11 +58,12 @@ use super::{
 };
 use crate::components::{HoverHelp, OptionRow, Role, Vertical, option_heading};
 use crate::host_text::{HostSentence, HostText};
-use crate::launcher::draft::{Field, LaunchDraft, Tab, harness_label};
+use crate::launcher::draft::{Field, LaunchDraft, Mode, RestartBaseline, Tab, harness_label};
 use crate::launcher::model::{
     ModelEnterTarget, ModelOption, NEEDS_HARNESS, OLDER_MODELS, family_target, model_enter_target,
     model_options, owned_elsewhere_message,
 };
+use crate::launcher::request::CatalogIncompatibility;
 use crate::launcher::words::{EXPERIMENTAL_BADGE, EXPERIMENTAL_HINT};
 use crate::theme;
 
@@ -145,16 +146,34 @@ pub(super) struct ModelField {
     /// model. It outlives the open list, because text that could not be applied stays in the closed field. Whoever
     /// resyncs the fields has to leave such text alone ([`Launcher::sync_fields`]).
     typed: bool,
+    /// The draft's model when the list opened or a template last changed the choice. A catalog reply can turn a
+    /// custom id into a known one without changing this value. Leave the user's text and caret alone then (R-RBT5F).
+    list_model: Option<String>,
+    /// Whether the open field still holds that id for editing. Enter can delete a selection before we see the key
+    /// ([`Launcher::keep_chosen_model`]). An intentional deletion, on the other hand, must leave the field empty.
+    kept_id: bool,
     /// Why the text (or the row Enter was pressed on) was not applied. It goes with what it is about: with the text
     /// (typing, Escape, Enter in the emptied field, a later choice of the model by any control), and with nothing typed
     /// also when the user leaves the field. With text still in the field it stays when focus leaves, so the user can
     /// follow it to the agent it names. Typed text in a drawn field without focus always has one.
     error: Option<Unapplied>,
-    /// While a mouse press outside the field is held: the reason that was on show when it began, or `Some(None)` for no
-    /// reason. That is what stays drawn until the release, whatever the press does to `error`. A line that came or went
-    /// in between would move the controls below it out from under the pointer, and the user's click would do nothing.
-    /// The launcher's footer keeps its height for as long ([`ModelField::press_held`]).
-    shown_at_press: Option<Option<Unapplied>>,
+    /// Settling Model on mouse-down can add or remove several lines at once. Hold them
+    /// and the footer height until release so the click still lands on the same control.
+    shown_at_press: Option<PressLines>,
+}
+
+/// Only the layout waits. The clicked control needs the settled draft immediately.
+/// Restart's marker text comes from the immutable baseline, but an effort warning
+/// names the effort the new model may just have cleared.
+struct PressLines {
+    /// The width of the Effort segments determines how much space Model can take.
+    efforts: Vec<farhelm_proto::LaunchEffort>,
+    error: Option<Unapplied>,
+    model_changed: bool,
+    effort_changed: bool,
+    notice: Option<String>,
+    incompatibility: Option<CatalogIncompatibility>,
+    effort: (Option<farhelm_proto::LaunchEffort>, bool),
 }
 
 impl ModelField {
@@ -204,15 +223,86 @@ fn refusal(target: &ModelEnterTarget) -> Option<String> {
 }
 
 impl Launcher {
+    /// Capture the lines before blur or the outside press applies a typed model.
+    fn press_lines(&self) -> PressLines {
+        let stored = match &self.draft.mode {
+            Mode::RestartWith(restart) => match &restart.baseline {
+                RestartBaseline::Agent(agent) => Some(agent),
+                RestartBaseline::Command(_) => None,
+            },
+            _ => None,
+        };
+        let agent = &self.draft.agent;
+        PressLines {
+            efforts: agent
+                .harness
+                .map(|h| self.displayed_efforts(h))
+                .unwrap_or_default(),
+            error: self.model_field.error.clone(),
+            model_changed: stored.is_some_and(|old| old.model != agent.model),
+            effort_changed: stored.is_some_and(|old| old.effort != agent.effort_value()),
+            notice: self.notice.clone(),
+            incompatibility: self.draft.catalog_incompatibility(self.catalog.as_deref()),
+            effort: (agent.effort, agent.model.is_some()),
+        }
+    }
+
+    /// Keep a segment under the pointer even if settling Model removes a neighbor.
+    pub(super) fn held_efforts(&self) -> Option<&[farhelm_proto::LaunchEffort]> {
+        self.model_field
+            .shown_at_press
+            .as_ref()
+            .map(|lines| lines.efforts.as_slice())
+    }
+
+    /// Only the two markers a model edit can change need to wait for release.
+    pub(super) fn held_marker(&self, field: Changed) -> Option<bool> {
+        let lines = self.model_field.shown_at_press.as_ref()?;
+        match field {
+            Changed::Model => Some(lines.model_changed),
+            Changed::Effort => Some(lines.effort_changed),
+            _ => None,
+        }
+    }
+
+    /// A missing notice at mouse-down must stay missing too.
+    pub(super) fn shown_notice(&self) -> Option<&String> {
+        match &self.model_field.shown_at_press {
+            Some(lines) => lines.notice.as_ref(),
+            None => self.notice.as_ref(),
+        }
+    }
+
+    /// Both rows must draw the same diagnostic even when it changes fields.
+    pub(super) fn shown_incompatibility(&self) -> Option<CatalogIncompatibility> {
+        match &self.model_field.shown_at_press {
+            Some(lines) => lines.incompatibility.clone(),
+            None => self.draft.catalog_incompatibility(self.catalog.as_deref()),
+        }
+    }
+
+    /// The effort and presence of a model that the visible warning describes.
+    pub(super) fn shown_effort(&self) -> (Option<farhelm_proto::LaunchEffort>, bool) {
+        match &self.model_field.shown_at_press {
+            Some(lines) => lines.effort,
+            None => (self.draft.agent.effort, self.draft.agent.model.is_some()),
+        }
+    }
+
     /// Whether the model list is open: opened by the field and not since closed by the layer manager.
     pub(super) fn model_list_open(&self, window: &Window, cx: &App) -> bool {
         self.model_field.list.is_open(window, cx)
     }
 
-    /// Ignore surrounding whitespace wherever the field's text stands for a model or filter. Leave the editor
-    /// alone so a refusal keeps the original text and the comparisons with the displayed choice stay literal.
+    /// Only an edit filters the list or asks Enter to resolve a model. A kept id can itself be a family word, which
+    /// would otherwise wait for the catalog or select a different model. Trim only the query so a refusal keeps
+    /// the user's original text.
     fn model_query(&self, cx: &App) -> String {
-        self.model_input.text(cx).trim().to_owned()
+        if self.model_field.typed {
+            self.model_input.text(cx).trim().to_owned()
+        } else {
+            String::new()
+        }
     }
 
     /// The list's rows for what is typed now. Restart with holds the agent type, so there the list never offers other
@@ -286,8 +376,8 @@ impl Launcher {
             && is_catalog_family_word(&self.model_query(cx))
     }
 
-    /// The field took focus, or the user reopened its list there: empty it for typing and open the list. Text that could
-    /// not be applied stays, with its reason and the list filtered by it, so the user can correct it.
+    /// Opening the list starts over at the chosen model. Unapplied text keeps its reason and filtered rows so the
+    /// user can correct it.
     pub(super) fn model_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Escape in an open list discards unapplied text. Focusing the read-only
         // field during a save must not arm that edit.
@@ -297,11 +387,30 @@ impl Launcher {
         self.model_field.highlighted = None;
         if !self.model_field.typed {
             self.model_field.error = None;
-            // What the draft holds stays readable as the placeholder ([`Launcher::sync_fields`]).
-            self.model_input.set_text("", window, cx);
+            self.show_open_choice(window, cx);
         }
         self.open_model_list(window, cx);
         cx.notify();
+    }
+
+    /// Keep a custom id editable since the user can't pick it from the list. Until the catalog answers, any id
+    /// might be custom. Only ever select the literal id, never a display spelling of invisible characters (R-3K9DF).
+    fn show_open_choice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = model_display(&self.draft);
+        self.model_field.kept_id = self.draft.agent.model.as_deref() == Some(shown.as_str())
+            && !self.draft.agent.harness.is_some_and(|harness| {
+                let id = harness.catalog_model_id(&shown);
+                self.catalog
+                    .as_deref()
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|entry| entry.offered_by(harness) && entry.id == id)
+            });
+        if self.model_field.kept_id {
+            self.show_chosen_model(window, cx);
+        } else {
+            self.model_input.set_text("", window, cx);
+        }
     }
 
     /// The field lost focus: apply what was typed, or show the chosen model again if nothing was.
@@ -355,7 +464,7 @@ impl Launcher {
         .size_0()
     }
 
-    /// The press outside the field ended, so the reason as it is now can be drawn ([`ModelField::shown_at_press`]).
+    /// Once the press ends the lines can catch up with the draft.
     fn model_press_released(&mut self, cx: &mut Context<Self>) {
         if self.model_field.shown_at_press.take().is_some() {
             cx.notify();
@@ -483,7 +592,8 @@ impl Launcher {
     /// Only nonblank text leaves a choice pending. Whitespace alone behaves like clearing the filter, so an arrow
     /// highlight followed by Tab still counts as browsing.
     ///
-    /// An edit that ends at the chosen model already on show typed nothing ([`Launcher::keep_chosen_model`]).
+    /// An edit that ends at the chosen model already on show in a closed field typed nothing
+    /// ([`Launcher::keep_chosen_model`]). Read the editor directly here since this edit starts the query.
     ///
     /// Typing here is an edit like any other for a template still waiting for the model list, though the draft changes
     /// only once the text is applied: applied over it, the template could replace the newer model.
@@ -495,7 +605,8 @@ impl Launcher {
             return;
         }
         self.drop_waiting_templates(cx);
-        self.model_field.typed = !self.model_query(cx).is_empty();
+        self.model_field.kept_id = false;
+        self.model_field.typed = !self.model_input.text(cx).trim().is_empty();
         self.model_field.error = None;
         self.model_field.highlighted = None;
         if !self.model_list_open(window, cx) {
@@ -537,22 +648,24 @@ impl Launcher {
     /// counts even with the list closed, as a press outside that left focus here leaves it. It never presses the main
     /// action, in any mode (the module docs).
     pub(super) fn model_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_chosen_model(window, cx);
         if self.model_field.typed || self.model_list_open(window, cx) {
             self.resolve_typed_model(Resolving::Enter, window, cx);
-        } else {
-            self.keep_chosen_model(window, cx);
         }
         cx.notify();
     }
 
-    /// Enter with the chosen model on show does nothing, so put that text back if the key took it away.
+    /// Put the chosen model back if Enter took it away. In an open list this matters when Enter leaves the list
+    /// open (a vanished row or Show all). Leave an intact selection or caret there alone.
     ///
     /// The text is selected for the user still in the field, and where a platform hands Enter on as a typed line feed
     /// the field drops the line feed but also the selection it replaced
-    /// ([`crate::components::TextInputEvent::Changed`]). Without this the field would go blank and its list reopen.
+    /// ([`crate::components::TextInputEvent::Changed`]). Without this the field could go blank or its list reopen.
     /// Held repeats of Enter come here too. Both reach the field before the edit's own event.
     pub(super) fn keep_chosen_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.model_field.typed && !self.model_list_open(window, cx) {
+        let lost_selection = self.model_field.kept_id
+            && self.model_field.list_model.as_deref() != Some(self.model_input.text(cx).as_ref());
+        if !self.model_field.typed && (!self.model_list_open(window, cx) || lost_selection) {
             self.show_chosen_model(window, cx);
         }
     }
@@ -572,21 +685,27 @@ impl Launcher {
     }
 
     /// Bring the field in step with a draft that something else changed ([`Launcher::sync_fields`]). The placeholder
-    /// always names the model the draft holds now. The text follows only in a closed field that holds nothing typed, and
-    /// only when it differs: this also runs when an arriving history settles the default folder, which must not move the
-    /// caret or the selection of a user who is editing the shown id (R-RBT5F).
+    /// always names the model the draft holds now. While browsing, follow a new choice from a template shortcut
+    /// but leave the selection alone when only the catalog or folder history arrived (R-RBT5F).
     pub(super) fn sync_model_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_input
             .set_placeholder(model_display(&self.draft), window, cx);
-        if !self.model_field.typed
-            && !self.model_list_open(window, cx)
-            && self.model_input.text(cx).as_ref() != self.shown_model(window, cx)
-        {
+        if self.model_field.typed {
+            return;
+        }
+        if self.model_list_open(window, cx) {
+            if self.model_field.list_model != self.draft.agent.model {
+                self.model_field
+                    .list_model
+                    .clone_from(&self.draft.agent.model);
+                self.show_open_choice(window, cx);
+            }
+        } else if self.model_input.text(cx).as_ref() != self.shown_model(window, cx) {
             self.show_chosen_model(window, cx);
         }
     }
 
-    /// Show the chosen model in the closed field ([`Launcher::shown_model`]). For a user still in the field it is
+    /// Show the chosen model ([`Launcher::shown_model`]). For a user still in the field it is
     /// selected, so what they type next replaces it instead of joining it.
     fn show_chosen_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.shown_model(window, cx);
@@ -716,6 +835,9 @@ impl Launcher {
     /// Open the list under the field, as a popover that never takes focus.
     fn open_model_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_field
+            .list_model
+            .clone_from(&self.draft.agent.model);
+        self.model_field
             .list
             .open(MODEL_LIST, draw_model_rows, window, cx);
     }
@@ -724,6 +846,8 @@ impl Launcher {
     pub(super) fn hide_model_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_field.list.close(window, cx);
         self.model_field.highlighted = None;
+        self.model_field.kept_id = false;
+        self.model_field.list_model = None;
     }
 
     /// The user is done with what the field holds: [`Launcher::hide_model_list`], and show the chosen model in place of
@@ -803,13 +927,13 @@ impl Launcher {
             // has closed the list for a press outside it.
             .on_mouse_down_out(cx.listener(|launcher, event: &MouseDownEvent, window, cx| {
                 launcher.model_field.shown_at_press =
-                    (event.button == MouseButton::Left).then(|| launcher.model_field.error.clone());
+                    (event.button == MouseButton::Left).then(|| launcher.press_lines());
                 cx.defer_in(window, |launcher, window, cx| {
                     launcher.model_pressed_outside(window, cx);
                 });
             }))
-            // A click into a field that kept focus through a press elsewhere gives it no new focus, so what focusing
-            // does (opening the list, emptying a field with nothing kept) is done here.
+            // When the field kept focus, reopening the list still has to select a custom id. A click in the
+            // already open field lets the user position the caret instead.
             .capture_any_mouse_down(cx.listener(|launcher, _, window, cx| {
                 if launcher.model_input.focus_handle(cx).is_focused(window) {
                     cx.defer_in(window, |launcher, window, cx| {
@@ -830,7 +954,7 @@ impl Launcher {
         let mut column = div().relative().flex().flex_col().min_w_0().child(control);
         let marker = self.changed_marker(Changed::Model, palette);
         let shown = match &self.model_field.shown_at_press {
-            Some(at_press) => at_press,
+            Some(at_press) => &at_press.error,
             None => &self.model_field.error,
         };
         let status = shown.as_ref().map(|error| {
@@ -842,6 +966,20 @@ impl Launcher {
             } else {
                 line
             }
+        });
+        // The user's unapplied text has first claim on this line. Until it settles, a saved
+        // model's ownership says nothing about why the text still in the field was refused.
+        let status = status.or_else(|| {
+            let error @ CatalogIncompatibility::ModelOwnedElsewhere { .. } =
+                self.shown_incompatibility()?
+            else {
+                return None;
+            };
+            Some(status_line(
+                "launcher-model-error",
+                error.message(&self.draft, harness?, self.shown_effort()),
+                palette,
+            ))
         });
         if marker.is_some() || status.is_some() {
             // The layer treats the entire anchor as inside. A press here, including in the

@@ -43,7 +43,7 @@ use crate::focus::{self, Mark};
 use crate::harness;
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::launcher::draft::{Edit, Field, Mode, RestartBaseline, Tab, harness_label};
-use crate::launcher::request::capitalized;
+use crate::launcher::request::{CatalogIncompatibility, capitalized};
 use crate::launcher::words::{
     EXPERIMENTAL_BADGE, EXPERIMENTAL_HINT, HARNESS_PICKER_ORDER, PERMISSION_DOCS,
     guarded_permission_help,
@@ -245,7 +245,7 @@ impl Launcher {
     /// The efforts the effort control offers (old `displayed_efforts`): what the agent type and model offer, plus the
     /// chosen one and Restart with's stored one when they are not (an old launch's effort stays visible and
     /// choosable), each in its place in the effort order.
-    fn displayed_efforts(&self, harness: LaunchHarness) -> Vec<LaunchEffort> {
+    pub(super) fn displayed_efforts(&self, harness: LaunchHarness) -> Vec<LaunchEffort> {
         let agent = &self.draft.agent;
         let mut efforts = compatible_efforts(
             harness,
@@ -285,15 +285,38 @@ impl Launcher {
     ) -> Div {
         let harness = self.draft.agent.harness;
         let field = || div().flex().flex_col().gap(px(4.)).max_w_full();
+        // A saved choice can be incompatible precisely because the agent has no such control.
+        // Leave that case to Launch, which can suggest an action outside the missing field.
+        let warning = |id, error: &CatalogIncompatibility| {
+            harness.map(|agent| {
+                status_line(
+                    id,
+                    error.message(&self.draft, agent, self.shown_effort()),
+                    palette,
+                )
+            })
+        };
+        let (effort_error, permissions_error) = match self.shown_incompatibility() {
+            Some(error @ CatalogIncompatibility::EffortNotOffered) => {
+                (warning("launcher-effort-error", &error), None)
+            }
+            Some(
+                error @ (CatalogIncompatibility::PermissionNotOffered
+                | CatalogIncompatibility::Other),
+            ) => (None, warning("launcher-permissions-error", &error)),
+            _ => (None, None),
+        };
         let effort = harness.is_none_or(LaunchHarness::offers_effort).then(|| {
             field()
                 .child(self.effort_row(harness, palette, cx))
                 .children(self.changed_marker(Changed::Effort, palette))
+                .children(effort_error)
         });
         let permissions = (!harness.is_some_and(LaunchHarness::is_shell)).then(|| {
             field()
                 .child(self.permission_row(harness, palette, cx))
                 .children(self.changed_marker(Changed::Permissions, palette))
+                .children(permissions_error)
         });
         div()
             .flex()
@@ -576,6 +599,33 @@ impl Launcher {
             .child(chips)
     }
 
+    /// A segment can outlive the model that offered it until mouse-up. Honor the
+    /// clicked value only if the settled form still offers it, including stored choices.
+    /// Enter may submit the form only if this choice took effect.
+    fn choose_drawn_effort(
+        &mut self,
+        effort: Option<LaunchEffort>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.hook_save_holds_form(cx) {
+            return false;
+        }
+        if let Some(value) = effort
+            && !self
+                .draft
+                .agent
+                .harness
+                .is_some_and(|h| self.displayed_efforts(h).contains(&value))
+        {
+            self.notice = Some("That effort is no longer available. Choose another effort.".into());
+            cx.notify();
+            return false;
+        }
+        self.choose_effort(effort, window, cx);
+        true
+    }
+
     /// Effort (`.launch-composer-effort-choice`): Default and the displayed efforts as segments, or as a select past
     /// [`MAX_EFFORT_SEGMENTS`]. Before an agent type is chosen only Default is offered.
     fn effort_row(
@@ -584,9 +634,11 @@ impl Launcher {
         palette: &theme::Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let efforts = harness
-            .map(|harness| self.displayed_efforts(harness))
-            .unwrap_or_default();
+        let efforts = self.held_efforts().map(<[_]>::to_vec).unwrap_or_else(|| {
+            harness
+                .map(|harness| self.displayed_efforts(harness))
+                .unwrap_or_default()
+        });
         let chosen = self.draft.agent.effort;
         let (on_change, on_enter) = (cx.weak_entity(), cx.weak_entity());
         let help = HoverHelp::tooltip("How hard the agent reasons");
@@ -614,7 +666,7 @@ impl Launcher {
                         .copied()
                         .find(|effort| effort.as_cli_arg() == value.as_ref());
                     let _ = on_change.update(cx, |launcher, cx| {
-                        launcher.choose_effort(effort, window, cx)
+                        launcher.choose_drawn_effort(effort, window, cx)
                     });
                 })
                 .on_enter(move |window, cx| {
@@ -637,15 +689,27 @@ impl Launcher {
                 .compact_segments()
                 .chosen(Some(chosen))
                 .when(!self.hook_save_holds_form(cx), |group| {
+                    // Enter runs on_change and then on_enter even if the model no longer
+                    // offers the segment. Share the outcome within this rendered group
+                    // so a refused choice can't submit the previous effort.
+                    let applied = std::rc::Rc::new(std::cell::Cell::new(false));
+                    let may_launch = applied.clone();
                     group
                         .on_change(move |effort, window, cx| {
-                            let _ = on_change.update(cx, |launcher, cx| {
-                                launcher.choose_effort(*effort, window, cx)
-                            });
+                            applied.set(
+                                on_change
+                                    .update(cx, |launcher, cx| {
+                                        launcher.choose_drawn_effort(*effort, window, cx)
+                                    })
+                                    .unwrap_or(false),
+                            );
                         })
                         .on_enter(move |window, cx| {
-                            let _ = on_enter
-                                .update(cx, |launcher, cx| launcher.press_after_choice(window, cx));
+                            if may_launch.replace(false) {
+                                let _ = on_enter.update(cx, |launcher, cx| {
+                                    launcher.press_after_choice(window, cx)
+                                });
+                            }
                         })
                 })
                 .into_any_element()

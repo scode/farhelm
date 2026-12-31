@@ -8,7 +8,10 @@ Rules for changing the launcher's model field and dropdown.
 
 - R-CE2QH: The model field is a bounded combobox over the selected harness's catalog that can reveal other harnesses'
   rows suffixed with their harness, opens on focus and, while focused and closed, on a click, Up, Down or typing (which
-  replaces the shown choice; detail), and accepts a custom ID only after an explicit harness choice.
+  replaces the shown choice; detail), and accepts a custom ID only after an explicit harness choice. Opening by focus,
+  click, Up or Down keeps unapplied text. Otherwise it selects an editable custom ID (including a saved ID awaiting the
+  catalog) without filtering until typing, or clears the field for any other choice. A new choice replaces an untouched
+  ID, but a catalog reply leaves the field alone. Never edit a spelled-out invisible character as part of an ID.
 - R-95K17: Enter applies an arrow-highlighted model row over the typed text, so a half-typed filter never becomes a
   custom ID.
 - R-JE7NV: Model rows are not tab stops: they render as non-focusing `OptionRow`s in a floating popover (R-1A6DV,
@@ -28,9 +31,15 @@ Beyond R-98DHP (picking another harness's model switches harness; custom IDs nee
 selected harness's catalog filtered by the typed text, and the full list suffixes each foreign row with its harness. The
 list opens when the field takes focus, and in a focused field with a closed list on a click, Up, Down or typing. After a
 choice or Escape, text typed there replaces the shown choice instead of joining it. Opening the list by focus, a click,
-Up or Down empties the field, unless it holds text not yet applied (R-BFTM7). A shown model id can still be edited in
-place by first moving the caret with the keyboard. An id that holds invisible characters cannot, since its spelled-out
-form must never be saved (R-3K9DF). The words "Agent default" never become part of a typed id.
+Up or Down empties the field, unless it holds text not yet applied (R-BFTM7) or an applied custom model id without
+invisible characters. An applied custom model id stays in the field selected when the list opens, so typing replaces it
+while Left, Right, or a click inside the open field places the caret to edit or copy it, without filtering the open
+catalog rows until the user types. Before the model list is read, a saved model id that may be custom is kept the same
+way. When something else changes the chosen model, such as a template shortcut, the new choice replaces a kept id nobody
+has edited (emptying the open field if the new choice is a catalog model, Agent default or an id with invisible
+characters); an arriving model list changes nothing in the field (R-RBT5F). A shown catalog model id can still be edited
+in place by first moving the caret with the keyboard. An id that holds invisible characters cannot, since its
+spelled-out form must never be saved (R-3K9DF). The words "Agent default" never become part of a typed id.
 
 Why: this keeps known ownership visible while preserving the custom-model contract without a separate disclosure.
 
@@ -41,6 +50,11 @@ test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::a_borrowed_catalog_is_o
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::antigravity_acp_offers_antigravitys_models_as_its_own,
 test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::an_arrow_reopens_the_closed_list,
 test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::typing_again_replaces_the_model_shown,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::an_applied_custom_id_can_be_copied_and_edited,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_kept_family_word_never_waits_for_the_catalog,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_catalog_answer_leaves_the_kept_ids_selection_alone,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_vanished_highlight_is_reported_over_a_kept_id,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_template_replaces_a_kept_custom_id_in_the_open_list,
 test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_spelled_out_id_never_becomes_part_of_a_typed_one,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_templates_model_shows_in_the_emptied_field
 

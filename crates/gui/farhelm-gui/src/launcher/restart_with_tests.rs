@@ -3438,6 +3438,7 @@ fn restart_with_uses_the_model_typed_in_the_field(cx: &mut TestAppContext) {
     cx.simulate_input("other");
     settle(cx);
     assert_eq!(draft(cx).agent.model.as_deref(), Some("gpt-5"));
+    assert!(!has_node(cx, "launcher-changed-model"));
     assert_eq!(
         launch_help(cx).as_deref(),
         Some("Choose a model before restarting"),
@@ -3446,6 +3447,7 @@ fn restart_with_uses_the_model_typed_in_the_field(cx: &mut TestAppContext) {
     let at = hold_restart(cx);
     test_support::show_next_frame(cx);
     assert_eq!(draft(cx).agent.model.as_deref(), Some("other"));
+    assert!(!has_node(cx, "launcher-changed-model"));
     assert!(restarts(&mut helm, cx).is_empty());
     assert_eq!(test_support::center(cx, "launcher-launch"), at);
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
@@ -3455,6 +3457,174 @@ fn restart_with_uses_the_model_typed_in_the_field(cx: &mut TestAppContext) {
     let body = request.body.as_ref().expect("a restart carries a body");
     assert_eq!(body["with"]["model"], json!("other"), "{body}");
     assert_eq!(body["stop_if_running"], json!(false));
+}
+
+/// A shorter row of segments can move even the choices common to both models.
+/// Hold the drawn row until release, but refuse a click on a vanished choice.
+/// During the hold Enter must restart with a retained choice and refuse a vanished one.
+#[gpui::test]
+fn a_model_change_keeps_effort_segments_under_the_pointer(cx: &mut TestAppContext) {
+    for (target, retained, enter) in [
+        ("launcher-effort-Low", true, false),
+        ("launcher-effort-Medium", false, false),
+        ("launcher-effort-Medium", false, true),
+        ("launcher-effort-Low", true, true),
+    ] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window_with(&mut app, Some("a"));
+        assert!(restart_with(cx, "a"));
+        answer_catalog(
+            &mut helm,
+            cx,
+            Some(json!([
+                {"id":"gpt-5", "harness":"codex", "efforts":["low","medium","high"]},
+                {"id":"gpt-5-mini", "harness":"codex", "efforts":["low","high"]}
+            ])),
+        );
+        if enter {
+            // A valid guarded restart goes straight to the helm, so the absence of a
+            // request cannot be explained by waiting for a YOLO confirmation.
+            click_in_body(cx, "launcher-permissions-Guarded");
+            assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Guarded));
+        }
+        click_in_body(cx, "launcher-model");
+        assert!(super::view_tests::focused(
+            cx,
+            super::view_tests::Field::Model
+        ));
+        cx.simulate_input("gpt-5-mini");
+        settle(cx);
+        assert_eq!(draft(cx).agent.effort, Some(LaunchEffort::High));
+        let at = super::view_tests::target_in_body(cx, target);
+        assert!(!test_support::bounds(cx, "launcher-model-list").contains(&at));
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        settle(cx);
+        assert_eq!(draft(cx).agent.model.as_deref(), Some("gpt-5-mini"));
+        assert_eq!(test_support::center(cx, target), at);
+        if enter {
+            // A click doesn't focus buttons on macOS. Present the settled draft so
+            // the ordinary frame guard alone can't prevent an unintended restart.
+            tab_to_chip(cx, target);
+            test_support::show_next_frame(cx);
+            assert_eq!(shown_refusal(cx), None);
+            keys(cx, "enter");
+            if retained {
+                let [request] = &restarts(&mut helm, cx)[..] else {
+                    panic!("expected one restart");
+                };
+                assert_eq!(
+                    request.body.as_ref().unwrap()["with"]["effort"],
+                    json!("low")
+                );
+                cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+                settle(cx);
+                assert!(restarts(&mut helm, cx).is_empty());
+                continue;
+            }
+            assert!(restarts(&mut helm, cx).is_empty());
+        }
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        settle(cx);
+        assert!(restarts(&mut helm, cx).is_empty());
+        assert!(!has_node(cx, "launcher-effort-Medium"));
+        if retained {
+            assert_eq!(draft(cx).agent.effort, Some(LaunchEffort::Low));
+        } else {
+            assert_eq!(draft(cx).agent.effort, Some(LaunchEffort::High));
+            assert_eq!(
+                name_of(cx, "launcher-choice-notice").as_deref(),
+                Some("That effort is no longer available. Choose another effort.")
+            );
+        }
+    }
+}
+
+/// Press Guarded while leaving Model. The draft must settle immediately, but the
+/// same lines must stay under the fields until the click has reached Guarded.
+fn settle_on_guarded(cx: &mut VisualTestContext, model: &str) {
+    click_in_body(cx, "launcher-model");
+    assert!(super::view_tests::focused(
+        cx,
+        super::view_tests::Field::Model
+    ));
+    cx.simulate_input(model);
+    settle(cx);
+    assert_ne!(draft(cx).agent.model.as_deref(), Some(model));
+    assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Yolo));
+    const TARGET: &str = "launcher-permissions-Guarded";
+    let at = super::view_tests::target_in_body(cx, TARGET);
+    assert!(!test_support::bounds(cx, "launcher-model-list").contains(&at));
+    let lines = |cx: &mut VisualTestContext| {
+        [
+            "launcher-changed-model",
+            "launcher-changed-effort",
+            "launcher-choice-notice",
+            "launcher-effort-error",
+        ]
+        .map(|id| name_of(cx, id))
+    };
+    let before = lines(cx);
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    settle(cx);
+    assert_eq!(draft(cx).agent.model.as_deref(), Some(model));
+    assert_eq!(lines(cx), before);
+    assert_eq!(test_support::center(cx, TARGET), at);
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(cx);
+    assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Guarded));
+}
+
+/// Returning to the stored model removes a line. Removing it on press can lose
+/// the permission click just as adding it can.
+#[gpui::test]
+fn restoring_the_model_keeps_the_marker_until_release(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(restart_with(cx, "a"));
+    answer_catalog(&mut helm, cx, Some(super::view_tests::model_catalog()));
+    edit_draft(cx, |draft| {
+        draft.choose_custom_model("other", None);
+    });
+    assert!(has_node(cx, "launcher-changed-model"));
+    settle_on_guarded(cx, "gpt-5");
+    assert!(!has_node(cx, "launcher-changed-model"));
+}
+
+/// High is stored. Switching to a model without it adds both an Effort marker
+/// and a notice, while switching away from an incompatible model removes a warning.
+/// Neither transition may move Permissions under the pointer.
+#[gpui::test]
+fn model_effort_messages_wait_for_release(cx: &mut TestAppContext) {
+    for clears in [true, false] {
+        let (mut helm, cx) = window_with(cx, Some("a"));
+        assert!(restart_with(cx, "a"));
+        let (old, new) = if clears {
+            ("high", "low")
+        } else {
+            ("low", "high")
+        };
+        answer_catalog(
+            &mut helm,
+            cx,
+            Some(json!([
+                {"id":"gpt-5", "harness":"codex", "efforts":[old]},
+                {"id":"gpt-5-mini", "harness":"codex", "efforts":[new]}
+            ])),
+        );
+        assert_eq!(draft(cx).agent.effort, Some(LaunchEffort::High));
+        assert_eq!(has_node(cx, "launcher-effort-error"), !clears);
+        assert!(!has_node(cx, "launcher-choice-notice"));
+        assert!(!has_node(cx, "launcher-changed-effort"));
+        settle_on_guarded(cx, "gpt-5-mini");
+        assert!(has_node(cx, "launcher-changed-model"));
+        assert!(!has_node(cx, "launcher-effort-error"));
+        // Guarded is itself a new choice. Its release clears any notice the
+        // model change produced while the button was down.
+        assert!(!has_node(cx, "launcher-choice-notice"));
+        assert_eq!(draft(cx).agent.effort.is_none(), clears);
+        assert_eq!(has_node(cx, "launcher-changed-effort"), clears);
+    }
 }
 
 /// Restart must not stay refused for a model the user has already settled another way. Either way of settling it here
