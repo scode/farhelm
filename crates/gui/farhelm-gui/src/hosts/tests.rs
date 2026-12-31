@@ -252,6 +252,90 @@ pub(crate) fn hosts(listed: &[HostView]) -> CollectionState {
     collection(Collection::Hosts, listed, |host| host.id)
 }
 
+/// Keep the refusal on host 2 frozen while the other entries change. The former holder
+/// will adopt an ID that literally contains the display spelling of the space in this ID.
+pub(crate) fn duplicate_hosts() -> [HostView; 2] {
+    let refused = host(
+        2,
+        "ssh",
+        HostStateView::Duplicate {
+            twin: 3,
+            identity: "id 9".into(),
+        },
+    );
+    let mut other = aliased(
+        host(3, "ssh", connecting(1, None)),
+        "gpu-1",
+        "dev@gpu.invalid",
+    );
+    other.identity = Some("id 9".into());
+    [refused, other]
+}
+
+/// Exercise the same changes in Hosts and both cards. Only the host list changes, so an
+/// open view following just the refused entry or the run would keep giving stale advice.
+/// The session card replaces all connection detail with the refresh failure on the last push.
+pub(crate) fn check_duplicate_changes(
+    fake: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    read: impl Fn(&mut VisualTestContext) -> String,
+) {
+    let confirmed = read(cx);
+    assert!(
+        confirmed.contains("id<U+0020>9")
+            && confirmed.contains("gpu-1")
+            && confirmed.contains("remove whichever entry"),
+        "{confirmed}"
+    );
+    let [_, mut former] = duplicate_hosts();
+    former.identity = Some("id<U+0020>9".into());
+    let mut current = host(4, "tensorlake", connecting(1, None));
+    current.name = "sandbox-2".into();
+    current.identity = Some("id 9".into());
+    let mut push = |order: &[&str], changed: &[HostView], remove: Vec<String>| {
+        fake.push(CollectionChanges {
+            collection: Collection::Hosts,
+            meta: meta(order),
+            upsert: hosts(changed).entries,
+            remove,
+        });
+        test_support::settle(cx);
+        read(cx)
+    };
+    let unconfirmed = push(&["2", "3"], &[former], vec![]);
+    assert!(
+        unconfirmed.contains("when Farhelm tried to connect")
+            && unconfirmed.contains("Retry")
+            && !unconfirmed.contains("remove")
+            && !unconfirmed.contains("gpu-1"),
+        "{unconfirmed}"
+    );
+    let replaced = push(&["2", "3", "4"], &[current], vec![]);
+    assert!(
+        replaced.contains("sandbox-2")
+            && replaced.contains("remove this entry")
+            && !replaced.contains("gpu-1"),
+        "{replaced}"
+    );
+    assert_eq!(push(&["2", "3"], &[], vec!["4".into()]), unconfirmed);
+
+    // A metadata-only failure leaves the matching entry visible without confirming its claim.
+    let [_, other] = duplicate_hosts();
+    assert_eq!(push(&["2", "3"], &[other], vec![]), confirmed);
+    fake.push(CollectionChanges {
+        collection: Collection::Hosts,
+        meta: CollectionMeta {
+            availability: Availability::Unavailable {
+                error: "registry locked".into(),
+            },
+            ..meta(&["2", "3"])
+        },
+        upsert: vec![],
+        remove: vec![],
+    });
+    test_support::settle(cx);
+}
+
 /// The host progress collection holding `runs`, each under its host's id.
 pub(crate) fn progress(runs: &[ProvisioningView]) -> CollectionState {
     collection(Collection::HostProgress, runs, |run| run.host_id)
@@ -742,6 +826,22 @@ fn the_headings_add_button_opens_add_host_and_escape_returns_focus_where_it_was(
 }
 
 // ---- Disclosure ----------------------------------------------------------------------------------------------------
+
+/// A retained row can still show the ID that caused the refusal. It can't tell the
+/// user which other entry to remove when a refresh failed.
+#[gpui::test]
+fn duplicate_details_follow_the_current_host_list(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = open_panel(cx, vec![hosts(&duplicate_hosts())]);
+    test_support::click(cx, "host-details-toggle");
+    check_duplicate_changes(&mut fake, cx, |cx| details(&frame(cx), 2).join(" "));
+    assert_eq!(
+        details(&frame(cx), 2),
+        [
+            "Another entry had this Farhelm ID (id<U+0020>9) when Farhelm tried to connect.",
+            "Choose Retry from this host's menu in Hosts to check again.",
+        ]
+    );
+}
 
 /// Why this matters: Details is how the user sees the evidence and remedies behind every phase (R-NBDPZ: it "reveals
 /// the version, identity, session count, remedies, diagnostics ... under every row"), it starts off and is never saved,

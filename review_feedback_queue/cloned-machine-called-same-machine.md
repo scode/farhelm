@@ -1,33 +1,25 @@
-# A cloned machine is said to be the same machine as the original, and no advice helps
+# A cloned machine needs its own Farhelm ID
 
 Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 
 ## TLDR
 
-A user clones a virtual machine that is already in their host list and wants to use both. Add now explains that the host
-IDs match. An existing entry that reaches the copy still says that its address "points to the same machine" as the
-original. That is false. The advice is to remove the original, which is a working host, or to change the address, which
-is already right. Update is refused for the same reason. Nothing says that a copied disk is the likely cause or how to
-give the copy its own ID.
+A user who clones a virtual machine may want to keep both machines in Hosts. Farhelm explains that the IDs match.
+Changing an address or removing an entry does not let the user connect to both machines when both addresses are right.
 
 ## Details
 
 Suggested bucket: `other`. The dead end is complete, but cloning a machine that already ran Farhelm is uncommon.
 
-`ensure_host_identity` (`crates/farhelm-supervisor/src/store.rs:6794`) returns a stored ID and creates one only when
-none is stored, so a copied state folder keeps it. The sentence is at
-`crates/gui/farhelm-gui/src/hosts/identity/phase.rs:586-598` and the advice at 724-732. Farhelm empties this state for
-its own sandbox snapshots, but no guidance for ordinary SSH hosts was found in the contracts or on the website. Reading
-the code, the way out is to stop Farhelm on the copy, delete its data folder there and start it again.
+`ensure_host_identity` in `crates/farhelm-supervisor/src/store.rs` returns a stored ID and creates one only when none is
+stored, so a copied state folder keeps it. Farhelm clears this state for its own sandbox snapshots.
 
-Fix: say what is known, "This address answers with the same Farhelm ID as <original>", add a sentence for a copied
-machine with the steps, and describe the case on the website's hosts page.
+What remains is to establish a safe way to give the copy its own ID and explain it to users of ordinary SSH hosts. The
+original review inferred a workaround involving deletion of data on the copy. It did not test that workaround or
+establish what the user would lose.
 
-Confidence: confirmed from source for the copied ID, the refusals and the wording. The way out was read from the code
-and not tried.
+Confidence: confirmed from source for the copied ID and the refusals.
 
-Possible cover: R-JWFRY specifies the duplicate state and its two remedies and R-VDHBP the ID. Neither mentions copies.
-The plan `host-settings-keep-edits` changes this advice by kind of host and keeps it for two SSH entries.
+Possible cover: R-JWFRY describes a duplicate and R-VDHBP the ID. Neither explains how to keep both machines.
 
-This came from the whole-product user-experience review at the reviewed commit. It rests on reading the source; nothing
-was built or run.
+This came from the whole-product user-experience review at the reviewed commit. It rests on reading the source.

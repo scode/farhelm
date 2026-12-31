@@ -36,6 +36,10 @@ nothing here is a current rule.
 
 ## Registry
 
+- 2026-12-30 (R-SKZ9H, R-K156Q) The maintainer confirmed that a duplicate records a match at the time of the check. The
+  other entry can adopt another ID while the refusal stays on screen. The guidance therefore needs a current match
+  (R-JWFRY). See plan `host-identity-and-retry-guidance`.
+
 - undated (R-FMHRZ, R-R1B7Z, R-Y5ZYK): the first draft of the multi-host registry (PLAN_M6.md item 3, archived under
   lore/) made the local registry row optional; review caught that a row-less local host would have nowhere to cache
   into, breaking the promise that stale sessions survive a down host; source: I0514.2.

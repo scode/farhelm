@@ -21,7 +21,7 @@ pub(crate) mod tests;
 
 use farhelm_helm_client::Collections;
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
-use farhelm_proto::ui_channel::{HostView, SessionRow};
+use farhelm_proto::ui_channel::{Availability, Collection, HostView, SessionRow};
 use gpui::{App, ElementId, Pixels, Styled, Svg, svg};
 
 use crate::assets::Icon;
@@ -38,6 +38,25 @@ pub(crate) const LOCAL_NAME: &str = "this machine";
 /// resource name ([`row_name`]).
 pub(crate) fn display_name(host: &HostView) -> HostText {
     named(&host.name, host.is_local())
+}
+
+/// Look up the other entry that currently has a reported Farhelm ID on record (R-JWFRY).
+/// The entry named in a frozen Duplicate may have adopted another ID since the refusal.
+/// A failed refresh leaves the old rows visible but can't confirm anyone's claim.
+pub(crate) fn duplicate_holder<'a>(
+    collections: &'a Collections,
+    refused: i64,
+) -> impl Fn(&str) -> Option<&'a HostView> {
+    move |identity| {
+        let meta = collections.meta(Collection::Hosts)?;
+        if !matches!(meta.availability, Availability::Available) {
+            return None;
+        }
+        meta.order
+            .iter()
+            .filter_map(|key| collections.get::<HostView>(key))
+            .find(|other| other.id != refused && other.identity.as_deref() == Some(identity))
+    }
 }
 
 /// A recipe's recorded place or a previous container listing can outlive

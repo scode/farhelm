@@ -19,6 +19,14 @@ where a later entry describes one of those decisions at more length, it repeats 
   `--prompt-file` opens the exact local path and requires UTF-8 text. Errors can display distinct names alike. Source is
   the review of `agent-cli-errors-and-help` in `efforts/user-experience-tweaks.md`.
 
+## Duplicate host entries
+
+- 2026-12-30 (R-JWFRY, R-0JSSM, R-X4HJ6) The maintainer confirmed that matching Farhelm IDs alone can't tell us whether
+  two entries reach the same machine. The earlier advice could cost the user the working entry and its settings. Check
+  who still holds the ID before naming an entry. For two SSH entries, let the user decide which to keep. The December 26
+  recovery still applies when an extra SSH entry holds the built-in entry's ID. Remove the extra entry and choose Retry
+  on the built-in entry. See plan `host-identity-and-retry-guidance`.
+
 ## Dismissing tab close messages
 
 - 2026-12-30 (R-W9PAV, R-6V6DF) A double-click on Dismiss could reach a terminal or another control after the line

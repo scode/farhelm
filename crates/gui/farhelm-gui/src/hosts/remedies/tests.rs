@@ -65,9 +65,8 @@ fn work(cx: &mut VisualTestContext) -> Option<Work> {
     })
 }
 
-/// R-JWFRY: an entry that reaches a machine another entry holds asks the user to remove that entry or
-/// change this one's destination "and then press Retry"; the old menu offered Retry in every phase, first, as the
-/// button it replaced. Specified: a duplicate `build-box`'s menu starts on Retry ("Try the connection again"); choosing
+/// A duplicate stays frozen until the user retries, even after the ID is free (R-JWFRY).
+/// A duplicate `build-box`'s menu starts on Retry ("Try the connection again"). Choosing
 /// it closes the menu and sends `POST /api/hosts/2/retry` without a body under the host's key; the helm's empty answer
 /// opens nothing and leaves focus on the row's toggle. A refusal belongs in the host refusal dialog, focused, as
 /// opposed to a row line the user may not see, and it leaves their Details choice alone (the old "a refused

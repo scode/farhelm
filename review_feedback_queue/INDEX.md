@@ -1806,10 +1806,6 @@ consequences.
   directly on the host are refused with "names an install no host here has", although the same host is listed and
   connected. Its recent folders and setups are gone too. Neither effect was disclosed.
 
-- [`duplicate-advice-omits-removing-this-entry.md`](duplicate-advice-omits-removing-this-entry.md) — When two entries
-  reach one machine, the red duplicate row tells the user to remove the other, working entry or change this address; it
-  never says that this extra entry can simply be removed.
-
 - [`menu-actions-hide-sign-in-question.md`](menu-actions-hide-sign-in-question.md) — Choosing Retry on a host that needs
   sign-in starts the same sign-in as the Sign in button but never opens the password box, so the question can expire
   unseen after two minutes; Adopt and Take over behave the same.
@@ -1830,8 +1826,8 @@ consequences.
   ("Reconnect to this host now") reuses the dead SSH connection and times out for up to about a minute, although a fresh
   connection would work at once.
 
-- [`cloned-machine-called-same-machine.md`](cloned-machine-called-same-machine.md) — Hosts describes two entries with a
-  shared ID as one machine. People who cloned a disk need a way to keep both machines usable.
+- [`cloned-machine-called-same-machine.md`](cloned-machine-called-same-machine.md) — People who cloned a disk need a way
+  to keep both machines usable when they share a Farhelm ID.
 
 - [`retry-on-suspended-host-promises-reconnect.md`](retry-on-suspended-host-promises-reconnect.md) — On a suspended
   sandbox or container the first item in the host menu is Retry, "Reconnect to this host now"; it only checks again,
@@ -4134,9 +4130,6 @@ consequences.
 - [`trailing-container-update-old-address.md`](trailing-container-update-old-address.md) — Even after an address
   correction succeeds during download, the pending Update can still contact the obsolete address and fail while the
   container is reachable at its new address.
-
-- [`trailing-duplicate-host-removal-advice.md`](trailing-duplicate-host-removal-advice.md) — After another host adopts a
-  different identity, Update can still suggest removing that host to resolve a duplicate.
 
 - [`trailing-update-old-supervisor-disconnect.md`](trailing-update-old-supervisor-disconnect.md) — An update can say it
   worked even though the supervisor that answered was still the old version.
