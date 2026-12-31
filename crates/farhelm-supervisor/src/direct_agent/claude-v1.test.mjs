@@ -53,11 +53,23 @@ export function query({ prompt, options }) {
             [0,{type:"thinking",thinking:"private"},{type:"thinking_delta",thinking:"private"}],
             [1,{type:"text",text:""},{type:"text_delta",text:"hello"}],
             [2,{type:"tool_use",input:"private"},{type:"input_json_delta",partial_json:"private"}],
-            [3,{type:"text",text:"world"},{type:"text_delta",text:"!"}]
+            [3,{type:"text",text:"world"},{type:"text_delta",text:"!"}],
+            [4,{type:"thinking",thinking:""},{type:"signature_delta",signature:"private"}]
           ]) {
             yield {type:"stream_event",uuid:"s"+index,event:{type:"content_block_start",index,content_block}};
             yield {type:"stream_event",uuid:"d"+index,event:{type:"content_block_delta",index,delta}};
           }
+          yield {type:"stream_event",uuid:"s5",event:{type:"content_block_start",index:5,
+            content_block:{type:"redacted_thinking",data:"private"}}};
+          continue;
+        }
+        if (message.message.content === "completed blocks") {
+          yield {type:"assistant",uuid:"a",message:{id:"m",content:[
+            {type:"thinking",thinking:"private",signature:"private"},
+            {type:"text",text:"first"},
+            {type:"redacted_thinking",data:"private"},
+            {type:"text",text:"second"}
+          ]}};
           continue;
         }
         if (message.message.content === "edits") {
@@ -698,7 +710,7 @@ test("separate progress and single-result tool evidence", { timeout: 5000 }, asy
 // Leave gaps for other blocks without copying their private payloads.
 test("only reply text crosses the partial message stream", { timeout: 5000 }, async (t) => {
   const f = await scenario(t, "blocks");
-  for (const [index, start, delta] of [[0], [1, "", "hello"], [2], [3, "world", "!"]]) {
+  for (const [index, start, delta] of [[0], [1, "", "hello"], [2], [3, "world", "!"], [4]]) {
     for (const [kind, uuid, text] of [
       ["content_block_start", "s" + index, start],
       ["content_block_delta", "d" + index, delta],
@@ -708,6 +720,28 @@ test("only reply text crosses the partial message stream", { timeout: 5000 }, as
       assert.deepEqual((await f.next()).event, expected);
     }
   }
+  // The opening itself can carry the entire opaque payload.
+  assert.deepEqual(await f.next(), {
+    v: 1,
+    type: "event",
+    event: { type: "stream_event", uuid: "s5", kind: "content_block_start", index: 5 },
+  });
+});
+
+// A completed message can arrive without any partials. Check the whole
+// frame so moving a private block outside the reply still fails the test.
+test("completed replies omit thinking, signatures and redacted data", { timeout: 5000 }, async (t) => {
+  const f = await scenario(t, "completed blocks");
+  assert.deepEqual(await f.next(), {
+    v: 1,
+    type: "event",
+    event: {
+      type: "assistant",
+      uuid: "a",
+      message_id: "m",
+      blocks: [{ type: "text", text: "first" }, { type: "text", text: "second" }],
+    },
+  });
 });
 
 // The assistant announces a tool before asking permission. A display
