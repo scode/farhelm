@@ -6,13 +6,46 @@
 use super::{Effects, INVALID, NoticeKind, valid};
 use crate::direct_agent::transcript::{clamp_label, fit_body, wire_path};
 use farhelm_proto::direct_agent::{
-    DirectAgentOutput as Event, ToolBody, ToolKind, ToolLocation, ToolOutcome,
+    DirectAgentOutput as Event, PatchKind, PatchStatus, ToolBody, ToolDiffTotals, ToolKind,
+    ToolLocation, ToolOutcome,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 
 const LIMIT: usize = 256;
+
+/// A structured result can describe an edit that differs from the
+/// input. Never reconstruct the file or fall back to the request.
+/// Only the adapter saw the whole patch if it cut the result to fit.
+fn file_change(change: &Value, status: PatchStatus) -> Option<(ToolBody, Option<ToolDiffTotals>)> {
+    let path = wire_path(change["path"].as_str()?)?;
+    let patch = change["patch"].as_str()?.to_owned();
+    let kind = if change["create"].as_bool()? {
+        PatchKind::Add
+    } else {
+        PatchKind::Update { move_path: None }
+    };
+    let truncated = change["truncated"].as_bool()?;
+    let totals = if truncated {
+        Some(ToolDiffTotals {
+            added: change["added"].as_u64()?,
+            removed: change["removed"].as_u64()?,
+        })
+    } else {
+        None
+    };
+    Some((
+        ToolBody::Patch {
+            path,
+            kind,
+            patch,
+            status,
+            truncated,
+        },
+        totals,
+    ))
+}
 
 /// Keep only what a later result needs. The command, paths and
 /// output live in the transcript and can age out independently.
@@ -293,7 +326,33 @@ impl Tools {
                 });
             }
         }
+        let mut whole_patch = None;
+        if !multiple
+            && matches!(c.name.as_str(), "Edit" | "Write")
+            && (!failed || b.get("file_change").is_some())
+        {
+            let status = if failed {
+                PatchStatus::Failed
+            } else if pending {
+                PatchStatus::Proposed
+            } else {
+                PatchStatus::Applied
+            };
+            // A plugin can strip the patch even on success. A failed
+            // call normally has just an error and no change to show.
+            if let Some((patch, totals)) = file_change(&b["file_change"], status) {
+                parts.push(patch);
+                whole_patch = totals;
+            } else {
+                parts.push(ToolBody::Text {
+                    text: "[file changes unavailable]".into(),
+                });
+            }
+        }
         let (body, diff_totals, omitted_parts) = fit_body(parts);
+        // There is at most one patch. Counting its excerpt would
+        // lose changes beyond the adapter's own cut.
+        let diff_totals = whole_patch.or(diff_totals);
         if pending && !failed {
             if !multiple {
                 let key = match c.name.as_str() {
@@ -402,6 +461,118 @@ impl Tools {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A staged write never claims the file changed. Only the
+    /// matching file tool gets a patch, and even a short excerpt
+    /// retains the counts from before the adapter's cut.
+    #[farhelm_testtrace::test]
+    fn edit_results_keep_their_status_and_counts() {
+        for (name, staged, failed, status) in [
+            ("Write", true, false, Some(PatchStatus::Proposed)),
+            ("Edit", false, false, Some(PatchStatus::Applied)),
+            ("Edit", false, true, Some(PatchStatus::Failed)),
+            ("mcp__server__Edit", false, false, None),
+        ] {
+            let mut tools = Tools::default();
+            let mut out = Effects::default();
+            tools
+                .start(1, "a", &json!({"id":"e","name":name}), &mut out)
+                .unwrap();
+            tools
+                .result(
+                    1,
+                    &json!({"tool_use_id":"e","staged":staged,"is_error":failed,
+                "file_change":{"path":"/a","create":name=="Write","patch":"excerpt",
+                "truncated":true,"added":12,"removed":0}}),
+                    false,
+                    &mut out,
+                )
+                .unwrap();
+            let (body, totals) = match out.events.last().unwrap() {
+                Event::ToolCallUpdated {
+                    body: Some(body),
+                    diff_totals,
+                    ..
+                } if staged => (body, diff_totals),
+                Event::ToolCallFinished {
+                    body: Some(body),
+                    diff_totals,
+                    ..
+                } if !staged => (body, diff_totals),
+                event => panic!("unexpected edit event {event:?}"),
+            };
+            assert_eq!(tools.open.len(), usize::from(staged));
+            if let Some(expected) = status {
+                assert_eq!(
+                    *totals,
+                    Some(ToolDiffTotals {
+                        added: 12,
+                        removed: 0
+                    })
+                );
+                assert!(
+                    matches!(body.as_slice(), [ToolBody::Patch { path, kind, patch, status, truncated:true }]
+                    if *status == expected && path == "/a" && patch == "excerpt"
+                        && matches!(kind, PatchKind::Add) == (name == "Write"))
+                );
+            } else {
+                assert!(body.is_empty() && totals.is_none());
+            }
+        }
+    }
+
+    /// Report missing previews after a plugin rewrite. Neither a
+    /// plain error nor an ambiguous result claims a file changed.
+    #[farhelm_testtrace::test]
+    fn unavailable_edit_preview() {
+        let mut tools = Tools::default();
+        let mut out = Effects::default();
+        let patch = json!({"path":"/a","create":true,"patch":"new","truncated":false});
+        for (id, extra) in [
+            ("missing", json!({})),
+            ("omitted", json!({"file_change":{"omitted":true}})),
+            ("failed", json!({"is_error":true})),
+            ("multiple", json!({"file_change":patch})),
+            ("whole", json!({"file_change":patch})),
+        ] {
+            tools
+                .start(1, "a", &json!({"id":id,"name":"Write"}), &mut out)
+                .unwrap();
+            let mut result = extra;
+            result["tool_use_id"] = json!(id);
+            tools
+                .result(1, &result, id == "multiple", &mut out)
+                .unwrap();
+            if id == "multiple" {
+                assert!(matches!(
+                    out.events.last(),
+                    Some(Event::ToolCallStarted { .. })
+                ));
+                continue;
+            }
+            let Some(Event::ToolCallFinished {
+                body: Some(body),
+                diff_totals: None,
+                ..
+            }) = out.events.last()
+            else {
+                panic!("expected a finish without totals for {id}");
+            };
+            match id {
+                "whole" => assert!(matches!(
+                    body.as_slice(),
+                    [ToolBody::Patch {
+                        truncated: false,
+                        ..
+                    }]
+                )),
+                "failed" => assert!(body.is_empty()),
+                _ => assert!(
+                    matches!(body.as_slice(), [ToolBody::Text { text }] if text == "[file changes unavailable]")
+                ),
+            }
+        }
+    }
 
     /// Ambiguous receipts affect one display row. Repeating the
     /// first receipt mustn't make it trustworthy again.

@@ -2803,6 +2803,11 @@ membership change or an orphan cleanup to finish that call. Use the notification
 conflicting receipts unlinked. A late notification for the original run can finish the call without changing the resumed
 task's status.
 
+For Edit and Write show only the result's own patch or the reported contents of a new file. A staged change is proposed.
+Never use a Git diff, the previous file or the requested input as evidence of what changed. Keep whole counts through an
+adapter cut (R-BGGMT). Mark a missing preview on a successful single result. A missing patch can mean the comparison
+timed out.
+
 For Codex, match root items by turn and item, even between turns or after another turn has started. The prompt record
 handles echoes of the user's own submissions (R-ACCKR). Only a matching open item takes a delta. An `agentMessage`
 snapshot replaces the preview, including any questions. An unchanged completion with a complete preview adds no text and
@@ -2933,6 +2938,8 @@ test:claude/tasks.rs::bounded_task_activity, test:claude/replies.rs::completions
 test:claude/replies.rs::fallback_withdraws_only_named_replies, test:claude/mod.rs::unfinished_reply_precedes_turn_end,
 test:claude/tools.rs::reused_call_after_adoption, test:claude/tools.rs::background_flags_belong_to_the_tool,
 test:claude/tools.rs::foreground_agent_report, test:claude/tools.rs::agent_completion_without_text,
+test:claude/tools.rs::edit_results_keep_their_status_and_counts, test:claude/tools.rs::unavailable_edit_preview,
+test:claude-v1.test.mjs::file changes stay with one result and retain counts across cuts,
 test:claude/mod.rs::background_receipt_across_adoption, test:claude/tasks.rs::task_links_are_run_scoped,
 test:claude/tools.rs::withdraw_open_calls_by_message, test:claude/tools.rs::ambiguous_results_and_refused_agent,
 test:claude/mod.rs::root_tool_survives_until_gap_or_exit,

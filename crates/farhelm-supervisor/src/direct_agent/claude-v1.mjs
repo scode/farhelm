@@ -337,6 +337,60 @@ function agentReport(output) {
   return { agent_id: id, ...resultText(blocks, { left: 48 * 1024 }) };
 }
 
+/** Only the edit's own hunks describe this operation. A git diff can
+ * include earlier changes. Count before cutting, even if a single
+ * line exhausts the frame's remaining display allowance. */
+function fileChange(output) {
+  const { filePath: path, structuredPatch: hunks } = output;
+  if (!Array.isArray(hunks)) return undefined;
+  const omitted = { omitted: true };
+  if (typeof path !== "string" || !path || !path.isWellFormed() ||
+    path.includes("\0") || Buffer.byteLength(path) > 4096) return omitted;
+
+  // Alongside 96 Ki of output and 48 Ki of report, even six bytes
+  // per code unit leaves room for the path and envelope.
+  const room = 16 * 1024;
+  let patch = "";
+  let truncated = false;
+  let added = 0;
+  let removed = 0;
+  function append(text) {
+    if (text.length > room - patch.length) truncated = true;
+    patch += text.slice(0, room - patch.length);
+  }
+
+  const create = output.type === "create";
+  if (create) {
+    // A plugin can leave rebuilt text on a partial result. Require
+    // the new file's explicit absence of a previous version too.
+    if (output.originalFile !== null || typeof output.content !== "string" || !output.content.isWellFormed()) return omitted;
+    append(output.content);
+    for (let i = 0; i < output.content.length; i++) {
+      if (output.content[i] === "\n") added++;
+    }
+    if (output.content && !output.content.endsWith("\n")) added++;
+  } else {
+    // An empty list can mean Claude timed out computing the diff.
+    if (!hunks.length) return omitted;
+    for (const h of hunks) {
+      if (!Array.isArray(h?.lines)) return omitted;
+      const { oldStart, oldLines, newStart, newLines } = h;
+      if (![oldStart, oldLines, newStart, newLines].every((n) => Number.isSafeInteger(n) && n >= 0)) return omitted;
+      append("@@ -" + oldStart + "," + oldLines + " +" + newStart + "," + newLines + " @@\n");
+      for (const line of h.lines) {
+        if (typeof line !== "string" || !line.isWellFormed() || line.includes("\n")) return omitted;
+        if (line.startsWith("+")) added++;
+        else if (line.startsWith("-")) removed++;
+        append(line);
+        append("\n");
+      }
+    }
+  }
+  // A cut between surrogate halves mustn't invent a character.
+  if (!patch.isWellFormed()) patch = patch.slice(0, -1);
+  return { path, create, patch, truncated, added, removed };
+}
+
 /** The SDK puts one structured output on the envelope. There's no
  * join key for it when the message answers several calls. Even on
  * a single result the supervisor needs the matching tool name to
@@ -345,6 +399,7 @@ function resultFlags(output) {
   if (!output || typeof output !== "object") return {};
   return {
     agent_report: agentReport(output),
+    file_change: fileChange(output),
     interrupted: typeof output.interrupted === "boolean" ? output.interrupted : undefined,
     background: typeof output.backgroundTaskId === "string" && output.backgroundTaskId.length > 0 ? true : undefined,
     background_task_id: resultId(output.backgroundTaskId),
