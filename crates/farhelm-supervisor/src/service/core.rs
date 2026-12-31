@@ -4638,11 +4638,9 @@ enum FailedStart {
 /// UI: the helm runs on the user's machine, and expanding there would
 /// substitute the wrong home for a remote host.
 ///
-/// `~user` forms are refused rather than expanded — resolving other
-/// users' homes is a separate feature nobody asked for — and `~` with no
-/// home to expand against (no seam, no usable `$HOME`) is refused with a
-/// message naming the real problem instead of falling through to a
-/// baffling "not absolute" error.
+/// Refuse `~user` here so the caller gets the supported spellings.
+/// If `~` itself can't expand, name the problem with HOME before the path
+/// reaches the ordinary relative-path check.
 pub(super) fn expand_tilde_cwd<'a>(
     cwd: &'a str,
     home: Option<&Path>,
@@ -4667,8 +4665,7 @@ fn expand_tilde_path<'a>(
                     ErrorKind::InvalidRequest,
                     format!(
                         "{subject} {path} looks like a ~user path, which is not \
-                         supported; use ~ or ~/path (expanded against the supervisor's own \
-                         home) or an absolute path"
+                         supported; use ~ or ~/path or an absolute path"
                     ),
                 )
                 .into());
@@ -4696,10 +4693,8 @@ fn expand_tilde_path<'a>(
                 ),
             )
         })?;
-    // A relative home would expand `~/x` into another relative path, and
-    // `ensure_cwd_usable` would then blame the CALLER for a host
-    // misconfiguration ("working directory is not absolute: home/x").
-    // Refusing here keeps the diagnosis pointed at the real problem.
+    // If HOME were "home", expanding `~/x` to `home/x` would make a
+    // misconfigured host look like a mistake in the caller's path.
     if !Path::new(home).is_absolute() {
         return Err(RequestError::new(
             ErrorKind::Internal,
@@ -4716,45 +4711,40 @@ fn expand_tilde_path<'a>(
     Ok(Cow::Owned(format!("{}/{rest}", home.trim_end_matches('/'))))
 }
 
+/// Browse and launch both get the path after home expansion. The GUI
+/// recognizes filesystem failures by their wording (R-9K7JW), so keep
+/// the advice for a relative path distinct from those failures.
+fn relative_cwd_error(cwd: &str) -> RequestError {
+    let reason = if cwd.is_empty() {
+        "The folder path is empty".to_owned()
+    } else {
+        format!("The folder path “{cwd}” is relative")
+    };
+    RequestError::new(
+        ErrorKind::InvalidRequest,
+        format!("{reason}. Use ~, ~/path, or an absolute path starting with /."),
+    )
+}
+
 /// Require a directory the agent or tab can enter before starting a terminal.
 /// Create, Restart and tab open share this preflight so their refusal names
 /// the folder in the same terms. The host still has to enter it at launch:
 /// permissions or the path may change after admission.
 ///
-/// Shared rather than duplicated specifically so restart's refusal is the
-/// SAME refusal create's is, down to the wording and the `ErrorKind`: a
-/// directory that has since been removed is the ordinary way this fails
-/// for a restart, and a user who has seen the create-time message should
-/// not have to recognize a second phrasing of it.
+/// If a folder disappears after Create, Restart should give the same
+/// refusal as Create, down to the wording and the `ErrorKind`.
 ///
 /// Every classification below preserves the distinction between a bad
 /// caller precondition and a host I/O failure. Calling both "does not
 /// exist" sends users looking for a typo when the real problem is
 /// permission, a symlink loop, or a failing filesystem.
 ///
-/// `cwd` must be absolute. A relative path, if accepted, would be stored
-/// durably and handed to the terminal host, which resolves it against the SUPERVISOR
-/// DAEMON's own working directory, not the client's — so its meaning would
-/// shift with wherever the daemon happens to have been started, and
-/// re-shift on every daemon restart. That has already produced a real
-/// failure mode: a session created with a relative cwd would resolve fine
-/// as long as the daemon kept its original working directory, then either
-/// fail to restart with "does not exist" or, worse, silently relaunch the
-/// agent in the wrong directory once the daemon was restarted from
-/// elsewhere. Rejecting relative paths up front — for both create and
-/// restart, since this check is shared — also catches cwds that were
-/// stored before this check existed. A `~`-prefixed cwd never reaches
-/// this check on the create path: [`expand_tilde_cwd`] has already turned
-/// it into an absolute path (or refused it) by the time validation runs.
+/// A relative path could name a different directory after the supervisor
+/// restarts (R-JH3ZF). Check here so Restart catches old stored paths too.
+/// On create, [`expand_tilde_cwd`] has already expanded or refused `~`.
 async fn ensure_cwd_usable(cwd: &str) -> anyhow::Result<()> {
     if !std::path::Path::new(cwd).is_absolute() {
-        return Err(RequestError::new(
-            ErrorKind::InvalidRequest,
-            format!(
-                "working directory is not absolute: {cwd} (a relative path would resolve against the supervisor process, not the client)"
-            ),
-        )
-        .into());
+        return Err(relative_cwd_error(cwd).into());
     }
     let cwd = cwd.to_owned();
     tokio::task::spawn_blocking(move || check_cwd_access(&cwd))
@@ -7060,13 +7050,7 @@ impl Supervisor {
     /// has different lifecycle and cancellation rules.
     fn ensure_browse_cwd_usable(cwd: &str) -> anyhow::Result<()> {
         if !Path::new(cwd).is_absolute() {
-            return Err(RequestError::new(
-            ErrorKind::InvalidRequest,
-            format!(
-                "working directory is not absolute: {cwd} (a relative path would resolve against the supervisor process, not the client)"
-            ),
-        )
-        .into());
+            return Err(relative_cwd_error(cwd).into());
         }
         match std::fs::metadata(cwd) {
             Ok(metadata) if metadata.is_dir() => Ok(()),
@@ -21269,6 +21253,28 @@ pub(crate) mod tests {
         );
     }
 
+    /// Browse and launch have separate filesystem checks. A spelling
+    /// mistake must get the same remedy from both, even with no path to quote.
+    #[farhelm_testtrace::test]
+    async fn browse_and_launch_refuse_relative_and_empty_folders_alike() {
+        for (cwd, reason) in [
+            ("", "The folder path is empty"),
+            ("src", "The folder path “src” is relative"),
+        ] {
+            for error in [
+                Supervisor::ensure_browse_cwd_usable(cwd).unwrap_err(),
+                ensure_cwd_usable(cwd).await.unwrap_err(),
+            ] {
+                let refusal = error.downcast_ref::<RequestError>().unwrap();
+                assert_eq!(refusal.kind, ErrorKind::InvalidRequest);
+                assert_eq!(
+                    refusal.message,
+                    format!("{reason}. Use ~, ~/path, or an absolute path starting with /.")
+                );
+            }
+        }
+    }
+
     /// The `~` expansion contract, form by form (BUGS_BURNDOWN.md issue 1,
     /// R-A9P49's `~`-resolves-on-the-target-host rule).
     ///
@@ -21314,8 +21320,16 @@ pub(crate) mod tests {
             user_form.contains("~other") && user_form.contains("not"),
             "a ~user refusal must name the path and say it is unsupported: {user_form}"
         );
-        // `~other/sub` is the same refusal, not a partial expansion.
         assert!(expand("~other/sub").is_err());
+
+        // The same path can name an executable. Folder advice would
+        // point the user at the wrong field.
+        let command =
+            expand_tilde_path("custom agent command", "~other/sub", Some(home)).unwrap_err();
+        assert_eq!(
+            command.to_string(),
+            "custom agent command ~other/sub looks like a ~user path, which is not supported; use ~ or ~/path or an absolute path"
+        );
 
         let no_home = expand_tilde_cwd("~", None).unwrap_err();
         assert_eq!(

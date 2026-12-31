@@ -118,8 +118,9 @@ impl FieldList {
         true
     }
 
-    /// Track the relative box where the list should open across its full width. The folder uses its input box and
-    /// the command field uses the row it shares with Close. Give the tracker its own key.
+    /// Track the box where the list should open across its full width. Folder normally uses the input.
+    /// While a local warning is visible it includes the warning below and Browse to the right.
+    /// Command uses the row it shares with Close. Give the tracker its own key.
     pub(super) fn track_anchor(
         &mut self,
         key: &'static str,

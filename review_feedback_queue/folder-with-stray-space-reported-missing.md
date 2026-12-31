@@ -12,9 +12,9 @@ the same way, though there the backslash is at least visible.
 
 ## Details
 
-The launcher sends the field's text unchanged, both for the check while typing
+For paths beginning with `/` or `~/`, the launcher sends the field's text unchanged, both for the check while typing
 (crates/gui/farhelm-gui/src/launcher/view/folder_check.rs:104-190) and for the launch. The host changes only a leading
-"~" (`expand_tilde_path`, crates/farhelm-supervisor/src/service/core.rs:4297) and then looks the path up exactly
+`~` (`expand_tilde_path`, crates/farhelm-supervisor/src/service/core.rs:4297) and then looks the path up exactly
 (`check_cwd_access`, line 4420). The text field removes a copied line end
 (crates/gui/farhelm-gui/src/components/text_input.rs:1411-1430), but its comment says that a space the text really ends
 with stays. The warning does not repeat the path, so there is nothing to compare. The Default checkout folder setting,
@@ -22,8 +22,8 @@ by contrast, is trimmed when it is saved.
 
 Folder names that really end in a space are legal, so a fix should not simply cut spaces off. It can try the exact path
 first and, if that is missing, the path without outer spaces. Or the warning can say "The path ends with a space." A
-leading space makes the path relative in the host's eyes and leads to the refusal in
-`relative-folder-refused-in-internal-words.md`.
+leading space now triggers a local warning that the path must start with / or ~/. A trailing space remains part of the
+folder name.
 
 R-6S59J and R-WEB5Y describe the warning and do not mention spaces.
 

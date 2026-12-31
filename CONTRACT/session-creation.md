@@ -231,8 +231,8 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 - R-EZ7S8: A quick launch whose templates or recent setups could not be read, or that was refused while applying a
   template, and opened New says why on one plain warning-colored line, as do errors that are not a refused launch; one
   dropped for its checkout folder gets the alert (R-Q8HQG).
-- R-6F1W6: A folder refusal also marks the folder field and says so under it, naming the host, for as long as the form
-  names that host, connection and folder.
+- R-6F1W6: A host's folder refusal also marks the folder field and says so under it, naming the host, for as long as the
+  form names that host, connection and folder.
 
 ## Rules
 
@@ -998,7 +998,8 @@ enforced_by: review
 
 ### R-6F1W6: Folder refusals mark the field
 
-This applies when the refusal says the folder does not exist, is not a directory or is not usable.
+This applies when the refusal says the folder does not exist, is not a directory or is not usable. A folder the launcher
+refuses itself is marked without a host (R-S6C04).
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/folder_check_tests.rs::a_folder_refusal_marks_the_field,
 test:crates/gui/farhelm-gui/src/launcher/folder_check_tests.rs::a_folder_refusals_mark_ends_with_the_connection

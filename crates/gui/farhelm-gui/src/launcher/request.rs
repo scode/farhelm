@@ -9,7 +9,8 @@
 //!
 //! Where a shared rule's own error is more precise than the reason (a wrapper prefix or custom flags that do not
 //! parse), the launcher's view shows that error beside the field itself, as the old app did; the reason here only says
-//! which field to fix. Two departures from the old order, both on purpose: a command the shared command-launch rule
+//! which field to fix. A folder spelling the launcher can reject gets the same remedy here and under Folder,
+//! after any wait for the default and before the tab's own checks. A command the shared command-launch rule
 //! refuses is refused here for New, Clone and Replace with too (the old app left it to the helm, which refuses the same
 //! way), and Restart with's "launch settings changed" check is a reason like the others rather than a check made only
 //! at the press. A resumable host can accept the press, unless its setup never finished (R-6J06Y). Its actual request
@@ -40,7 +41,9 @@
 use super::custom_registration::{CustomRegistration, deleted_refusal};
 use farhelm_helm_client::Collections;
 use farhelm_proto::conversation::validate_launch_conversation;
-use farhelm_proto::launcher::{LaunchCatalogModel, TemplateNameKind, compatible_efforts};
+use farhelm_proto::launcher::{
+    FolderPathIssue, LaunchCatalogModel, TemplateNameKind, check_folder_path, compatible_efforts,
+};
 use farhelm_proto::recipes::RecipeView;
 use farhelm_proto::session_requests::{
     CreateSessionBody, EnvironmentCreateBody, ReplaceSessionBody, RestartSessionBody,
@@ -324,7 +327,28 @@ impl From<Remedy> for Refusal {
     }
 }
 
+/// The field and the Launch refusal give the same remedy. A fixed example also works for input like `..`
+/// and keeps any host-supplied folder out of the app's words.
+pub(super) fn folder_path_message(issue: FolderPathIssue) -> &'static str {
+    match issue {
+        FolderPathIssue::Empty => "Choose a folder",
+        FolderPathIssue::Relative => "Start the folder with / or ~/, for example ~/projects/app",
+        FolderPathIssue::NamedHome => {
+            "~user isn't supported. Use ~, or start the folder with / or ~/"
+        }
+    }
+}
+
 impl LaunchDraft {
+    /// Judge the folder exactly as the launch would send it, even without a connection. A checkout or new
+    /// environment supplies its own path. New's placeholder can still change until its default settles (R-XH3G1).
+    pub(super) fn folder_path_issue(&self) -> Option<FolderPathIssue> {
+        if self.checkout.is_some() || self.target.is_some() || self.folder_default_waiting() {
+            return None;
+        }
+        check_folder_path(self.folder.value()).err()
+    }
+
     /// Why the draft's place cannot take a launch now: a new environment's reasons, which take the host's place since it
     /// has no host yet, or else the chosen host's. The first of [`Self::launch_refusal`]'s reasons, and the one the launcher
     /// puts before its own waits (a `gh:` query not yet picked).
@@ -367,6 +391,9 @@ impl LaunchDraft {
                 && !target.hosts.iter().any(|host| self.can_wake(host)))
         {
             return Some(FOLDER_DEFAULT_WAITING.into());
+        }
+        if let Some(issue) = self.folder_path_issue() {
+            return Some(folder_path_message(issue).into());
         }
         // Clone and Replace with seed both kinds of saved launch. Switching tabs leaves the other draft intact,
         // so only the choice that would actually be sent can prevent this launch.

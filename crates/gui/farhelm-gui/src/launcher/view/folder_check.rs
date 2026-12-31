@@ -1,14 +1,8 @@
-//! The folder check: whether the launcher's folder exists as a directory on its host, asked shortly after the host or
-//! the path stops changing, and said under the folder field when it does not; and the same marking for a launch the
-//! helm refused because of its folder.
+//! The launcher can refuse some paths on spelling alone (R-S6C04). Ask the draft on each draw so the field can
+//! explain the refusal even while typing, without waiting for a connection or sending a check that can only fail.
 //!
-//! R-6S59J: "In plain-folder mode on a connected host, the launcher checks the folder 150 ms after the host or path
-//! stops changing. A missing folder, or a path that is not a directory, marks the field and says so underneath, naming
-//! the host"; R-WEB5Y: the warning is advisory and never disables Launch; R-X1DWV: "Permission errors, timeouts, busy
-//! hosts and other inconclusive answers show none", and an answer for an earlier host, connection or path is discarded;
-//! and R-6F1W6: "a folder refusal also marks the folder field ... naming the host". Ported from the old launcher's
-//! `FolderProblem`, `FolderRefusal` and `BrowseAuthority` (`list/create_form.rs` at reference commit `24bc0580`).
-//! Here's the TLDR:
+//! Whether a folder exists is a separate, advisory check on the host (R-6S59J, R-WEB5Y, R-X1DWV). Ported from
+//! the old launcher's `FolderProblem`, `FolderRefusal` and `BrowseAuthority` (`list/create_form.rs` at `24bc0580`).
 //!
 //! - **Asked by a deadline.** Each frame works out what the folder is now on which connection ([`CheckKey`]); when that
 //!   differs from what was last asked about, a ticker deadline 150 ms out replaces the earlier one (dropping it cancels
@@ -25,7 +19,7 @@
 //!   error, which R-X1DWV lists as inconclusive, as the old check did; a launch refused that way still marks the
 //!   field. Matching words is acceptable here, unlike for consent, because the marking only
 //!   points at the field and authorizes nothing; if the words ever change, the launcher falls back to showing no mark.
-//! - **Advisory.** Nothing here refuses Launch; the supervisor still validates the folder at launch time, and a launch
+//! - **Advisory.** A host check cannot refuse Launch. The supervisor validates the folder at launch time, and a launch
 //!   it refuses for the folder is marked the same way (from the refusal's words) while the form still names the folder,
 //!   host and connection that launch went out on (R-6F1W6). Any edit drops the refusal
 //!   ([`Launcher::changed`](super::Launcher)); a reconnect keeps it beside Launch, but only a new check can mark the
@@ -43,6 +37,7 @@ use farhelm_proto::session_requests::{BrowseDirectoryBody, BrowseDirectoryReply}
 use farhelm_proto::ui_channel::HostStateView;
 use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, div};
 
+use super::super::request::folder_path_message;
 use super::Launcher;
 use super::latest::Latest;
 use crate::host_text::{HostSentence, HostText};
@@ -111,17 +106,15 @@ pub(super) struct FolderAnswer {
 pub(super) type FolderCheck = Latest<CheckKey, FolderAnswer>;
 
 impl Launcher {
-    /// What the folder check is about now: the chosen host on its current connection and the folder as it stands, or
-    /// `None` when there is nothing to check (no host, a host that is not connected, an empty folder).
+    /// The host check and any answer shown belong to the same connection and raw folder. Withdrawing the key
+    /// on a local refusal also keeps a stale host answer from marking a newly edited path.
     pub(super) fn check_key(&self, cx: &gpui::App) -> Option<CheckKey> {
         // A managed checkout's folder does not exist yet, and the helm previews it instead (`checkout`); nor does a new
         // environment's home, which is fixed.
-        if self.draft.checkout.is_some() || self.draft.target.is_some() {
-            return None;
-        }
-        // The folder exactly as the launch would send it, so the check and the launch ask about the same path.
-        let cwd = self.draft.folder.value();
-        if cwd.trim().is_empty() {
+        if self.draft.checkout.is_some()
+            || self.draft.target.is_some()
+            || self.draft.folder_path_issue().is_some()
+        {
             return None;
         }
         let view = self.chosen_host(cx)?;
@@ -131,7 +124,7 @@ impl Launcher {
         Some(CheckKey {
             host: view.id,
             incarnation: view.incarnation,
-            cwd: cwd.clone(),
+            cwd: self.draft.folder.value().clone(),
         })
     }
 
@@ -297,7 +290,7 @@ impl Launcher {
         }
     }
 
-    /// What is wrong with the folder as the launcher now names it, if anything is known to be: the last check's answer
+    /// What the host said was wrong with the folder, if anything: the last check's answer
     /// while it is about the current host, connection and folder, else a refused launch's words naming its folder,
     /// while that launch was about the same three.
     pub(super) fn folder_problem(&self, cx: &gpui::App) -> Option<FolderProblem> {
@@ -312,22 +305,23 @@ impl Launcher {
         })
     }
 
-    /// The line under the folder field naming what is wrong and on which host (`.launch-composer-folder-problem`: 12
-    /// pixels in `--warn-bright`, under the field), or `None` while nothing is known to be wrong.
+    /// Only a host's answer names a host. The local remedy applies wherever the user tries to launch.
     pub(super) fn folder_problem_line(
         &self,
         palette: &theme::Palette,
         cx: &gpui::App,
     ) -> Option<AnyElement> {
-        let problem = self.folder_problem(cx)?;
-        let host = self
-            .chosen_host(cx)
-            .map(display_name)
-            .unwrap_or_else(|| HostText::from_host("this host"));
-        let words = HostSentence::new("launcher-folder-problem")
-            .text(problem.lead())
-            .host(&host)
-            .text(".");
+        let line = HostSentence::new("launcher-folder-problem");
+        let words = if let Some(issue) = self.draft.folder_path_issue() {
+            line.text("⚠ ").text(folder_path_message(issue))
+        } else {
+            let problem = self.folder_problem(cx)?;
+            let host = self
+                .chosen_host(cx)
+                .map(display_name)
+                .unwrap_or_else(|| HostText::from_host("this host"));
+            line.text(problem.lead()).host(&host).text(".")
+        };
         Some(
             div()
                 .text_size(metrics::TEXT_SM)

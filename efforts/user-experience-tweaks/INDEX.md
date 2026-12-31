@@ -14,7 +14,7 @@
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (2)
 - [Launch templates](#launch-templates) (1)
-- [Launcher](#launcher) (28)
+- [Launcher](#launcher) (27)
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (5)
 - [Requests and approvals](#requests-and-approvals) (2)
@@ -273,10 +273,6 @@
 - [`folder-field-never-completes-paths.md`](folder-field-never-completes-paths.md) — The Folder field opens a list that
   filters as the user types, but it knows only folders used before, so a new folder's whole path has to be typed from
   memory even though the product contract promises completion.
-
-- [`relative-folder-refused-in-internal-words.md`](relative-folder-refused-in-internal-words.md) — Typing `projects/app`
-  in Folder gives no warning, and Launch then answers "a relative path would resolve against the supervisor process, not
-  the client" without saying to start with `/` or `~/` or marking the field.
 
 - [`checkout-guide-misdescribes-repository-suggestions.md`](checkout-guide-misdescribes-repository-suggestions.md) — The
   guide says that suggestions include clones under the host's checkout folder, but Farhelm suggests only repositories

@@ -580,21 +580,39 @@ fn other_agents_model(
     ))
 }
 
-/// Check a folder's spelling on template save and on the resolved agent
-/// launch. Only the target supervisor can expand a home directory (R-A9P49)
-/// or check that the folder exists. Keep older templates readable so a
-/// caller can override the folder or repair the template (R-A2R2Q).
-pub fn check_folder_spelling(folder: &str) -> Option<TemplateSaveIssue> {
-    use TemplateSaveIssue::*;
+/// A folder spelling we can refuse before contacting the host. A named
+/// home (`~user`) needs different advice from an ordinary relative path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderPathIssue {
+    Empty,
+    NamedHome,
+    Relative,
+}
+
+/// Check the literal path, including any spaces at either end (R-JH3ZF).
+/// Only the target supervisor can expand `~` (R-A9P49) or say whether
+/// the resulting folder exists.
+pub fn check_folder_path(folder: &str) -> Result<(), FolderPathIssue> {
     if folder.is_empty() {
-        Some(EmptyFolder)
+        Err(FolderPathIssue::Empty)
     } else if folder == "~" || folder.starts_with("~/") || folder.starts_with('/') {
-        None
+        Ok(())
     } else if folder.starts_with('~') {
-        Some(NamedHome)
+        Err(FolderPathIssue::NamedHome)
     } else {
-        Some(RelativeFolder)
+        Err(FolderPathIssue::Relative)
     }
+}
+
+/// Template saves and resolved agent launches use the same field issues.
+/// Keep the check off stored templates so callers can override or repair
+/// an older template's folder (R-A2R2Q).
+pub fn check_folder_spelling(folder: &str) -> Option<TemplateSaveIssue> {
+    check_folder_path(folder).err().map(|issue| match issue {
+        FolderPathIssue::Empty => TemplateSaveIssue::EmptyFolder,
+        FolderPathIssue::NamedHome => TemplateSaveIssue::NamedHome,
+        FolderPathIssue::Relative => TemplateSaveIssue::RelativeFolder,
+    })
 }
 
 /// Judge the resulting template, including choices an edit left alone.
@@ -2349,6 +2367,30 @@ mod tests {
         borrowed.model = Some(Some("local_model".into()));
         borrowed.agent = Some(LaunchHarness::Custom);
         assert!(check_template_save_values(&borrowed, Some(&rows)).is_empty());
+    }
+
+    /// The launcher and template saves must agree on the literal folder.
+    /// Trimming could make a relative path absolute or change a file name.
+    #[test]
+    fn folder_paths_are_checked_as_typed() {
+        use FolderPathIssue::*;
+        for (folder, expected) in [
+            ("", Err(Empty)),
+            (" ", Err(Relative)),
+            (".", Err(Relative)),
+            ("../src", Err(Relative)),
+            (" /src", Err(Relative)),
+            ("~user", Err(NamedHome)),
+            ("~user/src", Err(NamedHome)),
+            ("~ ", Err(NamedHome)),
+            ("~", Ok(())),
+            ("~/", Ok(())),
+            ("~/my project", Ok(())),
+            ("/", Ok(())),
+            ("/src ", Ok(())),
+        ] {
+            assert_eq!(check_folder_path(folder), expected, "{folder:?}");
+        }
     }
 
     /// Import and Undo must still be able to restore the exact bad values
