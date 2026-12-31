@@ -1558,3 +1558,125 @@ const SIBLING_FOLDERS: [&str; 2] = [
 /// A folder deep enough that a narrow result's first line cannot hold it, so the experimental recent setup test shows
 /// the agent's name and badge are not what gives way.
 const DEEP_FOLDER: &str = "/tmp/a-checkout-with-a-long-name/services/billing-gateway/integration-tests/fixtures/recorded-sessions";
+
+/// Recent setups with Custom permission flags keep their permission indicator visible even when a long model ID,
+/// effort, and wrapper prefix fill the details line, in both the wide side column and the narrow search dropdown,
+/// whether resting or highlighted. Why this matters: Farhelm treats Custom flags in the same high-risk tier as YOLO,
+/// and putting "Permissions: Custom" at the end of a single truncated line made a Custom setup look identical to a
+/// Guarded setup in the same folder until hovered or highlighted.
+///
+/// Specified, with two Codex setups in `/tmp` sharing a long model ID, High effort, and a wrapper prefix — one with
+/// Custom permission flags and one Guarded: in the wide side column, the Custom setup paints "Permissions: Custom"
+/// whole once (on its wrapping header chip, not repeated on the truncated details line) both before and after keyboard
+/// highlighting, while the Guarded setup paints no Custom badge. In the narrow search dropdown at the minimum window
+/// size, `recent:codex` lists both rows, and the Custom setup paints `" · Permissions: "` and `"Custom"` whole (both
+/// resting and highlighted) while the long model details give way ahead of them.
+#[gpui::test]
+fn custom_permission_recent_stays_visible_with_long_details_wide_and_narrow(
+    cx: &mut TestAppContext,
+) {
+    let long_model = "gpt-6.3-codex-extra-long-custom-snapshot-2026-12-31-preview";
+    let wrapper = vec![
+        "sandbox-run".to_owned(),
+        "--profile=fixture-long-wrapper-prefix".to_owned(),
+        "--".to_owned(),
+    ];
+    let mut custom = chosen(
+        LaunchHarness::Codex,
+        Some(long_model),
+        Some(LaunchEffort::High),
+        Some(LaunchPermission::Custom),
+    );
+    custom.permission_flags = Some(vec!["--policy=review-only".to_owned()]);
+    custom.wrapper_prefix = Some(wrapper.clone());
+
+    let mut guarded = chosen(
+        LaunchHarness::Codex,
+        Some(long_model),
+        Some(LaunchEffort::High),
+        Some(LaunchPermission::Guarded),
+    );
+    guarded.wrapper_prefix = Some(wrapper);
+
+    let setups = history(vec![launched("/tmp", &custom), launched("/tmp", &guarded)]);
+    let (_helm, cx) = new_in_tmp(cx, &setups);
+    assert!(
+        test_support::drawn(cx, "launcher-command-pane"),
+        "the premise: the wide side column is shown"
+    );
+
+    let custom_row = row_naming(cx, "launcher-recent-", "Permissions: Custom")
+        .expect("the Custom setup is listed in the side column");
+    let guarded_row = row_naming(cx, "launcher-recent-", "Permissions: Guarded")
+        .expect("the Guarded setup is listed in the side column");
+
+    // Resting state in the wide side column: the chip paints whole once, without duplicating on the details line.
+    assert!(
+        super::view_tests::paints_words_whole(cx, custom_row, "Permissions: Custom"),
+        "the Custom badge must paint whole in the wide side column: {:?}",
+        super::view_tests::painted_under(cx, custom_row)
+    );
+    let custom_occurrences = super::view_tests::painted_under(cx, custom_row)
+        .iter()
+        .filter(|text| text.contains("Permissions: Custom"))
+        .count();
+    assert_eq!(
+        custom_occurrences,
+        1,
+        "Permissions: Custom appears only on the header chip, not repeated on the details line: {:?}",
+        super::view_tests::painted_under(cx, custom_row)
+    );
+    assert!(
+        !super::view_tests::painted_under(cx, guarded_row)
+            .iter()
+            .any(|text| text.contains("Permissions: Custom")),
+        "the Guarded setup paints no Custom badge"
+    );
+
+    // Highlighted state in the wide side column keeps the chip whole alongside the Enter keycap.
+    keys(cx, "down");
+    assert!(
+        recent_highlighted(cx, custom_row),
+        "Down highlights the first (Custom) recent setup"
+    );
+    assert!(
+        super::view_tests::paints_words_whole(cx, custom_row, "Permissions: Custom"),
+        "the highlighted Custom badge must still paint whole: {:?}",
+        super::view_tests::painted_under(cx, custom_row)
+    );
+
+    // Narrow search dropdown at minimum window size: long model/effort details truncate ahead of Permissions: Custom.
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    settle(cx);
+    assert!(
+        !test_support::drawn(cx, "launcher-command-pane") && search_focused(cx),
+        "the premise: the narrow layout with its search field focused"
+    );
+    super::search_view_tests::type_in(cx, "recent:codex");
+    let narrow_custom = row_naming(cx, "launcher-search-option-", "Permissions: Custom")
+        .expect("the Custom setup appears in narrow search results");
+    let narrow_guarded = row_naming(cx, "launcher-search-option-", "Permissions: Guarded")
+        .expect("the Guarded setup appears in narrow search results");
+    assert!(
+        recent_highlighted(cx, narrow_custom),
+        "the first narrow search match (Custom) starts highlighted"
+    );
+    assert!(
+        super::view_tests::paints_words_whole(cx, narrow_custom, " · Permissions: ")
+            && super::view_tests::paints_words_whole(cx, narrow_custom, "Custom"),
+        "the highlighted narrow Custom row keeps its permission label and word whole: {:?}",
+        super::view_tests::painted_under(cx, narrow_custom)
+    );
+    // Move the highlight off the Custom row and confirm the resting narrow row keeps the permission visible too.
+    keys(cx, "down");
+    assert!(
+        recent_highlighted(cx, narrow_guarded),
+        "Down moves the highlight to the Guarded row"
+    );
+    assert!(
+        super::view_tests::paints_words_whole(cx, narrow_custom, " · Permissions: ")
+            && super::view_tests::paints_words_whole(cx, narrow_custom, "Custom"),
+        "the resting narrow Custom row keeps its permission label and word whole: {:?}",
+        super::view_tests::painted_under(cx, narrow_custom)
+    );
+}

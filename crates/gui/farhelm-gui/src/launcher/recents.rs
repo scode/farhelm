@@ -331,25 +331,51 @@ pub fn remembered_folder(history: &LaunchHistoryReply) -> String {
 
 /// The effective permission when composing a fresh launch from this setup.
 pub fn permission_value(selection: &LaunchSelection) -> &'static str {
-    permission_presentation(selection).0
+    permission_presentation(selection).word
 }
 
-/// Give both recent-setup surfaces the label and YOLO emphasis from the same effective permission. Each surface
+/// How a recent-setup row presents its effective permission across both layouts: the bare permission word
+/// (`"Guarded"`, `"YOLO"`, `"Custom"`, …), whether it carries high-risk red emphasis, and the wrapping red chip label
+/// for the wide side column when the mode must stand out ahead of truncated details.
+///
+/// Custom uses `"Permissions: Custom"` rather than bare `"Custom"` in the side column so it cannot be misread as a
+/// custom agent label beside the agent name, matching the red footer label beside Launch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PermissionPresentation {
+    pub(super) word: &'static str,
+    pub(super) high_risk: bool,
+    pub(super) badge: Option<&'static str>,
+}
+
+/// Give both recent-setup surfaces the label and high-risk emphasis from the same effective permission. Each surface
 /// decides how to draw the words and whether to omit a default.
 ///
 /// An agent Farhelm no longer offers launches nothing, so there is no effective permission to give. Its words name the
 /// permission the selection holds, such as Guarded picked in search over an old Cursor, and the agent's own default only
 /// while it holds none. R-8RFZD says what a switch keeps of it.
-pub(super) fn permission_presentation(selection: &LaunchSelection) -> (&'static str, bool) {
+pub(super) fn permission_presentation(selection: &LaunchSelection) -> PermissionPresentation {
     let harness = selection.harness;
     let permission = match selection.permissions {
         Some(held) if harness.is_retired() => Some(held),
         permissions => harness.request_permission(permissions),
     };
-    (
-        permission_display(permission),
-        permission == Some(LaunchPermission::Yolo),
-    )
+    let word = permission_display(permission);
+    let badge = match permission {
+        Some(LaunchPermission::Yolo) => Some(word),
+        Some(LaunchPermission::Custom) => Some("Permissions: Custom"),
+        Some(
+            LaunchPermission::Guarded
+            | LaunchPermission::Approve
+            | LaunchPermission::SmartApprove
+            | LaunchPermission::Chat,
+        )
+        | None => None,
+    };
+    PermissionPresentation {
+        word,
+        high_risk: badge.is_some(),
+        badge,
+    }
 }
 
 /// Whether `selection` launches with the agent's default Guarded mode, which a row leaves unsaid.
