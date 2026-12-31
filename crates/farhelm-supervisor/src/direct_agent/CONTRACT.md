@@ -1029,10 +1029,11 @@ last revision after splitting a long append (R-PS4ZX). Use the same adjacency ru
 
 For Claude, keep the run's reply number and revision counters across retries and adoption. Save the current stream's
 text block indexes and their item numbers, including stopped blocks awaiting completion. Refuse aliased item numbers.
-Keep the tool counter and each open root call's number, SDK ID, assistant message UUID and tool name. Reject duplicate
-call IDs and numbers. Several calls can belong to one assistant message. Preserve task keys and the latest observed run
-per tracked task across adoption. Preserve the receipt's task ID or conflict, the original run ID across resumes and
-each matching notification's call number, outcome and observation time. Reject duplicate task IDs and keys.
+Keep the tool counter and each open root call's number, SDK ID and tool name. Save the assistant message UUID once the
+call starts. An ID reserved before the start has none (R-5B6V2). Reject duplicate call IDs and numbers. Several calls
+can belong to one assistant message. Preserve task keys and the latest observed run per tracked task across adoption.
+Preserve the receipt's task ID or conflict, the original run ID across resumes and each matching notification's call
+number, outcome and observation time. Reject duplicate task IDs and keys.
 
 Codex identifies an item within a turn. Keep the mapping from turn and item to the supervisor's number, its kind,
 revision, open or closed state, observed start and any summary indices and preview still needed (R-PS4ZX). Keep the next
@@ -1245,7 +1246,7 @@ test:runtime/tests.rs::format_fifteen_claude_golden_checkpoints_are_adopted,
 test:runtime/tests/codex.rs::format_fifteen_codex_golden_checkpoints_are_adopted,
 test:claude/mod.rs::adoption_preserves_the_assigned_open, test:claude/mod.rs::adoption_preserves_the_assigned_prompt,
 test:claude/mod.rs::failure_with_an_outstanding_write_survives_adoption,
-test:claude/mod.rs::inconsistent_claude_checkpoint_is_refused,
+test:claude/mod.rs::inconsistent_claude_checkpoint_is_refused, test:claude/tools.rs::early_request_keeps_the_call_id,
 test:claude/tasks.rs::resumed_child_rejects_late_completion,
 test:checkpoint/tests.rs::codex_context_requires_format_thirteen,
 test:runtime/tests/codex.rs::codex_context_follows_the_retained_tail,
@@ -1324,9 +1325,9 @@ Keep at most 256 recent Claude reply and retry event IDs together for duplicate 
 for retraction. Ignore unknown or evicted retraction targets. Refuse more than 256 pending text blocks in one attempt.
 Bound each identifier to 256 bytes. Keep reply text only in the transcript.
 
-Keep up to 256 open Claude root calls and 256 recent result envelope IDs. Bound IDs, including assistant message UUIDs,
-and tool names to 256 bytes. On overflow retire the oldest open call without a finish time and warn that the work may
-continue.
+Keep up to 256 open Claude root calls, including IDs reserved before a start, and 256 recent result envelope IDs. Bound
+IDs, including assistant message UUIDs, and tool names to 256 bytes. On overflow retire the oldest open call without a
+finish time and warn that the work may continue.
 
 Keep at most 256 Claude tasks and 256 recent task event IDs for duplicate detection. Bound each ID, role, description
 and progress line to 256 bytes. Evict settled entries unless an open call still needs them to match a receipt and
@@ -2823,13 +2824,14 @@ SDK event IDs Claude supersedes or retracts. A fallback alone doesn't identify t
 retry, which ends the current preview, from a subagent retry, which leaves it alone. Explain when Claude reports waiting
 for a usage limit to reset. Omit the account details.
 
-Show a root tool from its complete assistant block. Only a root result for that open ID or a matching notification as
-described below can finish it. Ignore duplicate result envelopes in the retained window. A launch in the background, a
-detached request or a staged edit doesn't establish completion. Keep the call open when the result lacks the flags
-needed to tell. Refuse a root tool result without a session. Never infer command status from text. Mark omitted output.
-Retire open calls when Claude retracts their assistant message, on loss or on exit (R-MG4R6). For a foreground
-delegation, show the text of the completed Agent report on its call. Omit the model-facing trailer and never treat a
-launch receipt as a report.
+Show a root tool from its complete assistant block. A reservation for an earlier permission request (R-5B6V2) cannot
+start a row or match a task. A result before the start releases the ID without showing a finish. Only a root result for
+that open ID or a matching notification as described below can finish it. Ignore duplicate result envelopes in the
+retained window. A launch in the background, a detached request or a staged edit doesn't establish completion. Keep the
+call open when the result lacks the flags needed to tell. Refuse a root tool result without a session. Never infer
+command status from text. Mark omitted output. Retire open calls when Claude retracts their assistant message, on loss
+or on exit (R-MG4R6). For a foreground delegation, show the text of the completed Agent report on its call. Omit the
+model-facing trailer and never treat a launch receipt as a report.
 
 For a background command, monitor or delegation, match the receipt's task ID and the notification's tool use ID to the
 same open root call in either order. A resumed task can keep the original tool link. Never use its later run, a
@@ -2980,6 +2982,7 @@ test:claude/mod.rs::waiting_child_preserves_sibling_activity, test:claude/mod.rs
 test:claude/mod.rs::child_retry_preserves_root_preview, test:claude/replies.rs::retry_retires_the_partial,
 test:claude/replies.rs::completions_follow_text_openings, test:claude/replies.rs::fallback_withdraws_only_named_replies,
 test:claude/mod.rs::unfinished_reply_precedes_turn_end, test:claude/tools.rs::reused_call_after_adoption,
+test:claude/tools.rs::early_request_keeps_the_call_id, test:claude/tools.rs::unstarted_call_has_no_transcript,
 test:claude/tools.rs::background_flags_belong_to_the_tool, test:claude/tools.rs::foreground_agent_report,
 test:claude/tools.rs::agent_completion_without_text, test:claude/tools.rs::edit_results_keep_their_status_and_counts,
 test:claude/tools.rs::unavailable_edit_preview, test:claude-v1.test.mjs::file changes stay with one result and retain
