@@ -120,6 +120,35 @@ interfaces when implementing.
   with 40,877 before and 8,725 on the next turn. Use the SDK's estimate and its effective window, which can be smaller
   than the model maximum. Never present the checkpoint length as the whole context.
 
+## Has the agent picked up my message
+
+**2026-12-31.** After I send a message to a busy agent I can't tell whether it got the message or is still waiting for a
+tool call or the turn. Use [Prompt pickup](https://snippets.scode.org/s/farhelm-prompt-pickup/) for planning, execution
+and review. Pin `scode/snippets` at `80a0645da9cfaf3de55138e1fcc2ee305bc4adfe`,
+`snippets/farhelm-prompt-pickup/{index.html,demo.js}`. The look is part of being done. Compare the real app with it
+frame by frame before delivery. The player, captions, speeds and sample text are only there to show it.
+
+A quiet line under the message says what it waits for and goes away when the wait ends.
+
+- **Codex, during a turn:** `Waiting for the current step · 12s`. The message stays dim at the end until Codex adds it
+  to the conversation, then moves to its place there. Accepting a message isn't reading it. Released Codex reports the
+  moment it adds one.
+- **Claude, during a turn:** `Waiting for the turn to end · 12s`. Claude gets the message when the turn ends.
+- **Claude, given a prompt but not started:** `Not picked up yet · 1m 20s`, and `Waiting for Claude` in place of
+  `Working` above the prompt. This replaces the warning Farhelm added to the conversation after a minute. A slow start
+  isn't a failure.
+- **Antigravity, during a turn:** `Sent, can't confirm pickup`. It doesn't report reads, so there is no time to show.
+
+The lines start after 3 seconds, or 10 for `Not picked up yet`, so a quick pickup shows nothing. When a Claude hook
+blocks a prompt, say `Blocked by a Claude hook` with its reason right under the prompt and leave it there. Today the
+turn just ends. Cut a long reason after 300 characters.
+
+If a turn is stopped before Codex adds an accepted message, Codex drops it. Say that Codex may not have got it and keep
+the text under Up. Today it looks sent. Never resend anything. No settings, sounds or new history for any of this.
+
+At plan review check the look against the mock, whether the delays feel right in daily use and whether the Antigravity
+line says enough to be worth showing.
+
 ## Conversation history milestones
 
 **2026-12-28.** The maintainer chose SQLite on the supervisor. After the text selection work, refresh the first

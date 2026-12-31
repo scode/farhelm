@@ -4,3 +4,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [complete] `context-after-compact.md` — Show fresh context after manual compaction in direct Claude Code and Codex sessions.
 - [pending] `codex-child-names.md` — Show Codex task names and let people read assignments on hover. (after `context-after-compact.md`)
+- [pending] `prompt-pickup-status.md` — Show whether the agent has picked up a message, and why a Claude hook blocked one. (after `context-after-compact.md`)
