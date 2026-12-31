@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`reuse-chat-formatting`](reports/reuse-chat-formatting.report.md) landed 2026-12-28 in #7180: Measure long chats while a reply is growing.
 - [`copy-unavailable-drafts`](reports/copy-unavailable-drafts.report.md) landed 2026-12-28 in #7178: Copy unfinished messages while a host is offline.
 - [`claude-host-proof`](reports/claude-host-proof.report.md) landed 2026-12-28 in #7184, #7192, #7193, #7194, #7195, #7196, #7197: Test direct Claude launch and recovery without a real account.
 - [`folder-choice-feedback`](reports/folder-choice-feedback.report.md) landed 2026-12-28 in #7187, #7188: Ignore clicks on replaced Folder choices and explain folders skipped by Browse.
