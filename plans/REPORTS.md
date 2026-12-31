@@ -14,3 +14,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`launcher-validation-errors`](reports/launcher-validation-errors.report.md) landed 2026-12-31 in #7506, #7509, #7511: Trim pasted model IDs (including custom-agent hand-off), validate model syntax and OpenCode providers early, show exact Restart with command errors, and validate relative, empty, and ~user folders locally with plain wording.
 - [`antigravity-restart-history`](reports/antigravity-restart-history.report.md) landed 2026-12-31 in #7514: Recover earlier Antigravity messages on Restart when Farhelm has no conversation to carry.
 - [`transcript-text-selection`](reports/transcript-text-selection.report.md) landed 2026-12-31 in #7512: Select and copy text precisely in direct-agent replies and Markdown tables.
+- [`rename-keeps-session-warnings`](reports/rename-keeps-session-warnings.report.md) landed 2026-12-31 in #7503: Keep lost status and permission warnings through Rename.
