@@ -2118,6 +2118,38 @@ fn a_stale_yolo_answer_names_the_button_as_it_is_now(cx: &mut TestAppContext) {
     }
 }
 
+/// Adding `{conversation}` to the start command is forbidden. Adding it again to the resume command duplicates
+/// a required argument. Hover and press must explain which mistake to fix and leave the edit and session alone.
+#[gpui::test]
+fn restart_with_explains_each_command_mistake_before_stopping(cx: &mut TestAppContext) {
+    for (field, reason) in [
+        (
+            "launcher-command",
+            "Command must not contain {conversation}",
+        ),
+        (
+            "launcher-resume-command",
+            "Resume command must contain {conversation} only once",
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window_with(&mut app, Some("a"));
+        assert!(restart_with(cx, "e"));
+        assert_eq!(draft(cx).command_launch().unwrap().validate(), Ok(()));
+        click_in_body(cx, field);
+        assert!(focus_in(cx, field));
+        keys(cx, "end");
+        cx.simulate_input(" {conversation}");
+        settle(cx);
+        let edited = draft(cx).command;
+        assert_eq!(launch_help(cx).as_deref(), Some(reason));
+        test_support::click(cx, "launcher-launch");
+        assert_eq!(shown_refusal(cx), Some(format!("Restart error. {reason}")));
+        assert_eq!(draft(cx).command, edited);
+        assert!(restarts(&mut helm, cx).is_empty());
+    }
+}
+
 /// The command tab marks its edits too, with the old bare "● Changed", and Restart with of a resumable session is
 /// offered (no greyed reason). Specified: `restart_with_unavailable` says nothing for e, a resumable command launch;
 /// Restart with of e marks nothing until its command is edited, then marks the command and nothing else; an edited

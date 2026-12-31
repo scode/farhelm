@@ -14,7 +14,7 @@
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (2)
 - [Launch templates](#launch-templates) (1)
-- [Launcher](#launcher) (29)
+- [Launcher](#launcher) (28)
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (5)
 - [Requests and approvals](#requests-and-approvals) (2)
@@ -265,10 +265,6 @@
 - [`templates-dead-while-saving-template.md`](templates-dead-while-saving-template.md) — While Save as template is open,
   templates in the launcher's side list and search still look available, but a click or Enter on one does nothing and
   gives no reason (`launcher/view/search.rs:443`, `search/start.rs:122`).
-
-- [`restart-with-hides-command-mistake.md`](restart-with-hides-command-mistake.md) — Restart with answers a mistake in a
-  command or resume command with only 'Correct the command before restarting'; New names the field and the exact problem
-  (`launcher/request.rs:478`).
 
 - [`saved-choice-refusal-names-neither.md`](saved-choice-refusal-names-neither.md) — Cloning a session whose effort its
   model no longer offers says 'The saved model or effort is no longer supported' and marks neither, while the form shows

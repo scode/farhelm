@@ -494,8 +494,8 @@ impl LaunchDraft {
         self.named_start_error()
     }
 
-    /// Restart with's own reasons, after the ordinary ones (R-RXD4A: the primary action is "inactive until a setting
-    /// changes or a conversation is entered").
+    /// An unchanged launch needs an edit or a conversation (R-RXD4A). Once edited, both command lines get the
+    /// same checks and refusal wording as New.
     fn restart_refusal(&self, restart: &Restart, live: Option<&SessionLaunch>) -> Option<String> {
         let baseline = &restart.baseline;
         if self.requires_conversation() && self.active_conversation().is_none() {
@@ -504,11 +504,11 @@ impl LaunchDraft {
         if self.restart_edit().as_ref() == Some(baseline) && self.active_conversation().is_none() {
             return Some("Change a setting before restarting".to_owned());
         }
-        if let (RestartBaseline::Command(_), Some(Err(_))) = (
+        if let (RestartBaseline::Command(_), Some(Err(error))) = (
             baseline,
             self.command_launch().map(|command| command.validate()),
         ) {
-            return Some("Correct the command before restarting".to_owned());
+            return Some(capitalized(&error));
         }
         if live != Some(&restart.opened) {
             return Some(
