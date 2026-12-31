@@ -686,7 +686,8 @@ impl Context<'_> {
         // ones (and could remove another installation's).
         let bin = &self.request.bin_dir;
         let manual = [
-            format!("Then remove {} by hand.", self.app_path.display()),
+            // Ownership was checked before the reboot. A different app can take this path.
+            mac_manual_removal_app_step(&self.app_path.display().to_string()),
             format!(
                 "Remove {} and {} only if they belong to this installation.",
                 bin.join("farhelm").display(),

@@ -189,11 +189,12 @@ provide it. The manual fallback also applies when a missing or unreadable instal
 command from starting, or an old uninstall leaves a recordless app in place. After stopping sessions and their
 terminals, quitting Farhelm and stopping manually started Farhelm processes, restart the Mac with "Reopen windows when
 logging back in" turned off. Farhelm's background service keeps running after you quit the app, and a restart ends it;
-left running, it could go on serving a new installation from the old version. Without opening Farhelm again, move
-`~/Applications/Farhelm.app` to the Trash. Remove `~/.local/bin/farhelm` if it is that installation's link or old
-installed binary, and `~/.local/bin/farhelm-desktop` if it is that installation's old copy; keep wrappers or files you
-placed there yourself. Leave the data directory and unrelated files alone. Then run the installer for a fresh
-installation. The installer cannot provide an uninstall upgrade on Linux either.
+left running, it could go on serving a new installation from the old version. After rebooting, without opening Farhelm
+again, check that `~/Applications/Farhelm.app` is the Farhelm app you meant to remove. If it is, move it to the Trash.
+Otherwise, leave it alone. Remove `~/.local/bin/farhelm` if it is that installation's link or old installed binary, and
+`~/.local/bin/farhelm-desktop` if it is that installation's old copy; keep wrappers or files you placed there yourself.
+Leave the data directory and unrelated files alone. Then run the installer for a fresh installation. The installer
+cannot provide an uninstall upgrade on Linux either.
 
 The command selects the installation containing the CLI you invoked. On a Mac, run it as
 `~/.local/bin/farhelm uninstall` (or `farhelm uninstall` when `~/.local/bin` is on your `PATH`), which reaches the

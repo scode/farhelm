@@ -98,9 +98,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Check the Mac app after rebooting.** When an update refuses an old installation or cannot read its version and
-  uninstall cannot finish the job, tell the user to verify the app before deleting it by hand. Update the guide, rule
-  and regression test together. From plan `uninstall-manual-advice`. Plan: `plans/queue/verify-app-after-reboot.md`.
 - **Recent setups.** A separate Enter or Launch click can start a filled setup before you see it. Ignore that press
   until the new form appears. Press again if needed. Direct Enter on a highlighted recent in the starting list still
   launches immediately. Long details can still cut off Custom. From plan `launcher-yolo-visible-before-enter`. Plan:
