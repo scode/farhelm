@@ -15,6 +15,27 @@ struct Server {
     source: String,
 }
 
+/// A connector can have an alias. Neither the alias nor the rule's
+/// source establishes the actual server's origin.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AskRule {
+    source: String,
+    tool_name: String,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "kept for the pending request display")
+    )]
+    #[serde(default, deserialize_with = "rule_text")]
+    rule_content: Option<String>,
+}
+
+/// Only an omitted field denotes a rule without a pattern. Treat an
+/// explicit null like any other malformed pattern.
+fn rule_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
 /// The live callback supplies its own input. Never complete a missing
 /// field from a transcript preview, even for the same tool use ID.
 #[derive(Deserialize)]
@@ -37,6 +58,10 @@ struct Request {
     mcp_server: Option<Server>,
     blocked_path: Option<String>,
     decision_reason: Option<String>,
+    title: Option<String>,
+    display_name: Option<String>,
+    description: Option<String>,
+    matched_ask_rule: Option<AskRule>,
     #[serde(default)]
     default_to_no: bool,
     #[serde(default)]
@@ -53,9 +78,11 @@ impl Request {
         // Serde can also read a struct from a positional array. Only
         // named fields establish which value is the server's source.
         if fields.values().any(|v| matches!(v, Json::Null))
-            || fields
-                .get("mcpServer")
-                .is_some_and(|v| !matches!(v, Json::Object(_)))
+            || ["mcpServer", "matchedAskRule"].iter().any(|key| {
+                fields
+                    .get(*key)
+                    .is_some_and(|v| !matches!(v, Json::Object(_)))
+            })
         {
             return None;
         }
@@ -69,6 +96,10 @@ impl Request {
             || !valid(&request.name)
             || request.agent.as_deref().is_some_and(|id| !valid(id))
             || request.blocked_path.as_deref() == Some("")
+            || request
+                .matched_ask_rule
+                .as_ref()
+                .is_some_and(|rule| !valid(&rule.source) || !valid(&rule.tool_name))
         {
             return None;
         }
@@ -149,6 +180,30 @@ mod tests {
         );
     }
 
+    /// A user's rule may explain a project server's prompt. Neither
+    /// the rule nor the prompt can replace the invocation.
+    #[farhelm_testtrace::test]
+    fn ask_rule_keeps_its_own_origin() {
+        let whole_tool =
+            parse(json!({"matchedAskRule":{"source":"user","toolName":"alias"}})).unwrap();
+        assert_eq!(whole_tool.matched_ask_rule.unwrap().rule_content, None);
+        let request = parse(json!({
+            "name":"mcp__s__lookup","mcpServer":{"source":"project","name":"s"},
+            "matchedAskRule":{"source":"user","toolName":"alias","ruleContent":"pattern"},
+            "title":"Look up?", "displayName":"Lookup", "description":"Look up a value"
+        }))
+        .unwrap();
+        let rule = request.matched_ask_rule.unwrap();
+        assert_eq!(rule.source, "user");
+        assert_eq!(rule.tool_name, "alias");
+        assert_eq!(rule.rule_content.as_deref(), Some("pattern"));
+        assert_eq!(request.name, "mcp__s__lookup");
+        assert_eq!(request.mcp_server.unwrap().source, "project");
+        assert_eq!(request.title.as_deref(), Some("Look up?"));
+        assert_eq!(request.display_name.as_deref(), Some("Lookup"));
+        assert_eq!(request.description.as_deref(), Some("Look up a value"));
+    }
+
     /// A server can use a built-in name. Its provenance must survive
     /// even when the name alone would suggest a question form.
     #[farhelm_testtrace::test]
@@ -175,6 +230,11 @@ mod tests {
             json!({"mcpServer":{"name":"x"}}),
             json!({"mcpServer":null}),
             json!({"mcpServer":["x","user"]}),
+            json!({"matchedAskRule":["user","alias"]}),
+            json!({"matchedAskRule":{"source":"user"}}),
+            json!({"matchedAskRule":{"source":"user","toolName":"alias","ruleContent":null}}),
+            json!({"name":"mcp__s__lookup","matchedAskRule":{"source":"user","toolName":"alias"}}),
+            json!({"title":false}),
             json!({"input":[]}),
             json!({"input":null}),
             json!({"defaultToNo":"true"}),

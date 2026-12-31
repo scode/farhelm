@@ -149,6 +149,24 @@ export function query({ prompt, options }) {
           if (outcomes.some(result => result.behavior !== "deny")) process.exit(43);
           continue;
         }
+        if (message.message.content === "rule") {
+          for (const [ruleContent,change] of [["pattern",true],["pattern",false],[undefined,true],[undefined,false]]) {
+            const matchedAskRule = {source:"user",toolName:"alias",ruleContent};
+            const pending = options.canUseTool("mcp__s__lookup", {key:"value"}, {
+              signal:new AbortController().signal, toolUseID:"use", requestId:"ask",
+              mcpServer:{name:"s",source:"project"}, decisionReason:"reason",
+              title:"Look up?", displayName:"Lookup", description:"Look up a value",
+              matchedAskRule, suggestions:[{type:"addRules"}], suppressAlwaysAllowRule:true
+            });
+            if (change && ruleContent) matchedAskRule.source = "project";
+            if (change && !ruleContent) matchedAskRule.ruleContent = "new";
+            const result = await pending;
+            yield {type:"result",subtype:result.behavior,is_error:
+              "updatedPermissions" in result || (result.behavior==="allow" &&
+              JSON.stringify(result.updatedInput)!=='{"key":"value"}')};
+          }
+          continue;
+        }
         if (message.message.content === "exact") {
           const ask = input => options.canUseTool("Write", input, {
             signal:new AbortController().signal, toolUseID:"w", requestId:"r"
@@ -632,6 +650,24 @@ test("overlapping SDK request IDs end the exchange", { timeout: 5000 }, async (t
   assert.equal((await f.lines.next()).done, true);
   assert.equal(await f.closed, 1);
   assert.equal(f.stderr(), "Claude adapter failed.\n");
+});
+
+// An alias can explain the prompt without naming the actual tool.
+// A change to that explanation must invalidate the pending answer.
+test("ask rule context stays separate from the tool input", { timeout: 5000 }, async (t) => {
+  const f = await scenario(t, "rule");
+  for (const [pattern, behavior] of [[true, "deny"], [true, "allow"], [false, "deny"], [false, "allow"]]) {
+    const { id, ...request } = await f.next();
+    assert.deepEqual(request, {
+      v: 1, type: "request", name: "mcp__s__lookup", input: { key: "value" }, toolUseID: "use", requestId: "ask",
+      mcpServer: { name: "s", source: "project" }, decisionReason: "reason",
+      title: "Look up?", displayName: "Lookup", description: "Look up a value",
+      matchedAskRule: { source: "user", toolName: "alias", ...(pattern ? { ruleContent: "pattern" } : {}) },
+    });
+    f.send("reply", { id, action: "allow" });
+    assert.deepEqual(await f.next(), { v: 1, type: "reply", id, found: true, behavior });
+    assert.deepEqual((await f.next()).event, { type: "result", subtype: behavior, is_error: false });
+  }
 });
 
 // A one-time grant covers only the input that made it across the pipe.
