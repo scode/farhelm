@@ -57,11 +57,12 @@ for the host in Farhelm, or with the target user's own credentials when none is 
 before the agent and leaves the partial checkout available for inspection. Restart after successful preparation reuses
 the checkout without repeating clone or hook. Interrupted or uncertain preparation refuses automatic repetition.
 
-Suggestions come from this host installation's recent launches and immediate clones under its configured root, without
-querying GitHub. You can still enter a valid pair when discovery is incomplete. Repository input accepts `owner/repo`,
-not a URL or `@branch` suffix. Reusing a saved repository setup creates another managed checkout. Clone of a session in
-a managed checkout starts another checkout of that repository, even from a subdirectory. Replace reuses the source
-session's actual directory; explicitly select a repository to request a managed checkout instead.
+Suggestions come from repositories you recently launched as managed checkouts, on any host. Launches an agent requested
+don't add any. Farhelm doesn't scan host folders or query GitHub for suggestions. You can enter any other repository
+directly as `owner/repo`, not as a URL or with an `@branch` suffix. Reusing a saved repository setup creates another
+managed checkout. Clone of a session in a managed checkout starts another checkout of that repository, even from a
+subdirectory. Replace reuses the source session's actual directory; explicitly select a repository to request a managed
+checkout instead.
 
 Selecting a folder result or editing the ordinary folder field leaves managed-checkout mode while preserving the agent
 choice. Unlabelled folder search still works; `folder:` restricts it to folders.

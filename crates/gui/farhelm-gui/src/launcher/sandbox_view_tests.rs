@@ -273,6 +273,26 @@ fn labeled_recipes_are_chosen_by_name(cx: &mut TestAppContext) {
     assert_eq!(draft(cx).target, Some(sandbox("spare")));
 }
 
+/// The size affects cost even when a recipe has neither a label nor a refusal. Both the closed field and the
+/// list row must give the name, CPUs and memory on hover for a recipe the user can launch.
+#[gpui::test]
+fn an_unlabelled_sandbox_recipe_keeps_its_size_in_both_tooltips(cx: &mut TestAppContext) {
+    let (_helm, cx) = opened(cx, &usable());
+    pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+    assert_eq!(draft(cx).target, Some(sandbox("ready")));
+    assert_eq!(shown_refusal(cx), None);
+    let check_help = |cx: &mut VisualTestContext, selector| {
+        let help = hover_help(cx, selector).expect("recipe help");
+        assert!(
+            painted_words(&help).starts_with("ready · 2 CPUs · 4 GB memory"),
+            "{selector}: {help:?}"
+        );
+    };
+    check_help(cx, "launcher-recipe");
+    test_support::click(cx, "launcher-recipe");
+    check_help(cx, "launcher-recipe-option-ready");
+}
+
 /// The closed Recipe field cuts a long label too, and what it loses first is the size, which decides what the sandbox
 /// costs. Specified: with `ready` and `spare` both built and given the longest labels a recipe can have, the closed
 /// field's help starts with the chosen recipe's name, its whole label and its size, and keeps the general line. Choosing

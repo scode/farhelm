@@ -1273,6 +1273,119 @@ fn replace_with_wakes_only_a_host_shown_asleep(cx: &mut TestAppContext) {
     }
 }
 
+/// Either side of the Folder list can face the editor. Check the anchor itself so
+/// the test covers both placements regardless of the space below this window's field.
+#[test]
+fn a_wrapped_host_keeps_folder_suggestions_clear_of_the_input_and_warning() {
+    use super::view_tests::{Field, click_in_body, focused};
+    use crate::test_support::{bounds, select_all_text};
+
+    super::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx, mut host) = selectable_host(cx, command_draft(), true);
+        host.name = "Nightly builds for the staging cluster on the west coast".into();
+        publish_host(&mut helm, cx, &host);
+        click_in_body(cx, "launcher-folder");
+        assert!(focused(cx, Field::Folder));
+        select_all_text(cx);
+        cx.simulate_input("relative");
+        settle(cx);
+        let address = bounds(cx, "launcher-address");
+        let input = bounds(cx, "launcher-folder-row");
+        assert!(address.size.height > input.size.height + gpui::px(10.));
+        let anchor = bounds(cx, "launcher-folder-warning-anchor");
+        let list = bounds(cx, "launcher-folder-list");
+        assert!(
+            anchor.top() <= input.top() && anchor.bottom() > address.bottom(),
+            "anchor {anchor:?} must span {input:?} and the warning below {address:?}"
+        );
+        assert!(!list.intersects(&input));
+    });
+}
+
+/// The default local label just fits on one line. Letting it wrap would push
+/// the launcher controls down even on machines with no remote hosts.
+#[test]
+fn the_local_host_label_keeps_the_address_on_one_line() {
+    super::view_tests::with_real_text_system(|cx| {
+        let mut hosts = fixture_hosts(&[0]);
+        hosts.entries[0].value["name"] = json!(crate::hosts::identity::LOCAL_NAME);
+        let (_helm, cx) = launcher_with_hosts(cx, command_draft(), hosts);
+        assert_eq!(
+            name_of(cx, "launcher-host").as_deref(),
+            Some("Host: Local (this machine)")
+        );
+        assert_eq!(
+            crate::test_support::bounds(cx, "launcher-address")
+                .size
+                .height,
+            gpui::px(34.)
+        );
+    });
+}
+
+/// The accessible name includes the phase even when the button clips it. Measure the closed picker with real
+/// glyph widths, using names that fit on their own but need another line for the phase.
+/// For the alias case, set both `name` and `alias` in the fixture (R-SD8RV).
+fn check_closed_host_picker(mode: Mode) {
+    use crate::test_support::bounds;
+
+    super::view_tests::with_real_text_system(|cx| {
+        let mut app = cx.new_app();
+        let mut draft = command_draft();
+        draft.mode = mode;
+        let (mut helm, cx, mut host) = selectable_host(&mut app, draft, true);
+        host.name = "box".into();
+        host.alias = None;
+        publish_host(&mut helm, cx, &host);
+        assert_eq!(name_of(cx, "launcher-host").as_deref(), Some("Host: box"));
+        assert_eq!(bounds(cx, "launcher-address").size.height, gpui::px(34.));
+        for (kind, sleeping, phase) in sleeping_hosts() {
+            host.kind = kind.into();
+            for (name, aliased) in [("build-west-1", false), ("Nightly west", true)] {
+                host.name = name.into();
+                host.alias = aliased.then(|| name.to_owned());
+                host.state = connected_as(&host);
+                publish_host(&mut helm, cx, &host);
+                assert_eq!(name_of(cx, "launcher-host"), Some(format!("Host: {name}")));
+                let awake = bounds(cx, "launcher-host");
+                assert_eq!(
+                    bounds(cx, "launcher-address").size.height,
+                    gpui::px(34.),
+                    "{name} must fit before adding the phase"
+                );
+                host.state = sleeping.clone();
+                publish_host(&mut helm, cx, &host);
+                assert_eq!(
+                    name_of(cx, "launcher-host"),
+                    Some(format!("Host: {name} {phase}"))
+                );
+                let button = bounds(cx, "launcher-host");
+                let address = bounds(cx, "launcher-address");
+                assert!(
+                    button.size.height > awake.size.height,
+                    "{name} {phase} needs another line: {awake:?}, {button:?}"
+                );
+                assert!(
+                    button.top() >= address.top() && button.bottom() <= address.bottom(),
+                    "{name} {phase}: {button:?} in {address:?}"
+                );
+            }
+        }
+    });
+}
+
+/// New must show that Launch will wake the host even after a long name or alias, and keep a short name on one line.
+#[test]
+fn new_wraps_the_host_picker_to_show_the_phase() {
+    check_closed_host_picker(Mode::New);
+}
+
+/// Clone also lets the user pick a different host. The same wake warning must fit without making short rows taller.
+#[test]
+fn clone_wraps_the_host_picker_to_show_the_phase() {
+    check_closed_host_picker(Mode::Clone { source: "a".into() });
+}
+
 /// The generated name of a session's own sandbox nearly fills the Host field, and the phase comes after it. Cut off
 /// there, the words that say the host sleeps are not on screen, although the accessible names carry them, and the next
 /// press wakes a sandbox that seems awake (R-XRNS6). Whether they fit depends on real glyph widths (R-VE9DD).

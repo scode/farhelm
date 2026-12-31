@@ -2951,59 +2951,76 @@ fn field_label(label: impl IntoElement, palette: &theme::Palette) -> Div {
 fn address_line(
     host: AnyElement,
     right: AnyElement,
-    right_label: &'static str,
-    right_id: &'static str,
+    (right_label, right_id): (&'static str, &'static str),
     browse: Option<Button>,
+    folder_warning: Option<(AnyElement, Option<AnyElement>)>,
     ink: theme::Token,
     palette: &theme::Palette,
 ) -> Div {
-    div()
+    let address = div()
+        .id("launcher-address")
+        .debug_selector(|| "launcher-address".into())
         .flex()
-        .flex_col()
-        .gap(px(LABEL_GAP))
+        .items_center()
+        .min_h(ADDRESS_HEIGHT)
+        .border_1()
+        .border_color(theme::color(ink))
+        .rounded(metrics::RADIUS_SM)
+        .bg(theme::color(palette.well))
         .child(
             div()
-                .flex()
-                .child(field_label("Host", palette).w(px(ADDRESS_HOST_WIDTH)))
-                .child(field_label(right_label, palette).px(px(8.))),
+                .id("launcher-host-row")
+                .debug_selector(|| "launcher-host-row".into())
+                .w(px(ADDRESS_HOST_WIDTH))
+                .flex_none()
+                .border_r_1()
+                .border_color(theme::color(palette.border_dim))
+                .child(host),
         )
         .child(
             div()
-                .id("launcher-address")
-                .debug_selector(|| "launcher-address".into())
-                .flex()
-                .items_center()
-                .min_h(ADDRESS_HEIGHT)
-                .border_1()
-                .border_color(theme::color(ink))
-                .rounded(metrics::RADIUS_SM)
-                .bg(theme::color(palette.well))
-                .child(
-                    div()
-                        .id("launcher-host-row")
-                        .debug_selector(|| "launcher-host-row".into())
-                        .w(px(ADDRESS_HOST_WIDTH))
-                        .flex_none()
-                        .border_r_1()
-                        .border_color(theme::color(palette.border_dim))
-                        .child(host),
-                )
-                .child(
-                    div()
-                        .id(right_id)
-                        .debug_selector(move || right_id.into())
-                        .flex_1()
-                        .min_w_0()
-                        .child(right),
-                )
-                .children(browse.map(|browse| {
-                    div()
-                        .flex_none()
-                        .border_l_1()
-                        .border_color(theme::color(palette.border_dim))
-                        .child(browse)
-                })),
+                .id(right_id)
+                .debug_selector(move || right_id.into())
+                .flex_1()
+                .min_w_0()
+                .child(right),
         )
+        .children(browse.map(|browse| {
+            div()
+                .flex_none()
+                .border_l_1()
+                .border_color(theme::color(palette.border_dim))
+                .child(browse)
+        }));
+    let labels = div()
+        .flex()
+        .child(field_label("Host", palette).w(px(ADDRESS_HOST_WIDTH)))
+        .child(field_label(right_label, palette).px(px(8.)));
+    let row = div().flex().flex_col().gap(px(LABEL_GAP)).child(labels);
+    let Some((warning, tracker)) = folder_warning else {
+        return row.child(address);
+    };
+    // Either the host name or the warning can wrap. Measure both together so a
+    // list opening above Folder clears the editor and one below clears the remedy.
+    row.child(
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(px(LABEL_GAP))
+            .child(address)
+            .child(warning)
+            .children(tracker.map(|tracker| {
+                div()
+                    .absolute()
+                    .debug_selector(|| "launcher-folder-warning-anchor".into())
+                    .left(px(ADDRESS_HOST_WIDTH + 1.))
+                    .right(px(1.))
+                    .top(px(1.))
+                    .bottom_0()
+                    .child(tracker)
+            })),
+    )
 }
 
 /// Put brief guidance beside the label while the control keeps its width.
@@ -4175,8 +4192,8 @@ impl Render for Launcher {
                         .disabled(self.hook_save_holds_form(cx))
                         .address_segment()
                         .into_any_element(),
-                    "Recipe",
-                    "launcher-recipe-row",
+                    ("Recipe", "launcher-recipe-row"),
+                    None,
                     None,
                     palette.border,
                     palette,
@@ -4264,30 +4281,15 @@ impl Render for Launcher {
             address_line(
                 host,
                 folder,
-                "Folder",
-                "launcher-folder-row",
+                ("Folder", "launcher-folder-row"),
                 self.browse_button(palette, window, cx),
+                invalid_path
+                    .then(|| self.folder_problem_line(palette, cx))
+                    .flatten()
+                    .map(|warning| (warning, warning_anchor.map(IntoElement::into_any_element))),
                 ink,
                 palette,
             )
-            .when(invalid_path, |address| {
-                address.child(
-                    div()
-                        .relative()
-                        .children(self.folder_problem_line(palette, cx))
-                        .children(warning_anchor.map(|tracker| {
-                            // Extend from the input through the whole remedy, even if it wraps.
-                            // Keep the list aligned with Folder as the user edits a partial path.
-                            div()
-                                .absolute()
-                                .left(px(ADDRESS_HOST_WIDTH + 1.))
-                                .right(px(1.))
-                                .top(px(1. - LABEL_GAP) - ADDRESS_HEIGHT)
-                                .bottom_0()
-                                .child(tracker)
-                        })),
-                )
-            })
             .into_any_element()
         } else {
             let ink = if self.checkout.repository.focus_handle(cx).is_focused(window) {
@@ -4298,8 +4300,8 @@ impl Render for Launcher {
             address_line(
                 host,
                 self.repository_control(true, window, cx),
-                "Repository",
-                "launcher-repository-row",
+                ("Repository", "launcher-repository-row"),
+                None,
                 None,
                 ink,
                 palette,

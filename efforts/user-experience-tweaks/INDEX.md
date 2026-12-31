@@ -14,7 +14,7 @@
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (2)
 - [Launch templates](#launch-templates) (1)
-- [Launcher](#launcher) (20)
+- [Launcher](#launcher) (17)
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (5)
 - [Requests and approvals](#requests-and-approvals) (2)
@@ -210,12 +210,6 @@
 - [`neutral-launch-cancellation.md`](neutral-launch-cancellation.md) — The launcher blames the user for a setup change
   that may have arrived from elsewhere.
 
-- [`sandbox-size-needs-label.md`](sandbox-size-needs-label.md) — A sandbox recipe without a description can hide its
-  size.
-
-- [`host-name-clips-state.md`](host-name-clips-state.md) — A long host name can hide Suspended or Stopped in New and
-  Clone.
-
 - [`model-change-moves-restart-controls.md`](model-change-moves-restart-controls.md) — The Changed marker moves controls
   under a click in **Restart with…**.
 
@@ -262,10 +256,6 @@
 - [`folder-field-never-completes-paths.md`](folder-field-never-completes-paths.md) — The Folder field opens a list that
   filters as the user types, but it knows only folders used before, so a new folder's whole path has to be typed from
   memory even though the product contract promises completion.
-
-- [`checkout-guide-misdescribes-repository-suggestions.md`](checkout-guide-misdescribes-repository-suggestions.md) — The
-  guide says that suggestions include clones under the host's checkout folder, but Farhelm suggests only repositories
-  launched from it before, so a user who points it at a folder full of clones sees none of them.
 
 - [`setting-word-becomes-session-name.md`](setting-word-becomes-session-name.md) — Typing `approve`, `chat`, `custom` or
   an effort the agent lacks says 'Choose a harness first'; once an agent is chosen, the same word only offers to name

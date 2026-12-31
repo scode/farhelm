@@ -183,14 +183,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Farhelm under `R-0E2HJ`). Separately decide whether plain printed (non-OSC 8) URLs wrapped across box-drawn table
     cells also warrant multi-row reconstruction. Printed URLs already stop at box-drawing and block characters.
 
-- - **Launcher search matching, dropdown focus, and app-switch list preservation.** Reopen focused Folder and Repository
-    dropdowns on click (and Repository on Up/Down), keep open launcher search results and dropdown lists intact across
-    app switches, explain missing controls in empty search messages, match displayed words and `~/` paths under
-    `recent:` and folders, match full agent product names and `shell`/`terminal` aliases, offer new environments under
-    `host:`, show sandbox recipe size on hover without a label, wrap long Host picker names in New and Clone so state
-    stays visible, and fix the managed-checkout guide's repository suggestions description. Effort:
-    `efforts/user-experience-tweaks.md`. Plan: `plans/queue/launcher-search-and-lists-polish.md`.
-
 - - **Clarify launcher form controls, refusal diagnostics, and YOLO confirmation wording.** Keep Restart with… controls
     from shifting under a click when a typed model settles, let users edit or copy an applied custom model ID in place,
     name and mark the exact unsupported saved model, effort, or permission choice, explain why a custom command agent
