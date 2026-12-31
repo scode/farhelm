@@ -339,6 +339,7 @@ impl Request {
         match self.name.as_str() {
             "Glob" | "Grep" => return self.search(),
             "Bash" => return self.bash(),
+            "NotebookEdit" => return self.notebook_edit(),
             _ => {}
         }
         if !matches!(input.get("file_path"), Some(Json::Text(path)) if path.starts_with('/') && !path.contains('\0'))
@@ -365,6 +366,31 @@ impl Request {
                 }),
             _ => false,
         }
+    }
+
+    /// Only insertion has a defined target without a cell ID (the
+    /// beginning of the notebook). It also needs an explicit type
+    /// since there's no existing cell to inherit one from.
+    fn notebook_edit(&self) -> bool {
+        let input = &self.input;
+        if !matches!(input.get("notebook_path"), Some(Json::Text(path)) if path.starts_with('/') && !path.contains('\0'))
+            || !matches!(input.get("new_source"), Some(Json::Text(_)))
+        {
+            return false;
+        }
+        let insert = matches!(input.get("edit_mode"), Some(Json::Text(mode)) if mode == "insert");
+        input.contains_key(if insert { "cell_type" } else { "cell_id" })
+            && input
+                .iter()
+                .all(|(key, value)| match (key.as_str(), value) {
+                    ("notebook_path" | "new_source", _) => true,
+                    ("cell_id", Json::Text(id)) => valid(id),
+                    ("cell_type", Json::Text(kind)) => matches!(kind.as_str(), "code" | "markdown"),
+                    ("edit_mode", Json::Text(mode)) => {
+                        matches!(mode.as_str(), "replace" | "insert" | "delete")
+                    }
+                    _ => false,
+                })
     }
 
     /// A command approval doesn't grant a sandbox exception. Accept
@@ -801,6 +827,60 @@ mod tests {
                 "{ask}"
             );
             ask["mcpServer"] = json!({"source":"project","name":"files"});
+            assert!(!parse(ask).unwrap().supported_action());
+        }
+    }
+
+    /// Omitting the mode requests replacement. Never infer insertion
+    /// from a missing target or turn a malformed ID into an omission.
+    /// A server using the same name can't claim the built-in's approval.
+    #[farhelm_testtrace::test]
+    fn notebook_approval_requires_a_target() {
+        for (fields, expected) in [
+            (json!({}), false),
+            (json!({"cell_id":"a"}), true),
+            (
+                json!({"cell_id":"a","edit_mode":"replace","cell_type":"code"}),
+                true,
+            ),
+            (json!({"cell_id":"a","edit_mode":"delete"}), true),
+            (json!({"edit_mode":"delete"}), false),
+            (json!({"edit_mode":"insert","cell_type":"markdown"}), true),
+            (
+                json!({"edit_mode":"insert","cell_type":"code","cell_id":"a"}),
+                true,
+            ),
+            (
+                json!({"edit_mode":"insert","cell_type":"code","cell_id":null}),
+                false,
+            ),
+            (json!({"edit_mode":"insert","cell_id":"a"}), false),
+            (json!({"edit_mode":"insert","cell_type":"raw"}), false),
+            (json!({"cell_id":""}), false),
+            (json!({"cell_id":"a\nb"}), false),
+            (json!({"cell_id":"a".repeat(256)}), true),
+            (json!({"cell_id":"a".repeat(257)}), false),
+            (json!({"cell_id":"a","notebook_path":"/a\0b"}), false),
+            (json!({"cell_id":"a","notebook_path":"a.ipynb"}), false),
+            (json!({"cell_id":"a","new_source":null}), false),
+            (json!({"cell_id":"a","edit_mode":"append"}), false),
+            (json!({"cell_id":"a","extra":true}), false),
+        ] {
+            let mut input = json!({"notebook_path":"/a.ipynb","new_source":""});
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            let mut ask = json!({"name":"NotebookEdit","input":input});
+            assert_eq!(
+                parse(ask.clone()).unwrap().supported_action(),
+                expected,
+                "{ask}"
+            );
+            let mut server = ask.clone();
+            server["mcpServer"] = json!({"source":"project","name":"notebooks"});
+            assert!(!parse(server).unwrap().supported_action());
+            ask["input"].as_object_mut().unwrap().remove("new_source");
             assert!(!parse(ask).unwrap().supported_action());
         }
     }
