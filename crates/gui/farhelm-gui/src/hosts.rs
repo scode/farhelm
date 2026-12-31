@@ -1209,8 +1209,11 @@ impl HostsPanel {
             } else {
                 palette.danger
             };
-            let mut line = HostSentence::new(SharedString::from(format!("{prefix}-{id}")))
-                .host_lines(&refusal.message);
+            let mut line = refusal::reason(
+                SharedString::from(format!("{prefix}-{id}")),
+                &refusal.message,
+                refusal.duplicate_identity.as_ref(),
+            );
             // A failed SSH sign-in never reaches the helm's refusal dialog.
             // Isolate its output from the app's alternative on the row.
             if refusal.work == Work::UninstallHost

@@ -2002,6 +2002,87 @@ async fn stopping_the_listener_cancels_its_automatic_setup_question() {
     assert_eq!(fixture.launches(), 1);
 }
 
+/// A fresh setup sign-in can outlive the checked sessions connection.
+/// Whether the plan relied on that connection or on a stopped service,
+/// a collision during the wait must explain the failed run before removal.
+#[farhelm_testtrace::test]
+async fn duplicate_during_uninstall_sign_in_survives_the_recheck() {
+    for offline in [false, true] {
+        let fixture = Fixture::new(offline, false).await;
+        let host = fixture.host;
+        let manager = &fixture.harness.manager;
+        if offline {
+            fixture.sessions.ready.store(false, Ordering::Relaxed);
+            assert!(manager.retry_now(host).await.unwrap());
+            fixture
+                .harness
+                .await_state(host, |s| matches!(s, HostState::SignInNeeded))
+                .await;
+            *fixture.backend.repeat_probe.lock().unwrap() = None;
+            *fixture.backend.present.lock().unwrap() = Some(Vec::new());
+            *fixture.backend.unit_state.lock().unwrap() = "inactive".into();
+        } else {
+            fixture
+                .backend
+                .repeat_probe
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .dial_farhelm = fixture.root.path().join("lib/farhelm");
+        }
+        // Planning reuses an authenticated master. Only confirmation asks
+        // for a code, giving the test a deterministic point to change state.
+        let master = fixture.root.path().join("setup-master");
+        std::fs::write(&master, "").unwrap();
+        let plan = fixture.service.plan_uninstall(host).await.unwrap();
+        std::fs::remove_file(master).unwrap();
+        fixture
+            .service
+            .start_uninstall(
+                host,
+                ProvisionRequest {
+                    probe_id: plan.probe_id,
+                },
+            )
+            .await
+            .unwrap();
+        let question = fixture.question().await;
+        assert!(
+            manager
+                .hold_connection(
+                    host,
+                    HostState::Duplicate {
+                        twin: 42,
+                        identity: "prod 1".into()
+                    }
+                )
+                .await
+        );
+        fixture
+            .reply(
+                &question,
+                serde_json::json!({"action":"send","answer":"fixture-code"}),
+            )
+            .await;
+        let view = wait_finished(&fixture.service, host).await;
+        assert_eq!(view.status, RunStatus::Failed);
+        assert!(
+            view.steps
+                .iter()
+                .all(|step| step.status == StepStatus::Pending)
+        );
+        let duplicate = view.duplicate_identity.unwrap();
+        assert_eq!(duplicate.identity, "prod 1");
+        assert_eq!(duplicate.holder_name, None);
+        assert!(
+            view.message
+                .unwrap()
+                .ends_with(crate::provisioning::uninstall_refusal::REMOVE_INSTEAD)
+        );
+    }
+}
+
 /// Planning may need a sign-in. A confirmed cleanup that loses its
 /// connection must keep the SSH error and the way out, without starting
 /// any removal step or offering a new sign-in in place of the error.

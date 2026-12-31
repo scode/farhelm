@@ -425,7 +425,13 @@ pub enum HostStopResult {
         notice: Option<String>,
     },
     /// The supervisor refused the Stop or the helm couldn't establish its outcome.
-    Failed { error: String },
+    Failed {
+        error: String,
+        /// Each Stop routes afresh. Only the session whose route failed
+        /// gets the raw conflict, even when several share a host.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duplicate_identity: Option<crate::ui_channel::DuplicateIdentityRefusal>,
+    },
 }
 
 /// The host result summarizes only the submitted Stops. Individual notices stay
@@ -520,6 +526,11 @@ mod tests {
         for (sessions, suspend) in [
             (json!([clean]), json!({"state": "suspended"})),
             (
+                json!([{"id": FIRST, "result": {"state": "failed", "error": "duplicate",
+                "duplicate_identity": {"identity":"prod 1", "surface":{"host_action":{"host_name":"build"}}}}}]),
+                json!({"state": "skipped_stop_failed"}),
+            ),
+            (
                 json!([notice, error]),
                 json!({"state": "skipped_stop_failed"}),
             ),
@@ -535,6 +546,21 @@ mod tests {
             let wire = json!({"sessions": sessions, "suspend": suspend});
             let reply = from_value::<HostStopAndSuspendOutcome>(wire.clone()).unwrap();
             assert_eq!(to_value(reply).unwrap(), wire);
+            // The optional conflict and its host-action variant are part
+            // of the same strict result, even though other replies reuse them.
+            if wire
+                .pointer("/sessions/0/result/duplicate_identity")
+                .is_some()
+            {
+                for path in [
+                    "/sessions/0/result/duplicate_identity",
+                    "/sessions/0/result/duplicate_identity/surface/host_action",
+                ] {
+                    let mut bad = wire.clone();
+                    bad.pointer_mut(path).unwrap()["unexpected"] = json!(true);
+                    from_value::<HostStopAndSuspendOutcome>(bad).unwrap_err();
+                }
+            }
             for path in ["", "/sessions/0", "/sessions/0/result", "/suspend"] {
                 let mut bad = wire.clone();
                 bad.pointer_mut(path).unwrap()["unexpected"] = json!(true);

@@ -209,7 +209,7 @@ struct Kept {
 enum Failure {
     /// Keep only the port from the clicked URL. Its path, query and credentials don't belong in a
     /// failure that can outlive the view. Like a close, an open uses the current host name at draw time.
-    Open { port: u16, reason: HostText },
+    Open { port: u16, reason: HostSentence },
     /// A busy refusal has no answer from the host.
     Said(HostText),
     /// A tunnel that did not close, and why. Kept as the tunnel rather than as a written line, so the line names the
@@ -521,7 +521,7 @@ impl Tunnels {
                         .text(format!("Couldn't open port {port}"))
                         .when(!host.raw().is_empty(), |line| line.text(" on ").host(&host))
                         .text(": ")
-                        .host(reason)
+                        .line(&reason.clone().into())
                 }
                 Failure::Close { listener, reason } => {
                     HostSentence::new(format!("terminal-tunnel-close-error-{}", listener.id))
@@ -723,7 +723,12 @@ impl Tunnels {
             self.set_failures(
                 vec![Failure::Open {
                     port,
-                    reason: refusal.words,
+                    reason: match refusal.duplicate_identity {
+                        Some(dup) => {
+                            host_text::duplicate_identity_sentence("tunnel-open-reason", &dup)
+                        }
+                        None => HostSentence::new("tunnel-open-reason").host(&refusal.words),
+                    },
                 }],
                 cx,
             );

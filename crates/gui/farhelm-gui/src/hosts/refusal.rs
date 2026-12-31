@@ -26,9 +26,9 @@
 //! **Forget this host** can open ([`super::forget`]). Forgetting the host there settles what it says.
 
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
-use farhelm_proto::ui_channel::{HelmMarker, HostView};
+use farhelm_proto::ui_channel::{DuplicateIdentityRefusal, HelmMarker, HostView};
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, FocusHandle, FontWeight,
+    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, FocusHandle, FontWeight,
     IntoElement, ParentElement as _, Render, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -77,8 +77,10 @@ pub(crate) struct Refusal {
     destination: HostText,
     icon: HostIcon,
     color: HostColor,
-    /// The helm's words.
+    /// The helm's words for refusals without a structured reason.
     reason: HostText,
+    /// Keep the holder the helm confirmed even if the registry changes while the dialog is open.
+    duplicate_identity: Option<DuplicateIdentityRefusal>,
     /// Whether the helm marked the refusal "remove instead", which draws Remove.
     remove_instead: bool,
     /// Whether the helm marked the refusal as one that forgetting the host can settle (the module docs).
@@ -100,6 +102,7 @@ impl Refusal {
             icon: view.icon,
             color: view.color,
             reason: refusal.words.clone(),
+            duplicate_identity: refusal.duplicate_identity.clone(),
             remove_instead: refusal.has(HelmMarker::RemoveHostInstead),
             forgettable: refusal.has(HelmMarker::CheckForgetHost),
         }
@@ -197,6 +200,20 @@ pub(super) fn show_and_forget(
     shown
 }
 
+/// The dialog, Copy and the row left after the user moved on all need the same spelling.
+/// The plain reply already spells out spaces in the ID. Escaping it again would make a
+/// space look like the literal text `<U+0020>`. Only ordinary diagnostics keep line breaks.
+pub(super) fn reason(
+    id: impl Into<ElementId>,
+    words: &HostText,
+    duplicate: Option<&DuplicateIdentityRefusal>,
+) -> HostSentence {
+    match duplicate {
+        Some(duplicate) => crate::host_text::duplicate_identity_sentence(id, duplicate),
+        None => HostSentence::new(id).host_lines(words),
+    }
+}
+
 /// The open dialog.
 struct RefusalDialog {
     refusal: Refusal,
@@ -244,7 +261,11 @@ impl Render for RefusalDialog {
                     .text_color(theme::color(palette.danger))
                     .child("Couldn't complete this action"),
             );
-        let reason = HostSentence::new("host-refusal-reason").host_lines(&refusal.reason);
+        let reason = reason(
+            "host-refusal-reason",
+            &refusal.reason,
+            refusal.duplicate_identity.as_ref(),
+        );
         let copy = crate::components::copy_button(
             "host-refusal-copy",
             "Copy",

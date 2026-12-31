@@ -218,6 +218,7 @@ pub(crate) fn run(
         steps: Vec::new(),
         message: None,
         outcome_unknown: false,
+        duplicate_identity: None,
     }
 }
 
@@ -1137,6 +1138,39 @@ fn a_running_setup_opens_its_row_once_and_collapse_folds_it(cx: &mut TestAppCont
         details(&nodes, 3),
         Vec::<String>::new(),
         "success leaves it folded"
+    );
+}
+
+/// Uninstall can discover the conflict after confirmation. Copy must show
+/// the ID from that run exactly once, even if Hosts now looks healthy.
+#[gpui::test]
+fn duplicate_uninstall_progress_copies_the_reported_id(cx: &mut TestAppContext) {
+    use farhelm_proto::ui_channel::{DuplicateIdentityRefusal, DuplicateIdentitySurface};
+    let mut run = run(3, ProvisioningOperation::Uninstall, RunStatus::Failed);
+    run.message = Some("fallback prod<U+0020>1".into());
+    run.duplicate_identity = Some(DuplicateIdentityRefusal {
+        identity: "prod 1".into(),
+        holder_name: Some("builder".into()),
+        surface: DuplicateIdentitySurface::Uninstall,
+    });
+    let (_fake, _, cx) = open_panel(cx, vec![hosts(&reference_hosts()), progress(&[run])]);
+    test_support::click(cx, "host-copy-run-3");
+    let copied = cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap();
+    assert!(
+        copied.contains("prod<U+0020>1") && copied.contains("builder"),
+        "{copied}"
+    );
+    assert!(copied.ends_with(crate::host_text::REMOVE_INSTEAD));
+    let nodes = frame(cx);
+    assert_eq!(label(&nodes, "host-run-message-3"), copied);
+    let painted = crate::session_list::tests::texts_within(&nodes, "host-run-message-3");
+    assert!(
+        painted
+            .iter()
+            .any(|text| crate::host_text::tests::paints_isolated(&text.text, "prod<U+0020>1"))
     );
 }
 

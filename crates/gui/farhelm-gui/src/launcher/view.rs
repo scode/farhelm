@@ -1765,10 +1765,12 @@ impl Launcher {
         cx.notify();
     }
 
-    /// A waiting notice needs the same warning as the alert. The session's next operation can already
-    /// have replaced the result on its row by the time the user opens this form (R-G2CDR).
+    /// The plain words used for uncertain outcomes and folder errors. A duplicate ID is neither.
     pub(super) fn refusal_words(&self) -> Option<&HostText> {
-        self.refused.as_ref().map(|refused| &refused.words)
+        self.refused
+            .as_ref()
+            .filter(|refused| refused.duplicate_identity.is_none())
+            .map(|refused| &refused.words)
     }
 
     /// These editors can have a lock of their own that outlasts a hook setup save.
@@ -4560,24 +4562,25 @@ impl Render for Launcher {
             )
         });
         let has_fix = fix.is_some();
-        let alert = match (reason.as_ref(), self.refusal_words()) {
+        let alert = match (reason.as_ref(), self.refused.as_ref()) {
             (Some(reason), _) => Some(reason.after(format!("{lead} "))),
             // A create or restart may have taken effect despite a lost reply (R-Q8HQG). Words
             // complete as they stand are shown without the lead too ([`RefusedLaunch::complete`]).
-            (_, Some(words))
-                if self
-                    .refused
-                    .as_ref()
-                    .is_some_and(|refused| refused.may_still_start || refused.complete) =>
-            {
-                Some(HostSentence::new("launcher-refusal-words").host_lines(words))
+            (_, Some(refused)) => {
+                let words = match &refused.duplicate_identity {
+                    Some(duplicate) => {
+                        host_text::duplicate_identity_sentence("launcher-refusal-words", duplicate)
+                    }
+                    None => HostSentence::new("launcher-refusal-words").host_lines(&refused.words),
+                };
+                Some(if refused.may_still_start || refused.complete {
+                    words
+                } else {
+                    words
+                        .prepend_text(format!("{lead} "))
+                        .text(self.refusal_suffix())
+                })
             }
-            (_, Some(words)) => Some(
-                HostSentence::new("launcher-refusal-words")
-                    .text(format!("{lead} "))
-                    .host_lines(words)
-                    .text(self.refusal_suffix()),
-            ),
             _ => None,
         };
         let alert = alert.map(|sentence| refusal_alert("launcher-refusal", sentence, fix, palette));
@@ -5007,6 +5010,15 @@ impl Launcher {
                 .child(sentence.clone())
                 .into_any_element(),
         )
+    }
+}
+
+/// Browse and checkout preview both go through the host connection. A duplicate ID refusal
+/// can arrive in place of a folder error, with the ID already escaped in the plain reply.
+fn folder_read_error(id: &'static str, failure: &crate::operations::SendFailure) -> HostSentence {
+    match &failure.duplicate_identity {
+        Some(duplicate) => host_text::duplicate_identity_sentence(id, duplicate),
+        None => HostSentence::new(id).host(&failure.words),
     }
 }
 

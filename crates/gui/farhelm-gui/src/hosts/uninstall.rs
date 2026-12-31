@@ -28,8 +28,8 @@
 //!   helm marks the refusal "remove instead"; a refused confirmation opens it through the mark of the Uninstall answer.
 //!   Either one that opened no dialog (the user moved on) stays under the row, the store's record under the host's key,
 //!   with a window notice while Hosts is closed, as every message this module puts there has
-//!   ([`super::status::announce`]); one the dialog showed is dropped from that record, as Update's is. The helm's words
-//!   are the reason; nothing here decides which refusals offer Remove.
+//!   ([`super::status::announce`]); one the dialog showed is dropped from that record, as Update's is. The dialog and
+//!   row use the helm's raw fields for a duplicate Farhelm ID. Only the marker makes the dialog offer Remove.
 //! - **The removal notice** ([`notice`]). The helm keeps no result for a host it forgot, so the window that confirmed
 //!   builds its notice from the plan it holds: confirming owes the host a notice ("Removed from <name> · data kept",
 //!   hover naming local losses and the kept folder, Copy copying that path, and × dismissing it), which shows at the top of
@@ -95,10 +95,8 @@ pub(super) const UNINSTALL_HELP: &str = "Remove Farhelm but keep its data on the
 pub(crate) const MOVED_ON: &str =
     "Uninstall plan is ready. Choose Uninstall again to review what will be removed.";
 
-/// An interrupted sign-in has no refusal from the helm. The app supplies
-/// the same way out locally, without a dependency on the helm crate.
-pub(super) const REMOVE_INSTEAD: &str =
-    "To stop using this host without uninstalling, choose Remove in this host's menu instead.";
+/// An interrupted sign-in has no refusal from the helm. Give the same advice as for a duplicate ID.
+pub(super) use crate::host_text::REMOVE_INSTEAD;
 
 // ---- The requests ----------------------------------------------------------------------------------------------------
 

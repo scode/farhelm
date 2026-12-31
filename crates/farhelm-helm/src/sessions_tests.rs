@@ -14116,9 +14116,9 @@ async fn duplicate_session_refusal_names_only_the_current_holder() {
     }
 }
 
-/// A connection can change between preflight and a grouped Stop or
-/// background launch. Its failure reaches the GUI without structured
-/// fields, even if the original routing error had an ID and holder.
+/// A background launch can fail after preflight. Keep its plain error
+/// free of ID escapes. Grouped Stops use the same fallback alongside
+/// the raw fields carried on each failed result.
 #[test]
 fn duplicate_background_failures_leave_the_escaped_id_in_hosts() {
     let error = anyhow::Error::new(super::duplicate_action(
@@ -14130,7 +14130,7 @@ fn duplicate_background_failures_leave_the_escaped_id_in_hosts() {
     .context("starting");
     assert!(format!("{error:#}").contains("prod<U+0020>1"));
     let message = super::background_failure(&error);
-    assert!(message.contains("matched another entry") && message.contains("Hosts panel"));
+    assert!(message.contains("matched another entry's ID") && message.contains("Hosts panel"));
     assert!(!message.contains("<U+") && !message.contains("owner"));
     assert_eq!(
         super::background_failure(&anyhow::anyhow!("offline").context("starting")),

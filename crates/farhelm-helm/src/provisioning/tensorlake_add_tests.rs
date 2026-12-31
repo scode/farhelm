@@ -3632,6 +3632,7 @@ async fn a_setup_confirmation_refuses_before_replacing_failed_progress() {
             steps: Vec::new(),
             message: Some("earlier setup failed".into()),
             outcome_unknown: false,
+            duplicate_identity: None,
         };
         f.service
             .memory
@@ -3712,6 +3713,7 @@ async fn a_setup_run_again_on_a_busy_sandbox_is_refused_at_once() {
         steps: Vec::new(),
         message: None,
         outcome_unknown: false,
+        duplicate_identity: None,
     };
     f.service
         .memory
@@ -4987,6 +4989,7 @@ async fn a_panicked_launch_ends_only_a_run_still_running() {
         steps: vec![step(StepStatus::Running), step(StepStatus::Pending)],
         message: None,
         outcome_unknown: false,
+        duplicate_identity: None,
     };
     {
         let mut memory = f.service.memory.lock().await;
@@ -5057,6 +5060,7 @@ async fn kept_launches_evict_only_ended_runs_and_a_panic_ends_a_kept_copy() {
         steps: Vec::new(),
         message: None,
         outcome_unknown: false,
+        duplicate_identity: None,
     };
     {
         let mut memory = f.service.memory.lock().await;

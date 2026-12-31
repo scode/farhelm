@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::{App, AppContext as _, ElementId, Entity, Global, SharedString};
 
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::{HostSentence, HostText, Line};
 use crate::hosts::HostQuestion;
 pub use crate::voice::notice::KeptRecording;
 
@@ -901,19 +901,32 @@ impl SkippedSessions {
 /// One refused close of a terminal tab. The tab and session can both go away before the refusal arrives.
 /// Keep the names shown when the close started. A later close can have the same names and reason, so
 /// each notice still needs its own identity to be dismissed separately.
-#[derive(Debug, PartialEq, Eq, Hash)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct RefusedTabClose {
     occurrence: u64,
     /// The app's own "Terminal N" label, never the host's tab id.
     label: Option<String>,
     title: Option<HostText>,
-    reason: HostText,
+    /// A duplicate ID has several independently isolated values. Keep those parts
+    /// intact when the reason moves from the strip into a window notice.
+    reason: HostSentence,
+}
+
+// The occurrence alone distinguishes even two banners with identical wording.
+impl Hash for RefusedTabClose {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.occurrence.hash(state);
+    }
 }
 
 impl RefusedTabClose {
     /// A close against a tab that has already gone can lack a label. An absent or empty title
     /// leaves out the session too. In either case the reason still matters.
-    pub(crate) fn new(label: Option<String>, title: Option<HostText>, reason: HostText) -> Self {
+    pub(crate) fn new(
+        label: Option<String>,
+        title: Option<HostText>,
+        reason: HostSentence,
+    ) -> Self {
         Self {
             occurrence: next_occurrence(),
             label,
@@ -940,7 +953,9 @@ impl RefusedTabClose {
         if let Some(title) = &self.title {
             sentence = sentence.text(" in ").host(title);
         }
-        sentence.text(": ").host(&self.reason)
+        sentence
+            .text(": ")
+            .line(&Line::Sentence(self.reason.clone()))
     }
 }
 

@@ -155,7 +155,7 @@ use crate::components::{
 use crate::direct_agent::view::PaneMeasured;
 use crate::direct_agent::{DirectAgentTarget, DirectAgentView};
 use crate::focus::{self, Mark};
-use crate::host_text::HostSentence;
+use crate::host_text::{HostSentence, HostText};
 use crate::layers::{self, Anchor, LayerId, Popover, Subject};
 use crate::notices::{self, Notice, RefusedTabClose};
 use crate::operations::{Command, OpKey, Outcome, Tone, Work};
@@ -3609,7 +3609,7 @@ impl TerminalSet {
                             let notice = Notice::TabCloseRefused(Rc::new(RefusedTabClose::new(
                                 label,
                                 title,
-                                refusal.words.clone(),
+                                close_reason(&refusal.words, refusal.duplicate_identity.as_ref()),
                             )));
                             // A set that is gone shows nothing any more.
                             let shown = set
@@ -3692,17 +3692,19 @@ impl TerminalSet {
                 let id = close_refusal_id(&tab.id);
                 // Use the tab's current label while it is visible. A timeout is still waiting for
                 // an answer, so distinguish tabs without calling it a failure (R-0AM7N).
-                let line = HostSentence::new(SharedString::from(id.clone()));
                 let ink = crate::session_list::outcome::outcome_ink(failure.tone, false, palette);
-                let line = if matches!(failure.tone, Tone::ReplyBound(_)) {
-                    line.text(format!("{}: ", tab.label))
+                let prefix = if matches!(failure.tone, Tone::ReplyBound(_)) {
+                    format!("{}: ", tab.label)
                 } else {
-                    line.text(format!("Problem closing {}: ", tab.label))
+                    format!("Problem closing {}: ", tab.label)
                 };
+                let line = close_reason(&failure.message, failure.duplicate_identity.as_ref())
+                    .with_id(SharedString::from(id.clone()))
+                    .prepend_text(prefix);
                 let text = div()
                     .text_size(theme::metrics::TEXT_SM)
                     .text_color(theme::color(ink))
-                    .child(line.host(&failure.message));
+                    .child(line);
                 // The host card leaves the strip visible but inert. Recheck that at
                 // the press too, since the host can go away before the next frame.
                 let row = if self.inert {
@@ -3745,6 +3747,18 @@ impl TerminalSet {
                 )
             })
             .collect()
+    }
+}
+
+/// The strip and banner name the tab at different times but must show the same reason.
+/// Both embed these parts in a sentence with its own label and element id.
+fn close_reason(
+    words: &HostText,
+    duplicate: Option<&farhelm_proto::ui_channel::DuplicateIdentityRefusal>,
+) -> HostSentence {
+    match duplicate {
+        Some(dup) => crate::host_text::duplicate_identity_sentence("close-reason", dup),
+        None => HostSentence::new("close-reason").host(words),
     }
 }
 

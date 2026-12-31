@@ -152,7 +152,13 @@ fn settle(
                     operations.notice(&key, work, host, error.words.clone(), cx);
                 }
             }
-            Outcome::Refused(error) => operations.note(&key, work, error.words.clone(), cx),
+            Outcome::Refused(error) => operations.note_duplicate(
+                &key,
+                work,
+                error.words.clone(),
+                error.duplicate_identity.clone(),
+                cx,
+            ),
             Outcome::Done(_) | Outcome::Accepted(_) => match &grouped {
                 Some(Ok(group)) => group.record(id, &key, host, host_settled, operations, cx),
                 Some(Err(error)) => operations.note(&key, work, error.clone(), cx),
@@ -164,7 +170,13 @@ fn settle(
         && error.status != CARRIES_ON
     {
         for id in along {
-            operations.note(&OpKey::session(id), work, error.words.clone(), cx);
+            operations.note_duplicate(
+                &OpKey::session(id),
+                work,
+                error.words.clone(),
+                error.duplicate_identity.clone(),
+                cx,
+            );
         }
     }
 }
@@ -210,11 +222,15 @@ impl Group {
     ) {
         let notice = match &self.sessions[id] {
             HostStopResult::Stopped { notice } => notice.as_deref(),
-            HostStopResult::Failed { error } => {
-                return operations.note(
+            HostStopResult::Failed {
+                error,
+                duplicate_identity,
+            } => {
+                return operations.note_duplicate(
                     key,
                     Work::StopAndSuspend,
                     HostText::from_host(error.as_str()),
+                    duplicate_identity.clone(),
                     cx,
                 );
             }

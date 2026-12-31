@@ -178,6 +178,7 @@ pub(super) fn host_add_stopped_probe(state: &SceneState, window: &mut Window, cx
 /// Both failed probes return gateway errors with the helm's diagnostic as the body.
 fn probe_refused(words: &str) -> Outcome {
     Outcome::Refused(crate::operations::Refusal {
+        duplicate_identity: None,
         words: HostText::from_host(words),
         status: 502,
         markers: Vec::new(),
@@ -1039,6 +1040,7 @@ pub(super) fn host_update_refusal_setup(_: &SceneState, window: &mut Window, cx:
          4. Remove the host from Farhelm and set it up again.",
     );
     let reason = crate::operations::Refusal {
+        duplicate_identity: None,
         words,
         status: 409,
         markers: Vec::new(),
@@ -1071,6 +1073,7 @@ fn mac_missing_date_refusal(action: &'static str, window: &mut Window, cx: &mut 
     use crate::hosts::tests::{aliased, reference_hosts};
     let view = aliased(reference_hosts().remove(1), "mac-box", "dev@mac-box");
     let reason = crate::operations::Refusal {
+        duplicate_identity: None,
         words: HostText::from_host(MAC_MISSING_DATE),
         status: 409,
         markers: Vec::new(),
@@ -1086,6 +1089,7 @@ pub(super) fn host_uninstall_refusal_setup(_: &SceneState, window: &mut Window, 
     use crate::hosts::refusal::{self, Refusal};
     let view = crate::hosts::tests::reference_hosts().remove(1);
     let reason = crate::operations::Refusal {
+        duplicate_identity: None,
         words: HostText::from_host(
             "uninstall is refused while sessions on this host have not ended or still have terminal tabs open: \
              \"migrate auth tokens\". Stop those sessions and close their tabs, then choose uninstall again",

@@ -409,7 +409,7 @@ fn every_window_notice_is_announced_in_its_own_words(cx: &mut TestAppContext) {
         Notice::TabCloseRefused(Rc::new(RefusedTabClose::new(
             None,
             None,
-            host("Still running."),
+            HostSentence::new("reason").host(&host("Still running.")),
         ))),
         Notice::HostSetupNotStarted,
         Notice::HostCommand(Rc::new(HostCommand::new(

@@ -154,6 +154,7 @@ fn reply(
                     notice: notice.map(str::to_owned),
                 },
                 Err(error) => HostStopResult::Failed {
+                    duplicate_identity: None,
                     error: error.to_owned(),
                 },
             },
@@ -510,6 +511,45 @@ fn a_host_activity_warning_cannot_authorize_stopping_new_work(cx: &mut TestAppCo
     let sessions = &post.body.as_ref().unwrap()["sessions"];
     assert_eq!(sessions[0]["id"], "a");
     assert_eq!(sessions[0]["request"]["refuse_if_working"], true);
+}
+
+/// A host can reconnect between Stops after the whole group passed preflight.
+/// Only the session that failed should show the ID. Its sibling keeps its notice.
+#[gpui::test]
+fn duplicate_after_preflight_belongs_only_to_the_refused_stop(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 0), (session("b"), 0)],
+        &fleet(),
+        true,
+        &PAIR,
+    );
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    answer(&mut fake, read, &[session("a"), session("b")], cx);
+    let [post] = wave(&mut fake, Method::Post, [STOP]);
+    fake.reply(post.id, 200, Some(json!({
+        "sessions":[
+            {"id":"a","result":{"state":"stopped","notice":"tab still open"}},
+            {"id":"b","result":{"state":"failed","error":"fallback","duplicate_identity":{
+                "identity":"prod 1","holder_name":"builder","surface":{"host_action":{"host_name":"test"}}
+            }}}
+        ],
+        "suspend":{"state":"skipped_stop_failed"}
+    })));
+    settle(cx);
+    let first = label_of(cx, "session-outcome-a").unwrap();
+    let second = label_of(cx, "session-outcome-b").unwrap();
+    assert!(
+        first.contains("tab still open") && !first.contains("prod"),
+        "{first}"
+    );
+    assert!(
+        second.starts_with("Stop: ")
+            && second.contains("prod<U+0020>1")
+            && second.contains("builder"),
+        "{second}"
+    );
 }
 
 /// With Skip on, every selected Running session on the host is about to stop. An idle bystander shouldn't prompt

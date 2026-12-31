@@ -43,7 +43,7 @@
 //!   since the work started (the [`Mark`] is taken at the start). When they have, the completion moves no
 //!   focus, opens no dialog and switches no session (R-V4P1S). Closing its own subject is not on that list: a
 //!   successful Rename can close its editor either way, subject to the draft check in R-XRY0V.
-//! - A refusal is reported where its subject is shown. [`Operations::failure`] keeps the helm's words or the
+//! - A refusal is reported where its subject is shown. [`Operations::failure`] keeps the helm's reason or the
 //!   completion's more specific explanation until the next operation on that key starts or the user dismisses
 //!   the session's line. A waiting line can also
 //!   go when a pushed row or notice settles the action (R-FYHV7, R-0AM7N).
@@ -55,7 +55,8 @@
 //!   markers the reply carried ([`HelmMarker`]), so a feature tells a refusal it answers (a YOLO launch to confirm, a
 //!   host busy with another operation, a timeout whose work goes on) from one it only shows, without reading the
 //!   words, which can quote a supervisor. The store recognizes the helm's own reply bound (R-4NHYT) and keeps the
-//!   command ID and the baselines it sampled before sending. It also keeps the words and typed metadata attached, such
+//!   command ID and the baselines it sampled before sending. It also keeps the raw fields of a duplicate Farhelm ID
+//!   refusal so the GUI can isolate each name, and any other typed metadata attached, such
 //!   as a Stop and suspend's host ([`Tone`]) or the hosts that refused a recipe Delete ([`Failure::recipe_users`]), but
 //!   not the status or the markers (R-4NHYT).
 //!
@@ -88,7 +89,9 @@ use farhelm_proto::notices::{LateAction, Notice};
 use farhelm_proto::recipes::RecipeHost;
 /// Re-exported so a feature that branches on a refusal names its markers from the module that hands them over.
 pub use farhelm_proto::ui_channel::HelmMarker;
-use farhelm_proto::ui_channel::{HostView, RemovalAction, RemovalOutcome, Reply, SessionRow};
+use farhelm_proto::ui_channel::{
+    DuplicateIdentityRefusal, HostView, RemovalAction, RemovalOutcome, Reply, SessionRow,
+};
 use gpui::{App, Context, Task};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -771,9 +774,13 @@ pub enum Outcome {
 /// even when the store uses them to recognize a waiting line (R-4NHYT).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Refusal {
-    /// The helm's own words, which may quote host values (a supervisor's refusal names the title it refused), so they
-    /// are host text; or, when it sent none, which command got which status ([`Outcome`]'s classification).
+    /// The helm's words can quote a supervisor. For an ID conflict this is
+    /// fixed fallback text without host values, so no name can be mistaken
+    /// for a folder error when the launcher checks the words.
     pub words: HostText,
+    /// Use these raw fields in place of `words`. The plain HTTP body already spells out
+    /// the ID, so treating it as host output would escape the spelling a second time.
+    pub(crate) duplicate_identity: Option<DuplicateIdentityRefusal>,
     /// The reply's HTTP status: never a 2xx.
     pub status: u16,
     /// The helm-only markers the reply carried, in [`HelmMarker::ALL`]'s order: facts only the helm's own code
@@ -803,7 +810,14 @@ impl Outcome {
             202 => Outcome::Accepted(reply.body),
             200..=299 => Outcome::Done(reply.body),
             status => Outcome::Refused(Refusal {
-                words: refusal_words(reply.body, status, shown),
+                words: if reply.duplicate_identity.is_some() {
+                    HostText::from_host(
+                        "Farhelm ID conflict. Check the Hosts panel in the main window.",
+                    )
+                } else {
+                    refusal_words(reply.body, status, shown)
+                },
+                duplicate_identity: reply.duplicate_identity,
                 status,
                 markers: reply.markers,
             }),
@@ -881,9 +895,24 @@ pub(crate) fn send_judged(
 
 /// Why a keyless command didn't succeed. A lost command has no reply, so it has no status either. What a status says
 /// about the outcome depends on the route, so the caller decides that.
+#[derive(Clone, Debug)]
 pub(crate) struct SendFailure {
     pub(crate) words: HostText,
+    /// A keyless caller draws the same raw values as a keyed operation ([`Refusal::duplicate_identity`]). Boxed
+    /// because this rare case would otherwise make every [`Result`] that can fail this way larger.
+    pub(crate) duplicate_identity: Option<Box<DuplicateIdentityRefusal>>,
     pub(crate) status: Option<u16>,
+}
+
+impl From<HostText> for SendFailure {
+    /// A local error has neither a refusal status nor a helm-supplied identity.
+    fn from(words: HostText) -> Self {
+        Self {
+            words,
+            status: None,
+            duplicate_identity: None,
+        }
+    }
 }
 
 /// Send a keyless command that can run independently of other requests. The Checkout Trash read uses its
@@ -915,7 +944,8 @@ fn send_in_lane(
 }
 
 /// Keep both lanes' keyless callbacks within the current UI session and out of its reply update.
-fn send_judged_in_lane(
+/// Use this for independent requests whose caller also needs the status or structured reason.
+pub(crate) fn send_judged_in_lane(
     lane: Lane,
     method: Method,
     path: ApiPath,
@@ -951,14 +981,12 @@ pub(crate) fn answer(
     result: Result<Reply, CommandError>,
     shown: &str,
 ) -> Result<Option<Value>, SendFailure> {
-    let reply = result.map_err(|error| SendFailure {
-        words: HostText::from_host(error.to_string()),
-        status: None,
-    })?;
+    let reply = result.map_err(|error| HostText::from_host(error.to_string()))?;
     match Outcome::from_reply(reply, shown) {
         Outcome::Done(body) | Outcome::Accepted(body) => Ok(body),
         Outcome::Refused(refusal) => Err(SendFailure {
             words: refusal.words,
+            duplicate_identity: refusal.duplicate_identity.map(Box::new),
             status: Some(refusal.status),
         }),
     }
@@ -1014,6 +1042,14 @@ fn read_in_lane<T: DeserializeOwned + 'static>(
     )
 }
 
+/// Decode a successful keyless reply without losing the raw ID or status of a refusal.
+pub(crate) fn decode_judged<T: DeserializeOwned>(
+    answer: Result<Option<Value>, SendFailure>,
+    shown: &str,
+) -> Result<T, SendFailure> {
+    decode(Ok(answer?), shown).map_err(Into::into)
+}
+
 /// What [`send`]'s answer to the read shown as `shown` says, decoded as `T`: a refusal passes through as it is, and a
 /// missing or misshapen body says so. Split from [`read`] so the wording is tested without a channel.
 pub(crate) fn decode<T: DeserializeOwned>(
@@ -1052,6 +1088,8 @@ pub struct Settled {
 pub struct Failure {
     pub work: Work,
     pub message: HostText,
+    /// Preserve the refusal's own ID and names across redraws, even if the Hosts list changes.
+    pub(crate) duplicate_identity: Option<DuplicateIdentityRefusal>,
     /// A grouped Stop can leave both a host-wide explanation and this session's own cleanup notice. Keep the
     /// notice (or provider error) separate so the view can isolate its text from the explanation. Restart with
     /// uses the same isolation for the ID of a missing registration. Uninstall keeps its Remove
@@ -1271,9 +1309,11 @@ impl Failure {
     /// What Dismiss acts on. A pushed listing can supply a missing success baseline without
     /// redrawing the line. That doesn't change the request the user saw. A bulk skip or a
     /// change to the host's YOLO setting does change what the user would put away.
+    /// Duplicate IDs have the same fallback text, so compare the fields the user saw too.
     pub(crate) fn same_line(&self, other: &Self) -> bool {
         self.work == other.work
             && self.message == other.message
+            && self.duplicate_identity == other.duplicate_identity
             && self.detail == other.detail
             && self.dismissed_wait == other.dismissed_wait
             && self.bulk_skip == other.bulk_skip
@@ -1295,6 +1335,7 @@ impl Failure {
             detail,
             tone,
             dismissed_wait: false,
+            duplicate_identity: None,
             bulk_skip: None,
             recipe_users: Vec::new(),
             yolo_allowed_on: None,
@@ -1551,25 +1592,20 @@ impl Operations {
         let request = reply.id;
         let outcome = Outcome::from_reply(reply, shown);
         if let Outcome::Refused(refusal) = &outcome {
-            self.failures.insert(
-                key.clone(),
-                Failure::line(
-                    work,
-                    refusal.words.clone(),
-                    None,
-                    baseline.filter(|_| refusal.waiting_for_host()).map_or(
-                        Tone::Danger,
-                        |baseline| {
-                            Tone::ReplyBound(ReplyBound {
-                                request,
-                                action: baseline.action,
-                                seen: baseline.seen,
-                                newest_notice: baseline.newest_notice,
-                            })
-                        },
-                    ),
-                ),
-            );
+            let tone =
+                baseline
+                    .filter(|_| refusal.waiting_for_host())
+                    .map_or(Tone::Danger, |baseline| {
+                        Tone::ReplyBound(ReplyBound {
+                            request,
+                            action: baseline.action,
+                            seen: baseline.seen,
+                            newest_notice: baseline.newest_notice,
+                        })
+                    });
+            let mut failure = Failure::line(work, refusal.words.clone(), None, tone);
+            failure.duplicate_identity = refusal.duplicate_identity.clone();
+            self.failures.insert(key.clone(), failure);
         }
         Some(Settled {
             outcome,
@@ -1631,6 +1667,23 @@ impl Operations {
         cx: &mut Context<Operations>,
     ) {
         self.record_line(key, work, message, None, Tone::Danger, cx);
+    }
+
+    /// Both a preliminary read and a grouped operation can leave a refusal
+    /// on a session other than the original operation key. Preserve the ID
+    /// when copying the reason so every affected row explains the conflict.
+    pub(crate) fn note_duplicate(
+        &mut self,
+        key: &OpKey,
+        work: Work,
+        words: HostText,
+        dup: Option<DuplicateIdentityRefusal>,
+        cx: &mut Context<Self>,
+    ) {
+        self.note(key, work, words, cx);
+        if let Some(failure) = self.failures.get_mut(key) {
+            failure.duplicate_identity = dup;
+        }
     }
 
     /// Keep the host's sign-in diagnosis separate from the app's

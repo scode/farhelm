@@ -37,7 +37,7 @@ use super::Launcher;
 use crate::components::{HoverHelp, Tier};
 use crate::environment_ui::{CreationQuestion, ProviderUi};
 use crate::focus::Mark;
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::{HostSentence, HostText, duplicate_identity_sentence};
 use crate::launcher::request::Refusal;
 use crate::prompt::{self, Answer, Inline, Question};
 use crate::settings::Link;
@@ -123,6 +123,13 @@ impl Launcher {
             self.wake_refused(reason.fixed_at(Link::Recipe(body.recipe.clone())), cx);
             return true;
         };
+        if let Some(duplicate) = &proposal.duplicate_identity {
+            self.wake_refused(
+                duplicate_identity_sentence("launcher-proposal-unavailable", duplicate),
+                cx,
+            );
+            return true;
+        }
         if let Some(reason) = &proposal.unavailable_reason {
             self.wake_refused(
                 HostSentence::new("launcher-proposal-unavailable")

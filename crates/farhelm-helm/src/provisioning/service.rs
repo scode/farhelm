@@ -333,11 +333,14 @@ enum PendingConfirmation {
     },
 }
 
-/// Confirmation either preserves the frozen executor plan or discovers that
-/// ADD must stop and adopt an answering supervisor instead.
+/// Only Execute authorizes the frozen plan. Discovery can settle Add
+/// without work, and an identity conflict stops Uninstall before removal.
 enum Revalidation {
     Execute,
     UseAsIs(String),
+    /// The connection reported a duplicate after planning. Keep this
+    /// preflight refusal with the run, before any step can execute.
+    DuplicateUninstall(String, farhelm_proto::ui_channel::DuplicateIdentityRefusal),
 }
 
 /// Registry input paired with a probe, separate from the executor's target
@@ -2756,6 +2759,45 @@ impl ProvisioningService {
         Ok(())
     }
 
+    /// Uninstall can encounter a frozen connection at planning or while
+    /// waiting for setup sign-in. Use the reported ID in either case, as
+    /// the entry that held it at the failed dial may have lost it since.
+    async fn check_uninstall_identity(
+        &self,
+        host: HostId,
+        state: &HostState,
+    ) -> anyhow::Result<()> {
+        let listed = self.listed_twice(host, state).await?;
+        let holder = match &listed {
+            Some(ListedTwice::Confirmed { name, .. }) => Some(name.as_str()),
+            Some(ListedTwice::Unconfirmed) | None => None,
+        };
+        if let Some(refusal) = super::uninstall_refusal::unusable_host(state, holder) {
+            return Err(refusal.into());
+        }
+        Ok(())
+    }
+
+    /// The setup connection can wait for a code while the sessions actor
+    /// reconnects. A replacement entry cannot explain the original plan.
+    /// Return the checked snapshot so neither caller samples a second time.
+    async fn uninstall_after_sign_in(
+        &self,
+        host: HostId,
+        before: Option<&crate::manager::HostStatus>,
+    ) -> anyhow::Result<Option<crate::manager::HostStatus>> {
+        let current = self
+            .manager
+            .status(host)
+            .filter(|now| before.is_some_and(|old| old.entry_uuid == now.entry_uuid));
+        if let Some(now) = &current
+            && matches!(now.state, HostState::Duplicate { .. })
+        {
+            self.check_uninstall_identity(host, &now.state).await?;
+        }
+        Ok(current)
+    }
+
     /// Refuse to uninstall from a host that containers or recipe images still
     /// refer to, in the words Remove uses for the same reason. A failed read is
     /// an error of its own, never taken for "nothing there".
@@ -2860,8 +2902,8 @@ impl ProvisioningService {
                 if expected.is_some() && self.setup_sign_in.is_some() {
                     // The sessions connection can keep serving while the setup connection waits for a code.
                     let current = self
-                        .manager
-                        .status(host)
+                        .uninstall_after_sign_in(host, status.as_ref())
+                        .await?
                         .filter(|status| status.state.is_connected())
                         .and_then(|status| status.client)
                         .ok_or_else(not_connected)?;
@@ -2917,18 +2959,7 @@ impl ProvisioningService {
                     )));
                 }
                 if let Some(status) = &status {
-                    // The frozen state proves a collision, even if the ID
-                    // has since changed hands or nobody holds it anymore.
-                    let listed = self.listed_twice(host, &status.state).await?;
-                    let holder = match &listed {
-                        Some(ListedTwice::Confirmed { name, .. }) => Some(name.as_str()),
-                        Some(ListedTwice::Unconfirmed) | None => None,
-                    };
-                    if let Some(refusal) =
-                        super::uninstall_refusal::unusable_host(&status.state, holder)
-                    {
-                        return Err(refusal.into());
-                    }
+                    self.check_uninstall_identity(host, &status.state).await?;
                 }
                 self.refuse_uninstall_of_referenced_place(host, false)
                     .await?;
@@ -2943,14 +2974,11 @@ impl ProvisioningService {
                     .await
                     .map_err(disconnected_error)?;
                 if expected.is_some() && self.setup_sign_in.is_some() {
-                    let current = self.manager.status(host);
-                    // Connecting and unreachable can trade places while the setup master asks. What matters is
-                    // that this is still the same entry, and no sessions connection or unsafe peer appeared.
+                    let current = self.uninstall_after_sign_in(host, status.as_ref()).await?;
+                    // Connecting and unreachable can trade places, but a live
+                    // sessions connection or an unsafe peer rules out cleanup.
                     let same_disconnected_entry = current.as_ref().is_some_and(|current| {
-                        status
-                            .as_ref()
-                            .is_some_and(|before| current.entry_uuid == before.entry_uuid)
-                            && !current.state.is_connected()
+                        !current.state.is_connected()
                             && !matches!(current.state, HostState::Retired { .. })
                             && super::uninstall_refusal::unusable_host(&current.state, None)
                                 .is_none()
@@ -3769,6 +3797,10 @@ impl ProvisioningService {
         };
         let preflight = self.revalidate(host, &mut pending, automatic).await;
         match preflight {
+            Ok(Revalidation::DuplicateUninstall(message, duplicate)) => {
+                self.finish_preflight_failure(host, message, Some(duplicate), host_write)
+                    .await
+            }
             Ok(Revalidation::Execute) => {
                 self.execute_actions(host, pending.plan, 0, prepared, host_write)
                     .await
@@ -3785,13 +3817,13 @@ impl ProvisioningService {
                             message.push('\n');
                             message.push_str(RERUN_ADVICE.trim_start());
                         }
-                        self.finish_preflight_failure(host, message, host_write)
+                        self.finish_preflight_failure(host, message, None, host_write)
                             .await
                     }
                 }
             }
             Err(error) => {
-                self.finish_preflight_failure(host, error.rendered_for_app(), host_write)
+                self.finish_preflight_failure(host, error.rendered_for_app(), None, host_write)
                     .await
             }
         }
@@ -4137,26 +4169,30 @@ impl ProvisioningService {
                 let row = self
                     .require_registration_unchanged(host, registration)
                     .await?;
-                let replanned = self
+                let replanned = match self
                     .uninstall_plan(host, &row, Some(&pending.plan.target))
                     .await
-                    .map_err(|error| {
-                        // Confirmation already answered. Progress has only a
-                        // plain message, so leave the ID in Hosts. Feeding
-                        // the HTTP spelling to the GUI would escape it twice.
-                        if let Some(ProvisioningRequestError::RemoveInstead(_, Some(duplicate))) = error.downcast_ref() {
-                            let holder = duplicate.holder_name.as_deref().map(peer_text)
-                                .unwrap_or_else(|| "another entry".to_string());
-                            return BackendFailure::new(format!(
-                                "This host reported the same Farhelm ID as {holder}. Resolve the conflict in the Hosts panel in the main window before choosing Uninstall again. {REMOVE_INSTEAD}"
-                            ), "");
+                {
+                    Ok(plan) => plan,
+                    Err(error) => {
+                        // No request is waiting for an HTTP refusal now. Publish
+                        // the same evidence with the failed run for Hosts and Copy.
+                        if let Some(ProvisioningRequestError::RemoveInstead(
+                            message,
+                            Some(duplicate),
+                        )) = error.downcast_ref()
+                        {
+                            return Ok(Revalidation::DuplicateUninstall(
+                                message.clone(),
+                                duplicate.clone(),
+                            ));
                         }
-                        // Progress is an app surface. Formatting the error
-                        // here would discard its app-only excerpt.
-                        error
-                            .downcast::<BackendFailure>()
-                            .unwrap_or_else(|error| BackendFailure::new(format!("{error:#}"), ""))
-                    })?;
+                        // Preserve the app-only excerpt on other failures.
+                        return Err(error.downcast::<BackendFailure>().unwrap_or_else(|error| {
+                            BackendFailure::new(format!("{error:#}"), "")
+                        }));
+                    }
+                };
                 if replanned != pending.plan {
                     return Err(BackendFailure::new(
                         "the host changed after the uninstall plan was made; choose uninstall \
@@ -4659,11 +4695,13 @@ impl ProvisioningService {
         &self,
         host: HostId,
         message: String,
+        duplicate: Option<farhelm_proto::ui_channel::DuplicateIdentityRefusal>,
         host_write: Option<ProvisionLockGuard>,
     ) {
         self.end_run(host, host_write, |memory| {
             if let Some(run) = memory.runs.get_mut(&host) {
                 run.status = RunStatus::Failed;
+                run.duplicate_identity = duplicate;
                 // No action ran. A failed first step would blame a command we never issued.
                 run.message = Some(message);
             }

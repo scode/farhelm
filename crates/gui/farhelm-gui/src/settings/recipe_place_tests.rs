@@ -844,6 +844,75 @@ fn a_running_preparation_comes_before_the_places_reasons(cx: &mut TestAppContext
     }
 }
 
+/// A build failure and a current duplicate ID explain different problems. Keep both
+/// on the row and show only the current refusal on Rebuild, with the ID escaped once.
+#[gpui::test]
+fn a_duplicate_id_explains_the_place_and_its_disabled_rebuild(cx: &mut TestAppContext) {
+    const REBUILD: &str = "recipe-rebuild-rust-dev-7";
+    let (mut helm, cx) = show_recipes_with_places(
+        cx,
+        vec![entry("rust-dev", idle(), Value::Null)],
+        vec![place(
+            "rust-dev",
+            Some(7),
+            json!({
+                "reason": "Build interrupted",
+                "unavailable_reason": "Farhelm ID \"prod<U+0020>1\"",
+                "duplicate_identity": {
+                    "surface": "container_check", "identity": "prod 1", "holder_name": "אב\nbox"
+                }
+            }),
+        )],
+    );
+    let label = label_of(cx, "recipe-rust-dev-place-7").unwrap();
+    let refusal = label
+        .strip_prefix("build-box · Build interrupted · ")
+        .unwrap();
+    assert!(
+        refusal.contains("Hosts panel in the main window"),
+        "{label}"
+    );
+    let drawn = super::tests::painted(cx);
+    for value in ["prod<U+0020>1", "אב<U+000A>box"] {
+        assert!(refusal.contains(value), "{label}");
+        assert!(
+            crate::host_text::tests::paints_isolated(&drawn, value),
+            "{drawn}"
+        );
+    }
+    assert_eq!(available(cx, REBUILD), Some(false));
+    let at = center(cx, REBUILD);
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    advance(cx, layers::HOVER_DELAY);
+    assert_eq!(
+        cx.update(|window, cx| layers::shown_tooltip(window, cx))
+            .map(|tooltip| tooltip.text)
+            .as_deref(),
+        Some(refusal)
+    );
+    click(cx, REBUILD);
+    assert_eq!(sent(&mut helm), []);
+
+    // A job rejected by the same admission check adds no new explanation.
+    push_places(
+        &mut helm,
+        vec![place(
+            "rust-dev",
+            Some(7),
+            json!({
+                "reason": farhelm_proto::ui_channel::DUPLICATE_NOTICE,
+                "unavailable_reason": "duplicate",
+                "duplicate_identity": {"surface":"container_check", "identity":"prod 1", "holder_name":"אב\nbox"}
+            }),
+        )],
+    );
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "recipe-rust-dev-place-7"),
+        Some(format!("build-box · {refusal}"))
+    );
+}
+
 /// A previous build failure keeps its output lines, and the place's current
 /// refusal stands beside it: a user who reads only the failure would try to
 /// fix the build, although nothing can run on that host. The refusal also

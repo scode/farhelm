@@ -11,7 +11,8 @@
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::tensorlake::SshKeyStatus;
 use farhelm_proto::ui_channel::{
-    Availability, Collection, CollectionChanges, CollectionState, HostView, KeyedEntry, Preferences,
+    Availability, Collection, CollectionChanges, CollectionState, DuplicateIdentityRefusal,
+    DuplicateIdentitySurface, HostView, KeyedEntry, Preferences,
 };
 use farhelm_proto::{LaunchHarness, LaunchTarget, Place, RecipePlaceView};
 use gpui::TestAppContext;
@@ -516,6 +517,109 @@ fn new_container(
     answer_except(&mut helm, cx, |_| false);
     pick_host_menu_row(cx, "launcher-host-option-New container");
     (helm, cx)
+}
+
+/// The holder's display name would split a plain message across two lines. The launcher has to
+/// handle it as one host value even when the ID itself looks like escape notation.
+fn duplicate(identity: &str) -> DuplicateIdentityRefusal {
+    DuplicateIdentityRefusal {
+        identity: identity.into(),
+        holder_name: Some("אב\none".into()),
+        surface: DuplicateIdentitySurface::ContainerCheck,
+    }
+}
+
+/// The place and the host can arrive separately. Show the place's literal escape spelling until
+/// the host reports a space instead. The conflict already rules out Launch before a Podman check,
+/// and the refusal must show the same ID as the note.
+#[gpui::test]
+fn duplicate_checks_use_the_raw_id_in_the_note_and_refusal(cx: &mut TestAppContext) {
+    let (mut helm, cx) = new_container(cx, vec![no_places(Availability::Available)]);
+    assert_eq!(draft(cx).target.unwrap().place(), Place::PodmanHost(1));
+    push_place(
+        &mut helm,
+        cx,
+        RecipePlaceView {
+            duplicate_identity: Some(duplicate("prod<U+0020>1")),
+            unavailable_reason: Some("plain refusal".into()),
+            ..web_place(false)
+        },
+    );
+    let note = name_of(cx, "launcher-place-note").unwrap();
+    assert!(note.contains("prod<U+003C>U+0020>1"), "{note}");
+
+    let mut hosts = hosts_after_check();
+    let check = &mut hosts.entries[0].value["container_check"];
+    assert_eq!(check["usable"], json!(true));
+    check["checked_at"] = json!(null);
+    check["usable"] = json!(false);
+    check["reason"] = json!("plain refusal for prod<U+0020>1");
+    check["duplicate_identity"] = json!(duplicate("prod 1"));
+    helm.push(CollectionChanges {
+        collection: hosts.collection,
+        meta: hosts.meta,
+        upsert: hosts.entries,
+        remove: Vec::new(),
+    });
+    settle(cx);
+    let note = name_of(cx, "launcher-place-note").unwrap();
+    assert!(note.contains("prod<U+0020>1"), "{note}");
+    assert!(note.contains("אב<U+000A>one"), "{note}");
+    assert!(note.contains("Hosts panel"), "{note}");
+    assert!(
+        !note.contains("<U+003C>U+") && !note.contains('\n'),
+        "{note}"
+    );
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(
+        name_of(cx, "launcher-refusal"),
+        Some(format!("Not launched. {note}"))
+    );
+}
+
+/// A conflict discovered after the press comes back in the create reply. The reopened launcher
+/// must explain that refusal even while its last host list still says the host is usable. Check
+/// the painted text too, since the spoken words alone can't tell us whether the values were isolated.
+#[gpui::test]
+fn a_duplicate_on_container_admission_reaches_the_open_launcher(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(
+        cx,
+        container_draft(),
+        hosts_after_check(),
+        plain_preferences(),
+    );
+    answer_except(&mut helm, cx, |_| false);
+    assert_eq!(draft(cx).target.unwrap().place(), Place::PodmanHost(1));
+    test_support::click(cx, "launcher-launch");
+    let sent = answer_except(&mut helm, cx, |command| {
+        command.path == "/api/environment-sessions"
+    });
+    let [create] = &sent[..] else {
+        panic!("expected one container launch, got {sent:?}");
+    };
+    helm.reply_duplicate(
+        create.id,
+        409,
+        vec![],
+        Some(json!("plain refusal for prod<U+0020>1")),
+        duplicate("prod 1"),
+    );
+    settle(cx);
+    let refusal = name_of(cx, "launcher-refusal").unwrap();
+    assert!(refusal.starts_with("Not launched. "), "{refusal}");
+    assert!(refusal.contains("prod<U+0020>1"), "{refusal}");
+    assert!(refusal.contains("אב<U+000A>one"), "{refusal}");
+    assert!(!refusal.contains("<U+003C>U+"), "{refusal}");
+    let frame = test_support::frame(cx);
+    for value in ["prod<U+0020>1", "אב<U+000A>one"] {
+        assert!(
+            frame
+                .iter()
+                .flat_map(|node| &node.texts)
+                .any(|line| crate::host_text::tests::paints_isolated(&line.text, value)),
+            "expected {value} in its own isolate"
+        );
+    }
 }
 
 /// R-2D97P: the note under Container host is what tells a user whether Launch takes seconds or minutes, and "Checking

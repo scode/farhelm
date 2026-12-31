@@ -127,6 +127,10 @@ pub struct ProvisioningView {
     /// Absent on the wire, and so false, on every other run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outcome_unknown: bool,
+    /// A confirmed Uninstall may fail its last identity check before any
+    /// step runs. Keep the evidence with this run even if the host changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duplicate_identity: Option<crate::ui_channel::DuplicateIdentityRefusal>,
 }
 
 /// An SSH echo can be in the message or a failed step of a confirmed
@@ -231,6 +235,7 @@ mod tests {
             steps: Vec::new(),
             message: Some("ended".into()),
             outcome_unknown,
+            duplicate_identity: None,
         };
         for unknown in [false, true] {
             let wire = serde_json::to_value(run(unknown)).unwrap();

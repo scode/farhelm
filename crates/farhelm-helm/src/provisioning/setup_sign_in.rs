@@ -158,6 +158,7 @@ impl AutomaticProgress {
                 steps: Vec::new(),
                 message: Some(reason.to_owned()),
                 outcome_unknown: false,
+                duplicate_identity: None,
             },
         );
     }

@@ -64,7 +64,7 @@ use super::draft::{
 };
 use super::model::owned_elsewhere_message;
 use crate::environment_ui::{LaunchAvailability, ProviderUi, Remedy};
-use crate::host_text::{HostSentence, HostText, Line};
+use crate::host_text::{HostSentence, HostText, Line, duplicate_identity_sentence};
 use crate::hosts::offers::{HostKind, resumable, setup_unfinished};
 use crate::permission::words::{effort_label, permission_display};
 use crate::settings::Link;
@@ -194,16 +194,21 @@ const NEEDS_PODMAN_CHECK: &str = "This host needs a Podman check";
 const CANNOT_RUN_CONTAINERS: &str = "This host cannot run containers";
 
 /// Why `host`, a host that can hold containers ([`is_container_host`]), cannot hold a new container now, from its
-/// pushed Podman check, or `None` when it can: the check's own reason once it has a result that failed, and the helm's
-/// "needs a Podman check" before it has one. An entry with no check is one the helm cannot route a check to, and says
+/// pushed Podman check, or `None` when it can. Until the first result arrives, a host without an ID conflict
+/// needs a Podman check. An entry with no check is one the helm cannot route a check to, and says
 /// what the helm's places read says of it. Settings → Containers draws a host's state from the same pushed check
 /// (`settings/containers.rs`).
 ///
 /// A failed check's reason can quote the host's own command output, so it stays host text for whoever draws it.
+/// A duplicate ID comes from the host connection and can already rule out a launch before the first Podman
+/// check finishes. Use its raw fields even then, since the plain reason has already escaped the ID.
 pub fn container_reason(host: &HostView) -> Option<Line> {
     let Some(check) = host.container_check.as_ref() else {
         return Some(CANNOT_RUN_CONTAINERS.into());
     };
+    if let Some(duplicate) = &check.duplicate_identity {
+        return Some(duplicate_identity_sentence("container-host-reason", duplicate).into());
+    }
     match check.checked_at {
         Some(_) if check.usable => None,
         Some(_) => Some(check.reason.as_deref().map_or_else(

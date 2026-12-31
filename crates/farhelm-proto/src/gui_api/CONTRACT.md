@@ -141,16 +141,18 @@ See `crates/farhelm-proto/src/ui_channel.rs` and its `path` module for the chann
   whether the attempt is running or the last one failed. Automatic probes and internal retries never set it. The running
   state ends however the attempt ends. Superseding the attempt or leaving Unreachable clears the report. Omit it when
   unset and default to absent on receipt. Absence establishes nothing.
-- R-TDJDG: Only the helm supplies `duplicate_identity` on a reply, container check, recipe place or creation proposal.
-  Keep the reported Farhelm ID and display names raw for the GUI. Name only a confirmed current holder. Omit the field
-  when absent and default to absent on receipt. Absence establishes nothing. Keep the plain reason and identify the
-  refusal surface. Only the helm handler's in-process extension supplies the field on a reply. A 500 replacing an
-  oversized response drops it and all markers. Reply Debug omits the field and body.
+- R-TDJDG: Only the helm supplies `duplicate_identity` on a reply, failed Uninstall recheck, grouped Stop failure,
+  container check, recipe place or creation proposal. Keep the reported Farhelm ID and display names raw for the GUI.
+  Name only a confirmed current holder. Omit the field when absent and default to absent on receipt. Absence establishes
+  nothing. Keep the plain reason and identify the refusal surface. Only the helm handler's in-process extension supplies
+  the field on a reply. A 500 replacing an oversized response drops it and all markers. Reply Debug omits the field and
+  body.
 - R-R013M: Two helm-only response headers (R-K9Q1A), `x-farhelm-delete-confirm-unconditional` and
   `x-farhelm-delete-confirm-force`, each its own `HelmMarker`, mark a refused single-session Delete that the user can
   override.
 - R-RTG00: Grouped Stop and suspend sends one unordered command per host. Strict shared bodies carry each session's full
-  ID and Stop guards, then each Stop result and one Suspend outcome for the host.
+  ID and Stop guards, then each Stop result and one Suspend outcome for the host. A duplicate ID after preflight belongs
+  only to the affected Stop (R-TDJDG).
 - R-2VD3M: Only an initial shell-tab attach refused as Unavailable earns `tab_unavailable: true` (code `other`) on the
   helm's `detached` notice; a desktop that recognizes it waits for Reconnect, and an older helm may omit it.
 - R-W8BNX: For every initial terminal or chat `Unavailable` attach refusal the helm forwards only that supervisor
@@ -269,10 +271,11 @@ test:crates/farhelm-helm/src/manager.rs::a_replacement_actor_does_not_inherit_a_
 
 ### R-TDJDG: Duplicate Farhelm ID refusals
 
-`Reply`, `ContainerCheckView`, `RecipePlaceView` and `CreationProposal` carry an optional `DuplicateIdentityRefusal`
-alongside the plain reason. Its `surface` identifies Uninstall, a host action (with the refused host's display name) or
-a container check. The reported `identity` and optional `holder_name` travel unescaped so the GUI can show spaces in the
-ID (R-ZTSHZ) without treating an escape as literal host text. An absent holder means the helm could not confirm one.
+`Reply`, `ProvisioningView` for a failed Uninstall recheck, the affected `HostStopResult::Failed`, `ContainerCheckView`,
+`RecipePlaceView` and `CreationProposal` carry an optional `DuplicateIdentityRefusal` alongside the plain reason. Its
+`surface` identifies Uninstall, a host action (with the refused host's display name) or a container check. The reported
+`identity` and optional `holder_name` travel unescaped so the GUI can show spaces in the ID (R-ZTSHZ) without treating
+an escape as literal host text. An absent holder means the helm could not confirm one.
 
 Only an in-process response extension set by a helm handler can supply the field on a reply (R-K9Q1A). Never infer it
 from peer output or HTTP headers. A 500 replacing an oversized response drops it along with the markers. Debug output
@@ -300,9 +303,10 @@ unknown fields (`#[serde(deny_unknown_fields)]`).
 `HostStopAndSuspendRequest.sessions` lists `HostStopSessionTarget` objects, each with the full session `id` and its own
 `request` (`SessionStopRequest`, R-B2QVC). In a 200 reply, `HostStopAndSuspendOutcome.sessions` lists one
 `HostStopSessionResult` per target in request order, with the same `id` and a `result` tagged by `state` (`stopped` with
-an optional `notice` or `failed` with an `error` string). The host's `suspend` field is a `HostSuspendOutcome` tagged by
-`state` (`suspended`, `skipped_stop_failed`, `skipped_cleanup_incomplete` or `failed` with an `error` string). R-H0WDZ
-decides which. Error strings are for display only (R-4NHYT).
+an optional `notice` or `failed` with an `error` string and optional `duplicate_identity` for that Stop only). The
+host's `suspend` field is a `HostSuspendOutcome` tagged by `state` (`suspended`, `skipped_stop_failed`,
+`skipped_cleanup_incomplete` or `failed` with an `error` string). R-H0WDZ decides which. Error strings are for display
+only (R-4NHYT).
 
 enforced_by: test:crates/farhelm-proto/src/session_requests.rs::grouped_stop_request_is_strict,
 test:crates/farhelm-proto/src/session_requests.rs::grouped_stop_outcomes_round_trip, review

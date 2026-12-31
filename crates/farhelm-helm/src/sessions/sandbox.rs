@@ -830,15 +830,23 @@ async fn stop_sessions_then_suspend(
     let mut sessions = Vec::with_capacity(keys.len());
     let mut skipped = None;
     for (key, target) in keys.into_iter().zip(request.sessions) {
+        // Preflight describes the group before the first Stop. A later
+        // refusal belongs only to this target, alongside its plain fallback.
         let result = do_stop_session(state, &key, target.request, None)
             .await
-            .map_err(|error| super::background_failure(&error));
+            .map_err(|error| {
+                (
+                    super::background_failure(&error),
+                    crate::find_cause::<super::DuplicateSessionRefusal>(&error)
+                        .map(|dup| dup.0.clone()),
+                )
+            });
 
         // The reply-bound helper only logs HTTP errors. Record each reason
         // here since even failures travel in a 200 and may arrive too late
         // for the caller. As with late HTTP errors, bound the logged text.
         match &result {
-            Err(error) => {
+            Err((error, _)) => {
                 skipped = Some(HostSuspendOutcome::SkippedStopFailed);
                 tracing::warn!(host, session = ?target.id, reason = ?log_excerpt(error),
                     "Stop failed, skipping Suspend");
@@ -858,7 +866,10 @@ async fn stop_sessions_then_suspend(
                 Ok(stop) => farhelm_proto::HostStopResult::Stopped {
                     notice: stop.notice,
                 },
-                Err(error) => farhelm_proto::HostStopResult::Failed { error },
+                Err((error, duplicate_identity)) => farhelm_proto::HostStopResult::Failed {
+                    error,
+                    duplicate_identity,
+                },
             },
         });
     }

@@ -617,9 +617,9 @@ test:crates/farhelm-helm/src/provisioning.rs::an_unconnected_host_is_refused_unl
 ### R-RZVT2: Remove is the way out
 
 The refusal points to Remove as the way to stop using the host without uninstalling. The broken states are those the
-host list already shows: incompatible versions, an unverified or changed identity, or two entries reaching the same
-machine; for those, uninstall's refusal also explains the remedy. The refusal for containers or recipe images names what
-to clean up. For a host that is not connected it also offers Remove, which can lead to **Forget this host** (R-S6JK2). A
+host list already shows: incompatible versions, an unverified or changed identity, or entries reporting the same Farhelm
+ID. For those, Uninstall’s refusal also explains the remedy. The refusal for containers or recipe images names what to
+clean up. For a host that is not connected it also offers Remove, which can lead to **Forget this host** (R-S6JK2). A
 host in a broken state gets that state's refusal, with its Remove offer, even when it holds containers.
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_a_host_with_an_identity_problem,

@@ -584,19 +584,27 @@ pub(crate) fn run_section(
     // A run no row draws never gets here ([`shown`]); were one to, it would read as a setup rather than draw nothing.
     let kind = Run::of(run.operation).unwrap_or(Run::Setup);
     let title = kind.title();
+    // Preserve the evidence from the recheck. The host may have reconnected
+    // since this run ended, so a fresh lookup could name a different entry.
+    let diagnostic = |id: SharedString, message: &str| match &run.duplicate_identity {
+        Some(duplicate) => crate::host_text::duplicate_identity_sentence(id, duplicate),
+        None => HostSentence::new(id).host_lines(&HostText::from_host(message)),
+    };
     // Only the interactive Hosts panel offers Copy. Keep the same escaping
     // and line boundaries as the diagnostic. Before any step runs, the whole
     // run message is the diagnostic.
     let copy = (run.status == RunStatus::Failed)
         .then(|| {
-            let reason = run
+            let words = match run
                 .steps
                 .iter()
                 .find(|step| step.status == StepStatus::Failed)
                 .and_then(|step| step.message.as_deref())
-                .or(run.message.as_deref())?;
-            let words =
-                HostSentence::new("host-run-diagnostic").host_lines(&HostText::from_host(reason));
+            {
+                Some(reason) => HostSentence::new("host-run-diagnostic")
+                    .host_lines(&HostText::from_host(reason)),
+                None => diagnostic("host-run-diagnostic".into(), run.message.as_deref()?),
+            };
             Some(
                 crate::components::copy_button(
                     format!("host-copy-run-{id}"),
@@ -674,10 +682,10 @@ pub(crate) fn run_section(
             div()
                 .pt(px(2.))
                 .text_color(theme::color(palette.fg_dim))
-                .child(
-                    HostSentence::new(SharedString::from(format!("host-run-message-{id}")))
-                        .host_lines(&HostText::from_host(message)),
-                )
+                .child(diagnostic(
+                    SharedString::from(format!("host-run-message-{id}")),
+                    message,
+                ))
         });
     div()
         .id(SharedString::from(format!("host-run-{id}")))

@@ -219,6 +219,7 @@ fn a_successful_send_remembers_only_an_opted_in_nonblank_contact() {
 #[test]
 fn a_refusal_is_shown_in_plain_words() {
     let refusal = |words: &str, status| Refusal {
+        duplicate_identity: None,
         words: HostText::from_host(words),
         status,
         markers: Vec::new(),

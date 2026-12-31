@@ -64,7 +64,7 @@ use super::row_marks::HelpPlace;
 use super::{environment, menu};
 use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, IconButton, Tier, spinner_icon};
-use crate::host_text::{HostSentence, Line};
+use crate::host_text::{HostSentence, Line, duplicate_identity_sentence};
 use crate::operations::{Failure, OpKey, ReplyBound, Tone, Work};
 use crate::theme::{self, metrics};
 use crate::{session, ticker};
@@ -546,20 +546,24 @@ fn line_text(id: SharedString, line: &Failure, ink: theme::Token) -> Div {
 /// its environment stayed up, and a later bulk Stop can add a skip to that same line. A Replace whose permanent YOLO
 /// answer changed the host's setting says that last ([`Failure::yolo_allowed_on`]), in the launcher's words for it.
 fn sentence(id: SharedString, line: &Failure) -> HostSentence {
-    let mut sentence = HostSentence::new(id);
     // A later bulk skip gets its own explanation without bringing the dismissed
     // Replace wait back. The store still needs the wait to know when to unlock the editor.
     if line.dismissed_wait
         && let Some(reason) = &line.bulk_skip
     {
-        return sentence.text(reason.clone());
+        return HostSentence::new(id).text(reason.clone());
     }
+    // Ordinary diagnostics can include whole lines of output. A duplicate names
+    // individual hosts, where a newline is part of a name and must stay visible.
+    let mut sentence = match &line.duplicate_identity {
+        Some(dup) => duplicate_identity_sentence(id, dup),
+        None => HostSentence::new(id).host_lines(&line.message),
+    };
     if line.tone == Tone::Danger
         && let Some(prefix) = prefix(line.work)
     {
-        sentence = sentence.text(prefix);
+        sentence = sentence.prepend_text(prefix);
     }
-    sentence = sentence.host_lines(&line.message);
     if let Some(detail) = &line.detail {
         // A grouped Stop can include the provider's output. Restart's detail is a registration ID.
         sentence = sentence.text(" ");
@@ -573,8 +577,9 @@ fn sentence(id: SharedString, line: &Failure) -> HostSentence {
         sentence = sentence.text(" · ").text(reason.clone());
     }
     if let Some(host) = &line.yolo_allowed_on {
-        // Another program's refusal in front of it need not end in a period.
-        let ended = line.message.raw().trim_end().ends_with(['.', '!', '?']);
+        // The duplicate-ID explanation ends in a period. Another program's output might not.
+        let ended = line.duplicate_identity.is_some()
+            || line.message.raw().trim_end().ends_with(['.', '!', '?']);
         sentence = sentence
             .text(if ended { " " } else { ". " })
             .line(&Line::Sentence(host.clone()))
@@ -918,6 +923,42 @@ pub(super) fn in_flight(key: &str, cx: &App) -> Option<Work> {
 mod tests {
     use super::*;
     use crate::host_text::{HostText, tests::painted_words};
+
+    /// A rejected preliminary read can leave the reason on the session. Both the spoken
+    /// and drawn line must name the action and show the compared ID exactly once.
+    #[gpui::test]
+    fn restart_keeps_duplicate_names_and_identity_separate(cx: &mut gpui::TestAppContext) {
+        use crate::host_text::tests::paints_isolated;
+        use farhelm_proto::ui_channel::{DuplicateIdentityRefusal, DuplicateIdentitySurface};
+
+        let (_helm, handle, _events) = farhelm_helm_client::fake::FakeHelm::new();
+        let operations = cx.new(|_| crate::operations::Operations::new(handle));
+        let key = OpKey::session("a");
+        let duplicate = DuplicateIdentityRefusal {
+            identity: "prod 1".into(),
+            holder_name: Some("ב\nב".into()),
+            surface: DuplicateIdentitySurface::HostAction {
+                host_name: "א".into(),
+            },
+        };
+        operations.update(cx, |ops, cx| {
+            ops.note_duplicate(
+                &key,
+                Work::Restart,
+                HostText::from_host("fallback"),
+                Some(duplicate),
+                cx,
+            );
+            let line = sentence("outcome".into(), ops.failure(&key).unwrap());
+            let spoken = line.accessible_name();
+            let painted = line.drawn_text();
+            assert!(spoken.starts_with("Restart: "));
+            assert_eq!(painted_words(&painted), spoken.as_ref());
+            for value in ["א", "prod<U+0020>1", "ב<U+000A>ב"] {
+                assert!(paints_isolated(&painted, value), "{painted:?}");
+            }
+        });
+    }
 
     /// A provider can report the error directly or in the detail of a grouped Stop and
     /// suspend. Restart uses that same field for an ID, where a second line could fake app text.

@@ -186,7 +186,7 @@ impl Launcher {
             return;
         }
         let launcher = cx.weak_entity();
-        let sent = operations::send(
+        let sent = operations::send_judged(
             Method::Post,
             path,
             Some(body),
@@ -199,7 +199,7 @@ impl Launcher {
                         .map(|listing| Ok(listing.cwd)),
                     // Only the supervisor's own folder words are conclusive, and of those not "not usable", which is
                     // how a permission error reads (see the module docs); anything else says nothing.
-                    Err(words) => FolderProblem::recognize(words.raw())
+                    Err(failure) => FolderProblem::recognize(failure.words.raw())
                         .filter(|problem| *problem != FolderProblem::Unusable)
                         .map(Err),
                 };

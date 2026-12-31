@@ -361,6 +361,7 @@ fn progress(host: HostId, run_id: String, steps: &PlanSteps) -> ProvisioningView
             })
             .collect(),
         outcome_unknown: false,
+        duplicate_identity: None,
     }
 }
 

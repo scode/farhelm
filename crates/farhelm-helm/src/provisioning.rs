@@ -5066,6 +5066,7 @@ mod tests {
             steps: Vec::new(),
             message: Some("disk full".into()),
             outcome_unknown: false,
+            duplicate_identity: None,
         };
         service.insert_run_for_test(earlier.clone()).await;
         let held = harness.manager.host_provision_lock(host).await;
@@ -10798,6 +10799,7 @@ master.touch()
                     steps: Vec::new(),
                     message: None,
                     outcome_unknown: false,
+                    duplicate_identity: None,
                 })
                 .await;
             harness.store.remove_host_row(host, None).await.unwrap();
@@ -13032,8 +13034,8 @@ if gate.exists():
     }
 
     /// A collision first seen after the plan must stop the confirmed run
-    /// before any removal. Progress has only a plain message, so point to
-    /// Hosts without feeding a pre-escaped ID through the GUI a second time.
+    /// before any removal. Progress keeps the raw values from the recheck
+    /// so a later change in the registry cannot rewrite that failure.
     #[farhelm_testtrace::test]
     async fn uninstall_duplicate_at_confirmation_stops_before_removal() {
         let (harness, host, _root, backend, service) = uninstall_fixture(Vec::new(), false).await;
@@ -13075,13 +13077,18 @@ if gate.exists():
             .unwrap();
         let view = wait_finished(&service, host).await;
         assert_eq!(view.status, RunStatus::Failed, "{view:?}");
+        let duplicate = view.duplicate_identity.as_ref().unwrap();
+        assert_eq!(duplicate.identity, "prod 1");
+        assert_eq!(duplicate.holder_name.as_deref(), Some("holder.example"));
         let text = view.message.as_deref().unwrap();
         assert!(
-            text.contains("same Farhelm ID as \"holder.example\""),
+            text.contains("prod<U+0020>1") && text.contains("holder.example"),
             "{text}"
         );
-        assert!(text.contains("Hosts panel in the main window"), "{text}");
-        assert!(!text.contains("<U+"), "{text}");
+        assert!(
+            text.ends_with(super::uninstall_refusal::REMOVE_INSTEAD),
+            "{text}"
+        );
         assert!(backend.operations.lock().unwrap().is_empty());
     }
 

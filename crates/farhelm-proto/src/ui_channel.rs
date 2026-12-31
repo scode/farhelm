@@ -205,10 +205,15 @@ pub enum ServerMessage {
     Displaced,
 }
 
+/// A stored failure has no raw ID to render. The recipe row can omit this
+/// exact notice when it also has the live conflict with the ID and holder.
+pub const DUPLICATE_NOTICE: &str = "This host reported a Farhelm ID that matched another entry's ID. Resolve the conflict in the Hosts panel in the main window.";
+
 /// A duplicate Farhelm ID as established by the helm. The values are raw
 /// so the GUI can isolate each name and spell the ID exactly once. A match
 /// says nothing about whether the entries reach the same machine.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DuplicateIdentityRefusal {
     /// The ID reported by the refused entry, which may differ from its saved ID.
     pub identity: String,
@@ -222,7 +227,7 @@ pub struct DuplicateIdentityRefusal {
 /// Select the explanation without interpreting a potentially hostile body.
 /// Only a session or checkout-cache action needs to name the refused host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum DuplicateIdentitySurface {
     Uninstall,
     HostAction { host_name: String },

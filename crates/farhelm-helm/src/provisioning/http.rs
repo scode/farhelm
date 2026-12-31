@@ -156,6 +156,7 @@ impl ProgressViews for ProvisioningView {
             steps: Vec::new(),
             message: Some("no provisioning run has been recorded for this host".to_string()),
             outcome_unknown: false,
+            duplicate_identity: None,
         }
     }
 
@@ -180,6 +181,7 @@ impl ProgressViews for ProvisioningView {
                 .collect(),
             message: None,
             outcome_unknown: false,
+            duplicate_identity: None,
         }
     }
 }

@@ -76,7 +76,8 @@ use farhelm_proto::session_requests::{
     CreateSessionBody, EnvironmentCreateBody, ReplaceSessionBody, RestartSessionBody,
 };
 use farhelm_proto::ui_channel::{
-    Availability, Collection, HostStateView, HostView, SessionList, SessionRow,
+    Availability, Collection, DuplicateIdentityRefusal, HostStateView, HostView, SessionList,
+    SessionRow,
 };
 use farhelm_proto::{FailedRun, InspectResumeGoalBody, ResumeGoalInspection, SessionInfo};
 use gpui::{AnyWindowHandle, App, AppContext as _, Entity, EntityId, Global, Window};
@@ -1007,14 +1008,14 @@ fn inspected(
     mut submission: Submission,
     window: AnyWindowHandle,
     mark: Mark,
-    reply: Result<ResumeGoalInspection, HostText>,
+    reply: Result<ResumeGoalInspection, operations::SendFailure>,
     cx: &mut App,
 ) {
     if waiting(&launcher, cx) != Some(Waiting::Reply) {
         return;
     }
     let moved = focus::has_moved_on(&mark, cx);
-    let words = match reply {
+    let failure = match reply {
         Ok(answer) if launcher.read(cx).still_applies(&submission, &answer, cx) => {
             if answer.inspection.goal.requires_consent() {
                 hide_progress(window, cx);
@@ -1032,18 +1033,20 @@ fn inspected(
             {
                 return;
             }
-            HostText::from_host("Farhelm couldn't send the launch. Try again.")
+            HostText::from_host("Farhelm couldn't send the launch. Try again.").into()
         }
         Ok(_) => HostText::from_host(
             "The launch changed while Farhelm checked the goal. Review the settings and try again.",
-        ),
-        Err(words) => words,
+        )
+        .into(),
+        Err(failure) => failure,
     };
     hide_progress(window, cx);
     refused(
         launcher,
         RefusedLaunch {
-            words,
+            words: failure.words,
+            duplicate_identity: failure.duplicate_identity.map(|duplicate| *duplicate),
             registration: RegistrationFailure::Unrelated,
             may_still_start: false,
             unaccepted: false,
@@ -1296,6 +1299,7 @@ fn settle(
                     refused(
                         launcher,
                         RefusedLaunch {
+                            duplicate_identity: None,
                             words: HostText::from_host(
                                 "The session was created, but Farhelm couldn't find it. Your first message is still here if you need to copy it. Check the session list before trying again.",
                             ),
@@ -1425,6 +1429,13 @@ fn settle(
             };
             let refused_launch = RefusedLaunch {
                 words,
+                // The earlier-setup warning replaces the entire refusal, including the ID
+                // that could otherwise look like it belongs to the new installation.
+                duplicate_identity: if moved {
+                    None
+                } else {
+                    refusal.duplicate_identity.clone()
+                },
                 registration: if registration_missing {
                     RegistrationFailure::Missing
                 } else {
@@ -1712,6 +1723,7 @@ fn run_failed(
     let user_moved_on = focus::has_moved_on(&mark, cx);
     let refused_launch = RefusedLaunch {
         words,
+        duplicate_identity: None,
         registration: RegistrationFailure::Unrelated,
         may_still_start: false,
         unaccepted: false,
@@ -1890,6 +1902,8 @@ pub(super) struct RefusedLaunch {
     /// which has room for one failure per session. A form can wait long after its refusal, and anything started on its
     /// session meanwhile, the other of Replace with and Restart with included, clears the store's words.
     pub(super) words: HostText,
+    /// The form needs the same raw values as the session row even after that row's next operation.
+    pub(super) duplicate_identity: Option<DuplicateIdentityRefusal>,
     pub(super) registration: RegistrationFailure,
     /// The launch or restart may still happen (R-Q8HQG). A failure prefix would invite another attempt.
     pub(super) may_still_start: bool,

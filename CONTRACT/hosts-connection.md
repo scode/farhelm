@@ -95,11 +95,15 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   (R-NQMYN). For an ordinary SSH host only, explain how to cancel and correct the address. When a user-started Update
   finds a changed identity, Farhelm refreshes the connection so Hosts can offer Adopt without a Retry if the connection
   confirms the mismatch. It keeps sign-in waits and existing Adopt or Take over offers.
-- R-JWFRY: Farhelm refuses a second connection for a Farhelm installation ID another entry holds and never resolves the
-  conflict on its own. Hosts, the unavailable session card and setup and Update refusals explain the matching ID without
-  claiming the machines are the same. Name only a confirmed current holder. Otherwise suggest only Retry for every host
-  kind. For two SSH entries suggest correcting the address or removing whichever entry the user doesn’t want. Keep the
-  local and disposable host limits in the detail.
+- R-JWFRY: Farhelm refuses any additional connection under an installation ID another entry holds and never resolves the
+  conflict on its own. Explain the matching ID without assuming the machines are the same or only two entries can match.
+  Name only a confirmed current holder. Hosts, the unavailable session card, setup and Update suggest only Retry when
+  unconfirmed. When both entries are ordinary SSH entries, suggest correcting the address or removing whichever entry
+  the user doesn’t want. Keep the local and disposable host limits in the detail. Uninstall, session and checkout cache
+  refusals and container checks show the escaped ID (R-ZTSHZ) and point to Hosts in the main window. Plain file transfer
+  and Checkout Trash errors, refused terminal and chat connections, late action notices and background environment job
+  messages may leave the ID comparison to Hosts. Never advise uninstalling or deleting another entry or using another
+  host for new containers. Uninstall keeps its Remove offer.
 - R-NQMYN: The adoption question explains that all five host permissions reset to asking. On an ordinary SSH host it
   also explains that the host loses its credential choices and outbound tunnels. Adoption makes those changes and clears
   any persisted setup or Update warning. On an ordinary SSH host it sets the credential choices to None and clears the
@@ -561,18 +565,29 @@ test:crates/farhelm-helm/src/manager.rs::adopting_a_mismatched_identity_purges_t
 test:crates/farhelm-helm/src/manager.rs::a_skewed_host_keeps_who_manages_it,
 test:crates/farhelm-helm/src/provisioning/automatic.rs::eligibility_uses_age_and_protocol_without_downgrading
 
-### R-JWFRY: Two entries cannot connect under one Farhelm ID
+### R-JWFRY: Only one entry can connect per Farhelm ID
 
 A refusal can outlive the other entry’s claim. It may have been removed or adopted a different ID. Check which other
-entry currently has the reported ID on record before naming it or suggesting a fix. If that cannot be confirmed, give
-only Retry advice, including in the progress card. A missing match alone doesn’t establish that an entry was removed.
+entry currently has the reported ID on record before naming it or suggesting a fix. The following advice applies in
+Hosts (including its connection progress), the unavailable session card, setup and Update. If the holder cannot be
+confirmed there, suggest only Retry. A missing match alone doesn’t establish that an entry was removed.
 
-For two ordinary SSH entries, suggest correcting the wrong address or removing whichever entry the user doesn’t want. If
-only the refused entry is an SSH entry, suggest changing its address or removing it. For a refused local or disposable
-entry, suggest removing the other entry only if it is an ordinary SSH entry. A refused sandbox or container may also
-offer its own Delete. Never suggest deleting the other sandbox or container or removing the local entry. Where no fix
-applies, name the confirmed holder without advice. Retry applies to the refused entry if kept. Container host
-restrictions still apply (R-S6JK2).
+When both the refused entry and the confirmed holder are ordinary SSH entries, suggest correcting the wrong address or
+removing whichever entry the user doesn’t want. If only the refused entry is an SSH entry, suggest changing its address
+or removing it. For a refused local or disposable entry, suggest removing the other entry only if it is an ordinary SSH
+entry. A refused sandbox or container may also offer its own Delete. Never suggest deleting the other sandbox or
+container or removing the local entry. Where no fix applies, name the confirmed holder without advice. Retry applies to
+the refused entry if kept. Container host restrictions still apply (R-S6JK2).
+
+Uninstall, failed session operations, clearing a managed checkout cache and duplicate-ID checks in Settings →
+Containers, Settings → Recipes and the New container launcher direct the user to the Hosts panel in the main window for
+remedies. Check the host store or the host list already read for this operation. Say “another entry” if the current
+holder can’t be confirmed. Show the reported Farhelm ID with spaces visible (R-ZTSHZ). Carry raw values separately to
+the GUI and render them in a HostSentence so the ID matches Hosts and the agent CLI, with each escape applied once.
+Plain HTTP file transfer errors, Checkout Trash errors, refused terminal and chat connections, notices about late
+session actions (R-W9SPS) and free-form background environment job messages may instead explain the conflict and direct
+users to Hosts without quoting the ID or holder. Never advise uninstalling or deleting another entry or using another
+host for new containers. Keep Uninstall’s Remove offer and the order of refusals in R-S6JK2 and R-RZVT2.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::identity_advice_names_only_what_the_kind_of_host_has,
@@ -589,6 +604,18 @@ test:crates/farhelm-helm/src/provisioning.rs::update_refuses_identity_freeze_sta
 test:crates/farhelm-helm/src/provisioning.rs::a_refused_supervisor_fails_the_update_with_the_refusal,
 test:crates/farhelm-helm/src/manager.rs::a_second_entry_reaching_a_known_identity_is_a_duplicate,
 test:crates/farhelm-helm/src/hosts.rs::a_second_entry_for_one_install_is_marked_duplicate_and_serves_nothing,
+test:crates/gui/farhelm-gui/src/host_text.rs::duplicate_refusals_spell_the_id_once_and_isolate_each_value,
+test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::a_duplicate_id_matches_hosts_in_the_dialog_copy_and_row,
+test:crates/gui/farhelm-gui/src/hosts/tests.rs::duplicate_uninstall_progress_copies_the_reported_id,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::duplicate_after_preflight_belongs_only_to_the_refused_stop,
+test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_keeps_a_duplicate_id_and_isolates_both_names,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_container_check_distinguishes_a_space_from_a_literal_escape,
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::a_duplicate_id_explains_the_place_and_its_disabled_rebuild,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::duplicate_checks_use_the_raw_id_in_the_note_and_refusal,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::a_duplicate_on_container_admission_reaches_the_open_launcher,
+test:crates/farhelm-helm/src/hosts.rs::container_checks_follow_the_current_farhelm_id_holder,
+test:crates/farhelm-helm/src/sessions_tests.rs::duplicate_session_refusal_names_only_the_current_holder,
+test:crates/farhelm-helm/src/checkout_config.rs::cache_clear_keeps_a_duplicate_conflict_when_the_registry_is_unreadable,
 test:crates/farhelm-helm/src/manager.rs::a_frozen_duplicate_never_dials_again_on_its_own
 
 ### R-NQMYN: A new identity is asked about again

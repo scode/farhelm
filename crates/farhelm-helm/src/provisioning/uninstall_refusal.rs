@@ -202,8 +202,8 @@ mod tests {
         assert_plain_remove_refusal(&unverified);
     }
 
-    /// Sign-in's second check has no holder lookup. The collision must
-    /// still block Uninstall, without guessing what happened to host 42.
+    /// A lookup can fail or find no current holder. The collision must
+    /// still block Uninstall without naming the entry from the failed dial.
     #[farhelm_testtrace::test]
     fn a_duplicate_always_refuses_even_without_a_confirmed_holder() {
         let state = HostState::Duplicate {

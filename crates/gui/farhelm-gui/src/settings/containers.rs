@@ -623,13 +623,20 @@ impl Containers {
     /// One container host's row: its name, its state as its pushed check says ([`state`]), and "· Refreshing…" while
     /// a check of it runs (`.recipe-row`). Under them, the warning that sessions there may end at logout, if the check
     /// found that ([`lingering::warning`]).
-    fn host_row(host: &HostView, check: &ContainerCheckView, index: usize, cx: &App) -> Div {
+    /// Use the raw fields for a duplicate ID. The plain check reason already
+    /// spells out spaces and would escape a second time as host text.
+    fn host_row(host: &HostView, check: &ContainerCheckView, cx: &App) -> Div {
         let palette = theme::palette(cx);
-        let id = format!("containers-host-{index}-state");
-        let state = match state(check) {
-            Some(reason) => HostSentence::new(ElementId::Name(format!("{id}-reason").into()))
-                .host(&HostText::from_host(reason.to_owned())),
-            None => HostSentence::new(ElementId::Name(format!("{id}-ready").into())).text("Ready"),
+        let id = format!("containers-host-{}-state", host.id);
+        let reason_id = ElementId::Name(format!("{id}-reason").into());
+        let state = match (&check.duplicate_identity, state(check)) {
+            (Some(duplicate), _) => host_text::duplicate_identity_sentence(reason_id, duplicate),
+            (None, Some(reason)) => {
+                HostSentence::new(reason_id).host(&HostText::from_host(reason.to_owned()))
+            }
+            (None, None) => {
+                HostSentence::new(ElementId::Name(format!("{id}-ready").into())).text("Ready")
+            }
         };
         let row = div()
             .flex()
@@ -637,7 +644,6 @@ impl Containers {
             .gap(px(ROW_GAP))
             .text_size(metrics::TEXT_MD)
             .text_color(theme::color(palette.fg_0))
-            .debug_selector(move || format!("containers-host-{index}"))
             .child(
                 div()
                     .flex_none()
@@ -810,12 +816,11 @@ impl Render for Containers {
             }
             (None, Hosts::Listed(listed)) => listed
                 .iter()
-                .enumerate()
-                .map(|(index, (host, check))| {
+                .map(|(host, check)| {
                     if lingering::button(check).is_some() {
                         self.lingering_drawn.insert(host.id);
                     }
-                    Self::host_row(host, check, index, cx).into_any_element()
+                    Self::host_row(host, check, cx).into_any_element()
                 })
                 .collect(),
         };

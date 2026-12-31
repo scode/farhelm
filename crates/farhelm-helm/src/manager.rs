@@ -918,7 +918,7 @@ pub(crate) async fn duplicate_holder(
 
 /// Background notices and file transfers cannot transport raw fields.
 /// Leave the comparison to Hosts so the GUI never escapes an escape.
-pub(crate) const DUPLICATE_NOTICE: &str = "This host reported a Farhelm ID that matched another entry. Resolve the conflict in the Hosts panel in the main window.";
+pub(crate) use farhelm_proto::ui_channel::DUPLICATE_NOTICE;
 
 /// HTTP and the agent CLI need a readable refusal without a UI channel.
 /// This is the plain-text counterpart of the GUI's duplicate_identity_sentence (R-JWFRY, R-6DFVM).

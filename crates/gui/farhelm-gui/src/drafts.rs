@@ -84,7 +84,12 @@ pub struct Draft<T> {
     value: T,
     touched: bool,
     saving: bool,
-    refusal: Option<HostText>,
+    // A save can be refused for an ID conflict. Keep both forms together
+    // so an edit or the next save retires them at the same time.
+    refusal: Option<(
+        HostText,
+        Option<farhelm_proto::ui_channel::DuplicateIdentityRefusal>,
+    )>,
 }
 
 impl<T: Clone + PartialEq> Draft<T> {
@@ -117,14 +122,26 @@ impl<T: Clone + PartialEq> Draft<T> {
     /// The helm's words for the last failed save, until the next save starts or the editor drops them with the text
     /// they were about ([`DraftInput::forget_refusal`]).
     pub fn refusal(&self) -> Option<&HostText> {
-        self.refusal.as_ref()
+        self.refusal.as_ref().map(|(words, _)| words)
+    }
+
+    /// A session editor can present a conflicting ID exactly as Hosts does.
+    pub(crate) fn refusal_sentence(
+        &self,
+        id: &'static str,
+    ) -> Option<crate::host_text::HostSentence> {
+        let (words, duplicate) = self.refusal.as_ref()?;
+        Some(match duplicate {
+            Some(duplicate) => crate::host_text::duplicate_identity_sentence(id, duplicate),
+            None => crate::host_text::HostSentence::new(id).host(words),
+        })
     }
 
     /// Show `words` as why this value was not saved, for a save that ended outside a reply to it: a sign-in the save
     /// waited for failed. The value and the touched mark stay, as after a refusal. Fixtures use it to depict a settled
     /// refusal without a second operation.
     pub(crate) fn refuse(&mut self, words: HostText) {
-        self.refusal = Some(words);
+        self.refusal = Some((words, None));
     }
 
     /// The user changed the field to `value`. Marks it touched even when `value` equals what was loaded: someone who
@@ -168,7 +185,9 @@ impl<T: Clone + PartialEq> Draft<T> {
         match outcome {
             Outcome::Done(_) => self.touched = false,
             Outcome::Accepted(_) => {}
-            Outcome::Refused(refusal) => self.refusal = Some(refusal.words.clone()),
+            Outcome::Refused(refusal) => {
+                self.refusal = Some((refusal.words.clone(), refusal.duplicate_identity.clone()))
+            }
         }
     }
 }
@@ -1468,6 +1487,7 @@ mod tests {
         assert!(draft.edit("bad\ntitle".to_owned()));
         draft.saving = true;
         draft.settle(&Outcome::Refused(crate::operations::Refusal {
+            duplicate_identity: None,
             words: HostText::from_host("titles are one line"),
             status: 400,
             markers: Vec::new(),

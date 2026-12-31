@@ -58,7 +58,7 @@ struct Read {
 enum Status {
     Pending,
     Ready,
-    Failed(HostText),
+    Failed(operations::SendFailure),
 }
 
 /// Keep the host's exact spelling for the next request or pick, and the escaped spelling for display.
@@ -241,7 +241,7 @@ impl Launcher {
             rows: ActionFrame::default(),
         });
         let launcher = cx.weak_entity();
-        let sent = operations::send(
+        let sent = operations::send_judged(
             Method::Post,
             path,
             Some(body),
@@ -258,6 +258,7 @@ impl Launcher {
                         })
                         .ok_or_else(|| {
                             HostText::from_host("The host returned an unreadable folder list.")
+                                .into()
                         })
                     });
                     launcher.finish_read(listing, cx);
@@ -265,7 +266,10 @@ impl Launcher {
             },
         );
         if !sent {
-            self.finish_read(Err(HostText::from_host("Not connected to the helm.")), cx);
+            self.finish_read(
+                Err(HostText::from_host("Not connected to the helm.").into()),
+                cx,
+            );
         }
         cx.notify();
     }
@@ -273,7 +277,7 @@ impl Launcher {
     /// A reply releases the hold but never moves focus. Only a success replaces the previous level.
     fn finish_read(
         &mut self,
-        answer: Result<BrowseDirectoryReply, HostText>,
+        answer: Result<BrowseDirectoryReply, operations::SendFailure>,
         cx: &mut Context<Self>,
     ) {
         let Some(read) = &mut self.browse.open else {
@@ -284,7 +288,7 @@ impl Launcher {
                 read.listing = Some(listing.into());
                 Status::Ready
             }
-            Err(words) => Status::Failed(words),
+            Err(failure) => Status::Failed(failure),
         };
         cx.notify();
     }
@@ -462,7 +466,7 @@ impl Launcher {
                     .text("Couldn't open ")
                     .mono(&read.requested)
                     .text(" — ")
-                    .host(error),
+                    .line(&super::folder_read_error("launcher-browse-failure", error).into()),
             )),
             Status::Ready => None,
         } {

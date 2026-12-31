@@ -42,7 +42,7 @@ use super::{Launcher, after_reads};
 use crate::components::{Button, HoverHelp, Role, Tier};
 use crate::environment_ui::{AccountCheck, LaunchAvailability, ProviderUi, SetupWords};
 use crate::focus::Mark;
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::{HostSentence, HostText, duplicate_identity_sentence};
 use crate::hosts::identity::display_name;
 use crate::launcher::destination_rows::{
     PlacementControls, PlacementEdit, PlacementMode, build_placement_controls, environment_choices,
@@ -321,8 +321,16 @@ impl Launcher {
             Some(host) => sentence.text(format!("{words} ")).host(&display_name(host)),
             None => sentence.text(words),
         };
+        // The host and the recipe place arrive independently. Either can be the first to
+        // report a duplicate, and the host's own refusal still wins when both have one.
         let unavailable = place_reason.or_else(|| {
-            let reason = build?.unavailable_reason.as_deref()?;
+            let row = build?;
+            if let Some(duplicate) = &row.duplicate_identity {
+                return Some(
+                    duplicate_identity_sentence("launcher-place-refusal", duplicate).into(),
+                );
+            }
+            let reason = row.unavailable_reason.as_deref()?;
             Some(
                 HostSentence::new("launcher-place-refusal")
                     .host(&HostText::from_host(reason))

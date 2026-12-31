@@ -6580,6 +6580,45 @@ fn notice_texts(window: &mut Window<'_>) -> Vec<String> {
     })
 }
 
+/// A disappearing tab moves the reason from the strip into a banner. Both must
+/// keep the same spelling of the reported ID and escape a newline in a host name.
+#[gpui::test]
+fn a_duplicate_identity_survives_the_move_from_tab_to_notice(cx: &mut TestAppContext) {
+    use farhelm_proto::ui_channel::{DuplicateIdentityRefusal, DuplicateIdentitySurface};
+
+    let mut window = open(cx, skipping(&["t1"]));
+    tab_requests(&mut window.helm);
+    let close = press_close(&mut window, "t1");
+    window.helm.reply_duplicate(
+        close,
+        409,
+        vec![],
+        Some(json!("prod<U+0020>1")),
+        DuplicateIdentityRefusal {
+            identity: "prod 1".into(),
+            holder_name: Some("other\nhost".into()),
+            surface: DuplicateIdentitySurface::HostAction {
+                host_name: "target".into(),
+            },
+        },
+    );
+    settle(window.cx);
+    let strip = test_support::label(window.cx, T1_REFUSAL).unwrap();
+    let reason = strip.strip_prefix("Problem closing Terminal 1: ").unwrap();
+    assert!(reason.contains("prod<U+0020>1"), "{reason}");
+    assert!(reason.contains("other<U+000A>host"), "{reason}");
+    assert!(
+        reason.contains("Hosts panel in the main window"),
+        "{reason}"
+    );
+    assert!(notice_texts(&mut window).is_empty());
+    window.push_tabs(&[]);
+    assert_eq!(
+        notice_texts(&mut window),
+        [format!("Problem closing Terminal 1 in a: {reason}")]
+    );
+}
+
 /// Why this matters: a close can end a tab's shell and still fail to confirm that what the shell started is gone. The
 /// host then hides the tab and refuses the close, and since the reason shows only on a line of the tab's own, the user
 /// was never told that something may still run (R-W9PAV, R-A2RY0). The helm answers before it refreshes the list, but

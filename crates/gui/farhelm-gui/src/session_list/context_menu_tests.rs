@@ -614,6 +614,7 @@ fn marked_resume_explains_a_stopped_container(cx: &mut TestAppContext) {
 
 /// On a container the two Stop choices coexist. A press on the combined action must check activity once and
 /// send both sessions to the grouped route. A plain Stop followed by a separate Suspend could race a failed Stop.
+/// If the host reports an ID conflict at preflight, both rows need the same ID to resolve it in Hosts.
 #[gpui::test]
 fn marked_containers_offer_both_stops(cx: &mut TestAppContext) {
     use super::environment_tests::{
@@ -645,11 +646,33 @@ fn marked_containers_offer_both_stops(cx: &mut TestAppContext) {
     fake.reply(read, 200, Some(listing(&[idle("a"), idle("b")], false)));
     test_support::settle(cx);
     assert!(!drawn(cx, "prompt"));
-    let (_, body) = one(&mut fake, Method::Post, "/api/hosts/2/stop-and-suspend");
+    let (request, body) = one(&mut fake, Method::Post, "/api/hosts/2/stop-and-suspend");
     let targets = body["sessions"].as_array().unwrap();
     assert_eq!(targets.len(), 2);
     assert_eq!(targets[0]["id"], "a");
     assert_eq!(targets[1]["id"], "b");
+    use farhelm_proto::ui_channel::{DuplicateIdentityRefusal, DuplicateIdentitySurface};
+    fake.reply_duplicate(
+        request,
+        409,
+        vec![],
+        None,
+        DuplicateIdentityRefusal {
+            identity: "prod 1".into(),
+            holder_name: Some("builder".into()),
+            surface: DuplicateIdentitySurface::HostAction {
+                host_name: "sandbox".into(),
+            },
+        },
+    );
+    test_support::settle(cx);
+    for row in ["session-outcome-a", "session-outcome-b"] {
+        let line = label_of(cx, row).unwrap();
+        assert!(
+            line.contains("prod<U+0020>1") && line.contains("builder"),
+            "{line}"
+        );
+    }
 }
 
 /// The marked menu must not turn a mixed Suspend into a silent single-host action. Even with confirmations

@@ -2496,6 +2496,7 @@ async fn a_provisioning_step_transition_reaches_the_connected_ui() {
             }],
             message: None,
             outcome_unknown: false,
+            duplicate_identity: None,
         })
         .await;
     let addr = harness.serve().await;
@@ -4804,6 +4805,7 @@ async fn every_pushed_collection_round_trips_through_its_proto_type() {
             }],
             message: None,
             outcome_unknown: false,
+            duplicate_identity: None,
         })
         .await;
     let runs = served(&harness, "/api/provisioning").await;

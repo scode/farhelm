@@ -96,18 +96,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Check current Farhelm ID holder on Uninstall, session/checkout-cache refusals, and container duplicate-ID checks.**
-  Update Uninstall refusals, failed session operations, clearing a managed checkout cache, and container duplicate-ID
-  checks (Settings → Containers, Settings → Recipes, and the New container launcher) on a duplicate Farhelm host ID to
-  look up who currently holds the colliding Farhelm ID from the host store instead of reading a stale historical twin,
-  carry structured duplicate-identity refusal details from helm to GUI so the colliding Farhelm ID displays identically
-  as visibly-escaped `<U+XXXX>` via `HostSentence` without double-escaping (matching Hosts and the agent CLI), explain
-  the matching Farhelm ID without claiming the machines are the same or implying only two entries can collide, drop
-  internal host IDs, never advise uninstalling or deleting another entry or using another host for new containers, and
-  point to the Hosts panel in the main window (keeping Uninstall's offer to remove the selected entry from Hosts). From
-  plan `host-identity-and-retry-guidance`. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/duplicate-host-refusal-lookup.md`.
-
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to

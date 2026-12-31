@@ -185,6 +185,31 @@ impl FakeHelm {
         markers: Vec<HelmMarker>,
         body: Option<Value>,
     ) {
+        self.complete_reply(id, status, markers, body, None);
+    }
+
+    /// Deliver the raw conflict alongside the ordinary HTTP explanation so
+    /// GUI tests can distinguish a structured reply from its text fallback.
+    pub fn reply_duplicate(
+        &mut self,
+        id: u64,
+        status: u16,
+        markers: Vec<HelmMarker>,
+        body: Option<Value>,
+        duplicate: farhelm_proto::ui_channel::DuplicateIdentityRefusal,
+    ) {
+        self.complete_reply(id, status, markers, body, Some(duplicate));
+    }
+
+    /// Structured refusals obey the same lane ordering as ordinary replies.
+    fn complete_reply(
+        &mut self,
+        id: u64,
+        status: u16,
+        markers: Vec<HelmMarker>,
+        body: Option<Value>,
+        duplicate_identity: Option<farhelm_proto::ui_channel::DuplicateIdentityRefusal>,
+    ) {
         let done = if let Some((_, done)) = self.ordered.pop_front_if(|(front, _)| *front == id) {
             done
         } else if let Some(done) = self.unordered.remove(&id) {
@@ -193,7 +218,7 @@ impl FakeHelm {
             panic!("the fake helm cannot answer unknown or out-of-order command {id}");
         };
         let reply = Reply {
-            duplicate_identity: None,
+            duplicate_identity,
             id,
             status,
             markers,

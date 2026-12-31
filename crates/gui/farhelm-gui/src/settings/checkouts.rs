@@ -16,7 +16,7 @@
 //! saved; a done save becomes the value the section holds, and a refusal shows the value read before, with the helm's
 //! reason under the switch. Nothing is retried or read back.
 
-use farhelm_helm_client::{ApiPath, Method, PathError};
+use farhelm_helm_client::{ApiPath, Lane, Method, PathError};
 use farhelm_proto::CheckoutCacheClearResult;
 use farhelm_proto::ui_channel::{Availability, Collection, HostStateView, HostView};
 use gpui::{
@@ -29,7 +29,7 @@ use super::choices::{self, GROUP_GAP};
 use super::configured::{self, Configured};
 use super::{Refused, SettingsDialog, card};
 use crate::components::{Button, HoverHelp, Tier};
-use crate::host_text::{HostSentence, HostText, Line};
+use crate::host_text::{HostSentence, HostText, Line, duplicate_identity_sentence};
 use crate::hosts::identity;
 use crate::operations::{self, Command};
 use crate::prompt::ActionFrame;
@@ -145,6 +145,30 @@ enum ClearState {
 }
 
 impl ClearState {
+    /// The host can become unavailable after the press. Keep the helm's raw ID
+    /// separate from its plain refusal so a visible space survives the round trip.
+    fn answered(
+        host: i64,
+        answer: Result<Option<serde_json::Value>, operations::SendFailure>,
+        shown: &str,
+    ) -> Self {
+        if let Err(failure) = &answer
+            && let Some(duplicate) = &failure.duplicate_identity
+        {
+            let id = SharedString::from(format!("checkout-cache-result-{host}"));
+            return Self::Finished {
+                line: duplicate_identity_sentence(id, duplicate)
+                    .prepend_text("Clear cache — ")
+                    .into(),
+                failed: true,
+            };
+        }
+        Self::finished(
+            host,
+            operations::decode(answer.map_err(|failure| failure.words), shown),
+        )
+    }
+
     /// A sweep can remove some copies and fail on others. Report both, and keep the host's reason escaped even
     /// when it came from an otherwise successful HTTP reply.
     fn finished(host: i64, result: Result<CheckoutCacheClearResult, HostText>) -> Self {
@@ -221,7 +245,8 @@ impl SettingsDialog {
         let state = match ApiPath::api(&["hosts", &host.to_string(), "checkout-cache", "clear"]) {
             Err(error) => ClearState::finished(host, Err(HostText::from_host(error.to_string()))),
             Ok(path) => {
-                let sent = operations::send_unordered(
+                let sent = operations::send_judged_in_lane(
+                    Lane::Unordered,
                     Method::Post,
                     path,
                     None,
@@ -230,8 +255,7 @@ impl SettingsDialog {
                     move |answer, cx| {
                         let _ = dialog.update(cx, |dialog, cx| {
                             if let Some(clear) = dialog.cache_clears.get_mut(&host) {
-                                clear.state =
-                                    ClearState::finished(host, operations::decode(answer, SHOWN));
+                                clear.state = ClearState::answered(host, answer, SHOWN);
                                 dialog.cache_focus_recovery(cx);
                                 cx.notify();
                             }
@@ -453,7 +477,10 @@ impl RenderOnce for ClearButton {
 #[cfg(test)]
 mod tests {
     use farhelm_helm_client::{Lane, Method, fake::FakeHelm};
-    use farhelm_proto::ui_channel::{Availability, CollectionChanges, HostView};
+    use farhelm_proto::ui_channel::{
+        Availability, CollectionChanges, DuplicateIdentityRefusal, DuplicateIdentitySurface,
+        HostView,
+    };
     use gpui::{Role, TestAppContext, VisualTestContext};
     use serde_json::{Value, json};
 
@@ -584,6 +611,47 @@ mod tests {
             "bad<U+202E>name",
         ] {
             assert!(line.contains(part), "{line}");
+        }
+    }
+
+    /// Clear cache can race with a duplicate connection refusal. Its unordered reply
+    /// must keep the raw ID and both names when the host disconnects during the request.
+    #[gpui::test]
+    fn clear_cache_keeps_a_duplicate_id_and_isolates_both_names(cx: &mut TestAppContext) {
+        let mut view = aliased(host(7, "ssh", connected()), "אב", "dev@remote.invalid");
+        let (mut helm, cx, _gear) = open_rail_with_hosts(cx, std::slice::from_ref(&view));
+        show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
+        let clear = start_clear(&mut helm, cx);
+        view.state = farhelm_proto::ui_channel::HostStateView::Duplicate {
+            twin: 8,
+            identity: "prod 1".into(),
+        };
+        push_hosts(&mut helm, &[view], cx);
+        assert!(label_of(cx, STATUS).unwrap().contains("Clearing"));
+        helm.reply_duplicate(
+            clear,
+            409,
+            vec![],
+            Some(json!("Farhelm ID \"prod<U+0020>1\"")),
+            DuplicateIdentityRefusal {
+                identity: "prod 1".into(),
+                holder_name: Some("גד\nbox".into()),
+                surface: DuplicateIdentitySurface::HostAction {
+                    host_name: "אב".into(),
+                },
+            },
+        );
+        settle(cx);
+        let label = label_of(cx, STATUS).unwrap();
+        assert!(label.contains("Clear cache — "), "{label}");
+        assert!(label.contains("Hosts panel in the main window"), "{label}");
+        let painted = crate::settings::tests::painted(cx);
+        for value in ["אב", "prod<U+0020>1", "גד<U+000A>box"] {
+            assert!(label.contains(value), "{label}");
+            assert!(
+                crate::host_text::tests::paints_isolated(&painted, value),
+                "{painted}"
+            );
         }
     }
 

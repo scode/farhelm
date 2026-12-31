@@ -863,7 +863,10 @@ impl Render for RenameEditor {
             };
             HostText::from_host(format!("{what}: {}", NotStarted::BUSY_REASON))
         });
-        let refusal = busy_line.as_ref().or(self.title.draft().refusal());
+        let refusal = busy_line
+            .as_ref()
+            .map(|words| HostSentence::new("rename-refusal").host(words))
+            .or_else(|| self.title.draft().refusal_sentence("rename-refusal"));
         // The field holds the raw title, since that is what the user edits and what Save sends, and the field draws
         // invisible and direction-changing characters as nothing (or reorders the text around them). So whenever
         // escaping changes the title it is also shown escaped here (R-HT9A2, R-07RYQ). The test is "escaping changes
@@ -917,11 +920,10 @@ impl Render for RenameEditor {
                     .child(HostSentence::new("rename-waiting").host(&waiting.message))
             }))
             .children(refusal.map(|refusal| {
-                // The helm's words may quote the refused title, so they are host text: escaped, as one labelled node.
                 div()
                     .text_size(metrics::TEXT_SM)
                     .text_color(theme::color(palette.danger))
-                    .child(HostSentence::new("rename-refusal").host(refusal))
+                    .child(refusal)
             }));
         let cancel = Button::new(
             "rename-cancel",

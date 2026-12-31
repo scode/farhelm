@@ -437,6 +437,14 @@ test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::hidden_selectors_on_the
 ### R-ZTSHZ: Compared identities show spaces
 
 enforced_by: test:crates/gui/farhelm-gui/src/host_text.rs::an_identity_spells_everything_but_plain_ascii,
+test:crates/gui/farhelm-gui/src/host_text.rs::duplicate_refusals_spell_the_id_once_and_isolate_each_value,
+test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::a_duplicate_id_matches_hosts_in_the_dialog_copy_and_row,
+test:crates/gui/farhelm-gui/src/settings/checkouts.rs::clear_cache_keeps_a_duplicate_id_and_isolates_both_names,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_container_check_distinguishes_a_space_from_a_literal_escape,
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::a_duplicate_id_explains_the_place_and_its_disabled_rebuild,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::duplicate_checks_use_the_raw_id_in_the_note_and_refusal,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::a_duplicate_on_container_admission_reaches_the_open_launcher,
+test:crates/farhelm-proto/src/text.rs::compared_identities_distinguish_spaces_escapes_and_empty_values,
 test:crates/gui/farhelm-gui/src/host_text.rs::look_alike_values_are_different_values
 
 ### R-2CQ24: Permission practice

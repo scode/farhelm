@@ -8,7 +8,8 @@
 use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::ui_channel::{
-    Availability, Collection, CollectionChanges, ContainerCheckView, HostView, Preferences,
+    Availability, Collection, CollectionChanges, ContainerCheckView, DuplicateIdentityRefusal,
+    DuplicateIdentitySurface, HostStateView, HostView, Preferences,
 };
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -165,6 +166,43 @@ fn show_containers_with(
 }
 
 // ---- The container hosts -------------------------------------------------------------------------------------------
+
+/// The plain check reason already spells the space. Drawing that reason as host text
+/// would make the ID look like a different one that literally contains the escape.
+/// Check the painted row and its spoken status as the host list changes.
+#[gpui::test]
+fn a_container_check_distinguishes_a_space_from_a_literal_escape(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail_with_hosts(cx, &[]);
+    show_containers_with(&mut helm, cx, &[], listed(json!([]), &[]));
+    for (identity, expected) in [
+        ("prod 1", "prod<U+0020>1"),
+        ("prod<U+0020>1", "prod<U+003C>U+0020>1"),
+    ] {
+        let reason = format!("Farhelm ID \"{expected}\"");
+        let mut view = container_host(7, "build-box", false, Some((100, Some(&reason))));
+        view.state = HostStateView::Duplicate {
+            twin: 8,
+            identity: identity.into(),
+        };
+        let check = view.container_check.as_mut().unwrap();
+        check.duplicate_identity = Some(DuplicateIdentityRefusal {
+            identity: identity.into(),
+            holder_name: Some("אב\nbox".into()),
+            surface: DuplicateIdentitySurface::ContainerCheck,
+        });
+        push_hosts(&mut helm, &[view], cx);
+        let label = label_of(cx, "containers-host-7-state").unwrap();
+        assert!(label.contains("Hosts panel in the main window"), "{label}");
+        let drawn = painted(cx);
+        for value in [expected, "אב<U+000A>box"] {
+            assert!(label.contains(value), "{label}");
+            assert!(
+                crate::host_text::tests::paints_isolated(&drawn, value),
+                "{drawn}"
+            );
+        }
+    }
+}
 
 /// R-DNXMR: "Settings → Containers shows probe status per host"; the old section listed every
 /// host that can hold containers with Ready or the check's reason and "· Refreshing…", and asked for a fresh check of

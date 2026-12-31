@@ -821,6 +821,7 @@ mod tests {
             steps: vec![],
             message: None,
             outcome_unknown: false,
+            duplicate_identity: None,
         };
         let snapshot = [
             (

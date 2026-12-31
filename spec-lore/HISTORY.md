@@ -30,6 +30,9 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Duplicate host entries
 
+- 2026-12-31 (R-JWFRY, R-SMCM7) The maintainer confirmed during planning for `duplicate-host-refusal-lookup` that
+  Uninstall, session and checkout cache refusals and container checks should show the matching Farhelm ID, name only a
+  confirmed current holder and direct users to Hosts for help. More than two entries can report the same ID.
 - 2026-12-30 (R-JWFRY, R-0JSSM, R-X4HJ6) The maintainer confirmed that matching Farhelm IDs alone can't tell us whether
   two entries reach the same machine. The earlier advice could cost the user the working entry and its settings. Check
   who still holds the ID before naming an entry. For two SSH entries, let the user decide which to keep. The December 26

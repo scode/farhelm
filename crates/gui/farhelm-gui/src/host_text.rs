@@ -77,6 +77,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use farhelm_proto::text::{escaped_identity as identity_spelling, identity_token};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, Bounds, Div, ElementId, HighlightStyle, InteractiveElement as _, IntoElement,
@@ -370,24 +371,47 @@ fn mark_ranges(presentation: &str, mut chosen: Vec<usize>) -> Vec<Range<usize>> 
     ranges
 }
 
-/// The spelling of one identity character: itself for visible (graphic) ASCII other than `<`, `(` and `)`, else its
-/// escape, so a space is escaped too. Every raw character has exactly one token, which is what lets an abbreviation
-/// cut between tokens without ever splitting an escape.
-fn identity_token(ch: char) -> String {
-    if ch.is_ascii_graphic() && !matches!(ch, '<' | '(' | ')') {
-        ch.to_string()
-    } else {
-        farhelm_proto::text::notation(ch)
-    }
-}
+/// Uninstall can be refused even when removing the entry locally is still safe.
+pub(crate) const REMOVE_INSTEAD: &str =
+    "To stop using this host without uninstalling, choose Remove in this host's menu instead.";
 
-/// [`HostText::identity`]'s presentation. Only the empty identity needs the placeholder: a blank one is never blank
-/// on screen, since every space has a spelling of its own.
-fn identity_spelling(raw: &str) -> String {
-    if raw.is_empty() {
-        return "(empty)".to_string();
+/// Match the helm's plain refusal while isolating each host value separately.
+/// The ID comes straight from the reply. Passing the helm's explanation through
+/// ordinary host escaping would make a space look like a literal escape.
+pub(crate) fn duplicate_identity_sentence(
+    id: impl Into<ElementId>,
+    dup: &farhelm_proto::ui_channel::DuplicateIdentityRefusal,
+) -> HostSentence {
+    use farhelm_proto::ui_channel::DuplicateIdentitySurface;
+    let sentence = HostSentence::new(id);
+    let sentence = match &dup.surface {
+        DuplicateIdentitySurface::HostAction { host_name } => sentence
+            .text("Request refused, so nothing was queued. \"")
+            .host(&HostText::from_host(host_name.clone()))
+            .text("\""),
+        DuplicateIdentitySurface::Uninstall | DuplicateIdentitySurface::ContainerCheck => {
+            sentence.text("This host")
+        }
+    };
+    let sentence = sentence
+        .text(" reported Farhelm ID \"")
+        .host(&HostText::identity(dup.identity.clone()))
+        .text("\", which ");
+    let sentence = match &dup.holder_name {
+        Some(name) => sentence
+            .text("matches the ID of \"")
+            .host(&HostText::from_host(name.clone()))
+            .text("\""),
+        None => sentence.text("matched another entry's ID"),
+    };
+    let sentence = sentence.text(". Resolve the conflict in the Hosts panel in the main window");
+    if matches!(dup.surface, DuplicateIdentitySurface::Uninstall) {
+        sentence
+            .text(" before choosing Uninstall again. ")
+            .text(REMOVE_INSTEAD)
+    } else {
+        sentence.text(".")
     }
-    raw.chars().map(identity_token).collect()
 }
 
 /// [`HostText::identity_abbreviated`]'s presentation.
@@ -4053,6 +4077,40 @@ pub(crate) mod tests {
                 .all(|index| nodes[index].role.is_none() && nodes[index].label.is_none()),
             "the marked value adds no node with a role or name of its own"
         );
+    }
+
+    /// The GUI and agent must agree about which entry conflicts. A literal
+    /// escape names a different installation, even beside right-to-left text.
+    #[test]
+    fn duplicate_refusals_spell_the_id_once_and_isolate_each_value() {
+        use farhelm_proto::ui_channel::{DuplicateIdentityRefusal, DuplicateIdentitySurface};
+        let mut dup = DuplicateIdentityRefusal {
+            surface: DuplicateIdentitySurface::HostAction {
+                host_name: "Build box".into(),
+            },
+            identity: "prod 1".into(),
+            holder_name: Some("Local (this machine)".into()),
+        };
+        let sentence = duplicate_identity_sentence("duplicate", &dup);
+        assert_eq!(
+            sentence.accessible_name().as_ref(),
+            r#"Request refused, so nothing was queued. "Build box" reported Farhelm ID "prod<U+0020>1", which matches the ID of "Local (this machine)". Resolve the conflict in the Hosts panel in the main window."#
+        );
+        dup.holder_name = None;
+        assert!(
+            duplicate_identity_sentence("unknown", &dup)
+                .accessible_name()
+                .contains("which matched another entry's ID.")
+        );
+        dup.identity = "prod<U+0020>1".into();
+        dup.holder_name = Some("אב\nג".into());
+        let drawn = duplicate_identity_sentence("literal", &dup).drawn_text();
+        for value in ["Build box", "prod<U+003C>U+0020>1", "אב<U+000A>ג"] {
+            assert!(
+                drawn.contains(&format!("\u{2066}{value}\u{2069}")),
+                "{drawn}"
+            );
+        }
     }
 
     /// Why this matters: an identity is shown so the user can tell two of them apart (an install that now reports a

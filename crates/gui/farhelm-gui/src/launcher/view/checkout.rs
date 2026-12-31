@@ -172,8 +172,9 @@ struct HostKey {
     identity: String,
 }
 
-/// The helm's answer to a preview: the folder, or its refusal in its words.
-type PreviewAnswer = Result<AcceptedGithubPreview, HostText>;
+/// Keep the helm's refusal intact. A launch waiting for this preview needs the same ID and
+/// holder as the folder display, even if the helm hasn't pushed the host change yet.
+type PreviewAnswer = Result<AcceptedGithubPreview, operations::SendFailure>;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The destination's state
@@ -592,7 +593,9 @@ impl Launcher {
                 match launcher.checkout.preview.answer_for(&armed.key) {
                     None => return None,
                     Some(Ok(_)) => None,
-                    Some(Err(words)) => Some(sentence.host(words)),
+                    Some(Err(error)) => {
+                        Some(super::folder_read_error("launcher-checkout-dropped", error))
+                    }
                 }
             };
             let armed = launcher.checkout.armed.take()?;
@@ -755,14 +758,14 @@ impl Launcher {
             return;
         }
         let launcher = cx.weak_entity();
-        let sent = operations::send(
+        let sent = operations::send_judged(
             Method::Post,
             path,
             Some(body),
             "POST /api/github-checkout-preview",
             cx,
             move |answer, cx| {
-                let answer = operations::decode::<AcceptedGithubPreview>(
+                let answer = operations::decode_judged::<AcceptedGithubPreview>(
                     answer,
                     "POST /api/github-checkout-preview",
                 )
@@ -770,12 +773,12 @@ impl Launcher {
                     if preview_matches(&key, &preview) {
                         Ok(preview)
                     } else {
-                        Err(HostText::from_host(STALE_PREVIEW))
+                        Err(HostText::from_host(STALE_PREVIEW).into())
                     }
                 });
                 let occupied = answer
                     .as_ref()
-                    .is_err_and(|words| words.raw().contains(OCCUPIED));
+                    .is_err_and(|failure| failure.words.raw().contains(OCCUPIED));
                 let _ = launcher.update(cx, |launcher, cx| {
                     let finished = launcher.checkout.preview.finish(&key, Some(answer));
                     if finished.kept {
@@ -1304,10 +1307,10 @@ impl Launcher {
                         metrics::TEXT_MD,
                     );
                 }
-                Some(Err(words)) => {
+                Some(Err(error)) => {
                     return (
                         "failed",
-                        HostSentence::new("launcher-preview-error").host(words),
+                        super::folder_read_error("launcher-preview-error", error),
                         palette.warn_bright,
                         metrics::TEXT_SM,
                     );

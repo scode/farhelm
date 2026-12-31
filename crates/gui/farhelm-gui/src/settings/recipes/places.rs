@@ -35,7 +35,7 @@ use super::build::NOTHING_BUILT;
 use super::{Recipes, ShownBuilds, SnapshotBuild, Surface, choices};
 use crate::components::{Button, HoverHelp, Tier};
 use crate::environment_ui::{ProviderUi, RecipePlaceUi, RecipePlaceWords};
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::{HostSentence, HostText, duplicate_identity_sentence};
 use crate::local_time::{self, Zone};
 use crate::operations::{Command, OpKey, Work};
 use crate::session;
@@ -396,9 +396,20 @@ impl Recipes {
         // Per-host history survives a base switch. Fresh images on that host
         // don't make the new base runnable there.
         let base_supported = base.supports(kind);
-        let can_rebuild = !place.building && place.unavailable_reason.is_none() && base_supported;
         let at = place.place.host()?;
         let id = format!("recipe-{}-place-{at}", place.recipe);
+        // A duplicate ID is already escaped in the plain refusal. Keep it out of the
+        // string comparisons and compose the same sentence into the row and the help.
+        let duplicate = place.duplicate_identity.as_ref().map(|duplicate| {
+            duplicate_identity_sentence(
+                ElementId::Name(format!("{id}-rebuild-help").into()),
+                duplicate,
+            )
+        });
+        let can_rebuild = !place.building
+            && place.unavailable_reason.is_none()
+            && duplicate.is_none()
+            && base_supported;
         let name = crate::hosts::identity::place_name(at, "Removed host", cx);
         let mut sentence = HostSentence::new(ElementId::Name(id.clone().into()))
             .host(&name)
@@ -406,7 +417,10 @@ impl Recipes {
         // A failed check can be both the last failure and the reason the host is unavailable. The refusal then
         // begins with the failure's words, sometimes with more after them. Conversely, a build failure may
         // already end with the refusal after the step name. Keep the fuller explanation in either case.
-        let refusal = place.unavailable_reason.as_ref();
+        let refusal = place
+            .unavailable_reason
+            .as_ref()
+            .filter(|_| duplicate.is_none());
         // The job records the short check error. If the host also supplied its cause, expand just
         // that error in place so the step stays attached to it.
         let expanded = place
@@ -420,6 +434,11 @@ impl Recipes {
         let own = expanded
             .as_ref()
             .or(place.reason.as_ref())
+            // The live check explains the same conflict with the ID. Keep
+            // any distinct job failure, including one that names a step.
+            .filter(|own| {
+                duplicate.is_none() || own.as_str() != farhelm_proto::ui_channel::DUPLICATE_NOTICE
+            })
             .filter(|own| !refusal.is_some_and(|refusal| refusal.starts_with(own.as_str())));
         // The reasons and the step are the helm's words (a host's Podman check, a failed build), which may quote a host.
         let add = |sentence: HostSentence, part: Option<&String>| match part {
@@ -439,6 +458,7 @@ impl Recipes {
                     .text(provider.recipe_base_unsupported()),
                 Some(reason) => sentence.host_lines(&HostText::from_host(reason.clone())),
                 None if !base_supported => sentence.text(provider.recipe_base_unsupported()),
+                None if duplicate.is_some() => sentence,
                 None if place.ready => sentence.text(words.ready),
                 None => sentence.text(words.not_built),
             };
@@ -448,6 +468,12 @@ impl Recipes {
             let sentence = add(sentence, extra);
             add(sentence, place.step.as_ref())
         };
+        if let Some(reason) = &duplicate {
+            if place.building || own.is_some() || !base_supported || place.step.is_some() {
+                sentence = sentence.text(" · ");
+            }
+            sentence = sentence.line(&reason.clone().into());
+        }
         // Preparation can be months newer than the agents. Keep their
         // versions next to the build that installed them (R-7Y32C).
         if let Some(at) = place.built_at {
@@ -472,21 +498,18 @@ impl Recipes {
             .text(format!("Rebuild {} on ", place.recipe))
             .host(&name)
             .accessible_name();
-        let rebuild_help = place.unavailable_reason.as_ref().map_or_else(
-            || {
-                HoverHelp::tooltip(if base_supported {
-                    words.rebuild_help
-                } else {
-                    provider.recipe_base_unsupported()
-                })
-            },
-            |reason| {
-                HoverHelp::sentence(
-                    HostSentence::new(ElementId::Name(format!("{id}-rebuild-help").into()))
-                        .host(&HostText::from_host(reason.clone())),
-                )
-            },
-        );
+        let rebuild_help = match (duplicate, refusal) {
+            (Some(sentence), _) => HoverHelp::paragraphs([sentence]),
+            (None, None) => HoverHelp::tooltip(if base_supported {
+                words.rebuild_help
+            } else {
+                provider.recipe_base_unsupported()
+            }),
+            (None, Some(reason)) => HoverHelp::sentence(
+                HostSentence::new(ElementId::Name(format!("{id}-rebuild-help").into()))
+                    .host(&HostText::from_host(reason.clone())),
+            ),
+        };
         let rebuild = Button::new(
             format!("recipe-rebuild-{}-{at}", place.recipe),
             "Rebuild",

@@ -1397,7 +1397,7 @@ enum ViewRefusal {
     },
     /// A value command's refusal (`/model`, `/effort`), which can quote what the user typed.
     Slash(slash::Refusal),
-    Permission(HostText),
+    Permission(HostSentence),
     /// The stream never identifies the action it refused. Repeat its words
     /// while a setting could be involved, without naming a command (R-51AQN).
     Input(HostText),
@@ -1447,6 +1447,15 @@ impl VoiceNote {
 }
 
 impl ViewRefusal {
+    /// A permission reply can arrive after reconnect. Keep the host and ID
+    /// isolated whether the refusal replaces a pending action or a doubt.
+    fn permission(failure: crate::operations::SendFailure) -> Self {
+        Self::Permission(match failure.duplicate_identity {
+            Some(dup) => crate::host_text::duplicate_identity_sentence(REFUSAL_ID, &dup),
+            None => HostSentence::new(REFUSAL_ID).host(&failure.words),
+        })
+    }
+
     /// Keep the original refusal for settlement. A missing setting can call
     /// for different advice depending on which agent owns the session.
     fn sentence(&self, agent: slash::AgentOrigin) -> HostSentence {
@@ -1462,9 +1471,8 @@ impl ViewRefusal {
                     "Exceeded {limit} KiB (~{size} KiB). Cut and paste as a file ({shortcut})."
                 ))
             }
-            ViewRefusal::Permission(reason) | ViewRefusal::Input(reason) => {
-                HostSentence::new(REFUSAL_ID).host(reason)
-            }
+            ViewRefusal::Permission(reason) => reason.clone(),
+            ViewRefusal::Input(reason) => HostSentence::new(REFUSAL_ID).host(reason),
             ViewRefusal::Slash(
                 slash::Refusal::NoOption(slash::Builtin::Model | slash::Builtin::Effort)
                 | slash::Refusal::EmptyChoices(slash::Builtin::Model | slash::Builtin::Effort),
@@ -7732,7 +7740,7 @@ impl DirectAgentView {
             // A new snapshot ended this wait first. A late refusal takes the place of the doubt left on screen,
             // and of any other refusal there. The draft and the hold now belong to what the user did since.
             if was_open && let Err(failure) = result {
-                self.refusal = Some(ViewRefusal::Permission(failure.words));
+                self.refusal = Some(ViewRefusal::permission(failure));
                 cx.notify();
             }
             return;
@@ -7763,7 +7771,7 @@ impl DirectAgentView {
                     self.follow_slash(false, window, cx);
                 }
             }
-            Err(failure) => self.refusal = Some(ViewRefusal::Permission(failure.words)),
+            Err(failure) => self.refusal = Some(ViewRefusal::permission(failure)),
             _ => {
                 self.refusal = Some(ViewRefusal::Static(
                     "Couldn't confirm the permission change. Check Permissions before continuing.",

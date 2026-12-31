@@ -273,6 +273,7 @@ fn independent_work_on_two_sessions_keeps_its_own_completion(cx: &mut TestAppCon
     fake.reply(sent[0].id, 400, Some(json!("titles may not be empty ")));
     cx.run_until_parked();
     let refused = Outcome::Refused(Refusal {
+        duplicate_identity: None,
         words: HostText::from_host("titles may not be empty"),
         status: 400,
         markers: Vec::new(),
@@ -357,6 +358,60 @@ fn independent_work_on_two_sessions_keeps_its_own_completion(cx: &mut TestAppCon
     );
 }
 
+/// A refusal can appear in the completion's dialog or on the session after the dialog closes.
+/// Both need the raw identity. Even when their fallback wording matches, a newer conflict
+/// must survive a Dismiss aimed at the old one.
+#[gpui::test]
+fn duplicate_refusals_keep_the_raw_identity_on_the_key_and_completion(cx: &mut TestAppContext) {
+    use farhelm_proto::ui_channel::{DuplicateIdentityRefusal, DuplicateIdentitySurface};
+
+    let (mut fake, _connection) = connected(&["a"], cx);
+    let operations = operations(cx);
+    let delivered = Delivered::default();
+    start(
+        &operations,
+        ("a", rename("a", "x")),
+        "rename",
+        &delivered,
+        cx,
+    )
+    .unwrap();
+    cx.run_until_parked();
+    let sent = fake.commands();
+    assert_eq!(sent.len(), 1);
+    let duplicate = DuplicateIdentityRefusal {
+        identity: "prod 1".into(),
+        holder_name: Some("holder".into()),
+        surface: DuplicateIdentitySurface::HostAction {
+            host_name: "target".into(),
+        },
+    };
+    fake.reply_duplicate(
+        sent[0].id,
+        409,
+        vec![],
+        Some(json!("prod<U+0020>1")),
+        duplicate.clone(),
+    );
+    cx.run_until_parked();
+
+    let Outcome::Refused(refusal) = &delivered.borrow()[0].1.outcome else {
+        panic!("the duplicate must refuse the operation");
+    };
+    assert_eq!(refusal.duplicate_identity.as_ref(), Some(&duplicate));
+    let line = cx.update(|cx| {
+        operations
+            .read(cx)
+            .failure(&OpKey::session("a"))
+            .unwrap()
+            .clone()
+    });
+    assert_eq!(line.duplicate_identity.as_ref(), Some(&duplicate));
+    let mut newer = line.clone();
+    newer.duplicate_identity.as_mut().unwrap().identity = "prod<U+0020>1".into();
+    assert!(!line.same_line(&newer));
+}
+
 /// A feature answers some refusals instead of showing them: the launcher asks its YOLO question on a 409 the helm
 /// marked for confirmation, and keeps a launch's draft on a 504 whose work goes on. Words alone cannot carry that (they
 /// are written for people and can quote a supervisor), and the store used to hand a completion nothing else. Specified:
@@ -398,11 +453,13 @@ fn a_refused_operation_keeps_its_status_and_markers_beside_its_words(cx: &mut Te
     cx.run_until_parked();
 
     let marked = Refusal {
+        duplicate_identity: None,
         words: HostText::from_host("confirm YOLO"),
         status: 409,
         markers,
     };
     let timed_out = Refusal {
+        duplicate_identity: None,
         words: HostText::from_host("the host did not answer"),
         status: 504,
         markers: Vec::new(),
@@ -572,6 +629,7 @@ fn a_partial_result_shows_where_a_refusal_does_until_the_next_start(cx: &mut Tes
     assert_eq!(
         cx.update(|cx| first.read(cx).failure(&key).cloned()),
         Some(Failure {
+            duplicate_identity: None,
             work: Work::Save,
             message: HostText::from_host("the host kept one tab"),
             detail: None,
@@ -1060,6 +1118,7 @@ fn work_on_a_host_and_a_template_keeps_its_own_busy_state_and_refusal(cx: &mut T
             (
                 "save host",
                 Outcome::Refused(Refusal {
+                    duplicate_identity: None,
                     words: HostText::from_host("PUT /api/hosts/[host]: 409"),
                     status: 409,
                     markers: Vec::new(),
@@ -1068,6 +1127,7 @@ fn work_on_a_host_and_a_template_keeps_its_own_busy_state_and_refusal(cx: &mut T
             (
                 "save template",
                 Outcome::Refused(Refusal {
+                    duplicate_identity: None,
                     words: HostText::from_host("a template needs an agent"),
                     status: 422,
                     markers: Vec::new(),
@@ -1238,6 +1298,7 @@ fn a_refused_save_keeps_the_draft_and_is_not_retried(cx: &mut TestAppContext) {
         assert!(editor.title.is_touched() && !editor.title.is_saving());
         assert_eq!(editor.title.refusal(), Some(&words));
         let refused = Refusal {
+            duplicate_identity: None,
             words: words.clone(),
             status: 400,
             markers: Vec::new(),

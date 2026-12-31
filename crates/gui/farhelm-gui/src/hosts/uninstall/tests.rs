@@ -13,7 +13,8 @@ use farhelm_proto::provisioning::{
     StepStatus,
 };
 use farhelm_proto::ui_channel::{
-    Collection, CollectionChanges, CollectionState, HelmMarker, HostView, KeyedEntry,
+    Collection, CollectionChanges, CollectionState, DuplicateIdentityRefusal,
+    DuplicateIdentitySurface, HelmMarker, HostStateView, HostView, KeyedEntry,
 };
 use gpui::{TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
@@ -435,15 +436,11 @@ fn a_plan_with_unchecked_sessions_warns_above_its_steps(cx: &mut TestAppContext)
 
 // ---- Refusals --------------------------------------------------------------------------------------------------------
 
-/// R-SJSYW and R-X4H7J: uninstall refuses, naming them, while the host has sessions or tabs, or containers or recipe
-/// images on it, a host it cannot check, a foreign supervisor path and a symlinked lib directory, and (R-RZVT2) "when
-/// the host list already shows incompatible versions, an unverified or changed identity, or two entries reaching the
-/// same machine, uninstall's refusal also explains the remedy and offers Remove". The helm words every refusal and
-/// marks the ones that offer Remove; the GUI's part is to show the words in the host refusal dialog and Remove exactly
-/// for the marker (the old "uninstall and Update planning refusals open framed dialogs", and the reference screen
-/// `host-uninstall-refusal`).
-/// Specified: a refused plan opens "Uninstall Farhelm · build-box" with the helm's words and Close focused, no Remove,
-/// and nothing under the row; a refusal marked "remove instead" offers Remove, which opens Remove host's confirmation.
+/// Sessions or tabs can prevent Uninstall (R-SJSYW) without making Remove the remedy.
+/// For broken states, including entries reporting the same Farhelm ID, the helm marks
+/// the refusal to offer Remove (R-RZVT2). A refused plan opens the dialog with Close
+/// focused and leaves nothing under the row. Only a marked refusal offers Remove,
+/// which opens Remove host's confirmation.
 #[gpui::test]
 fn a_refused_plan_opens_the_refusal_dialog_with_remove_only_when_marked(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel(cx);
@@ -484,6 +481,81 @@ fn a_refused_plan_opens_the_refusal_dialog_with_remove_only_when_marked(cx: &mut
         label(cx, "prompt").as_deref(),
         Some("Remove host · build-box")
     );
+}
+
+/// An escaped space in a plain reply looks like literal host text to the GUI. The dialog,
+/// Copy and the row shown after moving on must all agree with Hosts about which ID collided.
+/// The holder's name can't start a new line or reorder the advice around it.
+#[gpui::test]
+fn a_duplicate_id_matches_hosts_in_the_dialog_copy_and_row(cx: &mut TestAppContext) {
+    for (raw, shown) in [
+        ("prod 1", "prod<U+0020>1"),
+        ("prod<U+0020>1", "prod<U+003C>U+0020>1"),
+    ] {
+        let [mut refused, mut holder] = crate::hosts::tests::duplicate_hosts();
+        refused.state = HostStateView::Duplicate {
+            twin: holder.id,
+            identity: raw.into(),
+        };
+        holder.identity = Some(raw.into());
+        let mut app = cx.new_app();
+        let (mut helm, cx) = panel_over(&mut app, vec![hosts(&[refused, holder]), progress(&[])]);
+        click(cx, "host-details-toggle");
+        assert!(
+            crate::hosts::tests::details(&frame(cx), 2)
+                .join(" ")
+                .contains(shown)
+        );
+
+        // Use a different name so a lookup in the GUI's own host list would fail this check.
+        let duplicate = DuplicateIdentityRefusal {
+            identity: raw.into(),
+            holder_name: Some("אבג\nbox".into()),
+            surface: DuplicateIdentitySurface::Uninstall,
+        };
+        let expected = format!(
+            "This host reported Farhelm ID \"{shown}\", which matches the ID of \"אבג<U+000A>box\". \
+             Resolve the conflict in the Hosts panel in the main window before choosing Uninstall again. {}",
+            super::REMOVE_INSTEAD
+        );
+        for (moved_on, id) in [(false, "host-refusal-reason"), (true, "host-error-2")] {
+            let plan = choose_uninstall(&mut helm, cx);
+            if moved_on {
+                keys(cx, "shift-tab");
+            }
+            helm.reply_duplicate(
+                plan,
+                409,
+                vec![HelmMarker::RemoveHostInstead],
+                Some(json!("plain reply")),
+                duplicate.clone(),
+            );
+            settle(cx);
+            assert_eq!(label(cx, id).as_deref(), Some(expected.as_str()));
+            let painted = crate::session_list::tests::texts_within(&frame(cx), id);
+            for part in [shown, "אבג<U+000A>box"] {
+                assert!(
+                    painted
+                        .iter()
+                        .any(|text| crate::host_text::tests::paints_isolated(&text.text, part)),
+                    "{id}: {painted:?}"
+                );
+            }
+            if moved_on {
+                assert!(!any_open(cx));
+            } else {
+                assert_eq!(label(cx, "host-refusal-remove").as_deref(), Some("Remove"));
+                click(cx, "host-refusal-copy");
+                assert_eq!(
+                    cx.read_from_clipboard()
+                        .and_then(|item| item.text())
+                        .as_deref(),
+                    Some(expected.as_str())
+                );
+                keys(cx, "escape");
+            }
+        }
+    }
 }
 
 /// R-V4P1S: a result that arrives after the user moved on opens no dialog and shows where it belongs

@@ -5107,11 +5107,23 @@ mod grouped {
             assert_eq!(result.id, target.id);
             use farhelm_proto::HostStopResult;
             match (answer, &result.result) {
-                (StopAnswer::Working, HostStopResult::Failed { error }) => {
+                (
+                    StopAnswer::Working,
+                    HostStopResult::Failed {
+                        error,
+                        duplicate_identity: None,
+                    },
+                ) => {
                     assert!(target.request.refuse_if_working);
                     assert!(error.contains("the agent started working"), "{error}");
                 }
-                (StopAnswer::TimedOut, HostStopResult::Failed { error }) => {
+                (
+                    StopAnswer::TimedOut,
+                    HostStopResult::Failed {
+                        error,
+                        duplicate_identity: None,
+                    },
+                ) => {
                     assert!(error.contains("could not finish stopping in time"));
                 }
                 (StopAnswer::LeavesBehind(text), HostStopResult::Stopped { notice }) => {

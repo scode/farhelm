@@ -35,7 +35,7 @@
 //!
 //! [`begin`] and [`confirm`] decide stop consent. The interrupted card goes straight to [`resume`] without it.
 
-use farhelm_helm_client::{ApiPath, Method, PathError};
+use farhelm_helm_client::{ApiPath, Lane, Method, PathError};
 use farhelm_proto::session_requests::RestartSessionBody;
 use farhelm_proto::ui_channel::SessionRow;
 use farhelm_proto::{
@@ -700,7 +700,7 @@ pub(crate) fn inspect(
     work: Work,
     request: InspectResumeGoalBody<'_>,
     cx: &mut App,
-    then: impl FnOnce(Result<ResumeGoalInspection, HostText>, &mut App) + 'static,
+    then: impl FnOnce(Result<ResumeGoalInspection, operations::SendFailure>, &mut App) + 'static,
 ) -> Result<(), NotStarted> {
     let path = ApiPath::api(&["inspect-resume-goal"]).map_err(NotStarted::Path)?;
     let store = session::current_operations(cx).ok_or(NotStarted::Retired)?;
@@ -708,7 +708,8 @@ pub(crate) fn inspect(
     let held = key.clone();
     let owner = store.entity_id();
     let route = "POST /api/inspect-resume-goal";
-    if !operations::send_unordered(
+    if !operations::send_judged_in_lane(
+        Lane::Unordered,
         Method::Post,
         path,
         Some(json!(request)),
@@ -721,7 +722,9 @@ pub(crate) fn inspect(
                 return;
             };
             store.update(cx, |ops, cx| ops.release(&held, cx));
-            then(operations::decode(result, route), cx);
+            // Inspection can be the first request to discover an ID conflict. Both Restart
+            // and the launcher need the raw ID even though neither will dispatch a launch.
+            then(operations::decode_judged(result, route), cx);
         },
     ) {
         store.update(cx, |ops, cx| ops.release(&key, cx));
@@ -779,10 +782,17 @@ pub(crate) fn resume(
         read,
         cx,
         move |reply, cx| {
-            let note = |words, cx: &mut App| {
+            let note = |failure: operations::SendFailure, cx: &mut App| {
                 if let Some(store) = session::current_operations(cx) {
                     store.update(cx, |ops, cx| {
-                        ops.note(&OpKey::session(&target), Work::Restart, words, cx)
+                        let key = OpKey::session(&target);
+                        ops.note_duplicate(
+                            &key,
+                            Work::Restart,
+                            failure.words,
+                            failure.duplicate_identity.map(|duplicate| *duplicate),
+                            cx,
+                        );
                     });
                 }
             };
@@ -798,11 +808,12 @@ pub(crate) fn resume(
                     return note(
                         HostText::from_host(
                             "The host or session changed. Review it and choose Restart again.",
-                        ),
+                        )
+                        .into(),
                         cx,
                     );
                 }
-                Err(words) => return note(words, cx),
+                Err(failure) => return note(failure, cx),
             };
             if !inspection.inspection.goal.requires_consent() {
                 send_checked(&target, stop, Some(Box::new(inspection)), cx);
@@ -831,7 +842,7 @@ pub(crate) fn resume(
                 note(
                     HostText::from_host(
                         "Farhelm needs your confirmation before resuming this Codex conversation. Choose Restart again.",
-                    ),
+                    ).into(),
                     cx,
                 );
             }

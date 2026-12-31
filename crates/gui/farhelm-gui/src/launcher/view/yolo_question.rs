@@ -1026,9 +1026,9 @@ impl Permanent {
             let advanced = matches!(&ask.shown, Some(ShownYoloLaunch::Checkout(_, draft))
                 if draft.checkout_title() != launcher.draft.checkout_title());
             let (moved, failure) = match launcher.preview_answer(cx) {
-                Some(Err(words)) => (
+                Some(Err(error)) => (
                     false,
-                    Some(HostSentence::new("launcher-checkout-dropped").host(words)),
+                    Some(super::folder_read_error("launcher-checkout-dropped", error)),
                 ),
                 Some(Ok(preview)) => (preview.binding.cwd != path, None),
                 None => (false, None),
