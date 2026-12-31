@@ -1,4 +1,5 @@
 //! The supervisor end of the host's Claude SDK adapter.
+mod forms;
 mod input;
 pub(crate) mod probe;
 mod queue;

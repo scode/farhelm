@@ -751,13 +751,14 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   is noticed a few times then skipped, though a broken JSON line can count as lost output, which is always noticed, or
   make later permission requests be cancelled (R-2G0T3; detail). Consume session info and usage quietly. Keep only valid
   context for the current ready run, conversation and model (validation and resets in detail).
-- R-FW5K0: Codex root forms require explicit submission and can be nonblocking. Refuse secret or ambiguous questions. On
-  a connection that was offered ACP forms, hold each form of the open turn for the user and answer its request exactly
-  once, in the agent's own names and types. Refuse a malformed one as invalid, cancel one that comes outside the
-  conversation's open turn, and decline whole, with a warning, one Farhelm cannot show or check as meant or that plainly
-  asks for a credential. On any connection, a request of any kind under the ID of a form or permission request that
-  still waits ends the session's protocol with nothing more sent. Logs and warnings never repeat a form or an answer
-  (reply table and withdrawals in detail).
+- R-FW5K0: Claude root questions need unique texts and never take generic Allow (supported shapes in detail). Codex root
+  forms require explicit submission and can be nonblocking. Refuse secret or ambiguous questions. On a connection that
+  was offered ACP forms, hold each form of the open turn for the user and answer its request exactly once, in the
+  agent's own names and types. Refuse a malformed one as invalid, cancel one that comes outside the conversation's open
+  turn, and decline whole, with a warning, one Farhelm cannot show or check as meant or that plainly asks for a
+  credential. On any connection, a request of any kind under the ID of a form or permission request that still waits
+  ends the session's protocol with nothing more sent. Logs and warnings never repeat a form or an answer (reply table
+  and withdrawals in detail).
 - R-3CZP5: Switching to an unrestricted mode latches YOLO for the run (kept across `/clear`); a Guarded launch that
   cannot be guarded, or a Guarded clear that loses output after its new conversation opened and before its setup
   finished, fails before the first turn or cleared conversation's first (detail). Codex also fails if it loses the
@@ -2411,6 +2412,14 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::output_that_is_not
 
 ### R-FW5K0: Forms the agent asks the user to fill in
 
+**Claude (Farhelm).** Only the built-in root `AskUserQuestion` can ask a form. Never offer generic Allow. Claude keys
+answers by the full question text. Require one to four distinct questions with nonblank headers and two to four distinct
+labeled choices with descriptions each. Reject blank text and apparent credential requests. Compare questions and labels
+after trimming but preserve the originals. Recognize only single choices with explicit `multiSelect: false`, no
+prefilled answers, previews or other fields. The form blocks input and requires explicit submission with a choice or
+custom text for each question. Use ordinary question controls (R-YC4WY). Keep declining with a warning until answers can
+be delivered.
+
 **Codex (Farhelm).** Handle `item/tool/requestUserInput` only for an open, uncancelled root turn. Never enable the
 experimental API to solicit forms. Require explicit `isBlocking`. Put blocking forms first. A nonblocking one neither
 holds input nor makes the session read Waiting. Never infer an answer from a timeout.
@@ -2491,7 +2500,9 @@ of logs too, so a connection that was offered forms doesn't quote an unreadable 
 until the turn is stopped. The same goes for a form in lost output, a line dropped for passing 4 MiB included (R-2G0T3).
 An answered question is kept in the transcript with its answers.
 
-enforced_by: test:codex/requests/tests.rs::explicit_submit_maps_choices_and_custom_answers,
+enforced_by: test:claude/requests.rs::claude_form_keeps_keys_and_labels,
+test:claude/requests.rs::claude_form_rejects_ambiguous_or_incomplete_input,
+test:codex/requests/tests.rs::explicit_submit_maps_choices_and_custom_answers,
 test:codex/requests/tests.rs::secret_ambiguous_and_oversized_forms_are_refused_whole,
 test:codex/tests.rs::only_blocking_forms_pause_input,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_form_is_shown_in_order_and_answered_in_the_agents_own_names_and_types,
