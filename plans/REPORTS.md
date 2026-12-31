@@ -15,3 +15,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`antigravity-restart-history`](reports/antigravity-restart-history.report.md) landed 2026-12-31 in #7514: Recover earlier Antigravity messages on Restart when Farhelm has no conversation to carry.
 - [`transcript-text-selection`](reports/transcript-text-selection.report.md) landed 2026-12-31 in #7512: Select and copy text precisely in direct-agent replies and Markdown tables.
 - [`rename-keeps-session-warnings`](reports/rename-keeps-session-warnings.report.md) landed 2026-12-31 in #7503: Keep lost status and permission warnings through Rename.
+- [`cancelled-composition-and-literal-prompts`](reports/cancelled-composition-and-literal-prompts.report.md) landed 2026-12-31 in #7513: Keep returned and recalled messages literal after cancelling composition.

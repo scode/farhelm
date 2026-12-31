@@ -67,3 +67,52 @@ Opus caught the empty update without a prior mark and the selected argument case
 repeated-word bug at `8e354bb5`. I fixed it and both shards passed independent delta review at `0fc8109d`. Opus found no
 remaining blocker. I checked the final test and comment changes locally. I skipped the wording review because no in-app
 text changed.
+
+### Landing
+
+The independent second read found no issue. A separate full audit caught a case where the user deliberately replaced all
+of `/clear x` with `/clear` through an input method. Farhelm kept the result as a message. The editor now tells the
+conversation where composition began. When the committed text changes, the conversation can tell whether the replacement
+included the command name. Restoring the original bytes still counts as a possible cancellation. Fresh review checked
+this distinction. Transcript selection uses a separate path. These tests exercise the editor handlers. They don't
+establish what a particular desktop input method sends.
+
+A possible follow-up predates this change. On Wayland, cancelling composition at the end of a recalled prompt may end
+history navigation even when the text stays the same. Pressing Down could then fail to restore the draft selection. The
+reviewer found this by reading the code. It needs a live reproduction.
+
+#### Checks across the five plans
+
+I reviewed launcher validation, Antigravity history, transcript selection, session warnings after Rename and literal
+prompts after cancelled composition together. Independent readers checked interactions across the plans. The final
+combined tree was `450c6b36` (working copy `366f984f`). I compared each rebased stack with its tested version outside
+the plan records.
+
+I used the test recorder on Linux x86-64 with four nextest slots and retries off. The first run,
+`e56f39e6-a5a5-4c62-a216-d02314bca291`, tested `94b0b0ec` on `21a1dd22` before the last fixes. Nextest counted 6,819
+passes out of 6,820 selected. One counted pass skipped its login shell check because zsh was missing. The custom agent
+test failed on an outdated catalog expectation. I kept the unaffected launcher field and path results because the later
+fixes left their validation unchanged.
+
+`cargo nextest run --locked -p farhelm-gui -p farhelm-grid-model -p farhelm-helm -p farhelm-proto -p farhelm-supervisor -p farhelm --lib --test e2e --test spawn_cli -E 'test(/^(direct_agent|launcher|host_text|selection|components::tests::text_input|session_list|session_cache|direct_agents|session_lifecycle|launch|agent_kind|launches|service::core::tests::direct_agents)::/) | test(rename) | test(disputed_launch) | test(permission_reply) | test(restart) | test(launch) | test(model_id) | binary(spawn_cli)'`
+
+After all fixes, the corrected catalog test passed alone in `053ef656-65eb-4775-a757-19a06199c2dc`.
+
+`cargo nextest run --locked -p farhelm-gui -p farhelm-grid-model -p farhelm-helm -p farhelm-proto -p farhelm-supervisor -p farhelm --lib --test e2e --test spawn_cli -E 'test(a_custom_named_start_uses_the_catalog_and_restarts_after_removal)'`
+
+Run `0dff166d-8623-449c-a3c7-3ec596e24a0e` passed 4,611 of 4,612 selected tests with no runtime skips. This included the
+login shell check with an isolated copy of zsh and the corrected catalog test.
+
+`cargo nextest run --locked -p farhelm-gui -p farhelm-grid-model -p farhelm-helm -p farhelm-proto -p farhelm-supervisor -p farhelm --lib --test e2e --test spawn_cli -E 'test(/^(direct_agent|direct_agents|session_list|components::tests::text_input|service::core::tests::direct_agents)::/) | test(rename) | test(restart) | test(launch_order) | test(held_row) | test(a_listing_during_a_restart_keeps_the_session_as_last_listed) | test(unreadable_tab) | test(restarting) | test(a_custom_named_start_uses_the_catalog_and_restarts_after_removal) | test(permission_summary) | test(disputed_launch)'`
+
+The remaining test had passed in the first run. After aborting the first supervisor, the fixture reported that a
+supervisor was already running when it tried to start the second. It failed before reaching the changed listing
+behavior. All ten isolated repetitions passed without skips on the same tree in batch
+`01f3503a-91e1-49dc-ac45-3fc258cf72f7`. I couldn't reproduce the failure or establish its cause.
+
+`python3 scripts/hunt-rust-tests.py --repeat 10 --timeout 100 --execute -- cargo nextest run --locked -p farhelm-gui -p farhelm-grid-model -p farhelm-helm -p farhelm-proto -p farhelm-supervisor -p farhelm --lib --test e2e --test spawn_cli -E 'test(a_deleted_restarts_scope_is_retried_at_startup_after_its_host_is_gone)'`
+
+The following checks passed with 371 spec warnings and no errors. I left unrelated suites out because these changes were
+covered by the selected tests.
+
+`git diff --check origin/main HEAD && python3 -B scripts/spec-for check && python -B scripts/check-test-sleeps.py && cargo fmt --all -- --check && python3 scripts/check-agents-md.py && python3 -B scripts/todo-picker.py check && python3 releasing/check-changelog.py format && git diff --name-only --diff-filter=AM origin/main HEAD -- '*.md' | xargs dprint check`
