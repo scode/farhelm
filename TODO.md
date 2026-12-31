@@ -88,6 +88,46 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
+- **Sleeping-host YOLO answers in Restart with…/Replace with… and waiting templates.** In Restart with… and Replace
+  with… on a Tensorlake sandbox or Podman container, if the host falls asleep right before clicking a YOLO or Guarded
+  answer in the inline "Confirm YOLO launch" prompt (before the form updates to show the host asleep), stop without
+  waking, refresh the form to show the sleeping host with the wake explanation, and wait for a fresh press. Also fix
+  clicking the Guarded button on a sleeping host while a picked template is waiting for the model list so it switches
+  Permissions to Guarded right away, drops the waiting template with the usual message, and neither wakes nor launches
+  (matching connected hosts). From plan `claude-conversation`. Plan: `plans/queue/sleeping-host-yolo-answers.md`.
+
+- **Disable marked Restart/Replace while all eligible marked sessions are already starting.** In both the marked bar and
+  the combined right-click menu for marked sessions, disable Restart/Replace when every eligible marked session is
+  already restarting, being replaced, or waiting its turn (including when other marked sessions are unavailable for
+  other reasons), with hover help and menu description explaining why, and re-enable it as soon as any marked session is
+  free to start. From plan `marked-session-clicks`. Plan: `plans/queue/disable-starting-marked-restart.md`.
+
+- **Guard blank credential replacement saves, preserve and label delivery warnings, and disable editor Save buttons
+  during Settings save loops.** In Settings → Credentials, disable Save while a replacement token is empty or
+  whitespace-only (rejecting blank replacements in the GUI while keeping the helm API's empty-replacement rule intact),
+  keep existing delivery warnings across Back/Cancel, adding a credential, or cleanly replacing/deleting a different
+  credential until the reported credential itself is cleanly replaced or deleted, and name the credential in both the
+  pinned banner and per-host lines with Retry-in-Hosts guidance. While any Settings save loop is running, mark eligible
+  Save buttons busy inside open Settings editors (credential, recipe, and custom-agent editors) with live save-loop
+  click guards, disable Save in the recipe leave prompt (starting focus on Keep editing), and remove the now-unreachable
+  `already_saving` join path while keeping Settings navigation and Search available and preserving `PendingClose` for
+  saves started before Close. Remove `review_feedback_queue/blank-credential-save-looks-like-retry.md`,
+  `review_feedback_queue/trailing-closing-settings-hide-missed-credential.md`, and
+  `review_feedback_queue/trailing-closing-save-resend-editor-save.md`. From plan `settings-save-and-warning-feedback`.
+  Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/credential-save-and-close-guards.md`.
+
+- **Check current Farhelm ID holder on Uninstall, session/checkout-cache refusals, and container duplicate-ID checks.**
+  Update Uninstall refusals, failed session operations, clearing a managed checkout cache, and container duplicate-ID
+  checks (Settings → Containers, Settings → Recipes, and the New container launcher) on a duplicate Farhelm host ID to
+  look up who currently holds the colliding Farhelm ID from the host store instead of reading a stale historical twin,
+  carry structured duplicate-identity refusal details from helm to GUI so the colliding Farhelm ID displays identically
+  as visibly-escaped `<U+XXXX>` via `HostSentence` without double-escaping (matching Hosts and the agent CLI), explain
+  the matching Farhelm ID without claiming the machines are the same or implying only two entries can collide, drop
+  internal host IDs, never advise uninstalling or deleting another entry or using another host for new containers, and
+  point to the Hosts panel in the main window (keeping Uninstall's offer to remove the selected entry from Hosts). From
+  plan `host-identity-and-retry-guidance`. Effort: `efforts/user-experience-tweaks.md`. Plan:
+  `plans/queue/duplicate-host-refusal-lookup.md`.
+
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to
