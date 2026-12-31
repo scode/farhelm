@@ -4,13 +4,12 @@
 //! reads, all with the session's runtime (`crate::direct_agent`) driving a
 //! real agent host.
 //!
-//! The host runs the small POSIX-sh ACP agent the runtime's own tests use
+//! Most tests run the small POSIX-sh ACP agent the runtime's own tests use
 //! (`direct_agent::runtime::tests::SH_AGENT`), started through the test
 //! host program, so these tests need no Antigravity and no `farhelm`
-//! binary. A create's launch runs the `farhelm` launch shim inside the
-//! agent host, so it is covered end to end (`crates/farhelm/tests/e2e/
-//! direct_agents.rs`); the fixture here builds the session entry around a
-//! runtime it started itself.
+//! binary. The Linux Claude create test substitutes a shim that records
+//! the adapter requests. Coverage of the real launch shim belongs in
+//! `crates/farhelm/tests/e2e/direct_agents.rs`.
 
 #[cfg(target_os = "linux")]
 use super::failed_creates::ChildCheck;
@@ -32,7 +31,9 @@ const WAIT: Duration = Duration::from_secs(30);
 /// folder with a link must not run login files at the new destination.
 /// Once restored, an SDK refusal must leave only a failed intent. A
 /// replay of that intent must not start the login shell again. A new
-/// intent after installation must reach the host with the checked paths.
+/// intent after installation must reach the host with the checked paths
+/// and deliver the instructions once, when opening the query. Sending
+/// them during readiness would disclose them even on a refused create.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test]
 async fn claude_create_refuses_before_recording_a_session() {
@@ -52,14 +53,18 @@ async fn claude_create_refuses_before_recording_a_session() {
         exec /bin/bash --noprofile --norc "$@"
     "#,
     );
-    // Publish output only after recording Load. The host journal then
-    // tells us when the file is complete. Leave the shim alive for Stop.
+    // The first output only proves Load arrived. Refuse Open after
+    // recording it so the runtime's error wakes the test after both
+    // files are complete. Leave the shim alive for Stop.
     let programs = RestartPrograms::running(
         &state,
         r#"
         IFS= read -r line || exit 1
         printf '%s\n' "$line" > "$0.load" || exit 1
         echo '{"v":1,"type":"loaded","version":"0.3.354"}'
+        IFS= read -r line || exit 1
+        printf '%s\n' "$line" > "$0.open" || exit 1
+        echo '{"v":1,"type":"open_failed"}'
         /bin/cat > /dev/null
     "#,
     );
@@ -90,7 +95,7 @@ async fn claude_create_refuses_before_recording_a_session() {
     let inputs = || CreateInputs {
         setup_persistent_hooks: false,
         prompt: Some("private prompt".into()),
-        extra_instructions: None,
+        extra_instructions: Some("notify\nextra".into()),
         named_start: None,
         cwd: approved.to_str().unwrap(),
         github_checkout: None,
@@ -165,7 +170,10 @@ async fn claude_create_refuses_before_recording_a_session() {
         .await
         .unwrap();
     let runtime = published_runtime(&sup, &created.id).await;
-    crate::direct_agent::runtime::tests::until_agent_host_has_output(runtime.socket()).await;
+    until(&runtime, "the shim's refusal after Open", |status| {
+        matches!(status.session_status(), SessionStatus::Error { .. })
+    })
+    .await;
     let spec = std::fs::read(crate::launch::spec_path_for_launch(
         state.path(),
         &created.id,
@@ -181,6 +189,17 @@ async fn claude_create_refuses_before_recording_a_session() {
     assert_eq!(
         load,
         serde_json::json!({"v":1,"op":"load","cwd":approved,"root":"/checked-sdk"})
+    );
+    let open: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(state.path().join("fake-farhelm.open")).unwrap())
+            .unwrap();
+    assert_eq!(open["op"], "open");
+    assert_eq!(
+        open["append"],
+        format!(
+            "{}\n\nnotify\nextra",
+            crate::agent_kind::INSTRUCTIONS_POINTER
+        )
     );
     let spec: crate::launch::LaunchSpec = serde_json::from_slice(&spec.unwrap()).unwrap();
     let asset = state.path().join("integrations/claude/claude-v1.mjs");

@@ -137,8 +137,9 @@ are how this module implements them. See `CONTRACT.md` for the five admission st
 - R-FK6ZG: Muse gets the same `--announce` pointer line through SessionStart stdout, with no delivery overlay; its Stop
   command omits `--announce`.
 - R-X04V0: The pointer is one short ASCII line and must not start with `{` and end with `}`.
-- R-E8CAF: Deliver extra instructions only beside the pointer at conversation start or resume (including a direct
-  agent's `/clear`). Terminal Codex's profile and Codex (Farhelm)'s thread can hold them on disk (R-6K6BY).
+- R-E8CAF: Deliver extra instructions only beside the pointer at start or resume. On `/clear`, Claude (Farhelm) keeps
+  the same append and other direct agents get the block again. Terminal Codex's profile and Codex (Farhelm)'s thread can
+  hold it on disk (R-6K6BY).
 - R-0HP9G: The full instructions print only on demand through `farhelm agent instructions`, whose verb list is generated
   from the binary's clap definition.
 - R-4YEEQ: Beyond R-035YF, `FARHELM_AGENT_INSTRUCTIONS` (`on` by default, also when unset or empty; `off`) is read once
@@ -641,17 +642,21 @@ enforced_by: test:crates/farhelm/src/hook.rs::the_pointer_line_is_plain_single_l
 
 ### R-E8CAF: Delivering extra instructions
 
-- Claude, terminal Codex and Muse: on the injected start hook as `--extra-instructions` (carried on the command because
-  Muse scrubs its hooks' environment). Codex's start hook, and so the instructions, sit in its per-launch profile file
-  in `$CODEX_HOME` until a Restart or Delete unlinks it (R-T7RS3).
+- Terminal Claude, terminal Codex and Muse: on the injected start hook as `--extra-instructions` (carried on the command
+  because Muse scrubs its hooks' environment). Codex's start hook, and so the instructions, sit in its per-launch
+  profile file in `$CODEX_HOME` until a Restart or Delete unlinks it (R-T7RS3).
 - Goose: in `FARHELM_GOOSE_EXTRA_INSTRUCTIONS` for its reporter.
 - Pi and OMP: in the one `--append-system-prompt` value they already get (OMP keeps only the last such flag).
-- Direct agents receive the launch's instructions over their protocol (R-ANJE2), including on `/clear`. For Codex
+- Claude (Farhelm) gets one append to the Claude Code system preset at start or resume (R-ANJE2). It keeps that append
+  on `/clear`. There is no injected start hook.
+- Other direct agents receive the launch's instructions over their protocol (R-ANJE2), including on `/clear`. For Codex
   (Farhelm) the same conditions as for the pointer apply to the entire block (R-36P1Z).
 
 The hook prints them on the line after the pointer, so stdout still starts with the pointer.
 
 enforced_by: test:crates/farhelm/src/hook.rs::an_announcing_hook_prints_extra_instructions_after_the_pointer,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::claude_create_refuses_before_recording_a_session,
+test:crates/farhelm-supervisor/src/direct_agent/claude/setup.rs::resume_uses_only_the_current_append,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::extra_instructions_ride_the_start_expansion_once_where_instructions_are_delivered,
 test:crates/farhelm/tests/e2e/hook_identity.rs::extra_instructions_reach_the_injected_claude_start_hook_and_print_after_the_pointer
 
