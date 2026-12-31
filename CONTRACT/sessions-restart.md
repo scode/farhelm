@@ -35,13 +35,13 @@ part.
 
 **Asking before Restart**
 
-- R-ZHVGQ: Restart asks before stopping work, including confirmed background work while Waiting (accepted Codex
-  child-permission gap in detail). It needs no stop confirmation for an idle, merely waiting or unknown live agent. A
-  recovered chat found working still needs consent. Resuming an active or unknown Codex (Farhelm) goal always needs
-  separate consent (R-D5TWK). Help for Restart, Restart with and bulk Restart explains that Restart can stop background
-  jobs even when the agent is idle or has exited, and leaves separate terminal tabs running. For Claude (Farhelm), warn
-  in that help and existing confirmations that work may continue and incur charges. Require consent to enable it again
-  (R-XAMK5).
+- R-ZHVGQ: Restart asks before stopping work, including confirmed background work while Waiting (accepted Codex and
+  Claude child-permission gap in detail). It needs no stop confirmation for an idle, merely waiting or unknown live
+  agent. A recovered chat found working still needs consent. Resuming an active or unknown Codex (Farhelm) goal always
+  needs separate consent (R-D5TWK). Help for Restart, Restart with and bulk Restart explains that Restart can stop
+  background jobs even when the agent is idle or has exited, and leaves separate terminal tabs running. For Claude
+  (Farhelm), warn in that help and existing confirmations that work may continue and incur charges. Require consent to
+  enable it again (R-XAMK5).
 - R-2AHS7: The supervisor rechecks the agent and its background work before stopping, including on a recovered chat
   (single check before conversation verification without a live runtime, detail). If work started after an unconfirmed
   click and is still in progress at that check, the supervisor refuses Restart. Check the goal separately (R-D5TWK).
@@ -294,11 +294,12 @@ keep running (R-RS0C3). This adds no confirmation.
 
 Accepted gap: harnesses with weak activity detection may restart a busy agent unasked; that cost is accepted.
 
-Accepted gap: in Codex (Farhelm), when only a subagent awaits permission and no other subagent or command from an
-earlier turn is running, the session reads Waiting without confirmed background work. The main turn can still be working
-or taking steering input (R-N0Z5E, R-SCEC9). That work alone does not prompt for confirmation on Stop, Restart or
-Suspend or prevent automatic suspension. Tracking the main turn independently across checks for confirmed and uncertain
-work would add disproportionate complexity.
+Accepted gap (temporarily accepted): in Codex (Farhelm) and Claude (Farhelm), when only a subagent awaits permission and
+no other subagent or command from an earlier turn is running, the session reads Waiting without confirmed background
+work. The main turn can still be working (or taking steering input in Codex) (R-N0Z5E, R-SCEC9). That work alone does
+not prompt for confirmation on Stop, Restart or Suspend or prevent automatic suspension (Claude does not currently run
+on suspendable hosts). Tracking the main turn independently across checks for confirmed and uncertain work is tracked as
+a follow-up milestone in `efforts/direct-agent-experience.md`.
 
 Why: a prompt shown on every live agent gets clicked through unread.
 

@@ -3298,6 +3298,17 @@ without losing the draft. A user should be able to finish without looking up doc
 Revisit distribution, licensing, compatible updates and the experience on remote hosts after the first delivery. Keep
 already running sessions working. This is independent of shared history.
 
+**Later milestone — Claude (Farhelm) on macOS session hosts.** Verify the direct Claude integration on a disposable Mac
+(local and SSH) and remove the Linux x86-64 host restriction once verified. Leave the premature first-use risk consent
+dialog on unsupported macOS hosts unchanged in the meantime, since macOS enablement is part of this effort.
+
+**Later milestone — track active main turn during subagent permission waits (Codex and Claude).** Currently, in both
+Codex (Farhelm) and Claude (Farhelm), when only a subagent awaits permission approval and no other subagent or outliving
+command is running, the session reads Waiting without confirmed background work, so Stop, Restart, Restart with…, and
+`farhelm agent restart` proceed without asking even while the main conversation is still working. This gap is
+temporarily accepted for both agents (`R-ZHVGQ`, `R-N0Z5E`, `R-SCEC9`); revisit and address it for both Codex (Farhelm)
+and Claude (Farhelm) together.
+
 **After the first delivery.** Start shared conversation history once direct Claude works. Leave optional media, usage
 reports, additional commands and richer child presentation for separate work. No prerequisite to prove how every user's
 Claude configuration behaves.
