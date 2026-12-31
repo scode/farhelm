@@ -1412,9 +1412,8 @@ fn a_header_replace_keeps_its_confirmed_nothing_alive_answer_when_confirmed_once
     nothing_alive_guard_survives(cx, ReplaceFrom::Header, Consent::Once);
 }
 
-/// The same, answered with "Start, and don't ask again on this host", which sends the Replace again from its host
-/// write's reply and must carry the same guard (the old "a header replace keeps its confirmed nothing-alive answer when
-/// told not to ask again").
+/// “Replace, and don't ask again on this host” retries from the host write's reply. The header's retry must keep
+/// the same nothing-alive guard the user confirmed before that write.
 #[gpui::test]
 fn a_header_replace_keeps_its_confirmed_nothing_alive_answer_when_told_not_to_ask_again(
     cx: &mut TestAppContext,

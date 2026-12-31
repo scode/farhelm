@@ -2068,7 +2068,7 @@ fn card_after_restart_with(cx: &mut TestAppContext, reply: Value) -> bool {
     has_node(cx, CARD)
 }
 
-/// R-F8ZQN: the YOLO question offers "Start guarded session instead" for Restart with "only when the resulting draft
+/// R-F8ZQN: the YOLO question offers "Restart guarded instead" for Restart with "only when the resulting draft
 /// still differs from the stored launch"; a guarded restart equal to the stored launch would have nothing to send (the
 /// old `restart_guarded_changes`). Specified: Restart with of a guarded Codex launch switched to YOLO would return to
 /// the stored launch on the guarded answer, so it is not offered; of the fixture's YOLO launch, guarded changes it.
@@ -2774,9 +2774,43 @@ fn a_restart_refusal_spells_out_hidden_characters(cx: &mut TestAppContext) {
     );
 }
 
+/// Work can start while the user reads the YOLO question. The warning then needs to say the restart will
+/// stop work, while the answers must still describe a restart of this session in both states.
+#[gpui::test]
+fn restart_with_keeps_restart_answers_when_work_starts(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(restart_with(cx, "a"));
+    edit_effort(cx);
+    a_idles(&mut helm, cx);
+    let first = pressed(&mut helm, cx);
+    refuse_for_yolo(&mut helm, cx, first.id);
+    let answers = |cx: &mut VisualTestContext| {
+        super::yolo_tests::assert_yolo_answers(
+            cx,
+            "Restart",
+            (
+                "Restart guarded instead",
+                "Restart this session in guarded mode instead, where the agent's own safety checks stay on",
+            ),
+            (
+                "Restart YOLO session anyway",
+                "Restart the session in YOLO mode, where the agent acts without asking",
+            ),
+        );
+    };
+    assert_eq!(name_of(cx, "launcher-source-warning"), None);
+    answers(cx);
+    a_becomes(&mut helm, cx, "running");
+    assert_eq!(
+        name_of(cx, "launcher-source-warning").as_deref(),
+        Some("The agent is working. This action stops it before restarting.")
+    );
+    answers(cx);
+}
+
 /// Restart with asks the YOLO question as New does, and its one-time answer sends the same restart again with consent
 /// (restart-with.spec's "a YOLO restart-with requires confirmation inside the dialog"). Specified: after a YOLO refusal
-/// of an edited Restart with of a, "Start YOLO session anyway" sends one restart with the same `with` and stop consent,
+/// of an edited Restart with of a, "Restart YOLO session anyway" sends one restart with the same `with` and stop consent,
 /// and `confirm_yolo` set.
 #[gpui::test]
 fn the_one_time_yolo_answer_resends_the_restart(cx: &mut TestAppContext) {
@@ -2795,7 +2829,7 @@ fn the_one_time_yolo_answer_resends_the_restart(cx: &mut TestAppContext) {
 
 /// With YOLO shown, the question's guarded answer restarts with the edit made guarded, without consent or a host write
 /// (restart-with.spec's "restart with can answer the YOLO question by restarting guarded"). Specified: Medium effort
-/// chosen on a, whose stored launch is YOLO, refused for YOLO: "Start guarded session instead" sends one restart with
+/// chosen on a, whose stored launch is YOLO, refused for YOLO: "Restart guarded instead" sends one restart with
 /// Medium and Guarded and no `confirm_yolo`.
 #[gpui::test]
 fn the_guarded_answer_restarts_guarded(cx: &mut TestAppContext) {
@@ -2806,7 +2840,7 @@ fn the_guarded_answer_restarts_guarded(cx: &mut TestAppContext) {
     refuse_for_yolo(&mut helm, cx, first.id);
     assert_eq!(
         name_of(cx, "prompt-alternative-0").as_deref(),
-        Some("Start guarded session instead")
+        Some("Restart guarded instead")
     );
     test_support::click(cx, "prompt-alternative-0");
     let retry = one_restart_and_no_host_write(&mut helm, cx);
@@ -2833,7 +2867,7 @@ fn the_guarded_answer_drops_a_waiting_template_and_sends_nothing(cx: &mut TestAp
     keys(cx, crate::actions::QUICK_LAUNCH_CHORD);
     assert_eq!(
         name_of(cx, "prompt-alternative-0").as_deref(),
-        Some("Start guarded session instead"),
+        Some("Restart guarded instead"),
         "the premise: the question is still open"
     );
     test_support::click(cx, "prompt-alternative-0");
@@ -2854,7 +2888,7 @@ fn the_guarded_answer_drops_a_waiting_template_and_sends_nothing(cx: &mut TestAp
 /// A command restart asserted YOLO gets the question worded for an assertion, and its one-time answer resends the
 /// edited command launch whole (restart-with.spec's "a YOLO command restart-with asks inside the dialog, worded for an
 /// assertion"). Specified: e's YOLO answer changed to yes, refused for YOLO: the question says the command was asserted
-/// to bypass its safety checks, and "Start YOLO session anyway" sends one restart with the same `with_command` and
+/// to bypass its safety checks, and "Restart YOLO session anyway" sends one restart with the same `with_command` and
 /// `confirm_yolo`.
 #[gpui::test]
 fn a_command_restarts_yolo_question_speaks_of_the_assertion(cx: &mut TestAppContext) {

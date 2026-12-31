@@ -148,6 +148,55 @@ fn a_yolo_refusal_asks_the_question_with_cancel_focused(cx: &mut gpui::TestAppCo
     );
 }
 
+/// Check each approving button on a question that offers Guarded. Its label and hover help must agree on the
+/// action, even though the name of the host setting in the permanent answer always begins with “Start”.
+pub(super) fn assert_yolo_answers(
+    cx: &mut VisualTestContext,
+    verb: &str,
+    guarded: (&str, &str),
+    once: (&str, &str),
+) {
+    test_support::show_next_frame(cx);
+    let permanent = format!("{verb}, and don't ask again on this host");
+    let help = format!(
+        "{verb} this session and skip future YOLO confirmations on this host. \
+         To require confirmation again, turn off “Start YOLO sessions without asking” \
+         under Permissions in this host's settings."
+    );
+    for (id, (label, words)) in [
+        ("prompt-alternative-0", guarded),
+        ("prompt-alternative-1", (permanent.as_str(), help.as_str())),
+        ("prompt-confirm", once),
+    ] {
+        assert_eq!(name_of(cx, id).as_deref(), Some(label), "{id}");
+        assert_eq!(
+            super::recents_view_tests::recent_help(cx, id).as_deref(),
+            Some(words),
+            "{label}"
+        );
+    }
+}
+
+/// A new session has no source to restart or replace. The permanent answer must also explain how to undo
+/// the host-wide change, which outlives the new session.
+#[gpui::test]
+fn new_offers_to_start_in_every_yolo_answer(cx: &mut gpui::TestAppContext) {
+    let (mut helm, cx, create) = launched_with(cx, yolo_codex_draft());
+    refuse_for_yolo(&mut helm, cx, create.id);
+    assert_yolo_answers(
+        cx,
+        "Start",
+        (
+            "Start guarded session instead",
+            "Start this session in guarded mode instead, where the agent's own safety checks stay on",
+        ),
+        (
+            "Start YOLO session anyway",
+            "Start the session in YOLO mode, where the agent acts without asking",
+        ),
+    );
+}
+
 /// Replace with and Restart with stay in the source's environment. The YOLO warning must name both the recipe
 /// seen in the sidebar and the alias that distinguishes this host from others made from the same recipe.
 #[gpui::test]
@@ -941,7 +990,7 @@ fn the_plain_replace_question_offers_no_guarded_answer_and_retries(cx: &mut gpui
     );
     assert_eq!(
         name_of(cx, "prompt-alternative-0").as_deref(),
-        Some("Start, and don't ask again on this host")
+        Some("Replace, and don't ask again on this host")
     );
     assert_eq!(
         name_of(cx, "prompt-alternative-1"),
@@ -983,7 +1032,7 @@ fn the_plain_replace_question_leaves_focus_once_the_user_moved_on(cx: &mut gpui:
     let (_helm, cx, _retries) = replace_question(cx, true);
     assert_eq!(
         name_of(cx, "prompt-confirm").as_deref(),
-        Some("Start YOLO session anyway"),
+        Some("Replace as YOLO anyway"),
         "the premise: the question shows"
     );
     assert_ne!(

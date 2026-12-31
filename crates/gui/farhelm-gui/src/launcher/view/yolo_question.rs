@@ -11,13 +11,12 @@
 //!   command line, and the launcher knows what it sent.
 //! - **What it says.** The host, what YOLO means, why this launch is one ([`super::super::yolo::YoloReason`]), and that
 //!   nothing has started.
-//! - **The answers**, in reading and Tab order: Cancel; "Start guarded session instead" only for an explicit YOLO
-//!   choice on an agent type that offers guarded mode (it switches the draft to Guarded and launches without consent or
-//!   a host write); the outlined "Start, and don't ask again on this host", which first sets the host to start YOLO
-//!   sessions without asking, exactly as the host's settings would, then launches with consent, and if that write fails
-//!   starts nothing and keeps the question up with the reason, or gives the reason in the launcher once an edit has
-//!   taken the question away; and the filled "Start YOLO session anyway", which launches with consent once. The one-off
-//!   answer is the filled one on purpose: the permanent choice must not be the reflex target (the old app's reasoning).
+//! - **The answers** name the action ([`YoloVerb`]). Reading and Tab order are Cancel, guarded when offered, permanent,
+//!   then one-time. For an explicit YOLO choice on an agent that offers Guarded, the guarded answer switches the draft
+//!   to Guarded and launches without YOLO consent or a host write. The outlined permanent answer sets the host to start
+//!   YOLO sessions without asking, exactly as the host's settings would, then launches with consent. A failed write
+//!   starts nothing and keeps the question up with the reason, or gives the reason in the launcher if an edit has
+//!   taken the question away. The one-time answer is filled so the reflex choice changes no host setting.
 //! - **While the host write is out**, the launcher holds still: Escape, Close and Cancel keep it open, and Launch does
 //!   nothing, so the only launch is the one the answer sends. Edits can retire the question and a reconnect can change
 //!   the launch's preconditions. The host-setting answer stays bound to its shown question and launch.
@@ -47,7 +46,7 @@ use crate::components::{HoverHelp, Tier};
 use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::hosts::identity;
-use crate::launcher::draft::{Install, Tab};
+use crate::launcher::draft::{Install, Mode, Tab};
 use crate::launcher::entry::{ReplaceActions, ReplaceAnswer};
 use crate::launcher::launch::YoloTarget;
 use crate::launcher::request::{Refusal, has_checkout_identity};
@@ -56,10 +55,11 @@ use crate::operations::{OpKey, Outcome};
 use crate::prompt::{self, Answer, Attempt, Inline, Question};
 use crate::session;
 
-/// What the question is about, frozen when the refusal arrives: the host the launch targeted and why it counts as
-/// YOLO. The question describes that launch even if the store's view of the host changes while it is up.
+/// Freeze the action, host and reason for YOLO at refusal. A later update to the host or the source warning
+/// must leave the question about the same launch.
 #[derive(Clone, PartialEq)]
 pub struct YoloAsk {
+    verb: YoloVerb,
     /// The host to stop asking on, for the permanent answer.
     host: i64,
     /// The host the launcher originally dispatched to. Plain Replace owns its retry separately.
@@ -131,6 +131,7 @@ impl YoloAsk {
     ) -> Self {
         let selection = launch.agent_selection();
         YoloAsk {
+            verb: YoloVerb::Replace,
             host,
             target: None,
             checkout_path: None,
@@ -225,6 +226,73 @@ impl YoloAsk {
     }
 }
 
+/// The action stays fixed for the life of a question. A restart can gain or lose the need to stop work
+/// while the user reads it. The live warning beside the answers covers that change (R-6DWQA).
+#[derive(Clone, Copy, PartialEq)]
+enum YoloVerb {
+    Start,
+    Restart,
+    Replace,
+}
+
+impl YoloVerb {
+    /// Plain Replace and Replace with offer the same guarded alternative, even though only the latter has a draft.
+    fn guarded(self) -> Answer {
+        let (label, help) = match self {
+            Self::Start => (
+                "Start guarded session instead",
+                "Start this session in guarded mode instead, where the agent's own safety checks stay on",
+            ),
+            Self::Restart => (
+                "Restart guarded instead",
+                "Restart this session in guarded mode instead, where the agent's own safety checks stay on",
+            ),
+            Self::Replace => (
+                "Replace as guarded instead",
+                "Replace this session with a fresh one in guarded mode",
+            ),
+        };
+        answer(label, help, Tier::Primary)
+    }
+
+    /// The action varies, but the switch that restores confirmation has the same name on every host.
+    fn permanent(self) -> Answer {
+        let verb = match self {
+            Self::Start => "Start",
+            Self::Restart => "Restart",
+            Self::Replace => "Replace",
+        };
+        Answer::new(
+            format!("{verb}, and don't ask again on this host"),
+            HoverHelp::tooltip(format!(
+                "{verb} this session and skip future YOLO confirmations on this host. \
+                 To require confirmation again, turn off “Start YOLO sessions without asking” \
+                 under Permissions in this host's settings."
+            )),
+            Tier::DangerOutline,
+        )
+    }
+
+    /// The filled confirmation grants YOLO consent for this launch only.
+    fn once(self) -> Answer {
+        let (label, help) = match self {
+            Self::Start => (
+                "Start YOLO session anyway",
+                "Start the session in YOLO mode, where the agent acts without asking",
+            ),
+            Self::Restart => (
+                "Restart YOLO session anyway",
+                "Restart the session in YOLO mode, where the agent acts without asking",
+            ),
+            Self::Replace => (
+                "Replace as YOLO anyway",
+                "Replace this session with a fresh one in YOLO mode, where the agent acts without asking",
+            ),
+        };
+        answer(label, help, Tier::Danger)
+    }
+}
+
 /// One answer button.
 fn answer(label: &'static str, help: &'static str, tier: Tier) -> Answer {
     Answer::new(label, HoverHelp::tooltip(help), tier)
@@ -285,6 +353,11 @@ impl Launcher {
             });
         self.yolo = Some(YoloState {
             ask: YoloAsk {
+                verb: match self.draft.mode {
+                    Mode::New | Mode::Clone { .. } => YoloVerb::Start,
+                    Mode::RestartWith(_) => YoloVerb::Restart,
+                    Mode::ReplaceWith { .. } => YoloVerb::Replace,
+                },
                 host: target.installation().host,
                 target: Some(target),
                 checkout_path,
@@ -397,36 +470,38 @@ impl Launcher {
         if state.inline.is_some() {
             return;
         }
-        let guarded = state.ask.guarded.then(|| {
+        let guarded = state.ask.guarded.then(|| -> GuardedAction {
             let launcher = cx.weak_entity();
-            GuardedAction {
-                button: answer(
-                    "Start guarded session instead",
-                    "Start this session in guarded mode instead, where the agent's own safety checks stay on",
-                    Tier::Primary,
-                ),
-                run: Box::new(move |ask, window, cx| {
-                    let mark = Mark::take(cx);
-                    let _ = launcher.update(cx, |launcher, cx| {
-                        if !launcher.accepts_yolo_destination(ask, true, cx) {
-                            return;
-                        }
-                        launcher.draft.choose_permissions(Some(LaunchPermission::Guarded));
-                        // The answer is an edit too, and an edit that drops a template launches nothing: the user has
-                        // to see first that the template is gone (R-4VP47).
-                        if !launcher.waiting_batches.is_empty() {
-                            launcher.changed(cx);
-                            return;
-                        }
-                        // Changing permission invalidates a managed checkout's preview. The new one has to name the
-                        // folder the question was asked about (R-JKVMN).
-                        let answer = super::YoloAnswer { consent: None, checkout: ask.asked_checkout() };
-                        let _ = launcher.submit_or_wait_for_preview(
-                            Some(answer), ask.source.unwrap_or_default(), mark, window, cx,
-                        );
-                    });
-                }),
-            }
+            Box::new(move |ask, window, cx| {
+                let mark = Mark::take(cx);
+                let _ = launcher.update(cx, |launcher, cx| {
+                    if !launcher.accepts_yolo_destination(ask, true, cx) {
+                        return;
+                    }
+                    launcher
+                        .draft
+                        .choose_permissions(Some(LaunchPermission::Guarded));
+                    // The answer is an edit too, and an edit that drops a template launches nothing: the user has
+                    // to see first that the template is gone (R-4VP47).
+                    if !launcher.waiting_batches.is_empty() {
+                        launcher.changed(cx);
+                        return;
+                    }
+                    // Changing permission invalidates a managed checkout's preview. The new one has to name the
+                    // folder the question was asked about (R-JKVMN).
+                    let answer = super::YoloAnswer {
+                        consent: None,
+                        checkout: ask.asked_checkout(),
+                    };
+                    let _ = launcher.submit_or_wait_for_preview(
+                        Some(answer),
+                        ask.source.unwrap_or_default(),
+                        mark,
+                        window,
+                        cx,
+                    );
+                });
+            })
         });
         let owner = launcher_owner(cx.weak_entity());
         state.inline = Some(ask_question(&state.ask, guarded, owner, mark, window, cx));
@@ -628,30 +703,7 @@ type CurrentQuestion = Rc<dyn Fn(&YoloAsk, &Attempt, &gpui::App) -> bool>;
 type TellStale = Rc<dyn Fn(&YoloAsk, bool, &mut gpui::App)>;
 
 /// Start the guarded launch once, carrying any restart consent from the question.
-type RunGuarded = Box<dyn FnOnce(&YoloAsk, &mut Window, &mut gpui::App)>;
-
-/// The guarded answer uses the original surface's verb and launch action.
-pub(in crate::launcher) struct GuardedAction {
-    button: Answer,
-    run: RunGuarded,
-}
-
-impl GuardedAction {
-    /// Replace owns the source and its delete guard. It needs only the mark
-    /// from this button's press to keep its existing focus behavior.
-    pub(in crate::launcher) fn replace(
-        run: impl FnOnce(Mark, &mut Window, &mut gpui::App) + 'static,
-    ) -> Self {
-        Self {
-            button: answer(
-                "Replace as guarded instead",
-                "Replace this session with a fresh one in guarded mode",
-                Tier::Primary,
-            ),
-            run: Box::new(move |_, window, cx| run(Mark::take(cx), window, cx)),
-        }
-    }
-}
+pub(in crate::launcher) type GuardedAction = Box<dyn FnOnce(&YoloAsk, &mut Window, &mut gpui::App)>;
 
 /// What owns a YOLO question and its launch: the launcher, for its own refused launches, or the sidebar's plain
 /// Replace, through `launcher::entry::ask_yolo_for_replace`. Both use the
@@ -870,11 +922,7 @@ fn question(ask: &YoloAsk, guarded: Option<GuardedAction>, owner: Owner) -> Ques
     let starting = |button| super::launch_answer(button, launcher);
     let mut question = Question::new(
         "Confirm YOLO launch",
-        starting(answer(
-            "Start YOLO session anyway",
-            "Start the session in YOLO mode, where the agent acts without asking",
-            Tier::Danger,
-        )),
+        starting(ask.verb.once()),
         ask.clone(),
     )
     .summary(
@@ -896,19 +944,13 @@ fn question(ask: &YoloAsk, guarded: Option<GuardedAction>, owner: Owner) -> Ques
         Tier::Neutral,
     ));
     if let Some(guarded) = guarded {
-        question = question.alternative(starting(guarded.button), move |ask, window, cx| {
-            (guarded.run)(&ask, window, cx)
+        question = question.alternative(starting(ask.verb.guarded()), move |ask, window, cx| {
+            guarded(&ask, window, cx)
         });
     }
     question
         .fallible_alternative(
-            starting(answer(
-                "Start, and don't ask again on this host",
-                "Start this session and skip future YOLO confirmations on this host. \
-                 To require confirmation again, turn off “Start YOLO sessions without asking” \
-                 under Permissions in this host's settings.",
-                Tier::DangerOutline,
-            )),
+            starting(ask.verb.permanent()),
             move |ask: YoloAsk, attempt: Attempt, window, cx| {
                 Permanent {
                     ask,

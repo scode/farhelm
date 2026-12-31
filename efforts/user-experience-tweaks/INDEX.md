@@ -14,7 +14,7 @@
 - [Installation and updates](#installation-and-updates) (3)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (2)
 - [Launch templates](#launch-templates) (1)
-- [Launcher](#launcher) (11)
+- [Launcher](#launcher) (9)
 - [Notifications and feedback](#notifications-and-feedback) (1)
 - [Prompts and forms](#prompts-and-forms) (5)
 - [Requests and approvals](#requests-and-approvals) (2)
@@ -207,9 +207,6 @@
 
 ## Launcher
 
-- [`neutral-launch-cancellation.md`](neutral-launch-cancellation.md) — The launcher blames the user for a setup change
-  that may have arrived from elsewhere.
-
 - [`launch-pill-covers-agent-prompt.md`](launch-pill-covers-agent-prompt.md) — While a new container or sandbox is
   prepared, its progress box lies over the bottom middle of the window, where agents draw their input line, for the
   whole wait, and it cannot be closed, moved or shrunk.
@@ -225,10 +222,6 @@
 - [`conversation-id-folder-requirement-unsaid.md`](conversation-id-folder-requirement-unsaid.md) — Pasting a Claude
   conversation ID while another folder is selected starts a session that ends with 'no conversation found', and neither
   the field nor the docs say the folder has to match.
-
-- [`yolo-answers-say-start-for-restart.md`](yolo-answers-say-start-for-restart.md) — After pressing Restart or Replace
-  in the launcher, the YOLO question's answers say 'Start YOLO session anyway' and 'Start guarded session instead', as
-  if a second session would start (`launcher/view/yolo_question.rs:301`).
 
 - [`folder-field-never-completes-paths.md`](folder-field-never-completes-paths.md) — The Folder field opens a list that
   filters as the user types, but it knows only folders used before, so a new folder's whole path has to be typed from
