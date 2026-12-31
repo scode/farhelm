@@ -2822,9 +2822,8 @@ struct LaunchRequest {
     cwd: String,
     /// The directory the host enters, which can differ from the one we record.
     ///
-    /// Direct Codex checks the thread's directory verbatim on resume. Use
-    /// the same canonical spelling as Restart even for a brand new thread,
-    /// or a create through a symlink can leave a thread we can't resume.
+    /// Direct Codex and Claude use the same canonical spelling as Restart
+    /// even for a new conversation (see [`crate::direct_agent::uses_canonical_cwd`]).
     /// Other creates use the caller's spelling. A fresh checkout gets its
     /// launch directory when the supervisor allocates it.
     ///
@@ -2865,11 +2864,11 @@ struct LaunchRequest {
     launch: SessionLaunch,
 }
 
-/// Give a new thread the same directory spelling its goal probe will
-/// check on Restart. Only a fresh checkout lacks a canonical path, and
+/// Keep a conversation's directory consistent with the probes that
+/// check it. Only a fresh checkout lacks a canonical path, and
 /// allocation replaces its planned path before launch.
 fn create_launch_cwd(kind: AgentKind, cwd: &str, canonical: Option<&str>) -> String {
-    if kind.requires_goal_inspection() {
+    if crate::direct_agent::uses_canonical_cwd(kind) {
         canonical.unwrap_or(cwd).to_owned()
     } else {
         cwd.to_owned()

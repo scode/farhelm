@@ -39,6 +39,10 @@ async fn claude_readiness_binds_the_wrapped_command() {
     use tokio::time::Instant;
 
     let state = StateDir::new();
+    let other = StateDir::new();
+    let home = other.path().canonicalize().unwrap().join("home");
+    let home_alias = other.path().join("alias");
+    std::os::unix::fs::symlink(&home, &home_alias).unwrap();
     let shell = executable(
         &state,
         "login",
@@ -65,6 +69,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
         state.path().join("farhelm"),
         SupervisorTimeouts::default(),
         SupervisorSeams {
+            user_home: Some(home_alias.clone()),
             launch_shell: Some(shell.to_str().unwrap().into()),
             ..Default::default()
         },
@@ -94,6 +99,54 @@ async fn claude_readiness_binds_the_wrapped_command() {
     let reserved = ["{claude_adapter}".to_string()];
     let ambiguous = [reserved.to_vec(), plain.clone()].concat();
     let asset = state.path().join("integrations/claude/claude-v1.mjs");
+    // A dangling HOME must fail closed even for an otherwise valid
+    // launch. Restore the target to prove the same command can run.
+    assert!(home_alias.is_symlink() && !home_alias.try_exists().unwrap());
+    let error = sup
+        .prepare_claude(&plan, Some(true), authorized, wrapped.clone(), deadline())
+        .await
+        .err()
+        .expect("an unresolved home must prevent shell startup");
+    assert!(
+        error.contains("couldn't verify your home folder"),
+        "{error}"
+    );
+    assert!(!asset.try_exists().unwrap());
+    assert!(!calls.try_exists().unwrap());
+    std::fs::create_dir(&home).unwrap();
+    assert_eq!(home_alias.canonicalize().unwrap(), home);
+
+    // Use a valid command throughout. Even an alias still pointing at
+    // the project would give the shell a path that could be redirected.
+    let alias = other.path().join("project");
+    std::os::unix::fs::symlink(&cwd, &alias).unwrap();
+    assert_eq!(alias.canonicalize().unwrap(), cwd);
+    for (path, trust, reason) in [
+        (cwd.as_path(), None, "couldn't verify folder trust"),
+        (cwd.as_path(), Some(false), "requires folder trust"),
+        (
+            home.as_path(),
+            Some(true),
+            "your home folder or a folder above",
+        ),
+        (
+            home.parent().unwrap(),
+            Some(true),
+            "your home folder or a folder above",
+        ),
+        (alias.as_path(), Some(true), "approved Claude"),
+    ] {
+        let mut refused = plan.clone();
+        refused.cwd = path.to_str().unwrap().into();
+        let error = sup
+            .prepare_claude(&refused, trust, authorized, wrapped.clone(), deadline())
+            .await
+            .err()
+            .expect("folder must be refused before shell startup");
+        assert!(error.contains(reason), "{error}");
+        assert!(!asset.try_exists().unwrap());
+        assert!(!path.join("calls").try_exists().unwrap());
+    }
     for (wrapper, bad) in [
         (authorized, wrong),
         (authorized, literal),
@@ -103,7 +156,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
         (Some(reserved.as_slice()), ambiguous),
     ] {
         assert!(
-            sup.prepare_claude(&plan, wrapper, bad, deadline())
+            sup.prepare_claude(&plan, Some(true), wrapper, bad, deadline())
                 .await
                 .is_err()
         );
@@ -115,7 +168,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
         (None, plain.clone(), ""),
     ] {
         let (filled, found) = sup
-            .prepare_claude(&plan, wrapper, argv.clone(), deadline())
+            .prepare_claude(&plan, Some(true), wrapper, argv.clone(), deadline())
             .await
             .unwrap();
         let blob = crate::service::core::direct_agents::run_initial_checkpoint(
@@ -147,7 +200,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
     // prevent even the login shell from starting.
     std::fs::write(&asset, "other").unwrap();
     assert!(
-        sup.prepare_claude(&plan, None, plain, deadline())
+        sup.prepare_claude(&plan, Some(true), None, plain, deadline())
             .await
             .is_err()
     );
@@ -16680,15 +16733,17 @@ fn a_resume_decision_covers_one_thread_and_both_launches() {
     }
 }
 
-/// A thread started through an alias has to agree with Restart's exact
-/// directory check. Terminal Codex and the other direct agent still get
-/// the path the caller supplied.
+/// A create through an alias must agree with the folder checked at
+/// readiness or Restart. Keep the original spelling for terminal agents
+/// and ACP, which have no such probe.
 #[farhelm_testtrace::test]
-fn direct_codex_starts_in_the_directory_restart_will_check() {
+fn direct_agents_start_in_the_directory_their_probes_check() {
     let cwd = "/alias";
     let canonical = "/project";
     for (kind, expected) in [
         (AgentKind::CodexDirect, canonical),
+        (AgentKind::ClaudeDirect, canonical),
+        (AgentKind::Claude, cwd),
         (AgentKind::Codex, cwd),
         (AgentKind::AntigravityAcp, cwd),
     ] {
