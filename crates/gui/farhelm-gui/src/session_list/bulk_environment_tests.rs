@@ -1329,7 +1329,26 @@ fn an_unseen_question_cannot_be_confirmed(cx: &mut TestAppContext) {
 /// when a second run on the host exits with identical guards.
 #[gpui::test]
 fn a_new_exited_run_rearms_stop_and_suspend(cx: &mut TestAppContext) {
-    let row = |generation| ended("a").direct_run(generation);
+    check_a_new_exited_run_rearms_stop_and_suspend(cx, false);
+}
+
+/// Terminal rows have no direct permission summary. A new launch alone
+/// must invalidate an answer or press that still looks applicable.
+#[gpui::test]
+fn a_new_exited_run_rearms_stop_and_suspend_terminal(cx: &mut TestAppContext) {
+    check_a_new_exited_run_rearms_stop_and_suspend(cx, true);
+}
+
+/// Hold the words and action constant while varying only the run evidence.
+fn check_a_new_exited_run_rearms_stop_and_suspend(cx: &mut TestAppContext, terminal: bool) {
+    let run = |n| {
+        if terminal {
+            ended("a").terminal_run(n)
+        } else {
+            ended("a").direct_run(n)
+        }
+    };
+    let row = |generation| run(generation);
     let (mut fake, list, cx) = open(cx, &[(row(1), 1)], &fleet()[..2], false, &["session-row-a"]);
     begin(&list, Verb::StopAndSuspend, cx);
     let [read] = wave(&mut fake, Method::Get, [READ]);

@@ -2,7 +2,7 @@
 summary = "What a session reads as: the ticker's sampled screens (sample-counted, provisional unknown after reload), a directly integrated agent's runtime status in their place, screen_yolo latch, last_activity_at and last_work_started_at dating, the never-started excerpt, session notifications."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/terminal-host"]
 implements = ["session-status-row","session-creation","notifications-notices","host-operation-waits","sessions-restart","agent-integration","session-list","durability-and-upgrades","launch-agent-options","harness-claude","harness-omp","harness-grok","terminal-tabs","destructive-consent","harness-shells","hosts-provisioning","direct-agents"]
-implements_rules = ["R-K3WPG","R-WJ1HG","R-AM9XZ","R-5SAXR","R-5TEBF","R-1DHJ0","R-C34JG","R-ATR1C"]
+implements_rules = ["R-K3WPG","R-WJ1HG","R-AM9XZ","R-5SAXR","R-5TEBF","R-1DHJ0","R-C34JG","R-ATR1C","R-YXP5M"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/notifications.rs"
@@ -62,13 +62,12 @@ maps them onto replies.
 - R-FFRWB: A definite YOLO footer or a direct agent's switch to unrestricted permissions latches `screen_yolo`,
   including a Guarded Codex (Farhelm) or Claude (Farhelm) run that fails over that switch. Only the root can establish
   direct access. Later readings cannot clear the warning. Hint on change. Hint on direct permission evidence changes
-  even without a status change. Include the launch generation in direct listings and mutation replies, even before the
-  first mode report.
+  even without a status change. Include the launch generation in terminal and direct session listings and mutation
+  replies, even before the first screen sample or mode report.
 - R-30RW7: Rename preserves the run latch. A new run resets it. A supervisor restart clears a terminal agent's latch
   until definite evidence. Retain direct run warnings across adoption, handling legacy records separately.
-- R-CB51Q: `screen_yolo` is an additive wire bool omitted when false; helm cache merges take the incoming value as given
-  for accepted samples. Order generations first. Within a launch a live permission reply can only add the warning
-  (R-86HKJ).
+- R-CB51Q: `screen_yolo` is an additive wire bool omitted when false. Both helm caches order generations first. Within a
+  launch, Rename and live permission replies can only add warnings. Keep direct evidence separate (R-86HKJ).
 - R-VJZ1J: The Claude trust-prompt flag starts false on reload or replacement, follows the sampled screen, is shared by
   renames, hints on change, and is an additive wire bool omitted when false.
 - R-A8HRH: `workspace_trust_prompt` is separate from the Claude-only flag: read through the harness seam independently
@@ -290,9 +289,13 @@ test:crates/farhelm-supervisor/src/service/ticker.rs::a_resize_s_redraw_does_not
 
 ### R-FFRWB: The YOLO latch
 
-Publish the direct permission summary separately from the legacy latch. Include the entry's launch generation even
-before a runtime reports its first mode, so the helm can order a Restart reply against a listing (R-86HKJ). Hint on any
-change, including a pending elevation, even if activity and the latch are unchanged.
+Every terminal and direct session row carries the stored launch generation in `launch_order`. Create and its replay,
+Restart, Rename and listings identify the launch whose settings they show, even before any screen sample or mode report.
+A listing held during Restart keeps the generation of the row it holds. The helm can then order the replies even when
+the command stays the same (R-86HKJ).
+
+Publish the direct permission summary separately from the legacy latch. Its `listed_generation` agrees with the row.
+Hint on any change, including a pending elevation, even if activity and the latch are unchanged.
 
 Beyond R-P951M (YOLO screen evidence holds for the run): the launch-harness reader returns an optional bool. The first
 definite YOLO reading of a run latches `ActivitySample::screen_yolo` to true, and connected helms are hinted only when
@@ -315,6 +318,9 @@ test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::failure_with_an_o
 test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::only_root_reports_establish_bypass,
 test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::guarded_reset_waits_for_a_fresh_mode_receipt,
 test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::failed_clear_keeps_late_root_warnings,
+test:crates/farhelm-supervisor/src/service/core.rs::terminal_rename_identifies_the_launch_that_saw_the_warning,
+test:crates/farhelm-supervisor/src/service/core.rs::a_listing_during_a_restart_keeps_the_session_as_last_listed,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_launch_names_its_generation_before_the_first_reading,
 test:crates/farhelm-supervisor/src/service/ticker.rs::permission_evidence_reaches_replies_and_resets_with_the_run
 
 ### R-30RW7: The latch lives in the run's sample cell
@@ -337,10 +343,11 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_supervisor_resta
 
 ### R-CB51Q: `screen_yolo` on the wire
 
-The shared `entry_info` builder publishes the latch as an additive bool that is omitted when false. Helm cache merges
-take the incoming value as given, with no sticky merge on the helm side, including the false a supervisor restart
-produces. Apply launch ordering first (R-86HKJ). Within the same launch a live permission change's reply can only add
-the warning until the next listing.
+The shared `entry_info` builder publishes the latch as an additive bool omitted when false. Both helm caches apply
+launch ordering first (R-86HKJ). A Rename or live permission reply can predate a warning already recorded for the same
+launch. In either cache those replies can set the terminal latch but cannot clear it. For direct agents keep the
+sample's screen flag and preserve earlier warnings in the permission summary. A flag alone can suggest possible bypass
+but cannot prove a direct report. A fresh listing or a new run can replace the warning (R-30RW7, R-86HKJ).
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::screen_yolo_is_additive_and_false_is_omitted, review
 

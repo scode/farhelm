@@ -74,6 +74,7 @@ pub(crate) struct Fixture {
     /// Whether the supervisor observed a mode without checks (`screen_yolo`): the agent's status line, or a direct
     /// agent's reported switch.
     screen_yolo: bool,
+    launch_order: farhelm_proto::LaunchOrder,
     permission_summary: Option<farhelm_proto::direct_agent::permissions::PermissionSummary>,
     /// Whether the supervisor sees Claude's "trust this folder?" question on the agent's screen now
     /// (`claude_trust_prompt`).
@@ -130,6 +131,7 @@ pub(crate) fn session(key: &'static str) -> Fixture {
         host_name: None,
         launch: None,
         screen_yolo: false,
+        launch_order: Default::default(),
         permission_summary: None,
         claude_trust_prompt: false,
         workspace_trust_prompt: false,
@@ -330,6 +332,12 @@ impl Fixture {
         self
     }
 
+    /// Only the launch generation distinguishes otherwise identical terminal exits.
+    pub(crate) fn terminal_run(mut self, generation: i64) -> Self {
+        self.launch_order = farhelm_proto::LaunchOrder::Known(generation);
+        self
+    }
+
     /// Distinguish successive direct runs without changing any visible status or guard.
     pub(crate) fn direct_run(self, generation: i64) -> Self {
         self.agent_kind("antigravity-acp").permission_summary(
@@ -438,6 +446,7 @@ impl Fixture {
             value["launch"] = launch.clone();
         }
         value["screen_yolo"] = json!(self.screen_yolo);
+        value["launch_order"] = json!(self.launch_order);
         if let Some(summary) = self.permission_summary {
             value["permission_summary"] = json!(summary);
         }

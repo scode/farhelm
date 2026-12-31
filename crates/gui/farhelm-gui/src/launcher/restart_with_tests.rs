@@ -2325,6 +2325,85 @@ fn restart_with_sends_the_stored_resume_beside_an_edited_command(cx: &mut TestAp
 
 // ---- Stored agent launches, refusals and the YOLO question's answers ------------------------------------------------
 
+/// Publish the row the helm selected after Rename and Restart raced. The GUI receives the result of that
+/// comparison, so the title and the launch may legitimately come from different replies.
+fn renamed_launch(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    order: farhelm_proto::LaunchOrder,
+    permission: &str,
+    model: &str,
+) {
+    let a = session("a").host(9).launch(json!({
+        "kind": "agent",
+        "selection": {"harness": "codex", "model": model, "permissions": permission},
+        "start": ["codex", "{farhelm_args}"],
+        "resume": ["codex", "resume", "{conversation}", "{farhelm_args}"],
+    }));
+    let mut changes = change(listing_meta(&["a", "b", "c", "d"], 5, false), &[a], &[]);
+    let row = &mut changes.upsert[0].value;
+    row["host_identity"] = json!("identity9");
+    row["title"] = json!("Renamed");
+    row["launch_order"] = json!(order);
+    helm.push(changes);
+    settle(cx);
+}
+
+/// A delayed Rename must neither reoffer YOLO after a Guarded restart nor suggest Guarded after the opposite
+/// change. If the helm cannot order the launches, each entry waits. Once open, the choices belong to the user.
+#[gpui::test]
+fn disputed_launch_waits_then_copies_the_resolved_settings_once(cx: &mut TestAppContext) {
+    use crate::session_list::availability::{SessionAction, SessionAvailability};
+    use farhelm_proto::LaunchOrder;
+    type Open = fn(&str, &mut gpui::Window, &mut gpui::App) -> bool;
+    for (action, open) in [
+        (SessionAction::Clone, super::entry::open_clone as Open),
+        (SessionAction::ReplaceWith, super::entry::open_replace_with),
+        (SessionAction::RestartWith, open_restart_with),
+    ] {
+        for (old, new, expected) in [
+            ("yolo", "guarded", LaunchPermission::Guarded),
+            ("guarded", "yolo", LaunchPermission::Yolo),
+        ] {
+            let (mut helm, cx) = window_with(cx, Some("a"));
+            renamed_launch(&mut helm, cx, LaunchOrder::Disputed(Some(1)), old, "gpt-5");
+            let offer = cx.update(|_, cx| {
+                SessionAvailability::for_live_dispatch("a", cx)
+                    .unwrap()
+                    .get(action)
+            });
+            assert!(!offer.is_available(), "{action:?}");
+            let reason = if action == SessionAction::RestartWith {
+                cx.update(|_, cx| {
+                    restart_with_unavailable("a", cx)
+                        .unwrap()
+                        .accessible_name()
+                        .to_string()
+                })
+            } else {
+                offer.reason().unwrap().to_owned()
+            };
+            assert!(
+                reason.contains("conflicting launch settings"),
+                "{action:?}: {reason}"
+            );
+            assert!(!cx.update(|window, cx| open("a", window, cx)), "{action:?}");
+
+            renamed_launch(&mut helm, cx, LaunchOrder::Known(2), new, "gpt-6-astra");
+            assert!(cx.update(|window, cx| open("a", window, cx)), "{action:?}");
+            settle(cx);
+            let check = |cx: &mut VisualTestContext| {
+                let agent = draft(cx).agent;
+                assert_eq!(agent.permissions, Some(expected), "{action:?}");
+                assert_eq!(agent.model.as_deref(), Some("gpt-6-astra"), "{action:?}");
+            };
+            check(cx);
+            renamed_launch(&mut helm, cx, LaunchOrder::Known(3), old, "gpt-5");
+            check(cx);
+        }
+    }
+}
+
 /// The helm lists `a` idle (so Restart with asks no consent) as an agent launch of `selection` with a stored resume
 /// command, keeping its recorded install, so Restart with edits that selection.
 fn a_stores(helm: &mut FakeHelm, cx: &mut VisualTestContext, selection: Value) {

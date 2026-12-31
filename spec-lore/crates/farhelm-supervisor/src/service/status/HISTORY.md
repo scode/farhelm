@@ -84,3 +84,10 @@ retired: R-9Q1JR
   the IDs of just the containers named in a Podman warning. Supervisor schema 46 keeps them separate from the prose, and
   the wire fields are optional so older warnings still display. Source: the TODO entry on copying the conversation ID
   and plan `delete-trash-and-bell-notices`.
+
+## Launch ordering
+
+- 2026-12-30 (R-FFRWB, R-CB51Q): Rename can reach the helm before or after a Restart. Only direct agents used to
+  identify the launch. The landing monitor accepted the product council's recommendation to include terminal launches
+  too. This requires a host update, but lets the helm use the newest known settings for both the shield and the next
+  launch while keeping warnings from the same run. Source: the decision in plan `rename-keeps-session-warnings`.

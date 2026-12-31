@@ -3,7 +3,7 @@ summary = "The GUI's exhaustive per-harness and per-provider answers: marks and 
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/direct_agent","crates/gui/farhelm-gui/src/components"]
 wire_depends = ["crates/farhelm-helm/src/launches"]
 implements = ["harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","session-status-row","agent-integration","launch-agent-options","agent-cli-approvals","direct-agents"]
-implements_rules = ["R-NHE74","R-ESR6G"]
+implements_rules = ["R-NHE74","R-ESR6G","R-YXP5M","R-RXD4A","R-QK6P5"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/harness.rs"
@@ -62,11 +62,16 @@ environment-provider wording. The code lives in claimed files until it moves her
 ## Summary
 
 - R-XK5ZE: Use the run latch for terminals and the direct permission summary for direct sessions. Name the evidence
-  separately from the launch.
+  separately from the launch. When the helm cannot order conflicting launches, show the amber question mark and explain
+  the conflict in hover help, the accessible name and the summary card.
 
 ## Rules
 
 ### R-XK5ZE: What drives the shield
+
+When launch records disagree and the helm cannot order them, show the amber question mark. Explain the conflict in hover
+help, the accessible name and the summary card. Neither record establishes the current launch, and the conflict alone
+says nothing about what the terminal showed or the agent reported. Once resolved, use the newest launch.
 
 A direct summary distinguishes actual unrestricted root reports, accepted use, possible bypass and unknown access
 (R-X3YRS). A stale row cannot establish green. For older direct sessions with just the legacy flag, describe possible
@@ -85,6 +90,7 @@ unchanged, so a Guarded launch still reads as started Guarded. Whether an agent 
 kind (`AgentKind::stream_kind`), per R-48XTJ.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::disputed_launch_explains_the_warning_without_claiming_an_observation,
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::status_line_evidence_escalates_the_shield_and_keeps_the_launch_described,
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::protocol_evidence_escalates_a_direct_agents_shield_and_keeps_its_launch_described,
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::a_pushed_protocol_switch_redraws_a_direct_agents_row_as_yolo,

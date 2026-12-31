@@ -27,6 +27,20 @@ use crate::harness;
 use crate::host_text::HostText;
 use crate::theme::{Palette, Token};
 
+/// The shield and command help describe the risk without claiming an observation (R-XK5ZE).
+/// A missing launch number alone does not signal a dispute (R-86HKJ).
+pub(crate) fn launch_dispute(info: &farhelm_proto::SessionInfo) -> Option<&'static str> {
+    matches!(info.launch_order, farhelm_proto::LaunchOrder::Disputed(_))
+        .then_some("Farhelm received conflicting launch settings. Permission checks may be off.")
+}
+
+/// The launcher needs confirmed defaults even when the user intends to change them (R-YXP5M).
+/// The conflict blocks these actions regardless of the permission mode.
+pub(crate) fn launch_dispute_wait(info: &farhelm_proto::SessionInfo) -> Option<&'static str> {
+    launch_dispute(info)
+        .map(|_| "Farhelm received conflicting launch settings. Wait for the host to confirm them.")
+}
+
 /// A directly integrated agent's launch choices that its command line does not carry (R-X68AF, R-SEM24): Farhelm
 /// requests the model, the effort and the permission mode through the agent's protocol once it starts (Antigravity
 /// (Farhelm) runs as a bare `agy acp`), so the recorded command alone would under-describe the launch. The session
@@ -78,7 +92,7 @@ pub(crate) enum Shield {
     Yolo,
     /// The plain shield, in green: an agent launch in guarded or an approval mode, or a command asserted not YOLO.
     Shielded,
-    /// The question mark, in amber: a command from before launch kinds, which carries no assertion.
+    /// The amber question mark covers unclassified commands and conflicting launch records.
     Unknown,
 }
 
@@ -92,7 +106,7 @@ impl Shield {
         }
     }
 
-    /// Amber signals YOLO or a legacy launch whose permission is unknown.
+    /// Amber signals YOLO or a launch whose permission is unknown.
     /// A selected session row uses its selection foreground for either mark.
     pub(crate) const fn ink(self, palette: &Palette) -> Token {
         match self {

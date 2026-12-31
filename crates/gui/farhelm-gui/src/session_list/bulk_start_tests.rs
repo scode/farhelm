@@ -2242,11 +2242,37 @@ fn a_waiting_restart_skips_a_newer_exited_run(cx: &mut TestAppContext) {
     a_newer_run_is_not_restarted(ended("b").direct_run(1), ended("b").direct_run(2), cx);
 }
 
+/// A terminal can exit twice with no permission summary. Its launch number
+/// alone must stop an old queued request from restarting the new run.
+#[gpui::test]
+fn a_waiting_restart_skips_a_newer_terminal_exit(cx: &mut TestAppContext) {
+    a_newer_run_is_not_restarted(ended("b").terminal_run(1), ended("b").terminal_run(2), cx);
+}
+
 /// A Restart that still looks identical can now name another run. Only a
 /// press begun after the new listing appeared may restart it.
 #[gpui::test]
 fn a_held_restart_cannot_follow_a_newer_exited_run(cx: &mut TestAppContext) {
-    let row = |generation| (ended("a").direct_run(generation), 0);
+    check_a_held_restart_cannot_follow_a_newer_exited_run(cx, false);
+}
+
+/// Terminal rows have no direct permission summary. A new launch alone
+/// must invalidate an answer or press that still looks applicable.
+#[gpui::test]
+fn a_held_restart_cannot_follow_a_newer_exited_run_terminal(cx: &mut TestAppContext) {
+    check_a_held_restart_cannot_follow_a_newer_exited_run(cx, true);
+}
+
+/// Hold the words and action constant while varying only the run evidence.
+fn check_a_held_restart_cannot_follow_a_newer_exited_run(cx: &mut TestAppContext, terminal: bool) {
+    let run = |n| {
+        if terminal {
+            ended("a").terminal_run(n)
+        } else {
+            ended("a").direct_run(n)
+        }
+    };
+    let row = |generation| (run(generation), 0);
     let (mut fake, _list, cx) = open_list(cx, snapshot(&[row(1)], false));
     requests(&mut fake);
     mark(cx, &["session-row-a"]);

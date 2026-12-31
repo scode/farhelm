@@ -232,6 +232,8 @@ pub(crate) fn open_session(cx: &App) -> Option<SessionRow> {
 /// Clone). Refused, returning `false`, as [`open_new`] is: while New is unavailable (a surface drawing Clone draws it
 /// disabled then, reading [`new_available`]), while a dialog or menu is open, with no UI session, and also when the
 /// store no longer holds the session (a session the list's filter hides is still held while it is open).
+/// When launches disagree, wait for a fresh listing before copying defaults. A returned draft already has its
+/// own choices. The menu waits for the same check before reopening it, but the choices stay intact.
 ///
 /// The host is the session's own when its host row still names the install the session was listed on and is not a
 /// host a sandbox or container owns. A session in a sandbox or container is cloned into a fresh environment made from
@@ -274,6 +276,9 @@ pub fn open_clone(session: &str, window: &mut Window, cx: &mut App) -> bool {
     let Some(row) = collections.get::<SessionRow>(session) else {
         return false;
     };
+    if crate::permission::launch_dispute(&row.info).is_some() {
+        return false;
+    }
     let source_host = collections
         .ordered::<HostView>()
         .into_iter()
@@ -330,8 +335,9 @@ pub fn open_replace_with(session: &str, window: &mut Window, cx: &mut App) -> bo
     let Some(row) = store.read(cx).collections().get::<SessionRow>(session) else {
         return false;
     };
-    if crate::session_list::environment::of_key(session, cx)
-        .is_some_and(|host| !host.permits_launch_preparation())
+    if crate::permission::launch_dispute(&row.info).is_some()
+        || crate::session_list::environment::of_key(session, cx)
+            .is_some_and(|host| !host.permits_launch_preparation())
     {
         return false;
     }
@@ -457,6 +463,9 @@ fn unsupported_resume_reason(harness: LaunchHarness) -> String {
 /// agent type fixed, so only Replace with can repair a retired choice. A retired container supports Delete only.
 pub(super) fn restart_with_reason(row: &SessionRow) -> Option<HostSentence> {
     let info = &row.info;
+    if let Some(reason) = crate::permission::launch_dispute_wait(info) {
+        return Some(restart_with_menu_reason(reason));
+    }
     let offer = info.restart_offer;
     if info.launch.is_retired_container() {
         return Some(restart_with_menu_reason(RETIRED_CONTAINER_REASON));

@@ -173,17 +173,15 @@ pub const REPROBE_INTERVAL: Duration = Duration::from_secs(45);
 /// takes up to about a minute instead of about half of one.
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 
-/// How soon a refresh that FAILED while a hint was waiting for it is tried
-/// again, instead of at the next backstop poll.
+/// How long an unanswered hint, Rename or overdue alert waits for a retry.
 ///
-/// The old three-second poll cadence, kept for exactly this case: a hint
-/// says the window may be stale, and a transient failure (a slow reply, a
-/// hiccup on the link) should not leave it stale for a whole
+/// Keep the old three-second poll cadence when a hint says the window
+/// may be stale. A transient failure should not leave it stale for a whole
 /// [`REFRESH_INTERVAL`]. The same pace retries a refresh that failed at a
-/// waiting session's ntfy alert deadline. A host that keeps failing is retried
-/// no faster than this, or than fresh hints arrive, which is what keeps it
-/// from spinning. A host whose refreshes keep failing stays on this pace for
-/// as long as a hint or a waiting spell is pending (a failed refresh observes
+/// waiting session's ntfy alert deadline or failed to settle a Rename.
+/// Other wakes can still bring the next attempt forward. A host whose
+/// refreshes keep failing stays on this pace for as long as a hint, a
+/// Rename check or a waiting spell is pending (a failed refresh observes
 /// nothing, so it cannot end the spell, and the policy drops its spells
 /// only once a refresh has observed waiting alerts off); a host that reports
 /// a seal, for one, fails every refresh, so once it has hinted it
@@ -327,9 +325,8 @@ struct RefreshStep {
     /// timeout can be evidence of a lost connection (R-FNM4N).
     end_connection: Option<ConnectionEnd>,
     /// What this refresh means for an identity-less host's in-memory list
-    /// (see [`LiveSessions`]). Always [`LiveSessions::Clear`] for a host
-    /// that has an identity: its sessions live in helm.db, and a second
-    /// in-memory copy would be a second answer to the same question.
+    /// (see [`LiveSessions`]). A host with an identity keeps its sessions
+    /// in helm.db, so publishing its list never installs live rows.
     live: LiveSessions,
     /// Whether the supervisor's reply hit its cap, or `None` for a refresh
     /// that produced no reply to say. See [`ActorStatus::list_truncated`].
@@ -351,7 +348,8 @@ struct RefreshStep {
     /// [`ActorHandle::seed_epoch`]) landed while it was in flight. Such a
     /// refresh answers nothing: a pending change hint it was meant to serve
     /// is still pending, and `serve` refreshes again as soon as the hint
-    /// pacing allows rather than leaving it to the backstop poll.
+    /// pacing allows. A pending Rename retries on [`FAILED_HINT_RETRY`]
+    /// even when there is no hint.
     discarded: bool,
 }
 
@@ -1417,10 +1415,10 @@ struct ActorHandle {
     /// untouched, and the only effect is that the next `ListSessions`
     /// happens now rather than at the end of the interval.
     ///
-    /// A counter rather than a unit signal so a wake arriving while a
-    /// refresh is already running is RETAINED — `watch` keeps the value, so
-    /// the actor sees it on its next check instead of losing it — and so
-    /// several wakes arriving together collapse into one extra pass.
+    /// The watch version coalesces all wakes, including ones arriving
+    /// during a refresh. Its value counts only Rename writes. Those
+    /// require a successful listing even if the first attempt fails or
+    /// another write overtakes it.
     refresh: watch::Sender<u64>,
     task: tokio::task::JoinHandle<()>,
     /// Cancel the actor as soon as its registry handle is removed. The
@@ -1449,8 +1447,8 @@ struct ActorHandle {
     /// each write makes the two orderable at all; [`Self::seed_epoch`] is
     /// what tells the refresh it lost.
     cache_lock: Arc<tokio::sync::Mutex<()>>,
-    /// Bumped by each seed and successful listing. A mutation that
-    /// overlaps either one cannot improve the recorded permission evidence.
+    /// Bumped by each seed and successful listing. An overlapping
+    /// mutation may carry older evidence about the same launch.
     /// The actor samples it BEFORE draining and
     /// compares under [`Self::cache_lock`] before committing: a
     /// replacement built from a snapshot older than the newest seed is
@@ -3109,8 +3107,9 @@ impl ConnectionManager {
         self.remember_sample(claim, session, Sample::Create).await
     }
 
-    /// A Rename or Restart can use its full sample when no writer
-    /// overtook it. In particular a new run can clear the old warning.
+    /// Record the reply against the current row. The epoch can reveal an
+    /// intervening write, but even without one a Rename can carry older
+    /// status and permission evidence. Only a new launch resets warnings.
     pub(crate) async fn remember_sample(
         &self,
         claim: &SessionClaim,
@@ -3213,16 +3212,21 @@ impl ConnectionManager {
     ) -> anyhow::Result<()> {
         // Check beside each cache's write, under the same lock as the
         // listing it could displace. An unrelated update on this host
-        // can also move the counter. Only disagreeing samples need help.
-        let unordered = session.info().agent_kind.stream_kind()
-            == farhelm_proto::StreamKind::DirectAgent
-            && match before {
-                Sample::Restart(epoch) | Sample::Rename(epoch) => {
-                    recording.seed_epoch.load(Ordering::Acquire) != epoch
-                }
-                Sample::Create => true,
-                Sample::Edit => false,
-            };
+        // can also move the counter. Even with an unchanged epoch, Rename
+        // needs the previous row to retain lost status and run warnings.
+        // Edit already read that row under this lock.
+        let reconcile = !matches!(before, Sample::Edit);
+        let unordered = match before {
+            Sample::Restart(epoch) | Sample::Rename(epoch) => {
+                // An unrelated write can move the epoch. A numbered
+                // Restart still proves it replaced a pre-upgrade run.
+                recording.seed_epoch.load(Ordering::Acquire) != epoch
+                    && !(matches!(before, Sample::Restart(_))
+                        && session.info().launch_order.generation().is_some())
+            }
+            Sample::Create => true,
+            Sample::Edit => false,
+        };
         let rename = matches!(before, Sample::Rename(_));
         let mut refresh_permissions = false;
         // Whether this write left the serving path saying something
@@ -3243,15 +3247,16 @@ impl ConnectionManager {
                 // away. The check above narrows the window; the binding is
                 // what closes it.
                 let reconciled;
-                let session = if unordered
+                let session = if reconcile
                     && let Some(previous) = self
                         .store
                         .cached_session(claim.host, &session.info().id)
                         .await?
                 {
                     let mut info = session.info().clone();
-                    refresh_permissions =
-                        crate::session_cache::unordered_permissions(&previous, &mut info, rename);
+                    refresh_permissions = crate::session_cache::unordered_permissions(
+                        &previous, &mut info, rename, unordered,
+                    );
                     reconciled = crate::store::CachedRow::new(claim.host, info)
                         .map_err(|problem| anyhow::anyhow!("{problem}"))?;
                     &reconciled
@@ -3301,11 +3306,12 @@ impl ConnectionManager {
                     if let Some(previous) =
                         entries.iter().find(|existing| existing.id == session.id)
                     {
-                        if unordered {
+                        if reconcile {
                             refresh_permissions = crate::session_cache::unordered_permissions(
                                 previous,
                                 &mut session,
                                 rename,
+                                unordered,
                             );
                         }
                         merge_cached_session(previous, &mut session);
@@ -3368,23 +3374,14 @@ impl ConnectionManager {
         if changed {
             self.events.bump();
         }
-        // A provisional `Unknown` in a mutation reply leaves a cached
-        // definite status or authoritative `Unknown` intact (R-PR742).
-        // Even when we have neither, a fresh listing can settle the
-        // question. Ask for it now. Without this the
-        // no-degrade rule pays for its own correctness with a visible lag —
-        // a restart of an exited session goes on reading `exited` until the
-        // next tick, which is a successful action looking like a failed one
-        // for as long as the cadence says.
-        //
-        // Sent AFTER the epoch bump, and that ordering is load-bearing: the
-        // woken drain samples the epoch when it starts, so it starts after
-        // the bump and therefore COMMITS, where a pre-seed snapshot would
-        // correctly decline and leave the lag exactly where it was.
-        //
-        // An authoritative `Unknown` needs none of this: it was recorded
-        // above as the answer, and the next listing would only repeat it.
-        if refresh_permissions || session.info().has_provisional_unknown_status() {
+        // Wake after the bump so the new drain can commit unless another
+        // write overtakes it. Even an unchanged Rename with a definite
+        // status can leave a warning that only a fresh list can settle.
+        if rename {
+            self.refresh_after_rename(claim);
+        } else if refresh_permissions || session.info().has_provisional_unknown_status() {
+            // Otherwise a Restart can leave an exited session reading
+            // `exited` for a whole poll interval (R-2WM17).
             self.refresh_now(claim.host);
         }
         Ok(())
@@ -3903,8 +3900,22 @@ impl ConnectionManager {
         let Some(handle) = map.actors.get(&host) else {
             return false;
         };
-        handle.refresh.send_modify(|wake| *wake += 1);
+        // send_modify wakes the receiver even when the Rename count stays put.
+        handle.refresh.send_modify(|_| {});
         true
+    }
+
+    /// Wake after recording Rename and advancing the seed epoch. Keep the
+    /// check on the connection that supplied the reply. A new connection
+    /// starts with its own listing.
+    fn refresh_after_rename(&self, claim: &SessionClaim) {
+        let map = self.actors.lock().expect("actor map mutex poisoned");
+        if let Some(handle) = map.actors.get(&claim.host) {
+            let status = handle.status.borrow();
+            if status.incarnation == claim.incarnation {
+                handle.refresh.send_modify(|renames| *renames += 1);
+            }
+        }
     }
 
     /// [`Self::refresh_now`] for every host, for a change that every serving
@@ -3918,7 +3929,7 @@ impl ConnectionManager {
     pub(crate) fn refresh_all_now(&self) {
         let map = self.actors.lock().expect("actor map mutex poisoned");
         for handle in map.actors.values() {
-            handle.refresh.send_modify(|wake| *wake += 1);
+            handle.refresh.send_modify(|_| {});
         }
     }
 
@@ -7535,7 +7546,7 @@ impl HostActor {
         mut retained: Option<ConnectionFailure>,
     ) -> Option<AttemptOutcome> {
         // Anything sent before this connection existed is not about it.
-        refresh.mark_unchanged();
+        let mut checked_renames = *refresh.borrow_and_update();
         // Connection-local rather than durable: reconnecting must baseline
         // already-waiting sessions even when helm.db remembers a prior run.
         let mut alert_policy = crate::ntfy::Policy::default();
@@ -7613,6 +7624,10 @@ impl HostActor {
             // Marked seen here, so a hint arriving during this refresh shows
             // up as a change afterwards and gets a refresh of its own.
             let hints_at_start = *hints.borrow_and_update();
+            // Sample before the drain samples the seed epoch. A later
+            // Rename leaves a wake even if this listing succeeds. Several
+            // writes already recorded need just one successful check.
+            let renames_at_start = *refresh.borrow_and_update();
             let refresh_started = tokio::time::Instant::now();
             if hints_at_start > answered {
                 last_hint_refresh = Some(refresh_started);
@@ -7671,7 +7686,11 @@ impl HostActor {
             if !refresh_ok && let Some(manager) = self.manager.upgrade() {
                 manager.activity.observe_listing(self.id, true);
             }
-            let answers_hint = hints_at_start > answered && !discarded && refresh_ok;
+            let accepted = refresh_ok && !discarded;
+            if accepted {
+                checked_renames = renames_at_start;
+            }
+            let answers_hint = hints_at_start > answered && accepted;
             if answers_hint {
                 answered = hints_at_start;
             }
@@ -7759,9 +7778,9 @@ impl HostActor {
             // either arrived during this refresh or this refresh was thrown
             // away by a seeded write. A FAILED refresh is left to the wait
             // below, so a failing host cannot spin: it is retried after
-            // `FAILED_HINT_RETRY` while a hint is still unanswered or a
-            // waiting session's alert is overdue (no faster, unless fresh
-            // hints keep arriving), otherwise at the backstop poll.
+            // `FAILED_HINT_RETRY` while a hint or Rename is unanswered or
+            // a waiting session's alert is overdue, otherwise at the
+            // backstop poll. Other wakes can still arrive sooner.
             let pending = *hints.borrow() > answered;
             let retry_hint = pending && (discarded || hints.has_changed().unwrap_or(false));
             // A waiting session's ntfy alert is decided on a refresh at least
@@ -7777,7 +7796,10 @@ impl HostActor {
                 && alert_policy
                     .next_deadline()
                     .is_some_and(|deadline| deadline <= refresh_started);
-            let poll = if (pending && !refresh_ok) || overdue_alert {
+            // No further hint is owed just because a Rename check failed
+            // or was discarded. Retry even if the peer stays quiet.
+            let retry_rename = checked_renames != renames_at_start;
+            let poll = if retry_rename || (pending && !refresh_ok) || overdue_alert {
                 FAILED_HINT_RETRY.min(self.cadence.refresh)
             } else {
                 self.cadence.refresh
@@ -7916,8 +7938,8 @@ impl HostActor {
     /// failure is recorded in [`RefreshHealth::Failed`] instead, where it
     /// is visible without being destructive.
     ///
-    /// A host with no identity writes NO cache at all: see
-    /// [`HostState::Connected`]'s `identity` field.
+    /// For a host with no identity, return live rows with the cache lock
+    /// still held. The caller commits them when it publishes the result.
     ///
     /// An identity that has moved on since the connection came up — the
     /// user adopted a new one while this walk was in flight — comes back
@@ -7936,7 +7958,7 @@ impl HostActor {
     /// survives both, like any other failed refresh.
     async fn refresh_once(&self, client: &SupervisorClient, identity: Option<&str>) -> RefreshStep {
         // Sampled BEFORE the drain, compared under the cache lock after it.
-        // The drain is a network walk of unbounded duration, so a create
+        // The drain takes a network round trip, so a create
         // landing during it is committed by its seed and would then be
         // erased by this replacement — which was built from a snapshot
         // taken before that session existed. The epoch is how a stale
@@ -8012,18 +8034,7 @@ impl HostActor {
                 };
             }
         };
-        // Take this fact from the raw reply. Both cache paths below can
-        // replace Unknown with an older, apparently idle status.
-        if let Some(manager) = self.manager.upgrade() {
-            manager.activity.observe_listing(
-                self.id,
-                sealed
-                    || truncated
-                    || crate::environment::auto_suspend::sessions_block_idle(
-                        entries.iter().map(crate::store::CachedRow::info),
-                    ),
-            );
-        }
+        // A seal stands even if a newer write supersedes the session rows.
         // A sealed supervisor's environment is to be destroyed. The seal is
         // acted on only by the helm's finisher, and only for a host whose
         // removal deletes a disposable machine (`hosts::
@@ -8040,38 +8051,47 @@ impl HostActor {
                     .store(true, std::sync::atomic::Ordering::Relaxed);
             }
         }
+        // A durable listing commits in the transaction below. Live rows
+        // commit in serve, so keep the lock with them through publication.
+        let sessions = entries.len();
+        let publication = Arc::clone(&self.cache_lock).lock_owned().await;
+        if self.seed_epoch.load(std::sync::atomic::Ordering::Acquire) != epoch_before {
+            // The walk succeeded but observing it could undo a newer write.
+            // Keep the previous health and leave outstanding checks due.
+            debug!(
+                sessions,
+                "a session was seeded while this walk was in flight; keeping the newer cache"
+            );
+            return RefreshStep {
+                alert_observations: None,
+                health: RefreshHealth::Ok { sessions },
+                end_connection: None,
+                live: LiveSessions::Retain,
+                publication: None,
+                truncated: None,
+                cache_changed: false,
+                discarded: true,
+            };
+        }
+        // Read the raw reply only after checking its epoch. A discarded
+        // list can't establish idleness, and either cache can substitute
+        // an older idle status for a provisional Unknown.
+        if let Some(manager) = self.manager.upgrade() {
+            manager.activity.observe_listing(
+                self.id,
+                sealed
+                    || truncated
+                    || crate::environment::auto_suspend::sessions_block_idle(
+                        entries.iter().map(crate::store::CachedRow::info),
+                    ),
+            );
+        }
+        let observations: Vec<_> = entries
+            .iter()
+            .map(|entry| crate::ntfy::Observation::from(entry.info()))
+            .collect();
         let Some(identity) = identity else {
-            // Live-only: the walk succeeded, so the count is real, but
-            // there is nothing to bind a cache write to. See this method's
-            // own docs. The publication is still ordered against seeds — a
-            // create on an identity-less host seeds the in-memory list, and
-            // a pre-create drain replacing it wholesale would erase it just
-            // as surely as it would a cached one.
-            let sessions = entries.len();
-            let publication = Arc::clone(&self.cache_lock).lock_owned().await;
-            if self.seed_epoch.load(std::sync::atomic::Ordering::Acquire) != epoch_before {
-                debug!(
-                    sessions,
-                    "a session was seeded while this walk was in flight; keeping the newer list"
-                );
-                return RefreshStep {
-                    alert_observations: None,
-                    health: RefreshHealth::Ok { sessions },
-                    end_connection: None,
-                    live: LiveSessions::Retain,
-                    publication: None,
-                    truncated: None,
-                    cache_changed: false,
-                    discarded: true,
-                };
-            }
             // The durable branch performs this inside its cache transaction.
-            let observations = entries
-                .iter()
-                .map(|entry| crate::ntfy::Observation::from(entry.info()))
-                .collect();
-            // An identity-less host has only the actor's published list,
-            // which the lock above protects from concurrent seed writes.
             if let Some(previous) = self.status.borrow().live_sessions.as_ref() {
                 retain_unknown_list_status(previous, &mut entries);
             }
@@ -8086,38 +8106,6 @@ impl HostActor {
                 discarded: false,
             };
         };
-        let sessions = entries.len();
-        // Held across the write, and released when this scope ends. Every
-        // writer of this host's cache takes it, so the refresh and a seed
-        // are orderable rather than interleaved.
-        let _committing = self.cache_lock.lock().await;
-        if self.seed_epoch.load(std::sync::atomic::Ordering::Acquire) != epoch_before {
-            // A create seeded this host's cache while the walk was in
-            // flight, so this replacement is built from a snapshot that
-            // predates a session the caller has already been told about.
-            // Skipping is the honest resolution: the NEXT refresh, which
-            // starts after the seed, is authoritative within one interval.
-            // The walk itself succeeded, and `Ok` here says only that: it
-            // paces retries, and `serve` does not publish it (R-7TRZ7).
-            debug!(
-                sessions,
-                "a session was seeded while this walk was in flight; keeping the newer cache"
-            );
-            return RefreshStep {
-                alert_observations: None,
-                health: RefreshHealth::Ok { sessions },
-                end_connection: None,
-                live: LiveSessions::Clear,
-                publication: None,
-                truncated: None,
-                cache_changed: false,
-                discarded: true,
-            };
-        }
-        let observations: Vec<_> = entries
-            .iter()
-            .map(|entry| crate::ntfy::Observation::from(entry.info()))
-            .collect();
         match self
             .store
             .replace_host_sessions(self.id, identity, entries, truncated)
@@ -12408,6 +12396,7 @@ mod tests {
             tracking_skip: None,
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -12634,6 +12623,7 @@ mod tests {
 
         for identity in [None, Some("direct-peer".to_owned())] {
             let guarded = SessionInfo {
+                launch_order: farhelm_proto::LaunchOrder::Known(1),
                 agent_kind: farhelm_proto::AgentKind::ClaudeDirect,
                 permission_summary: Some(PermissionSummary {
                     listed_generation: Some(1),
@@ -12732,6 +12722,7 @@ mod tests {
             // Creation order survives Restart. Even if the last listing
             // still saw the old run, its observation belongs only there.
             let mut restarted = reply.info().clone();
+            restarted.launch_order = farhelm_proto::LaunchOrder::Known(2);
             restarted
                 .permission_summary
                 .as_mut()
@@ -12780,6 +12771,7 @@ mod tests {
             // A permission reply for a new launch can also arrive
             // first. It can supply a warning, never a positive reading.
             let mut advanced = restarted.info().clone();
+            advanced.launch_order = farhelm_proto::LaunchOrder::Known(3);
             let summary = advanced.permission_summary.as_mut().unwrap();
             summary.listed_generation = Some(3);
             summary.pending_elevation = true;
@@ -12919,7 +12911,10 @@ mod tests {
             script.sessions = vec![rename.clone(), session("s2", 90)];
         });
         let reply = crate::store::CachedRow::new(host, rename.clone()).unwrap();
-        manager.remember_session(&claim, &reply).await.unwrap();
+        manager
+            .remember_sample(&claim, &reply, Sample::Rename(manager.cache_epoch(&claim)))
+            .await
+            .unwrap();
         let renamed = &live()[0];
         assert_eq!(renamed.title, "renamed");
         assert_eq!(renamed.status, SessionStatus::Unknown);
@@ -15837,6 +15832,177 @@ mod tests {
             dials,
             "no reconnect: the deadline's refresh ran on the same connection"
         );
+    }
+
+    /// A Rename needs one successful list begun after the write. The
+    /// supervisor can stay quiet through a refusal and even through another
+    /// write overtaking the retry. A live-only host must keep the warning
+    /// and mustn't take either discarded list as proof of absence.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn rename_retries_failed_and_discarded_refreshes_without_a_hint() {
+        let destination = "rename.example";
+        // Hold replies at the peer. By the time a live list reaches the
+        // publication gate it already owns the lock the writes need.
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let list_gate = Some(gate.clone());
+        let fixture = fixture(quiet_cadence(), |store, transport| async move {
+            let host = store.add_ssh_host(destination, None, None).await.unwrap();
+            transport.set_script(
+                host,
+                Script {
+                    identity: None,
+                    list_gate,
+                    ..Script::default()
+                },
+            );
+        })
+        .await;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+        let manager = &fixture.manager;
+        let status = || manager.status(host).expect("host still registered");
+        let bound = Duration::from_secs(10);
+        tokio::time::timeout(bound, wait_for_requests(&fixture, host, 0, "first list"))
+            .await
+            .unwrap_or_else(|_| panic!("no first list: {:?}", status().state));
+        let current = status();
+        assert!(matches!(
+            current.state,
+            HostState::Connected {
+                identity: None,
+                last_refresh: RefreshHealth::Pending,
+                ..
+            }
+        ));
+        let claim = SessionClaim {
+            host,
+            is_session_owned: current.is_session_owned,
+            entry_uuid: current.entry_uuid,
+            incarnation: current.incarnation,
+            identity: None,
+        };
+
+        // The peer has sampled the first empty list but hasn't sent it.
+        // Two Renames before the actor resumes need just one check.
+        let lost = SessionInfo {
+            status: SessionStatus::Unknown,
+            unknown_authoritative: true,
+            screen_yolo: true,
+            ..session("agent", 100)
+        };
+        let row = |info| crate::store::CachedRow::new(host, info).unwrap();
+        manager.remember_session(&claim, &row(lost)).await.unwrap();
+        let idle = SessionInfo {
+            status: SessionStatus::Idle,
+            title: "latest".into(),
+            ..session("agent", 100)
+        };
+        for title in ["first", "latest"] {
+            let reply = row(SessionInfo {
+                title: title.into(),
+                ..idle.clone()
+            });
+            manager
+                .remember_sample(&claim, &reply, Sample::Rename(manager.cache_epoch(&claim)))
+                .await
+                .unwrap();
+        }
+        let check_warning = || {
+            let current = status();
+            assert_eq!(current.incarnation, claim.incarnation);
+            assert!(!current.list_complete);
+            let live = current.live_sessions.unwrap();
+            let agent = live.iter().find(|info| info.id == "agent").unwrap();
+            assert_eq!(agent.title, "latest");
+            assert_eq!(agent.status, SessionStatus::Unknown);
+            assert!(agent.unknown_authoritative && agent.screen_yolo);
+        };
+        check_warning();
+        fixture
+            .transport
+            .edit(host, |script| script.list_error = Some("refused".into()));
+        gate.add_permits(2);
+        let failed = tokio::time::timeout(
+            SESSIONS_CHANGED_MIN_GAP,
+            manager.wait_for_state(host, |state| {
+                matches!(
+                    state,
+                    HostState::Connected {
+                        last_refresh: RefreshHealth::Failed { .. },
+                        ..
+                    }
+                )
+            }),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("no immediate check: {:?}", status().state))
+        .unwrap();
+        check_warning();
+        fixture
+            .transport
+            .edit(host, |script| script.list_error = None);
+
+        // The next empty list starts after Rename, but a different write
+        // overtakes it before it arrives. That write requests no refresh.
+        let retry = async |count| {
+            let start = tokio::time::Instant::now();
+            tokio::time::timeout(
+                FAILED_HINT_RETRY + SESSIONS_CHANGED_MIN_GAP,
+                wait_for_requests(&fixture, host, count, "Rename retry"),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("no retry: {:?}", status().state));
+            assert!(
+                start.elapsed() >= FAILED_HINT_RETRY,
+                "early retry: {:?}",
+                start.elapsed()
+            );
+            assert_eq!(status().state, failed);
+            check_warning();
+        };
+        retry(2).await;
+        let second = session("second", 200);
+        manager
+            .remember_session(&claim, &row(second.clone()))
+            .await
+            .unwrap();
+        fixture
+            .transport
+            .edit(host, |script| script.sessions = vec![idle.clone(), second]);
+        gate.add_permits(1);
+        retry(3).await;
+        assert_eq!(fixture.transport.requests(host).len(), 4);
+        assert_eq!(status().live_sessions.unwrap().len(), 2);
+        gate.add_permits(1);
+        tokio::time::timeout(
+            bound,
+            manager.wait_for_state(host, |state| {
+                matches!(
+                    state,
+                    HostState::Connected {
+                        last_refresh: RefreshHealth::Ok { sessions: 2 },
+                        ..
+                    }
+                )
+            }),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("no recovery: {:?}", status().state))
+        .unwrap();
+        let recovered = status();
+        assert!(recovered.list_complete);
+        assert_eq!(recovered.live_sessions.unwrap()[0], idle);
+
+        // A successful post-write list returns the host to its usual poll.
+        assert!(
+            tokio::time::timeout(
+                FAILED_HINT_RETRY * 2,
+                wait_for_requests(&fixture, host, 4, "unnecessary retry"),
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(fixture.transport.requests(host).len(), 4);
+        assert_eq!(status().incarnation, claim.incarnation);
     }
 
     /// Spec: a refresh that FAILS while a hint is waiting for it is retried

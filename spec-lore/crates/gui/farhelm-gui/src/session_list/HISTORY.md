@@ -19,6 +19,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-30 (R-08Z5Q, R-M29V6, R-WCVME): The landing monitor accepted the product council’s recommendation to wait for
+  a fresh check rather than copy disputed settings. A late Rename could otherwise offer YOLO again after a switch to
+  Guarded. A Guarded retry of plain Replace also copies launch settings. Source: the decision in
+  `rename-keeps-session-warnings`.
+
 - 2026-12-08 (R-EQYJ5, R-JPHQX): decided that a sandbox's or container's failed resume, stopped or failed-to-delete
   environment, undelivered credentials and failed tunnels are attention problem rows and its deletion a working Deleting
   row, as the code shows, settling the open question between P0300.1 (resume and tunnel failures only) and I0786.4 (the

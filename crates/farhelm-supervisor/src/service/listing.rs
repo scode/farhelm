@@ -57,13 +57,22 @@ fn order_and_cut<T>(mut items: Vec<T>, info: impl Fn(&T) -> &SessionInfo) -> (Ve
     (items, truncated)
 }
 
+/// Hold the status from before teardown, but keep reading this run's latch.
+/// A footer sample already in flight can still set it, and a Rename reply
+/// that sees the warning can prompt another listing during the restart.
+#[derive(Clone)]
+pub(crate) struct RestartRow {
+    pub(crate) info: SessionInfo,
+    pub(crate) activity: Arc<std::sync::Mutex<super::ticker::ActivitySample>>,
+}
+
 /// One row of a listing before it is described: a session on the map, whose
 /// row this pass computes, or a session mid-restart, whose row the restart
 /// path already holds (see [`list_all`]).
 enum Listed {
     Live(Arc<SessionEntry>),
     /// Boxed: a row is several hundred bytes, the live variant one pointer.
-    Held(Box<SessionInfo>),
+    Held(Box<RestartRow>),
 }
 
 impl Listed {
@@ -71,7 +80,7 @@ impl Listed {
     fn info(&self) -> &SessionInfo {
         match self {
             Listed::Live(entry) => &entry.info,
-            Listed::Held(row) => row.as_ref(),
+            Listed::Held(row) => &row.info,
         }
     }
 }
@@ -109,7 +118,7 @@ pub(crate) async fn list_all(sup: &Supervisor) -> anyhow::Result<ListReply> {
     // under the same lock that keeps it in step with the map). A held row
     // keeps its status and tab IDs. Reading its terminal now would describe
     // the run being replaced as having just ended.
-    let (snapshot, held): (Vec<Arc<SessionEntry>>, Vec<SessionInfo>) = {
+    let (snapshot, held): (Vec<Arc<SessionEntry>>, Vec<RestartRow>) = {
         let sessions = sup.sessions.lock().await;
         let held = sup
             .restarting_rows
@@ -131,7 +140,15 @@ pub(crate) async fn list_all(sup: &Supervisor) -> anyhow::Result<ListReply> {
         .into_iter()
         .map(|row| match row {
             Listed::Live(entry) => entry_info(&entry),
-            Listed::Held(held) => *held,
+            Listed::Held(mut held) => {
+                let latched = held
+                    .activity
+                    .lock()
+                    .expect("activity mutex poisoned")
+                    .screen_yolo;
+                held.info.screen_yolo |= latched;
+                held.info
+            }
         })
         .collect();
     let sessions = sup.store.project_checkout_metadata(sessions).await?;
@@ -159,6 +176,7 @@ mod tests {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             screen_yolo: false,
+            launch_order: farhelm_proto::LaunchOrder::Known(0),
             permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,

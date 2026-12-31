@@ -31,6 +31,76 @@ use crate::permission::{Shield, permission};
 use crate::test_support::frame;
 use crate::theme::{self, Palette};
 
+/// A conflict is neither a status-line observation nor a protocol report. Even apparently safe stored settings
+/// cannot turn the mark green, and a fresh launch must restore the right explanation for each kind of evidence.
+#[test]
+fn disputed_launch_explains_the_warning_without_claiming_an_observation() {
+    use farhelm_proto::LaunchOrder;
+    use farhelm_proto::direct_agent::permissions::{
+        PermissionEvidence, PermissionRisk, PermissionSummary,
+    };
+
+    let rows = collections(vec![fleet()]);
+    for (launch, direct) in [
+        (command("claude", false, json!("claude")), false),
+        (
+            agent("antigravity-acp", json!("guarded"), &["agy", "acp"]),
+            true,
+        ),
+    ] {
+        let mut row = session("a").launch(launch).row();
+        row.info.launch_order = LaunchOrder::Disputed(Some(1));
+        row.info.permission_summary = direct.then_some(PermissionSummary {
+            risk: PermissionRisk::Restricted,
+            source: PermissionEvidence::Reported,
+            ..Default::default()
+        });
+        let marks = RowMarks::of(&row, &rows, false, &theme::DARK);
+        assert_eq!(
+            marks.permission.map(|(shield, _)| shield),
+            Some(Shield::Unknown)
+        );
+        let warning = marks.description.name().to_string();
+        assert!(warning.contains("conflicting launch settings"));
+        let agent = if direct {
+            "Antigravity (Farhelm)"
+        } else {
+            "Claude Code"
+        };
+        assert!(warning.contains(agent), "{warning}");
+        assert!(!warning.contains("Guarded") && !warning.contains("observed"));
+        assert_eq!(
+            marks.description.help("warning")[0]
+                .accessible_name()
+                .to_string(),
+            warning
+        );
+        assert_eq!(
+            super::summary::agent_line("summary".into(), &row, &rows)
+                .accessible_name()
+                .to_string(),
+            warning
+        );
+
+        row.info.launch_order = LaunchOrder::Known(2);
+        let resolved = RowMarks::of(&row, &rows, false, &theme::DARK);
+        assert_eq!(
+            resolved.permission.map(|(shield, _)| shield),
+            Some(Shield::Shielded)
+        );
+        row.info.screen_yolo = true;
+        row.info.permission_summary = None;
+        let warned = RowMarks::of(&row, &rows, false, &theme::DARK);
+        assert_eq!(
+            warned.permission.map(|(shield, _)| shield),
+            Some(Shield::Yolo)
+        );
+        let text = warned.description.name().to_string();
+        assert_eq!(text.contains("status line"), !direct, "{text}");
+        assert_eq!(text.contains("may have run"), direct, "{text}");
+    }
+}
+
 // ---- Helpers --------------------------------------------------------------------------------------------------------
 
 /// The fleet the host tests use: the local host (registry id 1, the red laptop) and two remotes, one left at the

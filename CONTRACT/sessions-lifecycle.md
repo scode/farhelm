@@ -92,7 +92,7 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-RXD4A: The Restart with launcher shows the session's stored launch settings (for a directly integrated agent, launch
   settings rather than mid-session `/model` or `/effort` choices, and submitting it clears any persisted choices:
   R-QHC43), marks edited fields, and keeps its primary action inactive until a setting changes or a conversation is
-  entered.
+  entered. Wait for a fresh check if the launch is disputed (R-YXP5M).
 - R-0B625: An agent launch with a stored resume command, or a protocol-resumable direct launch, offers Restart with even
   without a captured conversation if it accepts a named one. Then require an ID and explain why (custom registration
   cases in detail). Claude (Farhelm) requires capture. Without it, explain why and suggest a new session to keep the
@@ -113,13 +113,14 @@ the environments-sandbox-sessions and environments-containers parts.
 **Clone**
 
 - R-EFS5P: Clone opens an ordinary editable create form pre-filled from the source's host, title and launch, starting a
-  fresh conversation unless one is named.
+  fresh conversation unless one is named. A disputed launch delays opening the form (R-YXP5M).
 - R-4M5QD: Cloning a managed-checkout session starts on a new managed checkout named `<title>-clone` (first free numeric
   suffix); other clones keep the directory, except that a Clone that opens on a new environment starts in its home.
 - R-33S1Z: Clone leaves the source untouched and is an independent create through the same form and confirmation, fully
   editable and cancellable.
 - R-YXP5M: Clone prefills the launcher from the source's stored agent choices (including omitted default fields) or
-  command fields, never by parsing the composed command.
+  command fields, never by parsing the composed command. Use the newest known launch. Explain why disputed defaults must
+  wait for confirmation. Leave choices in open forms alone.
 - R-1E95E: Cloning does not deduplicate titles; a duplicate title is allowed.
 
 **Replace**
@@ -127,7 +128,8 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-FHFW5: Replace creates a new session (new id, fresh conversation) with the same host, directory and title, then
   deletes the source, including its temporary prompt attachments (R-A24HN).
 - R-QK6P5: Replace copies the stored launch exactly; on a YOLO question, "Replace as guarded instead" recompiles it; a
-  command launch reruns its saved start command.
+  command launch reruns its saved start command. If launch records disagree, show the host refusal, withhold the YOLO
+  question and prevent a retry from an open question.
 - R-P1BHA: Replace from the row menu asks for inline confirmation without opening the launcher.
 - R-5ET5A: Replace creates before it deletes, so a failed create leaves the source untouched. If the following removal
   fails, the reply (past the reply deadline, the notice in the notices bell) says that the new session started and that
@@ -141,7 +143,7 @@ the environments-sandbox-sessions and environments-containers parts.
 **Replace with**
 
 - R-VXX1F: Replace with opens the clone form pre-filled from the source to change what runs in place: agent or command,
-  model, effort, permissions, prompt, title.
+  model, effort, permissions, prompt, title. The same check for disputed defaults applies (R-YXP5M).
 - R-8885F: Replace, plain or with an override, never changes the source's host or destination; Replace with holds them
   as Restart with does, a template may repeat them and is refused only when it would change them, and search results and
   recent setups that set them show disabled and never apply, as in Restart with.
@@ -595,6 +597,10 @@ enforced_by: review
 
 ### R-YXP5M: Clone prefills from stored choices or command fields
 
+The newest launch number wins even if an earlier Rename arrives last. If older records disagree and cannot be ordered,
+explain why Clone, Restart with and Replace with must wait for a fresh check or a later confirmed launch. Never change
+the choices in a form that is already open when the check completes.
+
 For an agent launch, Clone carries its choices including omitted default fields; for a command launch, its command, YOLO
 assertion, declared agent type and resume command.
 
@@ -615,6 +621,9 @@ enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old
 
 ### R-QK6P5: What Replace launches
+
+If launch records disagree (R-YXP5M), keep the host refusal visible and withhold the YOLO question. A dispute arising
+while the question is open also prevents retrying from those settings.
 
 The usual answers copy the stored launch exactly. When the host asks for YOLO confirmation, **Replace as guarded
 instead** recompiles the launch as R-W7PNN describes. For a command launch Farhelm runs the saved start command; a

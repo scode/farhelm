@@ -87,10 +87,12 @@ The merged list and the viewer marks are the session list module's.
 **Recording results**
 
 - R-86HKJ: Every mutation whose result changes what the helm has recorded records it before answering: create seeds,
-  restart and rename store the fresh `SessionInfo`, Stop turns a recorded live status into Exited and removes the closed
-  tabs, opening or closing a tab stores the changed tab list, a live permission change adds only the warnings its reply
-  proves, delete forgets the row. On overlap keep same-run warnings, withhold conflicting positive evidence and request
-  a fresh listing (ordering and deferred fields in detail).
+  Restart and Rename store the newest known launch. Rename updates the title, keeps status loss (R-PR742) and same-run
+  warnings, and requests an immediate check with retries (R-611TM). Withhold disputed launch defaults (R-YXP5M). Stop
+  turns a recorded live status into Exited and removes the closed tabs, opening or closing a tab stores the changed tab
+  list, a live permission change adds only the warnings its reply proves, delete forgets the row. On overlap keep
+  same-run warnings, withhold conflicting positive evidence and request a fresh listing (ordering and deferred fields in
+  detail).
 - R-TD4PH: Recording a mutation's result is best effort and can never fail the mutation.
 - R-NH71F: Another entry's equal session suffix cannot refuse or redirect a create; output is qualified with the
   operation's own claim.
@@ -355,9 +357,18 @@ any status that was not live. An Error keeps its `agent_ended` (R-CF6Z6) and an 
 ended status weakens Delete's question. Until then a stopped session reads as an exit with an unknown code. A permission
 change's reply can be older than a listing, so it never makes the recorded evidence safer. The next listing can. A
 listing or another mutation can also overtake a create, Rename or Restart. Record the mutation without losing warnings
-for the same direct run. Use the launch generation even before the first mode reading. Discard an older generation's
-sample, retaining a Rename's title. Only matching generations establish that an observation belongs to both samples.
-When their order is uncertain, withhold conflicting positive evidence and request a fresh listing.
+for the same run, including terminal screen observations. Use the launch number even before the first mode reading.
+Discard an older launch's settings and permission evidence. Keep a Rename's title, any authoritative loss with its own
+flags (R-PR742) and both recency maxima (R-TA3J8) regardless of launch order. A permission reply may advance direct
+evidence before the corresponding command arrives. Its generation orders warnings independently of launch settings. A
+terminal observation never establishes direct permission evidence. Missing or conflicting evidence cannot establish
+Guarded.
+
+If older records disagree about the launch and cannot be ordered, mark the launch disputed in either cache and request a
+fresh listing. Keep the highest known launch number with the dispute. A replay may see different settings before and
+after an aborted Restart with at the same number. An unnumbered cached launch can also disagree with restored backup
+settings (R-6BT3F). Withhold disputed defaults (R-YXP5M) until the check or a later confirmed launch resolves them. Keep
+status loss separately (R-PR742). Check promptly after recording Rename and retry unsuccessful checks (R-611TM).
 
 Why: the merged list and owner lookup are served from those records; a mutation that recorded nothing would leave the
 list contradicting the answer the caller just got.
@@ -368,7 +379,13 @@ test:crates/farhelm-helm/src/sessions_tests.rs::stop_and_tab_changes_are_listed_
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_open_after_disconnect_lists_the_tab_and_advances_its_number,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_stop_records_only_what_its_reply_proves,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_permission_reply_survives_an_older_refresh,
-test:crates/farhelm-helm/src/manager.rs::a_late_rename_keeps_newer_permission_warnings, review
+test:crates/farhelm-helm/src/manager.rs::a_late_rename_keeps_newer_permission_warnings,
+test:crates/farhelm-helm/src/session_cache.rs::rename_keeps_launch_warnings_separate_from_observations,
+test:crates/farhelm-helm/src/session_cache.rs::a_numbered_restart_resolves_older_launch_disagreements,
+test:crates/farhelm-helm/src/session_cache.rs::rename_requires_matching_direct_evidence_and_keeps_each_warning,
+test:crates/farhelm-helm/src/sessions_tests.rs::rename_keeps_permission_warnings_from_either_side_until_restart,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_rename_keeps_the_launch_from_restart_with,
+test:crates/farhelm-helm/src/sessions_tests.rs::an_older_rename_can_still_report_authoritative_loss, review
 
 ### R-TD4PH: Recording is best effort
 

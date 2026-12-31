@@ -2764,6 +2764,42 @@ fn permanent_answer_out(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestCo
     (fake, cx, write)
 }
 
+/// The first plain Replace asks the host to use its own settings. A YOLO retry instead relies on the listed
+/// launch, even recompiling it for Guarded. A dispute must prevent the question or invalidate every answer
+/// without writing the host setting, even if the displayed launch itself hasn't changed.
+#[gpui::test]
+fn disputed_launch_prevents_replace_from_copying_unconfirmed_settings(cx: &mut TestAppContext) {
+    let dispute = |fake: &mut FakeHelm, cx: &mut VisualTestContext| {
+        let mut changes = change(listing_meta(&["a", "b"], 2, false), &[], &[]);
+        let mut row = entry(&session("a"), 0);
+        row.value["launch_order"] = json!(farhelm_proto::LaunchOrder::Disputed(Some(1)));
+        changes.upsert.push(row);
+        fake.push(changes);
+        test_support::settle(cx);
+    };
+    let (mut fake, window, id) = replacing_the_open_session(cx);
+    dispute(&mut fake, window);
+    refuse_for_yolo(&mut fake, window, id);
+    assert!(!drawn(window, "prompt-confirm"));
+    assert!(label_of(window, "session-outcome-a").is_some_and(|line| line.contains(YOLO_WORDS)));
+    for answer in [
+        "prompt-confirm",
+        "prompt-alternative-0",
+        PERMANENT_REPLACE_ANSWER,
+    ] {
+        let (mut fake, window, id) = replacing_the_open_session(cx);
+        refuse_for_yolo(&mut fake, window, id);
+        dispute(&mut fake, window);
+        test_support::click(window, answer);
+        test_support::settle(window);
+        assert!(answer_requests(&mut fake).is_empty(), "{answer}");
+        assert_eq!(
+            label_of(window, "session-outcome-a").as_deref(),
+            Some(CHANGED)
+        );
+    }
+}
+
 /// a with another launch than the fixture's, which the YOLO question showed.
 fn relaunched_a() -> Fixture {
     session("a").launch(json!({

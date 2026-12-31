@@ -152,6 +152,7 @@ enum Piece {
 /// text exactly, paragraphs separated by blank lines) and as hover help ([`Description::help`], the same paragraphs as
 /// host sentences). Ported word for word from the old `launch_badge` and `agent_badge`:
 ///
+/// - A launch in dispute: the same warning as the launcher, in place of the unverified launch details.
 /// - An agent launch: `<agent> — <the launcher's permission help for its stored permission>`, then
 ///   `Custom permission flags: <flags>` when it has custom flags, then `Launched with: <the stored command>`, then
 ///   for a directly integrated agent the model, effort and mode Farhelm requested through the agent's protocol at
@@ -366,16 +367,33 @@ impl RowMarks {
         palette: &Palette,
     ) -> RowMarks {
         let launch = &row.info.launch;
+        let ink = |own: Token| if selected { palette.on_fill } else { own };
+        let host = HostMark::of(row, collections, selected.then_some(palette.on_fill));
+        let agent = agent_mark(row, selected, palette);
+        // Neither record can establish what ran. In particular, don't turn the conflict itself
+        // into a claim that the terminal showed YOLO or a direct agent reported it.
+        if let Some(reason) = crate::permission::launch_dispute(&row.info) {
+            return RowMarks {
+                host,
+                agent,
+                permission: Some((Shield::Unknown, ink(Shield::Unknown.ink(palette)))),
+                description: Description {
+                    paragraphs: vec![vec![
+                        Piece::Value(recorded_agent(launch, collections)),
+                        Piece::Words(format!(" — {reason}")),
+                    ]],
+                },
+            };
+        }
         let shield = session_shield(
             launch,
             row.info.screen_yolo,
             row.info.permission_summary,
             row.stale || row.info.unknown_authoritative,
         );
-        let ink = |own: Token| if selected { palette.on_fill } else { own };
         RowMarks {
-            host: HostMark::of(row, collections, selected.then_some(palette.on_fill)),
-            agent: agent_mark(row, selected, palette),
+            host,
+            agent,
             permission: shield.map(|shield| (shield, ink(shield.ink(palette)))),
             description: Description::of(
                 launch,
@@ -388,6 +406,21 @@ impl RowMarks {
             ),
         }
     }
+}
+
+/// Identify the mark even when conflicting launch settings rule out
+/// describing the command or permission mode. Keep a custom agent's
+/// registered name isolated from the warning on both surfaces.
+pub(super) fn recorded_agent(launch: &SessionLaunch, collections: &Collections) -> HostText {
+    if let Some(id) = launch.custom_agent() {
+        return harness::custom_name(id, collections);
+    }
+    let name = launch
+        .agent_type()
+        .map(harness::name)
+        .or_else(|| launch.integration_display_name())
+        .unwrap_or("Command");
+    HostText::from_host(name)
 }
 
 /// The sidebar and switcher identify an agent from its stored launch. Inverse ink belongs to the selected row.

@@ -256,7 +256,7 @@ pub(super) fn reveal_again(key: &str, cx: &mut App) {
 /// A YOLO refusal asks the launcher's question where the original Replace was asked. Each answer carries `sent`
 /// back to [`replace::send_after_yolo_question`] so even a Guarded answer keeps the original preconditions.
 /// Return false to leave the refusal on the session if the window or the row is gone. The question needs the row's
-/// host and stored launch.
+/// host and a confirmed launch. Its Guarded answer would copy the listed agent settings into a new request.
 pub(crate) fn ask(
     source: &str,
     sent: replace::Sent,
@@ -271,6 +271,9 @@ pub(crate) fn ask(
     let Some(row) = collections.get::<SessionRow>(source) else {
         return false;
     };
+    if crate::permission::launch_dispute(&row.info).is_some() {
+        return false;
+    }
     let (host, launch) = (row.host, row.info.launch.clone());
     let host_view = collections.get::<HostView>(&HostView::key(host));
     let host_name = host_name(row, host_view);
@@ -376,7 +379,13 @@ fn as_asked<'a>(shown: &ShownSource, cx: &'a App) -> Option<&'a SessionRow> {
         .read(cx)
         .collections()
         .get::<SessionRow>(&shown.key)
-        .filter(|row| row.host == shown.host && row.info.launch == shown.launch)
+        // Even an identical stored launch no longer establishes what the user is agreeing to
+        // if a conflicting reply has since arrived.
+        .filter(|row| {
+            row.host == shown.host
+                && row.info.launch == shown.launch
+                && crate::permission::launch_dispute(&row.info).is_none()
+        })
 }
 
 /// Say on the session `key` that an answer sent nothing because the session is not as its question showed it, and, if

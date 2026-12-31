@@ -379,6 +379,10 @@ async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
             let generation = sup.store.session(id).await.unwrap().unwrap().generation;
             for reply in [&info, &replay] {
                 assert_eq!(
+                    reply.launch_order,
+                    farhelm_proto::LaunchOrder::Known(generation)
+                );
+                assert_eq!(
                     reply.permission_summary.unwrap().listed_generation,
                     Some(generation)
                 );
@@ -2053,6 +2057,7 @@ fn a_direct_launch_names_its_generation_before_the_first_reading() {
     entry.info.agent_kind = AgentKind::ClaudeDirect;
     entry.generation = 7;
     let listed = crate::service::status::entry_info_with_direct(&entry, None);
+    assert_eq!(listed.launch_order, farhelm_proto::LaunchOrder::Known(7));
     let summary = listed.permission_summary.unwrap();
     assert_eq!(summary.listed_generation, Some(7));
     assert!(!summary.guarded(false));

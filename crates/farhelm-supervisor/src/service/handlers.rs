@@ -3132,7 +3132,7 @@ async fn handle_begin_upload(
         sessions
             .get(&session_id)
             .map(|entry| &entry.info)
-            .or_else(|| restarting.get(&session_id))
+            .or_else(|| restarting.get(&session_id).map(|row| &row.info))
             .map(|info| require_active_launch(&info.launch))
     }
     .unwrap_or_else(|| {
@@ -11383,6 +11383,7 @@ mod tests {
                     persistent_hook_setup: Default::default(),
                     terminal_missing: false,
                     screen_yolo: false,
+                    launch_order: farhelm_proto::LaunchOrder::Known(0),
                     permission_summary: None,
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
@@ -11591,6 +11592,7 @@ mod tests {
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,
                 screen_yolo: false,
+                launch_order: farhelm_proto::LaunchOrder::Known(0),
                 permission_summary: None,
                 claude_trust_prompt: false,
                 unknown_authoritative: false,

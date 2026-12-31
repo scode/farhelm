@@ -10467,10 +10467,13 @@ async fn launch_directory_recovery_moves_only_the_unknown_terminal() {
     let restart = sup.lifecycle_locks.claim("s2").await;
     sup.sessions.lock().await.remove("s2");
     // The other session's launch must wait until the gap closes.
-    sup.restarting_rows
-        .lock()
-        .unwrap()
-        .insert("s2".into(), kept.info.clone());
+    sup.restarting_rows.lock().unwrap().insert(
+        "s2".into(),
+        crate::service::listing::RestartRow {
+            info: kept.info.clone(),
+            activity: Arc::clone(&kept.run.activity),
+        },
+    );
     schedule.make_directory_due();
     assert!(sup.readopt_pass(&mut schedule).await.is_some());
     assert!(sup.session_tabs(&kept).is_empty());

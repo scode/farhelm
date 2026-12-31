@@ -749,6 +749,7 @@ mod tests {
                 tracking_skip: None,
                 terminal_missing: false,
                 unsaved_conversation: None,
+                launch_order: Default::default(),
                 screen_yolo: false,
                 permission_summary: None,
                 claude_trust_prompt: false,
