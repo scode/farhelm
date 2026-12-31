@@ -68,7 +68,7 @@ fn hosts() -> Vec<HostView> {
 /// What a search reads: the tab, the chosen agent type, permission and model, the catalog and whether its read is still
 /// out, the registry's hosts, the templates' rows and the chosen host's launch history. The constructors start from
 /// [`catalog`] as read and [`hosts`], with an editable destination, no permission or model chosen, no templates and
-/// no history read.
+/// no history read. Tests supply the Host menu’s environment offers separately.
 struct Draft {
     tab: Tab,
     harness: Option<LaunchHarness>,
@@ -79,6 +79,7 @@ struct Draft {
     custom_agents: Vec<farhelm_proto::custom_agents::CustomAgent>,
     repository_history: super::search::RepositoryHistory,
     hosts: Vec<HostView>,
+    offered_environments: Vec<farhelm_proto::ProviderKind>,
     templates: Result<Vec<TemplateRow>, HostSentence>,
     history: Option<LaunchHistoryReply>,
     folder_fixed: bool,
@@ -100,6 +101,7 @@ impl Draft {
             custom_agents: Vec::new(),
             repository_history: super::search::RepositoryHistory::Loaded(Vec::new()),
             hosts: hosts(),
+            offered_environments: Vec::new(),
             templates: Ok(Vec::new()),
             history: None,
             folder_fixed: false,
@@ -130,6 +132,7 @@ impl Draft {
             custom_agents: &custom_agents,
             catalog_pending: self.catalog_pending,
             hosts: &self.hosts,
+            offered_environments: &self.offered_environments,
             templates: self.templates.as_deref(),
             history: self.history.as_ref(),
             folder_fixed: self.folder_fixed,
@@ -416,8 +419,181 @@ fn saved_custom_flags_of_a_retired_agent_hold_back_permission_words() {
     }
 }
 
+/// A missing setting makes refining the query pointless, even before the model list arrives.
+#[test]
+fn empty_scopes_explain_unavailable_settings() {
+    let grok = Draft {
+        catalog: None,
+        catalog_pending: true,
+        ..Draft::agent(Some(LaunchHarness::GrokBuild))
+    };
+    for (draft, query, expected) in [
+        (grok, "model:x", "This agent has no model choice"),
+        (
+            Draft::agent(Some(LaunchHarness::GrokBuild)),
+            "effort:",
+            "This agent has no effort setting",
+        ),
+        (
+            Draft::agent(Some(LaunchHarness::OpenCode)),
+            "effort:",
+            "This agent has no effort setting",
+        ),
+        (
+            Draft::agent(Some(LaunchHarness::Bash)),
+            "effort:",
+            "Shells have no effort setting",
+        ),
+        (
+            Draft::agent(Some(LaunchHarness::Zsh)),
+            "perms:",
+            "Shells have no permission setting",
+        ),
+        (
+            Draft::agent(Some(LaunchHarness::Custom)),
+            "effort:unknown",
+            "No effort matches",
+        ),
+        (
+            Draft::command(),
+            "effort:",
+            "Commands have no effort setting",
+        ),
+        (
+            Draft::command(),
+            "perms:",
+            "Use “Runs in YOLO mode” for a command",
+        ),
+    ] {
+        assert_eq!(
+            draft.search(query).message.map(|message| message.text),
+            Some(expected),
+            "{query}"
+        );
+    }
+}
+
+/// Whole product names choose the agent, and shell aliases keep matching folders visible.
+/// Exact IDs still take precedence so a newly recognized alias cannot steal a shortcut.
+#[test]
+fn whole_aliases_yield_to_exact_ids() {
+    let mut draft = with_history(None, vec![], &["~/src/terminal"]);
+    for (query, harness) in [
+        ("Claude Code", LaunchHarness::Claude),
+        ("harness:MUSE CODE", LaunchHarness::Muse),
+    ] {
+        let results = draft.search(query);
+        assert_eq!(results.rows[results.default], Row::Harness(harness));
+    }
+    for query in ["shell", "TERMINAL"] {
+        let results = draft.search(query);
+        assert_eq!(
+            results.rows[results.default],
+            Row::Harness(LaunchHarness::Bash)
+        );
+        assert!(results.rows.contains(&Row::Harness(LaunchHarness::Zsh)));
+    }
+    assert!(
+        draft
+            .rows("terminal")
+            .contains(&Row::Folder("~/src/terminal".into()))
+    );
+    let mut entry = catalog().remove(0);
+    entry.id = "terminal".into();
+    draft.catalog = Some(vec![entry]);
+    let results = draft.search("terminal");
+    assert_eq!(
+        results.rows[results.default],
+        model("terminal", LaunchHarness::Codex)
+    );
+    draft
+        .custom_agents
+        .push(farhelm_proto::custom_agents::CustomAgent {
+            id: "terminal".into(),
+            display_name: "Acme Code".into(),
+            command: "acme-code".into(),
+            supports_resumption: true,
+            supports_reporting: true,
+        });
+    let results = draft.search("terminal");
+    assert!(
+        matches!(&results.rows[results.default], Row::CustomAgent { id, .. } if id == "terminal")
+    );
+}
+
+/// Alias fragments must leave folder, effort and model shortcuts alone.
+#[test]
+fn alias_fragments_do_not_preempt_other_choices() {
+    let draft = with_history(None, vec![], &["~/src/farhelm", "~/src/termtest"]);
+    for (query, path) in [("hel", "~/src/farhelm"), ("term", "~/src/termtest")] {
+        let results = draft.search(query);
+        assert_eq!(results.rows[results.default], Row::Folder(path.into()));
+        assert!(!results.rows.iter().any(|row| row.group() == Group::Shells));
+    }
+    let mut draft = Draft::agent(Some(LaunchHarness::Muse));
+    draft.catalog = Some(vec![
+        LaunchCatalogModel {
+            id: "muse".into(),
+            family: "muse".into(),
+            latest: true,
+            harness: LaunchHarness::Muse,
+            efforts: vec![LaunchEffort::Minimal],
+        },
+        LaunchCatalogModel {
+            id: "gemini".into(),
+            family: "gemini".into(),
+            latest: true,
+            harness: LaunchHarness::Antigravity,
+            efforts: vec![],
+        },
+    ]);
+    assert_eq!(
+        draft.rows("min"),
+        vec![Row::Effort(Some(LaunchEffort::Minimal))]
+    );
+    draft.harness = Some(LaunchHarness::Antigravity);
+    assert_eq!(
+        draft.rows("min"),
+        vec![model("gemini", LaunchHarness::Antigravity)]
+    );
+}
+
+/// The menu's environment choices follow ordinary hosts under host: only.
+/// An alias on the local host must not displace its shortcut.
+#[test]
+fn host_search_appends_the_offered_environments() {
+    use farhelm_proto::ProviderKind;
+    let draft = Draft {
+        offered_environments: vec![ProviderKind::Tensorlake, ProviderKind::Podman],
+        ..Draft::agent(None)
+    };
+    let sandbox = Row::NewEnvironment(ProviderKind::Tensorlake);
+    let container = Row::NewEnvironment(ProviderKind::Podman);
+    assert_eq!(
+        draft.rows("host:NEW"),
+        vec![sandbox.clone(), container.clone()]
+    );
+    assert!(
+        draft
+            .rows("host:")
+            .ends_with(&[sandbox.clone(), container.clone()])
+    );
+    assert_eq!(draft.rows("host:sandbox"), vec![sandbox]);
+    assert_eq!(draft.rows("host:container"), vec![container]);
+    assert!(matches!(
+        draft.rows("host:local").as_slice(),
+        [Row::Host { id: 1, .. }]
+    ));
+    assert!(
+        !draft
+            .rows("sandbox")
+            .iter()
+            .any(|row| row.group() == Group::Hosts)
+    );
+}
+
 /// A model query that finds nothing names the Model field only when the form shows one: not for a shell, an agent no
-/// longer offered, Grok Build 2.x, which takes no model, or the Command tab. Why: the words sent the user to a field
+/// longer offered, or the Command tab. Why: the words sent the user to a field
 /// that was not there (R-PZ31S).
 #[test]
 fn a_model_miss_names_the_model_field_only_where_there_is_one() {
@@ -425,7 +601,6 @@ fn a_model_miss_names_the_model_field_only_where_there_is_one() {
         Draft::agent(Some(LaunchHarness::Bash)),
         Draft::agent(Some(LaunchHarness::Grok)),
         Draft::agent(Some(LaunchHarness::Cursor)),
-        Draft::agent(Some(LaunchHarness::GrokBuild)),
         Draft::command(),
     ];
     for draft in without {
@@ -1776,7 +1951,7 @@ fn history_rows_match_the_raw_folder() {
     );
 }
 
-/// A recent setup matches on where it started, its agent type and its model, but not on its effort or permissions,
+/// An unlabelled query matches a setup by destination, agent type and model, excluding effort and permissions,
 /// and it sits last, after the agent types and models the same word finds. Why: each row is one kind of choice, and a
 /// word naming an agent type should offer the type itself before whole setups (old `search_keeps_choice_kinds_separate`).
 #[test]
@@ -1800,7 +1975,10 @@ fn recent_setups_match_their_place_agent_and_model() {
             .filter(|row| row.group() == Group::RecentSetups)
             .count()
     };
-    assert_eq!(recents("recent:max"), 0, "the effort is not matched");
+    assert_eq!(recents("max"), 0);
+    assert_eq!(recents("guarded"), 0);
+    assert_eq!(recents("recent:max"), 1);
+    assert_eq!(recents("recent:guarded code"), 1);
     assert_eq!(recents("recent:/w"), 1);
     let custom = launch("/v", LaunchHarness::Codex, Some("zz-model"));
     let by_model = with_history(None, vec![custom.clone()], &[]);
@@ -1809,6 +1987,55 @@ fn recent_setups_match_their_place_agent_and_model() {
         vec![recent(custom)],
         "the model is matched"
     );
+}
+
+/// A scoped search can combine raw saved values and the words on one row.
+/// Bare effort and permission words must still be useful for editing the draft.
+#[test]
+fn recent_words_describe_one_setup_in_any_order() {
+    let path = "/home/example/src/widgets";
+    let mut entry = launch(path, LaunchHarness::Codex, Some("fast"));
+    entry.selection.effort = Some(LaunchEffort::High.into());
+    entry.selection.wrapper_prefix = Some(vec!["wrap".into(), "x\u{200f}".into()]);
+    let draft = with_history(None, vec![entry.clone()], &[path]);
+    for query in [
+        "recent:HIGH wrap local",
+        "recent:codex   widgets",
+        "recent:~/src",
+        "recent:guarded fast",
+        "recent:x\u{200f}",
+    ] {
+        assert_eq!(draft.rows(query), vec![recent(entry.clone())], "{query}");
+    }
+    assert!(draft.rows("recent:<u+200f>").is_empty());
+    assert!(!draft.rows("high").contains(&recent(entry.clone())));
+    assert!(draft.rows("~/src").contains(&recent(entry)));
+    for query in ["~/src", "folder:~/src"] {
+        assert!(draft.rows(query).contains(&Row::Folder(path.into())));
+    }
+    for agent in [LaunchHarness::Pi, LaunchHarness::Goose] {
+        let draft = with_history(None, vec![launch("/w", agent, None)], &[]);
+        assert_eq!(draft.rows("recent:yolo").len(), 1);
+        assert!(
+            !draft
+                .rows("yolo")
+                .iter()
+                .any(|row| row.group() == Group::RecentSetups)
+        );
+    }
+}
+
+/// Shell summaries omit all agent settings. Even the implicit Default label
+/// would create a false hit for a choice that cannot be made on a shell.
+#[test]
+fn recent_shells_match_only_their_visible_shell_words() {
+    for shell in [LaunchHarness::Bash, LaunchHarness::Zsh] {
+        let draft = with_history(None, vec![launch("/w", shell, None)], &[]);
+        assert_eq!(draft.rows("recent:shell").len(), 1);
+        for query in ["recent:default", "recent:terminal", "recent:yolo"] {
+            assert!(draft.rows(query).is_empty(), "{query}");
+        }
+    }
 }
 
 /// A saved setup follows a registration through renames. The ID still finds the setup when the registration is gone.
@@ -1874,6 +2101,8 @@ fn an_environment_setup_names_its_own_placement() {
     });
     let plain = launch("~", LaunchHarness::Claude, None);
     let draft = with_history(None, vec![sandbox.clone(), plain.clone()], &[]);
+    assert_eq!(draft.rows("recent:sandbox web").len(), 1);
+    assert!(draft.rows("recent:claude web").is_empty());
     assert_eq!(
         draft.rows("recent:"),
         vec![

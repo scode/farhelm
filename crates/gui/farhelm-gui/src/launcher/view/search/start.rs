@@ -694,6 +694,11 @@ pub(super) fn typed_choice(
     }
     let (ink, quiet) = row_inks(filled, palette);
     let (title, detail, mark) = match row {
+        Row::NewEnvironment(provider) => (
+            words,
+            None,
+            Some((crate::environment_ui::ProviderUi(*provider).mark(), quiet)),
+        ),
         Row::Host { id, label, .. } => {
             let connected = launcher
                 .store

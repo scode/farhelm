@@ -5062,12 +5062,16 @@ impl HostLabel {
     /// Search the unescaped spelling, including matches that span the name and the phase.
     /// The combined key never reaches a display or accessible name.
     pub(super) fn matches_query(&self, lower: &str) -> bool {
+        self.search_text().to_ascii_lowercase().contains(lower)
+    }
+
+    /// Recent queries can match the host and phase alongside other saved fields.
+    /// Keep the raw name here so an escape drawn by the view never becomes a search term.
+    pub(super) fn search_text(&self) -> String {
         let name = self.name.raw();
         match self.phase {
-            Some(phase) => format!("{name} ({phase})")
-                .to_ascii_lowercase()
-                .contains(lower),
-            None => name.to_ascii_lowercase().contains(lower),
+            Some(phase) => format!("{name} ({phase})"),
+            None => name.to_owned(),
         }
     }
 
