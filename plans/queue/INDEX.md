@@ -11,7 +11,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 24c6eb] `safe-return-to-chat-and-dictation.md` — Return safely from approvals and keep new dictation failures visible.
 - [complete] `clear-stale-recipe-messages.md` — Clear obsolete recipe messages after import.
 - [complete] `verify-app-after-reboot.md` — Check the Mac app after reboot before manual removal.
-- [in-flight d90086] `show-setup-before-launch.md` — Show filled setups and tab changes before a separate launch.
+- [complete] `show-setup-before-launch.md` — Show filled setups and tab changes before a separate launch.
 - [complete] `marked-session-clicks.md` — Require a fresh click when marked session actions change.
 - [in-flight 909b89] `rename-keeps-session-warnings.md` — Keep lost status and permission warnings through Rename.
 - [pending] `cancelled-composition-and-literal-prompts.md` — Keep returned and recalled messages literal after cancelling composition.
