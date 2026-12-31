@@ -1,0 +1,308 @@
+//! Bind the SDK state to the same journal and prompt record as the
+//! other drivers. Only an admitted step may write to the adapter.
+
+use super::super::{
+    checkpoint::Restored,
+    driver::{
+        DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OpenWork, OutboundKind,
+        SessionEnd, StepBound,
+    },
+    prompts::{PromptRecord, PromptState},
+    runtime::ENDED_BEFORE_OPENING,
+};
+use super::{INVALID, Query, Setup};
+use crate::store::DirectConfigOverrides;
+use farhelm_proto::direct_agent::{DirectAgentInput, PendingChange, QueuedPrompt};
+use serde_json::Value;
+
+impl DirectAgentDriver for Query {
+    fn replay_partial_stdout(&self) -> bool {
+        true
+    }
+
+    // No live model or effort changes. Keep the original launch choices.
+    fn settled_config_overrides(&self) -> Option<DirectConfigOverrides> {
+        None
+    }
+    fn prior_choices(&self) -> Option<DirectConfigOverrides> {
+        None
+    }
+    fn config_accepted_at(&self) -> u64 {
+        0
+    }
+
+    /// A resume targets only the session in the saved plan. Never
+    /// synthesize an ID to replace a missing resume target.
+    fn begin(&mut self, plan: &LaunchPlan, out: &mut Effects) {
+        if self.phase() != DriverPhase::NotStarted {
+            return;
+        }
+        if plan.initial_prompt.is_some() && self.initial_id.is_none() {
+            self.initial_id = Some(PromptRecord::new(self.prompt_ledger()).initial_id());
+        }
+        match Setup::begin(
+            plan,
+            &self.npm_root,
+            out.event_time.unwrap_or_default(),
+            out,
+        ) {
+            Ok(setup) => {
+                self.setup = setup;
+                self.session = plan
+                    .conversation
+                    .clone()
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            }
+            Err(reason) => self.fail(reason, out),
+        }
+    }
+
+    fn next_deadline_ms(&self) -> Option<u64> {
+        self.deadline()
+    }
+    fn on_deadline(&mut self, now: u64, out: &mut Effects) {
+        self.expire(now, out);
+    }
+
+    fn on_line(
+        &mut self,
+        line: &[u8],
+        unsent: Option<&[OutboundKind]>,
+        plan: &LaunchPlan,
+        now: u64,
+        out: &mut Effects,
+        _end: u64,
+    ) {
+        if unsent.is_none() && super::wire::decode(line).is_none() {
+            return;
+        }
+        self.line(line, plan, now, out);
+    }
+
+    fn on_input(
+        &mut self,
+        input: DirectAgentInput,
+        _plan: &LaunchPlan,
+        now: u64,
+        out: &mut Effects,
+    ) -> Result<(), String> {
+        self.input(input, now, out)
+    }
+
+    /// Even if no request is outstanding, a gap can hide a reset or
+    /// a permission change. No transcript can establish either one.
+    fn on_gap(
+        &mut self,
+        _unsent: &[OutboundKind],
+        _plan: &LaunchPlan,
+        _now: u64,
+        out: &mut Effects,
+    ) {
+        if self.setup != Setup::NotStarted {
+            self.fail(
+                "Farhelm lost output from Claude. Work may continue. Use Stop to end the session.",
+                out,
+            );
+        }
+    }
+
+    fn on_dropped(
+        &mut self,
+        _head: &[u8],
+        unsent: &[OutboundKind],
+        plan: &LaunchPlan,
+        now: u64,
+        out: &mut Effects,
+    ) {
+        self.on_gap(unsent, plan, now, out);
+    }
+
+    fn on_end(&mut self, _why: SessionEnd, _now: u64, out: &mut Effects) {
+        if matches!(
+            self.phase(),
+            DriverPhase::NotStarted | DriverPhase::Starting
+        ) {
+            self.failure = Some(ENDED_BEFORE_OPENING.into());
+        }
+        self.initial_id = None;
+        self.drop_waiting(out);
+        self.turns
+            .end(farhelm_proto::direct_agent::StopReason::Cancelled, out);
+    }
+
+    /// Keep waiting prompts retractable until their own handoff fails.
+    /// A discarded interrupt can no longer get a receipt.
+    fn on_undelivered(&mut self, kind: OutboundKind, out: &mut Effects) {
+        if kind == OutboundKind::Prompt {
+            self.turns.discarded(out);
+        } else if kind == OutboundKind::Cancel {
+            self.turns.interrupt_discarded();
+        }
+    }
+
+    fn prompt_ledger(&self) -> String {
+        format!("{:016x}", self.run_tag)
+    }
+    fn set_initial_id(&mut self, id: String) {
+        self.initial_id = Some(id);
+    }
+
+    // Only the input UUID in a root reply confirms pickup. No timing
+    // inference from a write acknowledgment or a replay boundary.
+    fn on_prompt_written(&mut self, _id: &str, _through: Option<u64>) {}
+    fn on_replay_start(&mut self, _end: u64) {}
+    fn forget_prompt(&mut self, id: &str) {
+        self.turns.inputs.forget(id);
+    }
+    fn prompt_turn(&self, id: &str) -> Option<u64> {
+        self.turns.prompt_turn(id)
+    }
+    fn on_prompt_lost(&mut self, id: &str, _now: u64, out: &mut Effects) {
+        self.turns.lost(id, out);
+    }
+
+    /// Match the saved FIFO and outstanding SDK IDs against the
+    /// runtime's independently stored prompt dispositions.
+    fn restore_prompts(&mut self, r: &mut Restored) -> Result<(), String> {
+        self.validate(&r.plan, &r.record)
+    }
+
+    /// Allow a short denial and a prompt on the same step. A callback
+    /// ID that doesn't fit a short denial is a protocol error.
+    fn step_bound(&self) -> StepBound {
+        StepBound {
+            messages: 2,
+            bytes: agent_host::protocol::MAX_INPUT + 1024,
+        }
+    }
+    fn on_restored(&mut self, _format: u16, _loss: bool, _ended: bool, _out: &mut Effects) {}
+    fn has_unsettled_restored(&self) -> bool {
+        false
+    }
+    fn settle_restored(&mut self, _now: u64, _out: &mut Effects) {}
+
+    fn phase(&self) -> DriverPhase {
+        if let Some(reason) = &self.failure {
+            return DriverPhase::Failed(reason.clone());
+        }
+        match self.setup {
+            Setup::NotStarted => DriverPhase::NotStarted,
+            Setup::Ready { .. } => DriverPhase::Ready,
+            _ => DriverPhase::Starting,
+        }
+    }
+    fn lost_session(&self) -> bool {
+        self.failure.is_some() && matches!(self.setup, Setup::Ready { .. })
+    }
+    fn open_work(&self) -> OpenWork {
+        OpenWork {
+            turn: self.turns.active().map(|t| t.turn),
+            waiting: 0,
+        }
+    }
+    fn pending_change(&self, _plan: &LaunchPlan) -> Option<PendingChange> {
+        None
+    }
+    fn queued_prompts(&self) -> Vec<QueuedPrompt> {
+        self.queue.listing()
+    }
+    fn queued(&self, id: &str) -> bool {
+        self.queue.contains(id)
+    }
+
+    fn view(&self) -> DriverView {
+        DriverView {
+            phase: self.phase(),
+            turn: self.turns.active(),
+            pending_permissions: vec![],
+            pending_questions: vec![],
+            meta: Default::default(),
+            plan: vec![],
+            subagents: Default::default(),
+            yolo_latched: self.yolo_latched,
+            conversation: self.confirmed.then(|| self.session.clone()),
+            continues_no_conversation: false,
+        }
+    }
+
+    /// An observed bypass remains relevant for this entire process.
+    fn after_supervisor_restart(&mut self) -> bool {
+        false
+    }
+    fn save(&self) -> Value {
+        serde_json::to_value(self).expect("Claude state always encodes")
+    }
+}
+
+impl Query {
+    /// The launch plan and prompt record are independent of the driver
+    /// blob. Reject disagreement before replay can release any input.
+    pub(super) fn validate(
+        &mut self,
+        plan: &LaunchPlan,
+        record: &PromptRecord,
+    ) -> Result<(), String> {
+        let valid_path = |s: &str| s.starts_with('/') && s.len() <= 4096 && !s.contains('\0');
+        let valid_session = match self.setup {
+            Setup::NotStarted => self.session.is_empty(),
+            _ => {
+                super::setup::valid_uuid(&self.session)
+                    && plan.restart == plan.conversation.is_some()
+                    && plan
+                        .conversation
+                        .as_ref()
+                        .is_none_or(|id| id == &self.session)
+            }
+        };
+        if !valid_path(&self.cli)
+            || !valid_path(&self.npm_root)
+            || !valid_session
+            || self
+                .failure
+                .as_ref()
+                .is_some_and(|s| s.is_empty() || s.len() > 1024)
+            || self.confirmed && self.phase() != DriverPhase::Ready
+            || matches!(self.setup, Setup::CheckingAuto { .. }) && !plan.guarded
+            || matches!(&self.setup, Setup::CheckingAuto { model, .. } | Setup::Ready { model }
+                if model.is_empty() || model.len() > 256 || model.chars().any(char::is_control))
+        {
+            return Err(INVALID.into());
+        }
+        if let Some(first) = &self.first_model {
+            self.check_model(first)?;
+        }
+        self.queue.restore()?;
+        if self
+            .queue
+            .iter()
+            .any(|p| p.prompt_id.is_none() || p.steer_turn.is_some() || !p.recordings.is_empty())
+        {
+            return Err(INVALID.into());
+        }
+        let starting = matches!(
+            self.phase(),
+            DriverPhase::Starting | DriverPhase::NotStarted
+        );
+        let mut waiting = record
+            .entries
+            .iter()
+            .filter(|p| p.state == PromptState::Waiting);
+        if starting && plan.initial_prompt.is_some() {
+            // Restart can carry an older ledger. The first waiting
+            // entry still belongs to the launch, even in that case.
+            let first = waiting.next().ok_or(INVALID)?;
+            if self.initial_id.is_none() && self.setup == Setup::NotStarted {
+                self.initial_id = Some(PromptRecord::new(self.prompt_ledger()).initial_id());
+            }
+            if self.initial_id.as_ref() != Some(&first.prompt_id) {
+                return Err(INVALID.into());
+            }
+        } else if self.initial_id.is_some() {
+            return Err(INVALID.into());
+        }
+        self.queue
+            .bind(waiting.map(|p| p.prompt_id.clone()), false)?;
+        self.turns.validate(record)?;
+        Ok(())
+    }
+}

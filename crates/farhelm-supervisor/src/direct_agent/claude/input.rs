@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-const INVALID: &str = "Claude sent inconsistent prompt identifiers.";
-const LOST: &str = "Claude's results arrived out of sequence. Some output may be missing.";
+const INVALID: &str =
+    "Claude sent inconsistent prompt identifiers. Work may continue. Use Stop to end the session.";
+const LOST: &str = "Claude's results arrived out of sequence. Some output may be missing. Work may continue. Use Stop to end the session.";
 
 /// An unacknowledged dispatch. Retain neither a second copy of the prompt
 /// nor any provider output. Only the SDK ID crosses the adapter boundary.
@@ -33,6 +34,14 @@ pub(super) struct Inputs {
 }
 
 impl Inputs {
+    /// The two IDs are a pair. Checking membership separately could
+    /// let a reply to another submission release the queue.
+    pub(super) fn matches(&self, prompt: &str, sdk: &str) -> bool {
+        self.unread
+            .iter()
+            .any(|d| d.prompt == prompt && d.sdk == sdk)
+    }
+
     /// Check the saved association in both directions before replay.
     /// The runtime's record also covers waiting prompts, which have no
     /// SDK identity yet. Only sent, unread entries participate here.

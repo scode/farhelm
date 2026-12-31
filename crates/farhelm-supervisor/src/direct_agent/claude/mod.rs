@@ -1,5 +1,7 @@
 //! The supervisor end of the host's Claude SDK adapter.
 mod input;
+mod queue;
+mod runtime;
 mod setup;
 mod turns;
 mod wire;
@@ -10,4 +12,762 @@ fn root(event: &serde_json::Value, session: &str) -> bool {
     event["session_id"] == session
         && event["parent_tool_use_id"].is_null()
         && event["agent_id"].is_null()
+}
+
+use super::driver::{Effects, OutboundKind};
+use super::prompts::QueuedPrompt;
+use farhelm_proto::direct_agent::NoticeKind;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use setup::Setup;
+use turns::Turns;
+use wire::{Command, Decision, Frame};
+
+const TIMEOUT: &str = "Claude didn't finish starting in time. Check Claude Code and the global Agent SDK installation on the session host.";
+const INVALID: &str =
+    "Claude sent an unexpected reply. Work may continue. Use Stop to end the session.";
+const MISMATCH: &str = "Claude reported a different conversation or folder. Work may continue. Use Stop to end the session.";
+const MODE: &str = "Claude no longer confirms auto mode. Farhelm won't send prompts or approvals. Work may continue. Use Stop to end the session.";
+const MODEL: &str = "Claude started with a different model. Work may continue. Use Stop to end the session and check the model in the session launcher.";
+
+/// One running SDK Query. Adoption resumes the handshake at its
+/// outstanding operation. Even the UUID for a fresh start has to
+/// survive adoption before the first reply.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Query {
+    run_tag: u64,
+    cli: String,
+    npm_root: String,
+    session: String,
+    setup: Setup,
+    /// The first init can precede the catalog. Later turns can run
+    /// on a fallback model, so retain only the launch observation.
+    first_model: Option<String>,
+    noticed_unknown: bool,
+    clear_available: bool,
+    turns: Turns,
+    queue: super::prompts::PromptQueue,
+    /// The runtime reserves this ID before the handshake starts. Once
+    /// released, the queue or the turn owns it across adoption.
+    initial_id: Option<String>,
+    /// A UUID supplied to Open isn't evidence that Claude used it.
+    confirmed: bool,
+    yolo_latched: bool,
+    failure: Option<String>,
+}
+
+impl Query {
+    /// The host has resolved these paths before handing the initial
+    /// checkpoint to the runtime. Don't look them up again on adoption.
+    pub(super) fn new(run_tag: u64, cli: String, npm_root: String) -> Self {
+        Self {
+            run_tag,
+            cli,
+            npm_root,
+            initial_id: None,
+            queue: Default::default(),
+            session: String::new(),
+            setup: Setup::NotStarted,
+            first_model: None,
+            noticed_unknown: false,
+            clear_available: false,
+            turns: Turns::default(),
+            confirmed: false,
+            yolo_latched: false,
+            failure: None,
+        }
+    }
+
+    /// Only the root can release the shared Wait queue. A failed query
+    /// stays closed to input even if a late reply completes setup.
+    fn available(&self) -> bool {
+        self.failure.is_none() && matches!(self.setup, Setup::Ready { .. }) && !self.turns.busy()
+    }
+
+    fn dispatch(
+        &mut self,
+        prompt: &QueuedPrompt,
+        now: u64,
+        out: &mut Effects,
+    ) -> Result<(), &'static str> {
+        if !self.available() {
+            return Err("Claude isn't ready for a prompt.");
+        }
+        self.turns.dispatch(&self.session, prompt, now, out)
+    }
+
+    /// Setup and pickup have different consequences on expiry. Only
+    /// setup expiry makes the session unusable.
+    fn deadline(&self) -> Option<u64> {
+        if self.failure.is_some() {
+            return None;
+        }
+        match self.setup {
+            Setup::NotStarted => None,
+            Setup::Loading { deadline_ms }
+            | Setup::Opening { deadline_ms }
+            | Setup::CheckingAuto { deadline_ms, .. } => Some(deadline_ms),
+            Setup::Ready { .. } if self.available() && !self.queue.is_empty() => Some(0),
+            Setup::Ready { .. } => self.turns.deadline(),
+        }
+    }
+
+    fn expire(&mut self, now: u64, out: &mut Effects) {
+        if self.deadline().is_some_and(|at| now >= at) {
+            if matches!(self.setup, Setup::Ready { .. }) {
+                self.turns.expire(now, out);
+                self.release_waiters(now, out);
+            } else {
+                self.fail(TIMEOUT, out);
+            }
+        }
+    }
+
+    /// Keep the original error. Further output can still tell us
+    /// about risk, but can't reauthorize the session.
+    fn fail(&mut self, reason: &'static str, out: &mut Effects) {
+        self.close(reason, false, out);
+    }
+
+    /// A Guarded conflict requires an interrupt even before a turn
+    /// appears. Ordinary setup errors have no such target.
+    fn close(&mut self, reason: &'static str, mode_conflict: bool, out: &mut Effects) {
+        if self.failure.is_none() {
+            self.failure = Some(reason.into());
+            self.initial_id = None;
+            self.confirmed = false;
+            self.drop_waiting(out);
+            out.withdraw_unsent = true;
+            self.turns.fail(mode_conflict, out);
+            out.notice(NoticeKind::Error, reason.into());
+        }
+    }
+
+    /// Separate setup replies from notifications, which can arrive
+    /// even while the SDK is applying the requested mode.
+    fn line(&mut self, line: &[u8], plan: &super::driver::LaunchPlan, now: u64, out: &mut Effects) {
+        let result = wire::decode(line)
+            .ok_or(INVALID)
+            .and_then(|frame| self.accept(frame, plan, now, out));
+        if let Err(reason) = result {
+            self.fail(reason, out);
+        } else if self.failure.is_none() && matches!(self.setup, Setup::Ready { .. }) {
+            self.release(plan, now, out);
+        }
+    }
+
+    fn accept(
+        &mut self,
+        frame: Frame,
+        plan: &super::driver::LaunchPlan,
+        now: u64,
+        out: &mut Effects,
+    ) -> Result<(), &'static str> {
+        if matches!(&frame, Frame::Mode { mode: Some(mode), .. } if mode == "bypassPermissions") {
+            self.yolo_latched = true;
+        }
+        match frame {
+            Frame::Event { event } => self.observe(Value::from(event), plan, out),
+            Frame::Request { id, .. } => {
+                if !setup::valid_uuid(&id) {
+                    return Err(INVALID);
+                }
+                Command::Reply {
+                    id: &id,
+                    decision: Decision::Deny,
+                }
+                .send(out, OutboundKind::Protocol)
+                .map_err(|_| INVALID)?;
+                out.notice(
+                    NoticeKind::Warning,
+                    "Farhelm declined a request it couldn't show.".into(),
+                );
+                Ok(())
+            }
+            Frame::Interrupt { failed, queued } => {
+                self.turns.receipt(failed, queued.as_deref(), out)
+            }
+            _ if self.failure.is_some() => Ok(()),
+            Frame::Loaded { .. }
+            | Frame::LoadFailed { .. }
+            | Frame::OpenFailed
+            | Frame::Catalog { .. }
+            | Frame::Mode { .. } => {
+                if let Frame::Catalog { clear, active, .. } = &frame {
+                    // Reject before advance can stage an auto request.
+                    if self.first_model.is_some() && &self.first_model != active {
+                        return Err(MODEL);
+                    }
+                    self.clear_available = *clear;
+                }
+                self.setup =
+                    self.setup
+                        .clone()
+                        .advance(frame, plan, &self.cli, &self.session, now, out)?;
+                Ok(())
+            }
+            Frame::Withdraw { .. } | Frame::Reply { .. } => Ok(()),
+            Frame::Refused { .. } => {
+                out.notice(
+                    NoticeKind::Warning,
+                    "Claude couldn't forward a request for approval.".into(),
+                );
+                Ok(())
+            }
+            Frame::ClearRefused { .. } => Err(INVALID),
+        }
+    }
+
+    /// Check once both answers have arrived, in either order. Also
+    /// check a saved pair before replaying a replacement supervisor's input.
+    fn check_model(&self, first: &str) -> Result<(), &'static str> {
+        if first.is_empty() || first.len() > 256 || first.chars().any(char::is_control) {
+            return Err(MODEL);
+        }
+        match &self.setup {
+            Setup::Opening { .. } => {}
+            Setup::Ready { model } | Setup::CheckingAuto { model, .. } if model == first => {}
+            _ => return Err(MODEL),
+        }
+        Ok(())
+    }
+
+    /// Init repeats on each turn. Check the launch choices on the
+    /// first one and permissions throughout. A child can't confirm a root.
+    fn observe(
+        &mut self,
+        event: Value,
+        plan: &super::driver::LaunchPlan,
+        out: &mut Effects,
+    ) -> Result<(), &'static str> {
+        let kind = event["type"].as_str().ok_or(INVALID)?;
+        let system = kind == "system";
+        let mode = event.get("permissionMode");
+        if system && mode.is_some_and(|v| v == "bypassPermissions") {
+            self.yolo_latched = true;
+        }
+        if self.failure.is_some() {
+            return Ok(());
+        }
+        if kind == "result" && !event["startup_failure_reason"].is_null() {
+            return self.turns.observe(&event, &self.session, out).map(|_| ());
+        }
+        let child = !event["parent_tool_use_id"].is_null() || !event["agent_id"].is_null();
+        if kind == "conversation_reset"
+            || (!child
+                && event
+                    .get("session_id")
+                    .is_some_and(|v| v != self.session.as_str()))
+        {
+            return Err(MISMATCH);
+        }
+        if !child
+            && (system || matches!(kind, "result" | "assistant" | "stream_event"))
+            && event["session_id"].is_null()
+        {
+            return Err(INVALID);
+        }
+        if kind == "unknown"
+            && !self.noticed_unknown
+            && !matches!(
+                event["name"].as_str(),
+                Some(
+                    "tool_progress"
+                        | "rate_limit_event"
+                        | "tool_use_summary"
+                        | "auth_status"
+                        | "prompt_suggestion"
+                )
+            )
+        {
+            self.noticed_unknown = true;
+            out.notice(
+                NoticeKind::Info,
+                "Claude sent an update Farhelm doesn't recognize.".into(),
+            );
+        }
+        if system && root(&event, &self.session) {
+            let init = event["subtype"] == "init";
+            if plan.guarded
+                && (init || mode.is_some())
+                && mode.and_then(Value::as_str) != Some("auto")
+            {
+                self.close(MODE, true, out);
+                return Ok(());
+            }
+            if init && self.first_model.is_none() {
+                if event["cwd"] != plan.cwd {
+                    return Err(MISMATCH);
+                }
+                let model = event["model"].as_str().ok_or(MODEL)?;
+                self.check_model(model)?;
+                self.first_model = Some(model.into());
+            } else if event["subtype"] == "commands_changed" {
+                self.clear_available = event["clear"].as_bool().ok_or(INVALID)?;
+            }
+        }
+        self.confirmed |= self.turns.observe(&event, &self.session, out)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::direct_agent::driver::DirectAgentDriver;
+    use crate::direct_agent::{checkpoint::tests::fixture_plan, driver::LaunchPlan};
+    use farhelm_proto::direct_agent::{DirectAgentInput as Input, IfWaiting, StopTarget};
+    use serde_json::json;
+
+    /// Identical text deliberately leaves the ID as the only way to
+    /// distinguish these messages from each other and the launch prompt.
+    fn send(id: &str) -> Input {
+        Input::SendPrompt {
+            text: "same".into(),
+            attachments: vec![],
+            recordings: vec![],
+            prompt_id: id.into(),
+            intent: Default::default(),
+            steer_turn: None,
+        }
+    }
+
+    /// Exercise the runtime's admission and write journal. A gap may
+    /// hide a mode switch even when the next line looks like success.
+    #[farhelm_testtrace::test]
+    fn core_gap_withdraws_launch_and_preserves_waiter() {
+        use crate::direct_agent::{checkpoint::tests::stdout, driver::DriverPhase, runtime::Core};
+        let plan = LaunchPlan {
+            conversation: None,
+            ..fixture_plan()
+        };
+        let driver = Query::new(1, "/bin/claude".into(), "/global".into());
+        let mut core = Core::fresh(plan, "claude", Box::new(driver), vec![]);
+        assert!(core.begin(10));
+        core.on_input(send("later"), 11).unwrap();
+        let mut offset = 0;
+        for (expected, reply) in [
+            ("load", json!({"v":1,"type":"loaded","version":"0.3.354"})),
+            (
+                "open",
+                json!({"v":1,"type":"catalog","version":"2.1.354","hooks":true,"clear":false,"active":"m",
+                "models":[{"value":"pro","resolvedModel":"m","supportsAutoMode":true,"supportedEffortLevels":["high"]}]}),
+            ),
+            (
+                "auto",
+                json!({"v":1,"type":"mode","mode":"auto","refused":false}),
+            ),
+        ] {
+            assert!(core.assign(offset));
+            let (start, bytes) = core.next_unsent().unwrap();
+            assert_eq!(start, offset);
+            assert_eq!(
+                serde_json::from_slice::<Value>(&bytes).unwrap()["op"],
+                expected
+            );
+            core.mark_sent(start);
+            offset += bytes.len() as u64;
+            assert!(core.next_unsent().is_none());
+            stdout(&mut core, format!("{reply}\n").as_bytes(), 20);
+        }
+        assert_eq!(core.status().phase, DriverPhase::Ready);
+        assert!(core.assign(offset));
+        let (_, bytes) = core.next_unsent().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap()["op"],
+            "send"
+        );
+        core.on_gap(core.offset(), core.offset() + 10, 30);
+        assert!(matches!(core.status().phase, DriverPhase::Failed(_)));
+        assert!(core.status().conversation.is_none());
+        core.assign(offset);
+        let (_, bytes) = core.next_unsent().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap()["op"],
+            "interrupt"
+        );
+        assert!(core.transcript_events().iter().any(|e| matches!(e,
+            farhelm_proto::direct_agent::DirectAgentOutput::Notice{text,..} if text.contains("same"))));
+    }
+
+    /// A replacement supervisor can see the mode reply and later the
+    /// result. Neither is permission to resend an earlier message.
+    #[farhelm_testtrace::test]
+    fn launch_precedes_waiters_and_retraction_is_exact() {
+        let (plan, mut q) = start(Some("same".into()));
+        for id in ["first", "second"] {
+            let mut out = Effects::observed(20);
+            q.input(send(id), 20, &mut out).unwrap();
+            assert!(out.outbound.is_empty());
+        }
+        let mut q = restore(&q);
+        let out = step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        assert_eq!(out.outbound.len(), 1);
+        assert_eq!(out.outbound[0].prompt_id.as_deref(), Some("launch"));
+        let sdk = out.outbound[0].client_user_message_id.clone().unwrap();
+        let mut out = Effects::observed(31);
+        q.input(
+            Input::Stop {
+                target: StopTarget::Prompt {
+                    prompt_id: "first".into(),
+                    if_waiting: Some(IfWaiting::TakeBack),
+                },
+            },
+            31,
+            &mut out,
+        )
+        .unwrap();
+        assert!(out.queue_removed && out.outbound.is_empty());
+        assert_eq!(out.taken_back.as_deref(), Some("first"));
+        let mut q = restore(&q);
+        assert_eq!(q.queue.listing().len(), 1);
+        let session = q.session.clone();
+        let result = json!({"type":"event","event":{"type":"result","session_id":session,"result_index":0,
+            "queued_turn_count":0,"user_message_uuid":sdk,"subtype":"success","is_error":false}});
+        let out = step(&mut q, &plan, result);
+        assert_eq!(out.read_prompts, ["launch"]);
+        assert_eq!(out.outbound.len(), 1);
+        assert_eq!(out.outbound[0].prompt_id.as_deref(), Some("second"));
+        assert_ne!(
+            out.outbound[0].client_user_message_id.as_deref(),
+            Some(sdk.as_str())
+        );
+        let mut out = Effects::observed(32);
+        for target in [
+            StopTarget::Queued {
+                prompt_id: "second".into(),
+            },
+            StopTarget::Turn { turn: 1 },
+        ] {
+            q.input(Input::Stop { target }, 32, &mut out).unwrap();
+        }
+        assert!(out.is_empty());
+        assert_eq!(q.turns.prompt_turn("second"), Some(2));
+    }
+
+    /// A child can report a different session. Only a conflicting
+    /// root should retire the queue, preserving the waiting text.
+    #[farhelm_testtrace::test]
+    fn mismatched_root_returns_waiters() {
+        let (plan, mut q) = opening();
+        q.input(send("one"), 20, &mut Effects::default()).unwrap();
+        let mut event = json!({"type":"event","event":{"type":"assistant","session_id":"other","agent_id":"child"}});
+        assert!(step(&mut q, &plan, event.clone()).outbound.is_empty());
+        assert!(q.failure.is_none() && q.queue.contains("one") && !q.confirmed);
+        event["event"]["agent_id"] = Value::Null;
+        let out = step(&mut q, &plan, event);
+        assert_eq!(q.failure.as_deref(), Some(MISMATCH));
+        assert!(q.queue.is_empty() && out.outbound.is_empty());
+        assert_eq!(out.dropped_prompts.len(), 1);
+        assert_eq!(out.dropped_prompts[0].0.text, "same");
+        assert_eq!(out.dropped_prompts[0].0.prompt_id, "one");
+        let mut stale = Effects::default();
+        q.input(
+            Input::Stop {
+                target: StopTarget::Queued {
+                    prompt_id: "one".into(),
+                },
+            },
+            31,
+            &mut stale,
+        )
+        .unwrap();
+        assert!(stale.is_empty());
+    }
+
+    /// Claude reports init per turn, including turns after a fallback.
+    /// Only the first binds launch settings. Every turn still needs auto.
+    #[farhelm_testtrace::test]
+    fn first_init_can_precede_auto() {
+        let (plan, mut q) = opening();
+        let mut init = json!({"type":"event","event":{"type":"system","subtype":"init",
+            "session_id":q.session,"cwd":plan.cwd,"model":"m","permissionMode":"auto"}});
+        let mut wrong = restore(&q);
+        let mut mismatch = init.clone();
+        mismatch["event"]["model"] = json!("other");
+        step(&mut wrong, &plan, mismatch);
+        assert_eq!(wrong.failure.as_deref(), Some(MODEL));
+        step(&mut q, &plan, init.clone());
+        assert_eq!(q.first_model.as_deref(), Some("m"));
+        let mut q = restore(&q);
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        assert!(q.available());
+        init["event"]["model"] = json!("fallback");
+        step(&mut q, &plan, init.clone());
+        assert!(q.available());
+        init["event"]["permissionMode"] = json!("default");
+        step(&mut q, &plan, init);
+        assert_eq!(q.failure.as_deref(), Some(MODE));
+    }
+
+    /// Ordinary heartbeats shouldn't consume the compatibility notice.
+    /// Repeated unknown events mustn't evict history after adoption.
+    #[farhelm_testtrace::test]
+    fn unknown_notice_once_across_adoption() {
+        let (plan, mut q) = opening();
+        let update = |name: &str| json!({"type":"event","event":{"type":"unknown","name":name}});
+        assert!(step(&mut q, &plan, update("tool_progress")).is_empty());
+        assert_eq!(step(&mut q, &plan, update("future")).events.len(), 1);
+        assert!(step(&mut restore(&q), &plan, update("another")).is_empty());
+    }
+
+    /// Refusing a setup reply cannot undo the risk it revealed.
+    #[farhelm_testtrace::test]
+    fn refused_mode_latches_bypass() {
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"bypassPermissions","refused":false}),
+        );
+        assert!(q.failure.is_some() && restore(&q).view().yolo_latched);
+    }
+
+    /// A discarded interrupt has no future receipt. Keep the queue
+    /// retractable until the turn ends and the next handoff is attempted.
+    #[farhelm_testtrace::test]
+    fn discarded_interrupt_does_not_strand_queue() {
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        let mut out = Effects::observed(40);
+        q.input(send("one"), 40, &mut out).unwrap();
+        let sdk = out.outbound[0].client_user_message_id.clone().unwrap();
+        q.input(send("two"), 41, &mut out).unwrap();
+        q.input(
+            Input::Stop {
+                target: StopTarget::Turn { turn: 1 },
+            },
+            42,
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(out.outbound[1].kind, OutboundKind::Cancel);
+        let mut lost = Effects::default();
+        q.on_undelivered(OutboundKind::Cancel, &mut lost);
+        assert!(lost.is_empty() && q.queued("two"));
+        let result = json!({"type":"event","event":{"type":"result","session_id":q.session,"result_index":0,
+            "queued_turn_count":0,"user_message_uuid":sdk,"subtype":"success","is_error":false}});
+        let released = step(&mut q, &plan, result);
+        assert_eq!(released.outbound[0].prompt_id.as_deref(), Some("two"));
+    }
+
+    /// Use actual framed replies and inspect every resulting write so
+    /// a duplicate Open or a premature prompt fails the test.
+    fn step(query: &mut Query, plan: &LaunchPlan, mut frame: Value) -> Effects {
+        frame["v"] = 1.into();
+        let mut out = Effects::observed(30);
+        query.line(&serde_json::to_vec(&frame).unwrap(), plan, 30, &mut out);
+        out
+    }
+
+    /// Stop just before Guarded is confirmed, with a live command
+    /// catalog and one outstanding mode request.
+    fn opening() -> (LaunchPlan, Query) {
+        start(None)
+    }
+
+    /// Use a different ID from the session, as the prompt record does.
+    fn start(text: Option<String>) -> (LaunchPlan, Query) {
+        let (plan, mut q) = before_catalog(text);
+        let out = step(&mut q, &plan, catalog());
+        assert_eq!(out.outbound.len(), 1);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.outbound[0].bytes).unwrap()["op"],
+            "auto"
+        );
+        assert!(q.clear_available && !q.available());
+        (plan, q)
+    }
+
+    /// Stop after Open so tests can interleave a notification with
+    /// the catalog reply that normally comes next.
+    fn before_catalog(text: Option<String>) -> (LaunchPlan, Query) {
+        let plan = LaunchPlan {
+            initial_prompt: text,
+            conversation: None,
+            ..fixture_plan()
+        };
+        let mut out = Effects::observed(10);
+        let mut q = Query::new(1, "/bin/claude".into(), "/global".into());
+        if plan.initial_prompt.is_some() {
+            q.set_initial_id("launch".into());
+        }
+        q.begin(&plan, &mut out);
+        assert_eq!(out.outbound.len(), 1);
+        let out = step(&mut q, &plan, json!({"type":"loaded","version":"0.3.354"}));
+        assert_eq!(out.outbound.len(), 1);
+        let open: Value = serde_json::from_slice(&out.outbound[0].bytes).unwrap();
+        assert_eq!(open["session"], q.session);
+        (plan, q)
+    }
+
+    /// A compatible catalog that would normally trigger an auto request.
+    fn catalog() -> Value {
+        json!({"type":"catalog","version":"2.1.354","hooks":true,"clear":true,
+            "active":"m","models":[{"value":"pro","resolvedModel":"m","supportsAutoMode":true,"supportedEffortLevels":["high"]}]})
+    }
+
+    /// An early init must survive adoption. A catalog that disagrees
+    /// must fail before even the next setup write.
+    #[farhelm_testtrace::test]
+    fn early_init_binds_catalog() {
+        let (plan, mut q) = before_catalog(None);
+        let init = json!({"type":"event","event":{"type":"system","subtype":"init",
+            "session_id":q.session,"cwd":plan.cwd,"model":"other","permissionMode":"auto"}});
+        assert!(step(&mut q, &plan, init).is_empty());
+        assert_eq!(q.first_model.as_deref(), Some("other"));
+        let mut q = restore(&q);
+        assert!(step(&mut q, &plan, catalog()).outbound.is_empty());
+        assert_eq!(q.failure.as_deref(), Some(MODEL));
+    }
+
+    /// Simulate just the driver portion of adoption, without a host.
+    fn restore(q: &Query) -> Query {
+        let mut saved: Query = serde_json::from_slice(&serde_json::to_vec(q).unwrap()).unwrap();
+        saved.queue.restore().unwrap();
+        saved
+    }
+
+    /// The catalog can change while authorization is outstanding.
+    /// A later Mode reply must neither undo that change nor reopen the Query.
+    #[farhelm_testtrace::test]
+    fn adopt_during_setup_and_during_prompt() {
+        let (plan, mut q) = opening();
+        let session = q.session.clone();
+        let change = json!({"type":"event","event":{"type":"system","subtype":"commands_changed","session_id":session,"clear":false}});
+        assert!(step(&mut q, &plan, change).outbound.is_empty());
+        let mut q = restore(&q);
+        assert_eq!(q.deadline(), Some(60_030));
+        let mode = json!({"type":"mode","mode":"auto","refused":false});
+        assert!(step(&mut q, &plan, mode).outbound.is_empty());
+        assert!(q.available() && !q.clear_available && !q.confirmed);
+        let prompt = QueuedPrompt {
+            prompt_id: Some("local".into()),
+            text: "hello".into(),
+            attachments: vec![],
+            recordings: vec![],
+            intent: Default::default(),
+            steer_turn: None,
+        };
+        let mut out = Effects::observed(40);
+        q.dispatch(&prompt, 40, &mut out).unwrap();
+        assert_eq!(out.outbound.len(), 1);
+        let send: Value = serde_json::from_slice(&out.outbound[0].bytes).unwrap();
+        assert_eq!(send["session"], session);
+        let mut q = restore(&q);
+        assert!(!q.available() && !q.confirmed);
+        let result = json!({"type":"event","event":{"type":"result","session_id":session,"result_index":0,
+            "queued_turn_count":0,"user_message_uuid":send["id"],"subtype":"success","is_error":false}});
+        let out = step(&mut q, &plan, result);
+        assert_eq!(out.read_prompts, ["local"]);
+        assert!(out.outbound.is_empty() && q.confirmed && q.available());
+    }
+
+    /// A delayed success can't authorize input after expiry, including
+    /// when the replacement supervisor receives it.
+    #[farhelm_testtrace::test]
+    fn timeout_is_terminal() {
+        let (plan, mut q) = opening();
+        q.expire(60_030, &mut Effects::default());
+        let mut q = restore(&q);
+        let out = step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        assert!(out.outbound.is_empty() && !q.available());
+        assert_eq!(q.failure.as_deref(), Some(TIMEOUT));
+        assert_eq!(q.deadline(), None);
+    }
+
+    /// A replacement supervisor must refuse a different resume
+    /// target or a prompt paired with the wrong SDK input.
+    #[farhelm_testtrace::test]
+    fn restore_checks_session_and_prompt_links() {
+        use crate::direct_agent::prompts::{PromptRecord, PromptState};
+        let (mut plan, mut q) = start(Some("first".into()));
+        let mut record = PromptRecord::new("prior".into());
+        record.accept("launch".into(), 0);
+        record.accept("next".into(), 1);
+        q.input(send("next"), 20, &mut Effects::default()).unwrap();
+        q.validate(&plan, &record).unwrap();
+        let mut reversed = record.clone();
+        reversed.entries.reverse();
+        assert!(restore(&q).validate(&plan, &reversed).is_err());
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        assert_eq!(q.prompt_turn("launch"), Some(1));
+        record.change("launch", PromptState::Sent, 2);
+        restore(&q).validate(&plan, &record).unwrap();
+        let mut saved = q.save();
+        saved["turns"]["open"]["submission"]["sdk"] = uuid::Uuid::new_v4().to_string().into();
+        let mut wrong: Query = serde_json::from_value(saved).unwrap();
+        assert!(wrong.validate(&plan, &record).is_err());
+        plan.restart = true;
+        plan.conversation = Some(uuid::Uuid::new_v4().to_string());
+        assert!(q.validate(&plan, &record).is_err());
+    }
+
+    /// A mode change can arrive before Claude emits output for a turn.
+    /// Waiting for that output could leave work running without a check.
+    #[farhelm_testtrace::test]
+    fn conflict_before_first_turn() {
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        assert!(q.available());
+        let status = json!({"type":"event","event":{"type":"system","subtype":"status","session_id":q.session,"permissionMode":"default"}});
+        let out = step(&mut q, &plan, status.clone());
+        assert_eq!(out.outbound.len(), 1);
+        assert_eq!(out.outbound[0].kind, OutboundKind::Cancel);
+        assert!(step(&mut q, &plan, status).outbound.is_empty());
+        assert!(!q.yolo_latched && !q.available());
+    }
+
+    /// An actual switch to bypass must survive the error and
+    /// adoption. Repeated status messages can't send two interrupts.
+    #[farhelm_testtrace::test]
+    fn guarded_conflict_interrupts_once() {
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        let session = q.session.clone();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"event","event":{"type":"assistant","session_id":session}}),
+        );
+        assert!(q.turns.active().is_some());
+        let status = json!({"type":"event","event":{"type":"system","subtype":"status","session_id":session,"permissionMode":"bypassPermissions"}});
+        let out = step(&mut q, &plan, status.clone());
+        assert!(out.withdraw_unsent);
+        assert_eq!(out.outbound.len(), 1);
+        assert_eq!(out.outbound[0].kind, OutboundKind::Cancel);
+        let mut q = restore(&q);
+        assert!(step(&mut q, &plan, status).outbound.is_empty());
+        assert_eq!(q.failure.as_deref(), Some(MODE));
+        assert!(q.yolo_latched && !q.available());
+    }
 }
