@@ -115,11 +115,11 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
   that use them (into Farhelm's own state there).
 - R-4Z3DG: Farhelm never reads credentials out of any agent configuration, proxies them, logs them or passes them as
   command-line arguments.
-- R-8SJ0X: On managed Claude Code launches and restarts with a delivered API endpoint, Farhelm sets the base URL and
-  token from the same selection after login shell startup, immediately before launching the configured command. This
-  assumes startup preserves Farhelm's private variables (R-H0FBP). If startup clears the handoff, warn and launch
-  without `ANTHROPIC_AUTH_TOKEN`. Host settings and the recipe editor warn that Claude Code's own settings can still
-  interfere. Allow launch and leave manual terminal commands alone. Other conflicts with image or host credentials
+- R-8SJ0X: On Claude Code and Claude (Farhelm) launches and restarts with a delivered API endpoint, Farhelm sets the
+  base URL and token from the same selection after login shell startup, immediately before launching the configured
+  command. This assumes startup preserves Farhelm's private variables (R-H0FBP). If startup clears the handoff, warn and
+  launch without `ANTHROPIC_AUTH_TOKEN`. Host settings and the recipe editor warn that Claude Code's own settings can
+  still interfere. Allow launch and leave manual terminal commands alone. Other conflicts with image or host credentials
   remain undefined.
 - R-T0N58: Credentials in image and user settings belong to the image or user: an unstamped Codex bearer, custom headers
   and helpers stay in place.
@@ -508,6 +508,9 @@ Claude Code launch or Restart with a delivered endpoint, Farhelm reapplies both 
 same selection read for that launch (R-MQEMM, R-ZCNA5), including the placeholder for a tokenless endpoint. Otherwise a
 startup file setting just the URL could redirect the selected token.
 
+Claude (Farhelm) uses the same handoff on ordinary SSH hosts. The adapter inherits the pair and passes it on to Claude
+Code. With None selected, Farhelm leaves the host's Claude configuration alone.
+
 As elsewhere, Farhelm trusts the user's shell setup (R-H0FBP). If it clears the private handoff, Farhelm warns and
 launches without `ANTHROPIC_AUTH_TOKEN` rather than pairing a surviving token with an unknown address. A wrapper or a
 command's own Bash startup can still change the environment after the handoff (R-V1J5W).
@@ -519,6 +522,7 @@ with credentials for the same agent in the image or host configuration have unde
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_creates.rs::claude_endpoint_survives_shell_startup_and_refreshes_on_restart,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::both_claude_launches_stage_only_a_selected_endpoint,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::the_claude_endpoint_warns_about_conflicting_settings,
 test:crates/gui/farhelm-gui/src/settings/recipe_credential_tests.rs::the_recipe_warns_about_conflicting_claude_settings,
 review

@@ -1191,11 +1191,13 @@ fn every_agent_type_is_discoverable() {
     let harnesses = draft.rows("harness:");
     assert_eq!(harnesses.len(), LaunchHarness::BUILT_INS.len());
     assert!(draft.rows("harness:cursor").is_empty());
-    assert!(harnesses.windows(2).any(|pair| {
-        pair == [
-            Row::Harness(LaunchHarness::Claude),
-            Row::Harness(LaunchHarness::Antigravity),
-        ]
+    assert!(harnesses.windows(3).any(|group| {
+        group
+            == [
+                Row::Harness(LaunchHarness::Claude),
+                Row::Harness(LaunchHarness::ClaudeDirect),
+                Row::Harness(LaunchHarness::Antigravity),
+            ]
     }));
     assert_eq!(draft.rows("omp"), vec![Row::Harness(LaunchHarness::Omp)]);
     assert_eq!(
@@ -1246,10 +1248,11 @@ fn rows_are_grouped_and_the_exact_word_is_preselected() {
         claude.rows,
         vec![
             Row::Harness(LaunchHarness::Claude),
+            Row::Harness(LaunchHarness::ClaudeDirect),
             model("claude", LaunchHarness::Claude)
         ]
     );
-    assert_eq!(claude.default, 1);
+    assert_eq!(claude.default, 2);
 
     let partial = Draft::agent(None).search("c");
     assert!(partial.rows.len() > 1);
@@ -1445,7 +1448,7 @@ fn a_bare_label_lists_its_whole_kind() {
 
 /// Direct agents say who draws their interface in parentheses, and people keep Farhelm's own checkouts in folders
 /// named after it (R-EYQVX). With an editable folder, `helm` preselects a matching saved folder or, failing that,
-/// a setup in a matching folder. Both agents come last, even for `h` which also matches Bash and Zsh in their own
+/// a setup in a matching folder. All three agents come last, even for `h` which also matches Bash and Zsh in their own
 /// group. Without a folder or setup, `farhelm` picks the first direct agent, as `harness:farhelm` always does.
 #[test]
 fn an_agent_found_only_in_parentheses_ranks_below_folders_and_setups() {
@@ -1470,6 +1473,7 @@ fn an_agent_found_only_in_parentheses_ranks_below_folders_and_setups() {
             saved.clone(),
             recent(entry.clone()),
             agent.clone(),
+            Row::Harness(LaunchHarness::ClaudeDirect),
             other.clone()
         ]
     );
@@ -1482,6 +1486,7 @@ fn an_agent_found_only_in_parentheses_ranks_below_folders_and_setups() {
             saved,
             recent(entry.clone()),
             agent.clone(),
+            Row::Harness(LaunchHarness::ClaudeDirect),
             other.clone(),
         ]
     );
@@ -1498,6 +1503,7 @@ fn an_agent_found_only_in_parentheses_ranks_below_folders_and_setups() {
         draft.rows("harness:h"),
         [
             agent.clone(),
+            Row::Harness(LaunchHarness::ClaudeDirect),
             other,
             Row::Harness(LaunchHarness::Bash),
             Row::Harness(LaunchHarness::Zsh),
@@ -1782,6 +1788,7 @@ fn recent_setups_match_their_place_agent_and_model() {
         draft.rows("clau"),
         vec![
             Row::Harness(LaunchHarness::Claude),
+            Row::Harness(LaunchHarness::ClaudeDirect),
             model("claude", LaunchHarness::Claude),
             recent(claude),
         ]

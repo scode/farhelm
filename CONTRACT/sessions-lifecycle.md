@@ -81,8 +81,7 @@ the environments-sandbox-sessions and environments-containers parts.
 
 **Restart with**
 
-- R-XF9CS: Restart with opens the launcher in restart mode, editing only launch settings and the conversation before
-  resuming.
+- R-XF9CS: Restart with edits launch settings and, where supported, the conversation before resuming.
 - R-2YBBH: Restart with holds launch kind, agent type, host, folder or destination, session name and initial prompt;
   held agent type, host and folder stay visible. The mode explanation and accessible dialog title identify the session
   (R-9JKB8).
@@ -95,7 +94,7 @@ the environments-sandbox-sessions and environments-containers parts.
   R-QHC43), marks edited fields, and keeps its primary action inactive until a setting changes or a conversation is
   entered.
 - R-0B625: An agent launch with a stored resume command, or a protocol-resumable direct launch, offers Restart with even
-  without a captured conversation, then requiring a conversation (registration rules in detail). A launch that selected
+  without a captured conversation if it accepts a named one. Claude (Farhelm) requires capture. A launch that selected
   old Grok never offers Restart with, even for a named conversation.
 - R-V600X: The Restart with action reads "Restart", or "Stop and restart" while the shown agent is working, including in
   the background. The launcher's ordinary controls and rules apply.
@@ -440,9 +439,11 @@ enforced_by: test:crates/farhelm-supervisor/src/service/sweep.rs::a_sigterm_igno
 
 Restart with opens the session launcher in restart mode before resuming the session's own or a user-named conversation.
 For an agent launch it edits model, effort, permissions, wrapper prefix and conversation; for a command launch, command,
-resume command and YOLO assertion. What Restart with may never change is R-2S4A6.
+resume command and YOLO assertion. Claude (Farhelm) keeps the captured conversation and offers no ID field. What Restart
+with may never change is R-2S4A6.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_marks_an_edited_command,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::claude_restart_with_requires_capture_and_never_asks_for_an_id,
 review
 
 ### R-2YBBH: What Restart with holds
@@ -497,20 +498,23 @@ For Codex (Farhelm), explain that the ID must be one Farhelm saved for Codex (Fa
 the user to stop any other session using it first. The same capture and goal checks apply with or without an explicit ID
 (R-93YG7, R-D5TWK).
 
-For an agent launch other than old Grok with a stored resume command, or a directly integrated agent's launch that
-resumes over its protocol, Restart with is available even without a captured conversation; its conversation field is
-then required and explains why. A registered custom agent also needs a current registration that supports resumption.
-The editor can open on the saved resume command while the registration list is loading or unreadable: it keeps the
-required conversation field visible, explains the wait beside it, and holds Restart until it has a usable entry. A known
-deletion of the registration, or its loss of resumption, explains why Restart is unavailable and removes the
-conversation requirement. For a deletion the explanation names the exact required ID, escaped per R-07RYQ. For an Agent
-tab session it also says **Supports session resumption** must be on. A Command tab session uses its own resume command
-(R-XR5J9).
+Claude (Farhelm) requires a confirmed conversation. Until then, explain why Restart with is unavailable and suggest
+starting a new session to keep the history.
+
+For other agent launches except old Grok, a stored resume command or protocol support for resumption makes Restart with
+available even without a captured conversation. Its conversation field is then required and explains why. A registered
+custom agent also needs a current registration that supports resumption. The editor can open on the saved resume command
+while the registration list is loading or unreadable: it keeps the required conversation field visible, explains the
+wait beside it, and holds Restart until it has a usable entry. A known deletion of the registration, or its loss of
+resumption, explains why Restart is unavailable and removes the conversation requirement. For a deletion the explanation
+names the exact required ID, escaped per R-07RYQ. For an Agent tab session it also says **Supports session resumption**
+must be on. A Command tab session uses its own resume command (R-XR5J9).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::unread_custom_registration_keeps_the_required_restart_conversation_visible,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::old_grok_recovery_explains_both_restart_refusals,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::disabling_custom_resumption_updates_restart_with,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::claude_restart_with_requires_capture_and_never_asks_for_an_id,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_requires_a_conversation_while_none_can_be_resumed,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_needs_no_conversation_once_it_can_resume,
 test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::restart_with_is_offered_for_a_directly_integrated_launch

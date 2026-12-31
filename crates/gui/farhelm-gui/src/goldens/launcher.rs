@@ -1533,7 +1533,11 @@ fn open_shell_wrapper(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if !click_control(window, cx, "launcher-more-options") {
+    // An extra row of agent chips can put the button behind the pinned
+    // footer. A layout position alone doesn't mean the click will reach it.
+    if !reveal_launcher_row("launcher-more-options", window, cx)
+        || !click_control(window, cx, "launcher-more-options")
+    {
         state.after.set(Some(open_shell_wrapper));
     } else if launcher_scene(state) == LauncherScene::ShellWrapper {
         state.hover.set(Some("launcher-wrapper"));
@@ -1542,42 +1546,53 @@ fn open_shell_wrapper(
     }
 }
 
-/// The expanded options extend beyond the pinned footer. Scroll just enough to show the wrapper and the named start.
+/// Scroll only far enough to clear the footer so earlier choices stay in
+/// the picture. After a scroll the caller must wait for fresh hit targets.
+fn reveal_launcher_row(id: &str, window: &mut Window, cx: &mut App) -> bool {
+    let nodes = window.driver_nodes();
+    let node = |id: &str| nodes.iter().find(|n| n.element_id.as_deref() == Some(id));
+    let (Some(body), Some(row)) = (node("launcher-body"), node(id)) else {
+        return false;
+    };
+    let body = body.visible_bounds;
+    let beyond = row.bounds.bottom() - body.bottom();
+    if beyond <= px(1.) {
+        return true;
+    }
+    window.dispatch_event(
+        gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+            position: point(body.left() + px(8.), body.center().y),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), -beyond - px(12.))),
+            ..Default::default()
+        }),
+        cx,
+    );
+    false
+}
+
+/// Keep the long catalog name legible above the expanded wrapper and named start.
 fn reveal_custom_wrapper(
     _: &Entity<SessionList>,
     state: &SceneState,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let nodes = window.driver_nodes();
-    let bounds = |id| {
-        nodes
-            .iter()
-            .find(|node| node.element_id.as_deref() == Some(id))
-            .map(|node| node.bounds)
-    };
-    let (Some(body), Some(wrapper)) = (bounds("launcher-body"), bounds("launcher-wrapper-row"))
-    else {
+    if !reveal_launcher_row("launcher-wrapper-row", window, cx) {
         state.after.set(Some(reveal_custom_wrapper));
         return;
-    };
+    }
+    let nodes = window.driver_nodes();
+    let body = nodes
+        .iter()
+        .find(|n| n.element_id.as_deref() == Some("launcher-body"))
+        .unwrap()
+        .visible_bounds;
     let name = texts_within(nodes, "launcher-custom-name-acme-code");
     assert!(
         name.iter()
             .any(|line| line.text.ends_with('…') && line.bounds.right() <= body.right()),
         "the catalog name must fit inside the launcher with an ellipsis: {name:?}"
     );
-    let beyond = wrapper.bottom() + px(12.) - body.bottom();
-    if beyond > px(1.) {
-        window.dispatch_event(
-            gpui::PlatformInput::Scroll(gpui::ScrollEvent {
-                position: point(body.left() + px(8.), body.center().y),
-                delta: gpui::ScrollDelta::Pixels(point(px(0.), -beyond)),
-                ..Default::default()
-            }),
-            cx,
-        );
-    }
 }
 
 /// Pick Claude through the same control a user would press, so the summary depends on the helm's saved preference.

@@ -847,5 +847,13 @@ cited rule; nothing here is a current rule.
   Cancellation, lost output and exit withdraw pending requests. See the settled choices in plan `claude-conversation`.
 - 2026-12-29 (R-FW5K0) The maintainer approved only supported root Claude forms with unique question texts. A tool
   approval can't stand in for an answer. See the settled choices in plan `claude-conversation`.
+- 2026-12-30 (R-A6JEC, R-ANTM3, R-3CZP5) The maintainer chose native auto for Guarded Claude (Farhelm). Verify model
+  support and SDK acceptance before input. Only explicit YOLO requests bypass. A conflicting report halts prompts and
+  approvals, interrupts once and warns that work may continue. Unknown risk warrants caution without latching a reported
+  bypass.
 - 2026-12-30 (R-A6JEC) Plan `claude-conversation` requires a fresh Claude Code preset. A recorded system prompt can
   preserve Farhelm's instructions after the user turns them off and restarts the session.
+- 2026-12-30 (R-FW5K0) The maintainer requested Claude multi-select questions using the pane's existing checkboxes. The
+  SDK accepts a single string per question, even when more than one box is checked.
+- 2026-12-30 (R-S4ME6) The SDK's perTaskStopAffordance tells Claude that the user can stop tasks individually. The pane
+  has no such controls. Leaving it unset still doesn't guarantee that an interrupt ends a background command.

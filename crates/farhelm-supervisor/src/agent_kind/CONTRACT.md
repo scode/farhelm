@@ -100,8 +100,8 @@ run. The map of where each per-harness answer lives is the module docs of
 - R-Y307A: A Goose resume carries no reporter argument, because Goose persists its reporter in the conversation;
   `FARHELM_GOOSE_REPORTER_ENABLED` switches that reporter through the environment, R-SRHNS's one named exception.
 - R-1555T: A custom agent uses the generic screen reader and gets no injected arguments or hook assets.
-- R-A2G8C: The stored workspace-trust choice is applied to Claude launches by the supervisor's launch shim, as a
-  best-effort settings edit.
+- R-A2G8C: The stored workspace-trust choice is applied to terminal Claude launches by the supervisor's launch shim as a
+  best-effort settings edit. For Claude (Farhelm), require current trust and make no edit (R-83Q6H).
 
 **What running sessions hold across versions**
 
@@ -133,8 +133,8 @@ run. The map of where each per-harness answer lives is the module docs of
 
 **Claude workspace trust**
 
-- R-A1G8J: The Claude trust edit is skipped, with a terminal notice giving the reason, when `HOME` is unusable or a
-  nonempty `CLAUDE_CONFIG_DIR` is relative; the launch continues.
+- R-A1G8J: The terminal Claude trust edit is skipped, with a terminal notice giving the reason, when `HOME` is unusable
+  or a nonempty `CLAUDE_CONFIG_DIR` is relative; the launch continues.
 
 ## Rules
 
@@ -222,8 +222,9 @@ enforced_by: review
 
 ### R-A2G8C: The shim applies the stored trust choice
 
-The edit is the Claude trust edit in `crates/farhelm-supervisor/src/agent_kind/claude/trust.rs`; how it is frozen into
-the launch is R-R9Z44.
+The edit applies only to terminal Claude. Claude (Farhelm) requires current trust and makes no edit (R-83Q6H). The
+terminal edit lives in `crates/farhelm-supervisor/src/agent_kind/claude/trust.rs`; how it is frozen into the launch is
+R-R9Z44.
 
 enforced_by: test:crates/farhelm-supervisor/src/launch.rs::plain_claude_launch_applies_saved_workspace_trust_before_exec
 
@@ -313,9 +314,9 @@ test:crates/farhelm-supervisor/src/agent_kind/mod.rs::prompt_strategies_pin_the_
 
 ### R-A1G8J: When the Claude trust edit is skipped
 
-Beyond R-AMEWY: an unset, empty, relative or unresolvable `HOME` skips the edit, even when `CLAUDE_CONFIG_DIR` is set. A
-nonempty `CLAUDE_CONFIG_DIR` must also be absolute, or the edit is skipped. In each skip case the terminal notice gives
-the reason and the shim continues the launch.
+For terminal Claude (R-AMEWY), an unset, empty, relative or unresolvable `HOME` skips the edit, even when
+`CLAUDE_CONFIG_DIR` is set. A nonempty `CLAUDE_CONFIG_DIR` must also be absolute, or the edit is skipped. In each skip
+case the terminal notice gives the reason and the shim continues the launch.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::trust_environment_rejects_unset_empty_and_relative_home,

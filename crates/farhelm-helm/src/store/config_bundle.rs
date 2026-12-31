@@ -465,6 +465,7 @@ const PREFERENCE_COLUMNS: &[(&str, Column)] = &[
     ("voice_shortcut", Carried),
     ("voice_preamble", Carried),
     ("voice_input_device_uid", Reset("NULL")),
+    ("allow_claude_direct", Reset("NULL")),
 ];
 
 /// How a configuration bundle treats one registry row.
@@ -3743,6 +3744,7 @@ fn write_preferences(tx: &Transaction<'_>, preferences: Preferences) -> Result<(
         remembered_workspace_trust: _,
         // Each machine consents for itself (R-NM54E); reset below.
         tunnel_consent: _,
+        allow_claude_direct: _,
         // Lives on the custom agent rows, imported with them.
         remembered_custom_wrapper_prefixes: _,
         // Portable.
@@ -5395,6 +5397,58 @@ mod tests {
         );
     }
 
+    /// Consent belongs to the destination even if someone edits the
+    /// exported database to put the source's choice back in.
+    #[farhelm_testtrace::test]
+    async fn claude_direct_consent_never_travels() {
+        let (_dir, source) = store().await;
+        populate_source(&source);
+        for enabled in [true, false] {
+            assert_eq!(
+                source
+                    .conn
+                    .lock()
+                    .execute("UPDATE preferences SET allow_claude_direct = ?1", [enabled])
+                    .unwrap(),
+                1
+            );
+            let bundle = source
+                .export_config_bundle(ExportConfigRequest::default())
+                .await
+                .unwrap();
+            let edited = rewrite(&bundle.bytes, |conn, _| {
+                let exported: Option<bool> = conn
+                    .query_row("SELECT allow_claude_direct FROM preferences", [], |row| {
+                        row.get(0)
+                    })
+                    .unwrap();
+                assert_eq!(exported, None);
+                assert_eq!(
+                    conn.execute("UPDATE preferences SET allow_claude_direct = ?1", [enabled])
+                        .unwrap(),
+                    1
+                );
+            });
+            let dest = destination(Some("dest-identity")).await;
+            assert_eq!(
+                dest.store
+                    .conn
+                    .lock()
+                    .execute(
+                        "UPDATE preferences SET allow_claude_direct = ?1",
+                        [!enabled]
+                    )
+                    .unwrap(),
+                1
+            );
+            import(&dest.store, &edited).await;
+            assert_eq!(
+                dest.store.preferences().await.unwrap().allow_claude_direct,
+                Some(!enabled)
+            );
+        }
+    }
+
     /// Why: host references are row IDs, which differ on every machine; a
     /// reference left on the source's number could point at an unrelated
     /// destination host.
@@ -6389,6 +6443,7 @@ mod tests {
         let older = rewrite(&bundle.bytes, |conn, manifest| {
             conn.execute_batch(
                 "ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
+                 ALTER TABLE preferences DROP COLUMN allow_claude_direct;
                  ALTER TABLE preferences DROP COLUMN voice_preamble;
                  ALTER TABLE preferences DROP COLUMN voice_shortcut;
                  ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;

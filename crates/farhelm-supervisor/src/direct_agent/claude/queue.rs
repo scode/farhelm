@@ -40,9 +40,14 @@ impl Query {
                 intent,
                 steer_turn,
             } => {
+                if self.clearing.as_ref().is_some_and(|c| c.deadline.is_none()) {
+                    return Err(
+                        "Wait for Claude to confirm Clear before sending another message.".into(),
+                    );
+                }
                 if !recordings.is_empty() || steer_turn.is_some() {
                     return Err(
-                        "Claude doesn't support recordings or sending during a turn.".into(),
+                        "Claude (Farhelm) doesn't support voice recordings or sending prompts mid-turn.".into(),
                     );
                 }
                 let prompt = QueuedPrompt {
@@ -85,7 +90,7 @@ impl Query {
                 }
                 self.requests.submit(&request_id, &content, out)
             }
-            Input::NewConversation => Err("Claude isn't accepting that input.".into()),
+            Input::NewConversation => self.start_clear(now, out),
         }
     }
 
@@ -159,7 +164,7 @@ impl Query {
                 self.queue
                     .drop_first(DIRECT_AGENT_MAX_QUEUED_PROMPTS)
                     .into_iter()
-                    .map(|prompt| (prompt, "the Claude session ended".into())),
+                    .map(|prompt| (prompt, "Claude couldn't take this message".into())),
             );
             self.changed(None, out);
         }

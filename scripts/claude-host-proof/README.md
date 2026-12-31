@@ -1,8 +1,34 @@
-# One Write across a lost reader
+# Claude across a disconnect
+
+## Replace the supervisor
+
+Opt in with `python3 -B scripts/claude-host-proof/run.py --driver`. Use the Linux setup below. This also downloads a
+pinned Node executable. Run only through the wrapper. The ignored Rust test uses paths private to the container.
+
+The first supervisor creates a Guarded session and exits while a Write waits for approval. Its replacement loads the
+session, denies that request on the same host, approves a separate Write and submits two choices on a question. The
+provider checks the denial and the answer. Only the approved file should exist. The next two prompts exercise the stop
+request the pane sends on Escape, first during another Write approval and then with a background Bash command running.
+The command must echo a byte sent after the turn was cancelled. Closing the socket lets it finish. The session must
+return to idle. A Restart without a checked launch must leave the CLI running. Stop must then end both the adapter and
+the CLI. On cold Restart the fourth prompt sends `/clear` as ordinary text. The provider must receive that literal
+prompt with the first exchange in its history. The pane must receive the answer under the original Claude session ID.
+Then the explicit Clear action must withdraw that ID. Restart must refuse before the next prompt. The fifth prompt
+reaches the provider without the old history and gets an answer under a new session ID on the same adapter. After
+another Stop and Restart, the sixth prompt must include the fifth exchange and none of the earlier ones. It starts
+another background command. The test pauses the adapter, sends Clear and reconnects to the host while Clear is pending.
+After the reset the pane must warn about the running command and the command must still answer.
+
+This uses the production launch shim, host, Rust driver, Node adapter, SDK and CLI. The supervisor gets a trusted
+selection directly. The login shell supplies a disposable profile and a loopback endpoint. A stand-in for `npm root -g`
+points to the staged SDK. Explicit ask rules exercise the callbacks without a live classifier. The test disables systemd
+scopes and doesn't exercise the helm, desktop or account setup.
+
+## Replace the host client
 
 This developer fixture asks a local Messages endpoint for one Write and denies it. It uses a dummy API key. It cannot
 show whether a subscription is eligible, how a request would be billed or what a classifier would decide. A subscription
-launch would have to refuse these endpoint and credential overrides.
+account isn't involved in either test.
 
 From the checkout root, opt in with `python3 -B scripts/run-harness-drift.py --claude-host-proof`. Use Linux x86_64 with
 rootless Podman, a Rust build environment and Python 3.11 or later. Setup builds the checkout's client and Farhelm and
@@ -31,7 +57,7 @@ platform is unverified. An ignored test in the ordinary suite tells you nothing 
 The test checks that initialization sent no prompt, waits for the callback, checkpoints its identity, drops the client
 and attaches a replacement to the same host. Only the replacement denies the Write. The provider must see one prompt and
 one denial as a tool error. The file must be absent. The helper stays alive throughout. This says nothing about cold
-resume or a future supervisor driver.
+resume or the supervisor driver.
 
 The scripted peer also holds a child decision through a split frame, input backpressure and lost receipts. It records
 effects independently so the client can distinguish a pipe write from an applied answer. The helper limits each line to

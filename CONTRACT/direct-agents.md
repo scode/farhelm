@@ -1,14 +1,15 @@
 +++
 kind = "area"
-scope = "Experimental directly integrated agents (Antigravity (Farhelm) and Codex (Farhelm)): experimental marking (prominent in the launcher, quiet in open sessions), the terminal-styled direct-agent surface and its ask bar, startup and readiness, prompt queue and copy, escaping, host-side durability, the bounded journal and its gap notice, the transcript after exit, shell tabs beside it"
+scope = "Experimental directly integrated agents (Antigravity (Farhelm), Claude (Farhelm) and Codex (Farhelm)): experimental marking (prominent in the launcher, quiet in open sessions), the terminal-styled direct-agent surface and its ask bar, startup and readiness, prompt queue and copy, escaping, host-side durability, the bounded journal and its gap notice, the transcript after exit, shell tabs beside it"
 +++
 
 # Directly integrated agents
 
-For Antigravity (Farhelm) and Codex (Farhelm), Farhelm speaks the agent's protocol and draws a terminal-styled
-transcript with a local prompt editor. Both are experimental. Their launch choices are in the harness-antigravity and
-harness-codex parts. Raw terminal mode stays the primary way to run every agent (R-B9WN9). The launch-agent-options,
-session-creation and agent-cli-launch parts cover launching them. Their alerts are in notifications-alerts.
+For Antigravity (Farhelm), Claude (Farhelm) and Codex (Farhelm), Farhelm speaks the agent's protocol and draws a
+terminal-styled transcript with a local prompt editor. All three are experimental. Their launch choices are in the
+harness-antigravity, harness-claude and harness-codex parts. Raw terminal mode stays the primary way to run every agent
+(R-B9WN9). The launch-agent-options, session-creation and agent-cli-launch parts cover launching them. Their alerts are
+in notifications-alerts.
 
 ## Summary
 
@@ -126,7 +127,8 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   prompt shown, with its available attachments, into an empty editable editor or otherwise into prompt history. A newer
   prompt of the user's own still on its way comes first. Escape takes it back if waiting and stops its turn if running.
   Skip prompts already asked for on this attachment. With none, Escape stops the agent, whatever the editor holds and
-  also while a form waits, one action per fresh press (`Ctrl+C` and edge cases in detail). A stop or take-back
+  also while a form waits, one action per fresh press (`Ctrl+C` and edge cases in detail). Interrupting Claude (Farhelm)
+  can stop background agents but can leave commands running. Use Stop to end the session. A stop or take-back
   interrupted by a reconnect leaves a note if the refreshed session doesn't show that it worked. The note stays until
   the user acts or the session shows otherwise. Nothing is retried (exceptions in R-A70GF). When Escape or Ctrl+C tries
   to stop work while disconnected, say this press did not stop the agent. Send nothing and never retry it. Keep any
@@ -929,6 +931,10 @@ permission request shown, or gives up on a setting change or a `/clear` that the
 stays as it is throughout. Holding `Esc` or Ctrl+C in the editor acts once: each prompt taken back, draft cleared or
 turn cancelled needs a press of its own, while copying and typing keep their repeats.
 
+In Claude (Farhelm), interrupting a turn also asks Claude to stop background work. Claude can stop background agents and
+workflows while leaving a Bash command running. Keep showing work Claude still reports, even after the turn ends. There
+is no separate stop button for each task. To end the session and its commands, use Stop.
+
 The built-in `/clear` leaves the queue alone (R-QHC43). While it waits for a new conversation, the app holds the user's
 messages, shown as `sending…`. Escape can take them back here too. They go to the new conversation in order or come
 back, never to the old one. Closing the app loses them. Once the agent names the new conversation, messages can wait on
@@ -963,6 +969,7 @@ enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::replace_allows_stopping_from_an_empty_editor,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::replace_keeps_the_draft_copyable_without_sending_or_stopping,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::replace_restores_the_draft_set_aside_for_history,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::isolated_claude_driver,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::wrapped_rows_take_the_arrows_after_moving_or_editing_a_recalled_prompt,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::consecutive_history_steps_restore_the_drafts_directional_selections,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::offline_stop_is_separate_from_a_stop_in_flight,

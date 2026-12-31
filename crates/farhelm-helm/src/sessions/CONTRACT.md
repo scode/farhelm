@@ -2,7 +2,7 @@
 summary = "Session routes and per-session byte paths: owner routing with uniform refusal, create (managed checkouts, one-time initial prompt), Restart with, Replace, Delete, best-effort recording of mutation results, browse-directory; the terminal WebSocket relay, attachment uploads, file stat/download/save/open, and desktop loopback tunnel listeners with consent."
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-helm/src/ui_channel","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy"]
 wire_depends = ["crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep"]
-implements = ["session-creation","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","checkouts","terminal-core","attachments","file-links","open-url-and-tunnels","session-identity","host-operation-waits","session-list","notifications-notices","session-view","environments-sandbox-sessions","session-status-row","helm-connection","direct-agents","notifications-alerts","harness-codex","harness-cursor","harness-grok","agent-integration","launcher-flow","launch-agent-options","environments-containers","agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","durability-and-upgrades","security"]
+implements = ["session-creation","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","checkouts","terminal-core","attachments","file-links","open-url-and-tunnels","session-identity","host-operation-waits","session-list","notifications-notices","session-view","environments-sandbox-sessions","session-status-row","helm-connection","direct-agents","notifications-alerts","harness-codex","harness-claude","harness-cursor","harness-grok","agent-integration","launcher-flow","launch-agent-options","environments-containers","agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","durability-and-upgrades","security"]
 implements_rules = ["R-H3RQE","R-XTWEW","R-655AB","R-S3KCS","R-SD8RV","R-9AFPY","R-JWFRY","R-NEN0F","R-1TMAS","R-W9PAV","R-PEVNX","R-H4WEE","R-9BKQW","R-Z6GFB","R-A2RY0"]
 mixed = ["crates/farhelm-helm/src/sessions"]
 
@@ -102,7 +102,9 @@ The merged list and the viewer marks are the session list module's.
 - R-33B77: The final create dispatch reads hook-setup consent from the resolved launch kind; Restart sends both choices
   and the supervisor uses only the session's own kind's.
 - R-F2SRF: An agent-requested fresh checkout keeps the trust choice shown on its approval card through dispatch and any
-  environment startup.
+  environment startup. Revocation can still refuse Claude (Farhelm) (R-MGFDA).
+- R-MGFDA: Claude (Farhelm) starts only locally or on ordinary SSH hosts. Require current enablement and Claude folder
+  trust before approval and again before launch, including retries, Restart and Replace. Never upgrade a card.
 - R-B2QVC: Plain HTTP Stop refuses ineligible session-owned hosts with 409 after routing checks (R-WC0FH). All three
   Stop routes default to protecting tabs and allowing agent stop, and reject ended-agent plus failed-run together.
   Grouped Stop and suspend checks every request before the first Stop. Desktop sends explicit tab, exit and work guards
@@ -118,8 +120,8 @@ The merged list and the viewer marks are the session list module's.
 - R-P28Q5: The helm routes each trash request to one connected supervisor after checking host incarnation, and keeps no
   archive listing cache.
 - R-58387: A managed-checkout create retried under a known intent key reconciles its original snapshot before reading
-  current configuration or compiling the launch, except that an agent's retry is checked first (detail); other keyed
-  creates are judged by what they resolve to now (R-WS66A).
+  current configuration or compiling the launch, except for agent retry checks and R-MGFDA (detail). Other keyed creates
+  are judged by what they resolve to now (R-WS66A).
 - R-Z29RZ: The helm's fresh-create request identity is `github_create_request_v2`, so a lost-reply fresh-checkout retry
   across the launch-kinds upgrade is refused as a different request.
 
@@ -403,9 +405,21 @@ test:crates/farhelm-helm/src/sessions_tests.rs::hook_setup_consent_reaches_creat
 
 The workspace-trust choice of the selected launch, as shown on the approval card, is carried unchanged from the card
 through dispatch, including any environment startup before the create runs. Later re-reads (of Settings, for example)
-must not replace it.
+must not replace it. A refusal under R-MGFDA leaves the approved selection unchanged.
 
 enforced_by: review
+
+### R-MGFDA: Claude consent at dispatch
+
+Reject recipes before provisioning, including when the caller is an agent. A persistent sandbox is still a sandbox. Read
+both switches together so two successive saves cannot appear to grant both when neither snapshot did. Distinguish an
+unreadable policy from a disabled switch. Check before stopping an existing session. Revocation leaves running sessions
+and reattachment alone. For an agent's pending checkout, check the retained launch before a wrapper card and recheck
+current policy before recovery. The template may now name a different agent.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::claude_admission_rechecks_both_switches,
+test:crates/farhelm-helm/src/sessions_tests.rs::claude_restart_binds_the_saved_launch_and_checks_current_consent,
+test:crates/farhelm-helm/src/agent_requests.rs::checkout_recovery_rechecks_claude_trust_after_wrapper_approval, review
 
 ### R-B2QVC: Stop's guards at the HTTP edge
 
@@ -475,10 +489,11 @@ test:crates/farhelm-helm/src/sessions_tests.rs::checkout_trash_routes_pass_host_
 
 Beyond R-M0BRM (configuration changes affect new attempts, not an accepted attempt or its retries): a managed-checkout
 create's known key is looked up before anything that could have changed since the first attempt, so current settings can
-neither refuse nor reshape a retry of an accepted create. An agent's retry is the exception: its request must first
-still resolve (R-WAKXR) and today's launch pass the YOLO rule (R-ND66R), and an interrupted attempt's original launch is
-checked again before it goes on (R-811C1). Any other keyed create compiles its launch from what the request resolves to
-now before the supervisor sees the key, so its retry can be refused (R-9XRNS, R-WS66A, R-WAKXR).
+neither refuse nor reshape a retry of an accepted create except for the following checks. R-MGFDA can refuse a Claude
+(Farhelm) start without changing the original checkout snapshot. An agent's request must first still resolve (R-WAKXR)
+and today's launch pass the YOLO rule (R-ND66R), and an interrupted attempt's original launch is checked again before it
+goes on (R-811C1). Any other keyed create compiles its launch from what the request resolves to now before the
+supervisor sees the key, so its retry can be refused (R-9XRNS, R-WS66A, R-WAKXR).
 
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::fresh_rest_reconciliation_precedes_mutable_resolution_and_binds_installation,

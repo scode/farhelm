@@ -65,9 +65,7 @@ pub(super) enum Command<'a> {
         id: &'a str,
         text: &'a str,
     },
-    // Keep the v1 reset fixture even before the driver can fence the
-    // old conversation and issue the command.
-    #[cfg(test)]
+    // Only an explicit pane action can ask for command interpretation.
     Clear {
         session: &'a str,
         id: &'a str,

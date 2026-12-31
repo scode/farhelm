@@ -137,6 +137,11 @@ pub(crate) fn configured_launch_workspace_trust(
     config: &crate::checkout_config::ResolvedCheckoutConfig,
     destination: TrustDestination,
 ) -> anyhow::Result<TrustResolvedLaunch> {
+    // Reject ineligible launches before a disposable destination can
+    // grant trust independently of the user's settings.
+    if matches!(destination, TrustDestination::Disposable) {
+        crate::sessions::refuse_claude_environment(&launch)?;
+    }
     let trust = launch.agent_selection().and_then(|selection| {
         trust_enabled_for_selection(selection, config, destination).then_some(true)
     });
@@ -168,7 +173,8 @@ mod tests {
     use farhelm_proto::{CommandLaunch, LaunchHarness, LaunchSelection};
 
     /// A disposable destination grants only supported trust with all Settings
-    /// switches off. The same input on a persistent recipe host needs its setting.
+    /// switches off. Claude (Farhelm) must fail before receiving a grant.
+    /// Ordinary hosts use the setting instead.
     #[test]
     fn disposable_launches_grant_each_supported_harness_trust() {
         let config = crate::checkout_config::ResolvedCheckoutConfig {
@@ -212,10 +218,19 @@ mod tests {
             .unwrap()
             .into_launch();
             assert_eq!(installed, bare, "{harness:?}");
-            let disposable =
-                configured_launch_workspace_trust(bare, &config, TrustDestination::for_host(true))
-                    .unwrap()
-                    .into_launch();
+            let result =
+                configured_launch_workspace_trust(bare, &config, TrustDestination::for_host(true));
+            if harness.requires_claude_consent() {
+                let error = result.unwrap_err();
+                assert!(
+                    error
+                        .to_string()
+                        .contains("Choose a local or SSH host for Claude (Farhelm)"),
+                    "{error}"
+                );
+                continue;
+            }
+            let disposable = result.unwrap().into_launch();
             assert_eq!(
                 disposable.agent_selection().unwrap().workspace_trust,
                 supported.contains(&harness).then_some(true),

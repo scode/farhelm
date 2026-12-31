@@ -231,7 +231,8 @@ ENSURE_HOSTS_ENV = "FARHELM_DESKTOP_AGENT_ENSURE_HOSTS"
 # Every program the app launches an agent harness as, by bare name (`program` in crates/farhelm-helm/src/launches.rs,
 # which test-gui-agent.py checks this against), each shadowed by a wrapper of the run's in a staged run. A launch the
 # launcher or a template composes names one of these, and a staged scenario's sessions do too.
-STAGED_AGENTS = ("codex", "claude", "muse", "opencode", "goose", "pi", "omp", "grok", "agy")
+# Claude (Farhelm) starts the adapter with Node, including for readiness checks.
+STAGED_AGENTS = ("codex", "claude", "node", "muse", "opencode", "goose", "pi", "omp", "grok", "agy")
 
 # The programs the helm launches for its shell choices (also in `program`), which get no wrapper: a shell is no
 # vendor's program, so a staged shell session runs the machine's own shell under the private HOME, which holds nothing
@@ -1195,8 +1196,7 @@ def plan_scenario(document, directory: Path, user: str | None, source: str) -> d
 # permissions on purpose: it needs its own flags, which a scenario has no field for. The `custom` harness is left out
 # for the same reason: it needs a registered custom agent's ID. Retired agents still decode on the wire, but
 # their setups never appear in the launcher, so a scenario cannot stage them as recent choices.
-# The app cannot yet decode claude-direct in a saved setup.
-LAUNCH_HARNESSES = ("codex", "codex-direct", "claude", "muse", "goose", "pi", "omp", "open_code", "grok-build",
+LAUNCH_HARNESSES = ("codex", "codex-direct", "claude", "claude-direct", "muse", "goose", "pi", "omp", "open_code", "grok-build",
                     "antigravity", "antigravity-acp", "bash", "zsh")
 LAUNCH_EFFORTS = ("off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 LAUNCH_PERMISSIONS = ("guarded", "yolo", "approve", "smart_approve", "chat")

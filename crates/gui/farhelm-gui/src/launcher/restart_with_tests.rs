@@ -2782,6 +2782,47 @@ fn a_runs_integration(
     settle(cx);
 }
 
+/// The SDK can resume the saved session only. Expand More options to distinguish
+/// a missing ID field from an optional one that starts out folded away.
+#[gpui::test]
+fn claude_restart_with_requires_capture_and_never_asks_for_an_id(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    let launch = json!({
+        "kind":"agent",
+        "selection":{"harness":"claude-direct","permissions":"guarded","workspace_trust":true},
+        "start":farhelm_proto::launch::claude_adapter_command(None).unwrap(),
+        "resume":null
+    });
+    a_runs_integration(
+        &mut helm,
+        cx,
+        "not_captured",
+        session("a"),
+        "claude-direct",
+        launch.clone(),
+    );
+    let reason = cx
+        .update(|_, cx| restart_with_unavailable("a", cx))
+        .unwrap()
+        .accessible_name();
+    assert!(reason.contains("Start a new session"), "{reason}");
+    assert!(!restart_with(cx, "a"));
+
+    a_runs_integration(
+        &mut helm,
+        cx,
+        "resume",
+        session("a"),
+        "claude-direct",
+        launch,
+    );
+    assert!(restart_with(cx, "a"));
+    assert!(!draft(cx).offers_conversation());
+    click_in_body(cx, "launcher-more-options");
+    assert!(test_support::drawn(cx, "launcher-wrapper-row"));
+    assert!(!test_support::drawn(cx, "launcher-conversation-row"));
+}
+
 /// A captured Codex (Farhelm) thread gives the two fresh starts and the restart different consent rules.
 fn captured_codex(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));

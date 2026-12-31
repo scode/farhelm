@@ -63,7 +63,8 @@ leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake
 - R-8WHZV: Codex (Farhelm) links to the shared folder trust switch on the Codex page. Both pages warn that Codex
   (Farhelm) can save trust even with the switch off (R-ZED3J). The Codex hint is terminal-only. Trust and dismissal
   saves share the preference row's operation key and refuse a concurrent save. Settings and the hint band read
-  dismissals from the pushed row. Only the band's own Don't show again hides it before the save succeeds.
+  dismissals from the pushed row. Only the band's own Don't show again hides it before the save succeeds. Claude
+  (Farhelm) links to the shared folder trust switch and the separate enablement switch on Claude Code.
 
 **Tensorlake key and leftover-sandbox list**
 
@@ -299,6 +300,9 @@ the same switch and uses the search result's focus handoff while the read is pen
 hint, so its dismissal stays specific to the terminal. Both pages explain that even with the switch off, Codex can save
 trust for a project without a recorded choice before the first message (R-ZED3J).
 
+The Claude (Farhelm) page uses the same focus handoff for folder trust and the separate Allow Claude (Farhelm)
+preference (R-XAMK5).
+
 The trust switches are helm configuration behind their own routes. Whether a hint was dismissed is a field of the pushed
 preference row, which the session pane's hint band reads too, so the dismissal switches are ordinary Settings switches.
 
@@ -312,6 +316,7 @@ Why: the helm answers these saves within milliseconds, so a collision is rare en
 accepted instead of a queue.
 
 enforced_by: test:tests.rs::codex_direct_links_to_the_one_folder_trust_switch,
+test:tests.rs::claude_direct_requires_explicit_account_consent,
 test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::the_band_follows_only_the_stored_dismissal,
 test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::dont_show_again_stores_the_shared_dismissal, review
 

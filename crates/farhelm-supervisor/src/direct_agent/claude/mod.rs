@@ -1,4 +1,5 @@
 //! The supervisor end of the host's Claude SDK adapter.
+mod clear;
 mod forms;
 mod input;
 pub(crate) mod probe;
@@ -29,6 +30,7 @@ fn root(event: &serde_json::Value, session: &str) -> bool {
 use super::driver::{Effects, OutboundKind};
 use super::prompts::QueuedPrompt;
 use farhelm_proto::direct_agent::NoticeKind;
+use farhelm_proto::direct_agent::permissions::{PermissionEvidence, PermissionRisk};
 use replies::Replies;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -55,12 +57,24 @@ pub(super) struct Query {
     cli: String,
     npm_root: String,
     session: String,
+    /// A cold resume already has a saved target. Rebuild this from the
+    /// launch plan on adoption so a failed startup cannot erase that target.
+    #[serde(skip)]
+    resuming: bool,
     setup: Setup,
     /// The first init can precede the catalog. Later turns can run
     /// on a fallback model, so retain only the launch observation.
     first_model: Option<String>,
     noticed_unknown: bool,
     clear_available: bool,
+    /// Viewers follow setup steps across transcript changes and supervisor
+    /// replacement. The SDK command UUID only identifies one Clear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    clear_step: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    clearing: Option<clear::Clear>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reset: Option<clear::Reset>,
     turns: Turns,
     #[serde(default, skip_serializing_if = "Replies::is_empty")]
     replies: Replies,
@@ -74,9 +88,22 @@ pub(super) struct Query {
     /// The runtime reserves this ID before the handshake starts. Once
     /// released, the queue or the turn owns it across adoption.
     initial_id: Option<String>,
-    /// A UUID supplied to Open isn't evidence that Claude used it.
+    /// A fresh UUID supplied to Open isn't evidence that Claude used it.
+    /// Keep reporting the confirmed root across failure. The supervisor
+    /// may not have had a tick to save it yet. A reset or a gap retires it.
     confirmed: bool,
+    /// Missing output can hide a reset even on a cold resume. Keep the
+    /// withdrawal through adoption independently of the first failure.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    lost_continuity: bool,
     yolo_latched: bool,
+    /// Earlier checkpoints could set the legacy latch from a child.
+    /// Only this separate record proves the root reported bypass.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    root_bypass: bool,
+    /// Adoption keeps warnings, but needs fresh evidence to show green.
+    #[serde(skip)]
+    current_mode: (PermissionEvidence, PermissionRisk),
     failure: Option<String>,
 }
 
@@ -92,17 +119,24 @@ impl Query {
             initial_id: None,
             queue: Default::default(),
             session: String::new(),
+            resuming: false,
             setup: Setup::NotStarted,
             first_model: None,
             noticed_unknown: false,
             clear_available: false,
+            clear_step: None,
+            clearing: None,
+            reset: None,
             turns: Turns::default(),
             replies: Replies::default(),
             tools: tools::Tools::default(),
             requests: requests::Requests::default(),
             tasks: tasks::Tasks::default(),
             confirmed: false,
+            lost_continuity: false,
             yolo_latched: false,
+            root_bypass: false,
+            current_mode: Default::default(),
             failure: None,
         }
     }
@@ -110,7 +144,11 @@ impl Query {
     /// Only the root can release the shared Wait queue. A failed query
     /// stays closed to input even if a late reply completes setup.
     fn available(&self) -> bool {
-        self.failure.is_none() && matches!(self.setup, Setup::Ready { .. }) && !self.turns.busy()
+        self.failure.is_none()
+            && matches!(self.setup, Setup::Ready { .. })
+            && !self.turns.busy()
+            && self.clearing.is_none()
+            && !self.awaiting_root()
     }
 
     fn dispatch(
@@ -137,19 +175,47 @@ impl Query {
             | Setup::Opening { deadline_ms }
             | Setup::CheckingAuto { deadline_ms, .. } => Some(deadline_ms),
             Setup::Ready { .. } if self.available() && !self.queue.is_empty() => Some(0),
-            Setup::Ready { .. } => self.turns.deadline(),
+            Setup::Ready { .. } => self
+                .clearing
+                .as_ref()
+                .and_then(|c| c.deadline)
+                .or_else(|| self.turns.deadline()),
         }
     }
 
     fn expire(&mut self, now: u64, out: &mut Effects) {
         if self.deadline().is_some_and(|at| now >= at) {
             if matches!(self.setup, Setup::Ready { .. }) {
+                if let Some(clear) = &mut self.clearing
+                    && clear.deadline.is_some_and(|at| at <= now)
+                {
+                    if clear.stage == clear::Stage::CheckingAuto {
+                        self.close(MODE, true, out);
+                        return;
+                    }
+                    // The SDK may have acted already. Keep the identity for
+                    // a late reply and release no further prompts meanwhile.
+                    clear.deadline = None;
+                    out.withdraw_unsent = true;
+                    self.drop_waiting(out);
+                    out.notice(NoticeKind::Warning, "Claude hasn't confirmed Clear. Sending and Restart are paused. Work may continue. Use Stop to end the session.".into());
+                }
                 self.turns.expire(now, out);
                 self.release_waiters(now, out);
             } else {
                 self.fail(TIMEOUT, out);
             }
         }
+    }
+
+    /// Either journal loss or a skipped result could hide a reset.
+    /// A failed startup can still retry its saved destination.
+    fn lose_output(&mut self, reason: &'static str, out: &mut Effects) {
+        if matches!(self.setup, Setup::Ready { .. }) {
+            self.lost_continuity = true;
+            self.confirmed = false;
+        }
+        self.fail(reason, out);
     }
 
     /// Keep the original error. Further output can still tell us
@@ -163,8 +229,9 @@ impl Query {
     fn close(&mut self, reason: &'static str, mode_conflict: bool, out: &mut Effects) {
         if self.failure.is_none() {
             self.failure = Some(reason.into());
+            // Losing output cannot turn a pending Clear into a refusal.
+            // Keep the withdrawal across failure and adoption.
             self.initial_id = None;
-            self.confirmed = false;
             self.drop_waiting(out);
             out.withdraw_unsent = true;
             self.replies.finish(out);
@@ -191,6 +258,20 @@ impl Query {
         }
     }
 
+    /// A root report can arrive even after a protocol failure. Keep the
+    /// warning then, without reopening the session or granting access.
+    fn observe_mode(&mut self, mode: Option<&str>) {
+        self.current_mode = match mode {
+            Some("bypassPermissions") => {
+                self.yolo_latched = true;
+                self.root_bypass = true;
+                (PermissionEvidence::Reported, PermissionRisk::Unrestricted)
+            }
+            Some("auto") => (PermissionEvidence::Reported, PermissionRisk::Restricted),
+            _ => Default::default(),
+        };
+    }
+
     fn accept(
         &mut self,
         frame: Frame,
@@ -199,15 +280,32 @@ impl Query {
         out: &mut Effects,
     ) -> Result<(), &'static str> {
         if matches!(&frame, Frame::Mode { mode: Some(mode), .. } if mode == "bypassPermissions") {
-            self.yolo_latched = true;
+            self.observe_mode(Some("bypassPermissions"));
         }
         match frame {
-            Frame::Event { event } => self.observe(Value::from(event), plan, out),
+            Frame::Event { event } => self.observe(now, Value::from(event), plan, out),
             Frame::Request { id, fields } => self.request(id, fields, &plan.cwd, out),
             Frame::Interrupt { failed, queued } => {
                 self.turns.receipt(failed, queued.as_deref(), out)
             }
             _ if self.failure.is_some() => Ok(()),
+            // An explicit conflict calls for containment before the first
+            // turn too. A refusal without a report remains a setup error.
+            Frame::Mode {
+                mode: Some(mode), ..
+            } if matches!(self.setup, Setup::CheckingAuto { .. }) && mode != "auto" => {
+                self.close(MODE, true, out);
+                Ok(())
+            }
+            Frame::Mode { mode, refused } if self.checking_auto() => {
+                if refused || mode.as_deref() != Some("auto") {
+                    self.close(MODE, true, out);
+                } else {
+                    self.clearing = None;
+                    self.current_mode = (PermissionEvidence::Accepted, PermissionRisk::Restricted);
+                }
+                Ok(())
+            }
             Frame::Loaded { .. }
             | Frame::LoadFailed { .. }
             | Frame::OpenFailed { .. }
@@ -220,10 +318,14 @@ impl Query {
                     }
                     self.clear_available = *clear;
                 }
+                let mode_receipt = matches!(frame, Frame::Mode { .. });
                 self.setup =
                     self.setup
                         .clone()
                         .advance(frame, plan, &self.cli, &self.session, now, out)?;
+                if mode_receipt {
+                    self.current_mode = (PermissionEvidence::Accepted, PermissionRisk::Restricted);
+                }
                 Ok(())
             }
             Frame::Withdraw { id } => {
@@ -250,7 +352,17 @@ impl Query {
                 );
                 Ok(())
             }
-            Frame::ClearRefused { .. } => Err(INVALID),
+            Frame::ClearRefused { id } => {
+                if !self.awaiting_root()
+                    && self
+                        .clearing
+                        .as_ref()
+                        .is_some_and(|c| c.id == id && c.stage == clear::Stage::Requested)
+                {
+                    self.clear_refused(out);
+                }
+                Ok(())
+            }
         }
     }
 
@@ -272,28 +384,65 @@ impl Query {
     /// first one and permissions throughout. A child can't confirm a root.
     fn observe(
         &mut self,
+        now: u64,
         event: Value,
         plan: &super::driver::LaunchPlan,
         out: &mut Effects,
     ) -> Result<(), &'static str> {
         let kind = event["type"].as_str().ok_or(INVALID)?;
+        if kind == "result"
+            && let Err(reason) = self.turns.inputs.count_result(&event)
+        {
+            // An intact journal can still skip a Claude result. In that case
+            // there's no journal gap notice, and close reports only the first
+            // failure. Explain the loss of Restart once, even across adoption.
+            if self.failure.is_some()
+                && !self.lost_continuity
+                && matches!(self.setup, Setup::Ready { .. })
+            {
+                out.notice(NoticeKind::Error, reason.into());
+            }
+            self.lose_output(reason, out);
+            return Ok(());
+        }
         let system = kind == "system";
         let mode = event.get("permissionMode");
-        if system && mode.is_some_and(|v| v == "bypassPermissions") {
-            self.yolo_latched = true;
+        let child = !event["parent_tool_use_id"].is_null() || !event["agent_id"].is_null();
+        // A late reset retires the old transcript and Restart target even
+        // after failure. Keep the failure so no later init can resume input.
+        if kind == "conversation_reset" {
+            return self.reset_root(&event, now, out);
         }
         if self.failure.is_some() {
+            // One adapter drains one Query. A gap can swallow the reset
+            // that changed its session ID. A top-level bypass report
+            // still warrants a warning for this run (R-FFRWB). It says
+            // nothing about which session is safe to resume.
+            if system
+                && !child
+                && mode.and_then(Value::as_str) == Some("bypassPermissions")
+                && event["session_id"].as_str().is_some_and(setup::valid_uuid)
+                && (event["session_id"] == self.session
+                    || event["cwd"] == plan.cwd
+                    || (event["subtype"] != "init" && event["cwd"].is_null()))
+            {
+                self.observe_mode(Some("bypassPermissions"));
+            }
             return Ok(());
+        }
+        if system && mode.is_some() && !self.session.is_empty() && root(&event, &self.session) {
+            self.observe_mode(mode.and_then(Value::as_str));
         }
         if kind == "result" && !event["startup_failure_reason"].is_null() {
             return self.turns.observe(&event, &self.session, out).map(|_| ());
         }
-        let child = !event["parent_tool_use_id"].is_null() || !event["agent_id"].is_null();
-        if kind == "conversation_reset"
-            || (!child
-                && event
-                    .get("session_id")
-                    .is_some_and(|v| v != self.session.as_str()))
+        if !child && self.after_reset(&event, plan, now, out)? {
+            return Ok(());
+        }
+        if !child
+            && event
+                .get("session_id")
+                .is_some_and(|v| v != self.session.as_str())
         {
             return Err(MISMATCH);
         }
@@ -668,12 +817,122 @@ pub(crate) mod tests {
         offset
     }
 
+    /// The viewer can write for the new transcript while Guarded setup
+    /// finishes. Exercise the runtime's admission check as well as the
+    /// driver queue. Adoption must keep both the destination and the wait.
+    #[farhelm_testtrace::test]
+    fn viewer_prompt_waits_across_clear_and_adoption() {
+        use agent_host::protocol::InputOutcome::Written;
+        use checkpoint::tests::stdout;
+        use farhelm_proto::direct_agent::{DirectAgentOutput::Snapshot, PendingKind};
+
+        let pending = |core: &Core, named: bool| {
+            let Snapshot(view) = core.snapshot() else {
+                panic!("expected snapshot")
+            };
+            let change = view.pending.unwrap();
+            assert_eq!(
+                change.kind,
+                PendingKind::Clear {
+                    named,
+                    can_give_up: false
+                }
+            );
+            change.id
+        };
+        let event = |core: &mut Core, event: Value| {
+            let frame = json!({"v":1,"type":"event","event":event});
+            stdout(core, format!("{frame}\n").as_bytes(), 30);
+        };
+        let old = "019435b7-ae5c-7be2-b081-dc2e37731aa7";
+        let new = uuid::Uuid::new_v4().to_string();
+        let (mut core, offset, _) = assigned_open(Some(old));
+        core.on_input(
+            Input::Stop {
+                target: StopTarget::Queued {
+                    prompt_id: "later".into(),
+                },
+            },
+            20,
+        )
+        .unwrap();
+        let mut end = finish_setup(&mut core, offset);
+        core.acknowledged(end, Written);
+        event(
+            &mut core,
+            json!({"type":"system","subtype":"commands_changed","session_id":old,"clear":true}),
+        );
+
+        core.on_viewer_input(Input::NewConversation, 30).unwrap();
+        let requested = pending(&core, false);
+        assert!(core.on_viewer_input(send("early"), 30).is_err());
+        assert!(core.assign(end));
+        let (start, bytes) = core.next_unsent().unwrap();
+        let clear = wire::saved_line(&bytes).unwrap();
+        assert_eq!(clear["op"], "clear");
+        core.mark_sent(start);
+        end += bytes.len() as u64;
+        core.acknowledged(end, Written);
+        event(
+            &mut core,
+            json!({"type":"conversation_reset","session_id":old,
+            "new_conversation_id":uuid::Uuid::new_v4().to_string(),"user_message_uuid":clear["id"]}),
+        );
+        let reset = pending(&core, true);
+        assert!(reset > requested);
+        event(
+            &mut core,
+            json!({"type":"system","subtype":"init","session_id":new,
+            "cwd":fixture_plan().cwd,"model":"m","permissionMode":"auto"}),
+        );
+        let initialized = pending(&core, true);
+        assert!(initialized > reset);
+        core.on_viewer_input(send("next"), 30).unwrap();
+        assert!(!core.waits_to_send());
+
+        let saved = checkpoint::decode(&checkpoint::encode(core.checkpoint_body())).unwrap();
+        let driver = Query::restore(saved.driver.clone()).unwrap();
+        let mut next =
+            Core::restore(saved, core.offset(), Box::new(driver), PROTOCOL_CLAUDE).unwrap();
+        assert_eq!(pending(&next, true), initialized);
+        event(
+            &mut next,
+            json!({"type":"result","session_id":new,"result_index":0,
+            "user_message_uuid":clear["id"],"subtype":"success","is_error":false}),
+        );
+        assert!(pending(&next, true) > initialized);
+        assert!(next.assign(end));
+        let (start, bytes) = next.next_unsent().unwrap();
+        assert_eq!(wire::saved_line(&bytes).unwrap()["op"], "auto");
+        next.mark_sent(start);
+        end += bytes.len() as u64;
+        next.acknowledged(end, Written);
+        assert!(!next.waits_to_send());
+        let mode = json!({"v":1,"type":"mode","mode":"auto","refused":false});
+        stdout(&mut next, format!("{mode}\n").as_bytes(), 31);
+        assert!(next.assign(end));
+        let (start, bytes) = next.next_unsent().unwrap();
+        let sent = wire::saved_line(&bytes).unwrap();
+        assert_eq!(sent["op"], "send");
+        assert_eq!(sent["session"], new);
+        next.mark_sent(start);
+        assert!(!next.waits_to_send());
+        let Snapshot(view) = next.snapshot() else {
+            panic!("expected snapshot")
+        };
+        assert!(view.pending.is_none() && view.queued_prompts.is_empty());
+    }
+
     /// An accepted Open may already be running project hooks. Repeating
     /// it could run them twice, even before the first prompt goes out.
     #[farhelm_testtrace::test]
     fn adoption_preserves_the_assigned_open() {
         for resume in [None, Some("019435b7-ae5c-7be2-b081-dc2e37731aa7")] {
             let (core, start, bytes) = assigned_open(resume);
+            // Only a fresh Open needs a withdrawal. A replacement that
+            // finds a pending resume must preserve the saved target.
+            assert_eq!(core.opening_unsaved(), resume.is_none());
+            assert_eq!(core.carried_run().unconfirmed, resume.is_none());
             let open: Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(open["resume"].as_str(), resume);
             if resume.is_none() {
@@ -704,6 +963,10 @@ pub(crate) mod tests {
             let driver = Query::restore(saved.driver.clone()).unwrap();
             let mut next =
                 Core::restore(saved, core.offset(), Box::new(driver), PROTOCOL_CLAUDE).unwrap();
+            assert_eq!(
+                next.carried_run().unconfirmed,
+                core.carried_run().unconfirmed
+            );
             let mut info = checkpoint::tests::info(accepted, written, StdinState::Open);
             info.end = core.offset();
             info.checkpoint_offset = info.end;
@@ -723,6 +986,157 @@ pub(crate) mod tests {
             assert!(!next.waits_to_send());
             assert_eq!(next.status().phase, phase);
         }
+    }
+
+    /// The old question's resolution contains its text. A reset must
+    /// withdraw it and the child approval without copying either into
+    /// the next transcript, even immediately after adoption.
+    #[farhelm_testtrace::test]
+    fn unexpected_reset_retires_callbacks_without_copying_history() {
+        use farhelm_proto::direct_agent::DirectAgentOutput as Event;
+        let session = "019435b7-ae5c-7be2-b081-dc2e37731aa7";
+        let (opening, offset, _) = assigned_open(Some(session));
+        let saved = checkpoint::decode(&active_checkpoint(opening, offset, session)).unwrap();
+        let driver = Query::restore(saved.driver.clone()).unwrap();
+        let mut core = Core::restore(saved, 0, Box::new(driver), PROTOCOL_CLAUDE).unwrap();
+        let reset = json!({"v":1,"type":"event","event":{"type":"conversation_reset",
+            "session_id":session,"new_conversation_id":uuid::Uuid::new_v4().to_string()}});
+        checkpoint::tests::stdout(&mut core, format!("{reset}\n").as_bytes(), 40);
+        let Event::Snapshot(view) = core.snapshot() else {
+            panic!("expected snapshot")
+        };
+        assert!(view.turn.is_none());
+        assert!(view.pending_permissions.is_empty() && view.pending_questions.is_empty());
+        assert_eq!(view.subagents.rows.len(), 1);
+        let events = core.transcript_events();
+        assert!(events.iter().all(|e| matches!(e, Event::Notice { .. })));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e,Event::Notice{text,..} if text.contains("without confirming")))
+        );
+    }
+
+    /// A reset can arrive without a Clear. Preserve both messages for
+    /// recall, but flag only the one the host might already have sent.
+    /// A replacement must never send either into the new conversation.
+    #[farhelm_testtrace::test]
+    fn unexpected_reset_settles_the_old_turn_and_queue() {
+        use agent_host::protocol::StdinState;
+        use checkpoint::tests::stdout;
+        for handed_off in [false, true] {
+            let (mut core, start, bytes) = assigned_launch();
+            let send: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(send["text"], "fix the build");
+            let accepted = if handed_off {
+                core.mark_sent(start);
+                start + bytes.len() as u64
+            } else {
+                start
+            };
+            let session = uuid::Uuid::new_v4().to_string();
+            let reset = json!({"v":1,"type":"event","event":{"type":"conversation_reset",
+                "session_id":send["session"],"new_conversation_id":uuid::Uuid::new_v4().to_string()}});
+            let init = json!({"v":1,"type":"event","event":{"type":"system","subtype":"init",
+                "session_id":session,"cwd":fixture_plan().cwd,"model":"m","permissionMode":"auto"}});
+            stdout(&mut core, format!("{reset}\n{init}\n").as_bytes(), 30);
+            assert!(core.carried_run().unconfirmed);
+            let blob = checkpoint::encode(core.checkpoint_body());
+            let saved = checkpoint::decode(&blob).unwrap();
+            let driver = Query::restore(saved.driver.clone()).unwrap();
+            let mut next =
+                Core::restore(saved, core.offset(), Box::new(driver), PROTOCOL_CLAUDE).unwrap();
+            let mut info = checkpoint::tests::info(accepted, start, StdinState::Open);
+            info.end = core.offset();
+            info.checkpoint_offset = info.end;
+            next.reconcile(&info);
+            let [launch, later] = next.undelivered.0.as_slice() else {
+                panic!("expected the launch and the waiting prompt for recall");
+            };
+            assert_eq!(launch.text.as_deref(), Some("fix the build"));
+            assert_eq!(launch.uncertain, handed_off);
+            assert_eq!(later.prompt_id, "later");
+            assert_eq!(later.text.as_deref(), Some("same"));
+            assert!(!later.uncertain);
+            assert!(next.assign(accepted));
+            let (position, command) = next.next_unsent().unwrap();
+            assert_eq!(position, accepted);
+            assert_eq!(
+                serde_json::from_slice::<Value>(&command).unwrap()["op"],
+                "auto"
+            );
+            next.mark_sent(position);
+            stdout(
+                &mut next,
+                b"{\"v\":1,\"type\":\"mode\",\"mode\":\"auto\",\"refused\":false}\n",
+                40,
+            );
+            assert!(!next.waits_to_send());
+            next.on_input(self::send("new"), 50).unwrap();
+            assert!(next.assign(position + command.len() as u64));
+            let (_, bytes) = next.next_unsent().unwrap();
+            let fresh: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(fresh["op"], "send");
+            assert_eq!(fresh["session"], session);
+        }
+    }
+
+    /// A child can share the root session ID or use its own. Neither
+    /// attribution should falsify the warning or interrupt a Guarded run.
+    #[farhelm_testtrace::test]
+    fn only_root_reports_establish_bypass() {
+        let (mut core, _, bytes) = assigned_launch();
+        let session = wire::saved_line(&bytes).unwrap()["session"].clone();
+        // The opening checkpoint must be durable before the listing
+        // can vouch for the permissions of this conversation.
+        core.recorded_through(core.input_mark());
+        let before = core.status().permission_summary.unwrap();
+        assert_eq!(before.source, PermissionEvidence::Accepted);
+        assert!(before.guarded(false));
+        for key in ["parent_tool_use_id", "agent_id"] {
+            for id in [session.clone(), json!(uuid::Uuid::new_v4().to_string())] {
+                let mut frame = json!({"v":1,"type":"event","event":{"type":"system",
+                    "subtype":"status","session_id":id,"permissionMode":"bypassPermissions"}});
+                frame["event"][key] = json!("child");
+                checkpoint::tests::stdout(&mut core, format!("{frame}\n").as_bytes(), 30);
+                let status = core.status();
+                assert_eq!(status.phase, DriverPhase::Ready);
+                assert!(!status.yolo_latched);
+                assert_eq!(status.permission_summary, Some(before));
+            }
+        }
+    }
+
+    /// A YOLO launch alone proves nothing about the mode in use. A
+    /// subsequent root report survives Clear and adoption even though
+    /// neither the current mode nor a live permission menu carries over.
+    #[farhelm_testtrace::test]
+    fn bypass_report_survives_clear() {
+        let plan = LaunchPlan {
+            guarded: false,
+            conversation: None,
+            initial_prompt: None,
+            ..fixture_plan()
+        };
+        let mut q = Query::new(1, installation());
+        q.begin(&plan, &mut Effects::observed(10));
+        step(&mut q, &plan, json!({"type":"loaded","version":"0.3.354"}));
+        step(&mut q, &plan, catalog());
+        assert!(q.available());
+        assert_eq!(q.permission_evidence(&plan), None);
+        let status = json!({"type":"event","event":{"type":"system","subtype":"status",
+            "session_id":q.session,"permissionMode":"bypassPermissions"}});
+        step(&mut q, &plan, status);
+        assert!(q.available() && q.permission_offer(&plan).is_none());
+        let evidence = q.permission_evidence(&plan).unwrap();
+        assert!(evidence.observed_unrestricted);
+        assert_eq!(evidence.risk, PermissionRisk::Unrestricted);
+        let reset = json!({"type":"event","event":{"type":"conversation_reset",
+            "session_id":q.session,"new_conversation_id":uuid::Uuid::new_v4().to_string()}});
+        assert!(step(&mut q, &plan, reset).fresh_transcript);
+        let evidence = restore(&q).permission_evidence(&plan).unwrap();
+        assert!(evidence.observed_unrestricted);
+        assert_eq!(evidence.source, PermissionEvidence::Unknown);
     }
 
     /// Failure settles a handed-off prompt before its write receipt.
@@ -774,6 +1188,15 @@ pub(crate) mod tests {
                 next.reconcile(&info);
                 assert_eq!(next.status().phase, phase);
                 assert_eq!(next.status().yolo_latched, bypass);
+                let summary = next.status().permission_summary;
+                if bypass {
+                    let warning = summary.expect("the root reported bypass before failure");
+                    assert!(warning.observed_unrestricted);
+                    assert_eq!(warning.source, PermissionEvidence::Unknown);
+                } else {
+                    // Lost output alone proves neither bypass nor protection.
+                    assert_eq!(summary, None);
+                }
                 assert_eq!(next.record.get(&id).unwrap().state, PromptState::Uncertain);
                 assert!(next.assign(end));
                 let (position, command) = next.next_unsent().unwrap();
@@ -1785,6 +2208,45 @@ pub(crate) mod tests {
         assert!(!accepts(&saved));
     }
 
+    /// A corrupted journal mustn't answer a request that's still
+    /// waiting for the user. Only an assigned Allow can outlive the
+    /// adapter receipt that removed its grant from the checkpoint.
+    #[farhelm_testtrace::test]
+    fn adoption_checks_allow_writes() {
+        let (mut core, start, prompt) = assigned_launch();
+        core.mark_sent(start);
+        let ask = child_write(1);
+        checkpoint::tests::stdout(&mut core, format!("{ask}\n").as_bytes(), 30);
+        let saved = checkpoint::decode(&checkpoint::encode(core.checkpoint_body())).unwrap();
+        let accepts = |r: &checkpoint::Restored| {
+            Query::restore(r.driver.clone())
+                .unwrap()
+                .restore_prompts(&mut r.clone())
+                .is_ok()
+        };
+        let id = &ask["id"];
+        assert_eq!(&saved.driver["requests"]["pending"][0]["callback"], id);
+        assert!(accepts(&saved));
+        let reply = json!({"v":1,"op":"reply","id":id,"action":"allow"});
+        for position in [None, Some(start + prompt.len() as u64)] {
+            let mut attempt = saved.clone();
+            attempt.intents.push(checkpoint::RestoredIntent {
+                prompt_id: None,
+                client_user_message_id: None,
+                start: position,
+                kind: OutboundKind::PermissionAnswer,
+                bytes: format!("{reply}\n").into_bytes(),
+            });
+            assert!(!accepts(&attempt));
+            attempt.driver["requests"] = json!({"pending":[],"grants":[],"answers":[id]});
+            assert!(!accepts(&attempt));
+            attempt.driver["requests"] = json!({"pending":[],"grants":[id]});
+            assert!(accepts(&attempt));
+            attempt.driver.as_object_mut().unwrap().remove("requests");
+            assert_eq!(accepts(&attempt), position.is_some());
+        }
+    }
+
     /// A supervisor restart between a click and the host's receipt
     /// must never send the same decision a second time.
     #[farhelm_testtrace::test]
@@ -2375,16 +2837,23 @@ pub(crate) mod tests {
         assert!(step(&mut restore(&q), &plan, update("another")).is_empty());
     }
 
-    /// Refusing a setup reply cannot undo the risk it revealed.
+    /// A conflicting startup report must interrupt once before the first
+    /// turn. An ordinary refusal without a reported mode has no such target.
     #[farhelm_testtrace::test]
     fn refused_mode_latches_bypass() {
         let (plan, mut q) = opening();
-        step(
-            &mut q,
-            &plan,
-            json!({"type":"mode","mode":"bypassPermissions","refused":false}),
-        );
-        assert!(q.failure.is_some() && restore(&q).view().yolo_latched);
+        let conflict = json!({"type":"mode","mode":"bypassPermissions","refused":false});
+        let out = step(&mut q, &plan, conflict.clone());
+        assert_eq!(out.outbound.len(), 1);
+        assert_eq!(out.outbound[0].kind, OutboundKind::Cancel);
+        assert_eq!(q.failure.as_deref(), Some(MODE));
+        let mut adopted = restore(&q);
+        assert!(adopted.view().yolo_latched);
+        assert!(step(&mut adopted, &plan, conflict).outbound.is_empty());
+
+        let (plan, mut q) = opening();
+        let refusal = step(&mut q, &plan, json!({"type":"mode","refused":true}));
+        assert!(q.failure.is_some() && refusal.outbound.is_empty());
     }
 
     /// A .wav file is an ordinary attachment until the sender marks it
@@ -2595,11 +3064,452 @@ Attached file path: "/folder/a \"quote\".png""#
         assert_eq!(send["session"], session);
         let mut q = restore(&q);
         assert!(!q.available() && !q.confirmed);
+        assert_eq!(q.unconfirmed_conversation(), Some(session.as_str()));
+        assert!(q.view().conversation.is_none());
         let result = json!({"type":"event","event":{"type":"result","session_id":session,"result_index":0,
             "queued_turn_count":0,"user_message_uuid":send["id"],"subtype":"success","is_error":false}});
         let out = step(&mut q, &plan, result);
         assert_eq!(out.read_prompts, ["local"]);
         assert!(out.outbound.is_empty() && q.confirmed && q.available());
+        assert_eq!(q.unconfirmed_conversation(), None);
+        assert_eq!(q.view().conversation, Some(session));
+    }
+
+    /// A command that never reached the SDK leaves the old conversation
+    /// intact. Only a refusal naming that command can release a waiter.
+    #[farhelm_testtrace::test]
+    fn clear_refusal_restores_the_confirmed_target() {
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        q.confirmed = true;
+        let session = q.session.clone();
+        let mut out = Effects::observed(40);
+        q.input(Input::NewConversation, 40, &mut out).unwrap();
+        let id = q.clearing.as_ref().unwrap().id.clone();
+        assert_eq!(out.outbound.len(), 1);
+        q.input(send("wait"), 41, &mut out).unwrap();
+        let mut q = restore(&q);
+        let other = uuid::Uuid::new_v4().to_string();
+        let refused = |id: &str| json!({"type":"clear_refused","id":id});
+        assert!(step(&mut q, &plan, refused(&other)).outbound.is_empty());
+        assert_eq!(q.unconfirmed_conversation(), Some(session.as_str()));
+        assert!(q.view().conversation.is_none() && q.queued("wait"));
+        let out = step(&mut q, &plan, refused(&id));
+        assert_eq!(out.outbound.len(), 1);
+        assert_eq!(out.outbound[0].prompt_id.as_deref(), Some("wait"));
+        assert_eq!(q.view().conversation, Some(session));
+        assert_eq!(q.unconfirmed_conversation(), None);
+    }
+
+    /// On cold Restart the saved ID has already passed preflight. A
+    /// refused Clear before the first new prompt must restore that ID,
+    /// even if the supervisor was replaced while awaiting the refusal.
+    #[farhelm_testtrace::test]
+    fn refused_clear_restores_a_cold_resume_after_adoption() {
+        use crate::direct_agent::prompts::PromptRecord;
+        let plan = LaunchPlan {
+            conversation: Some(uuid::Uuid::new_v4().to_string()),
+            restart: true,
+            initial_prompt: None,
+            ..fixture_plan()
+        };
+        let mut q = Query::new(1, installation());
+        q.begin(&plan, &mut Effects::observed(10));
+        // A resume needs independent confirmation of both the saved
+        // session and its folder before the driver may send Open.
+        let loaded = json!({"type":"loaded","version":"0.3.354",
+            "session":plan.conversation,"cwd":plan.cwd});
+        let open = step(&mut q, &plan, loaded);
+        assert_eq!(open.outbound.len(), 1, "{:?}", q.failure);
+        let command: Value = serde_json::from_slice(&open.outbound[0].bytes).unwrap();
+        assert_eq!(command["op"], "open");
+        assert_eq!(command["resume"], json!(plan.conversation));
+        step(&mut q, &plan, catalog());
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        assert!(q.available() && q.resuming && !q.confirmed);
+        q.input(Input::NewConversation, 40, &mut Effects::observed(40))
+            .unwrap();
+        let id = q.clearing.as_ref().unwrap().id.clone();
+        let mut q = restore(&q);
+        q.validate(&plan, &PromptRecord::new("prior".into()))
+            .unwrap();
+        assert_eq!(q.unconfirmed_conversation(), plan.conversation.as_deref());
+        // A host receipt can trail a journal gap across adoption. Even
+        // proof that this command never ran cannot recover the missing output.
+        let mut lost = restore(&q);
+        lost.validate(&plan, &PromptRecord::new("prior".into()))
+            .unwrap();
+        lost.on_gap(&[], &plan, 41, &mut Effects::observed(41));
+        assert!(lost.clearing.is_some() && lost.resuming);
+        lost.on_undelivered(OutboundKind::NewConversation, &mut Effects::observed(42));
+        assert!(lost.clearing.is_none());
+        let mut adopted = restore(&lost);
+        adopted
+            .validate(&plan, &PromptRecord::new("prior".into()))
+            .unwrap();
+        assert_eq!(
+            adopted.unconfirmed_conversation(),
+            plan.conversation.as_deref()
+        );
+        assert!(adopted.view().conversation.is_none());
+
+        step(&mut q, &plan, json!({"type":"clear_refused","id":id}));
+        assert_eq!(q.unconfirmed_conversation(), None);
+        assert_eq!(q.view().conversation, plan.conversation);
+    }
+
+    /// An unanswered command may have reached Claude. Keep the old ID
+    /// withdrawn and the waiting text recoverable even across adoption.
+    #[farhelm_testtrace::test]
+    fn late_clear_never_releases_waiters() {
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        q.confirmed = true;
+        let mut out = Effects::observed(40);
+        q.input(Input::NewConversation, 40, &mut out).unwrap();
+        let reset = json!({"type":"event","event":{"type":"conversation_reset",
+            "session_id":q.session,"new_conversation_id":uuid::Uuid::new_v4().to_string(),
+            "user_message_uuid":q.clearing.as_ref().unwrap().id}});
+        q.input(send("wait"), 41, &mut out).unwrap();
+        for timeout in [false, true] {
+            let mut q = restore(&q);
+            let mut expired = Effects::observed(60_040);
+            if timeout {
+                q.expire(60_040, &mut expired);
+                assert!(expired.withdraw_unsent && expired.outbound.is_empty());
+                assert!(q.deadline().is_none() && q.view().conversation.is_none());
+                assert!(q.input(send("late"), 60_041, &mut expired).is_err());
+            }
+            let mut q = restore(&q);
+            let out = step(&mut q, &plan, reset.clone());
+            assert!(out.fresh_transcript && out.outbound.is_empty());
+            assert!(q.awaiting_root() && q.unconfirmed_conversation().is_some());
+            assert_eq!(expired.dropped_prompts.len() + out.dropped_prompts.len(), 1);
+            assert!(!q.queued("wait"));
+        }
+    }
+
+    /// Late results can reveal a gap after a failure. Keep the resume
+    /// target across contiguous results and explain its withdrawal on the
+    /// first skip. Adoption must preserve both the original error and the
+    /// fact that the user has already heard about the gap.
+    #[farhelm_testtrace::test]
+    fn a_skipped_result_retires_restart_even_after_failure() {
+        use crate::direct_agent::prompts::PromptRecord;
+        use farhelm_proto::direct_agent::DirectAgentOutput as Event;
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        assert!(q.available());
+        q.confirmed = true;
+        let session = q.session.clone();
+        let result = |index| {
+            json!({"type":"event","event":{"type":"result","session_id":session,
+            "result_index":index,"queued_turn_count":0,"subtype":"success","is_error":false}})
+        };
+        step(&mut q, &plan, result(0));
+        assert!(q.failure.is_none());
+        for already_failed in [false, true] {
+            let mut run = restore(&q);
+            if already_failed {
+                run.fail(INVALID, &mut Effects::observed(30));
+            }
+            let mut run = restore(&run);
+            step(&mut run, &plan, result(1));
+            assert_eq!(run.view().conversation.as_ref(), Some(&session));
+            let gap = step(&mut run, &plan, result(3));
+            // The first failure also marks the task list incomplete.
+            // Count the gap notice independently of that update.
+            assert_eq!(
+                gap.events.iter().filter(|event| matches!(
+                    event,
+                    Event::Notice { kind: NoticeKind::Error, text } if text.contains("out of sequence")
+                )).count(),
+                1,
+                "already_failed={already_failed}, events={:?}", gap.events
+            );
+            let mut adopted = restore(&run);
+            adopted
+                .validate(&plan, &PromptRecord::new("prior".into()))
+                .unwrap();
+            assert!(adopted.failure.is_some() && adopted.view().conversation.is_none());
+            assert_eq!(adopted.unconfirmed_conversation(), Some(session.as_str()));
+            if already_failed {
+                assert_eq!(adopted.failure.as_deref(), Some(INVALID));
+            }
+            assert!(step(&mut adopted, &plan, result(4)).events.is_empty());
+        }
+    }
+
+    /// A gap can hide a reset even without a Clear request. Withdraw the
+    /// saved target across adoption, but replace the transcript only when
+    /// Claude actually reports the reset. Neither event reopens a failed run.
+    #[farhelm_testtrace::test]
+    fn a_gap_retires_even_a_confirmed_resume() {
+        use crate::direct_agent::prompts::PromptRecord;
+        let (mut plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        plan.restart = true;
+        plan.conversation = Some(q.session.clone());
+        q.resuming = true;
+        q.confirmed = true;
+        let reset = json!({"type":"event","event":{"type":"conversation_reset",
+            "session_id":q.session,"new_conversation_id":uuid::Uuid::new_v4().to_string()}});
+        for gap in [false, true] {
+            let mut failed = restore(&q);
+            failed.fail(INVALID, &mut Effects::observed(30));
+            if gap {
+                let mut out = Effects::observed(31);
+                failed.on_gap(&[], &plan, 31, &mut out);
+                assert!(!out.fresh_transcript);
+            }
+            let mut adopted = restore(&failed);
+            adopted
+                .validate(&plan, &PromptRecord::new("prior".into()))
+                .unwrap();
+            assert_eq!(adopted.unconfirmed_conversation().is_some(), gap);
+            assert_eq!(adopted.view().conversation.is_none(), gap);
+            let out = step(&mut adopted, &plan, reset.clone());
+            assert!(out.fresh_transcript && out.outbound.is_empty());
+            assert!(!adopted.available() && adopted.view().conversation.is_none());
+            assert_eq!(
+                adopted.unconfirmed_conversation(),
+                plan.conversation.as_deref()
+            );
+        }
+    }
+
+    /// Clear can change the session ID while output is missing. Bypass
+    /// on the same Query still warrants a warning, even if the supervisor
+    /// never learned which session it would be safe to resume.
+    #[farhelm_testtrace::test]
+    fn failed_clear_keeps_late_root_warnings() {
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        assert!(q.available());
+        q.input(Input::NewConversation, 30, &mut Effects::observed(30))
+            .unwrap();
+        let session = uuid::Uuid::new_v4().to_string();
+        let reset = json!({"type":"event","event":{"type":"conversation_reset",
+            "session_id":q.session,"new_conversation_id":uuid::Uuid::new_v4().to_string(),
+            "user_message_uuid":q.clearing.as_ref().unwrap().id}});
+        let init = json!({"type":"event","event":{"type":"system","subtype":"init",
+            "session_id":session,"cwd":plan.cwd,"model":"m","permissionMode":"auto"}});
+        for before_reset in [true, false] {
+            let mut failed = restore(&q);
+            if !before_reset {
+                assert!(step(&mut failed, &plan, reset.clone()).fresh_transcript);
+            }
+            failed.on_gap(&[], &plan, 30, &mut Effects::observed(30));
+            let error = failed.failure.clone().unwrap();
+            let mut report = init.clone();
+            if before_reset {
+                assert!(step(&mut failed, &plan, reset.clone()).fresh_transcript);
+            } else {
+                assert!(step(&mut failed, &plan, init.clone()).outbound.is_empty());
+                report["event"]["subtype"] = json!("status");
+                report["event"].as_object_mut().unwrap().remove("cwd");
+            }
+            let mut failed = restore(&failed);
+            report["event"]["permissionMode"] = json!("bypassPermissions");
+            for key in ["agent_id", "parent_tool_use_id"] {
+                for id in [&session, &q.session] {
+                    let mut child = report.clone();
+                    child["event"]["session_id"] = json!(id);
+                    child["event"][key] = json!("child");
+                    step(&mut failed, &plan, child);
+                }
+            }
+            let mut malformed = report.clone();
+            malformed["event"]["session_id"] = json!("invalid");
+            step(&mut failed, &plan, malformed);
+            let mut elsewhere = report.clone();
+            elsewhere["event"]["cwd"] = json!("/other");
+            step(&mut failed, &plan, elsewhere.clone());
+            assert!(!failed.root_bypass);
+
+            // The folder helps identify an unbound root. An already
+            // bound session can report another folder on a later turn.
+            let mut bound = restore(&failed);
+            elsewhere["event"]["session_id"] = json!(q.session);
+            assert!(step(&mut bound, &plan, elsewhere).outbound.is_empty());
+            assert!(bound.root_bypass);
+            assert_eq!(bound.failure.as_ref(), Some(&error));
+            assert!(step(&mut failed, &plan, report).outbound.is_empty());
+            let failed = restore(&failed);
+            assert_eq!(failed.failure.as_ref(), Some(&error));
+            assert_eq!(failed.session, q.session);
+            assert!(!failed.available() && failed.view().conversation.is_none());
+            assert!(
+                failed
+                    .permission_evidence(&plan)
+                    .unwrap()
+                    .observed_unrestricted
+            );
+        }
+    }
+
+    /// A new root can report auto in init and still refuse the mode
+    /// request. Only an explicit success may release a queued message,
+    /// even when the supervisor changes while the reply is in flight.
+    /// A gap before init closes the run but cannot hide a later bypass.
+    /// Once Claude acknowledges the new prompt, a later failure must
+    /// leave the confirmed capture alone across another adoption.
+    #[farhelm_testtrace::test]
+    fn guarded_reset_waits_for_a_fresh_mode_receipt() {
+        let (plan, mut q) = opening();
+        let auto = json!({"type":"mode","mode":"auto","refused":false});
+        step(&mut q, &plan, auto.clone());
+        assert!(q.available());
+        q.input(Input::NewConversation, 30, &mut Effects::observed(30))
+            .unwrap();
+        let id = q.clearing.as_ref().unwrap().id.clone();
+        let session = uuid::Uuid::new_v4().to_string();
+        let reset = json!({"type":"event","event":{"type":"conversation_reset",
+            "session_id":q.session,"new_conversation_id":uuid::Uuid::new_v4().to_string(),
+            "user_message_uuid":id}});
+        assert!(step(&mut q, &plan, reset).fresh_transcript);
+        // A result between reset and init consumes its index without
+        // establishing which session the new prompt belongs to.
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"event","event":{"type":"result",
+            "session_id":session,"result_index":0,"subtype":"success","is_error":false}}),
+        );
+        assert!(q.awaiting_root() && !q.confirmed);
+        let init = json!({"type":"event","event":{"type":"system","subtype":"init",
+            "session_id":session,"cwd":plan.cwd,"model":"m","permissionMode":"auto"}});
+        // A conflicting new root never becomes a resume target, but its
+        // init still establishes the risk for the rest of this run.
+        let mut conflict = restore(&q);
+        let mut bypass = init.clone();
+        bypass["event"]["permissionMode"] = json!("bypassPermissions");
+        // A gap closes the run, but a late init can still establish
+        // bypass. Neither a child nor a different folder can do that.
+        let mut failed = restore(&q);
+        failed.on_gap(&[], &plan, 30, &mut Effects::observed(30));
+        let error = failed.failure.clone().unwrap();
+        for (key, value) in [("agent_id", "child"), ("cwd", "/other")] {
+            let mut unrelated = bypass.clone();
+            unrelated["event"][key] = json!(value);
+            step(&mut failed, &plan, unrelated);
+            assert!(!failed.root_bypass);
+        }
+        assert!(step(&mut failed, &plan, bypass.clone()).outbound.is_empty());
+        assert!(
+            failed
+                .permission_evidence(&plan)
+                .unwrap()
+                .observed_unrestricted
+        );
+        assert_eq!(failed.failure.as_ref(), Some(&error));
+        assert!(failed.awaiting_root() && !failed.available());
+        step(&mut conflict, &plan, bypass);
+        assert_eq!(conflict.failure.as_deref(), Some(MODE));
+        assert!(
+            conflict
+                .permission_evidence(&plan)
+                .unwrap()
+                .observed_unrestricted
+        );
+        assert!(step(&mut q, &plan, init).outbound.is_empty());
+        assert_eq!(q.session, session);
+        let result = json!({"type":"event","event":{"type":"result","session_id":session,
+            "result_index":1,"user_message_uuid":id,"subtype":"success","is_error":false}});
+        // Restoring the mode and draining the SDK queue are independent.
+        // Adoption between them must retain both holds.
+        let mut busy = restore(&q);
+        let mut queued = result.clone();
+        queued["event"]["queued_turn_count"] = json!(1);
+        assert_eq!(step(&mut busy, &plan, queued).outbound.len(), 1);
+        busy.input(send("next"), 31, &mut Effects::observed(31))
+            .unwrap();
+        let mut busy = restore(&busy);
+        assert!(step(&mut busy, &plan, auto.clone()).outbound.is_empty());
+        assert!(busy.queued("next") && !busy.confirmed);
+        let drained = json!({"type":"event","event":{"type":"result","session_id":session,
+            "result_index":2,"queued_turn_count":0,"subtype":"success","is_error":false}});
+        let released = step(&mut busy, &plan, drained);
+        assert_eq!(released.outbound.len(), 1);
+        assert_eq!(released.outbound[0].prompt_id.as_deref(), Some("next"));
+        assert!(!busy.confirmed);
+
+        let out = step(&mut q, &plan, result);
+        assert_eq!(out.outbound.len(), 1);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.outbound[0].bytes).unwrap()["op"],
+            "auto"
+        );
+        q.input(send("next"), 31, &mut Effects::observed(31))
+            .unwrap();
+        let mut q = restore(&q);
+        assert!(
+            step(&mut q, &plan, json!({"type":"clear_refused","id":id}))
+                .outbound
+                .is_empty()
+        );
+        assert!(q.checking_auto() && q.queued("next"));
+        for timeout in [false, true] {
+            let mut failed = restore(&q);
+            if timeout {
+                failed.expire(60_030, &mut Effects::observed(60_030));
+            } else {
+                step(
+                    &mut failed,
+                    &plan,
+                    json!({"type":"mode","mode":"auto","refused":true}),
+                );
+            }
+            assert_eq!(failed.failure.as_deref(), Some(MODE));
+            assert!(step(&mut failed, &plan, auto.clone()).outbound.is_empty());
+            assert!(!failed.available() && failed.view().conversation.is_none());
+        }
+        let out = step(&mut q, &plan, auto);
+        assert_eq!(out.outbound.len(), 1);
+        assert_eq!(out.outbound[0].prompt_id.as_deref(), Some("next"));
+        let sent: Value = serde_json::from_slice(&out.outbound[0].bytes).unwrap();
+        assert_eq!(sent["session"], session);
+        let result = json!({"type":"event","event":{"type":"result","session_id":session,
+            "result_index":2,"queued_turn_count":0,"user_message_uuid":sent["id"],"subtype":"success","is_error":false}});
+        assert_eq!(step(&mut q, &plan, result).read_prompts, ["next"]);
+        assert_eq!(q.view().conversation.as_deref(), Some(session.as_str()));
+        q.fail(INVALID, &mut Effects::observed(50));
+        assert!(!q.available());
+        assert_eq!(q.view().conversation.as_deref(), Some(session.as_str()));
+        assert_eq!(q.unconfirmed_conversation(), None);
+        let mut adopted = restore(&q);
+        adopted
+            .validate(
+                &plan,
+                &crate::direct_agent::prompts::PromptRecord::new("prior".into()),
+            )
+            .unwrap();
+        assert_eq!(adopted.unconfirmed_conversation(), None);
+        assert_eq!(adopted.view().conversation, Some(session));
     }
 
     /// A delayed success can't authorize input after expiry, including
@@ -2772,15 +3682,16 @@ Attached file path: "/folder/a \"quote\".png""#
                     (&receipt, &notice)
                 };
                 let mut before = Effects::observed(40);
-                q.observe(other, &plan, &mut before).unwrap();
-                q.observe(json!({"type":"system","session_id":session,"subtype":"background_tasks_changed",
+                q.observe(40, other, &plan, &mut before).unwrap();
+                q.observe(40, json!({"type":"system","session_id":session,"subtype":"background_tasks_changed",
                     "tasks":[{"task_id":"work","run_id":"1","task_type":"local_agent"}]}), &plan, &mut before).unwrap();
-                q.observe(first.clone(), &plan, &mut before).unwrap();
-                q.observe(json!({"type":"system","session_id":session,"subtype":"background_tasks_changed",
+                q.observe(40, first.clone(), &plan, &mut before).unwrap();
+                q.observe(40, json!({"type":"system","session_id":session,"subtype":"background_tasks_changed",
                     "tasks":[]}), &plan, &mut before).unwrap();
                 // The original notification may still be in transit
                 // when the next run starts on the same task.
                 q.observe(
+                    40,
                     json!({"type":"system","session_id":session,"subtype":"task_started",
                     "task_id":"work","run_id":"2","task_type":"local_agent"}),
                     &plan,
@@ -2800,8 +3711,10 @@ Attached file path: "/folder/a \"quote\".png""#
                 }
                 adopted.tools.validate().unwrap();
                 let mut after = Effects::observed(50);
-                adopted.observe(second.clone(), &plan, &mut after).unwrap();
-                adopted.observe(notice, &plan, &mut after).unwrap();
+                adopted
+                    .observe(40, second.clone(), &plan, &mut after)
+                    .unwrap();
+                adopted.observe(40, notice, &plan, &mut after).unwrap();
                 assert_eq!(adopted.tasks.snapshot().background_count, 1);
                 let mut ends = after
                     .events
@@ -2842,10 +3755,10 @@ Attached file path: "/folder/a \"quote\".png""#
         };
         let mut result = json!({"type":"user","blocks":[{"type":"tool_result","tool_use_id":"r"}]});
         let mut out = Effects::observed(30);
-        assert_eq!(q.observe(result.clone(), &plan, &mut out), Err(INVALID));
+        assert_eq!(q.observe(40, result.clone(), &plan, &mut out), Err(INVALID));
         result["session_id"] = json!(session);
         result["agent_id"] = json!("child");
-        q.observe(result, &plan, &mut out).unwrap();
+        q.observe(40, result, &plan, &mut out).unwrap();
         assert!(out.events.is_empty());
         for gap in [false, true] {
             let mut adopted = restore(&q);

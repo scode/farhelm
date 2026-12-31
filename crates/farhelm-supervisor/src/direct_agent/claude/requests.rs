@@ -96,6 +96,14 @@ impl Requests {
             || (assigned && !self.grants.iter().any(|c| c == id) && !self.pending_callback(id))
     }
 
+    /// A saved Allow needs a matching grant until the host has a
+    /// position for it. Even then a receipt can only retire a grant,
+    /// never turn a pending callback or a form answer into one.
+    pub(super) fn permits_grant_replay(&self, id: &str, assigned: bool) -> bool {
+        self.grants.iter().any(|c| c == id)
+            || (assigned && !self.answers.iter().any(|c| c == id) && !self.pending_callback(id))
+    }
+
     /// Eviction would reset the run number under a pending request.
     pub(super) fn tracks(&self, agent: &str) -> bool {
         self.pending
@@ -111,8 +119,14 @@ impl Requests {
             .any(|w| w.agent.as_deref() == Some(agent) && w.run == run)
     }
 
+    /// Checkpoint validation includes decisions still awaiting an adapter receipt.
     pub(super) fn is_empty(&self) -> bool {
-        self.len() == 0 && self.grants.is_empty() && self.answers.is_empty()
+        !self.needs_answer() && self.grants.is_empty() && self.answers.is_empty()
+    }
+
+    /// Clear asks the user to settle only requests they can still act on.
+    pub(super) fn needs_answer(&self) -> bool {
+        !self.pending.is_empty() || !self.forms.is_empty()
     }
 
     pub(super) fn len(&self) -> usize {
@@ -841,6 +855,7 @@ impl Query {
         let mut parsed = Request::parse(fields);
         let mut reason = None;
         if self.failure.is_none()
+            && self.clearing.is_none()
             && matches!(self.setup, Setup::Ready { .. })
             && let Some(action) = parsed.as_ref()
         {
@@ -1652,6 +1667,52 @@ Input: {"file_path":"日本語.txt"}"#
         assert!(answer(&form, &content).is_err());
     }
 
+    /// A restored form must still accept several checked boxes. The
+    /// SDK takes one answer string, so reject a form where that string
+    /// could equally well name one of the options by itself.
+    #[farhelm_testtrace::test]
+    fn claude_multiple_choices_have_one_unambiguous_answer() {
+        use super::super::forms::{answer, question, supported};
+        use farhelm_proto::direct_agent::{QuestionAnswer, QuestionValue};
+        let mut item = form_question();
+        item["multiSelect"] = json!(true);
+        item["options"][0]["label"] = json!("A");
+        item["options"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"label":"C","description":"Third"}));
+        let build = |item: &Value| {
+            let request =
+                parse(json!({"name":"AskUserQuestion","input":{"questions":[item]}})).unwrap();
+            question(&request.input, "handle")
+        };
+        let form = build(&item).unwrap();
+        Event::QuestionRequested(form.clone()).validate().unwrap();
+        let restored = serde_json::from_value(json!(form)).unwrap();
+        assert!(supported(&restored));
+        let submit = |ids: &[&str]| {
+            answer(
+                &restored,
+                &[QuestionAnswer {
+                    field: "field-0".into(),
+                    value: QuestionValue::MultiChoice {
+                        options: ids.iter().map(|s| s.to_string()).collect(),
+                    },
+                }],
+            )
+        };
+        assert_eq!(
+            submit(&["option-2", "option-0"]).unwrap().0[" Pick one? "],
+            "A, C"
+        );
+        assert_eq!(submit(&["option-1"]).unwrap().0[" Pick one? "], "B");
+        assert!(submit(&[]).is_err());
+        assert!(submit(&["option-0", "option-0"]).is_err());
+        assert!(submit(&["option-3"]).is_err());
+        item["options"][2]["label"] = json!("A, B");
+        assert!(build(&item).is_none());
+    }
+
     /// Ambiguous keys could send the answer to a different question.
     /// Refuse the entire request even when the first question fits.
     #[farhelm_testtrace::test]
@@ -1685,7 +1746,7 @@ Input: {"file_path":"日本語.txt"}"#
             ("/question", json!("API key?")),
             ("/header", json!("Password")),
             ("/header", json!(" ")),
-            ("/multiSelect", json!(true)),
+            ("/multiSelect", json!("true")),
             ("/multiSelect", json!(null)),
             ("/options", json!([])),
             ("/options", json!(&choices[..1])),

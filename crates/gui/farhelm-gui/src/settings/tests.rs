@@ -1958,6 +1958,7 @@ fn the_dialog_lists_only_the_sections_this_build_has(cx: &mut TestAppContext) {
             ("Codex".to_string(), Some(Toggled::False)),
             ("Codex (Farhelm)".to_string(), Some(Toggled::False)),
             ("Claude Code".to_string(), Some(Toggled::False)),
+            ("Claude (Farhelm)".to_string(), Some(Toggled::False)),
             ("Muse Code".to_string(), Some(Toggled::False)),
             ("Goose".to_string(), Some(Toggled::False)),
             ("Pi".to_string(), Some(Toggled::False)),
@@ -2008,6 +2009,7 @@ fn app_is_listed_under_general_while_the_desktop_updater_runs(cx: &mut TestAppCo
             "Codex",
             "Codex (Farhelm)",
             "Claude Code",
+            "Claude (Farhelm)",
             "Muse Code",
             "Goose",
             "Pi",
@@ -3264,6 +3266,7 @@ fn name_sessions_on_quick_launch_reads_as_on_when_the_helm_stored_no_choice() {
         );
     }
     let all_on: Preferences = serde_json::from_value(json!({
+        "allow_claude_direct": true,
         "skip_session_confirmations": true,
         "color_terminal_frames": true,
         "skip_host_setup_confirmation": true,
@@ -4707,6 +4710,65 @@ fn show_agent_trust(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> Vec<(u64
     sent_reads(helm)
 }
 
+/// Navigation and Cancel grant nothing. Only explicit acceptance saves the
+/// account choice, once, independently of folder trust. Revocation is immediate.
+#[gpui::test]
+fn claude_direct_requires_explicit_account_consent(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    click_section(cx, Section::Agent(LaunchHarness::ClaudeDirect));
+    assert!(accessible_help_contains(
+        cx,
+        "servers may run without asking"
+    ));
+    assert!(sent(&mut helm).is_empty());
+    click(cx, super::CLAUDE_ALLOW_LINK);
+    let reads = sent_reads(&mut helm);
+    assert_eq!(reads[0].1, TRUST_PATHS[0]);
+    answer_trust(&mut helm, &reads, false, cx);
+    let id = Choice::AllowClaudeDirect.id();
+    assert_eq!(focused_id(cx).as_deref(), Some(id));
+    assert_eq!(switch_on(cx, id), Some(false));
+    click(cx, id);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    click(cx, "prompt-cancel");
+    assert!(sent(&mut helm).is_empty());
+    assert_eq!(switch_on(cx, id), Some(false));
+    click(cx, id);
+    click(cx, "prompt-confirm");
+    let (save, body) = one_save(&mut helm);
+    assert_eq!(body, json!({"allow_claude_direct":true}));
+    assert_eq!(preference_work(cx), Some(Work::Save));
+    click(cx, "prompt-confirm");
+    assert!(sent(&mut helm).is_empty());
+    push(
+        &mut helm,
+        &Preferences {
+            allow_claude_direct: Some(true),
+            ..Default::default()
+        },
+        cx,
+    );
+    helm.reply(save, 204, None);
+    settle(cx);
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert_eq!(switch_on(cx, id), Some(true));
+    assert_eq!(switch_on(cx, TrustAgent::Claude.id()), Some(false));
+    click(cx, id);
+    let (save, body) = one_save(&mut helm);
+    assert_eq!(body, json!({"allow_claude_direct":false}));
+    // Revocation already shows off, but a second press cannot start a conflicting save.
+    assert_eq!(switch_on(cx, id), Some(false));
+    click(cx, id);
+    assert_eq!(busy_line(cx, id), busy_alert());
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert!(sent(&mut helm).is_empty());
+    push(&mut helm, &Preferences::default(), cx);
+    helm.reply(save, 204, None);
+    settle(cx);
+    assert_eq!(switch_on(cx, id), Some(false));
+}
+
 /// The direct page must warn even before opening the shared switch. Following the link reads the terminal page's
 /// choice once, focuses it when it loads and never grants trust by navigating there.
 #[gpui::test]
@@ -5253,11 +5315,11 @@ fn a_trust_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut Tes
 /// local hosts, SSH hosts and sandboxes created with Add host. It names the launches it covers, agent requests
 /// included, and warns that an automatically approved agent can choose any folder. A session's own sandbox or container
 /// trusts its folder whatever the switch says. Plain Restart and a Replace that reuses the saved command keep the saved
-/// choice.
+/// choice. Claude's page must confine those exceptions to terminal Claude.
 #[gpui::test]
 fn every_trust_switch_says_which_launches_it_covers(cx: &mut TestAppContext) {
     let disclosures = [
-        "Applies to agent launches, not Command launches, on local hosts, SSH hosts, and sandboxes you created with \
+        "The switch applies to agent launches, not Command launches, on local hosts, SSH hosts, and sandboxes you created with \
          Add host.",
         "That includes New session, Clone, Restart with, Replace with, Replace as guarded instead, and sessions an \
          agent asks to start. An agent whose requests are approved automatically can choose any folder, and this switch applies there \
@@ -5268,7 +5330,15 @@ fn every_trust_switch_says_which_launches_it_covers(cx: &mut TestAppContext) {
     let (mut helm, cx, gear) = open_rail(cx, &Preferences::default());
     for agent in TrustAgent::ALL {
         open_trust_at(&mut helm, cx, &gear, agent);
-        for disclosure in disclosures {
+        let scope: &[&str] = match agent {
+            TrustAgent::Claude => &[
+                "These rules cover terminal Claude Code only. The switch applies to agent launches",
+                "Claude (Farhelm) cannot ask about folder trust. It requires this switch even on Restart and Replace",
+                "Choose a local or SSH host. Sandboxes and containers cannot run Claude (Farhelm).",
+            ],
+            TrustAgent::Codex | TrustAgent::Muse | TrustAgent::Pi | TrustAgent::Antigravity => &[],
+        };
+        for disclosure in disclosures.into_iter().chain(scope.iter().copied()) {
             assert!(
                 accessible_help_contains(cx, disclosure),
                 "{agent:?}'s page lacks: {disclosure}"
@@ -9159,7 +9229,7 @@ fn a_press_during_another_settings_save_says_why_it_sent_nothing(cx: &mut TestAp
 fn the_fields_the_spare_switch_and_ntfy_say_why_a_press_sent_nothing(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
     show_ntfy(&mut helm, cx, ntfy("https://ntfy.sh", "", "default", false));
-    click(cx, section_button(Section::Checkouts));
+    click_section(cx, Section::Checkouts);
     let reads = sent_reads(&mut helm);
     assert_eq!(reads.len(), 3, "the premise: Checkouts read its routes");
     helm.reply(reads[0].0, 200, Some(json!({ "root": null })));
@@ -9182,14 +9252,14 @@ fn the_fields_the_spare_switch_and_ntfy_say_why_a_press_sent_nothing(cx: &mut Te
     assert_eq!(sent(&mut helm), []);
     assert_eq!(busy_line(cx, super::checkouts::SPARE_ID), busy_alert());
 
-    click(cx, section_button(Section::Notifications));
+    click_section(cx, Section::Notifications);
     fill(cx, "ntfy-topic", "draft");
     reach(cx, NOTIFICATIONS_SAVE);
     keys(cx, "space");
     assert_eq!(sent(&mut helm), [], "the key held the form back");
     assert_eq!(busy_line(cx, "ntfy"), busy_alert());
 
-    click(cx, section_button(Section::Sessions));
+    click_section(cx, Section::Sessions);
     keys(cx, "escape");
     assert!(!drawn(cx, "prompt"), "Escape waits for the spare's save");
     assert_eq!(sent(&mut helm), []);
@@ -9202,12 +9272,16 @@ fn the_fields_the_spare_switch_and_ntfy_say_why_a_press_sent_nothing(cx: &mut Te
         "the answered save lets the close ask"
     );
     click(cx, "prompt-cancel");
-    click(cx, section_button(Section::Notifications));
+    click_section(cx, Section::Notifications);
     let (id, _) = save_ntfy(&mut helm, cx);
     assert_eq!(busy_line(cx, "ntfy"), None, "its save started");
     helm.reply(id, 200, Some(ntfy("https://ntfy.sh", "", "default", false)));
     settle(cx);
-    click(cx, section_button(Section::Checkouts));
+    click_section(cx, Section::Checkouts);
+    assert!(
+        drawn(cx, CHECKOUTS_SAVE),
+        "the edited Checkouts page is visible"
+    );
     assert_eq!(
         busy_line(cx, "checkout-post-clone"),
         busy_alert(),

@@ -1601,6 +1601,11 @@ impl Render for CaretMenu {
             }
             Some(blocker) => blocker.reason().into(),
             None => match self.split {
+                Split::Restart if restart::uses_claude_sdk(&row.info) => Line::from(
+                    HostSentence::new("restart-with-claude")
+                        .text("Resume this conversation with different settings. ")
+                        .text(restart::CLAUDE_WARNING),
+                ),
                 Split::Restart => "Resume this conversation with different settings".into(),
                 Split::Replace => "Edit the settings, then swap this session for a new one".into(),
             },

@@ -42,15 +42,15 @@ crate::enum_with_all! {
         /// Earlier sessions and templates retain the original Grok choice. A stored
         /// `grok` must never silently select the unified CLI.
         Grok,
-        /// SDK launches stay internal until the helm can check consent and folder trust.
-        /// Keep the spelling available to custom agents until then.
-        #[serde(rename = "claude-direct", skip_deserializing)]
-        ClaudeDirect,
         Codex,
         /// The app-server integration has its own wire identity. A stored `codex` always opens a terminal.
         #[serde(rename = "codex-direct")]
         CodexDirect,
         Claude,
+        /// Explicit SDK choice. Existing Claude selections and model-only
+        /// requests still open the terminal.
+        #[serde(rename = "claude-direct")]
+        ClaudeDirect,
         Muse,
         /// Goose's OpenRouter-backed terminal session command.
         Goose,
@@ -144,15 +144,9 @@ pub enum NamedConversationCapture {
 #[warn(clippy::wildcard_enum_match_arm)]
 impl LaunchHarness {
     /// The fixed choices for new launches, including the shells. Declaration order also determines
-    /// discovery order. Keep the two Codex choices adjacent with terminal Codex first.
+    /// discovery order. Keep each experimental variant beside its terminal agent.
     pub const BUILT_INS: &'static [Self] = match Self::ALL {
-        [
-            Self::Cursor,
-            Self::Grok,
-            Self::ClaudeDirect,
-            built_ins @ ..,
-            Self::Custom,
-        ] => built_ins,
+        [Self::Cursor, Self::Grok, built_ins @ .., Self::Custom] => built_ins,
         _ => panic!(
             "the built-in choices must sit between unavailable types and the custom catalog marker"
         ),
@@ -214,9 +208,6 @@ impl LaunchHarness {
 
     /// A refusal without advice, for callers that know which field to change.
     pub fn unoffered_reason(self) -> Option<String> {
-        if !self.is_retired() && !self.uses_custom_catalog() && !Self::BUILT_INS.contains(&self) {
-            return Some(format!("{} is unavailable", self.display_name()));
-        }
         self.is_retired()
             .then(|| format!("{} is no longer offered", self.display_name()))
     }
@@ -560,6 +551,30 @@ impl LaunchHarness {
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom => self.agent_kind(),
+        }
+    }
+
+    /// Claude's SDK needs separate consent on this helm. Sharing the
+    /// terminal agent's catalog or folder trust does not confer it.
+    pub const fn requires_claude_consent(self) -> bool {
+        match self {
+            Self::ClaudeDirect => true,
+            Self::Claude
+            | Self::CodexDirect
+            | Self::Codex
+            | Self::Muse
+            | Self::Pi
+            | Self::Antigravity
+            | Self::Cursor
+            | Self::Goose
+            | Self::OpenCode
+            | Self::Omp
+            | Self::Grok
+            | Self::GrokBuild
+            | Self::AntigravityAcp
+            | Self::Bash
+            | Self::Zsh
+            | Self::Custom => false,
         }
     }
 
@@ -1228,6 +1243,9 @@ impl LaunchSelection {
     pub(crate) fn validate_direct_launch(&self, start: &[String]) -> Result<(), String> {
         match self.harness {
             LaunchHarness::ClaudeDirect => {
+                if self.container.is_some() {
+                    return Err("Claude (Farhelm) can't run in a container.".into());
+                }
                 if start != claude_adapter_command(self.wrapper_prefix.as_deref())? {
                     return Err(
                         "The Claude (Farhelm) launch command doesn't match the selected settings."
@@ -1627,15 +1645,23 @@ pub fn check_permission_flags(
 
 #[cfg(test)]
 mod tests {
-    /// Staging a driver must leave existing launch words alone. Until the
-    /// helm can admit Claude, only a custom agent can have this spelling.
+    /// Reserve the new word for explicit SDK launches without making an
+    /// old custom registration with the same spelling unreadable.
     #[test]
-    fn claude_direct_is_internal_only() {
+    fn claude_direct_has_its_own_launch_word() {
         let harness = LaunchHarness::ClaudeDirect;
-        assert!(!LaunchHarness::BUILT_INS.contains(&harness));
-        assert!(harness.require_offered().is_err());
-        assert!(serde_json::from_str::<LaunchHarness>(r#""claude-direct""#).is_err());
-        assert_eq!(crate::custom_agents::validate_id("claude-direct"), Ok(()));
+        assert!(LaunchHarness::BUILT_INS.contains(&harness));
+        harness.require_offered().unwrap();
+        assert_eq!(
+            serde_json::from_str::<LaunchHarness>(r#""claude-direct""#).unwrap(),
+            harness
+        );
+        assert!(crate::custom_agents::validate_id("claude-direct").is_err());
+        assert_eq!(
+            crate::custom_agents::validate_id_shape("claude-direct"),
+            Ok(())
+        );
+        assert!(!harness.declarable_by_command());
         assert_eq!(harness.agent_kind(), crate::AgentKind::ClaudeDirect);
         assert!(harness.guarded_flags().is_empty());
         assert!(harness.supports_initial_prompt(false));
@@ -1870,9 +1896,7 @@ mod tests {
         let offered = LaunchHarness::ALL
             .iter()
             .copied()
-            // require_offered itself reads BUILT_INS. Derive the expected list independently.
             .filter(|agent| !agent.is_retired() && !agent.uses_custom_catalog())
-            .filter(|agent| *agent != LaunchHarness::ClaudeDirect)
             .collect::<Vec<_>>();
         assert_eq!(LaunchHarness::BUILT_INS, offered);
     }

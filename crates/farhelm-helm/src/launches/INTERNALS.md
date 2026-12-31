@@ -44,7 +44,8 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
   is a flag, before approval or dispatch. The compiler can reproduce a built-in launch from that selection without
   reading settings. Trust edits on saved launches preserve the other arguments (R-JW1F1).
 - R-X4VC4: The helm derives workspace trust when composing: disposable destinations enable it where the harness supports
-  it, other destinations use the agent's Settings switch. Both Codex variants share one switch.
+  it, other destinations use the agent's Settings switch. The Codex variants share one switch and the Claude variants
+  share another. Claude (Farhelm) requires an eligible host and the switch on (R-MGFDA).
 - R-416A7: Before enabling automatic trust, the helm checks Custom words for the harness's own trust options and, if it
   finds one, omits its own trust override (best effort; recognized forms in detail).
 - R-SQ1VK: Pi's trust classifier covers selections that carry Custom words; fresh structured Pi launches only offer
@@ -273,7 +274,8 @@ review
 Beyond R-3WWNF (trust for Codex, Muse and Pi comes from the destination policy and off-by-default Settings switches):
 the helm derives `workspace_trust` while composing. It captures session ownership together with the destination
 connection, or knows the destination is disposable before approving a recipe launch. Codex (Farhelm) gets automatic
-trust in a session-owned environment and uses the terminal Codex setting elsewhere.
+trust in a session-owned environment and uses the terminal Codex setting elsewhere. Refuse Claude (Farhelm) before
+granting automatic trust in a session-owned environment.
 
 enforced_by: test:crates/farhelm-helm/src/workspace_trust.rs::disposable_launches_grant_each_supported_harness_trust,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_persistent_sandbox_uses_its_workspace_trust_setting
@@ -441,7 +443,8 @@ review
 
 The supervisor checks the same command before substituting the host's adapter path (R-9GVWJ). A wrapper containing the
 same whole argument would make the substitution ambiguous. Reject it. The SDK takes the launch choices, so neither
-Claude's terminal arguments nor a resume selector belong in the command.
+Claude's terminal arguments nor a resume selector belong in the command. Reproducing the command establishes no
+authority to run it (R-MGFDA).
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::claude_direct_keeps_policy_in_the_selection,
 test:crates/farhelm-proto/src/launch.rs::claude_adapter_command_reserves_one_whole_argument

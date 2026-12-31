@@ -56,6 +56,12 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-30 (R-AP3N5, R-XAMK5) The maintainer approved a single opt-in per helm for Claude (Farhelm) in the
+  `claude-conversation` plan. An existing Claude folder trust choice says nothing about whether the user accepts the
+  risk of using their account through the SDK.
+
+- 2026-12-30 (R-GGZXH, R-X7A0R) The `claude-conversation` plan adds Claude (Farhelm) as a third experimental
+  integration. Terminal Claude remains the default when the user picks only a Claude model.
 - 2026-12-28 (R-27FD6, R-6VHWT, R-3J7J9) The `claude-conversation` plan defers dictation for Claude (Farhelm). Users can
   still attach host paths. Farhelm explains the limitation before they start recording.
 - 2026-12-28 (R-P2FZ3, R-MG4R6) The `claude-conversation` plan limits reasoning in the Agent tab to summaries Claude
@@ -4961,3 +4967,5 @@ retired: R-QKS1Y
   maintainer's 2026-12-08 approval of WYSIWYG copy, alongside the 2026-12-21 exception for folded rows. Copies still
   include tool and turn times, approval waits and the age of a settled form. See `copied-reply-carries-its-age` in the
   `chat-transcript-ergonomics` plan.
+- 2026-12-30 (R-ATSYP) The isolated Claude Code 2.1.354 run showed a background Bash command still responding after the
+  turn was cancelled. Escape asks Claude to interrupt. Stop ends the session.

@@ -2553,7 +2553,9 @@ impl IntegrationSnapshot {
         credentials: &'a mut crate::recipe_credentials::RecipeCredentials,
     ) -> Option<LaunchEndpoint<'a>> {
         match self.kind {
-            AgentKind::Claude => {
+            // The adapter starts behind the same login shell as terminal
+            // Claude. Either needs the pair restored together (R-8SJ0X).
+            AgentKind::Claude | AgentKind::ClaudeDirect => {
                 crate::launch::stage_claude_endpoint(credentials).then_some(LaunchEndpoint::Claude)
             }
             AgentKind::Codex => credentials
@@ -2561,7 +2563,6 @@ impl IntegrationSnapshot {
                 .as_ref()
                 .map(LaunchEndpoint::Codex),
             AgentKind::Antigravity
-            | AgentKind::ClaudeDirect
             | AgentKind::CodexDirect
             | AgentKind::AntigravityAcp
             | AgentKind::Goose
@@ -3876,6 +3877,36 @@ mod tests {
             kind,
             wrapper_prefix_words: 0,
             resume_template,
+        }
+    }
+
+    /// A startup file can redirect a bearer by changing just the URL.
+    /// Both Claude launches must ask the shim to restore the selected
+    /// pair and leave the user's environment alone without a selection.
+    #[test]
+    fn both_claude_launches_stage_only_a_selected_endpoint() {
+        for kind in [AgentKind::Claude, AgentKind::ClaudeDirect] {
+            let snapshot = test_snapshot(kind, None);
+            let mut credentials = crate::recipe_credentials::RecipeCredentials::default();
+            assert!(snapshot.stage_endpoint(&mut credentials).is_none());
+            assert!(credentials.env.is_empty());
+
+            let url = "https://provider.invalid";
+            credentials
+                .env
+                .insert("ANTHROPIC_BASE_URL".into(), url.into());
+            credentials
+                .env
+                .insert("ANTHROPIC_AUTH_TOKEN".into(), "fixture".into());
+            assert!(matches!(
+                snapshot.stage_endpoint(&mut credentials),
+                Some(LaunchEndpoint::Claude)
+            ));
+            assert_eq!(credentials.env["FARHELM_LAUNCH_CLAUDE_BASE_URL"], url);
+            assert_eq!(
+                credentials.env["FARHELM_LAUNCH_CLAUDE_AUTH_TOKEN"],
+                "fixture"
+            );
         }
     }
 

@@ -901,7 +901,7 @@ systemd or SSH substrate ran.
   the script, the bridge's wiring in `farhelm-gui` or `farhelm-desktop`, or the app's startup changes. Rejected images
   stay in the run directory under unique names that later captures cannot overwrite. The scenario tests check that
   staged history accepts Grok Build and refuses Cursor and old Grok. The wire name check covers both `codex` and
-  `codex-direct` and checks that the app still excludes `claude-direct` from decoding.
+  `codex-direct`, plus `claude` and `claude-direct`. The staged wrappers also cover the Claude adapter's Node command.
 - `python3 -B scripts/test-gui-screenshot-batch.py` — the page `scripts/gui-screenshot-batch.py` builds to compare the
   GPUI app with the old app's reference pictures (`docs/gpui/screenshot-batch.md`): unported reference scenes say "not
   yet ported" and pictures the batch did not take say "not captured in this batch", mockups are labelled, a capture sits
@@ -1384,6 +1384,10 @@ systemd or SSH substrate ran.
   hook setup changes.
 - `node --test crates/farhelm-supervisor/src/direct_agent/claude-v1.test.mjs` checks the Claude adapter with a fake SDK.
   Run it when the adapter changes. No Claude installation, SDK download or sign-in is needed.
+- `python3 -B scripts/claude-host-proof/run.py --driver` runs the Rust Claude driver through supervisor replacement,
+  denial after reconnect, approval, multi-select, two interrupts and both literal `/clear` and explicit Clear between
+  cold Restarts. It reconnects during Clear with background work running. Same isolation as the host proof below, plus a
+  pinned Node download. Requires separate opt-in. Run only through this wrapper.
 - `python3 -B scripts/run-harness-drift.py --claude-host-proof` exercises one pending Write across host client
   replacement. It checks trust and executable refusals before loading the SDK. Direct controls check a policy denial
   without a callback. Opt in separately. Requires Linux x86_64, rootless Podman, Python 3.11+, Rust and setup access to

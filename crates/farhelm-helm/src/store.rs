@@ -381,7 +381,7 @@ pub struct FolderHistoryEntry {
 /// history and the ladder future migrations extend. Crate-visible so tests
 /// that migrate an older database can assert it lands on the current version
 /// without pinning a number every later schema change would break.
-pub(crate) const SCHEMA_VERSION: i64 = 120;
+pub(crate) const SCHEMA_VERSION: i64 = 121;
 
 /// The host row owns its pending destruction record, so forgetting the host also clears the seal.
 const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sealed_at INTEGER;";
@@ -504,6 +504,23 @@ fn add_suspension_columns(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> 
     )?;
     if !present {
         tx.execute_batch("ALTER TABLE preferences ADD COLUMN idle_auto_suspend_minutes INTEGER;")?;
+    }
+    Ok(())
+}
+
+/// Append after voice on both paths so bundle validation sees identical
+/// columns. A rewound schema can already have the column, but no version
+/// before 121 could have recorded consent.
+fn add_claude_consent(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
+    let present: bool = tx.query_row(
+        "SELECT count(*) != 0 FROM pragma_table_info('preferences') WHERE name = 'allow_claude_direct'",
+        [],
+        |row| row.get(0),
+    )?;
+    if present {
+        tx.execute_batch("UPDATE preferences SET allow_claude_direct = NULL;")?;
+    } else {
+        tx.execute_batch("ALTER TABLE preferences ADD COLUMN allow_claude_direct INTEGER CHECK (allow_claude_direct IN (0, 1));")?;
     }
     Ok(())
 }
@@ -2279,6 +2296,14 @@ pub struct PreferencePatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub tunnel_consent: Option<Option<bool>>,
+    /// A window editing another field must leave this helm's choice alone.
+    /// Both null and false revoke it.
+    #[serde(
+        default,
+        deserialize_with = "double_option_bool",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub allow_claude_direct: Option<Option<bool>>,
     /// Null restores the hint; omission preserves the stored choice.
     #[serde(
         default,
@@ -3908,6 +3933,7 @@ pub struct HelmStore {
 /// - 118: warnings left by a completed setup or Update, including their dismissal.
 /// - 119: schedule the same one-time check as 115 for ordinary SSH hosts (R-FZTH7).
 /// - 120: admit app-wide notices for failed agent environment launches.
+/// - 121: keep Claude (Farhelm) consent local to this helm.
 fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -4264,7 +4290,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
               -- Must equal SCHEMA_VERSION exactly — see the Rust comment
               -- above this whole `execute_batch` call for what goes wrong
               -- when the two drift.
-              PRAGMA user_version = 120;",
+              PRAGMA user_version = 121;",
             announcement_schema = crate::announcements::SCHEMA,
             notice_schema = crate::notices::SCHEMA,
             custom_agents_schema = crate::custom_agents::SCHEMA,
@@ -4292,6 +4318,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         add_suspension_columns(&tx)?;
         // After the idle timeout, matching schema 114's migration order.
         add_voice_columns(&tx)?;
+        add_claude_consent(&tx)?;
         // After the suspend cause, matching schema 116's migration order.
         add_missing_host_columns(&tx, &[MANAGED_BY_COLUMN])
             .context("adding who manages each host")?;
@@ -6543,6 +6570,11 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
             .context("migrating helm.db to schema version 120")?;
         version = 120;
     }
+    if version == 120 {
+        add_claude_consent(&tx)?;
+        tx.execute_batch("PRAGMA user_version = 121;")?;
+        version = 121;
+    }
     if version == SCHEMA_VERSION {
         // Nothing to change; commit the otherwise-empty transaction to
         // release the write lock cleanly rather than leaving it to an
@@ -7620,6 +7652,26 @@ impl HelmStore {
 
     // ---- The shared client preference ---------------------------------
 
+    /// Read both Claude switches in one SQLite snapshot. Two reads could
+    /// combine grants that were never on at the same time. The preferences
+    /// row can be absent until the first save.
+    pub(crate) async fn claude_launch_policy(&self) -> anyhow::Result<(bool, bool)> {
+        self.conn
+            .call(
+                "Claude policy read task panicked",
+                |conn: &mut Connection| -> anyhow::Result<_> {
+                    Ok(conn.query_row(
+                        "SELECT p.allow_claude_direct IS 1, c.claude_trust IS 1
+                 FROM checkout_config c LEFT JOIN preferences p ON p.singleton = c.singleton
+                 WHERE c.singleton = 1",
+                        [],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )?)
+                },
+            )
+            .await
+    }
+
     /// The one preference row, or the all-unset default for a helm with no row.
     ///
     /// "Unset" and "absent row" deliberately read the same: a client seeds
@@ -7678,7 +7730,7 @@ fn read_preferences(conn: &Connection) -> anyhow::Result<Preferences> {
     conn
                 .query_row(
                     "SELECT list_sort, last_selected, compact, remembered_permissions, codex_trust_hint_dismissed, skip_host_remove_confirmation, skip_host_setup_confirmation, feedback_contact, terminal_link_click, skip_session_confirmations, quick_launch_template, template_shortcuts, welcome_seen, claude_trust_hint_dismissed, tunnel_consent, name_session_on_quick_launch, muse_trust_hint_dismissed, pi_trust_hint_dismissed, color_terminal_frames, remembered_wrapper_prefixes, open_extensions, visit_history, auto_update_remote_hosts, last_container_host, \
-                            appearance, sidebar_width, host_rail_open, sound_waiting, sound_approval, sound_turn_finished, terminal_text_size, sound_ssh_sign_in, antigravity_trust_hint_dismissed, last_whats_new_release, show_whats_new, grok_hook_hint_dismissed, antigravity_hook_hint_dismissed, check_announcements, idle_auto_suspend_minutes, voice_shortcut, voice_preamble, voice_input_device_uid \
+                            appearance, sidebar_width, host_rail_open, sound_waiting, sound_approval, sound_turn_finished, terminal_text_size, sound_ssh_sign_in, antigravity_trust_hint_dismissed, last_whats_new_release, show_whats_new, grok_hook_hint_dismissed, antigravity_hook_hint_dismissed, check_announcements, idle_auto_suspend_minutes, voice_shortcut, voice_preamble, voice_input_device_uid, allow_claude_direct \
                      FROM preferences WHERE singleton = 1",
                     [],
                     |row| {
@@ -7735,6 +7787,7 @@ fn read_preferences(conn: &Connection) -> anyhow::Result<Preferences> {
                             voice_shortcut: row.get(39)?,
                             voice_preamble: row.get(40)?,
                             voice_input_device_uid: row.get(41)?,
+                            allow_claude_direct: row.get::<_, Option<i64>>(42)?.map(|value| value == 1),
                             list_sort: row.get(0)?,
                             last_selected: row.get(1)?,
                             visit_history: serde_json::from_str(&row.get::<_, String>(21)?)
@@ -7813,9 +7866,9 @@ impl HelmStore {
     /// Runtime tunnel-consent changes also need the tunnel mutation gate and
     /// a close-all after a successful disabling write. The preferences handler
     /// owns that cancellation-safe transaction; storage alone owns no listeners.
-    /// Tunnel-consent patches use full sync so a power loss cannot restore revoked consent.
+    /// Both consent switches need full sync so a power loss cannot undo a revocation.
     pub async fn update_preferences(&self, patch: PreferencePatch) -> anyhow::Result<()> {
-        self.conn.call_full_sync_if(patch.tunnel_consent.is_some(), "preference write task panicked", move |conn: &mut Connection| -> anyhow::Result<()> {
+        self.conn.call_full_sync_if(patch.tunnel_consent.is_some() || patch.allow_claude_direct.is_some(), "preference write task panicked", move |conn: &mut Connection| -> anyhow::Result<()> {
             // Each field travels as (present, value): `CASE WHEN present`
             // is what lets a NULL value mean "clear" rather than "keep",
             // which a COALESCE could not express.
@@ -7915,8 +7968,8 @@ impl HelmStore {
                 .execute(
                     "INSERT INTO preferences \
                          (singleton, list_sort, last_selected, compact, remembered_permissions, codex_trust_hint_dismissed, skip_host_remove_confirmation, skip_host_setup_confirmation, feedback_contact, terminal_link_click, skip_session_confirmations, quick_launch_template, template_shortcuts, welcome_seen, claude_trust_hint_dismissed, tunnel_consent, name_session_on_quick_launch, muse_trust_hint_dismissed, pi_trust_hint_dismissed, color_terminal_frames, open_extensions, visit_history, auto_update_remote_hosts, \
-                          appearance, sidebar_width, host_rail_open, sound_waiting, sound_approval, sound_turn_finished, terminal_text_size, sound_ssh_sign_in, antigravity_trust_hint_dismissed, last_whats_new_release, show_whats_new, grok_hook_hint_dismissed, antigravity_hook_hint_dismissed, check_announcements, idle_auto_suspend_minutes, voice_shortcut, voice_preamble, voice_input_device_uid) \
-                     VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?19, ?21, ?23, ?25, ?27, ?29, ?31, ?33, ?35, ?37, ?39, ?41, ?42, ?44, ?46, ?48, ?50, ?52, ?54, ?56, ?58, ?60, ?62, ?64, ?66, ?68, ?70, ?72, ?74, ?76, ?78) \
+                          appearance, sidebar_width, host_rail_open, sound_waiting, sound_approval, sound_turn_finished, terminal_text_size, sound_ssh_sign_in, antigravity_trust_hint_dismissed, last_whats_new_release, show_whats_new, grok_hook_hint_dismissed, antigravity_hook_hint_dismissed, check_announcements, idle_auto_suspend_minutes, voice_shortcut, voice_preamble, voice_input_device_uid, allow_claude_direct) \
+                     VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?19, ?21, ?23, ?25, ?27, ?29, ?31, ?33, ?35, ?37, ?39, ?41, ?42, ?44, ?46, ?48, ?50, ?52, ?54, ?56, ?58, ?60, ?62, ?64, ?66, ?68, ?70, ?72, ?74, ?76, ?78, ?80) \
                      ON CONFLICT (singleton) DO UPDATE SET \
                          list_sort = CASE WHEN ?10 THEN excluded.list_sort ELSE list_sort END, \
                          last_selected = CASE WHEN ?11 THEN excluded.last_selected \
@@ -7962,7 +8015,8 @@ impl HelmStore {
                          idle_auto_suspend_minutes = CASE WHEN ?73 THEN excluded.idle_auto_suspend_minutes ELSE idle_auto_suspend_minutes END, \
                          voice_shortcut = CASE WHEN ?75 THEN excluded.voice_shortcut ELSE voice_shortcut END, \
                          voice_preamble = CASE WHEN ?77 THEN excluded.voice_preamble ELSE voice_preamble END, \
-                         voice_input_device_uid = CASE WHEN ?79 THEN excluded.voice_input_device_uid ELSE voice_input_device_uid END",
+                         voice_input_device_uid = CASE WHEN ?79 THEN excluded.voice_input_device_uid ELSE voice_input_device_uid END, \
+                         allow_claude_direct = CASE WHEN ?81 THEN excluded.allow_claude_direct ELSE allow_claude_direct END",
                     rusqlite::params![
                         sort,
                         selected,
@@ -8043,6 +8097,8 @@ impl HelmStore {
                         patch.voice_preamble.is_some(),
                         patch.voice_input_device_uid.as_ref().and_then(|v| v.as_deref()),
                         patch.voice_input_device_uid.is_some(),
+                        patch.allow_claude_direct.flatten(),
+                        patch.allow_claude_direct.is_some(),
                     ],
                 )
                 .context("writing the client preference")?;
@@ -18569,6 +18625,7 @@ mod tests {
                 voice_preamble: None,
                 voice_input_device_uid: None,
                 claude_trust_hint_dismissed: None,
+                allow_claude_direct: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
                 pi_trust_hint_dismissed: None,
@@ -18626,6 +18683,7 @@ mod tests {
                 voice_preamble: None,
                 voice_input_device_uid: None,
                 claude_trust_hint_dismissed: None,
+                allow_claude_direct: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
                 pi_trust_hint_dismissed: None,
@@ -18682,6 +18740,7 @@ mod tests {
                 voice_preamble: None,
                 voice_input_device_uid: None,
                 claude_trust_hint_dismissed: None,
+                allow_claude_direct: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
                 pi_trust_hint_dismissed: None,
@@ -18787,6 +18846,7 @@ mod tests {
                 voice_preamble: None,
                 voice_input_device_uid: None,
                 claude_trust_hint_dismissed: None,
+                allow_claude_direct: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
                 pi_trust_hint_dismissed: None,
@@ -22359,6 +22419,7 @@ mod tests {
                 "ALTER TABLE preferences DROP COLUMN voice_shortcut;
                  ALTER TABLE preferences DROP COLUMN voice_preamble;
                  ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
+                 ALTER TABLE preferences DROP COLUMN allow_claude_direct;
                  ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
                  ALTER TABLE hosts DROP COLUMN provisioning_warning_json;
                  ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
@@ -22485,6 +22546,7 @@ mod tests {
                 "ALTER TABLE preferences DROP COLUMN voice_shortcut;
                  ALTER TABLE preferences DROP COLUMN voice_preamble;
                  ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
+                 ALTER TABLE preferences DROP COLUMN allow_claude_direct;
                  PRAGMA user_version = 113;",
             )
             .unwrap();
@@ -23250,6 +23312,7 @@ mod tests {
         /// The later columns a schema-107 database lacks, on top of the two a schema-115 one does.
         const TO_107: &str = "
             ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
+                 ALTER TABLE preferences DROP COLUMN allow_claude_direct;
             ALTER TABLE preferences DROP COLUMN voice_preamble;
             ALTER TABLE preferences DROP COLUMN voice_shortcut;
             ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
@@ -23395,6 +23458,7 @@ mod tests {
              ALTER TABLE preferences DROP COLUMN voice_shortcut;
              ALTER TABLE preferences DROP COLUMN voice_preamble;
              ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
+                 ALTER TABLE preferences DROP COLUMN allow_claude_direct;
              ALTER TABLE checkout_config DROP COLUMN grok_hook_setup;
              ALTER TABLE checkout_config DROP COLUMN antigravity_hook_setup;",
         )
@@ -25025,6 +25089,7 @@ mod tests {
                 voice_preamble: None,
                 voice_input_device_uid: None,
                 claude_trust_hint_dismissed: None,
+                allow_claude_direct: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
                 pi_trust_hint_dismissed: None,
@@ -25132,6 +25197,7 @@ mod tests {
                 voice_preamble: None,
                 voice_input_device_uid: None,
                 claude_trust_hint_dismissed: None,
+                allow_claude_direct: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
                 pi_trust_hint_dismissed: None,
@@ -25731,10 +25797,49 @@ mod tests {
         );
     }
 
+    /// An upgrade must not turn prior Claude use into consent. Compare
+    /// column order too, since the bundle reader checks it on import.
+    #[farhelm_testtrace::test]
+    async fn schema_121_leaves_claude_direct_disabled() {
+        let (dir, store) = fresh_store().await;
+        store
+            .update_preferences(PreferencePatch {
+                claude_trust_hint_dismissed: Some(Some(true)),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let schema = schema_objects(&store.conn.lock());
+        store.conn.lock().execute_batch(
+            "ALTER TABLE preferences DROP COLUMN allow_claude_direct; PRAGMA user_version = 120;"
+        ).unwrap();
+        drop(store);
+        let path = dir.path().join("helm.db");
+        let migrated = HelmStore::open(&path).await.unwrap();
+        assert_eq!(schema_objects(&migrated.conn.lock()), schema);
+        let prefs = migrated.preferences().await.unwrap();
+        assert_eq!(prefs.claude_trust_hint_dismissed, Some(true));
+        assert_eq!(prefs.allow_claude_direct, None);
+        for enabled in [true, false] {
+            migrated
+                .update_preferences(PreferencePatch {
+                    allow_claude_direct: Some(Some(enabled)),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            let reopened = HelmStore::open(&path).await.unwrap();
+            assert_eq!(
+                reopened.preferences().await.unwrap().allow_claude_direct,
+                Some(enabled)
+            );
+        }
+    }
+
     /// A power loss could bring back a withdrawn grant or send a rotated
     /// token to a host that no longer uses it. Check FULL inside each
     /// credential save, outbound tunnel edit, adoption, permission change,
-    /// tunnel consent change, agent folder trust or hook-setup change and host
+    /// Claude or tunnel consent change, agent folder trust or hook-setup change and host
     /// removal, and NORMAL for unrelated preferences. SQLite cannot change
     /// synchronous within a transaction, so the trigger sees the setting
     /// the commit will use even though the store restores it before returning.
@@ -25761,8 +25866,8 @@ mod tests {
                  BEGIN SELECT RAISE(ABORT, 'host removal needs FULL'); END;
                  CREATE TEMP TRIGGER observe_tunnel_trust BEFORE UPDATE ON main.preferences
                  WHEN (SELECT synchronous FROM pragma_synchronous) !=
-                   CASE WHEN NEW.tunnel_consent IS OLD.tunnel_consent THEN 1 ELSE 2 END
-                 BEGIN SELECT RAISE(ABORT, 'wrong tunnel-consent sync'); END;
+                   CASE WHEN NEW.tunnel_consent IS OLD.tunnel_consent AND NEW.allow_claude_direct IS OLD.allow_claude_direct THEN 1 ELSE 2 END
+                 BEGIN SELECT RAISE(ABORT, 'wrong preference consent sync'); END;
                  CREATE TEMP TRIGGER observe_agent_consent BEFORE UPDATE OF
                    claude_trust, codex_trust, muse_trust, pi_trust, antigravity_trust,
                    grok_hook_setup, antigravity_hook_setup ON main.checkout_config
@@ -25858,12 +25963,26 @@ mod tests {
                 ..Default::default()
             };
             store.update_preferences(patch).await.unwrap();
+            store
+                .update_preferences(PreferencePatch {
+                    allow_claude_direct: Some(Some(allowed)),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
         }
         let clear = PreferencePatch {
             tunnel_consent: Some(None),
             ..Default::default()
         };
         store.update_preferences(clear).await.unwrap();
+        store
+            .update_preferences(PreferencePatch {
+                allow_claude_direct: Some(None),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
         store.update_preferences(Default::default()).await.unwrap();
         store.remove_ssh_host(host).await.unwrap();
         assert!(

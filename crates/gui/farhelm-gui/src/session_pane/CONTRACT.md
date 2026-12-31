@@ -24,8 +24,9 @@ The header, menus, cards and Delete shortcut share session action availability w
 **The interrupted card**
 
 - R-A8JR4: Restart on the interrupted card grants no permission to stop work. One click suffices unless a Codex
-  (Farhelm) goal is active or its state is unknown. Then ask about work and spending with Cancel focused, even with Skip
-  on. An agent beyond Farhelm's reach in an old private tmux server can survive Restart (accepted gap).
+  (Farhelm) goal is active or its state is unknown, or Claude (Farhelm) needs enabling again. Use the header's goal
+  check and work and spending warning for Codex, or its account question for Claude. Focus Cancel even with Skip on. An
+  agent beyond Farhelm's reach in an old private tmux server can survive Restart (accepted gap).
 - R-CA47T: Replace on the interrupted card keeps its destructive confirmation inline and reuses the row's Replace; on
   success it opens the new session if the source is still the open one, and a refusal stays on the card, or shows under
   the top row while a shell tab is shown. An open Replace confirmation keeps its trigger visibly pressed.
@@ -52,6 +53,8 @@ The header, menus, cards and Delete shortcut share session action availability w
 Beyond R-2DFP2, the user must choose Restart (R-W0R12). The card never asks to stop a working agent or gives permission
 to do so (R-ZHVGQ). This holds even if the user agrees to resume a goal.
 
+When Claude (Farhelm) is disabled, use the same account question as the header (R-XAMK5). Keep stop consent off.
+
 For Codex (Farhelm), use the header's goal check. An active goal or an unknown goal state requires a separate answer
 even with **Skip session confirmations** on (R-HXPNJ). Name the host and conversation, distinguish active from unknown
 and warn that Codex can start work and spend money before the user sends a message. Focus Cancel (R-4PAGG). If the user
@@ -69,6 +72,7 @@ carries the session's agent markers or runs in its recorded scope (R-KSHJ6); an 
 beside the new one, since the supervisor does not track it.
 
 enforced_by: test:card_tests.rs::the_cards_restart_is_one_click_and_its_wait_and_refusal_show_in_the_card,
+test:header_tests.rs::claude_restart_from_the_card_preserves_the_stop_guard,
 test:card_tests.rs::an_interrupted_goal_waits_for_consent_and_never_gets_stop_permission,
 test:card_tests.rs::only_a_verified_inactive_goal_resumes_immediately, review
 

@@ -218,6 +218,8 @@ pub(super) enum Choice {
     /// so the switch is the dismissal inverted: turning it off stores `claude_trust_hint_dismissed: true`, which the
     /// band's Don't show again stores too (R-FX96Y: "a shared dismissal, reversible beside the switch").
     ShowClaudeTrustHint,
+    /// Enabling opens the account disclosure. Only revocation saves directly from the switch.
+    AllowClaudeDirect,
     /// Codex's page uses its own shared hint dismissal.
     ShowCodexTrustHint,
     /// Muse's page uses its own shared hint dismissal.
@@ -250,6 +252,7 @@ impl Choice {
         Choice::AutoUpdateRemoteHosts,
         Choice::SkipHostSetupConfirmation,
         Choice::SkipHostRemoveConfirmation,
+        Choice::AllowClaudeDirect,
         Choice::ShowClaudeTrustHint,
         Choice::ShowCodexTrustHint,
         Choice::ShowMuseTrustHint,
@@ -276,7 +279,9 @@ impl Choice {
             Self::AutoUpdateRemoteHosts
             | Self::SkipHostSetupConfirmation
             | Self::SkipHostRemoveConfirmation => Section::Hosts,
-            Self::ShowClaudeTrustHint => Section::Agent(super::TrustAgent::Claude.harness()),
+            Self::AllowClaudeDirect | Self::ShowClaudeTrustHint => {
+                Section::Agent(super::TrustAgent::Claude.harness())
+            }
             Self::ShowCodexTrustHint => Section::Agent(super::TrustAgent::Codex.harness()),
             Self::ShowMuseTrustHint => Section::Agent(super::TrustAgent::Muse.harness()),
             Self::ShowAntigravityTrustHint => {
@@ -302,6 +307,7 @@ impl Choice {
             Choice::AutoUpdateRemoteHosts => "auto_update_remote_hosts",
             Choice::SkipHostSetupConfirmation => "skip_host_setup_confirmation",
             Choice::SkipHostRemoveConfirmation => "skip_host_remove_confirmation",
+            Choice::AllowClaudeDirect => "allow_claude_direct",
             Choice::ShowClaudeTrustHint => "claude_trust_hint_dismissed",
             Choice::ShowCodexTrustHint => "codex_trust_hint_dismissed",
             Choice::ShowMuseTrustHint => "muse_trust_hint_dismissed",
@@ -330,6 +336,7 @@ impl Choice {
             Choice::AutoUpdateRemoteHosts => preferences.auto_update_remote_hosts,
             Choice::SkipHostSetupConfirmation => preferences.skip_host_setup_confirmation,
             Choice::SkipHostRemoveConfirmation => preferences.skip_host_remove_confirmation,
+            Choice::AllowClaudeDirect => preferences.allow_claude_direct,
             Choice::ShowClaudeTrustHint => preferences.claude_trust_hint_dismissed,
             Choice::ShowCodexTrustHint => preferences.codex_trust_hint_dismissed,
             Choice::ShowMuseTrustHint => preferences.muse_trust_hint_dismissed,
@@ -354,6 +361,7 @@ impl Choice {
             | Choice::ShowAntigravityTrustHint
             | Choice::ShowHookSetupHint(_) => field != Some(true),
             Choice::SkipSessionConfirmations
+            | Choice::AllowClaudeDirect
             | Choice::ColorTerminalFrames
             | Choice::SkipHostSetupConfirmation
             | Choice::SkipHostRemoveConfirmation => field == Some(true),
@@ -370,6 +378,7 @@ impl Choice {
             | Choice::ShowAntigravityTrustHint
             | Choice::ShowHookSetupHint(_) => !on,
             Choice::SkipSessionConfirmations
+            | Choice::AllowClaudeDirect
             | Choice::ShowWhatsNew
             | Choice::CheckAnnouncements
             | Choice::NameSessionsOnQuickLaunch
@@ -397,6 +406,7 @@ impl Choice {
             Choice::AutoUpdateRemoteHosts => "settings-auto-update-remote-hosts",
             Choice::SkipHostSetupConfirmation => "settings-skip-host-setup",
             Choice::SkipHostRemoveConfirmation => "settings-skip-host-remove",
+            Choice::AllowClaudeDirect => "settings-allow-claude-direct",
             Choice::ShowClaudeTrustHint => "settings-claude-trust-hint",
             Choice::ShowCodexTrustHint => "settings-codex-trust-hint",
             Choice::ShowMuseTrustHint => "settings-muse-trust-hint",
@@ -424,6 +434,7 @@ impl Choice {
             Choice::AutoUpdateRemoteHosts => "Update remote hosts automatically",
             Choice::SkipHostSetupConfirmation => "Set up new hosts without asking",
             Choice::SkipHostRemoveConfirmation => "Remove hosts without asking",
+            Choice::AllowClaudeDirect => "Allow Claude (Farhelm)",
             Choice::ShowClaudeTrustHint => "Show the hint when Claude asks about folder trust",
             Choice::ShowCodexTrustHint => "Show the hint when Codex asks about folder trust",
             Choice::ShowMuseTrustHint => "Show the hint when Muse asks about folder trust",
@@ -464,6 +475,7 @@ impl Choice {
             Choice::SkipHostRemoveConfirmation => {
                 "Remove a host immediately without asking. Its sessions keep running."
             }
+            Choice::AllowClaudeDirect => "Use the Claude account configured on the session host",
             Choice::ShowClaudeTrustHint => {
                 "Show a note above the terminal when Claude asks whether to trust the folder"
             }
@@ -529,6 +541,9 @@ impl Choice {
             Choice::SkipHostRemoveConfirmation => {
                 "Farhelm asks before removing a host from your list. Its sessions keep running."
             }
+            Choice::AllowClaudeDirect => {
+                "Requires Claude Code, Node.js and the Claude Agent SDK installed globally on the host. Turning this off leaves running sessions alone."
+            }
             Choice::ShowClaudeTrustHint
             | Choice::ShowCodexTrustHint
             | Choice::ShowMuseTrustHint
@@ -577,6 +592,7 @@ impl Choice {
             Choice::SkipHostRemoveConfirmation => {
                 "Could not save whether to remove hosts without asking: "
             }
+            Choice::AllowClaudeDirect => "Could not save whether to allow Claude (Farhelm): ",
             Choice::ShowClaudeTrustHint => "Could not save whether to show the Claude trust hint: ",
             Choice::ShowCodexTrustHint => "Could not save whether to show the Codex trust hint: ",
             Choice::ShowMuseTrustHint => "Could not save whether to show the Muse trust hint: ",

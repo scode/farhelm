@@ -17,6 +17,9 @@ retired: R-EDHH3
 
 ## Decisions
 
+- 2026-12-30 (R-8WHZV) The `claude-conversation` plan keeps both Claude switches on the Claude Code page. The direct
+  page links there so each setting has one control.
+
 - 2026-12-08 (R-8WHZV): decided that a trust or hint-dismissal save made while another preference save is in flight is
   refused with a "try again" reason, and that only the stored dismissal shows, settling the open question between
   I0382.6 (trust saves through the configuration ordering funnel, dismissal through the per-field preference queue with

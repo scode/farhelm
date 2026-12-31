@@ -790,6 +790,176 @@ fn a_direct_agents_unavailable_restart_points_to_restart_with(cx: &mut TestAppCo
     );
 }
 
+/// Use the same saved SDK command on both Restart surfaces. A terminal
+/// Claude launch would skip the account question entirely.
+fn claude_restart_row(fixture: Fixture, offer: &str) -> KeyedEntry {
+    let mut row = offering(&fixture, 0, offer, "claude-direct");
+    row.value["launch"] = json!({
+        "kind":"agent",
+        "selection":{"harness":"claude-direct","permissions":"guarded","workspace_trust":true},
+        "start":farhelm_proto::launch::claude_adapter_command(None).unwrap(),
+        "resume":null
+    });
+    row
+}
+
+/// A save in progress is a useful boundary. Even a preference push
+/// from another window mustn't start the session ahead of the reply.
+fn accept_claude_restart(
+    fake: &mut FakeHelm,
+    button: &'static str,
+    cx: &mut VisualTestContext,
+) -> u64 {
+    test_support::click(cx, button);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert!(fake.commands().is_empty());
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    let commands = fake.commands();
+    let [write] = commands.as_slice() else {
+        panic!("expected one preference save: {commands:?}")
+    };
+    assert_eq!(write.path, "/api/preferences");
+    assert_eq!(write.body, Some(json!({"allow_claude_direct":true})));
+    let mut prefs = preferences_entry(&["a"], true);
+    prefs.value["allow_claude_direct"] = json!(true);
+    fake.push(CollectionChanges {
+        collection: Collection::Preferences,
+        meta: meta(&[PREFERENCES_KEY]),
+        upsert: vec![prefs],
+        remove: vec![],
+    });
+    test_support::settle(cx);
+    assert!(fake.commands().is_empty());
+    write.id
+}
+
+/// Confirming the stop must leave the agent running until the helm saves
+/// the separate account choice. A failed save can still be cancelled.
+#[gpui::test]
+fn claude_restart_keeps_running_when_enabling_fails(cx: &mut TestAppContext) {
+    let row = claude_restart_row(session("a"), "resume");
+    let (mut fake, cx) = open_main(cx, snapshot_of(vec![row], false));
+    pending(&mut fake);
+    test_support::click(cx, "session-header-restart");
+    assert!(texts(cx).iter().any(|s| s.contains("incur charges")));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert!(fake.commands().is_empty());
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    let commands = fake.commands();
+    let [write] = commands.as_slice() else {
+        panic!("expected only a preference save: {commands:?}")
+    };
+    assert_eq!(write.path, "/api/preferences");
+    fake.reply(write.id, 409, Some(json!("save refused")));
+    test_support::settle(cx);
+    assert!(drawn(cx, "prompt-refusal"));
+    assert!(fake.commands().is_empty());
+    test_support::click(cx, "prompt-cancel");
+    assert!(!any_layer(cx));
+    assert!(fake.commands().is_empty());
+}
+
+/// Skip can authorize stopping a working agent. It cannot enable the
+/// SDK. If a later push revokes that choice, a successful save reply
+/// must leave the session alone until the user explicitly tries again.
+#[gpui::test]
+fn claude_restart_checks_the_saved_choice_before_stopping(cx: &mut TestAppContext) {
+    let row = claude_restart_row(session("a"), "resume");
+    let (mut fake, cx) = open_main(cx, snapshot_of(vec![row], true));
+    pending(&mut fake);
+    assert!(
+        hover(cx, "session-header-restart")
+            .unwrap()
+            .contains("incur charges")
+    );
+    let id = accept_claude_restart(&mut fake, "session-header-restart", cx);
+    push_skip(&mut fake, &["a"], true, cx);
+    fake.reply(id, 204, None);
+    test_support::settle(cx);
+    assert!(drawn(cx, "prompt-confirm"));
+    assert!(fake.commands().is_empty());
+    test_support::click(cx, "prompt-cancel");
+    let id = accept_claude_restart(&mut fake, "session-header-restart", cx);
+    fake.reply(id, 204, None);
+    test_support::settle(cx);
+    assert_eq!(answered(&mut fake), [restart("a", true)]);
+}
+
+/// Either menu choice can resume billable work, even from an idle session.
+/// The spoken explanation must include the same warning as the tooltip.
+#[gpui::test]
+fn claude_restart_menu_warns_about_charges(cx: &mut TestAppContext) {
+    let row = claude_restart_row(idle("a"), "resume");
+    let (_fake, cx) = open_main(cx, snapshot_of(vec![row], false));
+    test_support::click(cx, RESTART_CARET);
+    for (item, label) in [
+        ("session-header-restart-options-plain", "Restart"),
+        ("session-header-restart-options-with", "Restart with…"),
+    ] {
+        let help = hover(cx, item).unwrap();
+        assert!(
+            help.contains("incur charges") && help.ends_with(RESTART_WARNING),
+            "{help}"
+        );
+        assert_eq!(test_support::spoken_description(cx, label), Some(help));
+    }
+}
+
+/// A recovery card never authorizes stopping a working agent. Saving
+/// the account preference must preserve that restriction even with Skip.
+#[gpui::test]
+fn claude_restart_from_the_card_preserves_the_stop_guard(cx: &mut TestAppContext) {
+    let row = claude_restart_row(
+        session("a").status(json!({"state":"interrupted"})),
+        "resume",
+    );
+    let (mut fake, cx) = open_main(cx, snapshot_of(vec![row], true));
+    pending(&mut fake);
+    let id = accept_claude_restart(&mut fake, "session-card-restart", cx);
+    fake.reply(id, 204, None);
+    test_support::settle(cx);
+    assert_eq!(answered(&mut fake), [restart("a", false)]);
+}
+
+/// A changed launch invalidates the pending Restart. The replacement
+/// row also has no capture, so the only recovery advice is a new session.
+#[gpui::test]
+fn claude_restart_does_not_follow_a_changed_session(cx: &mut TestAppContext) {
+    let row = claude_restart_row(idle("a"), "resume");
+    let (mut fake, cx) = open_main(cx, snapshot_of(vec![row], true));
+    pending(&mut fake);
+    let id = accept_claude_restart(&mut fake, "session-header-restart", cx);
+    let mut changed = claude_restart_row(idle("a"), "resume");
+    changed.value["launch"]["selection"]["model"] = json!("sonnet");
+    fake.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: listing_meta(&["a"], 1, false),
+        upsert: vec![changed],
+        remove: vec![],
+    });
+    test_support::settle(cx);
+    fake.reply(id, 204, None);
+    test_support::settle(cx);
+    assert!(pending(&mut fake).is_empty());
+    fake.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: listing_meta(&["a"], 1, false),
+        upsert: vec![claude_restart_row(idle("a"), "not_captured")],
+        remove: vec![],
+    });
+    test_support::settle(cx);
+    let reason = hover(cx, "session-header-restart").unwrap();
+    assert!(
+        reason.contains("Start a new session") && !reason.contains("enter"),
+        "{reason}"
+    );
+}
+
 /// R-ZHVGQ: "A working agent's Restart confirms"; "an idle, waiting or unknown live agent is stopped and relaunched
 /// unasked", and the request carries the consent the user gave, which the supervisor checks against its own reading.
 /// On an idle session, Restart asks nothing and sends `stop_if_running: false`. On a working one it explains

@@ -137,6 +137,11 @@ if (!version.success || Deno.version.deno !== "2.9.10") {
   throw new Error("unexpected executable version");
 }
 console.log("CLI", cli, "Deno", Deno.version.deno);
+if (Deno.args[0] === "--driver") {
+  const { driverProof } = await import("./messages.ts");
+  await driverProof(env);
+  Deno.exit(0);
+}
 
 /** Hold the direct launch path constant while changing the requested permission mode. */
 async function directDenial(mode: "dontAsk" | "default") {

@@ -137,6 +137,7 @@ pub(super) fn check(plan: &LaunchPlan, bytes: &[u8]) -> Result<Installation, &'s
     match serde_json::from_value(value).map_err(|_| INVALID)? {
         Reply::Unavailable { reason } => Err(match reason.as_str() {
             "folder" => FOLDER,
+            "path" => setup::PATH_ENCODING,
             "npm" => NPM,
             "sdk" => setup::SDK,
             "claude" => setup::CLI,
@@ -379,6 +380,7 @@ mod tests {
             ("npm", NPM),
             ("sdk", setup::SDK),
             ("folder", FOLDER),
+            ("path", setup::PATH_ENCODING),
             ("claude", setup::CLI),
         ] {
             let unavailable = json!({"v":1,"type":"unavailable","reason":reason});

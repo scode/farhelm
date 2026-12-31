@@ -270,7 +270,7 @@ def launch_programs(source: str) -> list[str]:
     read from its same-line `LaunchHarness::X => "name"` arms. Fails when the function has an arm written any other way
     (a constant, a call, a value on the next line), so such an entry fails the wrapper test instead of being skipped.
     Custom and the retired Cursor and Grok choices have no built-in program. ClaudeDirect has a separate adapter
-    command. Before it can launch, staged runs will need to wrap that command too. Grok Build uses the same bare
+    command checked separately in the wrapper test. Grok Build uses the same bare
     program name as old Grok, so a staged run still has to wrap `grok`. It registers no custom agents."""
     body = source[source.index("fn program(harness: LaunchHarness)"):]
     body = body[: body.index("\n}\n")]
@@ -442,6 +442,12 @@ class StagedRunTest(unittest.TestCase):
         source = (pathlib.Path(__file__).resolve().parent.parent / "crates/farhelm-helm/src/launches.rs").read_text()
         programs = launch_programs(source)
         self.assertGreater(len(programs), 5, "premise: the match was found and read")
+        # The adapter bypasses program(). Pin the actual executable in its
+        # compiler so renaming it can't escape the staged PATH.
+        proto = (REPO / "crates/farhelm-proto/src/launch.rs").read_text()
+        adapter = proto.split("pub fn claude_adapter_command(", 1)[1].split("\n}", 1)[0]
+        self.assertIn('argv.extend(["node", "--", SLOT]', adapter)
+        programs.append("node")
         self.assertEqual(sorted(gui_agent.STAGED_AGENTS + gui_agent.STAGED_REAL_SHELLS), sorted(programs))
         for name in gui_agent.STAGED_AGENTS:
             self.assertTrue(os.access(pathlib.Path(self.staging["bin"]) / name, os.X_OK), name)
@@ -1485,9 +1491,7 @@ class ScenarioTest(unittest.TestCase):
                     rename = None
             return names
 
-        # When ClaudeDirect becomes selectable, cover its adapter in the wrapper test above.
-        self.assertIn('#[serde(rename = "claude-direct", skip_deserializing)]', source)
-        omitted = ("custom", "cursor", "grok", "claude-direct")
+        omitted = ("custom", "cursor", "grok")
         self.assertEqual(sorted(gui_agent.LAUNCH_HARNESSES + omitted), sorted(variants("LaunchHarness")))
         self.assertEqual(sorted(gui_agent.LAUNCH_EFFORTS), sorted(variants("LaunchEffort")))
         self.assertEqual(sorted(gui_agent.LAUNCH_PERMISSIONS + ("custom",)), sorted(variants("LaunchPermission")))

@@ -338,12 +338,13 @@ file attached to a session, its folders included. Nothing converts such a path, 
 cannot decode and then using the result as a path. Showing such a path in a log line or a message with those bytes
 replaced is fine; acting on the replaced text is not.
 
-Coverage: the tests pin the state-directory, hook-setup, configuration-bundle and attachment refusals; other surfaces
-are review.
+Coverage includes the state directory, hook setup, configuration bundles, attachments and Claude tool lookup. Review the
+remaining surfaces.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/attachment_uploads.rs::a_non_utf8_state_directory_is_refused_before_a_supervisor_starts,
 test:crates/farhelm-supervisor/src/agent_kind/persistent_hooks.rs::persistent_hook_setup_refuses_non_utf8_paths,
+test:crates/farhelm-supervisor/src/direct_agent/claude-v1.test.mjs::readiness refuses an undecodable tool directory,
 test:crates/farhelm-helm/src/store/config_bundle.rs::a_state_folder_that_is_not_utf8_is_refused_by_name,
 test:crates/farhelm-helm-client/src/transfers/tests.rs::paths_that_are_not_utf8_are_refused_before_any_request,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_path_that_is_not_utf8_is_refused_by_name_and_its_neighbor_uploads,

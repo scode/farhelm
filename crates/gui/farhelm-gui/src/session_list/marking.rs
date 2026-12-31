@@ -1136,8 +1136,10 @@ impl SessionList {
         // while every environment they would act on is being deleted.
         let start = projection.start.then(|| {
             let mut discards = false;
+            let mut resumes_claude = false;
             let drawn = active.then(|| {
                 let drawn = bulk::DrawnStart::capture(shown, store.entity_id(), collections, cx);
+                resumes_claude = drawn.resumes_claude;
                 let wait = menu::launch_wait(cx);
                 self.marking.start_busy = wait.is_some();
                 self.marking.start_unavailable = wait.or_else(|| drawn.unavailable());
@@ -1153,7 +1155,7 @@ impl SessionList {
             Button::new(
                 bulk::START_ID,
                 bulk::START_LABEL,
-                bulk::start_help(unavailable),
+                bulk::start_help(unavailable, resumes_claude),
                 Role::Button,
             )
             .tier(Tier::Neutral)
@@ -1612,6 +1614,7 @@ impl MarkedMenu {
                 bulk::DrawnStart::capture(&shown, store_id, store.read(cx).collections(), cx);
             let wait = menu::launch_wait(cx);
             let unavailable = wait.or_else(|| start.unavailable());
+            let help = bulk::start_help(unavailable, start.resumes_claude);
             let discards = unavailable.is_none() && start.discards_work(cx);
             let start = items
                 .start_frame
@@ -1622,7 +1625,7 @@ impl MarkedMenu {
                 MENU_START_ID,
                 Icon::Restart,
                 bulk::START_LABEL,
-                bulk::start_help(unavailable),
+                help,
                 Role::MenuItem,
             )
             .description(words)

@@ -63,10 +63,10 @@ than a grid is R-HJEGZ.
   record or save notice. Replay and adoption never date history (ordering in detail). Snapshot metadata supplies the
   current run's context reading (R-MG4R6) when available and space permits without displacing other data. Absence clears
   any prior reading, regardless of transcript history. A steer joins an open turn without another start. An agent can
-  start a turn without a prompt. Codex echoes starts and steers only on acceptance, inside the turn. The record
-  identifies prompts in the open turn and distinguishes a refusal from uncertain delivery. The snapshot carries current
-  child activity. Its updates never enter the transcript. Include current permission evidence, eligibility and pending
-  request state.
+  start a turn without a prompt. Claude echoes before the turn starts, independently of pickup. Codex echoes starts and
+  steers only on acceptance, inside the turn. The record identifies prompts in the open turn and distinguishes a refusal
+  from uncertain delivery. The snapshot carries current child activity. Its updates never enter the transcript. Include
+  current permission evidence, eligibility and pending request state.
 - R-BGGMT: A viewer shows a supplied patch with its file operation and proposed, applied or failed status. For a pair of
   file versions it draws changed lines only. The supervisor drops only byte-identical surrounding lines so both draw
   identically (R-2G0T3), and shortens a tool call's diff, never a permission request's, only within its changed lines,
@@ -384,14 +384,15 @@ that took a prompt back at a viewer's request names its prompt ID in `retracted`
 to its editor. A queue update is live only, like a phase change. In a transcript it would put back prompts that have
 since left, and a snapshot whose transcript holds one is refused the same way.
 
-ACP sends `UserPrompt` immediately before `TurnStarted`. Codex sends `TurnStarted` at dispatch so the viewer has a Stop
-target. It sends `UserPrompt` inside the turn only once the start is accepted (reply or matching message ID). An agent
-can start a turn on its own, with `TurnStarted` alone. Codex announces a start before acceptance and echoes the prompt
-only on acceptance. A steer names the observed turn in `SendPrompt.steer_turn` and can join only that turn. A steer gets
-a `UserPrompt` on its accepted reply or, during recovery only, on a root `userMessage` with the exact `clientId` of the
-steer in the expected turn (R-ACCKR). Neither starts a turn or resets its clock. A held prompt leaves the held list by a
-queue update before any echo, and one taken back leaves by a queue update alone. A held prompt and its `UserPrompt`
-carry the same ID. A live-only refusal names the prompt to its sender.
+ACP and Claude (Farhelm) send `UserPrompt` immediately before `TurnStarted`. For Claude this records dispatch. Only
+matching root input evidence establishes pickup (R-650Q4). Codex sends `TurnStarted` at dispatch so the viewer has a
+Stop target. It sends `UserPrompt` inside the turn only once the start is accepted (reply or matching message ID). An
+agent can start a turn on its own, with `TurnStarted` alone. Codex announces a start before acceptance and echoes the
+prompt only on acceptance. A steer names the observed turn in `SendPrompt.steer_turn` and can join only that turn. A
+steer gets a `UserPrompt` on its accepted reply or, during recovery only, on a root `userMessage` with the exact
+`clientId` of the steer in the expected turn (R-ACCKR). Neither starts a turn or resets its clock. A held prompt leaves
+the held list by a queue update before any echo, and one taken back leaves by a queue update alone. A held prompt and
+its `UserPrompt` carry the same ID. A live-only refusal names the prompt to its sender.
 
 The snapshot, prompt record and list of undelivered prompts come from the same instant (R-ZE9PQ). The record and list
 follow in one or more `Prompts` messages before `ReplayComplete` and any live event. Each carries the same record ID
@@ -423,6 +424,7 @@ ready. A viewer recognizes a live prompt sent during startup by its ID (R-QEZRK)
 `TurnStarted`. A load's replay has no prompt ID.
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::startup_notices_trim_oldest_first,
+test:crates/farhelm-supervisor/src/direct_agent/claude/input.rs::merged_inputs_survive_adoption,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_clear_refusal,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::subagents_are_bounded_live_state,
 test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::rejected_queued_start_keeps_its_files_until_refusal,

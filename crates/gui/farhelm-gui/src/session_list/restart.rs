@@ -14,10 +14,9 @@
 //! - **Offered only when the conversation can be resumed.** The supervisor supplies `restart_offer`. A retired agent
 //!   can't be relaunched regardless of that offer. An unavailable Restart stays greyed but focusable, and its hover
 //!   help says why ([`hover_help`]), so the reason stays reachable. Where the user can supply the missing conversation,
-//!   point to Restart with… before suggesting Replace. For a directly integrated agent, an uncaptured
-//!   conversation's reason states no timing: it says Farhelm has no conversation it can resume, then names Restart
-//!   with, and the Restart menu it is in, before Replace ([`not_captured_clause`], [`restart_with_pointer`]), since
-//!   naming the conversation there, with a launch whose agent can continue it, can be the way back to it.
+//!   point to Restart with… before suggesting Replace. Direct agents give no timing for a missing capture.
+//!   Claude (Farhelm) can't take a manual ID, so suggest New to keep the old history. The others can reopen
+//!   a conversation by ID with a launch whose agent can continue it ([`not_captured_clause`], [`restart_with_pointer`]).
 //! - **Ask to stop only while the agent reads working.** Running and Waiting with known background work ask first,
 //!   unless Skip session confirmations is on. A question by itself doesn't mean a Restart interrupts work.
 //! - **The consent is what the user was shown.** The stop question opens only on a working agent and says it is stopped
@@ -47,7 +46,7 @@ use farhelm_proto::{InspectResumeGoalBody, ResumeGoal, ResumeGoalInspection};
 use gpui::{App, AppContext as _, Window};
 use serde_json::json;
 
-use super::availability::{Availability, Blocker};
+use super::availability::{Availability, Blocker, SessionAction};
 use super::bulk::BulkStatement;
 use super::{menu, outcome};
 use crate::components::{HoverHelp, Tier, capitalize_validation};
@@ -165,7 +164,9 @@ fn offer_continuation(
     );
     let verification = verification_note(&row.info, ended);
     let note = feedback_note(&row.info, ended);
-    if menu && note.is_empty() && verification.is_empty() {
+    if offered(row) && uses_claude_sdk(&row.info) {
+        clause.text(". ").text(CLAUDE_WARNING)
+    } else if menu && note.is_empty() && verification.is_empty() {
         clause
     } else {
         clause.text(".").text(verification).text(note)
@@ -322,7 +323,8 @@ pub(crate) fn tracking_skip_reason(info: &SessionInfo) -> Option<String> {
 /// "never captured" would be false. Its reason says that no saved conversation was found, as a greyed Restart with…
 /// does for a command launch (`launcher/entry.rs`).
 ///
-/// A directly integrated agent's reason is different (R-1DHJ0): running or ended, it says Farhelm has no conversation
+/// Claude (Farhelm) needs a confirmed conversation. Suggest New in place of both a manual ID and `start_over`.
+/// For other direct agents (R-1DHJ0), running or ended, the reason says Farhelm has no conversation
 /// it can resume for the session, naming the agent, then [`restart_with_pointer`], then `start_over`, so the way back
 /// to a conversation comes before the way to start over. An ended run can supply an unsaved ID for that choice.
 /// Without one the reason states no timing and no capture, because its
@@ -337,6 +339,9 @@ fn not_captured_clause(
     start_over: &str,
     capitalize: bool,
 ) -> HostSentence {
+    if uses_claude_sdk(info) {
+        return sentence.text(CLAUDE_NO_CAPTURE);
+    }
     let kind = info.agent_kind;
     // A skipped or failed hook explains why plain Restart is unavailable. It doesn't rule out a named start.
     let next = pointer.map(|hint| format!("{hint} {start_over}"));
@@ -420,8 +425,8 @@ fn not_captured_clause(
     })
 }
 
-/// The start of the directions to Restart with for a directly integrated agent, or `None` for a terminal agent.
-/// The caller finishes the sentence according to whether it just showed a specific ID.
+/// Directions for a direct agent that takes a manual ID. [`not_captured_clause`] handles Claude (Farhelm)
+/// before calling this. [`feedback_note`] uses the same stream distinction for all direct agents.
 ///
 /// Only a directly integrated agent needs this longer explanation. Its `not_captured` offer can also mean the
 /// session keeps a conversation its current run cannot continue (the supervisor's `direct_agent` R-A6JEC).
@@ -525,16 +530,41 @@ pub(super) fn direct_consent(row: &SessionRow, skipped: bool) -> bool {
 /// from Replace or Stop without cancelling to check the button help.
 const CONSEQUENCE: &str = "The agent is working. Restart stops it and its processes, then resumes this conversation. Terminal tabs stay open.";
 
+/// Neither Restart action accepts a manual SDK session ID.
+pub(crate) const CLAUDE_NO_CAPTURE: &str = "Farhelm has no confirmed Claude conversation to resume. Start a new session instead. This one keeps its history";
+
+/// The same work can resume whether or not the user edits the launch first.
+pub(crate) const CLAUDE_WARNING: &str =
+    "Claude may continue work and incur charges when the conversation resumes.";
+
+/// Terminal Claude uses a different resume path and has no SDK consent switch.
+pub(crate) fn uses_claude_sdk(info: &SessionInfo) -> bool {
+    info.launch
+        .agent_type()
+        .is_some_and(farhelm_proto::LaunchHarness::requires_claude_consent)
+}
+
 /// What a bulk Restart/Replace question says of a row it restarts with `stop_if_running` ([`direct_consent`]), in the
 /// same list as [`super::replace::bulk_consequence`]. A row reaches the question only once it ended
 /// or lost its terminal, so an agent named here is one that may have outlived its terminal, or a directly integrated
 /// agent that failed. Without consent a Restart of a working agent is refused (R-2AHS7), so the row must not promise
 /// one.
 pub(super) fn bulk_consequence(row: &SessionRow, stop_if_running: bool) -> BulkStatement {
-    if super::stop::shows_agent_ended(row) {
-        return BulkStatement::new("Restarting resumes the conversation.");
+    let words = bulk_restart_effect(row, stop_if_running);
+    if uses_claude_sdk(&row.info) {
+        BulkStatement::new(format!("{words} {CLAUDE_WARNING}"))
+    } else {
+        BulkStatement::new(words)
     }
-    BulkStatement::new(match row.info.status {
+}
+
+/// What happens to the old run is independent of what the resumed agent
+/// might do. Even an ended run can resume work on Restart.
+fn bulk_restart_effect(row: &SessionRow, stop_if_running: bool) -> &'static str {
+    if super::stop::shows_agent_ended(row) {
+        return "Restarting resumes the conversation.";
+    }
+    match row.info.status {
         SessionStatus::Running | SessionStatus::Waiting
             if !stop_if_running && row.info.reports_work() =>
         {
@@ -549,7 +579,7 @@ pub(super) fn bulk_consequence(row: &SessionRow, stop_if_running: bool) -> BulkS
         SessionStatus::Error { .. } | SessionStatus::Exited { .. } | SessionStatus::Interrupted => {
             "The agent failed and may still be running. Restart stops it, then resumes the conversation."
         }
-    })
+    }
 }
 
 /// Stop consent belongs to the row the user saw. In particular, check a goal against that row's launch
@@ -560,11 +590,10 @@ pub(crate) struct Frozen {
     row: std::rc::Rc<SessionRow>,
 }
 
-/// The Restart question for the session filed under `key`: [`CONSEQUENCE`] alone (the old header question quoted no
-/// title, since it hung under the open session's own button), "Confirm restart" in the danger tier, and a Cancel whose
-/// help says what it keeps.
+/// The question covers stopping work. Include the risk of further charges
+/// for Claude even when the account preference is already on.
 fn question(key: &str, row: &SessionRow) -> Question<Frozen> {
-    Question::new(
+    let question = Question::new(
         "Restart session",
         Answer::new(
             "Confirm restart",
@@ -578,13 +607,19 @@ fn question(key: &str, row: &SessionRow) -> Question<Frozen> {
             row: std::rc::Rc::new(row.clone()),
         },
     )
-    .line(CONSEQUENCE)
-    .cancel_answer(Answer::new(
-        "Cancel",
-        HoverHelp::tooltip("Cancel: leave the agent running"),
-        Tier::Neutral,
-    ))
-    .keeps_focus_on_empty_click()
+    .line(CONSEQUENCE);
+    let question = if uses_claude_sdk(&row.info) {
+        question.line(CLAUDE_WARNING)
+    } else {
+        question
+    };
+    question
+        .cancel_answer(Answer::new(
+            "Cancel",
+            HoverHelp::tooltip("Cancel: leave the agent running"),
+            Tier::Neutral,
+        ))
+        .keeps_focus_on_empty_click()
 }
 
 /// Ask the header for permission to stop work when necessary. Skip session confirmations can waive that
@@ -716,6 +751,10 @@ pub(crate) fn resume(
         Origin::Header { stop } => stop,
         Origin::InterruptedCard => false,
     };
+    if uses_claude_sdk(&row.info) && !crate::settings::claude_allowed(cx) {
+        enable_for_restart(key, row, stop, window, cx);
+        return;
+    }
     if !row.info.agent_kind.requires_goal_inspection() {
         send(key, stop, cx);
         return;
@@ -803,6 +842,39 @@ pub(crate) fn resume(
         Ok(()) => outcome::start_clock(key, Work::Restart, cx),
         Err(reason) => super::bulk::not_sent(key, Work::Restart, "Restart", reason, cx),
     }
+}
+
+/// Keep the stop answer separate from SDK consent (R-XAMK5).
+/// Preserve the original choice, including the recovery card's
+/// unconditional false, and require the same session after the save.
+fn enable_for_restart(key: &str, row: &SessionRow, stop: bool, window: &mut Window, cx: &mut App) {
+    let Some(subject) = crate::layers::Subject::session(key, cx) else {
+        return;
+    };
+    let Some(shown) = menu::Actionable::drawn(key, row.clone(), cx) else {
+        return;
+    };
+    crate::settings::ask_claude_consent(
+        subject,
+        move |cx| {
+            if crate::settings::claude_allowed(cx)
+                && let Some(live) = menu::actionable(&shown.key, cx)
+                && shown.same_presented(&live)
+                && shown.allows_action(SessionAction::Restart, cx)
+            {
+                send(&shown.key, stop, cx);
+            } else if let Some(store) = session::current_operations(cx) {
+                let reason = HostText::from_host(
+                    "The session or settings changed. Review them and choose Restart again.",
+                );
+                store.update(cx, |ops, cx| {
+                    ops.note(&OpKey::session(&shown.key), Work::Restart, reason, cx);
+                });
+            }
+        },
+        window,
+        cx,
+    );
 }
 
 /// Inspection and dispatch use the same flags. The helm inspects marked rows itself, in their host queue.

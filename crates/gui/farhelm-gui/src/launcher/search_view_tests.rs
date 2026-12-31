@@ -2465,6 +2465,21 @@ fn search_result<'a>(
     row
 }
 
+/// All three direct agents match "farhelm". Check the group in the
+/// drawn order and return the first position after it, so assertions
+/// about folders and recent setups don't each encode its size.
+fn after_farhelm_agents(nodes: &[gpui::DriverNode], start: usize) -> usize {
+    let agents = [
+        "Agent: Codex (Farhelm)",
+        "Agent: Claude (Farhelm)",
+        "Agent: Antigravity (Farhelm)",
+    ];
+    for (offset, prefix) in agents.iter().enumerate() {
+        search_result(nodes, start + offset, prefix);
+    }
+    start + agents.len()
+}
+
 /// In either layout Enter must leave the folder alone for a suffix-only match. A real project match
 /// below it can take Enter, unless a pending Browse makes that setup unavailable.
 #[gpui::test]
@@ -2502,15 +2517,18 @@ fn enter_on_farhelm_only_changes_projects_for_a_match_beyond_the_suffix(cx: &mut
             type_in(cx, "farhelm");
             let nodes = test_support::frame(cx);
             let preferred = project && !pending;
-            let weak = search_result(
-                &nodes,
-                if preferred { 0 } else { 2 },
-                "Recent setup: /unrelated · ",
-            );
+            let recent = if preferred {
+                0
+            } else {
+                after_farhelm_agents(&nodes, 0)
+            };
+            let weak = search_result(&nodes, recent, "Recent setup: /unrelated · ");
             assert_eq!(weak.disabled, pending);
             assert_eq!(weak.selected, Some(false));
             if pending {
-                assert!(search_result(&nodes, 3, "Recent setup: /farhelm-live · ").disabled);
+                assert!(
+                    search_result(&nodes, recent + 1, "Recent setup: /farhelm-live · ").disabled
+                );
             }
             let (index, label, harness, folder) = if preferred {
                 (
@@ -2603,7 +2621,9 @@ fn a_retired_setup_keeps_its_place_but_never_takes_the_default_in_a_new_environm
                 ["Agents", "Folders", "Recent setups"]
             };
             assert_eq!(headings, expected);
-            let (agent, folder, recent) = if usable { (2, 4, 0) } else { (0, 2, 3) };
+            let agent = if usable { 2 } else { 0 };
+            let folder = after_farhelm_agents(&nodes, agent);
+            let recent = if usable { 0 } else { folder + 1 };
             let agent = search_result(&nodes, agent, "Agent: Codex (Farhelm) · Experimental");
             assert_eq!(agent.selected, Some(!usable));
             assert!(search_result(&nodes, folder, "Use this path: /farhelm-folder").disabled);
@@ -2666,17 +2686,34 @@ fn a_held_destination_puts_agents_before_folders_and_setups(cx: &mut TestAppCont
             let first = search_result(&nodes, 0, "Agent: Codex (Farhelm) · Experimental");
             assert_eq!(first.selected, Some(true));
             assert_eq!(first.disabled, restart);
+            let folder = after_farhelm_agents(&nodes, 0);
             for (index, prefix) in [
-                (2, "Use this path: /farhelm-folder"),
-                (3, "Recent setup: /farhelm-live"),
+                (folder, "Use this path: /farhelm-folder"),
+                (folder + 1, "Recent setup: /farhelm-live"),
             ] {
-                let row = search_result(&nodes, index, prefix);
+                // The extra agent can push a disabled row below the
+                // viewport. Its unclipped center would hit the form
+                // underneath. Reveal it before testing the click.
+                for _ in 0..index {
+                    keys(cx, "down");
+                }
+                let shown = test_support::frame(cx);
+                let row = search_result(&shown, index, prefix);
+                assert_eq!(row.selected, Some(true), "{prefix}");
+                assert_eq!(row.visible_bounds, row.bounds, "{prefix}");
                 assert!(row.disabled && !row.flags.click, "{prefix}");
                 let id = search_option(cx, index);
                 test_support::click(cx, id);
                 assert_eq!(draft(cx), before);
                 assert_eq!(name_of(cx, "launcher-search-refusal"), None);
                 assert!(results_shown(cx) && search_focused(cx));
+                for _ in 0..index {
+                    keys(cx, "up");
+                }
+                assert_eq!(
+                    search_result(&test_support::frame(cx), 0, "Agent: Codex (Farhelm)").selected,
+                    Some(true)
+                );
             }
             keys(cx, "enter");
             if restart {

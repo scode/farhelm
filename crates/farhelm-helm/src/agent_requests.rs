@@ -2481,6 +2481,10 @@ async fn create_checkout_for_agent(
             ));
         }
         if let Some(recovery) = recovery {
+            // A retry may resolve to terminal Claude today but still
+            // recover an SDK launch. A wrapper Allow cannot add the
+            // missing trust choice to that original launch (R-MGFDA).
+            crate::sessions::check_claude_dispatch(state, claim.host, &recovery.launch).await?;
             let mut wrapper_approved = recovery.wrapper_approved;
             // A retained attempt runs the original launch, even when a
             // named template now resolves to different words or path.
@@ -2517,7 +2521,6 @@ async fn create_checkout_for_agent(
                 .await?
                 .wrapper_approved;
             }
-            crate::sessions::check_launch_endpoint(state, claim.host, &recovery.launch).await?;
             crate::yolo_guard::check_agent_approved(
                 state,
                 claim.host,
@@ -2526,6 +2529,9 @@ async fn create_checkout_for_agent(
                 wrapper_approved,
             )
             .await?;
+            // Reconciliation can start the agent without going through
+            // create. Either switch may have changed while the card waited.
+            crate::sessions::check_launch_endpoint(state, claim.host, &recovery.launch).await?;
             let session = on_host(
                 crate::sessions::reconcile_agent_checkout(
                     state,
@@ -14851,10 +14857,29 @@ mod tests {
     /// can start it, even when normal command cards are skipped.
     #[farhelm_testtrace::test]
     async fn guarded_wrapper_checkout_retry_cards_the_retained_launch() {
+        check_wrapper_recovery(copied_wrapped_claude_launch(), false).await;
+    }
+
+    /// A wrapper approval covers the original SDK launch, even when the
+    /// retry now selects terminal Claude. Revoking trust while that card
+    /// waits must leave the supervisor with only a read-only inspection.
+    #[farhelm_testtrace::test]
+    async fn checkout_recovery_rechecks_claude_trust_after_wrapper_approval() {
+        let mut choice = copied_wrapped_claude_launch()
+            .agent_selection()
+            .unwrap()
+            .clone();
+        choice.harness = farhelm_proto::LaunchHarness::ClaudeDirect;
+        choice.workspace_trust = Some(true);
+        check_wrapper_recovery(crate::launches::compile(choice).unwrap(), true).await;
+    }
+
+    /// Observe both the approval card and the supervisor requests. An
+    /// error alone wouldn't prove recovery hadn't already been dispatched.
+    async fn check_wrapper_recovery(original: farhelm_proto::SessionLaunch, revoke_trust: bool) {
         use farhelm_proto::ControlMsg;
         use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
 
-        let original = copied_wrapped_claude_launch();
         let repo = farhelm_proto::parse_github_repo("owner/project").unwrap();
         let (client_side, peer) = tokio::io::duplex(64 * 1024);
         let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -14917,6 +14942,16 @@ mod tests {
         });
         let (h, local, remote) = creating_fleet(client_side, vec![session("asker", 1)]).await;
         h.store.set_checkout_root(None, "/checkouts").await.unwrap();
+        if revoke_trust {
+            h.store
+                .update_preferences(crate::store::PreferencePatch {
+                    allow_claude_direct: Some(Some(true)),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            h.store.set_claude_trust(true).await.unwrap();
+        }
         h.store.set_yolo_without_asking(remote, true).await.unwrap();
         assert!(
             h.store
@@ -14990,11 +15025,24 @@ mod tests {
             1,
             "only inspection preceded Allow"
         );
+        if revoke_trust {
+            h.store.set_claude_trust(false).await.unwrap();
+        }
         assert_eq!(
             answer_card(&h, "allow").await,
             axum::http::StatusCode::NO_CONTENT
         );
         let outcome = task.await.unwrap();
+        if revoke_trust {
+            assert!(
+                matches!(&outcome, AgentOutcome::Err { message, .. } if message.contains("folder trust")),
+                "{outcome:?}"
+            );
+            assert_eq!(messages.lock().unwrap().as_slice(), &[(true, None, false)]);
+            drop(h);
+            responder.await.unwrap();
+            return;
+        }
         assert!(
             matches!(
                 outcome,
