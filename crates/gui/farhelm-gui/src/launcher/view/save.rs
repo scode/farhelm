@@ -2,8 +2,8 @@
 //! on what the draft holds, closing it, and what a save does to the launcher. The panel itself, and what it saves, are
 //! the templates area's (`crate::templates::save_panel`, `crate::templates::save`).
 //!
-//! While the panel is open it holds the launcher's Launch (`TEMPLATE_PANEL_OPEN` in the launcher's refusal), and while it
-//! saves, Cancel, Close and Escape too.
+//! While the panel is open it holds Launch and template application. While it saves, it also
+//! holds Cancel, Close and Escape.
 
 use std::rc::Rc;
 
@@ -118,6 +118,12 @@ impl Launcher {
             return;
         }
         if self.save_panel.take().is_some() {
+            // A withdrawn row's warning still applies after Cancel. Only the panel's own reason expires.
+            if self.search_box.refusal.as_ref().is_some_and(|reason| {
+                reason.shown_text() == super::search::TEMPLATE_SAVE_PANEL_OPEN
+            }) {
+                self.search_box.refusal = None;
+            }
             // A press begun while the panel held both setup writes cannot become consent
             // on release, even when the draft still has no launchable destination.
             if let Some(inline) = self.hook_inline(cx) {

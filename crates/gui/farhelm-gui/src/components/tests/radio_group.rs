@@ -786,13 +786,22 @@ fn a_warning_badge_outside_chips_is_refused(cx: &mut TestAppContext) {
 }
 
 /// A choice drawn dimmed is offered like any other by a screen reader unless it reports its state, and so are all of
-/// them in a group that is unavailable as a whole. Specified, for native radios and a button group: only the option
+/// them in a group that is unavailable as a whole. For plain and segmented radios and a button group, only the option
 /// marked unavailable reports it; once the whole group is, every option does.
 #[gpui::test]
 fn the_options_of_a_radio_group_say_when_they_are_unavailable(cx: &mut TestAppContext) {
-    for role in [Role::RadioGroup, Role::Group] {
+    for (role, plain) in [
+        (Role::RadioGroup, true),
+        (Role::RadioGroup, false),
+        (Role::Group, false),
+    ] {
         let spec = GroupSpec {
             role,
+            look: if plain {
+                RadioGroup::radios
+            } else {
+                |group| group
+            },
             ..GroupSpec::radio(&[("A", false), ("B", true)], Some("A"))
         };
         let (cx, owner) = open_group(cx, spec);

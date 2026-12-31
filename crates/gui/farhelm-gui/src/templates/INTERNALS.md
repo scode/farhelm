@@ -95,8 +95,10 @@ in the root parts `templates` and `templates-quick-launch`.
   counts only from a frame that showed the last applied batch.
 - R-QWG1W: A taken `tl:` row in the composer search is one batch, keeping the launch kind unless the template sets one.
 - R-B589R: While Save as template is open or either Restart setup preference is saving (R-5BEXS), shortcuts and template
-  picks change nothing and the prefix arms nothing; the panel does not open while a press waits for the catalog
-  (R-TZDNA); during a launch the launcher sent, a press on the page is taken without effect (details in detail).
+  picks leave the draft alone and the prefix arms nothing. While Save as template is open, disable template rows in the
+  side column and `tl:` search with a reason. Show it below the command field on Enter and clear it when the panel
+  closes. The panel does not open while a press waits for the catalog (R-TZDNA). During a launch the launcher sent, a
+  press on the page is taken without effect (details in detail).
 
 **Application**
 
@@ -520,14 +522,19 @@ enforced_by: review
 
 During either Restart setup save, template picks and shortcuts do nothing and the sequence prefix arms nothing.
 
-Beyond R-Y78T9: While Save as template's panel is open: a shortcut or template row pick changes nothing; the sequence
-prefix arms nothing; and the launcher's text fields keep the prefix chord, as every other field does. The panel does not
-open while a press still waits for the catalog read; the launcher says why. A launch in flight hides its own launcher,
-so a press during it lands on the page and is taken without effect, unless the user opened a waiting form from its
-notice meanwhile (R-G2CDR): the press then applies to that form's draft (R-0QTCA).
+Beyond R-Y78T9: While Save as template's panel is open: a shortcut or template row pick changes nothing; template rows
+in the launcher's side column and `tl:` search render disabled with a reason and show that reason under the command
+field if Enter reaches one; the sequence prefix arms nothing; and the launcher's text fields keep the prefix chord, as
+every other field does. Closing the panel takes that reason away. The panel does not open while a press still waits for
+the catalog read; the launcher says why. A launch in flight hides its own launcher, so a press during it lands on the
+page and is taken without effect, unless the user opened a waiting form from its notice meanwhile (R-G2CDR): the press
+then applies to that form's draft (R-0QTCA).
 
 enforced_by: test:dispatch_tests.rs::template_shortcuts_change_nothing_while_save_as_template_is_open,
-test:dispatch_tests.rs::save_as_template_waits_for_a_picked_template
+test:dispatch_tests.rs::save_as_template_waits_for_a_picked_template,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_template_click_leaves_the_save_panel_and_draft_untouched,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::enter_explains_unavailable_templates_until_save_is_canceled,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::closing_save_keeps_a_withdrawn_template_warning
 
 ### R-P14BV: A batch applies all or nothing through hand edits
 

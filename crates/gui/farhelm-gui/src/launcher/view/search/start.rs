@@ -109,7 +109,8 @@ impl Launcher {
         cx.notify();
     }
 
-    /// Resolve the presented choice again at dispatch. A withdrawn choice consumes its Enter or click and explains
+    /// Resolve the presented choice before checking whether the save panel blocks it.
+    /// A withdrawn choice consumes its Enter or click and explains
     /// the refusal before the old highlight disappears. Returns whether the choice was refused, with the reason shown. A
     /// key or click that is ignored without a word is not a refusal.
     pub(super) fn take_start_choice(
@@ -122,7 +123,6 @@ impl Launcher {
         if self.hook_save_holds_form(cx)
             || !command_pane_fits(window)
             || !self.search.text(cx).is_empty()
-            || (self.save_panel.is_some() && matches!(key, SetupSource::Template(_)))
         {
             return false;
         }

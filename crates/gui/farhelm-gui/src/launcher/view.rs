@@ -3627,6 +3627,14 @@ impl Launcher {
             ));
         }
         fields.extend(self.changed_marker(Changed::Command, palette));
+        // The declaration supplies Yes for this command. Leave the user's own answer alone
+        // in case they switch back to a built-in agent or None (R-XR5J9).
+        let yolo_lock = self
+            .draft
+            .command
+            .agent
+            .is_some_and(LaunchHarness::uses_custom_catalog)
+            .then_some("Custom agents always count as YOLO.");
         let (on_yolo, on_enter) = (weak.clone(), weak.clone());
         fields.push(
             row(
@@ -3635,26 +3643,26 @@ impl Launcher {
                 RadioGroup::new(
                     "launcher-yolo",
                     "Runs in YOLO mode",
-                    HoverHelp::tooltip(
+                    HoverHelp::tooltip(yolo_lock.unwrap_or(
                         "Whether this command skips safety checks. Farhelm trusts your answer.",
-                    ),
+                    )),
                     Role::RadioGroup,
                 )
                 .radios()
                 .option(RadioOption::new(
                     "Yes (YOLO)",
-                    HoverHelp::tooltip(
+                    HoverHelp::tooltip(yolo_lock.unwrap_or(
                         "This command skips approval prompts and safety checks. Farhelm marks it as YOLO.",
-                    ),
+                    )),
                     true,
                 ))
                 .option(RadioOption::new(
                     "No",
-                    HoverHelp::tooltip(
+                    HoverHelp::tooltip(yolo_lock.unwrap_or(
                         "This command keeps safety checks or approval prompts enabled. Farhelm doesn't verify this.",
-                    ),
+                    )),
                     false,
-                ).disabled(self.draft.command.agent.is_some_and(LaunchHarness::uses_custom_catalog)))
+                ).disabled(yolo_lock.is_some()))
                 .chosen(self.draft.command.effective_yolo())
                 .when(!self.hook_save_holds_form(cx), |group| {
                     group.on_change(move |yolo, _, cx| {
@@ -3674,6 +3682,9 @@ impl Launcher {
             )
             .into_any_element(),
         );
+        if let Some(reason) = yolo_lock {
+            fields.push(help_line(reason, palette).into_any_element());
+        }
         fields.extend(self.changed_marker(Changed::Yolo, palette));
         // The declared agent type (old `.launch-command-agent`): which agent the command runs, if any, so Farhelm can
         // track and resume it. Restart with holds it, so there it is not drawn; the footer still names it. The list
