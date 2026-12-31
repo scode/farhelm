@@ -13672,6 +13672,7 @@ impl Supervisor {
                 launch_scope.as_deref(),
                 preparation,
                 DirectStart {
+                    installation: None,
                     config_overrides: None,
                     conversation: named_conversation.clone(),
                     initial_prompt: prompt.clone(),

@@ -1059,6 +1059,7 @@ fn codex_context_follows_the_retained_tail() {
     assert!(!carry.transcript.is_empty());
     let restart = initial_checkpoint(
         AgentKind::CodexDirect,
+        None,
         LaunchPlan {
             restart: true,
             conversation: carry.conversation.clone(),

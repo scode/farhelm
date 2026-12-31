@@ -89,8 +89,9 @@ pub fn takes_prompt_mid_turn_for_test(kind: AgentKind) -> bool {
 }
 
 /// A driver with nothing sent yet for a session of `kind`, and the
-/// protocol name its checkpoints record. Terminal agents and integrations
-/// with no driver yet return `None`.
+/// protocol name its checkpoints record. The launch kind selects the
+/// driver. Only Claude requires a readiness result. Refuse a mismatch
+/// before the host starts, while the launch can still fail cleanly.
 ///
 /// `run_tag` sets this run's tool call IDs apart from every other run's
 /// (`acp::AcpState::run_tag`, R-5B6V2): [`fresh_run_tag`] for a real run,
@@ -98,16 +99,20 @@ pub fn takes_prompt_mid_turn_for_test(kind: AgentKind) -> bool {
 /// every time.
 pub(crate) fn new_driver(
     kind: AgentKind,
+    installation: Option<claude::probe::Installation>,
     run_tag: u64,
 ) -> Option<(Box<dyn DirectAgentDriver>, &'static str)> {
-    match direct_driver(kind)? {
-        // A new Query needs both paths from the host's readiness check.
-        // No launch supplies them here yet.
-        DirectDriver::ClaudeDirect => None,
-        DirectDriver::CodexDirect => {
+    match (direct_driver(kind)?, installation) {
+        (DirectDriver::ClaudeDirect, Some(found)) => Some((
+            Box::new(claude::Query::new(run_tag, found)),
+            PROTOCOL_CLAUDE,
+        )),
+        (DirectDriver::ClaudeDirect, None)
+        | (DirectDriver::CodexDirect | DirectDriver::AntigravityAcp, Some(_)) => None,
+        (DirectDriver::CodexDirect, None) => {
             Some((Box::new(codex::CodexDriver::new(run_tag)), PROTOCOL_CODEX))
         }
-        DirectDriver::AntigravityAcp => Some((
+        (DirectDriver::AntigravityAcp, None) => Some((
             Box::new(acp::AcpDriver::new(&ANTIGRAVITY_ACP, run_tag)),
             PROTOCOL_ACP,
         )),
@@ -119,6 +124,13 @@ pub(crate) fn new_driver(
 /// (the golden fixtures' among them), are the same every time.
 #[cfg(test)]
 pub(crate) const TEST_RUN_TAG: u64 = 0x0123_4567_89ab_cdef;
+
+/// ACP and Codex fixtures need stable call IDs and no host lookup.
+/// Claude fixtures supply an installation of their own.
+#[cfg(test)]
+fn fixture_driver(kind: AgentKind) -> (Box<dyn DirectAgentDriver>, &'static str) {
+    new_driver(kind, None, TEST_RUN_TAG).expect("direct driver without a probe")
+}
 
 /// What a viewer sends for a prompt it has seen in the queue. Even
 /// after release this target must never cancel the resulting turn.
@@ -248,14 +260,15 @@ pub(crate) fn driver_state_fits_format(
 /// The initial checkpoint a direct agent's host is spawned with: the
 /// launch plan, and for a Restart the transcript and prompt record. Every agent
 /// host starts with one (`runtime`'s module docs, "Adoption"). `None` when
-/// [`new_driver`] has no driver for this kind. `run_tag` is the run's.
+/// [`new_driver`] refuses the launch. `run_tag` is the run's.
 pub(crate) fn initial_checkpoint(
     kind: AgentKind,
+    installation: Option<claude::probe::Installation>,
     plan: LaunchPlan,
     carried: impl Into<runtime::CarriedRun>,
     run_tag: u64,
 ) -> Option<Vec<u8>> {
-    let (driver, protocol) = new_driver(kind, run_tag)?;
+    let (driver, protocol) = new_driver(kind, installation, run_tag)?;
     let mut run = carried.into();
     run.transcript.extend(run.warnings);
     let mut core = runtime::Core::fresh(plan, protocol, driver, run.transcript);

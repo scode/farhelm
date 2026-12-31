@@ -66,7 +66,6 @@ pub(super) struct Query {
 impl Query {
     /// The host has resolved these paths before handing the initial
     /// checkpoint to the runtime. Don't look them up again on adoption.
-    #[cfg(test)]
     pub(super) fn new(run_tag: u64, installation: probe::Installation) -> Self {
         Self {
             adapter_version: wire::VERSION,
@@ -358,18 +357,14 @@ pub(crate) mod tests {
     /// the supervisor's PATH. Restore the runtime before Load and
     /// inspect both writes to catch a second lookup or swapped paths.
     #[cfg(target_os = "linux")]
-    pub(crate) fn check_probed_start(
-        plan: LaunchPlan,
-        found: probe::Installation,
-        root: &str,
-        cli: &str,
-    ) {
-        let driver = Box::new(Query::new(1, found));
-        let mut core = Core::fresh(plan, PROTOCOL_CLAUDE, driver, vec![]);
-        let blob = checkpoint::encode(core.checkpoint_body());
-        let saved = checkpoint::decode(&blob).unwrap();
-        let driver = Box::new(Query::restore(saved.driver.clone()).unwrap());
-        let mut next = Core::restore(saved, 0, driver, PROTOCOL_CLAUDE).unwrap();
+    pub(crate) fn check_probed_start(blob: &[u8], root: &str, cli: &str) {
+        use crate::direct_agent::restore_driver;
+        use farhelm_proto::AgentKind;
+        let kind = AgentKind::ClaudeDirect;
+        let saved = checkpoint::decode(blob).unwrap();
+        let (driver, protocol) =
+            restore_driver(kind, &saved.protocol, saved.driver.clone()).unwrap();
+        let mut next = Core::restore(saved, 0, driver, protocol).unwrap();
         assert!(next.begin(10));
         assert!(next.assign(0));
         let (start, bytes) = next.next_unsent().unwrap();
@@ -387,6 +382,26 @@ pub(crate) mod tests {
         let open: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(open["op"], "open");
         assert_eq!(open["cli"], cli);
+    }
+
+    /// A launch missing its probe must fail before spawning. A probe
+    /// for another launch can't select Claude for a different agent.
+    #[farhelm_testtrace::test]
+    fn readiness_must_match_the_launch_kind() {
+        use crate::direct_agent::initial_checkpoint;
+        use farhelm_proto::AgentKind;
+        assert!(
+            initial_checkpoint(AgentKind::ClaudeDirect, None, fixture_plan(), vec![], 1).is_none()
+        );
+        for kind in [
+            AgentKind::CodexDirect,
+            AgentKind::AntigravityAcp,
+            AgentKind::Claude,
+        ] {
+            assert!(
+                initial_checkpoint(kind, Some(installation()), fixture_plan(), vec![], 1).is_none()
+            );
+        }
     }
 
     /// The initial checkpoint has no journal entry to cross-check.

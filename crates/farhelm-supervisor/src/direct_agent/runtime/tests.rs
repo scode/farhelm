@@ -16,7 +16,7 @@ use tokio::sync::broadcast;
 use super::*;
 use crate::direct_agent::acp::tests::stop;
 use crate::direct_agent::checkpoint::tests::{fixture_options, fixture_plan, stdout};
-use crate::direct_agent::{initial_checkpoint, new_driver, take_back};
+use crate::direct_agent::{fixture_driver, initial_checkpoint, take_back};
 use crate::hosts::agent_client::AgentConnection;
 use crate::hosts::{AgentChildSpec, DEFAULT_AGENT_JOURNAL_CAP, HostRole, spawn_agent_host};
 
@@ -54,8 +54,7 @@ fn core() -> Core {
 /// Launch prompts enter the record when the core is created, before
 /// the driver gets a chance to open a session.
 fn core_with_initial_prompt(initial_prompt: Option<String>) -> Core {
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     Core::fresh(
         LaunchPlan {
             initial_prompt,
@@ -118,8 +117,7 @@ fn output_is_reassembled_into_whole_lines() {
 /// A Guarded run with no launch prompt. Only protocol messages can be
 /// in flight, so an extra write after failure is visible in the count.
 fn guarded_codex_core() -> Core {
-    let (driver, protocol) =
-        new_driver(AgentKind::CodexDirect, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = fixture_driver(AgentKind::CodexDirect);
     Core::fresh(
         LaunchPlan {
             conversation: None,
@@ -2771,8 +2769,7 @@ fn startup_output_continues_past_forty_lines() {
 /// not end that viewer again.
 #[test]
 fn a_transcript_replay_ends_the_viewers_attached_before_it() {
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -2878,8 +2875,7 @@ fn a_restart_that_cannot_continue_keeps_its_carried_transcript() {
             observed_at_ms: None,
         },
     ];
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -2953,9 +2949,7 @@ fn a_restart_that_cannot_continue_keeps_its_carried_transcript() {
 #[test]
 fn a_failed_restarts_error_outlives_its_agents_exit() {
     for exit in [ChildExit::Signal(1), ChildExit::Code(1)] {
-        let (driver, protocol) =
-            new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
-                .expect("direct");
+        let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
         let mut core = Core::fresh(
             LaunchPlan {
                 initial_prompt: None,
@@ -3034,8 +3028,7 @@ fn loading_core(carried: &[DirectAgentOutput]) -> Core {
 /// Leave initialize outstanding so the test can choose resume or load,
 /// or let the agent die before either request.
 fn continuing_core(carried: &[DirectAgentOutput], guarded: bool) -> Core {
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -3359,9 +3352,7 @@ fn a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay() {
         },
     ];
     let loading = |guarded: bool| {
-        let (driver, protocol) =
-            new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
-                .expect("direct");
+        let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
         let mut core = Core::fresh(
             LaunchPlan {
                 initial_prompt: None,
@@ -3487,8 +3478,7 @@ fn a_load_issues_the_restarts_warnings_again_after_its_replay() {
         },
         warning.clone(),
     ];
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -3599,9 +3589,7 @@ fn a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot() {
     let chunks = 14;
     let chunk = |n: usize| format!("{n:04}{}", "x".repeat(100_000));
     let replaying = |guarded: bool, readopt: bool, chunks: usize| {
-        let (driver, protocol) =
-            new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
-                .expect("direct");
+        let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
         let mut core = Core::fresh(
             LaunchPlan {
                 initial_prompt: None,
@@ -3765,8 +3753,7 @@ fn a_checkout_notice_during_a_load_survives_the_load_failing() {
             text: RESTART_SEPARATOR.to_string(),
         },
     ];
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -3860,8 +3847,7 @@ fn a_call_left_open_by_a_failed_resume_and_load_reads_cancelled() {
             text: RESTART_SEPARATOR.to_string(),
         },
     ];
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -4001,8 +3987,7 @@ fn a_call_left_open_by_a_failed_resume_and_load_reads_cancelled() {
 /// }` as that step's last event.
 #[test]
 fn a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready() {
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: Some("go".to_string()),
@@ -4136,8 +4121,7 @@ fn a_resumed_runs_request_under_an_earlier_tool_id_shows_only_its_own_action() {
             text: RESTART_SEPARATOR.to_string(),
         },
     ];
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -6965,6 +6949,7 @@ fn context_follows_adoption_but_not_restart() {
     assert!(!carry.transcript.is_empty());
     let blob = initial_checkpoint(
         AgentKind::AntigravityAcp,
+        None,
         LaunchPlan {
             restart: true,
             conversation: carry.conversation,
@@ -10180,8 +10165,7 @@ fn overlong_update() -> Vec<u8> {
 /// else, and goes on starting; the load's answer then makes it ready.
 #[test]
 fn an_overlong_update_during_a_load_only_warns() {
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -10763,8 +10747,7 @@ const OPENED: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabil
 /// change.
 #[test]
 fn the_phase_reaches_viewers_through_snapshots_and_live_changes_alone() {
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     let core = Core::fresh(
         LaunchPlan {
             initial_prompt: Some("go".to_string()),
@@ -11346,8 +11329,7 @@ fn a_failed_start_reads_failed() {
 /// out.
 #[test]
 fn a_failed_starts_error_outlives_its_closed_output() {
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -11569,8 +11551,7 @@ fn a_clear_stays_ready_unless_it_fails_the_run() {
     assert_eq!(phase_changes(&core.take_fresh()), []);
     assert_eq!(phase_of(&core.snapshot()), DirectAgentPhase::Ready);
 
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = fixture_driver(AgentKind::AntigravityAcp);
     let mut guarded = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -11888,6 +11869,7 @@ pub(crate) async fn agent_host_ended(socket: &std::path::Path) -> bool {
 pub(crate) fn launch(initial_prompt: Option<&str>) -> Vec<u8> {
     initial_checkpoint(
         AgentKind::AntigravityAcp,
+        None,
         LaunchPlan {
             cwd: "/tmp".to_string(),
             conversation: None,
@@ -15699,6 +15681,7 @@ fn restart_from(run: CarriedRun) -> Core {
     let kind = AgentKind::AntigravityAcp;
     let blob = initial_checkpoint(
         kind,
+        None,
         LaunchPlan {
             initial_prompt: None,
             conversation: Some("c-1".into()),
@@ -16748,6 +16731,7 @@ impl ScriptedAgent {
         self.run += 1;
         let blob = initial_checkpoint(
             AgentKind::AntigravityAcp,
+            None,
             LaunchPlan {
                 initial_prompt: None,
                 model: None,
