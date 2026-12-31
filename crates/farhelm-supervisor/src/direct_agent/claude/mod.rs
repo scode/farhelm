@@ -1392,15 +1392,30 @@ pub(crate) mod tests {
         ask
     }
 
+    /// Use the viewer's field handle and a fresh submission ID even
+    /// when another viewer already answered the same question.
+    fn choose(form: &farhelm_proto::direct_agent::QuestionRequest, option: &str) -> Input {
+        use farhelm_proto::direct_agent::{QuestionAction, QuestionAnswer, QuestionValue};
+        Input::RespondQuestion {
+            request_id: form.request_id.clone(),
+            submission_id: uuid::Uuid::new_v4().to_string(),
+            action: QuestionAction::Submit,
+            content: vec![QuestionAnswer {
+                field: form.fields[0].id.clone(),
+                value: QuestionValue::Choice {
+                    option: option.into(),
+                },
+            }],
+        }
+    }
+
     /// The unanswered form and, later, its assigned reply have to
     /// survive adoption independently. No approval or second viewer
     /// may answer the same callback after a successful submission.
     #[farhelm_testtrace::test]
     fn adoption_preserves_claude_question() {
         use agent_host::protocol::InputOutcome;
-        use farhelm_proto::direct_agent::{
-            DirectAgentOutput::Snapshot, QuestionAction, QuestionAnswer, QuestionValue,
-        };
+        use farhelm_proto::direct_agent::DirectAgentOutput::Snapshot;
         let (mut core, start, bytes) = assigned_launch();
         let end = start + bytes.len() as u64;
         core.mark_sent(start);
@@ -1437,17 +1452,7 @@ pub(crate) mod tests {
             panic!("expected snapshot")
         };
         assert_eq!(after.pending_questions, before.pending_questions);
-        let submit = |option: &str| Input::RespondQuestion {
-            request_id: form.request_id.clone(),
-            submission_id: uuid::Uuid::new_v4().to_string(),
-            action: QuestionAction::Submit,
-            content: vec![QuestionAnswer {
-                field: form.fields[0].id.clone(),
-                value: QuestionValue::Choice {
-                    option: option.into(),
-                },
-            }],
-        };
+        let submit = |option: &str| choose(form, option);
         assert!(next.on_input(approve(&form.request_id), 31).is_err());
         assert!(next.on_input(submit("unknown"), 32).is_err());
         next.on_input(submit("option-1"), 33).unwrap();
@@ -1469,6 +1474,92 @@ pub(crate) mod tests {
             "action":"answer","answers":{" Which? ":" B "}}))
         );
         check_assigned(next, position, bytes, DriverPhase::Ready);
+    }
+
+    /// Identical forms can arrive together. Answer the second one
+    /// first and inject a helper exit after the host reports both writes.
+    /// Only a callback receipt settles delivery. The unanswered third
+    /// form must disappear even if both submissions were confirmed.
+    #[farhelm_testtrace::test]
+    fn overlapping_questions_at_helper_exit() {
+        use agent_host::protocol::{ChildExit, InputOutcome};
+        use farhelm_proto::direct_agent::{DirectAgentOutput as Event, QuestionOutcome};
+        for receipts in [&[2][..], &[1, 2], &[2, 1]] {
+            let (mut core, start, bytes) = assigned_launch();
+            let mut end = start + bytes.len() as u64;
+            core.mark_sent(start);
+            core.acknowledged(end, InputOutcome::Written);
+            for n in 1..=3 {
+                let mut ask = root_question(n);
+                ask["toolUseID"] = json!(format!("call-{n}"));
+                checkpoint::tests::stdout(&mut core, format!("{ask}\n").as_bytes(), 30);
+            }
+            let Event::Snapshot(view) = core.snapshot() else {
+                panic!("expected snapshot")
+            };
+            let [first, second, last] = view.pending_questions.as_slice() else {
+                panic!("expected three pending forms")
+            };
+            for (form, n, option, label) in
+                [(second, 2, "option-1", " B "), (first, 1, "option-0", "A")]
+            {
+                core.on_input(choose(form, option), 33 - n).unwrap();
+                assert!(core.assign(end));
+                let (position, bytes) = core.next_unsent().unwrap();
+                assert_eq!(position, end);
+                let id = root_question(n)["id"].clone();
+                assert_eq!(
+                    wire::saved_line(&bytes),
+                    Some(json!({"v":1,"op":"reply","id":id,
+                        "action":"answer","answers":{" Which? ":label}}))
+                );
+                core.mark_sent(position);
+                end += bytes.len() as u64;
+                core.acknowledged(end, InputOutcome::Written);
+            }
+            // Leave both answers outstanding so a receipt that takes
+            // the oldest or newest answer by position can't pass.
+            assert!(core.delivered());
+            for &n in receipts {
+                let receipt = json!({"v":1,"type":"reply","id":root_question(n)["id"],"found":true,"behavior":"allow"});
+                checkpoint::tests::stdout(&mut core, format!("{receipt}\n").as_bytes(), 32);
+            }
+            let Event::Snapshot(before) = core.snapshot() else {
+                panic!("expected snapshot")
+            };
+            assert_eq!(
+                before.pending_questions.as_slice(),
+                std::slice::from_ref(last)
+            );
+            core.on_exited(ChildExit::Code(1), 33);
+            let Event::Snapshot(after) = core.snapshot() else {
+                panic!("expected snapshot")
+            };
+            assert!(after.pending_questions.is_empty());
+            // assigned_open also queued a prompt. Its loss is definite,
+            // even when the helper confirmed both answers.
+            assert!(!after.transcript.iter().any(|e| matches!(e,
+                Event::Notice { text, .. } if text.starts_with("An answer to a question was not delivered"))));
+            assert!(
+                after
+                    .transcript
+                    .iter()
+                    .any(|e| matches!(e, Event::QuestionResolved {
+                        request_id, outcome: QuestionOutcome::Withdrawn, ..
+                    } if request_id == &last.request_id))
+            );
+            assert_eq!(
+                after
+                    .transcript
+                    .iter()
+                    .filter(|e| matches!(e, Event::Notice { text, .. }
+                        if text.contains("couldn't confirm whether Claude received the answers")))
+                    .count(),
+                usize::from(receipts.len() < 2)
+            );
+            assert!(core.on_input(choose(last, "option-0"), 34).is_err());
+            assert!(core.next_unsent().is_none());
+        }
     }
 
     /// Only the built-in root callback can publish a question.

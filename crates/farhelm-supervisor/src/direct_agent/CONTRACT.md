@@ -2513,7 +2513,8 @@ An answered question is kept in the transcript with its answers.
 
 enforced_by: test:claude/requests.rs::claude_form_keeps_keys_and_labels,
 test:claude/mod.rs::adoption_preserves_claude_question, test:claude/mod.rs::claude_question_withdrawal,
-test:claude/mod.rs::claude_question_admission_limits, test:claude/requests.rs::claude_form_answers_follow_handles,
+test:claude/mod.rs::overlapping_questions_at_helper_exit, test:claude/mod.rs::claude_question_admission_limits,
+test:claude/requests.rs::claude_form_answers_follow_handles,
 test:claude/requests.rs::claude_form_receipts_survive_adoption, test:claude/mod.rs::adoption_checks_question_writes,
 test:claude/requests.rs::claude_form_rejects_ambiguous_or_incomplete_input,
 test:codex/requests/tests.rs::explicit_submit_maps_choices_and_custom_answers,
