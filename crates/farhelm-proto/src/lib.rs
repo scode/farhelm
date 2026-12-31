@@ -606,16 +606,18 @@ pub enum ErrorKind {
     /// systemd user manager is not usable: it is refused before anything is
     /// started or stopped, and works once the manager does.
     Unavailable,
-    /// The request was forwarded and the answer did not arrive inside the
-    /// relay's budget. Added with `PROTOCOL_VERSION` 13.
+    /// The request was queued for forwarding and no usable answer arrived
+    /// inside the relay's budget (or the link died after queueing a mutation).
+    /// Added with `PROTOCOL_VERSION` 13.
     ///
-    /// Deliberately NOT folded into `Unavailable`: the two describe
-    /// opposite states of the same hop. `Unavailable` means the request
-    /// was never delivered and nothing happened; a timeout means it WAS
-    /// delivered and the outcome is unknown — the far side may still be
-    /// working, and may still complete. That difference decides whether a
-    /// retry is free, which is exactly the sort of thing a coarse
-    /// classification exists to tell a caller without parsing prose.
+    /// Deliberately NOT folded into `Unavailable` (R-8K281, R-56C4C, R-JMKA8):
+    /// `Unavailable` normally means nothing is holding the request and
+    /// listings can repeat freely (links and notify still return `Unavailable`
+    /// after queueing, though repeating them can open a second page or send a
+    /// duplicate alert); `Timeout` means the request was queued and the
+    /// outcome is unknown — it may or may not have reached the far side, which
+    /// may still be working or have completed it. That distinction tells a
+    /// caller whether to check before retrying without parsing prose.
     ///
     /// A supervisor also sends it for a permission change that its runtime
     /// took but whose save it could not confirm.
@@ -5978,14 +5980,16 @@ pub enum ControlMsg {
     /// Refusals ride in [`ControlMsg::AgentResponse`]'s outcome rather than
     /// as a bare `Error`, so one reply shape covers both legs and the CLI
     /// has exactly one thing to decode. Two kinds are specific to this
-    /// exchange, and they are split by whether a retry is free:
-    /// [`ErrorKind::Unavailable`] means nothing is holding the request (no
-    /// helm connected, its connection died, the request was never delivered,
-    /// the helm is starting up or shutting down, or a supervisor refused it
-    /// before doing anything), while
-    /// [`ErrorKind::Timeout`] means the opposite and only that — a helm took
-    /// the request and did not answer inside the relay's budget, so it may
-    /// still be working.
+    /// exchange (R-8K281, R-56C4C, R-66SF7):
+    /// [`ErrorKind::Unavailable`] normally means nothing is holding the
+    /// request (no helm connected, its connection died before queueing or on a
+    /// non-mutating request, the request could not be queued, the helm is
+    /// starting up or shutting down, or a supervisor refused it before doing
+    /// anything — listings are safe to repeat, while links and notify can
+    /// open a second page or send a duplicate alert), while
+    /// [`ErrorKind::Timeout`] means the request was queued and no usable
+    /// answer arrived in time (or the link died after queueing a mutation), so
+    /// it may or may not have reached the helm and the outcome is unknown.
     AgentRequest {
         req_id: u64,
         /// The session asking — always the connection's own authenticated

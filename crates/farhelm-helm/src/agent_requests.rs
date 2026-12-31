@@ -248,9 +248,9 @@ pub trait AgentRequestHandler: Send + Sync {
     /// and the two creating verbs — is re-checked on the way IN by `handle`
     /// and not on the way out, because by then the change has already
     /// happened at its target and there is nothing to withdraw: converting
-    /// it into the `Unavailable` refusal this check produces would tell the
-    /// caller "nothing happened, retry freely" about an act that just took
-    /// effect, and for a `Create`/`Clone` the act was starting a session
+    /// it into the `Unavailable` refusal this check produces would hide a
+    /// completed mutation behind a kind that invites retrying (R-8K281,
+    /// R-66SF7), and for a `Create`/`Clone` the act was starting a session
     /// whose id the caller would then never learn. See
     /// `SupervisorClient::spawn_agent_answer`'s own docs for the full
     /// argument, including why the one thing the exit check could still
@@ -978,7 +978,7 @@ fn outcome_of(reply: anyhow::Result<AgentReply>, mutating: bool) -> AgentOutcome
 ///   change for listings too, and a strictly more accurate one: the old
 ///   `Internal` claimed a fault where there was a missing peer.)
 /// - Enqueued, then no USABLE answer, MUTATION: [`ErrorKind::Timeout`],
-///   whose documented contract is "delivered, outcome unknown", plus the
+///   whose contract is "queued, outcome unknown" (R-56C4C, R-MBTTZ), plus the
 ///   remedy that says to look before retrying. "No usable answer" covers
 ///   all three post-send endings — the connection dying without a reply, a
 ///   correlated reply of a variant the request's own wrapper does not

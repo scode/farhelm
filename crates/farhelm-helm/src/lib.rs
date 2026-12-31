@@ -1808,9 +1808,9 @@ const BUILD_STAMP_HEADER: &str = farhelm_proto::http::BUILD_STAMP_HEADER;
 /// connection dying, a correlated reply of the wrong variant, or the right
 /// variant carrying a payload the ingress rules refuse.
 /// Classifying it needs a fact this function is not given — whether the
-/// failed REQUEST changed anything — because the same lost answer means
-/// "retry freely" for a listing and "the outcome is unknown" for a
-/// mutation, be it a rename/stop/restart or a create/clone. The agent
+/// failed REQUEST changed anything — because the same lost answer is safe
+/// to repeat for a listing (`Unavailable`, R-8K281) and outcome-unknown for a
+/// mutation (`Timeout`, R-66SF7), be it a rename/stop/restart or a create/clone. The agent
 /// caller asks that question first
 /// (`agent_requests::transport_outcome`) and only falls back here. The
 /// REST caller keeps the `Internal` it has always produced, since the user

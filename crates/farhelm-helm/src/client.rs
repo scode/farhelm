@@ -1625,7 +1625,7 @@ fn panic_fallback(is_mutation: bool) -> farhelm_proto::AgentOutcome {
 /// A replacement that always said `Internal` could DOWNGRADE the answer it
 /// was replacing, and the case is not hypothetical: an outcome that already
 /// carries [`farhelm_proto::ErrorKind::Timeout`] is the relay's
-/// "delivered, outcome unknown" verdict on a mutation, built by
+/// "queued, outcome unknown" verdict on a mutation (R-56C4C, R-HPPNW), built by
 /// [`crate::agent_requests`]'s `transport_outcome` out of an error chain
 /// this side does not control the length of. Rewriting that to `Internal`
 /// tells the asking agent "this should not happen" about a mutation — a
@@ -3047,7 +3047,7 @@ impl SupervisorClient {
     /// teardown resolves every upcall it was carrying with the post-queue
     /// vocabulary. That vocabulary is conservative rather than exact — a
     /// mutation refused for want of an admission slot provably did NOT run,
-    /// yet arrives as "delivered, outcome unknown" — which is the right way
+    /// yet arrives as "queued, outcome unknown" (R-66SF7) — which is the right way
     /// round: a bounded, honest overstatement of doubt beats an unbounded
     /// silent hold.
     ///
@@ -6225,10 +6225,10 @@ mod tests {
     /// nothing structural keeps the two apart: one `map_err` copied to the
     /// wrong side of the enqueue collapses them, and every message they
     /// produce still says the connection closed. Collapsed toward `NotSent`
-    /// a lost mutation reply becomes "retry freely" — the exact lie the
-    /// split exists to prevent; collapsed the other way, every request that
-    /// never left the process starts telling its caller to go and inspect
-    /// the fleet before trying again.
+    /// a lost mutation reply becomes `Unavailable` (inviting a duplicate
+    /// mutation) — the exact lie the split exists to prevent; collapsed the
+    /// other way, every request that never left the process starts telling its
+    /// caller to go and inspect the fleet before trying again.
     #[farhelm_testtrace::test]
     async fn a_request_on_an_already_dead_connection_reports_that_nothing_was_sent() {
         let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
@@ -6606,10 +6606,10 @@ mod tests {
     /// connection, and the obvious implementation — replace anything that
     /// does not fit with a small `Internal` — quietly changes what the
     /// answer CLAIMS. `Timeout` on this path is the relay's
-    /// "delivered, outcome unknown" verdict on a rename/stop/restart, built
-    /// out of an error chain whose length this side does not control.
-    /// Rewriting it to `Internal` tells the asking agent "this should not
-    /// happen" about a mutation that may have taken effect, which is the
+    /// "queued, outcome unknown" verdict on a rename/stop/restart (R-56C4C,
+    /// R-HPPNW), built out of an error chain whose length this side does not
+    /// control. Rewriting it to `Internal` tells the asking agent "this should
+    /// not happen" about a mutation that may have taken effect, which is the
     /// exact substitution the mutation vocabulary exists to prevent —
     /// arrived at through a size check rather than through any judgement
     /// about the request.

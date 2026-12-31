@@ -432,9 +432,9 @@ pub const AGENT_DELIVER_TIMEOUT: Duration = Duration::from_secs(5);
 /// rather than quietly dropping the guard. Dropping it would be the
 /// budget-shaped release `upcall` argues against, one clock further out:
 /// still a guess that the mutation ended. Retiring is not a guess — it ends
-/// the connection, which makes the ending the honest
-/// "delivered, outcome unknown" that every pending upcall on a dead link
-/// already gets.
+/// the connection, which resolves every pending upcall on the dead link
+/// under R-66SF7 (`Timeout`, queued and outcome unknown, for mutations;
+/// `Unavailable` for non-mutating verbs).
 ///
 /// Ten minutes: far past any plausible far-hop mutation — a
 /// rename or stop, or a create/clone (the helm
