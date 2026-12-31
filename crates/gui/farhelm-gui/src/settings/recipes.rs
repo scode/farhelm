@@ -39,7 +39,8 @@
 //!   API key, no SSH key, a recipe being deleted) stays under the row, in the helm's words, until the next build of
 //!   that recipe starts or the pushed state shows the recipe start building (the old row's rule,
 //!   [`settle_refusals`]), so a build started elsewhere since does not bring an old refusal back once it ends. The
-//!   request needs both keys, so without one the button is unavailable and the row says which.
+//!   row also drops old messages when an import may have replaced the recipe (see `recipe_work`). The request
+//!   needs both keys, so without one the button is unavailable and the row says which.
 //!   The work is [`Work::Save`]: the store treats it like an editor's save (busy only on its own key, never
 //!   superseded), and a kind of its own would need an arm in other areas' exhaustive matches over work for no
 //!   difference in behavior. The key is shared with the recipe's editor, whose own refusals it clears
@@ -738,9 +739,8 @@ impl Recipes {
         let palette = theme::palette(cx);
         let name = view.name.clone();
         let (in_flight, refusal) = recipe_work(&name, cx);
-        // The refusal of the last build or rebuild of this recipe, until its next one starts or the pushed state shows
-        // it start building ([`settle_refusals`]); also a refusal of its save or delete that the editor did not show
-        // itself, such as a delete whose cleanup carries on past the helm's bound (the editor's `leaving` module).
+        // Besides build refusals, recipe_work can return a save or delete refusal that outlived the editor,
+        // such as a delete whose cleanup carries on past the helm's bound (the editor's `leaving` module).
         let refused = refusal.map(|reason| refusal_line(Surface::Settings, &name, reason, cx));
         let edit = {
             let weak = cx.weak_entity();

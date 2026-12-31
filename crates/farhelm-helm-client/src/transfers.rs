@@ -345,10 +345,10 @@ impl Transfers {
     /// Replace this helm's configuration with the file `file`, which must still have the digest `expected_sha256`
     /// that its inspection reported; with `allow_version_mismatch`, also when it came from another Farhelm version.
     ///
-    /// The file is sent as [`Transfers::inspect_config_import`] sends it. The helm imports only once the whole body
-    /// arrived, so [`TransferError::NotSent`], [`TransferError::File`], [`TransferError::TooLarge`] and a refusal mean
-    /// nothing was imported; a lost answer means the outcome is unknown, and dropping the transfer after the body went
-    /// out whole does not stop the import.
+    /// The file is sent as [`Transfers::inspect_config_import`] sends it. [`TransferError::NotSent`],
+    /// [`TransferError::File`], [`TransferError::TooLarge`] and a 4xx refusal rule out replacement.
+    /// Treat a 5xx or a lost answer as uncertain (R-TV26A). Once the whole body has gone out,
+    /// dropping the transfer cannot cancel the import (R-97TAW).
     pub fn import_config(
         &self,
         file: PathBuf,

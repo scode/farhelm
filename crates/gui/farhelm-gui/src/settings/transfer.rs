@@ -889,8 +889,8 @@ impl Transfer {
 pub(super) const REFUSAL_ID: &str = "settings-import-refusal";
 
 /// Settle the import question and show the result on the page. A possible replacement invalidates the other
-/// Settings pages and the attention list's Always update failure. That failure belongs to the UI session, so
-/// even if the page is gone by the time the answer arrives, the import still has work to do.
+/// Settings pages, the attention list's Always update failure and settled recipe messages. The messages belong to
+/// the UI session, so the import must clear them even if the page is gone by the time the answer arrives.
 ///
 /// Three outcomes, because the user's next step differs:
 ///
@@ -912,6 +912,9 @@ fn imported(
     // Before the question closes, so focus returns to a page that already shows the imported state.
     if replaced {
         crate::hosts::status::clear_auto_update_failure(cx);
+        if let Some(operations) = session::current_operations(cx) {
+            operations.update(cx, |operations, cx| operations.forget_recipe_results(cx));
+        }
         let _ = dialog.update(cx, |dialog, cx| dialog.configuration_replaced(cx));
         attempt.succeeded(cx);
         let _ = page.update(cx, |page, cx| match result {

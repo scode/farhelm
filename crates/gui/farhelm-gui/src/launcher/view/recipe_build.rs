@@ -430,8 +430,8 @@ impl Launcher {
             .collect()
     }
 
-    /// One recipe: its name, its build's status with any remedy and refusal, and the button. A refusal shows until a
-    /// build of the recipe is seen to start, as in a Settings that is already open (R-KJ5VF). Opening Settings differs:
+    /// Read the current refusal from [`settings::recipe_work`] on every draw so the build row agrees with
+    /// Settings even after an import clears old messages (R-KJ5VF). Opening Settings differs:
     /// see [`settings::settle_recipe_refusals`]. `shown` holds the frame's build buttons, which decide whether a press
     /// counts.
     fn build_row(

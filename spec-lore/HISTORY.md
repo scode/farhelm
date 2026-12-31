@@ -7,6 +7,12 @@ removing a cited rule; nothing here is a current rule.
 The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
 where a later entry describes one of those decisions at more length, it repeats the date.
 
+## Recipe messages after configuration import
+
+- 2026-12-31 (R-5YFKT, R-YBFYG) An import can restore a deleted recipe without going through the editor, leaving a
+  warning from the old Delete under the restored recipe. In review of #7217 the maintainer accepted clearing old recipe
+  messages even when the import reply is lost. If the import did nothing, retrying can show the error again.
+
 ## Dismissing tab close messages
 
 - 2026-12-30 (R-W9PAV, R-6V6DF) A double-click on Dismiss could reach a terminal or another control after the line

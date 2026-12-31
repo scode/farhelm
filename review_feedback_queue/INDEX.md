@@ -6154,9 +6154,6 @@ consequences.
 - [`wayland-event-time-test.md`](wayland-event-time-test.md) — Wayland’s late-press regression test bypasses the event
   time handoff it is meant to protect
 
-- [`imported-recipe-old-warning.md`](imported-recipe-old-warning.md) — An imported recipe can show a previous recipe’s
-  deletion warning after cleanup finishes
-
 - [`stop-warning-unpresented.md`](stop-warning-unpresented.md) — A key event can consume the changed Stop warning before
   it reaches the screen during keyboard recovery
 

@@ -2056,6 +2056,108 @@ fn fail_always_update(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
     assert!(always_update_failed(cx), "the save failed before import");
 }
 
+/// A recipe need not be listed when the import finishes. Leave a structured
+/// Delete refusal on an absent name, as well as unrelated work on either side
+/// of settlement, so a page reset or clearing the whole store can't pass.
+fn leave_recipe_refusal(cx: &mut VisualTestContext) {
+    use crate::host_text::HostText;
+    use farhelm_proto::recipes::RecipeHost;
+
+    cx.update(|_, cx| {
+        session::current_operations(cx)
+            .unwrap()
+            .update(cx, |operations, cx| {
+                operations.note_recipe_users(
+                    &OpKey::recipe("absent"),
+                    HostText::from_host("still in use"),
+                    vec![RecipeHost {
+                        id: 1,
+                        name: "builder".into(),
+                    }],
+                    cx,
+                );
+                operations.note(
+                    &OpKey::host("other"),
+                    Work::Save,
+                    HostText::from_host("unrelated"),
+                    cx,
+                );
+                operations
+                    .hold(&OpKey::recipe("pending"), Work::Save, cx)
+                    .unwrap();
+            });
+    });
+}
+
+/// Import retires a result, never the operation that will own a later reply.
+fn check_recipe_refusal(cx: &mut VisualTestContext, kept: bool) {
+    cx.update(|_, cx| {
+        let operations = session::current_operations(cx).unwrap();
+        let store = operations.read(cx);
+        assert_eq!(store.failure(&OpKey::recipe("absent")).is_some(), kept);
+        assert!(store.failure(&OpKey::host("other")).is_some());
+        assert!(store.in_flight(&OpKey::recipe("pending")).is_some());
+    });
+}
+
+/// A lost reply or server error can hide a committed replacement. A message
+/// for an absent recipe must not reappear if a later push restores its name.
+#[gpui::test]
+fn possible_replacement_forgets_only_settled_recipe_results(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    for result in [
+        Ok(imported()),
+        Err(TransferError::Refused {
+            status: 500,
+            message: "could not reconnect".into(),
+        }),
+        Err(TransferError::Lost("closed".into())),
+    ] {
+        leave_recipe_refusal(cx);
+        import_and_inspect(&mut fake, cx, inspection("1", "1"));
+        let answer = confirm(&mut fake, cx);
+        check_recipe_refusal(cx, true);
+        let uncertain = result.is_err();
+        answer.answer(result);
+        settle(cx);
+        check_recipe_refusal(cx, false);
+        if uncertain {
+            acknowledge(cx, IMPORT_OUTCOME_ID);
+        }
+        cx.update(|_, cx| {
+            session::current_operations(cx)
+                .unwrap()
+                .update(cx, |operations, cx| {
+                    operations.release(&OpKey::recipe("pending"), cx);
+                });
+        });
+    }
+}
+
+/// A refused, unsent or cancelled replacement leaves the old configuration
+/// in force, so the user still needs to know why the Delete failed.
+#[gpui::test]
+fn abandoning_an_import_keeps_the_recipe_refusal(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    leave_recipe_refusal(cx);
+    import_and_inspect(&mut fake, cx, inspection("1", "1"));
+    for error in [
+        TransferError::Refused {
+            status: 409,
+            message: "busy".into(),
+        },
+        TransferError::NotSent("not connected".into()),
+    ] {
+        confirm(&mut fake, cx).answer(Err(error));
+        settle(cx);
+        check_recipe_refusal(cx, true);
+    }
+    click(cx, "prompt-cancel");
+    settle(cx);
+    assert!(!drawn(cx, "prompt-confirm"));
+    check_recipe_refusal(cx, true);
+}
+
 /// R-Q69SB. Even a successful replacement can leave automatic updates off. Success, a server error and a
 /// lost answer all retire the earlier Try again. A later failed save must be able to show its own error.
 #[gpui::test]
@@ -2111,11 +2213,12 @@ fn a_refusal_before_any_change_keeps_the_always_update_failure(cx: &mut TestAppC
     }
 }
 
-/// R-Q69SB. The failure belongs to the UI session. The import must still clear it when neither Settings
-/// nor its Export & import page is there to receive the answer.
+/// The Always update and recipe failures belong to the UI session. Import must still clear both
+/// when neither Settings nor its Export & import page is there to receive the answer.
 #[gpui::test]
 fn an_import_clears_the_always_update_failure_after_settings_is_gone(cx: &mut TestAppContext) {
     let (mut helm, mut fake, cx) = open_transfer_with_updates_off(cx);
+    leave_recipe_refusal(cx);
     fail_always_update(&mut helm, cx);
     import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
     let answer = confirm(&mut fake, cx);
@@ -2139,8 +2242,10 @@ fn an_import_clears_the_always_update_failure_after_settings_is_gone(cx: &mut Te
     assert!(page.upgrade().is_none(), "Export & import is gone");
     assert_eq!(import_work(cx), Some(Work::ImportConfig));
     assert!(always_update_failed(cx));
+    check_recipe_refusal(cx, true);
     answer.answer(Ok(imported()));
     settle(cx);
+    check_recipe_refusal(cx, false);
     assert_eq!(import_work(cx), None);
     assert!(!always_update_failed(cx));
     super::tests::sent_reads(&mut helm);
@@ -2299,6 +2404,8 @@ fn both_transfers_refuse_while_a_save_is_out(cx: &mut TestAppContext) {
 /// The helm's inspection can't see a recipe Delete still waiting behind the editor's credential read. An import
 /// could get there first and lose a recipe of the same name. Even after reopening Settings, refuse the press
 /// before the file panel until Delete answers. Once it answers, the helm can report ongoing cleanup at inspection.
+/// If import then restores the name without a snapshot, neither build button
+/// should be accompanied by the earlier deletion warning.
 #[gpui::test]
 fn a_queued_recipe_delete_refuses_import_after_reopening_settings(cx: &mut TestAppContext) {
     use super::recipe_editor_tests::one_command;
@@ -2353,6 +2460,7 @@ fn a_queued_recipe_delete_refuses_import_after_reopening_settings(cx: &mut TestA
     helm.reply(read.id, 200, Some(json!([])));
     helm.reply(delete.id, 504, Some(json!("the deletion carries on")));
     settle(cx);
+    assert!(cx.update(|_, cx| super::recipe_work("rust-dev", cx).1.is_some()));
     click(cx, IMPORT_ID);
     settle(cx);
     assert_eq!(*asked.borrow(), ["Open"]);
@@ -2362,6 +2470,39 @@ fn a_queued_recipe_delete_refuses_import_after_reopening_settings(cx: &mut TestA
         label_of(cx, "prompt-confirm").as_deref(),
         Some("Replace configuration")
     );
+
+    let answer = confirm(&mut fake, cx);
+    let mut restored = entry("rust-dev", idle(), Value::Null);
+    restored["packages"] = json!(["curl"]);
+    super::recipe_tests::push(&mut helm, vec![restored]);
+    settle(cx);
+    assert!(cx.update(|_, cx| super::recipe_work("rust-dev", cx).1.is_some()));
+    answer.answer(Ok(imported()));
+    settle(cx);
+    click_section(cx, Section::Recipes);
+    answer_account(&mut helm, cx, true);
+    assert!(drawn(cx, "recipe-build-rust-dev"));
+    assert!(!drawn(cx, "recipe-rust-dev-build-error"));
+
+    click(cx, "settings-close");
+    cx.update(|window, cx| {
+        let mark = crate::focus::Mark::take(cx);
+        let mut draft = crate::launcher::launch_tests::command_draft();
+        // New sandbox offers a build here, but cannot select the restored recipe
+        // for launch until it has a snapshot.
+        draft.choose_placement(Some(farhelm_proto::LaunchTarget::Environment {
+            recipe: String::new(),
+            place: farhelm_proto::Place::TensorlakeAccount,
+        }));
+        assert!(crate::launcher::view::open(draft, &mark, window, cx).is_some());
+    });
+    settle(cx);
+    let account = serde_json::from_value(super::recipe_tests::account(true)).unwrap();
+    crate::launcher::environment_launch_tests::answer_with(&mut helm, cx, Some(&account), |_| {
+        false
+    });
+    assert!(drawn(cx, "launcher-recipe-build-rust-dev"));
+    assert!(!drawn(cx, "launcher-recipe-rust-dev-build-error"));
 }
 
 const DELETE_PENDING: &str =

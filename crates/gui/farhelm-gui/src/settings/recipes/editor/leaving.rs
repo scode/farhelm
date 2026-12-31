@@ -48,8 +48,8 @@
 //!   editor closed meanwhile, the recipe's row says in words what could not be confirmed and names Delete.
 //! - **The words outlive the recipe on its key.** Once the recipe leaves the list its key keeps the 504's
 //!   words, drawn under no row. Creating a recipe in the editor starts a Save on that key and clears the refusal.
-//!   Import can bring the name back without that Save, so the imported row can show the old message. Tracking
-//!   names on this page would miss a recipe that left while Settings was closed.
+//!   Import can bring the name back without that Save, so a possible configuration replacement clears settled
+//!   recipe messages even for names that left the list while Settings was closed.
 
 use farhelm_helm_client::Method;
 use farhelm_proto::tensorlake::{ForgetEntries, RecordedEntry, UnconfirmedCleanup};

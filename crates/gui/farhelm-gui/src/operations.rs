@@ -636,7 +636,8 @@ impl OpKey {
     /// refusal record with the snapshot build, so the row draws a refused Rebuild in the same place, and a refusal is
     /// dropped by the first push that shows one of the recipe's sources start building, its snapshot or one of its
     /// container places, not by every push that shows it building: a refusal that lands while a source already builds
-    /// stays while that source goes on.
+    /// stays while that source goes on. An import that may have replaced the configuration clears settled refusals
+    /// independently of build activity because the same name may now refer to a different recipe.
     pub fn recipe(name: &str) -> OpKey {
         OpKey(Key::Recipe(name.to_owned()))
     }
@@ -1920,6 +1921,18 @@ impl Operations {
         self.failures
             .insert(key.clone(), Failure::line(work, message, detail, tone));
         cx.notify();
+    }
+
+    /// An import can restore a name that's absent from the catalog or give it to a different recipe.
+    /// Retire the old messages at their shared source so Settings and New sandbox agree even if neither
+    /// is open. Pending requests keep their keys and can still report a later refusal.
+    pub(crate) fn forget_recipe_results(&mut self, cx: &mut Context<Self>) {
+        let before = self.failures.len();
+        self.failures
+            .retain(|key, _| !matches!(key.0, Key::Recipe(_)));
+        if self.failures.len() != before {
+            cx.notify();
+        }
     }
 
     /// Let the list compare waiting lines against one snapshot of the pushed state. Learning an unknown baseline
