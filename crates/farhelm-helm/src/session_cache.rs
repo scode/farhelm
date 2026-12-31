@@ -60,56 +60,105 @@ pub(crate) fn record_permission_warning(cached: &mut SessionInfo, reply: &Sessio
     }
 }
 
-/// A concurrent list or mutation may have observed more than this
-/// reply. Neither sample establishes a safer mode. Keep their warnings
-/// until a fresh listing settles the disagreement.
+/// Compare whole launches before comparing permission samples. A new command
+/// can have exactly the same shield as the old one (R-E8RX5). Only a Rename
+/// still proves its title after a later launch overtakes the reply.
 ///
-/// Keep the wire screen flag verbatim on an accepted sample. A flag on
-/// its own suggests possible bypass, never an observed direct report.
-/// Return whether the manager should request that fresh listing now.
+/// Both caches call this under their write lock, before merging timestamps
+/// and provisional status. Return whether a listing should settle the result.
 pub(crate) fn unordered_permissions(
     previous: &SessionInfo,
     reply: &mut SessionInfo,
     rename: bool,
+    unordered: bool,
 ) -> bool {
-    if previous.creation_seq != reply.creation_seq
-        || previous.created_at != reply.created_at
-        || (previous.permission_summary == reply.permission_summary
-            && previous.screen_yolo == reply.screen_yolo)
-    {
+    use farhelm_proto::LaunchOrder::Disputed;
+    if previous.creation_seq != reply.creation_seq || previous.created_at != reply.created_at {
         return false;
+    }
+    // A Rename cannot withdraw a loss that makes Delete ask. A definite
+    // answer may have been sampled before that loss (R-PR742).
+    if rename
+        && reply.status != SessionStatus::Unknown
+        && previous.status == SessionStatus::Unknown
+        && previous.unknown_authoritative
+    {
+        retain_status(previous, reply);
+        reply.unknown_authoritative = true;
     }
     let prior_run = previous
         .permission_summary
         .and_then(|s| s.listed_generation);
     let new_run = reply.permission_summary.and_then(|s| s.listed_generation);
-    if let (Some(old), Some(new)) = (prior_run, new_run) {
-        if old > new {
-            // The whole sample predates the current launch, including
-            // its raw screen flag. Only a Rename still proves a title.
-            let title = std::mem::take(&mut reply.title);
-            reply.clone_from(previous);
+    let different = previous.launch != reply.launch || previous.invocation != reply.invocation;
+    let old_number = previous.launch_order.generation();
+    let new_number = reply.launch_order.generation();
+    match (old_number, new_number) {
+        (Some(old), Some(new)) if old > new => {
+            // A restored supervisor can report a current loss under an
+            // older launch number. Keep the loss with its own flags, but
+            // never borrow the older run's command or permission evidence.
+            let older = std::mem::replace(reply, previous.clone());
+            if older.status == SessionStatus::Unknown && older.unknown_authoritative {
+                retain_status(&older, reply);
+                reply.unknown_authoritative = true;
+            }
+            // Both cache writers take the maxima against the previous
+            // row next. Preserve the reply's half of each comparison.
+            reply.last_activity_at = older.last_activity_at;
+            reply.last_work_started_at = older.last_work_started_at;
             if rename {
-                reply.title = title;
+                reply.title = older.title;
             }
             return true;
         }
-        if old < new {
-            // An unrelated cache change could have advanced the host
-            // epoch. It cannot make an older launch evidence for this one.
-            return false;
+        (Some(old), Some(new)) if old < new => {
+            // The permission action for this run (or a later one) can
+            // arrive before Restart. Its warnings still apply.
+            if prior_run.is_none_or(|generation| generation < new) {
+                return false;
+            }
         }
-    } else {
-        // Old persisted rows have no generation. Don't promote them
-        // to evidence of an observation on an identified launch.
-        if prior_run.is_some() {
-            reply.permission_summary = previous.permission_summary;
-            reply.screen_yolo = previous.screen_yolo;
+        // Only a successful Restart proves a new launch over an
+        // unnumbered terminal row. Even a modern Rename can describe
+        // restored backup settings for the same running host (R-6BT3F).
+        (None, Some(new)) if (!rename && !unordered) || prior_run.is_some_and(|old| old < new) => {
+            if prior_run.is_none_or(|old| old < new) {
+                return false;
+            }
         }
-        let evidence = reply.permission_summary.get_or_insert_default();
-        evidence.source = Default::default();
-        evidence.risk = Default::default();
+        // A keyed Create replay may read Restart with's replacement
+        // before an abort restores the old settings under the SAME number.
+        // Preserve the number so a later launch can settle this tie.
+        _ if different || matches!(previous.launch_order, Disputed(_)) => {
+            reply.launch_order = Disputed(old_number.or(new_number));
+        }
+        (Some(_), None) => reply.launch_order = previous.launch_order,
+        _ => {}
+    }
+    if previous.permission_summary == reply.permission_summary
+        && previous.screen_yolo == reply.screen_yolo
+    {
+        return matches!(reply.launch_order, Disputed(_));
+    }
+    // Screen observations on a terminal latch for one launch. Never
+    // manufacture a direct permission reading to represent that latch.
+    if previous.permission_summary.is_none() && reply.permission_summary.is_none() {
+        reply.screen_yolo |= previous.screen_yolo;
         return true;
+    }
+    if prior_run > new_run {
+        reply.permission_summary = previous.permission_summary;
+        reply.screen_yolo = previous.screen_yolo;
+        if new_run.is_none() {
+            let evidence = reply.permission_summary.get_or_insert_default();
+            evidence.source = Default::default();
+            evidence.risk = Default::default();
+        }
+        return true;
+    }
+    if new_run > prior_run && prior_run.is_some() {
+        return matches!(reply.launch_order, Disputed(_));
     }
     let screen = reply.screen_yolo;
     record_permission_warning(reply, previous);
@@ -251,13 +300,18 @@ pub fn eviction_victim<'a>(
 /// Delete that promises nothing is running, which the supervisor keeps refusing.
 pub fn retain_provisional_status(previous: &SessionInfo, incoming: &mut SessionInfo) {
     if incoming.has_provisional_unknown_status() {
-        incoming.status.clone_from(&previous.status);
-        incoming.restart_settling = previous.restart_settling;
-        // Waiting alone doesn't tell us whether Restart would stop work.
-        // Preserve the whole observation until a fresh listing replaces it.
-        incoming.has_background_work = previous.has_background_work;
-        incoming.background_work_unknown = previous.background_work_unknown;
+        retain_status(previous, incoming);
     }
+}
+
+/// The restart and background flags describe one status sample. Whether a
+/// retained Unknown still counts as authoritative depends on who asked.
+/// A listing can withdraw that mark after a supervisor restart (R-PR742).
+fn retain_status(previous: &SessionInfo, incoming: &mut SessionInfo) {
+    incoming.status.clone_from(&previous.status);
+    incoming.restart_settling = previous.restart_settling;
+    incoming.has_background_work = previous.has_background_work;
+    incoming.background_work_unknown = previous.background_work_unknown;
 }
 
 /// Fold what the helm already cached for a session into the `SessionInfo`
@@ -270,9 +324,9 @@ pub fn retain_provisional_status(previous: &SessionInfo, incoming: &mut SessionI
 /// same rules either way, and two copies of them is how the two shapes
 /// come to disagree about what a reply is evidence of.
 ///
-/// A mutation's reply is authoritative about everything it describes
-/// EXCEPT the sampled status and timestamps handled here: each is computed
-/// by machinery the reply did not run. [`retain_provisional_status`] handles
+/// Create and Restart can replace the run's permission evidence. Rename
+/// needs the additional protections in [`unordered_permissions`]. All three
+/// can carry old samples. [`retain_provisional_status`] handles
 /// the status and its flag. Activity age and work-start ordering are the supervisor's
 /// sampler's, and a create/rename/restart reply merely copies
 /// whatever the entry happened to hold when it was built — which can be
@@ -312,6 +366,13 @@ pub fn merge_cached_session(previous: &SessionInfo, incoming: &mut SessionInfo) 
         .max(incoming.last_work_started_at);
 }
 
+/// Exercise the same two steps as the cache writers, with a concurrent update.
+#[cfg(test)]
+fn merge_renamed_session(previous: &SessionInfo, incoming: &mut SessionInfo) {
+    unordered_permissions(previous, incoming, true, true);
+    merge_cached_session(previous, incoming);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,9 +406,8 @@ mod tests {
         assert_eq!(rows, [(20, "c"), (10, "a"), (10, "b")]);
     }
 
-    /// Spec: a provisional `Unknown` never replaces a definite status, an
-    /// authoritative one always does, and any definite status replaces
-    /// whatever was there.
+    /// Create and Restart can replace a definite status with a definite
+    /// answer or an authoritative `Unknown`, never a provisional one.
     ///
     /// A mutation's reply can carry `Unknown` as a placeholder rather than an
     /// observation (see `SessionStatus`); recording it erased a known status
@@ -394,8 +454,9 @@ mod tests {
         }
     }
 
-    /// A late mutation can predate a listing that established status loss. Only a fresh
-    /// listing may take that observation back to provisional after a supervisor restart.
+    /// A provisional mutation can predate a listing that established status loss.
+    /// A fresh listing may take that observation back to provisional after a
+    /// supervisor restart. A definite Restart reply can replace it outright.
     #[farhelm_testtrace::test]
     fn only_a_provisional_mutation_keeps_cached_authoritative_unknown() {
         let sample = SessionInfo {
@@ -431,6 +492,287 @@ mod tests {
         assert_eq!(refused.status, SessionStatus::Unknown);
         assert!(refused.unknown_authoritative);
         assert!(!refused.restart_settling);
+    }
+
+    /// An old Idle can skip Delete's extra question. A settling Running
+    /// can also bring along flags from the wrong observation. The loss wins
+    /// in both orders while the title and the two recency keys still advance.
+    #[farhelm_testtrace::test]
+    fn rename_keeps_status_loss_in_either_order() {
+        let lost = SessionInfo {
+            status: SessionStatus::Unknown,
+            unknown_authoritative: true,
+            background_work_unknown: true,
+            last_activity_at: 120,
+            ..crate::rest_harness::session("s1", 100)
+        };
+        for status in [
+            SessionStatus::Idle,
+            SessionStatus::Running,
+            SessionStatus::Unknown,
+        ] {
+            let sample = SessionInfo {
+                restart_settling: status == SessionStatus::Running,
+                has_background_work: status == SessionStatus::Running,
+                status,
+                last_work_started_at: 110_000,
+                ..crate::rest_harness::session("s1", 100)
+            };
+            for (previous, reply) in [(&lost, &sample), (&sample, &lost)] {
+                let mut incoming = reply.clone();
+                incoming.title = "renamed".into();
+                incoming.terminal_missing = true;
+                merge_renamed_session(previous, &mut incoming);
+                assert_eq!(incoming.title, "renamed");
+                assert!(incoming.terminal_missing);
+                assert_eq!(incoming.last_activity_at, 120);
+                assert_eq!(incoming.last_work_started_at, 110_000);
+                assert_eq!(incoming.status, SessionStatus::Unknown);
+                assert!(incoming.unknown_authoritative);
+                assert!(!incoming.restart_settling);
+                assert!(!incoming.has_background_work);
+                assert!(incoming.background_work_unknown);
+            }
+        }
+    }
+
+    /// A fresh report of loss owns its background flags, even when the
+    /// cache already said Unknown or a newer launch was still settling.
+    #[farhelm_testtrace::test]
+    fn rename_keeps_the_incoming_loss_flags_across_launches() {
+        use farhelm_proto::LaunchOrder::Known;
+        for status in [SessionStatus::Unknown, SessionStatus::Running] {
+            let previous = SessionInfo {
+                unknown_authoritative: status == SessionStatus::Unknown,
+                restart_settling: status == SessionStatus::Running,
+                status,
+                launch_order: Known(2),
+                last_work_started_at: 500,
+                ..crate::rest_harness::session("s1", 100)
+            };
+            for order in [Known(1), Known(2)] {
+                let mut reply = SessionInfo {
+                    status: SessionStatus::Unknown,
+                    unknown_authoritative: true,
+                    background_work_unknown: true,
+                    last_activity_at: 300,
+                    launch_order: order,
+                    ..crate::rest_harness::session("s1", 100)
+                };
+                merge_renamed_session(&previous, &mut reply);
+                assert_eq!(reply.status, SessionStatus::Unknown);
+                assert!(reply.unknown_authoritative && reply.background_work_unknown);
+                assert!(!reply.restart_settling);
+                assert_eq!(reply.launch_order, Known(2));
+                assert_eq!(
+                    (reply.last_activity_at, reply.last_work_started_at),
+                    (300, 500)
+                );
+            }
+        }
+    }
+
+    /// Restart with can change the command and its permission assertion
+    /// together. Neither order of the replies should show a safer launch or
+    /// turn that assertion into an observation. A real Restart can reset both.
+    #[farhelm_testtrace::test]
+    fn rename_keeps_launch_warnings_separate_from_observations() {
+        use farhelm_proto::{CommandLaunch, LaunchHarness, SessionLaunch};
+
+        let command = |text: &str, yolo| {
+            let launch = SessionLaunch::Command(CommandLaunch {
+                command: text.into(),
+                yolo,
+                agent: Some(LaunchHarness::Claude),
+                custom_agent: None,
+                resume: Some("claude --resume {conversation} {farhelm_args}".into()),
+            });
+            SessionInfo {
+                invocation: launch.display_command(),
+                agent_kind: launch.agent_kind(),
+                launch,
+                ..crate::rest_harness::session("s1", 100)
+            }
+        };
+        let guarded = command("claude {farhelm_args}", false);
+        let bypass = command("claude --dangerously-skip-permissions {farhelm_args}", true);
+        assert_eq!(guarded.launch.yolo(), Some(false));
+        assert_eq!(bypass.launch.yolo(), Some(true));
+        for (older, newer) in [(&guarded, &bypass), (&bypass, &guarded)] {
+            let mut legacy = newer.clone();
+            merge_renamed_session(older, &mut legacy);
+            assert_eq!(
+                legacy.launch_order,
+                farhelm_proto::LaunchOrder::Disputed(None)
+            );
+            // Another Rename cannot settle which command was current.
+            let mut retry = older.clone();
+            merge_renamed_session(&legacy, &mut retry);
+            assert_eq!(
+                retry.launch_order,
+                farhelm_proto::LaunchOrder::Disputed(None)
+            );
+
+            let mut old = older.clone();
+            old.launch_order = farhelm_proto::LaunchOrder::Known(1);
+            old.screen_yolo = true;
+            let mut new = newer.clone();
+            new.launch_order = farhelm_proto::LaunchOrder::Known(2);
+            for (previous, reply) in [(&old, &new), (&new, &old)] {
+                let mut incoming = reply.clone();
+                incoming.title = "updated".into();
+                merge_renamed_session(previous, &mut incoming);
+                assert_eq!(incoming.title, "updated");
+                assert_eq!(incoming.launch, new.launch);
+                assert_eq!(incoming.invocation, new.invocation);
+                assert_eq!(incoming.launch_order, new.launch_order);
+                assert!(!incoming.screen_yolo);
+                assert_eq!(incoming.permission_summary, None);
+            }
+        }
+
+        // Equal permission settings do not imply the same command. An
+        // earlier launch must never become the source for Clone.
+        let mut current = command("claude --model sonnet {farhelm_args}", false);
+        current.launch_order = farhelm_proto::LaunchOrder::Known(2);
+        let mut earlier = guarded.clone();
+        earlier.launch_order = farhelm_proto::LaunchOrder::Known(1);
+        for (previous, reply) in [(&current, &earlier), (&earlier, &current)] {
+            let mut incoming = reply.clone();
+            merge_renamed_session(previous, &mut incoming);
+            assert_eq!(incoming.launch, current.launch);
+            assert_eq!(incoming.invocation, current.invocation);
+        }
+
+        let mut observed = guarded.clone();
+        observed.screen_yolo = true;
+        for (previous, reply) in [(&guarded, &observed), (&observed, &guarded)] {
+            let mut incoming = reply.clone();
+            merge_renamed_session(previous, &mut incoming);
+            assert_eq!(incoming.launch, guarded.launch);
+            assert!(incoming.screen_yolo);
+            assert_eq!(incoming.permission_summary, None);
+        }
+        let mut restarted = guarded.clone();
+        merge_cached_session(&observed, &mut restarted);
+        assert_eq!(restarted, guarded);
+    }
+
+    /// An upgrade can leave an unnumbered cache row. The new supervisor's
+    /// answer supersedes it even when an unrelated write changed the epoch.
+    /// A replay during a failed Restart with can instead disagree with
+    /// recovery at the same generation. A later launch resolves that tie.
+    #[farhelm_testtrace::test]
+    fn a_numbered_restart_resolves_older_launch_disagreements() {
+        use farhelm_proto::LaunchOrder::{Disputed, Known};
+        let mut old = crate::rest_harness::session("s1", 100);
+        old.screen_yolo = true;
+        let mut next = old.clone();
+        next.invocation = "new command".into();
+        next.launch = farhelm_proto::SessionLaunch::plain_command("new command");
+        next.screen_yolo = false;
+        next.launch_order = Known(2);
+        let mut reply = next.clone();
+        unordered_permissions(&old, &mut reply, false, false);
+        assert_eq!(reply, next);
+        let mut restored = next.clone();
+        unordered_permissions(&old, &mut restored, true, true);
+        assert_eq!(restored.launch_order, Disputed(Some(2)));
+        old.launch_order = Known(2);
+        let mut conflict = next.clone();
+        unordered_permissions(&old, &mut conflict, false, true);
+        assert_eq!(conflict.launch_order, Disputed(Some(2)));
+        let mut late = old.clone();
+        late.launch_order = Known(1);
+        unordered_permissions(&conflict, &mut late, true, true);
+        assert_eq!(late.launch_order, conflict.launch_order);
+        for rename in [true, false] {
+            let mut resolved = next.clone();
+            resolved.launch_order = Known(3);
+            unordered_permissions(&conflict, &mut resolved, rename, true);
+            assert_eq!(resolved.launch_order, Known(3));
+            assert!(!resolved.screen_yolo);
+        }
+    }
+
+    /// A restricted reading can race a broader request or a gap. Keep the
+    /// reasons separate so a pending request never becomes an observation.
+    #[farhelm_testtrace::test]
+    fn rename_requires_matching_direct_evidence_and_keeps_each_warning() {
+        use farhelm_proto::direct_agent::permissions::{
+            PermissionEvidence, PermissionRisk, PermissionSummary,
+        };
+        use farhelm_proto::{LaunchHarness, LaunchPermission, LaunchSelection};
+
+        let launch = crate::launches::compile(LaunchSelection {
+            harness: LaunchHarness::CodexDirect,
+            permissions: Some(LaunchPermission::Guarded),
+            custom_agent: None,
+            model: None,
+            effort: None,
+            guarded_reviewer: None,
+            permission_flags: None,
+            workspace_trust: None,
+            wrapper_prefix: None,
+            container: None,
+        })
+        .unwrap();
+        let restricted = PermissionSummary {
+            risk: PermissionRisk::Restricted,
+            source: PermissionEvidence::Reported,
+            ..Default::default()
+        };
+        assert!(restricted.guarded(launch.yolo() != Some(false)));
+        let base = SessionInfo {
+            invocation: launch.display_command(),
+            agent_kind: launch.agent_kind(),
+            launch,
+            permission_summary: Some(restricted),
+            ..crate::rest_harness::session("s1", 100)
+        };
+        let mut agreed = base.clone();
+        merge_renamed_session(&base, &mut agreed);
+        assert_eq!(agreed, base);
+        let check = |evidence, expected: PermissionSummary| {
+            let other = SessionInfo {
+                permission_summary: evidence,
+                ..base.clone()
+            };
+            assert!(!expected.guarded(false));
+            for (previous, reply) in [(&base, &other), (&other, &base)] {
+                let mut incoming = reply.clone();
+                merge_renamed_session(previous, &mut incoming);
+                assert_eq!(incoming.permission_summary, Some(expected));
+                assert!(!incoming.screen_yolo);
+            }
+        };
+        let unknown = PermissionSummary::default();
+        check(None, unknown);
+        let mut accepted = restricted;
+        accepted.source = PermissionEvidence::Accepted;
+        check(Some(accepted), unknown);
+        let mut gap = restricted;
+        gap.risk = PermissionRisk::Unknown;
+        check(Some(gap), unknown);
+
+        let mut pending = restricted;
+        pending.pending_elevation = true;
+        check(Some(pending), pending);
+        let mut observed = restricted;
+        observed.observed_unrestricted = true;
+        observed.risk = PermissionRisk::Unrestricted;
+        check(
+            Some(observed),
+            PermissionSummary {
+                observed_unrestricted: true,
+                ..unknown
+            },
+        );
+        let mut history = restricted;
+        history.accepted_unrestricted = true;
+        history.launch_bypass = true;
+        history.possible_bypass = true;
+        check(Some(history), history);
     }
 
     /// A provisional reply can't settle whether a waiting session still

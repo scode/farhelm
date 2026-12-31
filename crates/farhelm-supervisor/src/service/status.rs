@@ -780,9 +780,10 @@ fn project_entry(
     // A directly integrated agent has no footer to sample; its runtime's
     // latch stands in for it (R-3CZP5).
     info.screen_yolo = activity.screen_yolo || direct.is_some_and(DirectStatus::yolo_latched);
-    // A Restart reply can be sampled before the runtime even has a
-    // core. Use the published entry's generation, which is available
-    // from launch and orders that reply against a later listing.
+    // Rename can arrive on either side of a Restart reply. Identify the
+    // launch whose settings and latch we sampled, even before a terminal
+    // has any output or a direct runtime has a core.
+    info.launch_order = farhelm_proto::LaunchOrder::Known(entry.generation);
     info.permission_summary =
         (entry.snapshot.kind.stream_kind() == farhelm_proto::StreamKind::DirectAgent).then(|| {
             let mut summary = direct

@@ -190,6 +190,9 @@ pub(crate) struct CopyValue {
     /// for the command field's hover help ([`crate::permission::ProtocolSettings`]); `None` for every other field and
     /// launch.
     pub(crate) protocol: Option<crate::permission::ProtocolSettings>,
+    /// A recorded command can still be copied during a dispute, but
+    /// neither record establishes what permissions the agent requested.
+    dispute: Option<&'static str>,
 }
 
 /// A managed checkout as the bar's mark explains it.
@@ -305,6 +308,7 @@ impl Details {
             directory: CopyValue::new(directory_label(cwd), cwd),
             command: CopyValue {
                 protocol: crate::permission::ProtocolSettings::of(&row.info.launch),
+                dispute: crate::permission::launch_dispute(&row.info),
                 ..CopyValue::new(row.info.invocation.clone(), &row.info.invocation)
             },
         }
@@ -343,6 +347,7 @@ impl CopyValue {
             shown: HostText::from_host(shown),
             raw: HostText::from_host(raw),
             protocol: None,
+            dispute: None,
         }
     }
 }
@@ -507,7 +512,9 @@ fn copy_field(id: &'static str, value: CopyValue, feedback: &Entity<CopyFeedback
     let mut help = HostSentence::new(format!("{id}-help"))
         .host(&value.raw)
         .text(" — click to copy");
-    if let Some(protocol) = &value.protocol {
+    if let Some(reason) = value.dispute {
+        help = help.text(". ").text(reason);
+    } else if let Some(protocol) = &value.protocol {
         // Worded as requested, as the row's permission hover is: the agent may keep its own model or effort
         // (`ProtocolSettings`).
         help = help.text(". Requested at launch: model ");

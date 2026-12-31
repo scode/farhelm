@@ -227,7 +227,9 @@ impl SessionAvailability {
             restart_with: entry::restart_with_unavailable(key, cx).is_none(),
             cannot_copy,
             launch_wait: menu::launch_wait(cx),
-            launcher_wait,
+            // The three prefilled launchers copy these settings immediately. Plain Replace only
+            // needs them if the host asks for YOLO confirmation, which replace_yolo checks separately.
+            launcher_wait: crate::permission::launch_dispute_wait(&row.info).or(launcher_wait),
             host_launch: env.and_then(|e| host_lifecycle_refusal(e.host.id, cx)),
             deleting,
             frozen_reason,

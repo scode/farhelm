@@ -250,6 +250,7 @@ mod tests {
         harness.fleet.edit(local, |script| {
             script.sessions = vec![farhelm_proto::SessionInfo {
                 terminal_missing: false,
+                launch_order: Default::default(),
                 screen_yolo: false,
                 permission_summary: None,
                 claude_trust_prompt: false,

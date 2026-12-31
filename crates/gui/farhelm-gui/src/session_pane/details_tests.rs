@@ -738,6 +738,32 @@ fn the_command_help_names_a_direct_agents_launch_requests(cx: &mut TestAppContex
     );
 }
 
+/// The copy field can still name the recorded command. A disputed
+/// launch must not present the recorded permission choice as verified.
+#[gpui::test]
+fn disputed_launch_explains_the_recorded_command(cx: &mut TestAppContext) {
+    let row = active("a", 120)
+        .agent_kind("antigravity-acp")
+        .launch(json!({
+            "kind":"agent", "selection":{"harness":"antigravity-acp","permissions":"guarded"},
+            "start":["agy","acp","{farhelm_args}"], "resume":null
+        }))
+        .invocation("agy acp");
+    let (mut fake, cx) = open_main(cx, snapshot(std::slice::from_ref(&row), Vec::new()));
+    assert!(
+        hover(cx, COMMAND_ID)
+            .unwrap()
+            .contains("permissions Guarded")
+    );
+    let mut changes = change(listing_meta(&["a"], 1, false), &[row], &[]);
+    changes.upsert[0].value["launch_order"] = json!(farhelm_proto::LaunchOrder::Disputed(Some(2)));
+    fake.push(changes);
+    test_support::settle(cx);
+    let help = hover(cx, COMMAND_ID).unwrap();
+    assert!(help.contains("conflicting launch settings"), "{help}");
+    assert!(!help.contains("Guarded"), "{help}");
+}
+
 /// The old bar's hidden-characters case: the field shows a command's hidden characters escaped and copies them raw,
 /// and since a command pasted into a shell runs the clipboard's version, a warning opens upward from the bar, inside
 /// the window, for as long as the click's confirmation shows. Specified: before the click the command paints

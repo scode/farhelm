@@ -63,7 +63,7 @@ struct Row {
     title: HostText,
     status: Status,
     /// Re-arm the question even if the new run has the same Stop guards and label.
-    generation: Option<i64>,
+    generation: bulk::RunEvidence,
     guard: SessionStopRequest,
     /// A Stop warning is independent of what the later host activity check finds.
     stop_asks: bool,

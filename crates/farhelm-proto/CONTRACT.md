@@ -111,7 +111,9 @@ supervisor use the protocol; they live here because both ends must agree on them
   (R-62WE3; strict types in detail).
 - R-BHMV9: The protocol version bumps for any incompatible change to frames, messages or relied-on behavior, including a
   serde-additive field that is semantically load-bearing. Only Linux x86-64 supervisors advertise Claude (Farhelm)
-  support. Require explicit true before approval. This does not establish installed prerequisites.
+  support. Require explicit true before approval. This does not establish installed prerequisites. Both terminal and
+  direct sessions must identify the launch whose settings they report. Older saved rows without a number have unknown
+  order. Only the helm marks disputes (R-86HKJ).
 - R-62WE3: Once a protocol version has shipped, a new tagged variant, a required field, a new field on a strictly
   decoded type (R-GHG95), or a non-additive edit (such as making a field nullable) needs a version of its own; an
   additive field on a tolerantly decoded type (R-GHG95) does not.
@@ -422,11 +424,17 @@ example (a peer that ignores it displaces a client it was asked to leave alone, 
 tolerance is why such a bump is required, not why it is unnecessary. A needed bump is routine, never a downside to
 design around (R-Y8JWQ).
 
+The helm also relies on the supervisor to identify the launch in each session sample, including terminal sessions.
+`SessionInfo.launch_order` carries the supervisor generation within that session, independent of any direct permission
+reading. Without it an older Rename can restore the wrong command and permission settings. Missing means unknown for
+older saved rows. Only the helm marks an unresolved conflict as disputed (R-86HKJ).
+
 The helm relies on the supervisor's hello to check platform support before offering Claude (Farhelm) approval. Only a
 Linux x86-64 supervisor sends `claude_direct_supported: true`. Absence means unsupported. This does not promise that
 Node, the SDK or the CLI is installed.
 
-enforced_by: test:crates/farhelm-proto/src/lib.rs::hello_requires_explicit_claude_direct_support,
+enforced_by: test:crates/farhelm-proto/src/lib.rs::screen_yolo_is_additive_and_false_is_omitted,
+test:crates/farhelm-proto/src/lib.rs::hello_requires_explicit_claude_direct_support,
 test:crates/farhelm-supervisor/src/service/connection.rs::supervisor_hello_carries_a_real_stable_host_identity, review
 
 ### R-62WE3: Shipped versions take only additive fields
@@ -782,9 +790,9 @@ test:crates/farhelm-helm/src/session_cache.rs::provisional_reply_preserves_backg
 
 An absent field reads as false, so older supervisors, older helms and rows cached before the field existed keep working,
 and no protocol bump is needed (R-62WE3). Ignoring it only brings back the sound (R-BHMV9). It never changes the
-displayed status, effective waiting (R-12H9H) or a lifecycle guard. When the helm keeps a cached status over a
-provisional `Unknown`, it keeps this flag with it (R-PR742). When Stop turns a recorded live status into Exited
-(R-86HKJ), the helm clears the flag. Otherwise it takes the incoming value.
+displayed status, effective waiting (R-12H9H) or a lifecycle guard. Whenever the helm keeps a cached status, it keeps
+this flag with it (R-PR742). When Stop turns a recorded live status into Exited (R-86HKJ), the helm clears the flag.
+Otherwise it takes the incoming value.
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::restart_settling_defaults_to_false_and_only_true_is_sent, review
 

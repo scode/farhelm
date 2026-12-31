@@ -10,6 +10,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-30 (R-XK5ZE): The landing monitor accepted the product council’s recommendation to warn while older launch
+  records disagree and cannot be ordered. Calling this an observation would suggest the agent had actually shown YOLO.
+  Source: the decision in `rename-keeps-session-warnings`.
+
 - 2026-12-08 (R-1BHCK): decided that OMP's session row mark is OMP's own block-style pi, settling the open question
   between I0512.19 (the Greek capital omega) and the code's pi from OMP's favicon; source: resolved on the maintainer's
   behalf 2026-12-08, at their request, as a question needing no product judgment

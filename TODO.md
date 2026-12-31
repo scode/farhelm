@@ -88,13 +88,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Lost status.** A late Rename can show Idle and drop the extra Delete or Replace question. Apply the title, preserve
-  existing status loss and request a fresh check immediately. Keep asking until it succeeds, even if the agent really is
-  idle. From plan `rename-preserves-status-loss`. Plan: `plans/queue/rename-keeps-session-warnings.md`.
-- **Permission shield.** A late Rename can turn the shield green. Preserve permission warnings and refresh promptly as
-  part of the same fix. Resolve the queued shield finding. A temporary warning can linger during the check. Actual
-  permissions stay unchanged. From plan `rename-preserves-status-loss`. Plan:
-  `plans/queue/rename-keeps-session-warnings.md`.
 - **Keep a returned /clear literal after cancelling composition.** Preserve the message when the next edit leaves the
   first word alone. Test this and intentional replacement of that word in returned and recalled messages. From plan
   `ime-cancel-upload-returned-clear`. Plan: `plans/queue/cancelled-composition-and-literal-prompts.md`.

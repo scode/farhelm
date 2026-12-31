@@ -300,7 +300,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// defaults never travel here: the helm resolves them into a concrete launch
 /// bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_131` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_132` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -311,7 +311,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 131;
+pub const PROTOCOL_VERSION: u32 = 132;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -1306,9 +1306,46 @@ impl PersistentHookOptIns {
     }
 }
 
+/// Which launch supplied a session's command and settings. A permission
+/// reply can update the warning before the new launch itself reaches the
+/// helm, so the generation in a direct permission summary is independent.
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LaunchOrder {
+    /// Older cached rows cannot establish the order of two launches.
+    #[default]
+    Unknown,
+    /// Supervisor generation within this session, including terminal runs.
+    Known(i64),
+    /// The helm's unresolved launch conflict (R-86HKJ). The optional
+    /// number gives the highest generation seen in the conflicting rows.
+    Disputed(Option<i64>),
+}
+
+impl LaunchOrder {
+    /// A disputed command still has a lower bound on its generation.
+    /// An older reply cannot resolve the tie, but a later launch can.
+    pub fn generation(self) -> Option<i64> {
+        match self {
+            Self::Unknown => None,
+            Self::Known(number) => Some(number),
+            Self::Disputed(number) => number,
+        }
+    }
+
+    /// Keep the old wire shape when re-encoding a row with no launch number.
+    fn is_unknown(&self) -> bool {
+        *self == Self::Unknown
+    }
+}
+
 /// A session as the supervisor reports it. The supervisor is authoritative over these facts (R-D81RN).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionInfo {
+    /// Orders mutation replies against the cache even before the first
+    /// permission reading, and independently of the session's creation time.
+    #[serde(default, skip_serializing_if = "LaunchOrder::is_unknown")]
+    pub launch_order: LaunchOrder,
     /// The current generation's result, so advice about Restart reflects what this launch attempted.
     #[serde(default, skip_serializing_if = "PersistentHookSetup::is_not_requested")]
     pub persistent_hook_setup: PersistentHookSetup,
@@ -7260,6 +7297,7 @@ mod tests {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -7309,6 +7347,20 @@ mod tests {
         let mut info: SessionInfo = serde_json::from_value(value).expect("old sender");
         assert!(!info.screen_yolo);
         assert_eq!(info.permission_summary, None);
+        // A legacy row and an unresolved conflict must stay distinguishable
+        // after the helm reopens its cache, even without direct evidence.
+        assert_eq!(info.launch_order, LaunchOrder::Unknown);
+        for order in [
+            LaunchOrder::Disputed(None),
+            LaunchOrder::Disputed(Some(6)),
+            LaunchOrder::Known(7),
+        ] {
+            info.launch_order = order;
+            let saved = serde_json::to_value(&info).unwrap();
+            let restored: SessionInfo = serde_json::from_value(saved).unwrap();
+            assert_eq!(restored.launch_order, order);
+            assert_eq!(restored.permission_summary, None);
+        }
         assert!(
             serde_json::to_value(&info)
                 .unwrap()
@@ -7827,6 +7879,7 @@ mod tests {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -8482,6 +8535,8 @@ mod tests {
     /// Version 131 requires platform evidence before Claude approval
     /// and the origin of a reset before sending prompts held during Clear.
     /// An older helm would ask even on an unsupported host.
+    /// Version 132 requires a launch number for terminal sessions too.
+    /// Without it a delayed Rename can restore an older command.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -8492,8 +8547,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_131() {
-        assert_eq!(PROTOCOL_VERSION, 131);
+    fn protocol_version_is_pinned_at_132() {
+        assert_eq!(PROTOCOL_VERSION, 132);
     }
 
     /// An edit omits empty clears and carries only the requested removals.
@@ -10223,6 +10278,7 @@ mod tests {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -10468,6 +10524,7 @@ mod tests {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -10534,6 +10591,7 @@ mod tests {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -10690,6 +10748,7 @@ mod tests {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -10743,6 +10802,7 @@ mod tests {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -10792,6 +10852,7 @@ mod tests {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -10907,6 +10968,7 @@ mod tests {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -11715,6 +11777,7 @@ mod tests {
                 },
                 terminal_missing: false,
                 unsaved_conversation: None,
+                launch_order: Default::default(),
                 screen_yolo: false,
                 permission_summary: None,
                 claude_trust_prompt: false,
@@ -11946,6 +12009,7 @@ mod tests {
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,
                 unsaved_conversation: None,
+                launch_order: Default::default(),
                 screen_yolo: false,
                 permission_summary: None,
                 claude_trust_prompt: false,
@@ -12101,6 +12165,7 @@ mod tests {
                         persistent_hook_setup: Default::default(),
                         terminal_missing: false,
                         unsaved_conversation: None,
+                        launch_order: Default::default(),
                         screen_yolo: false,
                         permission_summary: None,
                         claude_trust_prompt: false,
@@ -12729,6 +12794,7 @@ mod tests {
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,
                 unsaved_conversation: None,
+                launch_order: Default::default(),
                 screen_yolo: false,
                 permission_summary: None,
                 claude_trust_prompt: false,

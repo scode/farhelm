@@ -2209,7 +2209,26 @@ fn change_tabs_before_marked_action(from: usize, to: usize, cx: &mut gpui::App) 
 /// Require a fresh answer even though Delete would send the same request.
 #[gpui::test]
 fn a_new_exited_run_rearms_bulk_delete(cx: &mut TestAppContext) {
-    let row = |generation| (ended("a").direct_run(generation), 1);
+    check_a_new_exited_run_rearms_bulk_delete(cx, false);
+}
+
+/// Terminal rows have no direct permission summary. A new launch alone
+/// must invalidate an answer or press that still looks applicable.
+#[gpui::test]
+fn a_new_exited_run_rearms_bulk_delete_terminal(cx: &mut TestAppContext) {
+    check_a_new_exited_run_rearms_bulk_delete(cx, true);
+}
+
+/// Hold the words and action constant while varying only the run evidence.
+fn check_a_new_exited_run_rearms_bulk_delete(cx: &mut TestAppContext, terminal: bool) {
+    let run = |n| {
+        if terminal {
+            ended("a").terminal_run(n)
+        } else {
+            ended("a").direct_run(n)
+        }
+    };
+    let row = |generation| (run(generation), 1);
     let (mut fake, _list, cx) = open_list(cx, snapshot(&[row(1)], false));
     requests(&mut fake);
     mark(cx, &["session-row-a"]);

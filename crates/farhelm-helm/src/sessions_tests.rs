@@ -1131,6 +1131,7 @@ async fn create_session_request_with_omitted_dimensions_uses_80x24_defaults() {
                     tracking_skip: None,
                     terminal_missing: false,
                     unsaved_conversation: None,
+                    launch_order: Default::default(),
                     screen_yolo: false,
                     permission_summary: None,
                     claude_trust_prompt: false,
@@ -1254,6 +1255,7 @@ async fn a_yolo_create_on_a_host_that_asks_is_refused_until_confirmed() {
                         tracking_skip: None,
                         terminal_missing: false,
                         unsaved_conversation: None,
+                        launch_order: Default::default(),
                         screen_yolo: false,
                         permission_summary: None,
                         claude_trust_prompt: false,
@@ -1478,6 +1480,7 @@ async fn structured_tilde_create_replay_keeps_all_three_path_facts_distinct() {
                         tracking_skip: None,
                         terminal_missing: false,
                         unsaved_conversation: None,
+                        launch_order: Default::default(),
                         screen_yolo: false,
                         permission_summary: None,
                         claude_trust_prompt: false,
@@ -1624,6 +1627,7 @@ async fn a_custom_agent_create_remembers_its_wrapper_for_that_registration() {
                         tracking_skip: None,
                         terminal_missing: false,
                         unsaved_conversation: None,
+                        launch_order: Default::default(),
                         screen_yolo: false,
                         permission_summary: None,
                         claude_trust_prompt: false,
@@ -1813,6 +1817,7 @@ async fn a_successful_structured_launch_remembers_its_permissions_choice() {
                         tracking_skip: None,
                         terminal_missing: false,
                         unsaved_conversation: None,
+                        launch_order: Default::default(),
                         screen_yolo: false,
                         permission_summary: None,
                         claude_trust_prompt: false,
@@ -2079,6 +2084,7 @@ async fn create_session_forwards_the_bodys_extras_to_the_supervisor() {
                     tracking_skip: None,
                     terminal_missing: false,
                     unsaved_conversation: None,
+                    launch_order: Default::default(),
                     screen_yolo: false,
                     permission_summary: None,
                     claude_trust_prompt: false,
@@ -3539,14 +3545,28 @@ struct ActionHost {
 impl ActionHost {
     /// The session title must differ both from the ID and from the requested rename.
     async fn new() -> Self {
-        let (client, peer) = tokio::io::duplex(64 * 1024);
         let mut session = rest_harness::session("sess-1", 100);
         session.title = LateOperation::TITLE.into();
-        let (helm, peer) = tokio::join!(
-            rest_harness::spliced_helm_listing(client, vec![session]),
-            rest_harness::FakeSupervisor::accept(peer)
-        );
+        Self::listing(Some("local-identity"), session).await
+    }
+
+    /// A host identity puts the initial row in helm.db. Without one the
+    /// same actions must find and update the connection's in-memory list.
+    async fn listing(identity: Option<&str>, session: farhelm_proto::SessionInfo) -> Self {
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let builder = rest_harness::FleetBuilder::new()
+            .await
+            .local(rest_harness::HostScript {
+                identity: identity.map(str::to_owned),
+                sessions: vec![session],
+                peer: Some(client),
+                ..Default::default()
+            })
+            .await;
+        let (helm, peer) =
+            tokio::join!(builder.start(), rest_harness::FakeSupervisor::accept(peer));
         let host = rest_harness::local_id(&helm.store).await;
+        helm.await_refreshed(host).await;
         Self { helm, peer, host }
     }
 
@@ -4012,6 +4032,305 @@ async fn await_late_success(
     })
     .await
     .unwrap_or_else(|_| panic!("{action:?} did not advance past {previous}"))
+}
+
+/// Start from a launch that cannot explain a warning on its own. This
+/// lets each case identify the observation or launch change that did.
+fn guarded_rename_target(harness: farhelm_proto::LaunchHarness) -> farhelm_proto::SessionInfo {
+    let mut session = rest_harness::session("sess-1", 100);
+    session.launch_order = farhelm_proto::LaunchOrder::Known(1);
+    session.launch = crate::launches::compile(
+        serde_json::from_value(serde_json::json!({
+            "harness": harness, "permissions": "guarded"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    session.agent_kind = session.launch.agent_kind();
+    session.invocation = session.launch.display_command();
+    session.status = farhelm_proto::SessionStatus::Idle;
+    assert_eq!(session.launch.yolo(), Some(false));
+    session
+}
+
+/// Delete and Replace still need their extra question after Rename. The
+/// supervisor can have sampled even a definite status before the listing
+/// that told the helm it had lost track of the run (R-PR742).
+#[farhelm_testtrace::test]
+async fn rename_keeps_status_loss_recorded_while_the_reply_was_in_flight() {
+    use farhelm_proto::{ControlMsg, SessionStatus, notices::LateAction};
+
+    for identity in [Some("local-identity"), None] {
+        for status in [
+            SessionStatus::Idle,
+            SessionStatus::Running,
+            SessionStatus::Unknown,
+        ] {
+            let mut session = guarded_rename_target(farhelm_proto::LaunchHarness::Claude);
+            session.title = LateOperation::TITLE.into();
+            let mut fixture = ActionHost::listing(identity, session.clone()).await;
+            let req_id = fixture.late("rename", false).await;
+            let h = &fixture.helm;
+            let host = fixture.host;
+            assert_eq!(
+                h.store
+                    .cached_session(host, "sess-1")
+                    .await
+                    .unwrap()
+                    .is_some(),
+                identity.is_some()
+            );
+            let mut events = h.manager.events().subscribe();
+            h.fleet.edit(host, |script| {
+                let row = &mut script.sessions[0];
+                row.status = SessionStatus::Unknown;
+                row.unknown_authoritative = true;
+                row.background_work_unknown = true;
+                row.screen_yolo = true;
+                row.last_activity_at = 300;
+                row.last_work_started_at = 200;
+            });
+            h.manager.refresh_now(host);
+            // Only a published listing counts. Observing the request would
+            // let Rename win the race and invalidate the listing instead.
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !listed_session(h, LateOperation::TITLE)
+                    .await
+                    .unknown_authoritative
+                {
+                    events.changed().await.unwrap();
+                }
+            })
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "loss never published for {identity:?}: {:?}",
+                    h.manager.state(host)
+                )
+            });
+
+            let _held = h.fleet.hold_next_list(host);
+            session.title = "renamed".into();
+            session.restart_settling = status == SessionStatus::Running;
+            session.status = status.clone();
+            fixture
+                .peer
+                .send(&ControlMsg::SessionRenamed { req_id, session })
+                .await;
+            await_late_success(h, host, LateAction::Rename, 0).await;
+            let row = listed_session(h, "renamed").await;
+            assert_eq!(row.id, h.local_session_ref("sess-1"));
+            assert_eq!(
+                row.status,
+                SessionStatus::Unknown,
+                "{identity:?}, {status:?}"
+            );
+            assert!(row.unknown_authoritative);
+            assert!(!row.restart_settling);
+            assert!(row.background_work_unknown);
+            assert!(row.screen_yolo);
+            assert!(row.permission_summary.is_none());
+            assert_eq!((row.last_activity_at, row.last_work_started_at), (300, 200));
+        }
+    }
+}
+
+/// A restored supervisor can report lost status under an older launch number.
+/// Hold the next list so both caches must expose the loss to Delete
+/// (R-CR7XB) from the Rename reply alone.
+#[farhelm_testtrace::test]
+async fn an_older_rename_can_still_report_authoritative_loss() {
+    use farhelm_proto::{ControlMsg, LaunchHarness, LaunchOrder, SessionStatus};
+
+    for identity in [Some("local-identity"), None] {
+        let mut cached = guarded_rename_target(LaunchHarness::Claude);
+        cached.launch_order = LaunchOrder::Known(2);
+        cached.screen_yolo = true;
+        cached.last_activity_at = 300;
+        cached.last_work_started_at = 200;
+        let mut fixture = ActionHost::listing(identity, cached.clone()).await;
+        let before = listed_session(&fixture.helm, "sess-1").await;
+        assert_eq!(before.status, SessionStatus::Idle);
+        assert_eq!(before.launch_order, LaunchOrder::Known(2));
+        assert!(before.screen_yolo);
+
+        let _held = fixture.helm.fleet.hold_next_list(fixture.host);
+        let (req_id, call) = fixture.start("rename").await;
+        let mut session = guarded_rename_target(LaunchHarness::Claude);
+        session.title = "renamed".into();
+        session.status = SessionStatus::Unknown;
+        session.unknown_authoritative = true;
+        session.background_work_unknown = true;
+        session.last_activity_at = 250;
+        session.last_work_started_at = 400;
+        fixture
+            .peer
+            .send(&ControlMsg::SessionRenamed { req_id, session })
+            .await;
+        assert_eq!(call.await.unwrap().status(), axum::http::StatusCode::OK);
+        let row = listed_session(&fixture.helm, "renamed").await;
+        assert_eq!(row.status, SessionStatus::Unknown);
+        assert!(row.unknown_authoritative && row.background_work_unknown);
+        assert!(row.screen_yolo);
+        assert_eq!(row.launch_order, LaunchOrder::Known(2));
+        assert_eq!((row.last_activity_at, row.last_work_started_at), (300, 400));
+    }
+}
+
+/// A timely Rename can also race a permission change. Neither a pending
+/// elevation nor an observed bypass can turn green in the merged list,
+/// whichever reply carried the warning. A real Restart starts a new run.
+#[farhelm_testtrace::test]
+async fn rename_keeps_permission_warnings_from_either_side_until_restart() {
+    use farhelm_proto::{ControlMsg, SessionStatus, direct_agent::permissions::*};
+
+    let mut guarded = guarded_rename_target(farhelm_proto::LaunchHarness::AntigravityAcp);
+    guarded.permission_summary = Some(PermissionSummary {
+        risk: PermissionRisk::Restricted,
+        source: PermissionEvidence::Reported,
+        ..Default::default()
+    });
+    assert!(
+        guarded
+            .permission_summary
+            .unwrap()
+            .guarded(guarded.launch.yolo() != Some(false))
+    );
+
+    for identity in [Some("local-identity"), None] {
+        for (warning_in_reply, observed) in
+            [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let mut warning = guarded.clone();
+            let summary = warning.permission_summary.as_mut().unwrap();
+            summary.pending_elevation = !observed;
+            summary.observed_unrestricted = observed;
+            if warning_in_reply && observed {
+                // A newly reported loss must also replace a cached Idle.
+                warning.status = SessionStatus::Unknown;
+                warning.unknown_authoritative = true;
+            }
+            let (cached, reply) = if warning_in_reply {
+                (&guarded, &warning)
+            } else {
+                (&warning, &guarded)
+            };
+            let mut fixture = ActionHost::listing(identity, cached.clone()).await;
+            let before = listed_session(&fixture.helm, "sess-1").await;
+            assert_eq!(before.permission_summary, cached.permission_summary);
+            assert_eq!(before.status, SessionStatus::Idle);
+            // Keep the next listing out of both assertions so only the
+            // respective action replies can account for the recorded rows.
+            let _held = fixture.helm.fleet.hold_next_list(fixture.host);
+            let (req_id, call) = fixture.start("rename").await;
+            let mut session = reply.clone();
+            session.title = "renamed".into();
+            fixture
+                .peer
+                .send(&ControlMsg::SessionRenamed { req_id, session })
+                .await;
+            assert_eq!(call.await.unwrap().status(), axum::http::StatusCode::OK);
+            let row = listed_session(&fixture.helm, "renamed").await;
+            assert_eq!(row.status, warning.status);
+            assert_eq!(row.unknown_authoritative, warning.unknown_authoritative);
+            assert_eq!(row.launch, guarded.launch);
+            let evidence = row.permission_summary.unwrap();
+            assert_eq!(evidence.pending_elevation, !observed);
+            assert_eq!(evidence.observed_unrestricted, observed);
+            assert!(!evidence.guarded(false));
+
+            let (req_id, call) = fixture.start("restart").await;
+            let mut session = guarded.clone();
+            session.launch_order = farhelm_proto::LaunchOrder::Known(2);
+            session.title = "renamed".into();
+            fixture
+                .peer
+                .send(&ControlMsg::SessionRestarted { req_id, session })
+                .await;
+            assert_eq!(call.await.unwrap().status(), axum::http::StatusCode::OK);
+            let row = listed_session(&fixture.helm, "renamed").await;
+            assert_eq!(row.status, SessionStatus::Idle);
+            assert!(!row.unknown_authoritative);
+            assert_eq!(row.permission_summary, guarded.permission_summary);
+        }
+    }
+}
+
+/// A Restart with can change the launch while the helm still awaits a
+/// Rename reply. A terminal launched YOLO needs no screen observation to
+/// warn, so keeping the screen latch alone would lose this warning.
+#[farhelm_testtrace::test]
+async fn a_late_rename_keeps_the_launch_from_restart_with() {
+    use farhelm_proto::{ControlMsg, SessionStatus, notices::LateAction};
+
+    for identity in [Some("local-identity"), None] {
+        for yolo in [true, false] {
+            let mut old = guarded_rename_target(farhelm_proto::LaunchHarness::Claude);
+            if !yolo {
+                old.launch = crate::launches::compile(
+                    serde_json::from_value(serde_json::json!({
+                        "harness":"claude", "permissions":"yolo"
+                    }))
+                    .unwrap(),
+                )
+                .unwrap();
+                old.invocation = old.launch.display_command();
+            }
+            let mut fixture = ActionHost::listing(identity, old.clone()).await;
+            let rename_id = fixture.late("rename", false).await;
+            let h = &fixture.helm;
+            let _held = h.fleet.hold_next_list(fixture.host);
+            let uri = h.local_session_uri("/api/sessions/sess-1/restart");
+            let restart = post_text(
+                h,
+                &uri,
+                serde_json::json!({
+                    "with": {"harness": "claude", "permissions": if yolo {"yolo"} else {"guarded"}, "model":"sonnet"}, "confirm_yolo": yolo
+                }),
+            );
+            tokio::pin!(restart);
+            let request = tokio::select! {
+                early = &mut restart => panic!("Restart refused before dispatch: {early:?}"),
+                request = fixture.peer.recv() => request,
+            };
+            let ControlMsg::RestartSession {
+                req_id,
+                with: Some(launch),
+                ..
+            } = request
+            else {
+                panic!("expected Restart with, got {request:?}");
+            };
+            let mut session = old.clone();
+            session.launch_order = farhelm_proto::LaunchOrder::Known(2);
+            session.launch = launch.clone();
+            session.invocation = launch.display_command();
+            session.status = SessionStatus::Unknown;
+            fixture
+                .peer
+                .send(&ControlMsg::SessionRestarted { req_id, session })
+                .await;
+            let (status, body) = restart.await;
+            assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+            assert_eq!(listed_session(h, "sess-1").await.launch.yolo(), Some(yolo));
+
+            old.title = "renamed".into();
+            fixture
+                .peer
+                .send(&ControlMsg::SessionRenamed {
+                    req_id: rename_id,
+                    session: old,
+                })
+                .await;
+            await_late_success(h, fixture.host, LateAction::Rename, 0).await;
+            let row = listed_session(h, "renamed").await;
+            assert_eq!(row.launch, launch);
+            assert_eq!(row.invocation, launch.display_command());
+            assert_eq!(row.launch_order, farhelm_proto::LaunchOrder::Known(2));
+            assert!(!row.screen_yolo);
+            assert!(row.permission_summary.is_none());
+        }
+    }
 }
 
 /// Once a permission write reaches the host, losing the window must
@@ -7622,6 +7941,7 @@ async fn replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old() {
             tracking_skip: None,
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -7921,6 +8241,7 @@ async fn a_create_reply_that_replays_the_source_id_is_refused_before_any_delete(
                     tracking_skip: None,
                     terminal_missing: false,
                     unsaved_conversation: None,
+                    launch_order: Default::default(),
                     screen_yolo: false,
                     permission_summary: None,
                     claude_trust_prompt: false,
@@ -8735,6 +9056,7 @@ async fn a_delete_failure_after_a_successful_create_explains_cleanup_and_leaves_
             tracking_skip: None,
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -9269,6 +9591,7 @@ async fn a_delete_lost_after_the_supervisor_applied_it_reports_an_unknown_outcom
             tracking_skip: None,
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -9712,6 +10035,7 @@ async fn a_replace_retried_with_the_same_intent_key_after_a_delete_failure_creat
             tracking_skip: None,
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -9950,6 +10274,7 @@ async fn a_replace_with_override_keeps_the_source_folder_and_removes_the_source(
             tracking_skip: None,
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -10089,6 +10414,7 @@ async fn a_replace_with_body_forwards_its_initial_prompt_to_the_create() {
             tracking_skip: None,
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -10456,6 +10782,7 @@ async fn a_replace_with_override_whose_delete_fails_after_a_successful_create_ex
             tracking_skip: None,
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -10701,6 +11028,7 @@ async fn a_replace_with_create_reply_that_replays_the_source_id_is_refused_befor
                     tracking_skip: None,
                     terminal_missing: false,
                     unsaved_conversation: None,
+                    launch_order: Default::default(),
                     screen_yolo: false,
                     permission_summary: None,
                     claude_trust_prompt: false,
@@ -10901,6 +11229,7 @@ async fn each_listing_row_carries_its_own_hosts_identity() {
 async fn get_session_passes_a_non_empty_tabs_list_through() {
     let harness = rest_harness::helm_listing(vec![farhelm_proto::SessionInfo {
         terminal_missing: false,
+        launch_order: Default::default(),
         screen_yolo: false,
         permission_summary: None,
         claude_trust_prompt: false,
@@ -11430,6 +11759,7 @@ async fn restart_session_passes_consent_through_and_returns_the_session() {
                     tracking_skip: None,
                     terminal_missing: false,
                     unsaved_conversation: None,
+                    launch_order: Default::default(),
                     screen_yolo: false,
                     permission_summary: None,
                     claude_trust_prompt: false,
@@ -12315,6 +12645,7 @@ async fn rename_session_forwards_the_title_verbatim() {
             tracking_skip: None,
             terminal_missing: false,
             unsaved_conversation: None,
+            launch_order: Default::default(),
             screen_yolo: false,
             permission_summary: None,
             claude_trust_prompt: false,
@@ -12507,6 +12838,7 @@ async fn rename_session_missing_title_is_422_but_an_explicit_empty_title_is_acce
                         tracking_skip: None,
                         terminal_missing: false,
                         unsaved_conversation: None,
+                        launch_order: Default::default(),
                         screen_yolo: false,
                         permission_summary: None,
                         claude_trust_prompt: false,
@@ -12953,6 +13285,7 @@ async fn a_create_prepared_against_a_replaced_connection_reaches_no_supervisor()
                     tracking_skip: None,
                     terminal_missing: false,
                     unsaved_conversation: None,
+                    launch_order: Default::default(),
                     screen_yolo: false,
                     permission_summary: None,
                     claude_trust_prompt: false,
@@ -15931,7 +16264,7 @@ async fn an_identity_less_entry_can_list_the_same_suffix_as_a_cached_entry() {
     assert_eq!(shared["host"], local, "the cached entry keeps its own row");
 }
 
-/// A mutation reply that says `Unknown` must not erase a status the
+/// A Restart reply with provisional `Unknown` must not erase a status the
 /// helm already knew.
 ///
 /// This is the lost-restart-reply case, reduced to the fact that
@@ -15942,18 +16275,12 @@ async fn an_identity_less_entry_can_list_the_same_suffix_as_a_cached_entry() {
 /// the helm received and recorded the reply — but that reply carries
 /// `SessionStatus::Unknown` BY CONTRACT: at the instant it is built the
 /// terminal exists and the agent's own `exec` inside it has not been
-/// observed, and `SessionStatus::Unknown`'s own docs are explicit that
-/// `ListSessions` is the only reply computing a real answer. Recording
-/// it verbatim answered a successful restart with "the helm has no
+/// observed. Recording it verbatim answered a successful restart with "the helm has no
 /// idea", for a session it had definite knowledge about a moment
 /// earlier.
 ///
-/// Both directions are pinned, because the rule is narrow on purpose: a
-/// DEFINITE status in a reply is authoritative and wins immediately
-/// (that is what makes a restart show `alive` without a refresh), and
-/// only `Unknown` defers to what was already known. Every other field
-/// of the reply is taken as given in both cases — the status alone is
-/// knowledge the reply does not have.
+/// Keeping the old status still has to let the new run's offer through.
+/// Rename has its own rule for a delayed definite reply (R-PR742).
 #[farhelm_testtrace::test]
 async fn a_reply_carrying_unknown_never_erases_a_known_status() {
     use farhelm_proto::ControlMsg;
@@ -16023,7 +16350,7 @@ async fn a_reply_carrying_unknown_never_erases_a_known_status() {
     );
     assert_eq!(
         after["sessions"][0]["title"], "restarted",
-        "every other field of the reply is authoritative and lands at once"
+        "retaining the previous status must still let the new title through"
     );
     assert_eq!(
         after["sessions"][0]["restart_offer"], "resume",
@@ -16172,6 +16499,7 @@ async fn a_stale_sessions_detail_is_served_from_the_cache_and_marked_stale() {
                 identity: Some("identity-original".to_string()),
                 sessions: vec![farhelm_proto::SessionInfo {
                     terminal_missing: false,
+                    launch_order: Default::default(),
                     screen_yolo: false,
                     permission_summary: None,
                     claude_trust_prompt: false,
@@ -16263,6 +16591,7 @@ async fn filterable_fleet() -> (rest_harness::Harness, store::HostId, store::Hos
             sessions: vec![
                 farhelm_proto::SessionInfo {
                     terminal_missing: false,
+                    launch_order: Default::default(),
                     screen_yolo: false,
                     permission_summary: None,
                     claude_trust_prompt: false,
@@ -16301,6 +16630,7 @@ async fn filterable_fleet() -> (rest_harness::Harness, store::HostId, store::Hos
                     ),
                     farhelm_proto::SessionInfo {
                         terminal_missing: false,
+                        launch_order: Default::default(),
                         screen_yolo: false,
                         permission_summary: None,
                         claude_trust_prompt: false,

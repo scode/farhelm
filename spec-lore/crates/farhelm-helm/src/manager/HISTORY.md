@@ -33,6 +33,8 @@ nothing here is a current rule.
   hint held owed behind a saturated connection (R-B18YY) leaves a host's session list, and a waiting alert, to the
   30-second backstop poll, up to about 30 seconds late, although the 2026-11-26 move to that poll assumed hints always
   arrive promptly; source: maintainer decision 2026-12-08
+- undated (R-611TM) #7274 extends the failed-refresh cadence to outstanding Rename checks. The ordinary backstop and
+  hint pacing stay as decided in 2026.
 
 ## Registry
 

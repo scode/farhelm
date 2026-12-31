@@ -4069,13 +4069,28 @@ fn relaunched_entry(
     )
 }
 
+/// A Create reply or a row held during Restart can reach the helm before
+/// the first live reading. Direct agents still need the same generation
+/// in both fields. A terminal has no direct permission evidence.
+fn initial_permission_summary(
+    kind: AgentKind,
+    generation: i64,
+) -> Option<farhelm_proto::direct_agent::permissions::PermissionSummary> {
+    (kind.stream_kind() == farhelm_proto::StreamKind::DirectAgent).then_some(
+        farhelm_proto::direct_agent::permissions::PermissionSummary {
+            listed_generation: Some(generation),
+            ..Default::default()
+        },
+    )
+}
+
 /// [`relaunched_entry`] with the new generation's direct agent runtime,
 /// for a directly integrated agent's Restart (`direct_agents`), whose
 /// entry holds a runtime instead of a terminal.
 #[allow(clippy::too_many_arguments)]
 fn relaunched_entry_with(
     entry: &SessionEntry,
-    info: SessionInfo,
+    mut info: SessionInfo,
     terminal: Option<HostTerminal>,
     direct: Option<crate::direct_agent::DirectAgentHandle>,
     generation: i64,
@@ -4090,6 +4105,11 @@ fn relaunched_entry_with(
         .expect("capture mutex poisoned")
         .clone();
     let snapshot = IntegrationSnapshot::of(&info.launch);
+    // Recovery may reuse the previous settings while the store keeps the
+    // generation claimed for Restart. A held row can expose this snapshot
+    // directly, before the next listing samples the runtime.
+    info.launch_order = farhelm_proto::LaunchOrder::Known(generation);
+    info.permission_summary = initial_permission_summary(snapshot.kind, generation);
     // A named Restart of a retained checkout can fail before it
     // starts anything. Its restored Error still has no host.
     let failed_before_host = entry.run.failed_before_host
@@ -5794,17 +5814,14 @@ pub struct Supervisor {
     ///
     /// A listing that simply omitted such a session made every client that
     /// had it open deselect it, and nothing selected it again when it came
-    /// back. Each row is the session as the last `ListSessions` reply
-    /// described it before the restart began ([`Self::last_listed`]), not a
-    /// fresh terminal read: the old host is being replaced, and reading it
-    /// would report the session exited, or record an exit, for a run that is
-    /// about to start. Tab membership is refreshed at the start of the
-    /// restart because tabs outlive the run and can postdate the listing.
+    /// back. Keep this run's last listed status through teardown, refresh
+    /// the title and tabs before removing the entry, and retain the latch
+    /// so a late permission reading survives the next listing.
     ///
     /// Only ever read or written while [`Self::sessions`] is locked, so a
     /// listing sees each restarting session exactly once: in this map or in
     /// `sessions`, never in neither and never in both.
-    pub(crate) restarting_rows: std::sync::Mutex<HashMap<String, SessionInfo>>,
+    pub(crate) restarting_rows: std::sync::Mutex<HashMap<String, super::listing::RestartRow>>,
     /// The host tab cells of every session a Restart has taken off the
     /// session map, by session id, for as long as it is off it: the same
     /// window as [`Self::restarting_rows`], and written beside it.
@@ -8826,7 +8843,11 @@ impl Supervisor {
                         persistent_hook_setup: row.persistent_hook_setup,
                         terminal_missing: false,
                         screen_yolo: false,
-                        permission_summary: None,
+                        launch_order: farhelm_proto::LaunchOrder::Known(row.generation),
+                        permission_summary: initial_permission_summary(
+                            snapshot.kind,
+                            row.generation,
+                        ),
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
@@ -12450,7 +12471,7 @@ impl Supervisor {
                                 .lock()
                                 .expect("restarting-rows mutex poisoned")
                                 .get(&row.id)
-                                .is_none_or(|held| held.terminal_missing)
+                                .is_none_or(|held| held.info.terminal_missing)
                         },
                         // A direct agent's host is its runtime's, not a
                         // terminal's: read through the entry, as a listing
@@ -12478,16 +12499,8 @@ impl Supervisor {
                     persistent_hook_setup: row.persistent_hook_setup,
                     terminal_missing,
                     screen_yolo: false,
-                    // Create can arrive after Restart. Its placeholder status
-                    // has no mode evidence but still identifies the launch.
-                    permission_summary: (snapshot.kind.stream_kind()
-                        == farhelm_proto::StreamKind::DirectAgent)
-                        .then_some(
-                            farhelm_proto::direct_agent::permissions::PermissionSummary {
-                                listed_generation: Some(row.generation),
-                                ..Default::default()
-                            },
-                        ),
+                    launch_order: farhelm_proto::LaunchOrder::Known(row.generation),
+                    permission_summary: initial_permission_summary(snapshot.kind, row.generation),
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
@@ -13542,16 +13555,8 @@ impl Supervisor {
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             screen_yolo: false,
-            // Create can arrive after Restart. Its placeholder status
-            // has no mode evidence but still identifies the launch.
-            permission_summary: (snapshot.kind.stream_kind()
-                == farhelm_proto::StreamKind::DirectAgent)
-                .then_some(
-                    farhelm_proto::direct_agent::permissions::PermissionSummary {
-                        listed_generation: Some(generation),
-                        ..Default::default()
-                    },
-                ),
+            launch_order: farhelm_proto::LaunchOrder::Known(generation),
+            permission_summary: initial_permission_summary(snapshot.kind, generation),
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -15438,6 +15443,10 @@ impl Supervisor {
         // or a named start), give publication its own cleared mirror; late
         // observers of the prior run must never be able to put the old
         // conversation back into this cell.
+        // Sample before the new launch clears capture. A listing in the
+        // restart window must describe the run being replaced, even when
+        // no listing has seen its launch or the most recent Rename yet.
+        let current_row = super::status::entry_info(entry);
         let cleared_entry = clear_capture.then(|| SessionEntry {
             info: entry.info.clone(),
             terminal: entry.terminal.clone(),
@@ -15453,29 +15462,11 @@ impl Supervisor {
             scope: entry.scope.clone(),
         });
         let entry = cleared_entry.as_ref().unwrap_or(entry);
-        // Off the map for the duration. The LIFECYCLE CLAIM the caller
-        // holds is what actually keeps stop and delete out of this window
-        // — they queue behind it rather than seeing a missing entry — and
-        // this removal is the belt to that suspenders: nothing can install
-        // an attachment on, or tear down, a session whose terminal is
-        // being replaced.
-        //
-        // Still LISTED for the duration, though, from a held row (see
-        // `Supervisor::restarting_rows`): the window covers detaching the
-        // previous terminal and the whole relaunch, and a `ListSessions` landing
-        // in it that omitted the session made every client with it open
-        // deselect it for good. The held row is the session as last listed
-        // before the restart, status included, rather than anything read
-        // from the terminal now: an old host being replaced would read as an exit,
-        // which is worse than showing the pre-restart state for a moment.
-        // Swapped under the same lock, so no listing sees neither.
-        //
-        // Deliberately NOT hinted. Nothing a client sees has changed yet,
-        // and every way out of the window hints instead: the republication
-        // (`publish_relaunched`), the restore after a failure, and the
-        // no-restore branch below for a session deleted meanwhile. Each of
-        // those drops the held row in the same lock scope that puts the
-        // entry back (or decides not to).
+        // The lifecycle claim queues Stop and Delete. Removing the entry
+        // also prevents attachments during teardown. Swap in a held row
+        // under the same lock so clients never deselect a missing session
+        // or mistake teardown for an exit. Publication, restoration and
+        // deletion each retire the row atomically and send the list hint.
         {
             let mut sessions = self.sessions.lock().await;
             let mut held = self
@@ -15483,12 +15474,14 @@ impl Supervisor {
                 .lock()
                 .expect("last-listed mutex poisoned")
                 .get(&id)
+                .filter(|row| row.launch_order == current_row.launch_order)
                 .cloned()
-                // Not in the last listing (never listed since this
-                // supervisor started, created since, or past the reply's
-                // cap): the entry's own row, whose status is the one it was
-                // built with.
-                .unwrap_or_else(|| entry.info.clone());
+                .unwrap_or_else(|| current_row.clone());
+            // Keep the last stable status only for the same generation. With no
+            // matching listing, use this run’s own reading. Rename and the
+            // permission latch can advance without another list request.
+            held.title = current_row.title;
+            held.screen_yolo |= current_row.screen_yolo;
             // Hold the availability of the terminal being replaced. The last
             // listing can predate its loss, and the entry's row is a snapshot.
             held.terminal_missing = super::status::agent_terminal_missing(entry.terminal.as_ref());
@@ -15497,7 +15490,13 @@ impl Supervisor {
             self.restarting_rows
                 .lock()
                 .expect("restarting-rows mutex poisoned")
-                .insert(id.clone(), held);
+                .insert(
+                    id.clone(),
+                    super::listing::RestartRow {
+                        info: held,
+                        activity: Arc::clone(&entry.run.activity),
+                    },
+                );
             // The session's host tabs keep running across the Restart, so
             // an orderly stop in the window must still reach them
             // (`Self::restarting_tabs`).
@@ -15960,6 +15959,7 @@ impl Supervisor {
             persistent_hook_setup,
             terminal_missing: false,
             screen_yolo: false,
+            launch_order: farhelm_proto::LaunchOrder::Known(generation),
             permission_summary: None,
             claude_trust_prompt: false,
             unknown_authoritative: false,
@@ -18537,7 +18537,8 @@ impl Supervisor {
             persistent_hook_setup: row.persistent_hook_setup.clone(),
             terminal_missing: false,
             screen_yolo: false,
-            permission_summary: None,
+            launch_order: farhelm_proto::LaunchOrder::Known(row.generation),
+            permission_summary: initial_permission_summary(snapshot.kind, row.generation),
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
@@ -23641,6 +23642,7 @@ pub(crate) mod tests {
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,
                 screen_yolo: false,
+                launch_order: farhelm_proto::LaunchOrder::Known(0),
                 permission_summary: None,
                 claude_trust_prompt: false,
                 unknown_authoritative: false,
@@ -24019,12 +24021,45 @@ pub(crate) mod tests {
         );
     }
 
+    /// A delayed Rename can describe either side of a Restart, even when
+    /// the command stays the same. Its launch number must travel with the
+    /// screen warning so the helm can tell which run saw it.
+    #[farhelm_testtrace::test]
+    async fn terminal_rename_identifies_the_launch_that_saw_the_warning() {
+        use crate::service::status::entry_info;
+        use farhelm_proto::LaunchOrder::Known;
+
+        let old = entry_with(Some(a_terminal()), LastOutcome::Running);
+        old.run.activity.lock().unwrap().screen_yolo = true;
+        let renamed = renamed_entry(&old, "first".into());
+        let new = relaunched_entry(
+            &renamed,
+            renamed.info.clone(),
+            Some(a_terminal()),
+            renamed.generation + 1,
+            None,
+            LastOutcome::Launching,
+            false,
+        );
+        // Restart can hold the stored row before the first live listing.
+        assert_eq!(new.info.launch_order, Known(old.generation + 1));
+        let current = entry_info(&renamed_entry(&new, "second".into()));
+        assert_eq!(current.launch_order, Known(old.generation + 1));
+        assert!(!current.screen_yolo);
+        assert!(current.permission_summary.is_none());
+
+        let late = entry_info(&renamed);
+        assert_eq!(late.launch_order, Known(old.generation));
+        assert!(late.screen_yolo);
+        assert!(late.permission_summary.is_none());
+    }
+
     /// A RELAUNCH does the opposite, and must keep doing it: the new
     /// generation gets fresh cells, so a pass still holding the previous
     /// entry cannot write its late conclusion onto the launch that
     /// replaced it.
     ///
-    /// The mirror image of the test above, and the reason those cells are
+    /// The mirror image of the rename sharing test, and the reason those cells are
     /// `Arc`ed rather than simply shared everywhere: the two replacement
     /// paths need opposite things, and a "simplification" that made both
     /// share would reintroduce exactly the cross-generation contamination
@@ -24761,20 +24796,10 @@ pub(crate) mod tests {
         }
     }
 
-    /// A restart keeps the session's row visible and holds the previous
-    /// terminal's availability until a replacement is published.
-    ///
-    /// Why it matters: the restart takes the session off the supervisor's
-    /// map while it detaches the previous terminal and relaunches, and a listing
-    /// in that window used to leave the session out. The helm passes that
-    /// listing on, and a client that had the session open deselects it and
-    /// never selects it again (in the old browser build, its sidebar closed
-    /// it and the open view went away). Specified: a listing taken while the
-    /// restart is held inside that window carries the session with the row
-    /// the previous listing gave it, status included, and the session is
-    /// listed again, once, after the restart finishes. If the terminal has
-    /// disappeared since that last listing, the held row reports the
-    /// absence so the app can keep showing recovery without dialing.
+    /// A missing row during Restart used to deselect the session for good.
+    /// List it once throughout, keeping the old run number and stable status
+    /// until publication. A refresh after Rename must still see the new title,
+    /// latched warning and any terminal loss since the last listing.
     #[farhelm_testtrace::test(flavor = "multi_thread")]
     async fn a_listing_during_a_restart_keeps_the_session_as_last_listed() {
         assert_restart_window_listing(false).await;
@@ -24819,6 +24844,33 @@ pub(crate) mod tests {
             .into_iter()
             .find(|row| row.id == created.id)
             .expect("fixture premise: the session is listed before its restart");
+        let generation = sup
+            .store
+            .session(&created.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .generation;
+        assert_eq!(
+            created.launch_order,
+            farhelm_proto::LaunchOrder::Known(generation)
+        );
+        assert_eq!(before.launch_order, created.launch_order);
+        let activity = {
+            let sessions = sup.sessions.lock().await;
+            Arc::clone(&sessions[&created.id].run.activity)
+        };
+        if terminal_lost {
+            activity.lock().unwrap().screen_yolo = true;
+        }
+        let permit = Arc::clone(&sup.admission).acquire_owned().await.unwrap();
+        let (renamed, permit) = sup
+            .rename_session(&created.id, "new title".into(), None, permit)
+            .await;
+        drop(permit);
+        before.title = renamed.unwrap().info.title.clone();
+        assert_eq!(before.title, "new title");
+        before.screen_yolo = true;
         assert!(
             !before.terminal_missing,
             "the last listing still had a terminal"
@@ -24861,6 +24913,8 @@ pub(crate) mod tests {
             !sup.sessions.lock().await.contains_key(&created.id),
             "test premise: the session is off the map inside the window"
         );
+        // The other case models a ticker that finishes after the row is held.
+        activity.lock().unwrap().screen_yolo = true;
         let during: Vec<SessionInfo> = crate::service::listing::list_all(&sup)
             .await
             .expect("list during the restart")
@@ -24880,14 +24934,23 @@ pub(crate) mod tests {
             .expect("the restart finishes once released")
             .expect("restart task")
             .expect("restart succeeds");
-        let after = crate::service::listing::list_all(&sup)
+        assert_eq!(
+            published.launch_order,
+            farhelm_proto::LaunchOrder::Known(generation + 1)
+        );
+        let after: Vec<_> = crate::service::listing::list_all(&sup)
             .await
             .expect("list after the restart")
             .sessions
             .into_iter()
             .filter(|row| row.id == created.id)
-            .count();
-        assert_eq!(after, 1, "the restarted session is listed exactly once");
+            .map(|row| row.launch_order)
+            .collect();
+        assert_eq!(
+            after,
+            [published.launch_order],
+            "only the new launch is listed"
+        );
         assert!(
             sup.restarting_rows
                 .lock()

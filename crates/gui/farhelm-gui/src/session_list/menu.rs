@@ -827,6 +827,8 @@ impl Actionable {
             canonical_cwd,
             working_copy,
             launch,
+            // A fresh check can settle a dispute without changing the command.
+            launch_order,
             invocation,
             agent_kind,
             persistent_hook_setup,
@@ -877,6 +879,7 @@ impl Actionable {
             && canonical_cwd == &new.canonical_cwd
             && working_copy == &new.working_copy
             && launch == &new.launch
+            && launch_order == &new.launch_order
             && invocation == &new.invocation
             && agent_kind == &new.agent_kind
             && persistent_hook_setup == &new.persistent_hook_setup

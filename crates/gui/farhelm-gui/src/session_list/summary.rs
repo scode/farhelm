@@ -301,7 +301,8 @@ impl Summary {
 /// switch, pending request or missing evidence gets its own words (R-X3YRS). The launch facts before it stay, so a Guarded launch that
 /// switched reads `… · Guarded · YOLO observed` for a direct agent. A terminal keeps the comma before the observation.
 /// The actions menu's header describes only the stored launch. This line is where the
-/// observation shows besides the shield.
+/// observation shows besides the shield. Until conflicting records can be ordered, neither command nor
+/// permission is a known launch fact, so show the same warning as the shield.
 pub(crate) fn agent_line(
     id: SharedString,
     row: &SessionRow,
@@ -309,6 +310,12 @@ pub(crate) fn agent_line(
 ) -> HostSentence {
     let launch = &row.info.launch;
     let mut line = HostSentence::new(id);
+    if let Some(reason) = crate::permission::launch_dispute(&row.info) {
+        return line
+            .host(&row_marks::recorded_agent(launch, collections))
+            .text(" — ")
+            .text(reason);
+    }
     match launch {
         SessionLaunch::Agent { selection, .. } if selection.harness.is_shell() => {
             line = line.text(harness_label(selection.harness)).text(" shell");

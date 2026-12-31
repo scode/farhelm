@@ -43,8 +43,10 @@ Rules for changing the session cache, the list builder (`crates/farhelm-helm/src
   fallback apply until an authoritative refresh.
 - R-DGZFS: A mutation reply's provisional `unknown` status preserves the cached status, a cached authoritative `unknown`
   mark, restart and background work flags and the failed run's identity on a direct Error. An authoritative `unknown`
-  replaces them (R-PR742).
-- R-2WM17: A write that keeps a definite status over `unknown` wakes that host's refresh, after the write's epoch bump.
+  replaces them regardless of launch order. A definite reply from an older launch keeps the cached status and flags.
+  Even a definite Rename reply keeps cached authoritative `unknown` with its flags (R-PR742).
+- R-2WM17: After its epoch bump a mutation write keeping a definite status over provisional `unknown` wakes that host's
+  refresh. Recording Rename wakes it immediately for the post-write check in R-611TM, even with a definite reply.
 
 **Building the list**
 
@@ -284,15 +286,17 @@ This applies when recording a mutation reply. Create replies and a terminal's Re
 running". List and rename replies, and a direct agent's Restart reply, compute a fresh status, which can be a
 provisional `unknown` too, as while a direct agent's new runtime is still connecting (R-N0Z5E). No provisional `unknown`
 mutation reply overwrites a definite status, its `restart_settling`, `has_background_work` and `background_work_unknown`
-flags, a direct Error's failed run, or a cached authoritative `unknown` mark. Only a definite status or an authoritative
-`unknown` replaces them all. A whole-host listing carrying provisional `unknown` clears only a cached authoritative
-`unknown` mark while still keeping a cached definite status and its flags (R-PR742). Keeping a direct Error also keeps
-the failed run that produced it. Substituting the identity of a Restart's new run could authorize stopping that run from
-the previous one's Error.
+flags, a direct Error's failed run, or a cached authoritative `unknown` mark. An authoritative `unknown` replaces them
+all regardless of launch order. A definite status replaces them unless the reply carries a lower launch number (R-86HKJ)
+or a Rename would clear a cached authoritative `unknown`. A whole-host listing carrying provisional `unknown` clears
+only a cached authoritative `unknown` mark while still keeping a cached definite status and its flags (R-PR742). Keeping
+a direct Error also keeps the failed run that produced it. Substituting the identity of a Restart's new run could
+authorize stopping that run from the previous one's Error.
 
 enforced_by: test:crates/farhelm-helm/src/session_cache.rs::only_a_provisional_unknown_keeps_the_previous_status,
 test:crates/farhelm-helm/src/session_cache.rs::provisional_reply_preserves_background_work_and_gaps,
 test:crates/farhelm-helm/src/session_cache.rs::only_a_provisional_mutation_keeps_cached_authoritative_unknown,
+test:crates/farhelm-helm/src/session_cache.rs::rename_keeps_status_loss_in_either_order,
 test:crates/farhelm-helm/src/store.rs::a_late_rename_preserves_durable_status_loss_until_a_provisional_listing,
 test:crates/farhelm-helm/src/manager.rs::a_late_rename_preserves_identity_less_status_loss_until_a_provisional_listing,
 test:crates/farhelm-helm/src/store.rs::an_authoritative_unknown_replaces_a_cached_exit_through_both_writers,
@@ -301,13 +305,13 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_reply_carrying_unknown_never_e
 ### R-2WM17: Keeping a definite status wakes the refresh
 
 The wake is refresh-only: it cuts short the wait between drains and touches nothing else (unlike the retry verb, which
-drops the connection and re-enters the retry ladder). The definite answer then arrives in one `ListSessions` round trip
-rather than one cadence interval. The wake is sent after the write's own epoch bump, so the drain it provokes is a
-post-write one and commits rather than declining as a pre-write snapshot would.
+drops the connection and re-enters the retry ladder). The first attempt need not wait for the poll. A list already in
+flight cannot settle the write, and another mutation can overtake even the next attempt.
 
 Why: it keeps a restart of an exited session from reading `exited` afterwards.
 
-enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_restart_that_cannot_improve_the_status_wakes_the_refresh
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_restart_that_cannot_improve_the_status_wakes_the_refresh,
+test:crates/farhelm-helm/src/manager.rs::rename_retries_failed_and_discarded_refreshes_without_a_hint
 
 ### R-5JN3H: Registry before snapshot
 

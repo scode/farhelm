@@ -95,7 +95,9 @@ refreshed, and the reconnection trail in the helm's log. The registry's tables l
   result as it was, and one that failed publishes the failure.
 - R-9HWHF: The 30-second backstop poll raises an event only on change. It picks up missed hints (bugs) and hints delayed
   by saturation (accepted gap, R-B18YY).
-- R-611TM: A refresh that fails while a hint is pending retries after 3 seconds, a waiting session's ntfy alert gets a
+- R-611TM: While connected, coalesce Rename checks per host until a successful listing begun after the latest such write
+  is applied. A failed or discarded attempt leaves that check due again after 3 seconds unless another refresh runs
+  sooner. A refresh that fails while a hint is pending retries after 3 seconds. A waiting session's ntfy alert gets a
   refresh at its deadline (R-49RWM), and enabling waiting alerts refreshes every host at once (R-KBGC5).
 - R-68S0P: A supervisor that stays connected but stops answering is caught only when a refresh runs: up to about a
   minute on a quiet host (accepted gap).
@@ -435,6 +437,9 @@ enforced_by: test:crates/farhelm-helm/src/manager.rs::a_periodic_refresh_replace
 
 ### R-611TM: Refreshes with their own schedule
 
+The immediate wake (R-2WM17) needs no supervisor hint. A later write can invalidate the list without generating another
+hint. Retain the check independently of the hint schedule (R-7TRZ7).
+
 Turning waiting alerts on refreshes every host at once so the waiting baseline is taken right away.
 
 A waiting spell's deadline refresh starts only once a listing has read the session waiting, so it does not shorten the
@@ -442,6 +447,7 @@ lag of a hint held owed behind a saturated connection (R-B18YY's accepted gap): 
 list.
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::a_failed_refresh_with_a_hint_pending_is_retried_soon,
+test:crates/farhelm-helm/src/manager.rs::rename_retries_failed_and_discarded_refreshes_without_a_hint,
 test:crates/farhelm-helm/src/manager.rs::a_waiting_spell_gets_a_refresh_at_its_alert_deadline,
 test:crates/farhelm-helm/src/manager.rs::a_failed_alert_deadline_refresh_neither_spins_nor_waits_for_the_poll, review
 

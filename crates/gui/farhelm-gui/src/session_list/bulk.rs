@@ -353,7 +353,7 @@ pub(super) struct Target {
     /// What the row's status said when the target was frozen.
     status: Status,
     /// Even identical status words and guards need a fresh answer after a restart.
-    generation: Option<i64>,
+    generation: RunEvidence,
     /// What the action does to this session, stated in full since the title precedes it.
     consequence: BulkStatement,
     /// Keep the loss per session even when a shared environment warning is shortened on later rows.
@@ -459,22 +459,38 @@ impl Start {
     /// at the row's turn, since a row can wait behind others on its host long after the user acted.
     ///
     /// An agent that was not shown as ended may have ended since: that is the same run, and less would stop.
-    fn same_run(&self, row: &SessionRow, generation: Option<i64>) -> bool {
+    fn same_run(&self, row: &SessionRow, generation: RunEvidence) -> bool {
+        let current = listed_generation(row);
         !generation
-            .zip(listed_generation(row))
+            .launch
+            .zip(current.launch)
             .is_some_and(|(then, now)| then != now)
+            && !generation
+                .direct
+                .zip(current.direct)
+                .is_some_and(|(then, now)| then != now)
             && row.info.failed_run() == self.failed_run
             && (!self.ended || stop::shows_agent_ended(row))
     }
 }
 
-/// A direct agent can exit and restart between two identical listings. Only the
-/// generation identifies that change. A listing without one gives no additional
-/// evidence either way, and permission observations never authorize an action.
-pub(super) fn listed_generation(row: &SessionRow) -> Option<i64> {
-    row.info
-        .permission_summary
-        .and_then(|summary| summary.listed_generation)
+/// A terminal run has no direct permission summary. A direct run can have
+/// two readings taken at different times. Either can disprove that a queued
+/// action still targets the same run, but neither authorizes that action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RunEvidence {
+    launch: Option<i64>,
+    direct: Option<i64>,
+}
+
+pub(super) fn listed_generation(row: &SessionRow) -> RunEvidence {
+    RunEvidence {
+        launch: row.info.launch_order.generation(),
+        direct: row
+            .info
+            .permission_summary
+            .and_then(|summary| summary.listed_generation),
+    }
 }
 
 impl Status {

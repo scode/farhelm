@@ -51,13 +51,15 @@ part; each harness's own status reading is in its harness part.
 **Permission marks**
 
 - R-B7Q33: Every row except a shell's has one permission mark: amber slashed shield (YOLO), green plain shield (guarded,
-  approval mode, or asserted not YOLO), amber question mark (unclassified legacy command); shells show `$_` or `%_`. A
-  direct agent requires positive current evidence for green (R-QJB3P).
+  approval mode, or asserted not YOLO), amber question mark (unclassified legacy command or disputed launch); shells
+  show `$_` or `%_` unless the launch is disputed, when the amber question mark takes precedence. A direct agent
+  requires positive current evidence for green (R-QJB3P).
 - R-PE5YE: Permission-mark hover and screen-reader text name the launch mode, or say it is an unchecked launch-time
-  assertion, or that the command was never classified.
+  assertion, or that the command was never classified. For disputed launches explain the disagreement instead.
 - R-X68AF: A guarded hover names the mode and its meaning, shows the stored command under Launched with, and lists what
   can loosen it (list in detail); a directly integrated agent's permission hovers and details-bar command also name the
-  model, effort and mode Farhelm requested at launch. The prompt strip has a shorter disclosure (detail).
+  model, effort and mode Farhelm requested at launch unless the launch is disputed. The prompt strip has a shorter
+  disclosure (detail).
 - R-DH80T: A custom-mode hover says the flags are the user's, unchecked by Farhelm and counted as YOLO, and shows the
   flags and the full stored command.
 - R-5TBDD: The launcher's permission choice has a separate ? button with the same help, opening the docs section on
@@ -335,6 +337,10 @@ review
 
 ### R-B7Q33: One permission mark per row
 
+Use the newest known launch even when a Rename for an earlier launch arrives later. When conflicting records cannot be
+ordered (R-YXP5M), use the amber question mark until a fresh check or later launch resolves them. This takes precedence
+over the usual launch marks, even for a possible shell. A disagreement is not an observation of YOLO.
+
 For direct agents use the amber slashed shield unless R-QJB3P establishes current checks. The launch-only rules below
 cover terminals and legacy commands.
 
@@ -350,6 +356,9 @@ test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::shell_rows_name
 
 ### R-PE5YE: What the permission mark says
 
+While the launch is disputed, both descriptions explain why the settings cannot be verified. Omit the disputed command
+and permission claims.
+
 The agent-launch modes named are guarded, custom, approve, smart approve, chat and YOLO. For a command, the text says
 the mark is the assertion made when the command was launched, by the user or by an agent, and not something Farhelm
 checked. For a pre-existing session it says the command was never classified. The YOLO hover describes Farhelm's
@@ -361,8 +370,12 @@ test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::a_command_or_le
 
 ### R-X68AF: The guarded hover
 
-Only the prompt strip's Permissions menu may omit the command, launch model and effort, and full caveat list. Separate
-known launch intent from evidence, warn that actual access can vary and point to the session shield for launch details.
+While the launch is disputed, the details bar still offers the recorded command for copying. Its help explains the
+disagreement instead of asserting launch choices (R-PE5YE).
+
+For confirmed settings, only the prompt strip's Permissions menu may omit the command, launch model and effort, and full
+caveat list. Separate known launch intent from evidence, warn that actual access can vary and point to the session
+shield for launch details.
 
 Every guarded hover names the agent's mode and its meaning, shows the actual stored command under **Launched with**, and
 explains that allow rules, hooks, plugins, always-allow answers, sandbox settings and in-session switches can loosen it,
@@ -377,7 +390,7 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::an_agent_launch_description_gives_the_mode_its_help_and_the_stored_command,
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::direct_agent_hovers_name_the_launch_requests,
 test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::the_command_help_names_a_direct_agents_launch_requests,
-review
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::disputed_launch_explains_the_recorded_command, review
 
 ### R-DH80T: The custom-mode hover
 

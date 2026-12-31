@@ -103,3 +103,6 @@ nothing here is a current rule.
   loss. A provisional mutation reply now keeps that mark so Delete and Replace still ask before stopping a session. A
   provisional listing can clear the mark after a supervisor restart. Source is the 2026-12-28 triage decision on
   `rename-reverts-status-loss.md`.
+- undated (R-PR742, R-DGZFS, R-2WM17) The provisional case left a second race. Rename can carry a definite status and an
+  earlier permission reading too. Keep both warnings and request a fresh listing even if the agent really is idle.
+  Source is the adopted recommendations in #7274.

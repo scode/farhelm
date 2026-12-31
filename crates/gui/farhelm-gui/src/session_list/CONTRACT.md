@@ -158,7 +158,8 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   Rename, the other metadata items of a session's menu, the status dot and the mute bell share `menu::refused` and one
   stated reason for it. Open questions keep visible refusals. Centered single-session Stop, Suspend and Stop and suspend
   questions stay open with the reason when an answer cannot start the request (surface differences and bulk actions in
-  detail). Row and header Delete both ask on interruption unless skipped.
+  detail). Row and header Delete both ask on interruption unless skipped. Disable Clone, Replace with and Restart with
+  while the launch is disputed, explain why and leave open forms alone (R-YXP5M).
 - R-M9ES0: Withhold plain Stop on unresolved hosts, with an explanation. Single-session and bulk Stop recheck the
   captured host at dispatch even when a filter hides the row. For a single-session plain Stop, explain a deletion in
   progress or a failed deletion awaiting Retry even then (R-08Z5Q).
@@ -174,9 +175,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   ended-state change requires a fresh action or bulk answer (accepted same-text bulk re-arming gap in detail). When a
   direct Error counts as ended, Delete and Replace say the agent failed without claiming it ended, may still run or
   never started. An interruption can require a Delete question even with the nothing-alive guard (R-PAD9D).
-- R-M29V6: Plain Replace asks the shared YOLO question; its guarded answer sends the Replace-with request, marked as
-  copied from the source (R-2ET33), with the original host incarnation, the Delete guard and a Guarded permission
-  selection.
+- R-M29V6: Plain Replace asks the shared YOLO question unless launch records conflict and cannot be ordered. Its guarded
+  answer sends the Replace-with request, marked as copied from the source (R-2ET33), with the original host incarnation,
+  the Delete guard and a Guarded permission selection.
 - R-GR8HA: The guarded Replace answer reads the source's title and directory from the session's current entry when
   answered, also while a filter leaves the open session's row out (R-4J40Y): a concurrent rename can carry over, and the
   directory stays fixed for that session.
@@ -184,10 +185,10 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   action beside it that cancels the question and unlocks editing (busy while an answer's host write is in flight,
   R-GYPW2). If, before a one-time, permanent or guarded answer to Replace's YOLO question, the helm no longer lists or
   carries the source (a filter alone does not remove the open session, R-4J40Y), the source moves to another host, its
-  saved launch changes or it gains a draft or a failed or unconfirmed message recovery copy (R-WP6AH) the user was not
-  warned about, the desktop sends no Replace and asks the user to choose Replace again. A permanent answer checks before
-  and after saving the host setting. Report a saved change with any Replace failure (timeout and unlisted-source cases
-  in detail).
+  saved launch changes or becomes disputed, or it gains a draft or a failed or unconfirmed message recovery copy
+  (R-WP6AH) the user was not warned about, the desktop sends no Replace and asks the user to choose Replace again. A
+  permanent answer checks before and after saving the host setting. Report a saved change with any Replace failure
+  (timeout and unlisted-source cases in detail).
 - R-GX1XF: The desktop app's Replace with sends no `intent_key`.
 - R-HTBMC: A single ordinary Delete from a row, the header or its shortcut can ask once on either override marker, even
   when the first question was skipped. Keep the refusal. Ask only if the user hasn't moved on and the session still
@@ -499,6 +500,10 @@ for the container Stop question's extra answer and recovery Suspend (R-PT006 sti
 on confirmation. Once the request starts, close the question and report the outcome on the session. Silently dropping
 the answer through `allows_action` would look like success.
 
+Clone, Replace with and Restart with take defaults from the newest launch the helm identifies. When it cannot order
+conflicting launch records, disable these actions and explain why until a fresh check or a later launch resolves the
+conflict. Leave the choices in an open form alone.
+
 Keep the surface differences the product specifies (R-KJ5VF).
 
 - The row menu omits Restart and Restart with. The recovery card offers Restart only when resumable and substitutes
@@ -519,6 +524,7 @@ enforced_by: test:menu_tests.rs::metadata_explains_a_pending_replace_and_its_yol
 test:menu_tests.rs::metadata_explains_an_open_card_question,
 test:environment_tests.rs::metadata_explains_the_activity_check_then_deletion,
 test:availability.rs::session_action_matrix, test:environment_tests.rs::session_action_parity,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::disputed_launch_waits_then_copies_the_resolved_settings_once,
 test:lifecycle_tests.rs::a_consented_replace_that_finds_its_session_busy_says_so,
 test:environment_tests.rs::centered_session_answers_retry_only_after_showing_the_refusal,
 test:environment_tests.rs::a_refused_recovery_keeps_the_suspend_offer,
@@ -645,7 +651,11 @@ test:lifecycle_tests.rs::skipped_confirmations_stop_and_replace_on_the_click_wit
 
 Refines R-QK6P5.
 
-enforced_by: test:lifecycle_tests.rs::guarded_answer_replaces_with_the_saved_choices_and_delete_guard
+The initial request lets the host use its own launch. If that request needs YOLO confirmation but the listed launch is
+disputed, keep the refusal visible. The app cannot show what the user would confirm or copy settings for Guarded.
+
+enforced_by: test:lifecycle_tests.rs::disputed_launch_prevents_replace_from_copying_unconfirmed_settings,
+test:lifecycle_tests.rs::guarded_answer_replaces_with_the_saved_choices_and_delete_guard
 
 ### R-GR8HA: The guarded Replace reads the session's current entry
 
@@ -670,6 +680,7 @@ session nor has it open, that message is not shown, and only the host's settings
 
 enforced_by: test:lifecycle_tests.rs::an_answer_leaves_a_note_if_the_source_left_the_listing,
 test:lifecycle_tests.rs::yolo_answers_recheck_each_recovery_source,
+test:lifecycle_tests.rs::disputed_launch_prevents_replace_from_copying_unconfirmed_settings,
 test:lifecycle_tests.rs::replace_yolo_cancel_from_chat, test:lifecycle_tests.rs::replace_yolo_busy_cancel,
 test:lifecycle_tests.rs::a_new_draft_refuses_an_unwarned_replace_and_its_yolo_retry,
 test:lifecycle_tests.rs::a_moved_yolo_questions_guarded_answer_sends_the_frozen_replace_once,
