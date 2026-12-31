@@ -251,7 +251,7 @@ fn omit_driver_context(protocol: &str, saved: &mut serde_json::Value) -> bool {
     match CheckpointProtocol::named(protocol) {
         Some(CheckpointProtocol::Acp) => acp::omit_context(saved),
         Some(CheckpointProtocol::Codex) => codex::omit_context(saved),
-        Some(CheckpointProtocol::Claude) => false,
+        Some(CheckpointProtocol::Claude) => claude::omit_context(saved),
         None => false,
     }
 }
@@ -271,12 +271,7 @@ pub(crate) fn driver_state_fits_format(
     match protocol {
         CheckpointProtocol::Acp => acp::state_fits_format(format, saved),
         CheckpointProtocol::Codex => codex::state_fits_format(format, saved),
-        CheckpointProtocol::Claude => {
-            if format < checkpoint::FORMAT_V15 {
-                return Err("Claude requires format 15".into());
-            }
-            Ok(())
-        }
+        CheckpointProtocol::Claude => claude::state_fits_format(format, saved),
     }
 }
 

@@ -849,6 +849,11 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   neither back. For agents that split, a prompt during a turn ends the open turn as superseded (with no
   `finished_at_ms`) in the same step and starts the new one (carrying over running tool calls), except while a
   permission request or a form is pending or after a cancel (detail).
+- R-KJKNC: On Claude adapter v2 use only the live built-in and verify the manual boundary and command result. Refuse
+  Compact if the adapter has seen newer root replies than the supervisor. Handle autonomous replies normally until the
+  matching handoff, including on adoption. Read a summary on the same Query at startup, after successful root results
+  and after manual compaction. Show only a current estimate against the effective window. Keep existing v1 sessions
+  running without this action.
 - R-ACCKR: During manual compaction refuse desktop submissions before queueing. During a live ACP permission change
   refuse new prompts from every sender before queueing, by ID where applicable. Otherwise prompts the agent cannot take
   yet wait in one queue in arrival order (steers go first during their turn, up to 16 prompts and 128 KiB, refusing past
@@ -3567,6 +3572,64 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::carried_commands_k
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_full_call_list_forgets_the_oldest_ended_call_before_any_running_one,
 test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over
 
+### R-KJKNC: Manual compaction and context on Claude
+
+Keep driving version 1 with its original protocol and no manual action. Use the running adapter's version throughout
+adoption (R-A2BX8). Require format 17 for version 2 and its context state. Preserve the input UUID, operation, position,
+absolute deadlines and evidence across adoption. Never start a second Query or repeat a command or read to recover the
+result.
+
+For version 2 require a confirmed or resumed conversation, live summary support and a unique built-in compact at
+initialization and after command updates. Recheck before dispatch. Only the explicit action (R-ACCKR) supplies the fixed
+command with a new input UUID on the current root. Keep Clear independent. Refuse a command if the adapter has seen
+newer root reply output than the supervisor. Process autonomous replies normally up to the adapter’s matching handoff
+marker, including through adoption. Require one manual compact_boundary after dispatch and a matching successful
+local_command result with is_error false and the submitted input identity. Advance the result sequence even without an
+assistant turn. The boundary has its own UUID. A child, replay, automatic boundary, partial result or background event
+cannot prove success. Never expose a summary as a new prompt or invent a turn. Stop names the targeted command's SDK
+input UUID. If the adapter has already seen the command end or cannot attribute the work to it, report a missed
+interrupt without interrupting the Query. Bound the interrupt receipt separately. A missed Stop leaves the command its
+full thirty minutes. If Claude aborts after the boundary, report uncertainty. When Claude says why a compaction failed,
+add a notice with that reason. On loss or unresolved completion report uncertainty. Preserve the restriction on Restart
+after loss of output from a ready Query.
+
+Reuse the startup summary. After manual success and ordinary successful root results ask that Query for getContextUsage
+with summary detail only. Require matching effective model and valid totalTokens and rawMaxTokens from that answer.
+Never substitute a rounded percentage, boundary tokens, quota or category request. Mark the pair as an estimate against
+Claude's effective context window (R-3VV6W). Serialize reads without delaying approvals, prompts or other SDK callbacks.
+Bound the wait after a result to five seconds. A missing, failed or late sample loses only the reading. Ignore
+superseded answers after another turn, model change, clear, replacement or restart. Keep operation and version evidence
+when trimming optional readings.
+
+enforced_by: test:claude/compact.rs::autonomous_reply_supersedes_only_the_compact_reading,
+test:claude-v2.test.mjs::compact refuses unseen replies without blocking later choices,
+test:claude/compact.rs::a_compact_refusal_cannot_release_a_prompt_mid_reply,
+test:claude/compact.rs::compact_uses_the_observed_reply_sequence_after_adoption,
+test:runtime/tests/claude.rs::autonomous_reply_overtakes_compact_handoff,
+test:claude/compact.rs::adoption_preserves_the_compact_interrupt_target, test:claude-v2.test.mjs::late compact
+interrupts never reach another turn, test:claude-v2.test.mjs::compact interrupts require the active SDK input ID,
+test:claude/compact.rs::autonomous_root_turns_refresh_or_retire_the_previous_sample,
+test:claude/compact.rs::ambiguous_compact_output_warns_once_across_adoption,
+test:claude/compact.rs::missed_compact_interrupt_preserves_the_command_deadline,
+test:claude/compact.rs::a_stop_after_the_result_adds_no_warning,
+test:claude/compact.rs::a_failed_compaction_names_the_reason_claude_gave,
+test:claude/compact.rs::compact_stop_reconciles_replacement_before_and_after_receipt,
+test:crates/farhelm-supervisor/src/pi_extension.rs::claude_adapter_keeps_other_versions_and_refuses_collisions,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::claude_readiness_binds_the_wrapped_command,
+test:claude/compact.rs::compact_summary_and_literal_followup, test:claude/compact.rs::compact_without_a_current_summary,
+test:claude/compact.rs::compact_rejects_unrelated_evidence,
+test:claude/compact.rs::compact_checks_live_support_and_refusal, test:claude/compact.rs::compact_stop_and_gap,
+test:claude/compact.rs::compact_checkpoint_rejects_version_and_identity_skew,
+test:claude/compact.rs::compact_requires_a_single_boundary_after_dispatch,
+test:claude/compact.rs::reset_invalidates_the_pending_compact_summary,
+test:claude/wire.rs::v2_compact_commands_and_replies_are_versioned,
+test:runtime/tests/claude.rs::adoption_preserves_the_assigned_compact,
+test:runtime/tests/claude.rs::claude_adopts_compact_without_repeating_the_command_or_summary,
+test:claude-v2.test.mjs::manual compact uses one Query and summary detail, test:claude-v2.test.mjs::compact requires a
+unique live built-in, test:claude-v2.test.mjs::early removal wins over initialization,
+test:claude-v2.test.mjs::unsupported summary never falls back to full, test:claude-v2.test.mjs::a hung summary cannot
+block prompts or approvals, test:claude-v2.test.mjs::a rejected read loses only its own sample
+
 ### R-ACCKR: The prompt queue
 
 During manual compaction keep editing available but refuse desktop sends, steering and Queue before submission. Explain
@@ -3605,8 +3668,9 @@ The helm identifies who submitted the launch, including when a template supplied
 leaves the agent as the sender. Carry that fact with the prompt through checkout recovery, the queue, write-ahead
 record, echo and undelivered list. Label the echo “Agent prompt”. Recall keeps the source with the text, including edits
 and a switch between sessions. When adjacent identical entries collapse, keep the newest one's source. A fresh draft
-starts as human. Send both kinds of prompt literally with `client_composed: true`. Set `isSynthetic: true` and omit
-`origin` for agent input. Only human input gets `origin: { kind: "human" }`.
+starts as human. Send both kinds of prompt literally with `client_composed: true`. Only a separate manual compact action
+may send the fixed built-in /compact without that flag. Never convert a submitted prompt into this action. Set
+`isSynthetic: true` and omit `origin` for agent input. Only human input gets `origin: { kind: "human" }`.
 
 For Codex, a successful start reply or the root user message echoing the supervisor's `clientUserMessageId` proves a
 read. A steer needs its own accepted reply naming the expected turn. During recovery only, a root `userMessage` with

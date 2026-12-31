@@ -70,10 +70,10 @@ pub(crate) const OMP_ASSET: VendorAsset = VendorAsset {
 /// The agent host keeps the Node process alive across supervisor upgrades.
 /// Keep the file identity separate from the protocol version. Even a change
 /// that preserves the protocol needs a new file name (R-TA0BV).
-pub(crate) const CLAUDE_ADAPTER: VendorAsset = VendorAsset {
+pub(crate) const CLAUDE_ADAPTER_V2: VendorAsset = VendorAsset {
     directory: "claude",
-    file_name: "claude-v1.mjs",
-    source: include_bytes!("direct_agent/claude-v1.mjs"),
+    file_name: "claude-v2.mjs",
+    source: include_bytes!("direct_agent/claude-v2.mjs"),
 };
 
 /// The reporter extension a kind's launches load, if it has one: each
@@ -180,6 +180,14 @@ pub(crate) async fn materialize(state_dir: &Path) -> anyhow::Result<PathBuf> {
 mod tests {
     use super::*;
 
+    // Adoption keeps the running process. Only the tests need to
+    // materialize v1 to exercise an upgrade with both files present.
+    const CLAUDE_ADAPTER_V1: VendorAsset = VendorAsset {
+        directory: "claude",
+        file_name: "claude-v1.mjs",
+        source: include_bytes!("direct_agent/claude-v1.mjs"),
+    };
+
     /// The owned artifact is private and an exact second materialization
     /// reuses it, which is the ordinary create-then-restart lifecycle.
     #[farhelm_testtrace::test]
@@ -251,7 +259,10 @@ mod tests {
         for (asset, lengths) in [
             (PI_ASSET, vec![0, 1, PI_ASSET.source.len() - 1]),
             (OMP_ASSET, vec![0, omp_cut, OMP_ASSET.source.len() - 1]),
-            (CLAUDE_ADAPTER, vec![0, 1, CLAUDE_ADAPTER.source.len() - 1]),
+            (
+                CLAUDE_ADAPTER_V2,
+                vec![0, 1, CLAUDE_ADAPTER_V2.source.len() - 1],
+            ),
         ] {
             let state = farhelm_teststate::tempdir().expect("state directory");
             let path = materialize_asset(state.path(), &asset)
@@ -402,16 +413,18 @@ mod tests {
     async fn claude_adapter_keeps_other_versions_and_refuses_collisions() {
         let state = farhelm_teststate::tempdir().expect("state directory");
         let directory = state.path().join("integrations/claude");
-        crate::ensure_private_dir(&directory).await.unwrap();
-        let other = directory.join("other-version.mjs");
-        std::fs::write(&other, b"running").unwrap();
-        let path = materialize_asset(state.path(), &CLAUDE_ADAPTER)
+        let other = materialize_asset(state.path(), &CLAUDE_ADAPTER_V1)
             .await
             .unwrap();
-        assert_eq!(path, directory.join("claude-v1.mjs"));
-        assert_eq!(std::fs::read(&path).unwrap(), CLAUDE_ADAPTER.source);
+        assert_eq!(other, directory.join("claude-v1.mjs"));
+        assert_eq!(std::fs::read(&other).unwrap(), CLAUDE_ADAPTER_V1.source);
+        let path = materialize_asset(state.path(), &CLAUDE_ADAPTER_V2)
+            .await
+            .unwrap();
+        assert_eq!(path, directory.join("claude-v2.mjs"));
+        assert_eq!(std::fs::read(&path).unwrap(), CLAUDE_ADAPTER_V2.source);
         std::fs::write(&path, b"collision").unwrap();
-        let error = materialize_asset(state.path(), &CLAUDE_ADAPTER)
+        let error = materialize_asset(state.path(), &CLAUDE_ADAPTER_V2)
             .await
             .unwrap_err();
         let reason = format!("{error:#}");
@@ -422,7 +435,7 @@ mod tests {
             "{reason}"
         );
         assert_eq!(std::fs::read(path).unwrap(), b"collision");
-        assert_eq!(std::fs::read(other).unwrap(), b"running");
+        assert_eq!(std::fs::read(other).unwrap(), CLAUDE_ADAPTER_V1.source);
     }
 
     /// Every published asset's bytes are pinned to its file name: changing
@@ -445,6 +458,11 @@ mod tests {
                 "76cfc7813aeb07a685adc8ea2ec98c12b55198701e8f9247cd370a384e460856",
             ),
             (
+                "claude",
+                "claude-v2.mjs",
+                "b416bf31af1c1928cd02e1562c4877312b5b62d97e99b45242a16f5399fc8858",
+            ),
+            (
                 "pi",
                 "farhelm-conversation-v3.ts",
                 "b60e95a692119c3c0fe19302dd19edc0fff7134660d663be42dd0e25c6ae8b2d",
@@ -461,7 +479,7 @@ mod tests {
             .iter()
             .copied()
             .filter_map(reporter_asset)
-            .chain([CLAUDE_ADAPTER])
+            .chain([CLAUDE_ADAPTER_V1, CLAUDE_ADAPTER_V2])
             .collect();
         assert_eq!(
             assets.len(),
@@ -471,8 +489,8 @@ mod tests {
         for asset in &assets {
             let (_, file_name, sha256) = pinned
                 .iter()
-                .find(|row| row.0 == asset.directory)
-                .unwrap_or_else(|| panic!("no pinned row for the {} asset", asset.directory));
+                .find(|row| (row.0, row.1) == (asset.directory, asset.file_name))
+                .unwrap_or_else(|| panic!("no pinned row for {}", asset.file_name));
             let actual: String = Sha256::digest(asset.source)
                 .iter()
                 .map(|byte| format!("{byte:02x}"))

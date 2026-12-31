@@ -796,6 +796,7 @@ fn written_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     let mut completed = core.checkpoint_body();
     completed.runtime.last_activity_ms = 0;
     fixtures.push(("codex-compact-completed", encode(completed)));
+    fixtures.extend(crate::direct_agent::claude::tests::compact_fixtures());
     fixtures
 }
 
@@ -1317,7 +1318,10 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
         let expected: DirectAgentOutput = serde_json::from_value(expected)
             .unwrap_or_else(|error| panic!("{name}'s view holds a snapshot: {error}"));
         assert_eq!(snapshot, expected, "{name} restores differently");
-        if !matches!(name, "codex-context" | "codex-compact-completed") {
+        if !matches!(
+            name,
+            "codex-context" | "codex-compact-completed" | "claude-v2-ready"
+        ) {
             assert!(
                 matches!(snapshot, DirectAgentOutput::Snapshot(ref state) if state.meta.context.is_none()),
                 "{name}: no reading until the agent reports usage"

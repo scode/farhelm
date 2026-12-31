@@ -7,7 +7,7 @@ Rules for changing the supervisor crate as a whole: the state directory it keeps
 
 - R-A9FF3: The supervisor's state-directory entries are inventoried in detail (each owned by its module), with
   `<state_dir>/hosts/` and `<state_dir>/agents/` at mode 0700 and each `<state_dir>/launch/` spec and `.host` launch
-  record, `agent-credentials` and `github-token` at 0600.
+  record, `agent-credentials` and `github-token` at 0600. Retain both Claude adapter versions.
 - R-4RH4T: Accepted gap: the state directory has no symlink TOCTOU hardening (create, chmod, lock, socket and sweep
   follow symlinks); revisit only if it moves somewhere group- or world-writable.
 
@@ -39,7 +39,7 @@ Besides `supervisor.sock` (R-55NEN) and the store, the supervisor keeps in the s
 - `<state_dir>/desktop-supervisor.json`, the record of a supervisor the desktop app started (`managed_supervisor`).
 - `<state_dir>/attachments/`, one directory per session's attachments (R-AR0S4).
 - `<state_dir>/integrations/`, the agent extensions and the private Claude (Farhelm) adapter
-  `<state_dir>/integrations/claude/claude-v1.mjs` (R-TA0BV).
+  `<state_dir>/integrations/claude/claude-v2.mjs` beside `<state_dir>/integrations/claude/claude-v1.mjs` (R-TA0BV).
 - `<state_dir>/spare-builds/`, the spare checkout builder's work.
 - `<state_dir>/container-launch/`, the creation fences (lock, ticket, initialization marker) of retired experimental
   container sessions, which Delete takes before removing such a container.

@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-31 (R-TA0BV) Claude adapter version 2 adds summary reads and a distinct command. Version 1 keeps its original
+  bytes and name so an existing host needs no upgrade.
+
 - 2026-12-27 (R-B4ZCE) The maintainer accepted that with folder trust off, Codex (Farhelm) can save trust for a project
   with no saved choice. Forcing an untrusted override also suppressed project settings in already trusted folders.
   Source: the folder trust decision in the direct-agent-codex plan.

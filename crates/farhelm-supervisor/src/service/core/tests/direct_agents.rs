@@ -61,10 +61,10 @@ async fn claude_create_refuses_before_recording_a_session() {
         r#"
         IFS= read -r line || exit 1
         printf '%s\n' "$line" > "$0.load" || exit 1
-        echo '{"v":1,"type":"loaded","version":"0.3.354"}'
+        echo '{"v":2,"type":"loaded","version":"0.3.354"}'
         IFS= read -r line || exit 1
         printf '%s\n' "$line" > "$0.open" || exit 1
-        echo '{"v":1,"type":"open_failed"}'
+        echo '{"v":2,"type":"open_failed"}'
         /bin/cat > /dev/null
     "#,
     );
@@ -120,7 +120,7 @@ async fn claude_create_refuses_before_recording_a_session() {
         r#"
         test "$1" = -- && test -f "$2" || exit 1
         /bin/cat > request
-        echo '{"v":1,"type":"unavailable","reason":"sdk"}'
+        echo '{"v":2,"type":"unavailable","reason":"sdk"}'
     "#,
     );
     for _ in 0..2 {
@@ -154,7 +154,7 @@ async fn claude_create_refuses_before_recording_a_session() {
         serde_json::from_slice(&std::fs::read(approved.join("request")).unwrap()).unwrap();
     assert_eq!(
         probe,
-        serde_json::json!({"v":1,"op":"probe","cwd":approved})
+        serde_json::json!({"v":2,"op":"probe","cwd":approved})
     );
 
     executable(
@@ -163,7 +163,7 @@ async fn claude_create_refuses_before_recording_a_session() {
         r#"
         test "$1" = -- && test -f "$2" || exit 1
         /bin/cat > /dev/null
-        echo '{"v":1,"type":"ready","node":"20.0.0","root":"/checked-sdk","cli":"/cli","cliVersion":"2.1.354","version":"0.3.354"}'
+        echo '{"v":2,"type":"ready","node":"20.0.0","root":"/checked-sdk","cli":"/cli","cliVersion":"2.1.354","version":"0.3.354"}'
     "#,
     );
     let created = sup
@@ -189,11 +189,12 @@ async fn claude_create_refuses_before_recording_a_session() {
             .unwrap();
     assert_eq!(
         load,
-        serde_json::json!({"v":1,"op":"load","cwd":approved,"root":"/checked-sdk"})
+        serde_json::json!({"v":2,"op":"load","cwd":approved,"root":"/checked-sdk"})
     );
     let open: serde_json::Value =
         serde_json::from_slice(&std::fs::read(state.path().join("fake-farhelm.open")).unwrap())
             .unwrap();
+    assert_eq!(open["v"], 2);
     assert_eq!(open["op"], "open");
     assert_eq!(
         open["append"],
@@ -203,7 +204,7 @@ async fn claude_create_refuses_before_recording_a_session() {
         )
     );
     let spec: crate::launch::LaunchSpec = serde_json::from_slice(&spec.unwrap()).unwrap();
-    let asset = state.path().join("integrations/claude/claude-v1.mjs");
+    let asset = state.path().join("integrations/claude/claude-v2.mjs");
     assert_eq!(spec.argv, ["node", "--", asset.to_str().unwrap()]);
 
     // Check the literal stored JSON. The host-specific path must never
@@ -263,9 +264,9 @@ async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
             test "$FLAG" = checked && test "$1" = -- && test -f "$2" || exit 1
             /bin/cat > "${0%/*}/request"
             if test -f "${0%/*}/installed"; then
-                echo '{"v":1,"type":"ready","node":"20.0.0","root":"/global","cli":"/cli","cliVersion":"2.1.354","version":"0.3.354"}'
+                echo '{"v":2,"type":"ready","node":"20.0.0","root":"/global","cli":"/cli","cliVersion":"2.1.354","version":"0.3.354"}'
             else
-                echo '{"v":1,"type":"unavailable","reason":"sdk"}'
+                echo '{"v":2,"type":"unavailable","reason":"sdk"}'
             fi
         "#,
         );
@@ -277,9 +278,9 @@ async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
             r#"
             IFS= read -r line || exit 1
             printf '%s\n' "$line" > "$0.load"
-            echo '{"v":1,"type":"loaded","version":"0.3.354"}'
+            echo '{"v":2,"type":"loaded","version":"0.3.354"}'
             IFS= read -r line || exit 1
-            echo '{"v":1,"type":"open_failed"}'
+            echo '{"v":2,"type":"open_failed"}'
             /bin/cat > /dev/null
         "#,
         );
@@ -405,7 +406,7 @@ async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
             )
             .unwrap();
             assert_eq!(spec.preparation.unwrap().cwd, checkout.preview.cwd);
-            let asset = state.path().join("integrations/claude/claude-v1.mjs");
+            let asset = state.path().join("integrations/claude/claude-v2.mjs");
             assert_eq!(
                 spec.argv,
                 [
@@ -423,7 +424,7 @@ async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
             .unwrap();
             assert_eq!(
                 load,
-                serde_json::json!({"v":1,"op":"load","cwd":folder,"root":"/global"})
+                serde_json::json!({"v":2,"op":"load","cwd":folder,"root":"/global"})
             );
         } else {
             let error = result.unwrap_err();
@@ -466,13 +467,15 @@ async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
         );
         let probe: serde_json::Value =
             serde_json::from_slice(&std::fs::read(state.path().join("request")).unwrap()).unwrap();
-        assert_eq!(probe, serde_json::json!({"v":1,"op":"probe","cwd":folder}));
+        assert_eq!(probe, serde_json::json!({"v":2,"op":"probe","cwd":folder}));
     }
 }
 
 /// The wrapper must see exactly the adapter the session will run. Use
 /// a private Node stand-in so a missing substitution, a changed prefix
 /// or a collision on disk can't accidentally pass via an installed SDK.
+/// The checked file and both protocol handshakes must agree on v2 even
+/// when a surviving v1 session has already published its own adapter.
 /// Login files can advertise a terminal again. The probe must clear that
 /// setting before running the command, just as the launch shim does.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -509,7 +512,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
         test "$#" = 2 && test "$1" = -- && test -f "$2" || exit 1
         printf '%s\n%s\n' "$FLAG" "$2" > seen
         /bin/cat > request
-        echo '{"v":1,"type":"ready","node":"20.0.0","root":"/global","cli":"/cli","cliVersion":"2.1.354","version":"0.3.354"}'
+        echo '{"v":2,"type":"ready","node":"20.0.0","root":"/global","cli":"/cli","cliVersion":"2.1.354","version":"0.3.354"}'
     "#,
     );
     let sup = Supervisor::new_with_seams(
@@ -546,7 +549,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
     let authorized = Some(prefix.as_slice());
     let reserved = ["{claude_adapter}".to_string()];
     let ambiguous = [reserved.to_vec(), plain.clone()].concat();
-    let asset = state.path().join("integrations/claude/claude-v1.mjs");
+    let asset = state.path().join("integrations/claude/claude-v2.mjs");
     // A dangling HOME must fail closed even for an otherwise valid
     // launch. Restore the target to prove the same command can run.
     assert!(home_alias.is_symlink() && !home_alias.try_exists().unwrap());
@@ -609,6 +612,11 @@ async fn claude_readiness_binds_the_wrapped_command() {
         assert!(!asset.try_exists().unwrap());
         assert!(!calls.try_exists().unwrap());
     }
+    let old = asset.with_file_name("claude-v1.mjs");
+    crate::ensure_private_dir(old.parent().unwrap())
+        .await
+        .unwrap();
+    std::fs::write(&old, b"previous adapter").unwrap();
     for (wrapper, argv, flag) in [
         (authorized, wrapped, "raw $value"),
         (None, plain.clone(), ""),
@@ -629,7 +637,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
         assert_eq!(filled.last().unwrap(), asset.to_str().unwrap());
         assert_eq!(
             std::fs::read(&asset).unwrap(),
-            crate::pi_extension::CLAUDE_ADAPTER.source
+            crate::pi_extension::CLAUDE_ADAPTER_V2.source
         );
         assert_eq!(
             std::fs::read_to_string(cwd.join("seen")).unwrap(),
@@ -639,7 +647,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
             serde_json::from_slice(&std::fs::read(cwd.join("request")).unwrap()).unwrap();
         assert_eq!(
             request,
-            serde_json::json!({"v":1,"op":"probe","cwd":plan.cwd})
+            serde_json::json!({"v":2,"op":"probe","cwd":plan.cwd})
         );
     }
     // Unlike a missing optional reporter, an unusable adapter must
@@ -652,6 +660,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
     );
     assert_eq!(std::fs::read_to_string(calls).unwrap(), "login\nlogin\n");
     assert_eq!(std::fs::read_to_string(asset).unwrap(), "other");
+    assert_eq!(std::fs::read(old).unwrap(), b"previous adapter");
 }
 
 /// A supervisor whose session `s1` is an Antigravity (Farhelm) session driven

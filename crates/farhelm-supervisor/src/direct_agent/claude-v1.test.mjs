@@ -6,14 +6,22 @@ import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, unlink, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { test } from "node:test";
+import { test as register } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const adapter = fileURLToPath(new URL("./claude-v1.mjs", import.meta.url));
+/** The published v1 bytes cannot pick up a regression in the new
+ * adapter. Run every existing scenario against both files, keeping
+ * the original test names for v1 and checking the wire version on
+ * every frame. The compact-specific cases live in claude-v2.test.mjs. */
+function test(name, options, run) {
+  for (const v of [1, 2]) {
+    register(v === 1 ? name : `v2: ${name}`, options, (t) => run({ v, after: (fn) => t.after(fn) }));
+  }
+}
 
 /** The fake issues two identical tool calls from different children.
  * Report what it actually received, independently of adapter receipts. */
-const peer = `
+const peer = (v) => `
 export async function getSessionInfo() { throw Error("private"); }
 export function query({ prompt, options }) {
   return {
@@ -45,7 +53,7 @@ export function query({ prompt, options }) {
     async *[Symbol.asyncIterator]() {
       if (options.sessionId === "stream-error") throw Error("private");
       if (options.permissionMode === "bypassPermissions") {
-        yield { type:"system", subtype:"commands_changed", commands:[{name:"clear",builtin:true}] };
+        yield { type:"system", subtype:"commands_changed", ${v === 2 ? "session_id:options.sessionId, " : ""}commands:[{name:"clear",builtin:true}] };
       }
       for await (const message of prompt) {
         if (message.message.content === "blocks") {
@@ -278,6 +286,7 @@ export function query({ prompt, options }) {
 /** Put the global package outside the project and leave a broken package
  * in the project. A fallback to local module resolution must fail. */
 async function fixture(t, prepare) {
+  const adapter = fileURLToPath(new URL(`./claude-v${t.v}.mjs`, import.meta.url));
   const base = await mkdtemp(join(tmpdir(), "adapter-"));
   let child, closed;
   t.after(async () => {
@@ -302,7 +311,7 @@ async function fixture(t, prepare) {
         exports: { ".": { default: "./sdk.mjs" } },
       }),
     );
-    await writeFile(join(dir, "sdk.mjs"), prefix === root ? peer : 'throw Error("local")');
+    await writeFile(join(dir, "sdk.mjs"), prefix === root ? peer(t.v) : 'throw Error("local")');
   }
   const env = { HOME: base, ...await prepare?.(root, cwd) };
   child = spawn(process.execPath, [adapter], { cwd, env });
@@ -316,6 +325,7 @@ async function fixture(t, prepare) {
     stderr = (stderr + chunk).slice(-512);
   });
   return {
+    v: t.v,
     child,
     closed,
     root: await realpath(root),
@@ -324,13 +334,13 @@ async function fixture(t, prepare) {
     lines,
     send(op, data) {
       assert.equal(child.exitCode, null);
-      child.stdin.write(JSON.stringify({ v: 1, op, ...data }) + "\n");
+      child.stdin.write(JSON.stringify({ v: t.v, op, ...data }) + "\n");
     },
     async next() {
       const line = await lines.next();
       assert.equal(line.done, false, stderr);
       const frame = JSON.parse(line.value);
-      assert.equal(frame.v, 1);
+      assert.equal(frame.v, t.v);
       return frame;
     },
   };
@@ -354,7 +364,7 @@ for (const change of ["home", "ancestor", "missing", "relative", "other folder"]
       });
       const cwd = change === "other folder" ? f.root : f.cwd;
       f.send(op, { cwd, root: f.root });
-      assert.deepEqual(await f.next(), { v: 1, type: op === "probe" ? "unavailable" : "load_failed", reason: "folder" });
+      assert.deepEqual(await f.next(), { v: f.v, type: op === "probe" ? "unavailable" : "load_failed", reason: "folder" });
       assert.equal(await f.closed, op === "probe" ? 0 : 1);
       assert.equal(f.stderr(), "");
     });
@@ -402,7 +412,7 @@ test("open stays in the verified folder", { timeout: 5000 }, async (t) => {
 /** A generic SDK startup error would hide which check stopped the launch. */
 async function expectFolderRefusal(f, cwd) {
   f.send("open", { exclude_isolation: true, cwd, cli: process.execPath, session: "test", mode: "auto" });
-  assert.deepEqual(await f.next(), { v: 1, type: "open_failed", reason: "folder" });
+  assert.deepEqual(await f.next(), { v: f.v, type: "open_failed", reason: "folder" });
   assert.equal(await f.closed, 1);
   assert.equal(f.stderr(), "");
 }
@@ -423,7 +433,7 @@ test("readiness refuses an undecodable tool directory", { timeout: 5000 }, async
     return { PATH: [".", alias, root].join(":"), MARK: join(root, "ran") };
   });
   f.send("probe", { cwd: f.cwd });
-  assert.deepEqual(await f.next(), { v: 1, type: "unavailable", reason: "path_entry:2" });
+  assert.deepEqual(await f.next(), { v: f.v, type: "unavailable", reason: "path_entry:2" });
   assert.equal(await f.closed, 0);
   assert.equal(f.stderr(), "");
   await assert.rejects(stat(join(f.root, "ran")), { code: "ENOENT" });
@@ -436,7 +446,7 @@ test("invalid SDK metadata bytes fail as a package error", { timeout: 5000 }, as
     await writeFile(join(root, "@anthropic-ai/claude-agent-sdk/package.json"), Buffer.from([255]));
   });
   f.send("load", { cwd: f.cwd, root: f.root });
-  assert.deepEqual(await f.next(), { v: 1, type: "load_failed", reason: "invalid" });
+  assert.deepEqual(await f.next(), { v: f.v, type: "load_failed", reason: "invalid" });
   assert.equal(await f.closed, 1);
   assert.equal(f.stderr(), "");
 });
@@ -452,7 +462,7 @@ for (const key of ["HOME", "PATH"]) {
     });
     f.send("load", { cwd: f.cwd, root: f.root });
     const reason = key === "HOME" ? "home_path" : "path_entry:1";
-    assert.deepEqual(await f.next(), { v: 1, type: "load_failed", reason });
+    assert.deepEqual(await f.next(), { v: f.v, type: "load_failed", reason });
     assert.equal(await f.closed, 1);
     assert.equal(f.stderr(), "");
   });
@@ -517,10 +527,10 @@ esac
     assert.equal(f.stderr(), "");
     assert.equal((await f.lines.next()).done, true);
     if (["broken", "project", "ambiguous", "prerelease"].includes(target)) {
-      assert.deepEqual(frame, { v: 1, type: "unavailable", reason: target === "project" ? "sdk" : "claude" });
+      assert.deepEqual(frame, { v: f.v, type: "unavailable", reason: target === "project" ? "sdk" : "claude" });
     } else {
       assert.deepEqual(frame, {
-        v: 1, type: "ready", root: f.root, cli: join(f.root, "bin/claude"), cliVersion: "2.1.354",
+        v: f.v, type: "ready", root: f.root, cli: join(f.root, "bin/claude"), cliVersion: "2.1.354",
         node: process.versions.node, version: "0.3.354", ...(resume ? { session: resume, cwd } : {}),
       });
     }
@@ -543,7 +553,7 @@ async function scenario(t, text) {
 test("missing global SDK", { timeout: 5000 }, async (t) => {
   const f = await fixture(t);
   f.send("load", { root: join(f.root, "missing"), cwd: f.cwd });
-  assert.deepEqual(await f.next(), { v: 1, type: "load_failed", reason: "missing" });
+  assert.deepEqual(await f.next(), { v: f.v, type: "load_failed", reason: "missing" });
   assert.equal(await f.closed, 1);
 });
 
@@ -555,7 +565,7 @@ for (const session of ["reject", "stream-error"]) {
     f.send("load", { root: f.root, cwd: f.cwd });
     assert.equal((await f.next()).type, "loaded");
     f.send("open", { exclude_isolation: true, cwd: f.cwd, cli: process.execPath, session, mode: "auto" });
-    assert.deepEqual(await f.next(), { v: 1, type: "open_failed" });
+    assert.deepEqual(await f.next(), { v: f.v, type: "open_failed" });
     assert.equal(await f.closed, 1);
     assert.equal((await f.lines.next()).done, true);
     assert.equal(f.stderr(), "Claude adapter failed.\n");
@@ -567,7 +577,7 @@ for (const session of ["reject", "stream-error"]) {
 test("unreadable saved conversation", { timeout: 5000 }, async (t) => {
   const f = await fixture(t);
   f.send("load", { root: f.root, resume: "saved", cwd: f.cwd });
-  assert.deepEqual(await f.next(), { v: 1, type: "loaded", version: "0.3.354" });
+  assert.deepEqual(await f.next(), { v: f.v, type: "loaded", version: "0.3.354" });
   f.child.stdin.end();
   assert.equal(await f.closed, 0);
   assert.equal(f.stderr(), "");
@@ -791,7 +801,7 @@ test("only reply text crosses the partial message stream", { timeout: 5000 }, as
   }
   // The opening itself can carry the entire opaque payload.
   assert.deepEqual(await f.next(), {
-    v: 1,
+    v: f.v,
     type: "event",
     event: { type: "stream_event", uuid: "s5", kind: "content_block_start", index: 5 },
   });
@@ -802,7 +812,7 @@ test("only reply text crosses the partial message stream", { timeout: 5000 }, as
 test("completed replies omit thinking, signatures and redacted data", { timeout: 5000 }, async (t) => {
   const f = await scenario(t, "completed blocks");
   assert.deepEqual(await f.next(), {
-    v: 1,
+    v: f.v,
     type: "event",
     event: {
       type: "assistant",
@@ -819,7 +829,7 @@ test("reject unrepresentable and excess requests", { timeout: 5000 }, async (t) 
   const f = await scenario(t, "limits");
   for (const reason of ["size", "encoding", "encoding", "encoding"]) {
     assert.deepEqual((await f.next()).event.blocks, [{ type: "tool_use", id: "w", name: "Write", omitted: true }]);
-    assert.deepEqual(await f.next(), { v: 1, type: "refused", reason, toolUseID: "w" });
+    assert.deepEqual(await f.next(), { v: f.v, type: "refused", reason, toolUseID: "w" });
     assert.equal((await f.next()).event.subtype, "deny");
   }
   for (let i = 0; i < 16; i++) {
@@ -827,7 +837,7 @@ test("reject unrepresentable and excess requests", { timeout: 5000 }, async (t) 
     assert.equal(request.type, "request");
     assert.equal(request.toolUseID, String(i));
   }
-  assert.deepEqual(await f.next(), { v: 1, type: "refused", reason: "count", toolUseID: "16" });
+  assert.deepEqual(await f.next(), { v: f.v, type: "refused", reason: "count", toolUseID: "16" });
   assert.equal((await f.next()).event.subtype, "deny");
   for (let i = 0; i < 16; i++) assert.equal((await f.next()).type, "withdraw");
 });
@@ -836,12 +846,12 @@ test("reject unrepresentable and excess requests", { timeout: 5000 }, async (t) 
 // ambiguous. An absent ID alone should leave the Query usable.
 test("overlapping SDK request IDs end the exchange", { timeout: 5000 }, async (t) => {
   const f = await scenario(t, "collision");
-  assert.deepEqual(await f.next(), { v: 1, type: "refused", reason: "encoding", toolUseID: "missing" });
+  assert.deepEqual(await f.next(), { v: f.v, type: "refused", reason: "encoding", toolUseID: "missing" });
   assert.equal((await f.next()).event.subtype, "deny");
   const first = await f.next();
   assert.equal(first.requestId, "shared");
   assert.equal(first.toolUseID, "first");
-  assert.deepEqual(await f.next(), { v: 1, type: "refused", reason: "collision" });
+  assert.deepEqual(await f.next(), { v: f.v, type: "refused", reason: "collision" });
   assert.equal((await f.lines.next()).done, true);
   assert.equal(await f.closed, 1);
   assert.equal(f.stderr(), "Claude adapter failed.\n");
@@ -854,13 +864,13 @@ test("ask rule context stays separate from the tool input", { timeout: 5000 }, a
   for (const [pattern, behavior] of [[true, "deny"], [true, "allow"], [false, "deny"], [false, "allow"]]) {
     const { id, ...request } = await f.next();
     assert.deepEqual(request, {
-      v: 1, type: "request", name: "mcp__s__lookup", input: { key: "value" }, toolUseID: "use", requestId: "ask",
+      v: f.v, type: "request", name: "mcp__s__lookup", input: { key: "value" }, toolUseID: "use", requestId: "ask",
       mcpServer: { name: "s", source: "project" }, decisionReason: "reason",
       title: "Look up?", displayName: "Lookup", description: "Look up a value",
       matchedAskRule: { source: "user", toolName: "alias", ...(pattern ? { ruleContent: "pattern" } : {}) },
     });
     f.send("reply", { id, action: "allow" });
-    assert.deepEqual(await f.next(), { v: 1, type: "reply", id, found: true, behavior });
+    assert.deepEqual(await f.next(), { v: f.v, type: "reply", id, found: true, behavior });
     assert.deepEqual((await f.next()).event, { type: "result", subtype: behavior, is_error: false });
   }
 });
@@ -870,7 +880,7 @@ test("ask rule context stays separate from the tool input", { timeout: 5000 }, a
 test("permission input survives JSON and stays fixed through approval", { timeout: 5000 }, async (t) => {
   const f = await scenario(t, "exact");
   for (let i = 0; i < 3; i++) {
-    assert.deepEqual(await f.next(), { v: 1, type: "refused", reason: "encoding", toolUseID: "w" });
+    assert.deepEqual(await f.next(), { v: f.v, type: "refused", reason: "encoding", toolUseID: "w" });
     assert.equal((await f.next()).event.subtype, "deny");
   }
   let prior;
@@ -881,12 +891,12 @@ test("permission input survives JSON and stays fixed through approval", { timeou
     if (prior) {
       assert.notEqual(request.id, prior);
       f.send("reply", { id: prior, action: "allow" });
-      assert.deepEqual(await f.next(), { v: 1, type: "reply", id: prior, found: false });
+      assert.deepEqual(await f.next(), { v: f.v, type: "reply", id: prior, found: false });
     }
     prior = request.id;
     assert.deepEqual(request.input, { nested: { path: "shown" } });
     f.send("reply", { id: request.id, action: "allow" });
-    assert.deepEqual(await f.next(), { v: 1, type: "reply", id: request.id, found: true, behavior });
+    assert.deepEqual(await f.next(), { v: f.v, type: "reply", id: request.id, found: true, behavior });
     assert.deepEqual((await f.next()).event, { type: "result", subtype: behavior, is_error: false });
   }
 });
@@ -917,17 +927,18 @@ test("only a root question takes an answer", { timeout: 5000 }, async (t) => {
 test("only the live callback can approve its original input once", { timeout: 5000 }, async (t) => {
   const f = await fixture(t);
   f.send("load", { root: f.root, cwd: f.cwd });
-  assert.deepEqual(await f.next(), { v: 1, type: "loaded", version: "0.3.354" });
+  assert.deepEqual(await f.next(), { v: f.v, type: "loaded", version: "0.3.354" });
   f.send("open", { exclude_isolation: true, cwd: f.cwd, cli: process.execPath, session: "test", mode: "auto" });
   assert.deepEqual(await f.next(), {
-    v: 1, type: "catalog", version: "2.1.354", models: [], active: "active-model", hooks: true, clear: false,
+    v: f.v, type: "catalog", version: "2.1.354", models: [], active: "active-model", hooks: true, clear: false,
+    ...(f.v === 2 ? { compact: false, summary: true } : {}),
   });
   f.send("auto");
-  assert.deepEqual(await f.next(), { v: 1, type: "mode", refused: true });
+  assert.deepEqual(await f.next(), { v: f.v, type: "mode", refused: true });
   f.send("interrupt");
-  assert.deepEqual(await f.next(), { v: 1, type: "interrupt", failed: true });
+  assert.deepEqual(await f.next(), { v: f.v, type: "interrupt", failed: true });
   f.send("clear", { id: "c" });
-  assert.deepEqual(await f.next(), { v: 1, type: "clear_refused", id: "c" });
+  assert.deepEqual(await f.next(), { v: f.v, type: "clear_refused", id: "c" });
   // Identical literal text from two sources must reach the SDK with different authorship.
   f.send("send", { id: "agent", text: "/clear", synthetic: true });
   assert.equal((await f.next()).event.user_message_uuid, "agent");
@@ -941,12 +952,12 @@ test("only the live callback can approve its original input once", { timeout: 50
   assert.equal(a.input.file_path, "λ");
   assert.notEqual(a.id, b.id);
   f.send("reply", { id: b.id, action: "allow", input: { file_path: "wrong" } });
-  assert.deepEqual(await f.next(), { v: 1, type: "reply", id: b.id, found: true, behavior: "allow" });
-  assert.deepEqual(await f.next(), { v: 1, type: "withdraw", id: a.id });
+  assert.deepEqual(await f.next(), { v: f.v, type: "reply", id: b.id, found: true, behavior: "allow" });
+  assert.deepEqual(await f.next(), { v: f.v, type: "withdraw", id: a.id });
   assert.deepEqual((await f.next()).event, { type: "result", subtype: "allow", session_id: "deny", is_error: false });
   for (const id of [a.id, b.id]) {
     f.send("reply", { id, action: "allow" });
-    assert.deepEqual(await f.next(), { v: 1, type: "reply", id, found: false });
+    assert.deepEqual(await f.next(), { v: f.v, type: "reply", id, found: false });
   }
   f.child.stdin.end();
   assert.equal(await f.closed, 0);
@@ -984,7 +995,7 @@ for (const name of ["wrong version", "truncated", "over limit"]) {
   test(name, { timeout: 5000 }, async (t) => {
     const f = await fixture(t);
     const command = JSON.stringify({
-      v: name === "wrong version" ? 2 : 1,
+      v: name === "wrong version" ? (f.v === 1 ? 2 : 1) : f.v,
       op: "load",
       root: f.root,
       padding: "private".repeat(name === "over limit" ? 150000 : 1),

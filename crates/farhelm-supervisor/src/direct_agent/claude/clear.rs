@@ -113,8 +113,11 @@ impl Query {
             session: &self.session,
             id: &id,
         }
-        .send(out, OutboundKind::NewConversation)
+        .send(self.adapter_version, out, OutboundKind::NewConversation)
         .map_err(|_| INVALID)?;
+        // An answer to the previous turn can race the reset. Leave a
+        // settled reading alone until the conversation actually changes.
+        self.context.drop_read();
         self.clearing = Some(Clear {
             id,
             stage: Stage::Requested,
@@ -199,6 +202,7 @@ impl Query {
             requested: matched,
         });
         self.resuming = false;
+        self.context.reset();
         self.confirmed = false;
         self.current_mode = Default::default();
         out.fresh_transcript = true;
@@ -324,7 +328,7 @@ impl Query {
             .ok_or(INVALID)?;
         if guarded {
             Command::Auto
-                .send(out, OutboundKind::Protocol)
+                .send(self.adapter_version, out, OutboundKind::Protocol)
                 .map_err(|_| INVALID)?;
             clear.stage = Stage::CheckingAuto;
             clear.deadline = Some(now.saturating_add(60_000));

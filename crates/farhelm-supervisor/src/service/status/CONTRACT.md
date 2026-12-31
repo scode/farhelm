@@ -499,6 +499,8 @@ session already marked seen can stay so. A turn still open after those lines kee
 line or a prompt that splits it, or for good if its process ends first.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests/claude.rs::claude_compact_dates_the_result_before_the_passive_summary,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests/claude.rs::a_compact_refusal_does_not_date_activity,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests/codex.rs::codex_compact_dates_the_item_and_the_replayed_result,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::replay_dates_an_unterminated_turn_result_but_not_a_protocol_break,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::dispatch_dates_a_turn_even_when_it_splits_another,

@@ -1,5 +1,6 @@
 //! The supervisor end of the host's Claude SDK adapter.
 mod clear;
+mod compact;
 mod forms;
 mod input;
 pub(crate) mod probe;
@@ -105,6 +106,31 @@ pub(super) struct Query {
     #[serde(skip)]
     current_mode: (PermissionEvidence, PermissionRisk),
     failure: Option<String>,
+    #[serde(default, skip_serializing_if = "compact::Context::is_empty")]
+    context: compact::Context,
+}
+
+/// The format check sees field presence before serde fills defaults.
+/// A surviving v1 adapter keeps exactly its original vocabulary.
+pub(super) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String> {
+    use super::checkpoint::{FORMAT_V15, FORMAT_V17};
+    if format < FORMAT_V15 {
+        return Err("Claude requires format 15".into());
+    }
+    if format < FORMAT_V17 && (saved["adapter_version"] != 1 || saved.get("context").is_some()) {
+        return Err("Claude adapter v2 requires format 17".into());
+    }
+    Ok(())
+}
+
+/// Shed counts alone. Even without them, adoption must keep the
+/// command, its deadline and the evidence needed to finish it.
+pub(super) fn omit_context(saved: &mut Value) -> bool {
+    saved
+        .get_mut("context")
+        .and_then(Value::as_object_mut)
+        .and_then(|state| state.remove("usage"))
+        .is_some()
 }
 
 impl Query {
@@ -138,6 +164,7 @@ impl Query {
             root_bypass: false,
             current_mode: Default::default(),
             failure: None,
+            context: Default::default(),
         }
     }
 
@@ -147,6 +174,7 @@ impl Query {
         self.failure.is_none()
             && matches!(self.setup, Setup::Ready { .. })
             && !self.turns.busy()
+            && !self.context.running()
             && self.clearing.is_none()
             && !self.awaiting_root()
     }
@@ -160,11 +188,14 @@ impl Query {
         if !self.available() {
             return Err("Claude isn't ready for a prompt.");
         }
-        self.turns.dispatch(&self.session, prompt, now, out)
+        self.turns
+            .dispatch(self.adapter_version, &self.session, prompt, now, out)?;
+        self.context.new_turn();
+        Ok(())
     }
 
-    /// Setup and pickup have different consequences on expiry. Only
-    /// setup expiry makes the session unusable.
+    /// Setup and a missing compact result can close the Query. A missed
+    /// pickup or display read has no such consequence.
     fn deadline(&self) -> Option<u64> {
         if self.failure.is_some() {
             return None;
@@ -179,13 +210,17 @@ impl Query {
                 .clearing
                 .as_ref()
                 .and_then(|c| c.deadline)
-                .or_else(|| self.turns.deadline()),
+                .into_iter()
+                .chain(self.turns.deadline())
+                .chain(self.context.deadline())
+                .min(),
         }
     }
 
     fn expire(&mut self, now: u64, out: &mut Effects) {
         if self.deadline().is_some_and(|at| now >= at) {
             if matches!(self.setup, Setup::Ready { .. }) {
+                self.expire_context(now, out);
                 if let Some(clear) = &mut self.clearing
                     && clear.deadline.is_some_and(|at| at <= now)
                 {
@@ -229,6 +264,7 @@ impl Query {
     fn close(&mut self, reason: &'static str, mode_conflict: bool, out: &mut Effects) {
         if self.failure.is_none() {
             self.failure = Some(reason.into());
+            self.context.end();
             // Losing output cannot turn a pending Clear into a refusal.
             // Keep the withdrawal across failure and adoption.
             self.initial_id = None;
@@ -240,7 +276,7 @@ impl Query {
                 self.tasks.lost(&self.requests, out);
             }
             self.requests.end(out);
-            self.turns.fail(mode_conflict, out);
+            self.turns.fail(self.adapter_version, mode_conflict, out);
             out.notice(NoticeKind::Error, reason.into());
         }
     }
@@ -248,14 +284,18 @@ impl Query {
     /// Separate setup replies from notifications, which can arrive
     /// even while the SDK is applying the requested mode.
     fn line(&mut self, line: &[u8], plan: &super::driver::LaunchPlan, now: u64, out: &mut Effects) {
-        let result = wire::decode(line)
-            .ok_or(INVALID)
-            .and_then(|frame| self.accept(frame, plan, now, out));
-        if let Err(reason) = result {
+        let before = self.meta();
+        let Some(frame) = wire::decode(self.adapter_version, line) else {
+            self.lose_output(INVALID, out);
+            self.publish_meta(before, out);
+            return;
+        };
+        if let Err(reason) = self.accept(frame, plan, now, out) {
             self.fail(reason, out);
         } else if self.failure.is_none() && matches!(self.setup, Setup::Ready { .. }) {
             self.release(plan, now, out);
         }
+        self.publish_meta(before, out);
     }
 
     /// A root report can arrive even after a protocol failure. Keep the
@@ -286,7 +326,15 @@ impl Query {
             Frame::Event { event } => self.observe(now, Value::from(event), plan, out),
             Frame::Request { id, fields } => self.request(id, fields, &plan.cwd, out),
             Frame::Interrupt { failed, queued } => {
-                self.turns.receipt(failed, queued.as_deref(), out)
+                // A late Stop still has to release the interrupt hold,
+                // but a warning that work may continue would be false.
+                let missed = (failed || queued.is_none()) && self.context.interrupt_came_late();
+                self.context.interrupt_settled(failed, queued.as_deref());
+                if missed {
+                    self.turns.receipt(false, Some(&[]), out)
+                } else {
+                    self.turns.receipt(failed, queued.as_deref(), out)
+                }
             }
             _ if self.failure.is_some() => Ok(()),
             // An explicit conflict calls for containment before the first
@@ -311,18 +359,35 @@ impl Query {
             | Frame::OpenFailed { .. }
             | Frame::Catalog { .. }
             | Frame::Mode { .. } => {
-                if let Frame::Catalog { clear, active, .. } = &frame {
+                if let Frame::Catalog {
+                    clear,
+                    active,
+                    summary,
+                    compact,
+                    counts,
+                    ..
+                } = &frame
+                {
                     // Reject before advance can stage an auto request.
                     if self.first_model.is_some() && &self.first_model != active {
                         return Err(MODEL);
                     }
                     self.clear_available = *clear;
+                    if self.adapter_version == 2 {
+                        self.context
+                            .catalog(*summary, *compact, active.as_deref(), counts);
+                    }
                 }
                 let mode_receipt = matches!(frame, Frame::Mode { .. });
-                self.setup =
-                    self.setup
-                        .clone()
-                        .advance(frame, plan, &self.cli, &self.session, now, out)?;
+                self.setup = self.setup.clone().advance(
+                    self.adapter_version,
+                    frame,
+                    plan,
+                    &self.cli,
+                    &self.session,
+                    now,
+                    out,
+                )?;
                 if mode_receipt {
                     self.current_mode = (PermissionEvidence::Accepted, PermissionRisk::Restricted);
                 }
@@ -350,6 +415,15 @@ impl Query {
                     NoticeKind::Warning,
                     "Claude couldn't forward a request for approval.".into(),
                 );
+                Ok(())
+            }
+            Frame::CompactRefused { id } => {
+                self.context.refused(&id);
+                Ok(())
+            }
+            Frame::CompactStarted { id } => self.context.started(&id),
+            Frame::Summary { id, model, counts } => {
+                self.context.answer(&id, model.as_deref(), &counts);
                 Ok(())
             }
             Frame::ClearRefused { id } => {
@@ -408,6 +482,15 @@ impl Query {
         let system = kind == "system";
         let mode = event.get("permissionMode");
         let child = !event["parent_tool_use_id"].is_null() || !event["agent_id"].is_null();
+        // Mirror observeRoot in the v2 adapter before any filtering.
+        // The stream position counts duplicates and spans resets.
+        if self.adapter_version == 2
+            && !child
+            && (kind == "assistant" || kind == "stream_event" && event["kind"] == "message_start")
+        {
+            self.context.reply_sequence =
+                self.context.reply_sequence.checked_add(1).ok_or(INVALID)?;
+        }
         // A late reset retires the old transcript and Restart target even
         // after failure. Keep the failure so no later init can resume input.
         if kind == "conversation_reset" {
@@ -490,6 +573,9 @@ impl Query {
             } else if event["subtype"] == "commands_changed" {
                 self.clear_available = event["clear"].as_bool().ok_or(INVALID)?;
             }
+            if self.adapter_version == 2 {
+                self.context.system(&event);
+            }
         }
         // Claude can report a child's retry on the root tool call.
         // There's no run ID to tie it to a particular interval, and
@@ -514,6 +600,9 @@ impl Query {
         // A replayed assistant message after a result mustn't start
         // another autonomous turn. Emit new text after its turn clock.
         let root = root(&event, &self.session);
+        if self.adapter_version == 2 && root && self.compact_event(&event, now, out)? {
+            return Ok(());
+        }
         if root && !self.replies.accept(&event)? {
             return Ok(());
         }
@@ -521,7 +610,18 @@ impl Query {
         if root && kind == "result" {
             self.replies.finish(out);
         }
-        self.confirmed |= self.turns.observe(&event, &self.session, out)?;
+        let was_idle = self.turns.active().is_none();
+        let interrupted = self.turns.interrupted();
+        let matched = self.turns.observe(&event, &self.session, out)?;
+        self.confirmed |= matched;
+        if was_idle && self.turns.active().is_some() {
+            self.context.new_turn();
+        }
+        // Claude can start a root turn itself. Only a result that
+        // actually closed the root can refresh or retire its reading.
+        if root && kind == "result" && !was_idle && self.turns.active().is_none() {
+            self.after_root_result(&event, interrupted, now, out);
+        }
         if root {
             if system {
                 self.tasks
@@ -555,7 +655,7 @@ pub(crate) mod tests {
 
     /// Identical text deliberately leaves the ID as the only way to
     /// distinguish these messages from each other and the launch prompt.
-    fn send(id: &str) -> Input {
+    pub(super) fn send(id: &str) -> Input {
         Input::SendPrompt {
             synthetic: false,
             text: "same".into(),
@@ -568,7 +668,7 @@ pub(crate) mod tests {
     }
 
     /// Keep these paths stable across runs of the fixture writer.
-    fn installation() -> probe::Installation {
+    pub(in crate::direct_agent) fn installation() -> probe::Installation {
         probe::Installation {
             cli: "/bin/claude".into(),
             root: "/global".into(),
@@ -596,7 +696,7 @@ pub(crate) mod tests {
         next.mark_sent(start);
         checkpoint::tests::stdout(
             &mut next,
-            b"{\"v\":1,\"type\":\"loaded\",\"version\":\"0.3.354\"}\n",
+            b"{\"v\":2,\"type\":\"loaded\",\"version\":\"0.3.354\"}\n",
             20,
         );
         assert!(next.assign(bytes.len() as u64));
@@ -655,7 +755,9 @@ pub(crate) mod tests {
             initial_prompt: resume.is_none().then(|| "fix the build".into()),
             ..fixture_plan()
         };
-        let driver = Query::new(1, installation());
+        let mut driver = Query::new(1, installation());
+        // Keep exercising an adapter that predates Compact through the original fixtures.
+        driver.adapter_version = 1;
         Core::fresh(plan, PROTOCOL_CLAUDE, Box::new(driver), vec![])
     }
 
@@ -676,6 +778,80 @@ pub(crate) mod tests {
             ),
             ("claude-opening", opening_blob),
             ("claude-active", active_checkpoint(opening, offset, session)),
+        ]
+    }
+
+    /// Only the newer adapter reports context and takes Compact, so the
+    /// frozen v1 states above can't hold either. Pin a ready session with
+    /// its reading, then a command whose result the supervisor missed. The
+    /// command's UUID is random. Substitute a fixed one everywhere the
+    /// driver kept it, or the comparison could never pass.
+    pub(in crate::direct_agent) fn compact_fixtures() -> [(&'static str, Vec<u8>); 2] {
+        use checkpoint::tests::stdout;
+        let session = "019435b7-ae5c-7be2-b081-dc2e37731aa7";
+        let plan = LaunchPlan {
+            conversation: Some(session.into()),
+            restart: true,
+            initial_prompt: None,
+            ..fixture_plan()
+        };
+        let cwd = plan.cwd.clone();
+        let driver = Box::new(Query::new(1, installation()));
+        let mut core = Core::fresh(plan, PROTOCOL_CLAUDE, driver, vec![]);
+        let mut offset = 0;
+        let mut written = |core: &mut Core, op: &str| {
+            assert!(core.assign(offset));
+            let (start, bytes) = core.next_unsent().unwrap();
+            offset = start + bytes.len() as u64;
+            core.acknowledged(offset, agent_host::protocol::InputOutcome::Written);
+            let sent: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!((&sent["v"], &sent["op"]), (&json!(2), &json!(op)));
+            sent
+        };
+        let reply = |core: &mut Core, mut frame: Value, now: u64| {
+            frame["v"] = json!(2);
+            stdout(core, format!("{frame}\n").as_bytes(), now);
+        };
+        assert!(core.begin(10));
+        written(&mut core, "load");
+        let loaded = json!({"type":"loaded","version":"0.3.354","session":session,"cwd":cwd});
+        reply(&mut core, loaded, 20);
+        written(&mut core, "open");
+        let mut offered = catalog();
+        offered["compact"] = json!(true);
+        offered["summary"] = json!(true);
+        offered["totalTokens"] = json!(40877);
+        offered["rawMaxTokens"] = json!(400000);
+        reply(&mut core, offered, 20);
+        written(&mut core, "auto");
+        reply(
+            &mut core,
+            json!({"type":"mode","mode":"auto","refused":false}),
+            20,
+        );
+        assert_eq!(core.status().phase, DriverPhase::Ready);
+        let ready = checkpoint::encode(core.checkpoint_body());
+
+        crate::direct_agent::runtime::tests::codex::request_fixture_compact(&mut core);
+        let sent = written(&mut core, "compact");
+        let id = sent["id"].as_str().unwrap();
+        reply(&mut core, json!({"type":"compact_started","id":id}), 1100);
+        reply(
+            &mut core,
+            json!({"type":"event","event":{"type":"system","session_id":session,
+                "subtype":"compact_boundary","trigger":"manual",
+                "uuid":"127a7038-8738-46c5-87fc-a4df0e4795c2"}}),
+            1100,
+        );
+        let mut body = core.checkpoint_body();
+        assert!(body.runtime.intents.is_empty());
+        assert_eq!(body.driver["context"]["pending"]["boundary"], true);
+        let fixed = "5f0c1c5e-6a51-4a0e-9d0b-2f6f0a4b7c31";
+        let saved = body.driver.to_string().replace(id, fixed);
+        body.driver = serde_json::from_str(&saved).unwrap();
+        [
+            ("claude-v2-ready", ready),
+            ("claude-v2-compact", checkpoint::encode(body)),
         ]
     }
 
@@ -974,7 +1150,12 @@ pub(crate) mod tests {
 
     /// The host's input positions decide whether the replacement sends
     /// the original bytes or waits for output. Neither path mints a UUID.
-    fn check_assigned(mut core: Core, start: u64, bytes: Vec<u8>, phase: DriverPhase) {
+    pub(in crate::direct_agent) fn check_assigned(
+        mut core: Core,
+        start: u64,
+        bytes: Vec<u8>,
+        phase: DriverPhase,
+    ) {
         use agent_host::protocol::StdinState;
         let blob = checkpoint::encode(core.checkpoint_body());
         let end = start + bytes.len() as u64;
@@ -1285,7 +1466,7 @@ pub(crate) mod tests {
             );
         }
         let mut unknown = saved.driver.clone();
-        unknown["adapter_version"] = 2.into();
+        unknown["adapter_version"] = 3.into();
         assert!(Query::restore(unknown).is_err());
         let mut mismatched = saved.clone();
         let prompt = mismatched.intents.last_mut().unwrap();
@@ -3044,8 +3225,8 @@ Attached file path: "/folder/a \"quote\".png""#
 
     /// Use actual framed replies and inspect every resulting write so
     /// a duplicate Open or a premature prompt fails the test.
-    fn step(query: &mut Query, plan: &LaunchPlan, mut frame: Value) -> Effects {
-        frame["v"] = 1.into();
+    pub(super) fn step(query: &mut Query, plan: &LaunchPlan, mut frame: Value) -> Effects {
+        frame["v"] = query.adapter_version.into();
         let mut out = Effects::observed(30);
         query.line(&serde_json::to_vec(&frame).unwrap(), plan, 30, &mut out);
         out
@@ -3073,6 +3254,11 @@ Attached file path: "/folder/a \"quote\".png""#
     /// Stop after Open so tests can interleave a notification with
     /// the catalog reply that normally comes next.
     fn before_catalog(text: Option<String>) -> (LaunchPlan, Query) {
+        before_catalog_on(text, 1)
+    }
+
+    /// Exercise each wire version through the same guarded handshake.
+    pub(super) fn before_catalog_on(text: Option<String>, version: u8) -> (LaunchPlan, Query) {
         let plan = LaunchPlan {
             initial_prompt: text,
             conversation: None,
@@ -3080,6 +3266,7 @@ Attached file path: "/folder/a \"quote\".png""#
         };
         let mut out = Effects::observed(10);
         let mut q = Query::new(1, installation());
+        q.adapter_version = version;
         if plan.initial_prompt.is_some() {
             q.set_initial_id("launch".into());
         }
@@ -3093,9 +3280,16 @@ Attached file path: "/folder/a \"quote\".png""#
     }
 
     /// A compatible catalog that would normally trigger an auto request.
-    fn catalog() -> Value {
+    pub(super) fn catalog() -> Value {
         json!({"type":"catalog","version":"2.1.354","hooks":true,"clear":true,
             "active":"m","models":[{"value":"pro","resolvedModel":"m","supportsAutoMode":true,"supportedEffortLevels":["high"]}]})
+    }
+
+    /// The host position tests need a ready query with an empty prompt
+    /// ledger. Keep their handshake identical to the driver's v2 tests.
+    pub(in crate::direct_agent) fn ready_for_compact() -> Core {
+        let (plan, q) = super::compact::tests::ready(2);
+        Core::fresh(plan, PROTOCOL_CLAUDE, Box::new(q), vec![])
     }
 
     /// An early init must survive adoption. A catalog that disagrees

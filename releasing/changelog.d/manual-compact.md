@@ -2,7 +2,9 @@
 kind: added
 ---
 
-In a supported Codex (Farhelm) session, choose `/compact` to summarize the conversation. Farhelm shows an estimated
-context percentage when Codex reports enough information to verify it. You can keep editing while you wait.
+In supported Codex (Farhelm) and Claude (Farhelm) sessions, choose `/compact` to summarize the conversation. You can
+keep editing while you wait. When the agent reports enough information, the context meter shows an estimate without
+another message. Claude also updates the estimate after ordinary replies.
 
-The estimate currently requires Codex 0.180.0. Compaction itself can use tokens.
+Compaction itself can use tokens. Codex estimates currently require 0.180.0 and a single unambiguous report. Claude
+sessions started with the older adapter keep running without this action.

@@ -18,6 +18,9 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Context after compaction
 
+- 2026-12-31 (R-A2BX8) A running Claude session may keep its adapter through a supervisor update. New sessions use
+  version 2 so adding manual compaction leaves the original protocol intact.
+
 - 2026-12-31 (R-K9N6P) The maintainer approved using the public Codex implementation to interpret recomputed usage for
   display. The exception covers the estimate and its ordering during a verified manual compaction. It does not authorize
   new control interfaces.

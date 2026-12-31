@@ -213,6 +213,7 @@ impl Requests {
     /// receives the answer in the same step that retires the form.
     pub(super) fn submit(
         &mut self,
+        version: u8,
         id: &str,
         content: &[QuestionAnswer],
         out: &mut Effects,
@@ -228,7 +229,7 @@ impl Requests {
             id: &wait.callback,
             decision: Decision::Answer { answers: &answers },
         }
-        .send(out, OutboundKind::QuestionResponse)
+        .send(version, out, OutboundKind::QuestionResponse)
         .map_err(|_| INVALID)?;
         let wait = self.forms.remove(i);
         self.answers.push(wait.callback.clone());
@@ -240,6 +241,7 @@ impl Requests {
     /// names the request too, but a stale Stop is a no-op.
     pub(super) fn answer(
         &mut self,
+        version: u8,
         id: &str,
         option: Option<String>,
         tasks: &Tasks,
@@ -262,7 +264,7 @@ impl Requests {
             id: callback,
             decision,
         }
-        .send(out, OutboundKind::PermissionAnswer)
+        .send(version, out, OutboundKind::PermissionAnswer)
         .map_err(|_| INVALID)?;
         let before = tasks.project(self);
         let wait = self.pending.remove(index);
@@ -775,6 +777,7 @@ fn refusal(action: Option<Request>, id: &str, cwd: &str) -> &'static str {
 impl Query {
     /// A root approval dies with its turn or call. A replacement
     /// using the same SDK ID has no claim on the previous answer.
+    /// A pending Compact carries no root tool or approval authority.
     fn current_call(&self, id: &str) -> bool {
         self.turns.accepts_approvals() && self.tools.contains_id(self.run_tag, id)
     }
@@ -817,7 +820,8 @@ impl Query {
                 continue;
             }
             let wait = self.requests.forms.remove(i);
-            deny(&wait.callback, out).expect("a validated callback UUID fits a denial");
+            deny(self.adapter_version, &wait.callback, out)
+                .expect("a validated callback UUID fits a denial");
             wait.resolve(QuestionOutcome::Withdrawn, out);
         }
         for i in (0..self.requests.pending.len()).rev() {
@@ -828,7 +832,8 @@ impl Query {
                 continue;
             }
             let wait = self.requests.pending.remove(i);
-            deny(&wait.callback, out).expect("a validated callback UUID fits a denial");
+            deny(self.adapter_version, &wait.callback, out)
+                .expect("a validated callback UUID fits a denial");
             resolve(wait.request.request_id, None, out);
         }
     }
@@ -870,9 +875,10 @@ impl Query {
                     // A callback racing Escape gets the same quiet
                     // denial as one already waiting when Escape won.
                     if self.turns.interrupted() {
-                        return deny(&callback, out);
+                        return deny(self.adapter_version, &callback, out);
                     }
                     return decline(
+                        self.adapter_version,
                         &callback,
                         "Farhelm declined a Claude request because it couldn't confirm an active turn.",
                         out,
@@ -880,13 +886,19 @@ impl Query {
                 }
                 if question {
                     let Some(mut request) = super::forms::question(&action.input, &id) else {
-                        return decline(&callback, refusal(parsed, &id, cwd), out);
+                        return decline(
+                            self.adapter_version,
+                            &callback,
+                            refusal(parsed, &id, cwd),
+                            out,
+                        );
                     };
                     let Some(link) =
                         self.tools
                             .approval_id(self.run_tag, &action.tool, &action.name)
                     else {
                         return decline(
+                            self.adapter_version,
                             &callback,
                             "Farhelm couldn't match this question to a Claude tool call.",
                             out,
@@ -902,6 +914,7 @@ impl Query {
                     if !self.requests.fit() {
                         self.requests.forms.pop();
                         return decline(
+                            self.adapter_version,
                             &callback,
                             "Farhelm declined a Claude question because it was too large or too many requests are pending.",
                             out,
@@ -924,6 +937,7 @@ impl Query {
                     } else {
                         let Some(link) = self.tools.approval_id(self.run_tag, &tool, &name) else {
                             return decline(
+                                self.adapter_version,
                                 &callback,
                                 "Farhelm couldn't match this request to a Claude tool call.",
                                 out,
@@ -963,6 +977,7 @@ impl Query {
             }
         }
         decline(
+            self.adapter_version,
             &callback,
             reason.unwrap_or_else(|| refusal(parsed, &id, cwd)),
             out,
@@ -972,18 +987,23 @@ impl Query {
 
 /// A refused callback still needs an explicit answer so the Query
 /// can continue without waiting on a request no viewer can see.
-fn deny(callback: &str, out: &mut Effects) -> Result<(), &'static str> {
+fn deny(version: u8, callback: &str, out: &mut Effects) -> Result<(), &'static str> {
     Command::Reply {
         id: callback,
         decision: Decision::Deny,
     }
-    .send(out, OutboundKind::Protocol)
+    .send(version, out, OutboundKind::Protocol)
     .map_err(|_| INVALID)
 }
 
 /// Explain a refusal the user didn't request.
-fn decline(callback: &str, reason: &str, out: &mut Effects) -> Result<(), &'static str> {
-    deny(callback, out)?;
+fn decline(
+    version: u8,
+    callback: &str,
+    reason: &str,
+    out: &mut Effects,
+) -> Result<(), &'static str> {
+    deny(version, callback, out)?;
     out.notice(NoticeKind::Warning, reason.into());
     Ok(())
 }
@@ -1005,7 +1025,7 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
-        let Some(Frame::Request { id, fields }) = decode(&serde_json::to_vec(&frame).unwrap())
+        let Some(Frame::Request { id, fields }) = decode(1, &serde_json::to_vec(&frame).unwrap())
         else {
             panic!("lost the callback")
         };

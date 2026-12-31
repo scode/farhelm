@@ -42,6 +42,7 @@ impl DirectAgentDriver for Query {
             self.initial_id = Some(PromptRecord::new(self.prompt_ledger()).initial_id());
         }
         match Setup::begin(
+            self.adapter_version,
             plan,
             &self.npm_root,
             out.event_time.unwrap_or_default(),
@@ -63,7 +64,9 @@ impl DirectAgentDriver for Query {
         self.deadline()
     }
     fn on_deadline(&mut self, now: u64, out: &mut Effects) {
+        let before = self.meta();
         self.expire(now, out);
+        self.publish_meta(before, out);
     }
 
     fn on_line(
@@ -75,10 +78,13 @@ impl DirectAgentDriver for Query {
         out: &mut Effects,
         _end: u64,
     ) {
-        if unsent.is_none() && super::wire::decode(line).is_none() {
+        if unsent.is_none() && super::wire::decode(self.adapter_version, line).is_none() {
             return;
         }
         self.line(line, plan, now, out);
+        if unsent.is_some_and(|writes| writes.contains(&OutboundKind::Compact)) {
+            self.context.before_dispatch();
+        }
     }
 
     fn on_input(
@@ -101,10 +107,12 @@ impl DirectAgentDriver for Query {
         out: &mut Effects,
     ) {
         if self.setup != Setup::NotStarted {
+            let before = self.meta();
             self.lose_output(
-                "Farhelm lost output from Claude. Work may continue. Use Stop to end the session.",
+                "Farhelm lost output from Claude. Work may continue. Use Stop to end the session or Replace to start a new one.",
                 out,
             );
+            self.publish_meta(before, out);
         }
     }
 
@@ -120,6 +128,9 @@ impl DirectAgentDriver for Query {
     }
 
     fn on_end(&mut self, why: SessionEnd, _now: u64, out: &mut Effects) {
+        let before = self.meta();
+        self.context.end();
+        self.publish_meta(before, out);
         if matches!(
             self.phase(),
             DriverPhase::NotStarted | DriverPhase::Starting
@@ -145,9 +156,15 @@ impl DirectAgentDriver for Query {
         if kind == OutboundKind::Prompt {
             self.turns.discarded(out);
         } else if kind == OutboundKind::Cancel {
+            self.context.interrupt_settled(true, None);
             self.turns.interrupt_discarded();
         } else if kind == OutboundKind::NewConversation {
             self.clear_refused(out);
+        } else if kind == OutboundKind::Compact && self.context.command_id().is_some() {
+            let before = self.meta();
+            self.context
+                .finish(farhelm_proto::direct_agent::CompactStatus::Failed);
+            self.publish_meta(before, out);
         }
     }
 
@@ -178,13 +195,22 @@ impl DirectAgentDriver for Query {
     /// runtime's independently stored prompt dispositions.
     fn restore_prompts(&mut self, r: &mut Restored) -> Result<(), String> {
         self.validate(&r.plan, &r.record)?;
+        let commands = r
+            .intents
+            .iter()
+            .filter(|i| i.kind == OutboundKind::Compact)
+            .count();
+        if commands > 1 || commands == 0 && self.context.expects_write() {
+            return Err(INVALID.into());
+        }
         for intent in &r.intents {
             self.check_write(r, intent)?;
         }
         Ok(())
     }
 
-    /// One result can retire all eight requests and release a prompt.
+    /// One result can retire all eight requests and release a prompt
+    /// or ask for a summary. A queued prompt supersedes the read.
     /// Each denial names just a canonical UUID and fits in 128 bytes.
     fn step_bound(&self) -> StepBound {
         StepBound {
@@ -251,6 +277,17 @@ impl DirectAgentDriver for Query {
         self.queue.contains(id)
     }
 
+    fn on_compact_cancelled_before_handoff(&mut self, out: &mut Effects) {
+        let before = self.meta();
+        self.context
+            .finish(farhelm_proto::direct_agent::CompactStatus::Stopped);
+        self.publish_meta(before, out);
+    }
+
+    fn compact_assigned(&mut self, position: Option<u64>) {
+        self.context.assigned(position);
+    }
+
     fn retain_reset_write(&mut self, position: Option<u64>) {
         if let Some(reset) = &mut self.reset {
             reset.pending_write = position.map(|start| {
@@ -288,7 +325,7 @@ impl DirectAgentDriver for Query {
             turn: self.turns.active(),
             pending_permissions: self.requests.snapshot(),
             pending_questions: self.requests.questions(),
-            meta: Default::default(),
+            meta: self.meta(),
             plan: vec![],
             subagents: self.tasks.project(&self.requests),
             yolo_latched: self.yolo_latched,
@@ -309,9 +346,18 @@ impl DirectAgentDriver for Query {
 impl Query {
     /// Keep malformed checkpoint data out of diagnostics. Core::restore
     /// binds the decoded driver to its independent record before replay.
-    pub(in crate::direct_agent) fn restore(saved: Value) -> Result<Self, String> {
-        if !saved.is_object() || saved["adapter_version"] != super::wire::VERSION {
+    pub(in crate::direct_agent) fn restore(mut saved: Value) -> Result<Self, String> {
+        if !saved.is_object() || !matches!(saved["adapter_version"].as_u64(), Some(1 | 2)) {
             return Err("Unsupported Claude adapter checkpoint".into());
+        }
+        if saved["adapter_version"] == 1 && saved.get("context").is_some() {
+            return Err("Unexpected Claude adapter context".into());
+        }
+        if let Some(usage) = saved.get_mut("context").and_then(|c| c.get_mut("usage"))
+            && serde_json::from_value::<farhelm_proto::direct_agent::ContextUsage>(usage.clone())
+                .is_err()
+        {
+            *usage = Value::Null;
         }
         serde_json::from_value(saved).map_err(|_| "Invalid Claude query checkpoint".into())
     }
@@ -383,6 +429,30 @@ impl Query {
                         .map_or(Ok(false), |v| v.as_bool().ok_or(INVALID))?,
                 }
             }
+            (OutboundKind::Compact, Some("compact")) => {
+                let id = id()?;
+                let session = line["session"].as_str().ok_or(INVALID)?;
+                if !self.context.owns_write(id, intent.start)
+                    || session != self.session && (intent.start.is_none() || !retired(session))
+                {
+                    return Err(INVALID);
+                }
+                // The saved request names the prefix at admission.
+                // Advancing it on replay would bypass the adapter's
+                // check for a concurrent autonomous turn.
+                let reply_sequence = line["reply_sequence"].as_u64().ok_or(INVALID)?;
+                if reply_sequence > self.context.reply_sequence {
+                    return Err(INVALID);
+                }
+                Command::Compact {
+                    session,
+                    id,
+                    reply_sequence,
+                }
+            }
+            // A later turn can invalidate the read before its host
+            // receipt. Its response will no longer match a live UUID.
+            (OutboundKind::Protocol, Some("summary")) => Command::Summary { id: id()? },
             (OutboundKind::NewConversation, Some("clear")) => {
                 let id = id()?;
                 let session = line["session"].as_str().ok_or(INVALID)?;
@@ -395,7 +465,18 @@ impl Query {
                 }
                 Command::Clear { session, id }
             }
-            (OutboundKind::Cancel, Some("interrupt")) => Command::Interrupt,
+            (OutboundKind::Cancel, Some("interrupt"))
+                if self.context.check_interrupt(None, intent.start) =>
+            {
+                Command::Interrupt
+            }
+            (OutboundKind::Cancel, Some("compact_interrupt")) => {
+                let id = id()?;
+                if !self.context.check_interrupt(Some(id), intent.start) {
+                    return Err(INVALID);
+                }
+                Command::CompactInterrupt { id }
+            }
             (OutboundKind::Protocol, Some("load")) => Command::Load {
                 root: &self.npm_root,
                 cwd: &r.plan.cwd,
@@ -447,7 +528,7 @@ impl Query {
             },
             _ => return Err(INVALID),
         };
-        if expected.value().map_err(|_| INVALID)? != line {
+        if expected.value(self.adapter_version).map_err(|_| INVALID)? != line {
             return Err(INVALID);
         }
         Ok(())
@@ -529,6 +610,14 @@ impl Query {
         }
         self.queue
             .bind(waiting.map(|p| p.prompt_id.clone()), false)?;
+        self.context.validate(
+            self.failure.is_none()
+                && matches!(self.setup, Setup::Ready { .. })
+                && self.clearing.is_none(),
+        )?;
+        if self.context.running() && (!self.queue.is_empty() || self.turns.active().is_some()) {
+            return Err(INVALID.into());
+        }
         self.turns.validate(record)?;
         self.replies.validate()?;
         self.tools.validate()?;

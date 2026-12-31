@@ -12,6 +12,8 @@ use farhelm_proto::direct_agent::{
 impl Query {
     /// Validate capabilities before admission, even if dispatch would
     /// be deferred. A refusal leaves the sender's draft intact.
+    /// During Compact keep answering genuine requests, but don't
+    /// leave any new input in the queue for automatic delivery.
     pub(super) fn input(
         &mut self,
         input: Input,
@@ -31,7 +33,21 @@ impl Query {
             }
             return Err("The Claude session is no longer open.".into());
         }
-        match input {
+        if self.context.running()
+            && matches!(
+                input,
+                Input::SendPrompt { .. }
+                    | Input::NewConversation
+                    | Input::SetMode { .. }
+                    | Input::SetConfigOption { .. }
+                    | Input::Compact { .. }
+            )
+        {
+            return Err("Wait for Claude to finish compacting the conversation.".into());
+        }
+        let before = self.meta();
+        let result = match input {
+            Input::Compact { request_id, .. } => self.start_compact(request_id, now, out),
             Input::SendPrompt {
                 synthetic,
                 text,
@@ -71,9 +87,16 @@ impl Query {
             Input::RespondPermission {
                 request_id,
                 option_id,
-            } => self
-                .requests
-                .answer(&request_id, Some(option_id), &self.tasks, out),
+            } => self.requests.answer(
+                self.adapter_version,
+                &request_id,
+                Some(option_id),
+                &self.tasks,
+                out,
+            ),
+            Input::Stop {
+                target: StopTarget::Compact { request_id },
+            } => self.stop_compact(&request_id, now, out),
             Input::Stop { target } => self.stop(target, out),
             Input::SetMode { .. } | Input::SetConfigOption { .. } => {
                 Err("Use Restart with… to change Claude's launch settings.".into())
@@ -90,11 +113,13 @@ impl Query {
                 if !question_response_fits(&request_id, &submission_id, &content) {
                     return Err("The answers are too large to send.".into());
                 }
-                self.requests.submit(&request_id, &content, out)
+                self.requests
+                    .submit(self.adapter_version, &request_id, &content, out)
             }
             Input::NewConversation => self.start_clear(now, out),
-            Input::Compact { .. } => Err("Compact is unavailable in this session.".into()),
-        }
+        };
+        self.publish_meta(before, out);
+        result
     }
 
     /// The launch prompt predates everything sent during setup. If
@@ -206,7 +231,13 @@ impl Query {
             StopTarget::Prompt { prompt_id, .. } => self.turns.prompt_turn(&prompt_id),
             StopTarget::Turn { turn } => Some(turn),
             StopTarget::Request { request_id } => {
-                return self.requests.answer(&request_id, None, &self.tasks, out);
+                return self.requests.answer(
+                    self.adapter_version,
+                    &request_id,
+                    None,
+                    &self.tasks,
+                    out,
+                );
             }
             StopTarget::Pending { .. } | StopTarget::Compact { .. } => None,
         };
@@ -215,7 +246,7 @@ impl Query {
             .active()
             .is_some_and(|turn| Some(turn.turn) == number)
         {
-            self.turns.interrupt(out)?;
+            self.turns.interrupt(self.adapter_version, out)?;
             self.retire_requests(out);
         }
         Ok(())

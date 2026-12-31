@@ -1,4 +1,4 @@
-//! Version 1 is the language of a running adapter. A supervisor upgrade
+//! The running adapter determines the wire version. A supervisor upgrade
 //! changes neither that process nor the bytes still in the host journal.
 //! Keep fixtures for each version when adding a new one (R-TA0BV).
 
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub(super) const VERSION: u8 = 1;
+pub(super) const VERSION: u8 = 2;
 const LIMIT: usize = 1024 * 1024;
 const _: () = assert!(LIMIT <= agent_host::protocol::MAX_INPUT);
 
@@ -72,27 +72,53 @@ pub(super) enum Command<'a> {
         session: &'a str,
         id: &'a str,
     },
+    Compact {
+        session: &'a str,
+        id: &'a str,
+        reply_sequence: u64,
+    },
+    Summary {
+        id: &'a str,
+    },
     Reply {
         id: &'a str,
         #[serde(flatten)]
         decision: Decision<'a>,
     },
     Interrupt,
+    /// The adapter can have seen the command finish before the
+    /// supervisor learns of it. Never fall back to a bare interrupt.
+    CompactInterrupt {
+        id: &'a str,
+    },
 }
 
 impl Command<'_> {
     /// Compare the saved object independent of serialization order.
     /// The original bytes still own their place in the host input stream.
-    pub(super) fn value(&self) -> Result<Value, ()> {
+    pub(super) fn value(&self, version: u8) -> Result<Value, ()> {
+        if version == 1
+            && matches!(
+                self,
+                Self::Compact { .. } | Self::Summary { .. } | Self::CompactInterrupt { .. }
+            )
+        {
+            return Err(());
+        }
         let mut value = serde_json::to_value(self).map_err(|_| ())?;
-        value["v"] = VERSION.into();
+        value["v"] = version.into();
         Ok(value)
     }
 
     /// Use the runtime's normal framing and charge the actual encoded
     /// size, including JSON escapes. A refusal leaves no intent to replay.
-    pub(super) fn send(&self, out: &mut Effects, kind: OutboundKind) -> Result<(), ()> {
-        out.send(kind, &self.value()?);
+    pub(super) fn send(
+        &self,
+        version: u8,
+        out: &mut Effects,
+        kind: OutboundKind,
+    ) -> Result<(), ()> {
+        out.send(kind, &self.value(version)?);
         if out.outbound.last().expect("just sent").bytes.len() > LIMIT {
             out.outbound.pop();
             return Err(());
@@ -109,6 +135,16 @@ pub(super) fn saved_line(bytes: &[u8]) -> Option<Value> {
         return None;
     }
     serde_json::from_slice::<Json>(line).ok().map(Value::from)
+}
+
+/// Counts are optional even on a successful command. Keep a malformed
+/// estimate from failing the Query or affecting the launch model check.
+#[derive(Debug, Default, Deserialize, PartialEq)]
+pub(super) struct Counts {
+    #[serde(rename = "totalTokens")]
+    pub(super) used: Option<Json>,
+    #[serde(rename = "rawMaxTokens")]
+    pub(super) size: Option<Json>,
 }
 
 /// The outer discriminator is closed. SDK notifications evolve inside
@@ -138,6 +174,12 @@ pub(super) enum Frame {
         hooks: bool,
         models: Vec<Json>,
         clear: bool,
+        #[serde(default)]
+        compact: bool,
+        #[serde(default)]
+        summary: bool,
+        #[serde(flatten)]
+        counts: Counts,
     },
     Mode {
         mode: Option<String>,
@@ -173,17 +215,37 @@ pub(super) enum Frame {
     ClearRefused {
         id: String,
     },
+    CompactRefused {
+        id: String,
+    },
+    CompactStarted {
+        id: String,
+    },
+    Summary {
+        id: String,
+        model: Option<String>,
+        #[serde(flatten)]
+        counts: Counts,
+    },
 }
 
 /// The runtime strips LF. Reject duplicate members at any depth before
 /// interpreting a request, and never quote a broken line in an error.
-pub(super) fn decode(line: &[u8]) -> Option<Frame> {
+pub(super) fn decode(version: u8, line: &[u8]) -> Option<Frame> {
     if line.len() >= LIMIT || line.contains(&b'\n') {
         return None;
     }
     let mut value = Value::from(serde_json::from_slice::<Json>(line).ok()?);
     let object = value.as_object_mut()?;
-    if object.remove("v")? != VERSION || object.contains_key("op") {
+    if object.remove("v")? != version || object.contains_key("op") {
+        return None;
+    }
+    if version == 1
+        && matches!(
+            value["type"].as_str(),
+            Some("summary" | "compact_refused" | "compact_started")
+        )
+    {
         return None;
     }
     serde_json::from_value(value).ok()
@@ -193,6 +255,54 @@ pub(super) fn decode(line: &[u8]) -> Option<Frame> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The original fixtures describe a surviving v1 child even when
+    /// the current supervisor opens new sessions on a newer version.
+    fn decode(line: &[u8]) -> Option<Frame> {
+        super::decode(1, line)
+    }
+
+    /// A supervisor may still speak v1 in another pane. Selecting v2
+    /// by a reply's own version would let an old Query acquire commands
+    /// it cannot dispatch, including during checkpoint replay.
+    #[farhelm_testtrace::test]
+    fn v2_compact_commands_and_replies_are_versioned() {
+        for (request, expected) in [
+            (
+                Command::Compact {
+                    session: "s",
+                    id: "c",
+                    reply_sequence: 42,
+                },
+                json!({"v":2,"op":"compact","session":"s","id":"c","reply_sequence":42}),
+            ),
+            (
+                Command::CompactInterrupt { id: "c" },
+                json!({"v":2,"op":"compact_interrupt","id":"c"}),
+            ),
+            (
+                Command::Summary { id: "r" },
+                json!({"v":2,"op":"summary","id":"r"}),
+            ),
+        ] {
+            assert_eq!(request.value(2).unwrap(), expected);
+            assert!(request.value(1).is_err());
+        }
+        for mut reply in [
+            json!({"v":2,"type":"compact_refused","id":"c"}),
+            json!({"v":2,"type":"compact_started","id":"c"}),
+            json!({"v":2,"type":"summary","id":"r"}),
+            json!({"v":2,"type":"summary","id":"r","model":"m","totalTokens":8743,"rawMaxTokens":400000}),
+        ] {
+            let wire = serde_json::to_vec(&reply).unwrap();
+            assert!(super::decode(2, &wire).is_some());
+            assert!(decode(&wire).is_none());
+            reply["v"] = 1.into();
+            let wire = serde_json::to_vec(&reply).unwrap();
+            assert!(decode(&wire).is_none());
+            assert!(super::decode(2, &wire).is_none());
+        }
+    }
 
     /// Frozen v1 input fixtures. A newer driver has to produce the same
     /// operations for a surviving child, even after its executable changes.
@@ -277,7 +387,7 @@ mod tests {
             (Command::Interrupt, json!({"v":1,"op":"interrupt"})),
         ] {
             let mut out = Effects::default();
-            command.send(&mut out, OutboundKind::Protocol).unwrap();
+            command.send(1, &mut out, OutboundKind::Protocol).unwrap();
             assert_eq!(out.outbound.len(), 1);
             let line = out.outbound[0].bytes.strip_suffix(b"\n").unwrap();
             assert_eq!(serde_json::from_slice::<Value>(line).unwrap(), expected);
@@ -346,6 +456,9 @@ mod tests {
                             .unwrap(),
                     ],
                     clear: true,
+                    compact: false,
+                    summary: false,
+                    counts: Counts::default(),
                 },
             ),
             (
@@ -440,7 +553,7 @@ mod tests {
                 text,
                 synthetic: false,
             }
-            .send(out, OutboundKind::Prompt)
+            .send(1, out, OutboundKind::Prompt)
         };
         send("", &mut out).unwrap();
         let mut text = "x".repeat(LIMIT - out.outbound.pop().unwrap().bytes.len());
@@ -479,7 +592,7 @@ mod tests {
             text: &"\0".repeat(LIMIT / 4),
             synthetic: false,
         };
-        assert!(prompt.send(&mut out, OutboundKind::Prompt).is_err());
+        assert!(prompt.send(1, &mut out, OutboundKind::Prompt).is_err());
         assert!(out.outbound.is_empty());
     }
 }

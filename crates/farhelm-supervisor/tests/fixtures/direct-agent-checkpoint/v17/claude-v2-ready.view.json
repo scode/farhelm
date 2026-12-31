@@ -1,0 +1,18 @@
+{
+  "snapshot": {
+    "t": "snapshot",
+    "phase": "ready",
+    "run": "unknown",
+    "conversation": 0,
+    "unexpected_reset": false,
+    "meta": {
+      "compact_supported": true,
+      "context": {
+        "used": 40877,
+        "size": 400000,
+        "source": "claude_estimate"
+      }
+    }
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: None, waiting: false, exit: None, error: None, last_activity_ms: 0, conversation: None, yolo_latched: false, permission_summary: None, ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false, compacting: false }"
+}

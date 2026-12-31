@@ -2141,6 +2141,8 @@ impl Supervisor {
     ///
     /// Keep the literal argv for prepare_launch. Only the probe needs
     /// the executable projection here. Both use the same quoting rules.
+    /// A Restart creates a new host and gets the current adapter. Adoption
+    /// skips this path because the host already owns a running adapter.
     pub(super) async fn prepare_claude(
         &self,
         plan: &LaunchPlan,
@@ -2155,7 +2157,7 @@ impl Supervisor {
         ),
         String,
     > {
-        use crate::pi_extension::{CLAUDE_ADAPTER, materialize_asset};
+        use crate::pi_extension::{CLAUDE_ADAPTER_V2, materialize_asset};
         // The supervisor runs on the session host. The desktop's platform
         // says nothing about which SDK and CLI the adapter would load.
         if !Self::CLAUDE_DIRECT_SUPPORTED {
@@ -2172,7 +2174,7 @@ impl Supervisor {
         tokio::time::timeout_at(deadline, self.check_claude_folder(&plan.cwd, trusted))
             .await
             .map_err(|_| "Checking the Claude (Farhelm) folder timed out.")??;
-        let path = materialize_asset(&self.state_dir, &CLAUDE_ADAPTER)
+        let path = materialize_asset(&self.state_dir, &CLAUDE_ADAPTER_V2)
             .await
             .map_err(|error| {
                 warn!(error = %format!("{error:#}"), "could not prepare the Claude adapter");

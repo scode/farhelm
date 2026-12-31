@@ -74,6 +74,7 @@ impl Inputs {
     /// echo, turn or write for the runtime to reconcile.
     pub(super) fn send(
         &mut self,
+        version: u8,
         session: &str,
         prompt: &QueuedPrompt,
         turn: u64,
@@ -93,7 +94,8 @@ impl Inputs {
             );
         }
 
-        // client_composed keeps the text literal. Quote paths separately
+        // Even a bare /compact here is a prompt. Both adapter versions
+        // set client_composed to keep it literal. Quote paths separately
         // so a filename with spaces or quotes still has a clear boundary.
         let mut text = prompt.text.clone();
         for path in &prompt.attachments {
@@ -110,7 +112,7 @@ impl Inputs {
             text: &text,
             synthetic: prompt.synthetic,
         }
-        .send(out, OutboundKind::Prompt)
+        .send(version, out, OutboundKind::Prompt)
         .map_err(|_| "The prompt is too large for Claude.")?;
         let message = out.outbound.last_mut().expect("just sent");
         message.prompt_id = Some(id.to_owned());
@@ -244,7 +246,7 @@ mod tests {
             let mut submission = prompt(id);
             submission.synthetic = turn == 1;
             let sdk = inputs
-                .send(SESSION, &submission, turn, 42, &mut out)
+                .send(1, SESSION, &submission, turn, 42, &mut out)
                 .unwrap();
             let msg = out.outbound.pop().unwrap();
             assert_eq!(msg.kind, OutboundKind::Prompt);
@@ -298,7 +300,7 @@ mod tests {
         let mut inputs = Inputs::default();
         let mut out = Effects::default();
         let sdk = inputs
-            .send(SESSION, &prompt("first"), 1, 42, &mut out)
+            .send(1, SESSION, &prompt("first"), 1, 42, &mut out)
             .unwrap();
         let active = Some(sdk.as_str());
         for e in [
@@ -329,7 +331,7 @@ mod tests {
         let mut inputs = Inputs::default();
         let mut out = Effects::default();
         let sdk = inputs
-            .send(SESSION, &prompt("first"), 1, 42, &mut out)
+            .send(1, SESSION, &prompt("first"), 1, 42, &mut out)
             .unwrap();
         for list in [
             json!([sdk, 4]),

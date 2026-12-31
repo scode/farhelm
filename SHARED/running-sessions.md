@@ -17,7 +17,8 @@ binds any change to the host or to code that starts or talks to one. The agent h
 **The surface**
 
 - R-A2BX8: A newer `farhelm` must accept everything a running or resumable session was handed and will hand back; these
-  values are a compatibility surface held to wire-format care (the surfaces are listed in detail).
+  values are a compatibility surface held to wire-format care (the surfaces are listed in detail). Keep both Claude
+  adapter protocols.
 - R-9GJ9F: The injected hook command line outlives the binary that wrote it, so newer binaries must keep accepting it.
 - R-KGEXY: Every path a session holds (hook program, reporter variables, PATH entry, `-e` asset, Claude adapter,
   supervisor socket) must keep naming a working `farhelm` or file; nothing may move or remove one while a session can
@@ -80,7 +81,8 @@ state its part of the surface:
 - The Pi and OMP reporters, their hook JSON and their materialized `-e` assets, and the Claude (Farhelm) adapter and its
   stdio protocol: R-TA0BV (`crates/farhelm-supervisor/src/agent_kind`). A replacement supervisor can inherit a live Node
   process with unanswered requests. Version 1 uses one UTF-8 JSON object per line, at most 1 MiB including LF, with
-  `v: 1` in both directions.
+  `v: 1` in both directions. Version 2 keeps the same framing with `v: 2` and adds manual compaction and context
+  summaries (R-KJKNC). Match the running version even after supervisor replacement.
 - The environment a launch sets, including the `farhelm` directory first on `PATH`: R-EMBB6, R-3SVDF
   (`crates/farhelm-supervisor/src/launch`).
 - What agents were taught (`farhelm spawn`, the `farhelm agent` verbs, their flags, aliases and the output agents read):

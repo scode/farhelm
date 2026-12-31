@@ -98,13 +98,13 @@ impl Turns {
 
     /// A mode conflict can precede the first visible turn. Interrupt
     /// even then, unless Escape already requested it.
-    pub(super) fn fail(&mut self, mode_conflict: bool, out: &mut Effects) {
+    pub(super) fn fail(&mut self, version: u8, mode_conflict: bool, out: &mut Effects) {
         // A pending receipt can belong to an earlier turn. No new
         // turn will follow this failure, so we needn't wait for it.
         if mode_conflict && !self.open.as_ref().is_some_and(|turn| turn.interrupted) {
-            let _ = Command::Interrupt.send(out, OutboundKind::Cancel);
+            let _ = Command::Interrupt.send(version, out, OutboundKind::Cancel);
         } else {
-            let _ = self.interrupt(out);
+            let _ = self.interrupt(version, out);
         }
         self.end(StopReason::Error, out);
     }
@@ -179,6 +179,7 @@ impl Turns {
     /// the queue. Its echo and start both precede any SDK output.
     pub(super) fn dispatch(
         &mut self,
+        version: u8,
         session: &str,
         prompt: &QueuedPrompt,
         now: u64,
@@ -188,7 +189,7 @@ impl Turns {
             return Err("Claude is still working.");
         }
         let turn = self.last.checked_add(1).ok_or("Too many turns.")?;
-        let sdk = self.inputs.send(session, prompt, turn, now, out)?;
+        let sdk = self.inputs.send(version, session, prompt, turn, now, out)?;
         self.last = turn;
         self.open = Some(Turn {
             active: ActiveTurn {
@@ -250,22 +251,38 @@ impl Turns {
 
     /// Escape and a policy failure can race. Send at most one interrupt
     /// for a turn even if its receipt reports failure.
-    pub(super) fn interrupt(&mut self, out: &mut Effects) -> Result<(), &'static str> {
-        let turn = self.open.as_mut().ok_or("Claude has no open turn.")?;
+    pub(super) fn interrupt(&mut self, version: u8, out: &mut Effects) -> Result<(), &'static str> {
+        let turn = self.open.as_ref().ok_or("Claude has no open turn.")?;
         if turn.interrupted {
             return Err(
                 "Farhelm already asked Claude to interrupt this turn. Use Stop to end the session.",
             );
         }
+        self.interrupt_command(version, None, out)?;
+        self.open
+            .as_mut()
+            .expect("open turn checked above")
+            .interrupted = true;
+        Ok(())
+    }
+
+    /// Interrupts are Query-wide. Hold a later prompt behind the
+    /// receipt even when the target command has no visible turn.
+    pub(super) fn interrupt_command(
+        &mut self,
+        version: u8,
+        compact: Option<&str>,
+        out: &mut Effects,
+    ) -> Result<(), &'static str> {
         if self.interrupt_pending {
             return Err(
                 "Claude is still handling the previous interrupt. Try again when it finishes.",
             );
         }
-        Command::Interrupt
-            .send(out, OutboundKind::Cancel)
+        compact
+            .map_or(Command::Interrupt, |id| Command::CompactInterrupt { id })
+            .send(version, out, OutboundKind::Cancel)
             .map_err(|_| INVALID)?;
-        turn.interrupted = true;
         self.interrupt_pending = true;
         Ok(())
     }
@@ -434,6 +451,24 @@ fn denial_notice(event: &Value) -> Option<(String, bool)> {
     Some((text, unchecked))
 }
 
+/// Name the failure where the SDK's result does. A turn and a manual
+/// compaction fail for the same reasons, so these words fit both. None
+/// leaves the caller to say only that its own operation didn't finish.
+pub(super) fn failure_reason(event: &Value) -> Option<&'static str> {
+    Some(match event["terminal_reason"].as_str() {
+        Some("hook_stopped" | "stop_hook_prevented") => "A hook stopped Claude.",
+        Some("budget_exhausted") => "Claude reached its spending limit.",
+        Some("five_hour_line_reached") => "Claude reached a usage limit.",
+        Some("blocking_limit" | "rapid_refill_breaker") => "Claude reached a limit and stopped.",
+        Some("prompt_too_long") => "The conversation exceeded Claude's context window.",
+        Some("api_error" | "model_error") => "Claude couldn't get a reply from the model.",
+        // This has a stop reason of its own, whatever the subtype says.
+        Some("max_turns") => return None,
+        _ if event["subtype"] == "error_max_budget_usd" => "Claude reached its spending limit.",
+        _ => return None,
+    })
+}
+
 /// A successful SDK envelope can still describe a failed model call.
 /// Never quote raw errors or claim an execution failure was the user's stop.
 fn outcome(
@@ -473,24 +508,18 @@ fn outcome(
             _ => StopReason::EndTurn,
         });
     }
-    let message = match terminal {
-        Some("aborted_streaming" | "aborted_tools") if interrupted => {
-            return Ok(StopReason::Cancelled);
-        }
-        Some("hook_stopped" | "stop_hook_prevented") => "A Claude hook stopped the turn.",
-        Some("budget_exhausted") => "Claude reached its spending limit.",
-        Some("five_hour_line_reached") => "Claude reached a usage limit.",
-        Some("blocking_limit" | "rapid_refill_breaker") => {
-            "Claude reached a limit and stopped the turn."
-        }
-        Some("prompt_too_long") => "The prompt exceeded Claude's context window.",
-        Some("api_error" | "model_error") => "Claude couldn't get a reply from the model.",
-        Some("max_turns") => return Ok(StopReason::MaxTurnRequests),
-        _ if subtype == "error_max_turns" => return Ok(StopReason::MaxTurnRequests),
-        _ if subtype == "error_max_budget_usd" => "Claude reached its spending limit.",
-        Some("completed") if error => "Claude finished the turn with an error.",
-        _ => "Claude couldn't finish the turn.",
-    };
+    if interrupted && matches!(terminal, Some("aborted_streaming" | "aborted_tools")) {
+        return Ok(StopReason::Cancelled);
+    }
+    let reason = failure_reason(event);
+    if reason.is_none() && (terminal == Some("max_turns") || subtype == "error_max_turns") {
+        return Ok(StopReason::MaxTurnRequests);
+    }
+    let message = reason.unwrap_or(if error && terminal == Some("completed") {
+        "Claude finished the turn with an error."
+    } else {
+        "Claude couldn't finish the turn."
+    });
     out.notice(NoticeKind::Error, message.into());
     Ok(StopReason::Error)
 }
@@ -516,7 +545,7 @@ mod tests {
             intent: Default::default(),
             steer_turn: None,
         };
-        turns.dispatch(SESSION, &prompt, 10, &mut out).unwrap();
+        turns.dispatch(1, SESSION, &prompt, 10, &mut out).unwrap();
         assert_eq!(turns.prompt_turn("one"), Some(1));
         assert_eq!(out.outbound.len(), 1);
         let command: Value = serde_json::from_slice(&out.outbound[0].bytes).unwrap();
@@ -596,10 +625,10 @@ mod tests {
         for receipt_first in [true, false] {
             let (mut turns, sdk) = started();
             let mut out = Effects::default();
-            turns.interrupt(&mut out).unwrap();
+            turns.interrupt(1, &mut out).unwrap();
             let mut turns: Turns =
                 serde_json::from_value(serde_json::to_value(turns).unwrap()).unwrap();
-            assert!(turns.interrupt(&mut out).is_err());
+            assert!(turns.interrupt(1, &mut out).is_err());
             assert_eq!(out.outbound.len(), 1);
             assert_eq!(out.outbound[0].kind, OutboundKind::Cancel);
             if receipt_first {
@@ -635,7 +664,7 @@ mod tests {
     fn interrupt_misses_the_queued_prompt() {
         let (mut turns, sdk) = started();
         let mut out = Effects::default();
-        turns.interrupt(&mut out).unwrap();
+        turns.interrupt(1, &mut out).unwrap();
         turns
             .receipt(false, Some(std::slice::from_ref(&sdk)), &mut out)
             .unwrap();
@@ -646,7 +675,7 @@ mod tests {
             matches!(&out.events[..], [Event::Notice{kind: NoticeKind::Warning, text}] if text.contains("this prompt"))
         );
         assert_eq!(turns.prompt_turn("one"), Some(1));
-        assert!(turns.interrupt(&mut out).unwrap_err().contains("Stop"));
+        assert!(turns.interrupt(1, &mut out).unwrap_err().contains("Stop"));
         assert_eq!(out.outbound.len(), 1);
         let mut reply = result(1);
         reply["user_message_uuid"] = json!(sdk);
@@ -666,7 +695,7 @@ mod tests {
     fn interrupt_during_an_older_receipt() {
         let (mut turns, sdk) = started();
         let mut out = Effects::observed(100);
-        turns.interrupt(&mut out).unwrap();
+        turns.interrupt(1, &mut out).unwrap();
         let mut reply = result(0);
         reply["user_message_uuid"] = json!(sdk);
         turns.observe(&reply, SESSION, &mut out).unwrap();
@@ -678,18 +707,23 @@ mod tests {
             )
             .unwrap();
         assert_eq!(turns.active().unwrap().turn, 2);
-        assert!(turns.interrupt(&mut out).unwrap_err().contains("previous"));
+        assert!(
+            turns
+                .interrupt(1, &mut out)
+                .unwrap_err()
+                .contains("previous")
+        );
         assert_eq!(out.outbound.len(), 1);
         // A mandatory containment interrupt on that second turn
         // cannot wait for the older receipt.
         let mut conflict: Turns =
             serde_json::from_value(serde_json::to_value(&turns).unwrap()).unwrap();
         let mut stop = Effects::default();
-        conflict.fail(true, &mut stop);
+        conflict.fail(1, true, &mut stop);
         assert_eq!(stop.outbound.len(), 1);
         assert_eq!(stop.outbound[0].kind, OutboundKind::Cancel);
         turns.receipt(false, Some(&[]), &mut out).unwrap();
-        turns.interrupt(&mut out).unwrap();
+        turns.interrupt(1, &mut out).unwrap();
         assert_eq!(out.outbound.len(), 2);
     }
 

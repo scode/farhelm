@@ -209,6 +209,7 @@ pub(super) fn check_target(plan: &LaunchPlan) -> Result<(), &'static str> {
 impl Setup {
     /// Resolve the SDK only at the global root found during readiness.
     pub(super) fn begin(
+        adapter: u8,
         plan: &LaunchPlan,
         root: &str,
         now_ms: u64,
@@ -220,7 +221,7 @@ impl Setup {
             cwd: &plan.cwd,
             resume: plan.conversation.as_deref(),
         }
-        .send(out, OutboundKind::Protocol)
+        .send(adapter, out, OutboundKind::Protocol)
         .map_err(|_| TOO_LARGE)?;
         Ok(Self::Loading {
             deadline_ms: now_ms.saturating_add(INITIALIZE_MS),
@@ -230,10 +231,12 @@ impl Setup {
     /// Consume a setup reply exactly once. The caller must fail the run
     /// on error. Async notifications and callbacks go to the driver even
     /// during setup and cannot satisfy a pending operation. The driver
-    /// tracks clear availability from catalog and commands_changed in
+    /// tracks built-in commands from catalog and commands_changed in
     /// arrival order, including while the mode switch is outstanding.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn advance(
         self,
+        adapter: u8,
         frame: Frame,
         plan: &LaunchPlan,
         cli: &str,
@@ -245,7 +248,7 @@ impl Setup {
             (Self::Loading { .. }, reply) => {
                 loaded(plan, &reply)?;
                 open(plan, cli, session)?
-                    .send(out, OutboundKind::Protocol)
+                    .send(adapter, out, OutboundKind::Protocol)
                     .map_err(|_| TOO_LARGE)?;
                 Ok(Self::Opening {
                     deadline_ms: now_ms.saturating_add(OPEN_MS),
@@ -272,7 +275,7 @@ impl Setup {
                     return Ok(Self::Ready { model });
                 }
                 Command::Auto
-                    .send(out, OutboundKind::Protocol)
+                    .send(adapter, out, OutboundKind::Protocol)
                     .map_err(|_| TOO_LARGE)?;
                 Ok(Self::CheckingAuto { deadline_ms, model })
             }
@@ -308,7 +311,7 @@ mod tests {
 
     /// Decode the same frames the adapter writes, including absent fields.
     fn reply(value: Value) -> Frame {
-        super::super::wire::decode(value.to_string().as_bytes()).unwrap()
+        super::super::wire::decode(1, value.to_string().as_bytes()).unwrap()
     }
 
     /// A setup step may send one protocol operation and no user input.
@@ -329,7 +332,7 @@ mod tests {
             ..fixture_plan()
         };
         let mut out = Effects::default();
-        let load = Setup::begin(&plan, "/global", 42, &mut out).unwrap();
+        let load = Setup::begin(1, &plan, "/global", 42, &mut out).unwrap();
         assert_eq!(
             load,
             Setup::Loading {
@@ -342,6 +345,7 @@ mod tests {
         );
         let opening = load
             .advance(
+                1,
                 reply(json!({"v":1,"type":"loaded","version":"0.3.355"})),
                 &plan,
                 "/bin/claude",
@@ -386,7 +390,7 @@ mod tests {
             "models":[{"value":"default","resolvedModel":"m","supportsAutoMode":true,"supportedEffortLevels":["high"]}]
         }));
         let checking = opening
-            .advance(catalog, &plan, "/bin/claude", ID, 110_000, &mut out)
+            .advance(1, catalog, &plan, "/bin/claude", ID, 110_000, &mut out)
             .unwrap();
         assert_eq!(take(&mut out), json!({"v":1,"op":"auto"}));
         assert!(matches!(
@@ -405,6 +409,7 @@ mod tests {
             let restored: Setup =
                 serde_json::from_value(serde_json::to_value(&checking).unwrap()).unwrap();
             let result = restored.advance(
+                1,
                 Frame::Mode {
                     mode: mode.map(str::to_owned),
                     refused,
@@ -511,9 +516,10 @@ mod tests {
             (Some("other"), Some(plan.cwd.as_str())),
             (Some(ID), Some(plan.cwd.as_str())),
         ] {
-            let load = Setup::begin(&plan, "/global", 1, &mut out).unwrap();
+            let load = Setup::begin(1, &plan, "/global", 1, &mut out).unwrap();
             assert_eq!(take(&mut out)["resume"], ID);
             let result = load.advance(
+                1,
                 reply(
                     json!({"v":1,"type":"loaded","version":"0.3.354","session":session,"cwd":cwd}),
                 ),
@@ -543,7 +549,7 @@ mod tests {
             }));
             let ready = result
                 .unwrap()
-                .advance(catalog, &plan, "/cli", ID, 90_000, &mut out)
+                .advance(1, catalog, &plan, "/cli", ID, 90_000, &mut out)
                 .unwrap();
             assert_eq!(ready, Setup::Ready { model: "m".into() });
             assert!(out.outbound.is_empty());
@@ -564,7 +570,10 @@ mod tests {
             conversation: Some(ID.into()),
             ..plan.clone()
         };
-        assert_eq!(Setup::begin(&named, "/global", 1, &mut out), Err(HISTORY));
+        assert_eq!(
+            Setup::begin(1, &named, "/global", 1, &mut out),
+            Err(HISTORY)
+        );
         for (reason, error) in [
             ("missing", SDK),
             ("invalid", LOAD),
@@ -588,6 +597,7 @@ mod tests {
         ] {
             assert_eq!(
                 Setup::Opening { deadline_ms: 100 }.advance(
+                    1,
                     Frame::OpenFailed { reason },
                     &plan,
                     "/cli",
@@ -617,6 +627,9 @@ mod tests {
             (Some("2.1.354"), HOOKS),
         ] {
             let frame = Frame::Catalog {
+                compact: false,
+                summary: false,
+                counts: Default::default(),
                 hooks: false,
                 active: None,
                 version: version.map(str::to_owned),
@@ -624,12 +637,14 @@ mod tests {
                 clear: false,
             };
             assert_eq!(
-                Setup::Opening { deadline_ms: 100 }.advance(frame, &plan, "/cli", ID, 50, &mut out),
+                Setup::Opening { deadline_ms: 100 }
+                    .advance(1, frame, &plan, "/cli", ID, 50, &mut out),
                 Err(error)
             );
         }
         assert_eq!(
             Setup::Opening { deadline_ms: 100 }.advance(
+                1,
                 Frame::Mode {
                     mode: Some("auto".into()),
                     refused: false

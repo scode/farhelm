@@ -5,6 +5,10 @@ cited rule; nothing here is a current rule.
 
 ## Manual compaction
 
+- 2026-12-31 (R-KJKNC, R-ACCKR) The maintainer approved a separate built-in action and ongoing Claude context readings.
+  A summary on the same Query can measure the effective window without another model turn. Literal prompts still use
+  client_composed.
+
 - 2026-12-31 (R-BED4Q, R-GB1W8) The maintainer approved one estimate after manual compaction. Codex 0.180.0 recomputes
   it after installing the replacement history. A synthetic fill can report an increment below the window, so the counts
   alone cannot identify a replacement. Keep the item and turn boundaries as evidence.

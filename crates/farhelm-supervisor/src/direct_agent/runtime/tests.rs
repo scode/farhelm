@@ -12114,6 +12114,7 @@ fn a_clear_stays_ready_unless_it_fails_the_run() {
 
 // ---- Real hosts ---------------------------------------------------------------------
 
+mod claude;
 pub(crate) mod codex;
 
 /// A tiny ACP agent in POSIX sh: it answers the handshake and opening
@@ -14483,11 +14484,13 @@ async fn format_sixteen_claude_golden_checkpoints_are_adopted() {
 }
 
 /// An adopted Claude v1 host must finish its original startup and turn
-/// even when its supervisor understands manual compaction.
+/// even when its supervisor understands manual compaction. A v2 host
+/// must keep its reading and finish a compaction already under way.
 #[tokio::test(flavor = "multi_thread")]
 async fn format_seventeen_claude_golden_checkpoints_are_adopted() {
     adopts_claude_startup(17).await;
     adopts_claude_active_turn(17).await;
+    claude::adopts_compact_goldens().await;
 }
 
 /// The initial checkpoint still owes the host one Load. The opening

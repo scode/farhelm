@@ -21,6 +21,8 @@ const INVALID: &str = "Couldn't check Claude on the session host. Check that the
 const NPM: &str =
     "Couldn't find the global npm installation. Install Node.js with npm on the session host.";
 
+/// Probe the adapter selected for fresh launches. An adopted Query
+/// already has its installation paths and wire version.
 /// Keep launch input, policy and instructions off the readiness pipe.
 /// The caller supplies the terminating newline.
 pub(super) fn request(plan: &LaunchPlan) -> Result<String, &'static str> {
@@ -213,7 +215,7 @@ mod tests {
             printf '%s\n' "$2"
             printf '%s' "$3"
         "#;
-        let ready = json!({"v":1,"type":"ready","node":"26.0.0","root":"/global","cli":"/bin/claude","cliVersion":"2.1.354","version":"0.3.354"}).to_string();
+        let ready = json!({"v":2,"type":"ready","node":"26.0.0","root":"/global","cli":"/bin/claude","cliVersion":"2.1.354","version":"0.3.354"}).to_string();
         let at_limit = OUTPUT_CAP - ready.len() - 2; // NUL marker and final LF
         for (banner, extra, accepted) in [
             (6, "", true),
@@ -345,7 +347,7 @@ mod tests {
             conversation: None,
             ..fixture_plan()
         };
-        let mut reply = json!({"v":1,"type":"ready","node":"26.0.0","root":"/global","cli":"/bin/claude","cliVersion":"2.1.354","version":"0.3.354"});
+        let mut reply = json!({"v":2,"type":"ready","node":"26.0.0","root":"/global","cli":"/bin/claude","cliVersion":"2.1.354","version":"0.3.354"});
         let line = |v: &serde_json::Value| format!("{v}\n").into_bytes();
         let expected = Installation {
             cli: "/bin/claude".into(),
@@ -353,7 +355,7 @@ mod tests {
         };
         assert_eq!(
             request(&plan).unwrap(),
-            json!({"v":1,"op":"probe","cwd":plan.cwd}).to_string()
+            json!({"v":2,"op":"probe","cwd":plan.cwd}).to_string()
         );
         assert_eq!(check(&plan, &line(&reply)).unwrap(), expected);
         let id = "fe5fd204-e759-400a-a199-2885efa28917";
@@ -362,7 +364,7 @@ mod tests {
         plan.restart = true;
         assert_eq!(
             request(&plan).unwrap(),
-            json!({"v":1,"op":"probe","cwd":plan.cwd,"resume":id}).to_string()
+            json!({"v":2,"op":"probe","cwd":plan.cwd,"resume":id}).to_string()
         );
         assert!(check(&plan, &line(&reply)).is_err());
         reply["session"] = id.into();
@@ -398,7 +400,7 @@ mod tests {
             ("path_entry:99999999999999999", INVALID),
             ("claude", setup::CLI),
         ] {
-            let unavailable = json!({"v":1,"type":"unavailable","reason":reason});
+            let unavailable = json!({"v":2,"type":"unavailable","reason":reason});
             assert_eq!(check(&plan, &line(&unavailable)), Err(error.into()));
         }
         assert_eq!(
@@ -408,7 +410,7 @@ mod tests {
         assert_eq!(
             check(
                 &plan,
-                b"{\"v\":1,\"type\":\"unavailable\",\"reason\":\"private\"}\n"
+                b"{\"v\":2,\"type\":\"unavailable\",\"reason\":\"private\"}\n"
             ),
             Err(INVALID.into())
         );
