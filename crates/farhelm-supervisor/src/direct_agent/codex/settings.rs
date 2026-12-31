@@ -13,7 +13,7 @@
 //! the loss of the old reading in the same metadata replacement.
 
 use farhelm_proto::direct_agent::{
-    ConfigCategory, ConfigChoice, ConfigOption, ContextUsage, DIRECT_AGENT_MAX_LIST,
+    ConfigCategory, ConfigChoice, ConfigOption, ContextSource, ContextUsage, DIRECT_AGENT_MAX_LIST,
     DirectAgentOutput, MidTurnBehavior, ModeInfo, NoticeKind, SelectionPhase, SessionMeta,
     UnverifiedSelection,
 };
@@ -217,32 +217,48 @@ fn context_pair(used: &Value, size: &Value) -> Option<ContextUsage> {
     )
 }
 
-/// Freeze the two field names independently of the viewer protocol.
+/// Freeze the pair and estimate tag independently of the viewer protocol.
 /// A damaged reading costs only the meter, never the session. Zero
 /// usage can't have come from a call with positive input.
-mod saved_context {
+pub(super) mod saved_context {
     use super::*;
 
-    /// Keep format 13 independent of any future additions to ContextUsage.
-    pub(super) fn serialize<S: serde::Serializer>(
+    /// Keep the format 13 shape for ordinary readings, including
+    /// after the operation which produced an estimate has retired.
+    pub(in crate::direct_agent::codex) fn serialize<S: serde::Serializer>(
         context: &Option<ContextUsage>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         context
-            .map(|pair| json!({"used":pair.used,"size":pair.size}))
+            .map(|pair| {
+                let mut value = json!({"used":pair.used,"size":pair.size});
+                if pair.source == ContextSource::CodexEstimate {
+                    value["source"] = json!("codex_estimate");
+                }
+                value
+            })
             .serialize(serializer)
     }
 
-    /// Accept only the exact object a format 13 writer can produce.
+    /// Accept only the exact object a format 13 or 17 writer can produce.
     /// In particular, don't decode positional arrays as field pairs.
-    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+    pub(in crate::direct_agent::codex) fn deserialize<'de, D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<ContextUsage>, D::Error> {
         let value = Value::deserialize(deserializer)?;
         Ok(value
             .as_object()
-            .filter(|fields| fields.len() == 2)
-            .and_then(|_| context_pair(&value["used"], &value["size"]))
+            .and_then(|fields| {
+                let mut pair = context_pair(&value["used"], &value["size"])?;
+                match fields.len() {
+                    2 => {}
+                    3 if value["source"] == "codex_estimate" => {
+                        pair.source = ContextSource::CodexEstimate
+                    }
+                    _ => return None,
+                }
+                Some(pair)
+            })
             .filter(|pair| pair.used > 0))
     }
 }
@@ -254,6 +270,10 @@ mod saved_context {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Settings {
+    /// Include the operation in every full replacement, even a settings
+    /// notification interleaved with the compaction item.
+    #[serde(default, skip_serializing_if = "super::compact::State::empty")]
+    pub(super) compact: super::compact::State,
     models: Vec<Model>,
     pages: usize,
     cursor: Option<String>,
@@ -289,8 +309,8 @@ pub(super) struct Settings {
 }
 
 impl Settings {
-    /// The frozen format 11 opening has no settings block until
-    /// the first model discovery request changes this state.
+    /// Keep legacy openings byte-compatible. On newer hosts the
+    /// responder can establish capability evidence before model discovery.
     pub(super) fn is_default(&self) -> bool {
         self == &Self::default()
     }
@@ -299,6 +319,11 @@ impl Settings {
     /// clear. A change already sent still belongs to this thread.
     pub(super) fn awaiting_confirmation(&self) -> bool {
         self.sent.is_some()
+    }
+
+    /// Compact has no way to apply an unsent model or effort.
+    pub(super) fn has_choice(&self) -> bool {
+        self.pending.is_some() || self.awaiting_confirmation() || self.unverified.is_some()
     }
 
     /// Keep partial pages private until the last cursor arrives. An ambiguous
@@ -534,6 +559,7 @@ impl Settings {
     /// those won't take effect until the turn ends.
     fn set_active(&mut self, pair: Pair) {
         if self.reroute.is_none() && pair.model != self.active.model {
+            self.compact.invalidate();
             self.context = None;
         }
         self.active = pair;
@@ -839,7 +865,7 @@ impl Settings {
     }
 
     /// Keep live updates identical to a viewer's reattachment snapshot.
-    fn publish(&self, steer: bool, out: &mut Effects) {
+    pub(super) fn publish(&self, steer: bool, out: &mut Effects) {
         out.event(DirectAgentOutput::SessionMetaUpdated(self.meta(steer)));
     }
 
@@ -848,6 +874,8 @@ impl Settings {
     /// default effort in its picker row.
     pub(super) fn meta(&self, steer: bool) -> SessionMeta {
         let mut meta = SessionMeta {
+            compact_supported: self.compact.supported(),
+            compact: self.compact.operation.clone(),
             context: self.context,
             mid_turn_behavior: MidTurnBehavior::Steer,
             audio_supported: self.supports_audio(steer),

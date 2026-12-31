@@ -18,6 +18,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Context after compaction
 
+- 2026-12-31 (R-K9N6P) The maintainer approved using the public Codex implementation to interpret recomputed usage for
+  display. The exception covers the estimate and its ordering during a verified manual compaction. It does not authorize
+  new control interfaces.
+
 - 2026-12-31 (R-KYVNC, R-QHC43, R-G9FHQ, R-ATSYP, R-H7VBZ, R-YC4WY, R-0STE1, R-P2FZ3, R-3VV6W, R-KAMR0, R-8XZ82) The
   maintainer chose a separate manual action. Sending the same characters to an agent must remain possible. Compaction
   can cost tokens, so a highlight the user has yet to see cannot start it. Keep drafts editable and pause sends only in

@@ -94,8 +94,9 @@ maps them onto replies.
 - R-K16QN: `last_activity_at` starts at the session's creation time and is restored verbatim on supervisor restart.
 - R-R1Z4Y: A sample dates activity when it reads working (from change counting only on an actual change, outside a
   resize's redraw and a Restart's startup) or when waiting begins. A question that stays on screen and an idle reading
-  never do. A directly integrated agent dates turn starts, live work, questions and turn ends. Restart startup and a
-  turn cut short by the run ending while the supervisor was away do not count (detail).
+  never do. A directly integrated agent dates turn starts, live work, questions and turn ends. Count manual compaction
+  progress and completion, never just the context reading. Restart startup and a turn cut short by the run ending while
+  the supervisor was away do not count (detail).
 - R-MENA7: As with work starts, the first sample that establishes a run's baseline never dates activity.
 - R-RRR6Z: The one-minute quantum limits only the periodic flush of ongoing work. A hinting sample (a status change, a
   work start, a permission or trust change, the end of a Restart's settling), the first activity after input ended that
@@ -480,16 +481,17 @@ question that stays on screen does not refresh it, and idle never does.
 
 A directly integrated agent dates its activity when a sent prompt starts or splits a turn. A prompt queued behind
 startup, a turn or a question counts only when it goes out. A live line counts while the agent has a turn open and isn't
-waiting for the user, when it ends the turn and when it asks something. Lines while it starts count too, except in a
-restarted run, whose startup and conversation reload date nothing. A line while a question stays unanswered, or while
+waiting for the user, when it ends the turn and when it asks something. Live progress on a manual compaction and its
+command result count as work. A refusal or a context reading alone does not. Lines while it starts count too, except in
+a restarted run, whose startup and conversation reload date nothing. A line while a question stays unanswered, or while
 the agent is at rest (the reply to a changed model, a usage update), does not. The ticker holds and publishes this time
 as it does a sampled screen's (R-RRR6Z).
 
 A line that was already in the agent host's journal when the supervisor connected (after a supervisor restart, a lost
 connection, or output it had left waiting, `crates/farhelm-supervisor/src/direct_agent`, R-PS4ZX) carries no time of its
-own. It keeps the saved time unless a turn ended while its run went on or a queued prompt went out as Farhelm read it.
-That counts when read, so finished work shows as unseen. A turn cut short by an exit or a broken protocol keeps the
-saved time.
+own. It keeps the saved time unless a turn or manual compaction ended while its run went on or a queued prompt went out
+as Farhelm read it. That counts when read, so finished work shows as unseen. A turn cut short by an exit or a broken
+protocol keeps the saved time.
 
 The following gaps are accepted. The age of finished work counts from when Farhelm read it, even when Farhelm had read
 the end once before but hadn't saved it yet. A question asked in that time shows an age from before it was asked, and a
@@ -497,6 +499,7 @@ session already marked seen can stay so. A turn still open after those lines kee
 line or a prompt that splits it, or for good if its process ends first.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests/codex.rs::codex_compact_dates_the_item_and_the_replayed_result,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::replay_dates_an_unterminated_turn_result_but_not_a_protocol_break,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::dispatch_dates_a_turn_even_when_it_splits_another,
 test:crates/farhelm-supervisor/src/service/ticker.rs::work_starts_and_activity_dates_follow_the_reading_transitions,

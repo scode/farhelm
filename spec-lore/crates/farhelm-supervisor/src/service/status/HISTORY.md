@@ -2,6 +2,11 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Manual compaction
+
+- 2026-12-31 (R-R1Z4Y) A manual summary is work even when the agent never opens a turn. Date the command result
+  independently of the optional usage reading so a late estimate cannot make a seen session look new.
+
 ## OMP reporter notices
 
 - 2026-12-27 (R-KK4K6, R-KX083, R-EZETZ) Restoring an older database can lose the record of a newer launch's reporter.

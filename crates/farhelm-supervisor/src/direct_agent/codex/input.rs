@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::super::{
+    driver::CompactActivity,
     prompts::{PromptIntent, PromptQueue, PromptState, QueuedPrompt},
     transcript::fits_stream_id,
 };
@@ -533,7 +534,8 @@ impl CodexDriver {
     }
 
     /// Unsolicited turns get controls and a clock too, without any
-    /// suggestion that Codex has taken a queued prompt.
+    /// suggestion that Codex has taken a queued prompt. A manual
+    /// compact uses the same local ID for request ownership only.
     fn begin_turn(
         &mut self,
         prompt: Option<String>,
@@ -555,6 +557,16 @@ impl CodexDriver {
             candidate_at: None,
             successor: None,
         });
+        // A compact still has a real Codex turn (and can ask for
+        // permissions). Its viewer lifecycle lives in SessionMeta.
+        if self.settings.compact.covers_turn() {
+            return;
+        }
+        // Keep a refusal produced by this very line. It belongs to the
+        // current update even though the line opened an unrelated turn.
+        if !self.settings.compact.running() && !out.compact_withdrawable {
+            self.settings.compact.clear_result();
+        }
         out.event(Event::TurnStarted {
             turn: number,
             started_at_ms,
@@ -632,6 +644,9 @@ impl CodexDriver {
         let prompt = submission.prompt;
         if accepted {
             self.confirmed = true;
+            if self.settings.compact.confirm() {
+                self.settings.publish(true, out);
+            }
             out.read_prompts.push(prompt.id().to_owned());
             out.event(prompt.echo());
             if steer {
@@ -806,6 +821,7 @@ impl CodexDriver {
         let reason = match turn["status"].as_str() {
             Some("completed") => StopReason::EndTurn,
             Some("interrupted") => StopReason::Cancelled,
+            Some("failed") if self.settings.compact.covers_turn() => StopReason::Error,
             Some("failed") => {
                 out.notice(
                     NoticeKind::Error,
@@ -830,6 +846,12 @@ impl CodexDriver {
             }
         } else {
             self.end_turn(reason, out.event_time, out);
+            // Recovery can prove completion too, but after a gap
+            // the item evidence is necessarily incomplete.
+            if let Some(status) = self.settings.compact.outcome(turn) {
+                out.compact_activity = Some(CompactActivity::Finished);
+                self.finish_compact(status, out);
+            }
             self.switch_completed(now_ms, out);
             self.release(now_ms, out);
         }
@@ -895,6 +917,9 @@ impl CodexDriver {
         self.active_turn = None;
         let turn = self.input.turn.take()?;
         self.input.refuse_steers(turn.number, out);
+        if self.settings.compact.covers_turn() {
+            return Some(turn);
+        }
         out.event(Event::TurnFinished {
             turn: turn.number,
             stop_reason: reason,
@@ -964,7 +989,7 @@ impl CodexDriver {
                 }
                 return Ok(());
             }
-            // A pending clear or a manual compact has no turn to stop here.
+            // The driver routes clear and compact by operation ID.
             StopTarget::Pending { .. } | StopTarget::Compact { .. } => return Ok(()),
         };
         if self.input.turn.as_ref().is_none_or(|t| {
@@ -1055,7 +1080,11 @@ impl CodexDriver {
             self.input.changed(None, out);
         }
         self.input.retry_ms = None;
-        if let Some(turn) = self.input.turn.take() {
+        // Compact can still be pending beside a turn that began before
+        // its delivery. The viewer saw that turn start, so close it.
+        if let Some(turn) = self.input.turn.take()
+            && !self.settings.compact.covers_turn()
+        {
             out.event(Event::TurnFinished {
                 turn: turn.number,
                 stop_reason: StopReason::Cancelled,

@@ -394,6 +394,12 @@ impl Live {
         self.exclude_env = sandbox["excludeTmpdirEnvVar"].as_bool().unwrap_or(true);
     }
 
+    /// A staged permission belongs to the next prompt. Compact also
+    /// waits for a known policy if a previous report was lost.
+    pub(super) fn has_choice(&self) -> bool {
+        self.pick.is_some() || self.uncertain()
+    }
+
     pub(super) fn restores(&self, plan: &LaunchPlan) -> bool {
         // Clearing a staged restriction can expose the launch policy
         // even when no override has reached the server yet.

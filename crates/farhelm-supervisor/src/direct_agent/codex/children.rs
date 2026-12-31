@@ -702,6 +702,12 @@ impl Roster {
         (workers + commands) as u32
     }
 
+    /// Unlike a pending child read, a lost spawn cannot be ruled out
+    /// on this stream. Even a Clear leaves older workers running.
+    pub(super) fn lost_coverage(&self) -> bool {
+        self.lost
+    }
+
     /// Incomplete observation blocks automatic suspension without claiming a worker is running.
     pub(super) fn incomplete(&self) -> bool {
         self.lost

@@ -204,9 +204,25 @@ pub(crate) struct Outbound {
     pub(crate) client_user_message_id: Option<String>,
 }
 
+/// Manual compaction has no visible turn. Tell the activity sampler
+/// which lines advance the command, independently of changes to the
+/// viewer's metadata. Only a result counts during replay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CompactActivity {
+    Progress,
+    Finished,
+}
+
 /// The observation time supplied to one driver step and what it produced, in order.
 #[derive(Debug, Default)]
 pub(crate) struct Effects {
+    /// Evidence from this line only. The sampler consumes it even
+    /// when there are no messages or events for the runtime to apply.
+    pub(crate) compact_activity: Option<CompactActivity>,
+    /// An output line can predate a write that the host already owns.
+    /// Only the runtime knows whether it can still withdraw the command.
+    /// This is input to the driver, like the previous text and event time.
+    pub(crate) compact_withdrawable: bool,
     /// Unix milliseconds for a live observation. The agent host's output
     /// records carry no timestamps (R-BEYC2), and a driver replaying conversation history must
     /// clear this even when the runtime read the line live. The separate
@@ -351,6 +367,8 @@ impl Effects {
     /// Whether the step produced nothing for the runtime to apply.
     pub(crate) fn is_empty(&self) -> bool {
         let Effects {
+            compact_activity: _,
+            compact_withdrawable: _,
             event_time: _,
             previous_text: _,
             outbound,
@@ -422,7 +440,7 @@ pub(crate) enum DriverPhase {
 
 /// What the agent has open, without building a [`DriverView`]. The runtime
 /// compares it around each line, and around lost output, to tell whether the
-/// agent did something ([`super::runtime`]'s `date_activity`, R-R1Z4Y).
+/// agent did something ([`super::runtime`]'s `apply_output`, R-R1Z4Y).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OpenWork {
     /// The open turn's number, which no two turns of a run share.

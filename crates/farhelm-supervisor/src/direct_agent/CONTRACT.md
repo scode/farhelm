@@ -759,17 +759,21 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   Uncontinuable runs capture nothing new and withdraw Restart of that launch. Unusable or >128 B opening IDs, a resume
   or load answered with another conversation, and a protocol version other than 1 fail (superseded changes and answer
   order in detail).
+- R-BED4Q: On a confirmed idle Codex root with live support and no active or unknown goal, use thread/compact/start
+  once. An empty reply acknowledges the request. Only the matching compaction item and successful turn can establish
+  completion. Withhold estimates on ambiguous evidence (R-GB1W8).
 - R-GB1W8: Codex keeps client and server IDs separate and fails on ambiguous messages or unanswered setup requests. Keep
   routine MCP startup quiet. Show failures once per attempt and root warnings safely. For unknown root updates give one
-  compatibility notice and log only a safe method identifier (detail). Codex accepts only a consistent latest-call
-  breakdown for the confirmed root's active turn and known effective model, as a display proxy (R-K9N6P, exclusions,
-  resets and recovery in detail). On ACP mark each non-text reply or thought part in place. Show one dim notice each for
-  unreadable tool IDs, non-text user messages and other unknown updates. Log distinct kinds as safe identifiers within
-  the diagnostic limit (detail). Show banners before the initialize reply as startup output and reset the warning count
-  on that reply. Unhandled requests are refused (except under a waiting request's ID, R-FW5K0), and non-protocol output
-  is noticed a few times then skipped, though a broken JSON line can count as lost output, which is always noticed, or
-  make later permission requests be cancelled (R-2G0T3; detail). Consume session info and usage quietly. Keep only valid
-  context for the current ready run, conversation and model (validation and resets in detail).
+  compatibility notice and log only a safe method identifier (detail). Except for one recomputed estimate during manual
+  compaction (R-BED4Q), Codex accepts only a consistent latest-call breakdown for the confirmed root's active turn and
+  known effective model, as a display proxy (R-K9N6P, exclusions, resets and recovery in detail). On ACP mark each
+  non-text reply or thought part in place. Show one dim notice each for unreadable tool IDs, non-text user messages and
+  other unknown updates. Log distinct kinds as safe identifiers within the diagnostic limit (detail). Show banners
+  before the initialize reply as startup output and reset the warning count on that reply. Unhandled requests are
+  refused (except under a waiting request's ID, R-FW5K0), and non-protocol output is noticed a few times then skipped,
+  though a broken JSON line can count as lost output, which is always noticed, or make later permission requests be
+  cancelled (R-2G0T3; detail). Consume session info and usage quietly. Keep only valid context for the current ready
+  run, conversation and model (validation and resets in detail).
 - R-FW5K0: Claude root questions need unique texts and never take generic Allow (supported shapes in detail). Codex root
   forms require explicit submission and can be nonblocking. Refuse secret or ambiguous questions. On a connection that
   was offered ACP forms, hold each form of the open turn for the user and answer its request exactly once, in the
@@ -2420,6 +2424,45 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_restart_whose_agent_cannot_con
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_continues_none_refusal_names_the_kept_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_initial_prompt_sent_at_opening_starts_its_turn_now
 
+### R-BED4Q: Manual compaction on Codex
+
+Require the public app-server RPC, a live initialize response identifying the responder and platform and a confirmed
+root. Never infer support from an older checkpoint. On resume read the current goal. An active or unknown goal can start
+work independently, so withhold the action. Recheck the current root, model, unconsumed choices, requests and background
+work at admission (R-KYVNC).
+
+Send one thread/compact/start naming that root. The empty result acknowledges dispatch only. Require a new dedicated
+turn/started, a contextCompaction item start and completion with the same ID in that turn and its successful
+turn/completed. Keep internal turn ownership for Stop and real requests. Never add a prompt or an empty turn marker. A
+method refusal withdraws support. A turn can start before the acknowledgment. Require both before declaring success.
+Bound the wait for acknowledgment to a minute and the whole operation to thirty minutes. If Codex fails to settle by the
+deadline, report uncertainty and end the protocol rather than permit a competing prompt on an unknown turn. Never retry
+the action.
+
+Only withdraw a command that is still in the supervisor's hands. Output from before delivery can invalidate a reading
+without proving that the host can drop the write. Never attribute a turn known to precede dispatch to the compaction or
+interrupt it on the compaction's Stop. A Stop naming that turn still interrupts it (R-HCKBW). The compaction's Stop
+remains available once it is positively identified, even after losing the estimate. An interruption after the item
+completed can come after replacement. Treat it as uncertain.
+
+Use the host's saved input position and the RPC, operation, item and turn identities to follow the same operation across
+supervisor replacement. Replay available evidence before enforcing deadlines. Never submit a second request on adoption.
+
+enforced_by: test:codex/tests/compact.rs::compaction_notifications_can_precede_acceptance,
+test:codex/tests/compact.rs::stop_survives_lost_compaction_outcome,
+test:codex/tests/compact.rs::recovery_to_idle_releases_compaction_without_inventing_success,
+test:codex/tests/compact.rs::recovered_item_authorizes_only_stop,
+test:codex/tests/compact.rs::two_compaction_items_do_not_publish_an_estimate,
+test:codex/tests/compact.rs::earlier_work_cannot_settle_or_receive_compact_stop,
+test:codex/tests/compact.rs::compaction_does_not_hide_the_end_of_an_earlier_turn,
+test:codex/tests/compact.rs::a_refusal_beside_an_earlier_turn_ends_only_the_compaction,
+test:runtime/tests/codex.rs::a_turn_stop_reaches_only_work_beside_the_compaction,
+test:runtime/tests.rs::only_local_compacts_are_withdrawable,
+test:codex/tests/compact.rs::compaction_requires_a_live_idle_root,
+test:codex/tests/compact.rs::compaction_stop_and_timeout_do_not_retry,
+test:codex/tests/compact.rs::compact_refusal_withdraws_live_support,
+test:runtime/tests/codex.rs::codex_adopts_compaction_at_each_boundary
+
 ### R-GB1W8: Unknown updates and requests
 
 **Codex (Farhelm).** Each line holds one JSON-RPC message. Reject duplicate keys and ambiguous envelopes. Classify
@@ -2439,14 +2482,31 @@ Quietly consume status, name and token-usage reports. Accept context only from t
 outside gap recovery with an unambiguous effective model. Use the latest call's total and the window in the same report,
 both nonnegative signed 64-bit integers with a positive window at least as large as the count. Ignore invalid pairs. For
 a valid pair require positive input and nonnegative output counts for that call whose sum equals its total. Otherwise
-clear the reading, since a synthetic window fill can report only the increment. Suppress unchanged readings. Retain the
-reading across turns until R-3VV6W requires a reset or model attribution becomes uncertain. Keep a valid reading through
-supervisor updates when it fits, subject to the usual reset and size limits.
+clear the reading except for the manual estimate below, since a synthetic window fill can report only the increment.
+Suppress unchanged readings. Retain the reading across turns until R-3VV6W requires a reset or model attribution becomes
+uncertain. Keep a valid reading through supervisor updates when it fits, subject to the usual reset and size limits.
 
-Require explicit matching `threadId` and `turnId` in `thread/tokenUsage/updated`. Never buffer a report for later
-confirmation. Use `tokenUsage.last.totalTokens` and `tokenUsage.modelContextWindow` for display only (R-K9N6P). Check
-`last.inputTokens` plus `last.outputTokens` without signed 64-bit overflow. Cached input and reasoning already count
-toward those two fields. Accept decreases and window changes. Publishing metadata adds no activity of its own (R-R1Z4Y).
+Require explicit matching `threadId` and `turnId` in `thread/tokenUsage/updated`. Except for that manual estimate, never
+buffer a report for later confirmation. Use `tokenUsage.last.totalTokens` and `tokenUsage.modelContextWindow` for
+display only (R-K9N6P). Check `last.inputTokens` plus `last.outputTokens` without signed 64-bit overflow. Cached input
+and reasoning already count toward those two fields. Accept decreases and window changes. Publishing metadata adds no
+activity of its own (R-R1Z4Y).
+
+Stage a single recomputed estimate during a matching manual compaction item. Publish it only after that item and its
+dedicated root turn succeed. Drop it on any ambiguity. Require verified responder version 0.180.0 for this reading
+(R-K9N6P). Use a fresh thread's cliVersion or the responder version in initialize for display only. A resumed thread's
+creator version does not identify its responder.
+
+Require one report between item start and completion, on the same confirmed root, active turn, effective model and
+operation. Require positive signed 64-bit last.totalTokens within the same report's positive signed modelContextWindow
+and zero input, cached input, output, reasoning and any cache writes in last. Reject a missing or invalid cumulative
+count or one equal to the window. A synthetic increment can be smaller than the window. Never display the cumulative
+count. These checks alone cannot establish replacement. Require the full sequence in R-BED4Q. Withhold on overlap,
+multiple reports, stale IDs, failed or interrupted work, output loss, a gap, Stop, model change, clear, replacement or
+restart. Compare source as well as counts when suppressing repeats.
+
+This excludes a local summary call followed by a recomputation in the same item. It also excludes a recomputation whose
+cumulative count still equals the window after a previous overflow. Prefer no reading to a possible synthetic increment.
 
 Consume root `mcpServer/startupStatus/updated` reports of `starting` and `ready` silently. Neither adds activity of its
 own (ordinary live lines still count under R-R1Z4Y), adds a work row nor spends the compatibility notice. Forget any
@@ -2504,7 +2564,11 @@ waiting form it names (R-FW5K0). One that names anything else, a permission requ
 
 An unhandled request under the ID of one that still waits gets no refusal. It ends the session's protocol (R-FW5K0).
 
-enforced_by: test:codex/requests/tests.rs::unsupported_callbacks_get_their_own_negative_results,
+enforced_by: test:codex/tests/compact.rs::manual_compaction_publishes_one_verified_estimate,
+test:codex/tests/compact.rs::ambiguous_usage_never_supplies_an_estimate,
+test:codex/tests/compact.rs::uncertain_compaction_never_publishes_staged_context,
+test:codex/tests/compact.rs::output_loss_invalidates_a_staged_compaction,
+test:codex/requests/tests.rs::unsupported_callbacks_get_their_own_negative_results,
 test:acp/tests.rs::each_non_text_reply_or_thought_leaves_a_notice_in_place,
 test:acp/tests.rs::non_text_user_chunks_share_one_notice_across_load_and_live_updates,
 test:acp/tests.rs::legacy_content_keys_leave_one_notice_for_unknown_updates,
@@ -3349,7 +3413,8 @@ asked can return it to the editor. Viewers get the update only once a checkpoint
 aimed at the queue, or one aimed at a prompt still waiting that asks for no cancellation, sends the agent nothing. It is
 taken even while backpressure or an ended agent refuses other input.
 
-enforced_by: test:runtime/tests.rs::overdue_compact_never_reaches_handoff,
+enforced_by: test:runtime/tests/codex.rs::a_turn_stop_reaches_only_work_beside_the_compaction,
+test:runtime/tests.rs::overdue_compact_never_reaches_handoff,
 test:runtime/tests.rs::local_compact_refusal_reassigns_the_following_answer,
 test:runtime/tests.rs::withdrawing_unsent_compact_forgets_its_position,
 test:runtime/tests.rs::stopped_compact_preserves_only_host_owned_bytes,

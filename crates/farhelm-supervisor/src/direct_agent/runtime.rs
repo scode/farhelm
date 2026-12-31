@@ -209,8 +209,8 @@ use super::checkpoint::{
     MAX_STDERR_TAIL, Restored, RuntimeV1Out, Unreadable,
 };
 use super::driver::{
-    DirectAgentDriver, DriverPhase, Effects, LaunchPlan, OpenWork, OutboundKind, Rehydrate,
-    SessionEnd,
+    CompactActivity, DirectAgentDriver, DriverPhase, Effects, LaunchPlan, OpenWork, OutboundKind,
+    Rehydrate, SessionEnd,
 };
 use super::transcript::{
     Transcript, clamp_text, current_run_checkout_notices, current_run_warnings, fit_event,
@@ -1430,6 +1430,7 @@ impl Core {
         // A single host record can contain several replies. Each needs
         // its own position, stable even if replay splits the record.
         let unsent = start.map(|start| self.unsent_through(start));
+        out.compact_withdrawable = self.withdrawable_compact().is_some();
         out.previous_text = self
             .transcript
             .events()
@@ -1443,11 +1444,7 @@ impl Core {
             &mut out,
             self.offset,
         );
-        let live = self.reads_live();
-        self.apply(out, now_ms);
-        // After the effects: a line that breaks the protocol ends the turn
-        // only there (`Self::break_protocol`).
-        self.date_activity(live, before, now_ms);
+        self.apply_output(before, out, now_ms);
     }
 
     /// Move the activity time if a step of our own opened a new turn since
@@ -1462,15 +1459,16 @@ impl Core {
         }
     }
 
-    /// Move the activity time if this step of the agent's output counts
-    /// ([`line_dates_activity`]). Call it after the step's effects. Lost
-    /// output is such a step too: it can release a queued prompt and so end
-    /// the turn.
-    fn date_activity(&mut self, live: bool, before: Doing, now_ms: u64) {
+    /// Sample activity after applying output. A protocol break only
+    /// ends the turn in `apply`, and lost output can release a prompt.
+    fn apply_output(&mut self, before: Doing, out: Effects, now_ms: u64) {
+        let live = self.reads_live();
+        let compact = out.compact_activity;
+        self.apply(out, now_ms);
         // Stdout closes before we parse its unterminated final line.
         // A valid turn result there still counts. Only an exit or a
         // failed protocol proves the run cut the turn short (R-R1Z4Y).
-        if line_dates_activity(live, before, self.doing(), self.output_is_over()) {
+        if line_dates_activity(live, before, self.doing(), self.output_is_over(), compact) {
             self.last_activity_ms = self.last_activity_ms.max(now_ms);
         }
     }
@@ -1588,9 +1586,7 @@ impl Core {
         let unsent = self.unsent_through(to);
         let mut out = self.output_effects(now_ms);
         self.driver.on_gap(&unsent, &self.plan, now_ms, &mut out);
-        let live = self.reads_live();
-        self.apply(out, now_ms);
-        self.date_activity(live, before, now_ms);
+        self.apply_output(before, out, now_ms);
     }
 
     /// A stdout line from output position `start` was dropped for running
@@ -1605,9 +1601,7 @@ impl Core {
         let mut out = self.output_effects(now_ms);
         self.driver
             .on_dropped(head, &unsent, &self.plan, now_ms, &mut out);
-        let live = self.reads_live();
-        self.apply(out, now_ms);
-        self.date_activity(live, before, now_ms);
+        self.apply_output(before, out, now_ms);
     }
 
     /// The kinds of the messages the agent cannot have seen before output
@@ -2403,15 +2397,20 @@ impl Core {
                 }
                 // Only the runtime knows which side of take_input owns
                 // these bytes. An assigned position alone proves neither.
-                cancel_before_handoff = self.intents.iter().any(|intent| {
-                    intent.kind == OutboundKind::Compact && intent.delivery.waits_to_send()
-                });
+                cancel_before_handoff = self.withdrawable_compact().is_some();
             }
             DirectAgentInput::Stop {
                 target: StopTarget::Request { .. },
             }
             | DirectAgentInput::RespondPermission { .. }
             | DirectAgentInput::RespondQuestion { .. } => {}
+            // The view hides a turn the compaction owns, so a number that
+            // matches is other work the viewer saw begin (R-HCKBW). Only
+            // Codex shows both, and its interrupt names the turn, so it
+            // can't hit the compaction.
+            DirectAgentInput::Stop {
+                target: StopTarget::Turn { turn },
+            } if view.turn.as_ref().is_some_and(|open| open.turn == *turn) => {}
             DirectAgentInput::Stop { .. } if view.meta.compacting() => return Ok(()),
             _ if view.meta.compacting() => return Err("Wait for compaction to finish.".into()),
             DirectAgentInput::Compact {
@@ -2976,14 +2975,20 @@ impl Core {
         self.urgent = true;
     }
 
+    /// A line from before delivery doesn't establish ownership of the
+    /// write. Stop and a change of admission must use the same cutoff.
+    fn withdrawable_compact(&self) -> Option<usize> {
+        self.intents.iter().position(|intent| {
+            intent.kind == OutboundKind::Compact && intent.delivery.waits_to_send()
+        })
+    }
+
     /// A stop or a deadline can settle a compact while it still waits
     /// for its checkpoint. Drop only a write the host cannot own and
     /// reassign the suffix before handoff. A later permission answer
     /// in that suffix still has to reach the agent.
     fn withdraw_finished_compact(&mut self) {
-        let Some(index) = self.intents.iter().position(|intent| {
-            intent.kind == OutboundKind::Compact && intent.delivery.waits_to_send()
-        }) else {
+        let Some(index) = self.withdrawable_compact() else {
             return;
         };
         if self.driver.view().meta.compacting() {
@@ -3011,6 +3016,8 @@ impl Core {
     /// host has established who owns each pending write.
     fn apply_effects(&mut self, out: Effects, now_ms: u64) {
         let Effects {
+            compact_activity: _,
+            compact_withdrawable: _,
             event_time: _,
             previous_text: _,
             outbound,
@@ -4003,8 +4010,19 @@ impl Doing {
 /// age then counts from when Farhelm read it. A question from that time keeps
 /// the saved time, an accepted gap. A protocol break clears the turn
 /// too, so a replayed change counts only if the run continued.
-fn line_dates_activity(live: bool, before: Doing, after: Doing, output_over: bool) -> bool {
-    (before.open.turn != after.open.turn && (live || !output_over))
+///
+/// A manual command can finish before its optional summary reply.
+/// Use the driver's evidence independently of the editor's busy state.
+fn line_dates_activity(
+    live: bool,
+    before: Doing,
+    after: Doing,
+    output_over: bool,
+    compact: Option<CompactActivity>,
+) -> bool {
+    ((before.open.turn != after.open.turn || compact == Some(CompactActivity::Finished))
+        && (live || !output_over))
+        || (live && compact == Some(CompactActivity::Progress) && before.open.waiting == 0)
         || (live && (before.works() || after.works() || after.open.waiting > before.open.waiting))
 }
 

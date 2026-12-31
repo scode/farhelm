@@ -86,6 +86,8 @@ pub(super) fn request_name(method: &str) -> &'static str {
         "thread/start" => "the request to start a conversation",
         "thread/resume" => "the request to resume the conversation",
         "thread/unsubscribe" => "the request to stop receiving conversation updates",
+        "thread/compact/start" => "the request to compact the conversation",
+        "thread/goal/get" => "the request to check the current goal",
         "turn/start" => "the request to send your message",
         "turn/steer" => "the request to steer the current turn",
         "turn/interrupt" => "the request to stop the current turn",

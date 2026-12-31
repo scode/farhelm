@@ -34,6 +34,8 @@ where the reason is known; dated decisions and retired designs are in `spec-lore
 - R-K9N6P: Direct agent integrations use only interfaces documented and intended for that use. Leave unsupported
   capabilities unavailable. For display only, Codex may use the latest call's reported total as a proxy for context used
   in the same usage report's model window (R-GB1W8). The field meanings for this calculation may rely on OpenAI's public
+  implementation. For display only, Codex may also use the recomputed estimate reported inside a verified manual
+  compaction, with the window from that report. The meaning and ordering of those fields may rely on OpenAI's public
   implementation. No other exception follows.
 - R-Y8JWQ: Choose the right wire design first, then bump the helm–supervisor protocol version if needed; never treat a
   protocol bump as a design downside or distort a wire shape to avoid bumping.
@@ -207,10 +209,11 @@ Where a provider documents support for a protocol, use that protocol's specifica
 capability negotiation. Harness-specific extensions and mode semantics need their own provider documentation.
 
 For display only, Codex may use the latest call's reported total as a proxy for context used in the same usage report's
-model window (R-GB1W8). The field meanings for this calculation may rely on OpenAI's public implementation. No other
-exception follows.
+model window (R-GB1W8). The field meanings for this calculation may rely on OpenAI's public implementation. For display
+only, Codex may also use the recomputed estimate reported inside a verified manual compaction, with the window from that
+report. The meaning and ordering of those fields may rely on OpenAI's public implementation. No other exception follows.
 
-Except for the Codex display calculation above, if the contract is missing or unclear, leave that capability
+Except for the Codex display calculations above, if the contract is missing or unclear, leave that capability
 unavailable. Never fill the gap with a private endpoint, replayed client traffic, scraped screens, undocumented
 transcript or state formats, or parsing human-readable output as a machine protocol. This rule governs direct
 integrations. Existing terminal-mode behavior is specified separately.

@@ -776,10 +776,31 @@ fn split_fixture() -> Vec<u8> {
     encode(body)
 }
 
-/// Every state this build writes a golden for. `mid-turn` keeps an
-/// instruction range on both recordings: only the waiting one pins the
-/// frozen driver encoding, the sent one uses the stream reader.
+/// The candidate and the published estimate occupy different fields.
+/// Pin both sides of the item and turn completion in format 17.
 fn written_fixtures() -> Vec<(&'static str, Vec<u8>)> {
+    let mut fixtures = format_sixteen_fixtures();
+    let mut core = codex_compact_staged();
+    // These frozen checkpoints predate activity sampling for manual work.
+    // Recreate the saved clock on both sides of completion. The runtime
+    // tests exercise the live clock and replay directly from this blob.
+    let mut staged = core.checkpoint_body();
+    staged.runtime.last_activity_ms = 0;
+    fixtures.push(("codex-compact-staged", encode(staged)));
+    stdout(&mut core, codex_compact_tail().as_bytes(), 1200);
+    let reading = snapshot_of(&core).meta.context.expect("published estimate");
+    assert_eq!(
+        reading.source,
+        farhelm_proto::direct_agent::ContextSource::CodexEstimate
+    );
+    let mut completed = core.checkpoint_body();
+    completed.runtime.last_activity_ms = 0;
+    fixtures.push(("codex-compact-completed", encode(completed)));
+    fixtures
+}
+
+/// Format 16 predates the manual compact operation.
+fn format_sixteen_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     let mut fixtures = format_fifteen_fixtures();
     // Once the host has accepted an opening request the next supervisor
     // owes only its reply. Pin both sides of the change in direction.
@@ -939,11 +960,9 @@ pub(crate) fn codex_usage(used: u64) -> Vec<u8> {
     }}))
 }
 
-/// Hold the same second prompt in both fixtures. This gives adoption
-/// something to preserve even when the driver has no outstanding RPC.
-fn codex_start(pick: Option<Value>) -> Core {
-    use farhelm_proto::direct_agent::PromptIntent;
-
+/// Start at the confirmed root, preserving the absence of capability
+/// evidence in the fixtures that predate manual compaction.
+pub(crate) fn codex_open(pick: Option<Value>, compact: bool) -> Core {
     let mut saved = decode(&codex_initial()).unwrap();
     saved.driver["root"] = json!("019435b7-ae5c-7be2-b081-dc2e37731aa7");
     saved.driver["confirmed"] = json!(true);
@@ -955,6 +974,11 @@ fn codex_start(pick: Option<Value>) -> Core {
         "pending":pick,
         "sent":null,"saved":null,"accepted_at":0
     });
+    if compact {
+        saved.driver["settings"]["compact"] = json!({
+            "peer":"V180", "confirmed":true, "goal_inactive":true
+        });
+    }
     let (driver, protocol) = restore_driver(
         AgentKind::CodexDirect,
         &saved.protocol,
@@ -963,6 +987,58 @@ fn codex_start(pick: Option<Value>) -> Core {
     .unwrap();
     let mut core = Core::restore(saved, 0, driver, protocol).unwrap();
     core.reconcile(&info(0, 0, StdinState::Open));
+    core
+}
+
+/// Exercise the normal write and reply paths so adoption needs the
+/// saved request, turn and item identities to finish the operation.
+fn codex_compact_staged() -> Core {
+    let mut core = codex_open(None, true);
+    crate::direct_agent::runtime::tests::codex::request_fixture_compact(&mut core);
+    let call = write_one(&mut core);
+    assert_eq!(call["method"], "thread/compact/start");
+    let root = call["params"]["threadId"].as_str().unwrap();
+    for event in [
+        json!({"id":call["id"],"result":{}}),
+        json!({"method":"turn/started","params":{"threadId":root,
+            "turn":{"id":"compact","items":[],"status":"inProgress","error":null}}}),
+        json!({"method":"item/started","params":{"threadId":root,"turnId":"compact",
+            "item":{"type":"contextCompaction","id":"replacement"}}}),
+        json!({"method":"thread/tokenUsage/updated","params":{"threadId":root,"turnId":"compact",
+            "tokenUsage":{"total":{"totalTokens":300000,"inputTokens":290000,"outputTokens":10000,
+                "cachedInputTokens":500,"reasoningOutputTokens":100},
+                "last":{"totalTokens":34498,"inputTokens":0,"outputTokens":0,
+                    "cachedInputTokens":0,"reasoningOutputTokens":0},"modelContextWindow":258400}}}),
+    ] {
+        stdout(&mut core, &line(event), 1100);
+    }
+    let meta = snapshot_of(&core).meta;
+    assert!(meta.compacting());
+    assert!(meta.context.is_none());
+    assert_eq!(
+        core.checkpoint_body().driver["settings"]["compact"]["pending"]["sample"]["used"],
+        34_498
+    );
+    core
+}
+
+/// Replay the same terminal evidence on a real host. There is no
+/// second usage report to rescue a reader that lost the staged one.
+pub(crate) fn codex_compact_tail() -> String {
+    let root = "019435b7-ae5c-7be2-b081-dc2e37731aa7";
+    let item = json!({"method":"item/completed","params":{"threadId":root,"turnId":"compact",
+        "item":{"type":"contextCompaction","id":"replacement"}}});
+    let turn = json!({"method":"turn/completed","params":{"threadId":root,
+        "turn":{"id":"compact","items":[],"status":"completed","error":null}}});
+    format!("{item}\n{turn}\n")
+}
+
+/// Hold the same second prompt in both fixtures. This gives adoption
+/// something to preserve even when the driver has no outstanding RPC.
+fn codex_start(pick: Option<Value>) -> Core {
+    use farhelm_proto::direct_agent::PromptIntent;
+
+    let mut core = codex_open(pick.clone(), false);
     for (id, intent) in [
         ("switch", PromptIntent::Default),
         ("held", PromptIntent::Queue),
@@ -1241,7 +1317,7 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
         let expected: DirectAgentOutput = serde_json::from_value(expected)
             .unwrap_or_else(|error| panic!("{name}'s view holds a snapshot: {error}"));
         assert_eq!(snapshot, expected, "{name} restores differently");
-        if name != "codex-context" {
+        if !matches!(name, "codex-context" | "codex-compact-completed") {
             assert!(
                 matches!(snapshot, DirectAgentOutput::Snapshot(ref state) if state.meta.context.is_none()),
                 "{name}: no reading until the agent reports usage"
@@ -1575,13 +1651,13 @@ fn format_fifteen_blobs_match_the_golden_fixtures() {
 /// on either method must still be adoptable with that choice intact.
 #[test]
 fn format_sixteen_blobs_match_the_golden_fixtures() {
-    let written = written_fixtures();
+    let written = format_sixteen_fixtures();
     let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
     check_adopted(FORMAT_V16, &names);
 }
 
-/// Pin the writer as well as adoption. Changing a saved field could
-/// strand a host waiting for a load or its fallback resume.
+/// Pin the writer as well as adoption. Renaming a saved field could
+/// strand a host in mid-compaction or lose its estimate on restart.
 #[test]
 fn format_17_writes_and_adopts_its_goldens() {
     let written = written_fixtures();

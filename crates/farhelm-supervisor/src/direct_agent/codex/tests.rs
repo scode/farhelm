@@ -2,6 +2,7 @@
 //! between lines so a lost correlation field shows up at its first use.
 //! Recovery tests choose the adoption point because it discards pages.
 
+mod compact;
 mod switch;
 
 use super::*;

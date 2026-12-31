@@ -5165,6 +5165,31 @@ mod permission_tests {
         (handle, handoff)
     }
 
+    /// An output record can predate every one of these deliveries.
+    /// That fact alone cannot authorize removing host-owned bytes.
+    #[test]
+    fn only_local_compacts_are_withdrawable() {
+        let (handle, _) = saved_compact();
+        with_core(&handle, |core| {
+            for (delivery, expected) in [
+                (Delivery::Unassigned, Some(0)),
+                (Delivery::Assigned { start: 100 }, Some(0)),
+                (Delivery::Handing { start: 100 }, None),
+                (
+                    Delivery::Inherited {
+                        start: 100,
+                        unwritten_through: Some(123),
+                    },
+                    None,
+                ),
+            ] {
+                core.intents[0].delivery = delivery;
+                assert_eq!(core.unsent_through(123), [OutboundKind::Compact]);
+                assert_eq!(core.withdrawable_compact(), expected);
+            }
+        });
+    }
+
     /// A deadline can expire during a checkpoint. The handoff must
     /// leave the bytes with the runtime for the next deadline step to
     /// withdraw, including the driver's saved position.

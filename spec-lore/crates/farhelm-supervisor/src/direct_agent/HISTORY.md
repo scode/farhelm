@@ -5,6 +5,10 @@ cited rule; nothing here is a current rule.
 
 ## Manual compaction
 
+- 2026-12-31 (R-BED4Q, R-GB1W8) The maintainer approved one estimate after manual compaction. Codex 0.180.0 recomputes
+  it after installing the replacement history. A synthetic fill can report an increment below the window, so the counts
+  alone cannot identify a replacement. Keep the item and turn boundaries as evidence.
+
 - 2026-12-31 (R-AE47K, R-N0Z5E, R-650Q4, R-HCKBW, R-S4ME6, R-ACCKR, R-D4659, R-BWGME, R-ZE9PQ, R-PS4ZX) The maintainer
   chose to pause desktop submissions while the agent compacts. A compaction can use the model but need never produce a
   prompt or ordinary turn. Format 17 distinguishes its dispatch from a prompt or a clear so adoption cannot send the

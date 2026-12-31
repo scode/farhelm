@@ -186,7 +186,7 @@ async fn call(
 /// A failed read, a missing field and a future status all need the warning.
 /// Consent follows the active goal as it makes progress. An edit to the
 /// objective or budget invalidates consent even within one timestamp.
-fn classify(result: &Value, thread_id: &str) -> Goal {
+pub(super) fn classify(result: &Value, thread_id: &str) -> Goal {
     let Some(goal) = result.get("goal") else {
         return Goal::Unknown;
     };

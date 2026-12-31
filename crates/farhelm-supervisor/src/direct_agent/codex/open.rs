@@ -198,6 +198,12 @@ impl CodexDriver {
         self.root = Some(root.to_owned());
         self.publish_mcp_failures(root, out);
         self.confirmed = resume;
+        self.settings.compact.opened(thread, resume);
+        // On resume even an idle root may have an active goal. No
+        // other input waits for this optional, read-only capability check.
+        if resume && self.settings.compact.peer.is_some() {
+            self.request(Call::CompactGoal, json!({"threadId":root}), now_ms, out)?;
+        }
         self.permissions.opened(result, plan);
         self.settings.opened(plan, result, end_offset, out);
         if let Some((_, turn)) = self.resume_turn.take() {
@@ -236,6 +242,9 @@ impl CodexDriver {
     /// same answer, so the row that restores permissions is refused exactly
     /// when an ordinary `/clear` would be. Background work isn't a reason.
     pub(super) fn clear_refusal(&self) -> Option<&'static str> {
+        if self.settings.compact.running() {
+            return Some("compaction is in progress. Wait for it to finish, then try again.");
+        }
         if self.phase() != DriverPhase::Ready || self.recovery.is_some() {
             return Some("the agent's session is not ready");
         }
@@ -306,6 +315,8 @@ impl CodexDriver {
             .replace(root.to_owned())
             .expect("a clear has a root");
         self.confirmed = false;
+        self.pending.retain(|p| p.call != Call::CompactGoal);
+        self.settings.compact.opened(&result["thread"], false);
         self.clearing = None;
         self.recovery = None;
         self.last_completed_turn = None;

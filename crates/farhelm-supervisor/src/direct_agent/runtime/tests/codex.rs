@@ -1,10 +1,10 @@
-//! Codex opening, turn delivery and switches through the same host and journal as ACP.
+//! Codex opening, turn delivery, compaction and switches through the same host and journal as ACP.
 //! The only files the peer uses are in the host fixture's private directory.
 //! The peer never opens paths it receives in protocol messages.
 
 use super::*;
 use crate::direct_agent::checkpoint::tests::{
-    codex_switch, codex_switch_start, codex_turn, codex_usage,
+    codex_compact_tail, codex_open, codex_switch, codex_switch_start, codex_turn, codex_usage,
 };
 use serde_json::{Value, json};
 
@@ -18,6 +18,9 @@ use serde_json::{Value, json};
 /// Accept one turn and leave it running so any replay would duplicate
 /// work that still belongs to the original host.
 ///
+/// The compaction peer gates each reply with the same FIFO. It
+/// must never receive a prompt to obtain the new usage reading.
+///
 /// For the switching case, use wire names different from the display
 /// labels. Keep the peer silent about settings apart from the read
 /// replies, even when it completes a turn.
@@ -29,7 +32,7 @@ receive() {
 }
 reply() { printf '{"id":%s,"result":%s}\n' "$id" "$1"; }
 receive
-reply '{"userAgent":"test","codexHome":"/home/user/.codex","platformFamily":"unix","platformOs":"linux"}'
+reply '{"userAgent":"farhelm/0.180.0 (fixture)","codexHome":"/home/user/.codex","platformFamily":"unix","platformOs":"linux"}'
 receive
 receive
 if [ "$scenario" = gateway ]; then
@@ -50,7 +53,7 @@ reply '{"config":{"model_provider":"openai","sandbox_mode":"workspace-write","de
 receive
 network=true
 if [ "$scenario" = switches ] || [ "$scenario" = restart ]; then network=false; fi
-if [ "$scenario" = adopt ]; then
+if [ "$scenario" = adopt ] || [ "$scenario" = compact ]; then
     mkfifo go || exit 1
     exec 3<>go
     network=false
@@ -66,6 +69,31 @@ effort=high
 if [ "$scenario" = restart ]; then model=beta; effort=low; fi
 printf '"model":"%s","modelProvider":"openai","reasoningEffort":"%s","cwd":"/home/user/project","approvalPolicy":"on-request","approvalsReviewer":"auto_review",' "$model" "$effort"
 printf '"sandbox":{"type":"workspaceWrite","writableRoots":[],"networkAccess":%s,"excludeTmpdirEnvVar":false,"excludeSlashTmp":false}}}\n' "$network"
+if [ "$scenario" = restart ]; then
+    receive
+    reply '{"goal":null}'
+fi
+if [ "$scenario" = compact ]; then
+    root=019435b7-ae5c-7be2-b081-dc2e37731aa7
+    gate() { read -r _ <&3 || exit 1; }
+    receive
+    reply '{"turn":{"id":"first","items":[],"status":"inProgress"}}'
+    printf '{"method":"turn/completed","params":{"threadId":"%s","turn":{"id":"first","status":"completed"}}}\n' "$root"
+    receive
+    gate
+    reply '{}'
+    gate
+    printf '{"method":"turn/started","params":{"threadId":"%s","turn":{"id":"compact","items":[],"status":"inProgress","error":null}}}\n' "$root"
+    gate
+    printf '{"method":"item/started","params":{"threadId":"%s","turnId":"compact","item":{"type":"contextCompaction","id":"replacement"}}}\n' "$root"
+    gate
+    printf '{"method":"thread/tokenUsage/updated","params":{"threadId":"%s","turnId":"compact","tokenUsage":{"total":{"totalTokens":300000,"inputTokens":290000,"outputTokens":10000,"cachedInputTokens":500,"reasoningOutputTokens":100},"last":{"totalTokens":34498,"inputTokens":0,"outputTokens":0,"cachedInputTokens":0,"reasoningOutputTokens":0},"modelContextWindow":258400}}}\n' "$root"
+    gate
+    printf '{"method":"item/completed","params":{"threadId":"%s","turnId":"compact","item":{"type":"contextCompaction","id":"replacement"}}}\n' "$root"
+    gate
+    printf '{"method":"turn/completed","params":{"threadId":"%s","turn":{"id":"compact","items":[],"status":"completed","error":null}}}\n' "$root"
+    exec 3>&-
+fi
 if [ "$scenario" = adopt ]; then
     receive
     reply '{"turn":{"id":"first","items":[],"status":"inProgress"}}'
@@ -261,12 +289,17 @@ async fn two_switches_without_settings_notifications() {
     let handle = DirectAgentHandle::start(restarted.config.clone());
     until_core(&handle, "resumed thread", |core| {
         core.status().conversation.as_deref() == Some(OLD)
+            && core.driver.view().meta.compact_supported
     })
     .await;
     let info = close_runtime(&restarted, &handle).await;
     let raw = std::fs::read_to_string(restarted.dir.path().join("requests")).unwrap();
     assert_eq!(info.input_accepted, raw.len() as u64);
-    let resume: Value = serde_json::from_str(raw.lines().next_back().unwrap()).unwrap();
+    let mut lines = raw.lines().rev();
+    let goal: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    assert_eq!(goal["method"], "thread/goal/get");
+    assert_eq!(goal["params"], json!({"threadId":OLD}));
+    let resume: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
     assert_eq!(resume["method"], "thread/resume");
     assert_eq!(resume["params"]["threadId"], OLD);
     assert_eq!(resume["params"]["model"], "beta");
@@ -433,6 +466,163 @@ async fn codex_adopts_the_first_accepted_turn_without_resending_it() {
     let after = close_runtime(&host, &adopted).await;
     assert_eq!(after.child_pid, saved.child_pid);
     assert_eq!(after.input_accepted, saved.input_accepted);
+}
+
+/// The peer waits on a FIFO after each complete line. Replace only
+/// the supervisor at every boundary, starting with an accepted host
+/// write that Codex hasn't answered. A replay must neither add work
+/// nor forget which turn and item own the unpublished reading.
+#[tokio::test]
+async fn codex_adopts_compaction_at_each_boundary() {
+    use farhelm_proto::direct_agent::{CompactStatus, ContextSource};
+
+    let host = peer("compact").await;
+    let mut handle = DirectAgentHandle::start(host.config.clone());
+    until(&handle, "idle Codex", |s| {
+        s.link == Link::Connected && session(s) == SessionStatus::Idle
+    })
+    .await;
+    until_core(&handle, "saved opening", |core| !core.opening_unsaved()).await;
+    let requests = host.dir.path().join("requests");
+    let opening = std::fs::read_to_string(&requests).unwrap();
+    let (_, _, seen, _) = handle.attach().unwrap();
+    assert_eq!(handle.status().agent_running(), Some(true));
+    handle
+        .viewer_input(seen, identified("viewer-first"))
+        .unwrap();
+    // The first accepted turn confirms the root. The runtime refuses
+    // viewers and Compact until the host has saved that change too.
+    until_core(&handle, "confirmed idle root", |core| {
+        let view = core.driver.view();
+        view.conversation.as_deref() == Some(OLD)
+            && view.turn.is_none()
+            && view.meta.compact_supported
+            && !core.opening_unsaved()
+    })
+    .await;
+    let (snapshot, _, seen, _) = handle.attach().unwrap();
+    let before = transcript_of(&snapshot);
+    let DirectAgentOutput::Snapshot(root) = snapshot else {
+        panic!("expected snapshot")
+    };
+    handle
+        .viewer_input(
+            seen,
+            DirectAgentInput::Compact {
+                request_id: "manual".into(),
+                run: root.run,
+                conversation: root.conversation,
+            },
+        )
+        .unwrap();
+
+    let boundaries = [
+        (
+            "host delivery",
+            "/settings/compact/pending/accepted",
+            json!(false),
+        ),
+        (
+            "RPC acceptance",
+            "/settings/compact/pending/accepted",
+            json!(true),
+        ),
+        ("dedicated turn", "/active_turn", json!("compact")),
+        (
+            "replacement item",
+            "/settings/compact/pending/item",
+            json!("replacement"),
+        ),
+        (
+            "staged usage",
+            "/settings/compact/pending/sample/used",
+            json!(34_498),
+        ),
+        (
+            "completed item",
+            "/settings/compact/pending/completed",
+            json!(true),
+        ),
+    ];
+    for (name, path, expected) in boundaries {
+        until_core(&handle, name, |core| {
+            core.intents.is_empty() && core.driver.save().pointer(path) == Some(&expected)
+        })
+        .await;
+        let saved = close_runtime(&host, &handle).await;
+        // Closing waits for input delivery, not for a checkpoint of
+        // every reply. The journal can hold the last line. Require
+        // adoption to recover its evidence before releasing the next.
+        handle = DirectAgentHandle::start(RuntimeConfig {
+            after_supervisor_start: true,
+            ..host.config.clone()
+        });
+        until(&handle, name, |s| {
+            s.link == Link::Connected && session(s) == SessionStatus::Running
+        })
+        .await;
+        with_core(&handle, |core| {
+            assert_eq!(core.offset, saved.end, "{name}");
+            assert_eq!(core.driver.save().pointer(path), Some(&expected), "{name}");
+        });
+        let (snapshot, _, _, _) = handle.attach().unwrap();
+        assert_eq!(transcript_of(&snapshot), before);
+        let DirectAgentOutput::Snapshot(state) = snapshot else {
+            panic!("expected snapshot")
+        };
+        assert_eq!(state.run, root.run);
+        assert_eq!(state.conversation, root.conversation);
+        assert!(state.turn.is_none());
+        assert!(state.meta.context.is_none());
+        let op = state.meta.compact.unwrap();
+        assert_eq!(op.request_id, "manual");
+        assert_eq!(op.status, CompactStatus::Running);
+        assert_eq!(handle.status().agent_running(), Some(true));
+        let mut go = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(host.dir.path().join("go"))
+            .unwrap();
+        std::io::Write::write_all(&mut go, b"go\n").unwrap();
+    }
+    until(&handle, "idle after compact", |s| {
+        session(s) == SessionStatus::Idle
+    })
+    .await;
+    let saved = close_runtime(&host, &handle).await;
+    let adopted = DirectAgentHandle::start(RuntimeConfig {
+        after_supervisor_start: true,
+        ..host.config.clone()
+    });
+    until(&adopted, "restored outcome", |s| {
+        s.link == Link::Connected && session(s) == SessionStatus::Idle
+    })
+    .await;
+    let (snapshot, _, _, _) = adopted.attach().unwrap();
+    assert_eq!(transcript_of(&snapshot), before);
+    let DirectAgentOutput::Snapshot(state) = snapshot else {
+        panic!("expected snapshot")
+    };
+    assert_eq!(state.meta.compact.unwrap().status, CompactStatus::Succeeded);
+    let pair = state.meta.context.unwrap();
+    assert_eq!(
+        (pair.used, pair.size, pair.source),
+        (34_498, 258_400, ContextSource::CodexEstimate)
+    );
+    let after = close_runtime(&host, &adopted).await;
+    assert_eq!(after.child_pid, saved.child_pid);
+    let raw = std::fs::read_to_string(requests).unwrap();
+    assert_eq!(after.input_accepted, raw.len() as u64);
+    let writes: Vec<Value> = raw
+        .strip_prefix(&opening)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(writes.len(), 2);
+    assert_eq!(writes[0]["method"], "turn/start");
+    assert_eq!(writes[1]["method"], "thread/compact/start");
+    assert_eq!(writes[1]["params"], json!({"threadId":OLD}));
 }
 
 /// Admission checks the upload while it still exists. Hold the opening
@@ -909,11 +1099,127 @@ async fn format_sixteen_codex_golden_checkpoints_are_adopted() {
     adopts_context_and_switch(16).await;
 }
 
-/// Manual compaction shares the header with ordinary context readings.
-/// Keep pending model changes tied to their original Codex host.
+/// Run identity comes from the host, outside the checkpoint. Give the
+/// golden writer a matching viewer and host so it can exercise admission
+/// without depending on a live process or a wall-clock deadline.
+pub(crate) fn request_fixture_compact(core: &mut Core) {
+    let run = farhelm_proto::FailedRun::Id([1; 16]);
+    core.run_id = Some(run);
+    core.on_viewer_input(
+        DirectAgentInput::Compact {
+            request_id: "manual".into(),
+            run,
+            conversation: core.conversation,
+        },
+        1000,
+    )
+    .unwrap();
+}
+
+/// Codex can begin a turn of its own while the compaction is on its way
+/// to the host. A Stop naming that turn has to interrupt it, though the
+/// desktop stops the compaction first while both run. A number nobody
+/// can see still does nothing.
+#[test]
+fn a_turn_stop_reaches_only_work_beside_the_compaction() {
+    let mut core = codex_open(None, true);
+    request_fixture_compact(&mut core);
+    assert!(core.assign(0));
+    let start = core.intents[0].delivery.start().unwrap();
+    core.intents[0].delivery = Delivery::Handing { start };
+    let begun = json!({"method":"turn/started","params":{
+        "threadId":"019435b7-ae5c-7be2-b081-dc2e37731aa7",
+        "turn":{"id":"own","items":[],"status":"inProgress","error":null}}});
+    stdout(&mut core, format!("{begun}\n").as_bytes(), 1100);
+    let view = core.driver.view();
+    assert!(view.meta.compacting());
+    let turn = view.turn.expect("the viewer sees Codex's own turn").turn;
+    for (named, sent) in [(turn + 1, 0), (turn, 1)] {
+        core.on_viewer_input(
+            DirectAgentInput::Stop {
+                target: StopTarget::Turn { turn: named },
+            },
+            1200,
+        )
+        .unwrap();
+        let interrupts = core
+            .intents
+            .iter()
+            .filter(|intent| {
+                serde_json::from_slice::<Value>(&intent.bytes).unwrap()["method"]
+                    == "turn/interrupt"
+            })
+            .count();
+        assert_eq!(interrupts, sent);
+    }
+    assert!(core.driver.view().meta.compacting());
+}
+
+/// Keep pending model changes and manual compaction evidence tied to
+/// their original Codex host. Only the staged fixture needs more output.
 #[tokio::test(flavor = "multi_thread")]
 async fn format_seventeen_codex_golden_checkpoints_are_adopted() {
     adopts_context_and_switch(17).await;
+    adopts_compact("codex-compact-staged", &codex_compact_tail()).await;
+    adopts_compact("codex-compact-completed", "").await;
+}
+
+/// The compact turn has no transcript row. Its live item still
+/// dates activity, and a supervisor returning to a completed turn
+/// must mark the work unseen even if it missed the entire tail.
+#[test]
+fn codex_compact_dates_the_item_and_the_replayed_result() {
+    let tail = codex_compact_tail();
+    let (item, turn) = tail.split_at(tail.find('\n').unwrap() + 1);
+    for replay in [false, true] {
+        let mut core = restored_codex_blob(&golden_blob(17, "codex-compact-staged"), 0);
+        let saved = core.last_activity_ms;
+        let end = if replay { tail.len() as u64 } else { 0 };
+        core.reconcile(&adoption_info(end, None));
+        assert!(core.driver.view().meta.compacting());
+        stdout(&mut core, item.as_bytes(), 2000);
+        assert_eq!(core.last_activity_ms, if replay { saved } else { 2000 });
+        stdout(&mut core, turn.as_bytes(), 3000);
+        assert_eq!(core.driver.view().meta.context.unwrap().used, 34_498);
+        assert_eq!(core.last_activity_ms, 3000);
+        stdout(&mut core, &codex_usage(20_000), 4000);
+        assert_eq!(core.last_activity_ms, 3000);
+    }
+}
+
+/// The saved deadline has long expired. Journal both completions
+/// before adoption so the staged sample can only survive if replay
+/// precedes timeout. A completed operation needs no peer traffic.
+async fn adopts_compact(name: &str, tail: &str) {
+    use farhelm_proto::direct_agent::{CompactStatus, ContextSource};
+
+    let script = format!("printf '%s' '{tail}'; exec cat >/dev/null");
+    let mut host = host(&script, golden_blob(17, name)).await;
+    host.config.kind = AgentKind::CodexDirect;
+    until_host_info(&host.config.socket, name, |info| {
+        info.end == tail.len() as u64 && info.child_exit.is_none()
+    })
+    .await;
+    let handle = DirectAgentHandle::start(host.config.clone());
+    until(&handle, name, |s| {
+        s.link == Link::Connected && session(s) == SessionStatus::Idle
+    })
+    .await;
+    let (snapshot, _, _, _) = handle.attach().unwrap();
+    let DirectAgentOutput::Snapshot(state) = snapshot else {
+        panic!("expected the attachment snapshot");
+    };
+    let op = state.meta.compact.unwrap();
+    assert_eq!(op.request_id, "manual");
+    assert_eq!(op.status, CompactStatus::Succeeded);
+    let pair = state.meta.context.unwrap();
+    assert_eq!(
+        (pair.used, pair.size, pair.source),
+        (34_498, 258_400, ContextSource::CodexEstimate)
+    );
+    let info = close_runtime(&host, &handle).await;
+    assert_eq!(info.input_accepted, 0, "{name} repeated a write");
+    assert_eq!(info.end, tail.len() as u64);
 }
 
 /// A silent host cannot supply fresh evidence. Everything visible here
@@ -933,6 +1239,7 @@ async fn adopts_context_and_switch(format: u16) {
         panic!("expected the attachment snapshot");
     };
     assert_eq!(state.meta.context, ContextUsage::new(42_000, 100_000));
+    assert!(!state.meta.compact_supported);
     assert_eq!(state.queued_prompts[0].prompt_id, "held");
     let info = close_runtime(&host, &handle).await;
     assert_eq!(info.input_accepted, 0);

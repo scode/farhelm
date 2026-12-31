@@ -480,7 +480,30 @@ impl CodexDriver {
         let live = std::mem::take(&mut recovery.live);
         let verified = recovery.settings_verified;
         out.event_time = None;
-        for turn in batch.turns.iter().rev() {
+        let mut recovered_item = false;
+        for turn in batch.turns.iter_mut().rev() {
+            // Never project the dedicated replacement as a tool row.
+            // A gap can hide the entire turn. In that case suppress
+            // only a standalone compact, leaving ordinary turns with
+            // automatic compaction intact.
+            if self.settings.compact.operation.is_some()
+                && (!self.settings.compact.running() || self.settings.compact.covers_turn())
+                && (self.active_turn.as_ref() == Some(&turn.id)
+                    || self.last_completed_turn.as_ref() == Some(&turn.id)
+                    || self.settings.compact.running()
+                        && self.active_turn.is_none()
+                        && turn.items.iter().all(|i| i["type"] == "contextCompaction"))
+            {
+                if self.active_turn.as_ref() == Some(&turn.id)
+                    && turn.status == "inProgress"
+                    && let [one] = turn.items.as_slice()
+                    && let Some(id) = one["id"].as_str()
+                    && !live.contains(&projection::key(&turn.id, id))
+                {
+                    recovered_item = self.settings.compact.recover_compact_item(one);
+                }
+                turn.items.retain(|i| i["type"] != "contextCompaction");
+            }
             self.recover_turn(turn, &live, now_ms, out)?;
         }
         if let Some(latest) = batch.turns.first()
@@ -503,11 +526,15 @@ impl CodexDriver {
             self.active_turn.as_deref(),
             |turn, flag| self.requests.covers_wait(root, turn, flag),
         )?;
+        // A live completion can overtake the item pages. Never use
+        // them alone to dispatch an interrupt.
+        if recovered_item {
+            self.interrupt_compact(now_ms, out)?;
+        }
         // No read-only history or metadata reply carries the effective
         // policy. A live settings report can follow the last read, too.
         if verified {
-            self.recovery = None;
-            self.release(now_ms, out);
+            self.finish_recovery(now_ms, out);
         } else {
             self.recovery.as_mut().ok_or(INVALID)?.history_checked = true;
         }
@@ -526,13 +553,24 @@ impl CodexDriver {
                 return Err(UNVERIFIED.into());
             }
             if scan.history_checked {
-                self.recovery = None;
-                self.release(now_ms, out);
+                self.finish_recovery(now_ms, out);
             } else {
                 scan.settings_verified = true;
             }
         }
         Ok(())
+    }
+
+    /// The final read follows Compact on the same ordered stdin. By
+    /// the time its reply and verified settings have both arrived,
+    /// the earlier write has reached the peer even if its reply was
+    /// lost. An idle root ends the wait but proves no outcome.
+    fn finish_recovery(&mut self, now_ms: u64, out: &mut Effects) {
+        self.recovery = None;
+        if self.active_turn.is_none() && self.settings.compact.start.is_some() {
+            self.finish_compact(super::CompactStatus::Uncertain, out);
+        }
+        self.release(now_ms, out);
     }
 
     /// Only an exact echoed client ID can settle a missing prompt result.

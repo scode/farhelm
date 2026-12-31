@@ -8,6 +8,7 @@
 //! because we missed its reply could perform it twice.
 
 mod children;
+mod compact;
 mod input;
 mod notices;
 mod open;
@@ -22,7 +23,8 @@ mod settings;
 use farhelm_proto::{
     conversation::validate_named_conversation,
     direct_agent::{
-        DirectAgentInput, DirectAgentOutput, NoticeKind, PendingChange, QueuedPrompt, Subagents,
+        CompactStatus, DirectAgentInput, DirectAgentOutput, NoticeKind, PendingChange,
+        QueuedPrompt, Subagents,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -59,6 +61,8 @@ enum Call {
     Resume,
     ClearConfig,
     ClearStart,
+    Compact,
+    CompactGoal,
     Unsubscribe,
     TurnStart,
     Steer,
@@ -79,6 +83,8 @@ impl Call {
             Self::Start | Self::ClearStart => "thread/start",
             Self::Resume => "thread/resume",
             Self::Unsubscribe => "thread/unsubscribe",
+            Self::Compact => "thread/compact/start",
+            Self::CompactGoal => "thread/goal/get",
             Self::TurnStart => "turn/start",
             Self::Steer => "turn/steer",
             Self::Interrupt => "turn/interrupt",
@@ -93,6 +99,7 @@ impl Call {
             Self::TurnStart | Self::Steer => OutboundKind::Prompt,
             Self::ClearConfig => OutboundKind::NewConversation,
             Self::ClearStart => OutboundKind::ClearSetup,
+            Self::Compact => OutboundKind::Compact,
             _ => OutboundKind::Protocol,
         }
     }
@@ -251,6 +258,23 @@ pub(super) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
         return Err("Codex live permissions require format 14".into());
     }
     let settings = &saved["settings"];
+    if format < super::checkpoint::FORMAT_V17
+        && (settings.get("compact").is_some()
+            || settings["context"].get("source").is_some()
+            || saved["pending"].as_array().is_some_and(|calls| {
+                calls.iter().any(|p| {
+                    let call = p.get("call").or_else(|| p.get(1));
+                    call.is_some_and(|c| {
+                        c == "Compact"
+                            || c == "CompactGoal"
+                            || c.get("Compact").is_some()
+                            || c.get("CompactGoal").is_some()
+                    })
+                })
+            }))
+    {
+        return Err("Codex compaction requires format 17".into());
+    }
     let sent = &settings["sent"];
     if !saved.is_object() || settings.is_array() || sent.is_array() {
         return Err("invalid Codex settings checkpoint".into());
@@ -289,11 +313,17 @@ pub(super) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
 /// Drop display-only state from the encoder's copy before it has to
 /// discard history. The live driver keeps its reading.
 pub(super) fn omit_context(saved: &mut Value) -> bool {
+    let staged = saved
+        .pointer_mut("/settings/compact/pending")
+        .and_then(Value::as_object_mut)
+        .and_then(|p| p.remove("sample"))
+        .is_some();
     saved
         .get_mut("settings")
         .and_then(Value::as_object_mut)
         .and_then(|settings| settings.remove("context"))
         .is_some()
+        || staged
 }
 
 impl CodexDriver {
@@ -406,6 +436,8 @@ impl CodexDriver {
                     | Call::Start
                     | Call::Resume => !state.provider.is_empty(),
                     Call::TurnStart
+                    | Call::Compact
+                    | Call::CompactGoal
                     | Call::Steer
                     | Call::Interrupt
                     | Call::ChildRead
@@ -423,6 +455,8 @@ impl CodexDriver {
                         matches!(
                             p.call,
                             Call::Interrupt
+                                | Call::Compact
+                                | Call::CompactGoal
                                 | Call::Steer
                                 | Call::TurnStart
                                 | Call::ChildRead
@@ -459,10 +493,16 @@ impl CodexDriver {
         state.settings.validate()?;
         // The reading can outlive its turn, but never a loss of evidence
         // about the root or model. Discard it before journal replay.
-        if !state.context_ready() {
+        if !state.context_ready()
+            || state.settings.context.is_some_and(|pair| {
+                pair.source == farhelm_proto::direct_agent::ContextSource::CodexEstimate
+                    && state.settings.compact.peer != Some(compact::Peer::V180)
+            })
+        {
             state.settings.context = None;
         }
         state.validate_opening()?;
+        state.validate_compact()?;
         state.validate_mcp_failures()?;
         state.projection.validate()?;
         state.input.queue.restore()?;
@@ -669,8 +709,10 @@ impl CodexDriver {
         let detail = clamp_text(&detail, MAX_DETAIL);
         out.notice(NoticeKind::Error, detail.clone());
         self.failed = Some(detail);
+        self.compact_goal(false, out);
         self.projection.end(self.run_tag, out);
         self.end_input(out);
+        self.finish_compact(CompactStatus::Uncertain, out);
     }
 
     /// Advance only on a matching result. The gateway read gates *all*
@@ -686,6 +728,16 @@ impl CodexDriver {
         end_offset: u64,
     ) -> Result<(), String> {
         match call {
+            Call::Compact => return self.compact_reply(result, now_ms, out),
+            Call::CompactGoal => {
+                let inactive = self
+                    .root
+                    .as_deref()
+                    .zip(result.ok())
+                    .is_some_and(|(root, r)| probe::classify(r, root) == probe::Goal::Inactive);
+                self.compact_goal(inactive, out);
+                return Ok(());
+            }
             Call::SwitchRead => {
                 self.switch_reply(result.ok(), now_ms, out, end_offset);
                 return Ok(());
@@ -746,6 +798,7 @@ impl CodexDriver {
                         "Codex did not report its home folder. Update Codex on this host.".into(),
                     );
                 }
+                self.settings.compact.initialize(result);
                 out.send(OutboundKind::Protocol, &json!({"method":"initialized"}));
                 self.request(Call::Gateway, json!({}), now_ms, out)
             }
@@ -773,6 +826,8 @@ impl CodexDriver {
                 self.accept_opening(call, result, plan, now_ms, out, end_offset)
             }
             Call::Models
+            | Call::Compact
+            | Call::CompactGoal
             | Call::Interrupt
             | Call::TurnStart
             | Call::Steer
@@ -846,11 +901,42 @@ impl CodexDriver {
             }
         }
         if thread != Some(root) {
+            if thread.is_none_or(str::is_empty)
+                && matches!(
+                    method,
+                    "turn/started"
+                        | "turn/completed"
+                        | "item/started"
+                        | "item/completed"
+                        | "thread/tokenUsage/updated"
+                        | "model/rerouted"
+                )
+            {
+                self.settings.compact.ambiguous();
+            }
             return Ok(());
         }
         if let Some(scan) = &mut self.recovery {
             scan.observe(method, params)?;
         }
+        if method == "thread/goal/updated" || method == "thread/goal/cleared" {
+            let inactive = method == "thread/goal/cleared"
+                || probe::classify(params, root) == probe::Goal::Inactive;
+            self.compact_goal(inactive, out);
+            return Ok(());
+        }
+        if self.settings.compact.covers_turn() {
+            self.compact_event(method, params, now_ms, out)?;
+            // An ordinary automatic compaction is a tool in the
+            // transcript. This one already has a visible operation.
+            if matches!(method, "item/started" | "item/completed")
+                && params["item"]["type"] == "contextCompaction"
+                || method == "rawResponse/completed"
+            {
+                return Ok(());
+            }
+        }
+        let root = self.root.as_deref().expect("filtered root");
         match method {
             notices::STARTUP if self.mcp_failures.observe(root, params, Some(out)) => {}
             "warning" => out.notice(NoticeKind::Warning, notices::warning(params)),
@@ -887,7 +973,8 @@ impl CodexDriver {
             "thread/tokenUsage/updated" => {
                 // A pending submission can keep the completed turn on
                 // screen until its reply arrives. Its reports are stale.
-                if let Some(turn) = params["turnId"].as_str()
+                if !self.settings.compact.running()
+                    && let Some(turn) = params["turnId"].as_str()
                     && self.active_turn.as_deref() == Some(turn)
                     && !self.input.switch_completed()
                     && self.context_ready()
@@ -943,6 +1030,11 @@ impl CodexDriver {
     /// belong to the same checkpoint. Never rely on another status
     /// notification to arrive after a viewer's answer.
     fn publish_roster(&mut self, before: Subagents, out: &mut Effects) {
+        // A new goal report can't establish whether a lost worker is
+        // still running. Keep Compact unavailable on this stream.
+        if self.roster.lost_coverage() {
+            self.compact_goal(false, out);
+        }
         // A child can finish by status alone, including a metadata
         // reply. Don't leave a decision open awaiting an item end.
         if let Some(root) = self.root.as_deref() {
@@ -1026,6 +1118,7 @@ impl DirectAgentDriver for CodexDriver {
             .iter()
             .map(|p| p.deadline_ms)
             .chain(self.input.retry_ms)
+            .chain(self.settings.compact.deadline())
             .chain(self.switch_deadline())
             .chain(
                 self.recovery
@@ -1036,6 +1129,15 @@ impl DirectAgentDriver for CodexDriver {
     }
 
     fn on_deadline(&mut self, now_ms: u64, out: &mut Effects) {
+        if self
+            .settings
+            .compact
+            .deadline()
+            .is_some_and(|d| d <= now_ms)
+        {
+            self.fail("Codex didn't confirm whether compaction finished. The conversation may have been compacted.".into(),out);
+            return;
+        }
         if self.switch_deadline().is_some_and(|at| at <= now_ms) {
             self.lose_switch(out);
             self.release(now_ms, out);
@@ -1052,6 +1154,11 @@ impl DirectAgentDriver for CodexDriver {
         }
         if let Some(index) = self.pending.iter().position(|p| p.deadline_ms <= now_ms) {
             let p = self.pending.remove(index);
+            if p.call == Call::CompactGoal {
+                // Keep the goal unknown until a live update or another
+                // opening establishes it. No retry on a timer.
+                return;
+            }
             if p.call == Call::SwitchRead {
                 self.lose_switch(out);
                 self.release(now_ms, out);
@@ -1122,6 +1229,29 @@ impl DirectAgentDriver for CodexDriver {
         };
         let before = self.roster.snapshot();
         let held = self.requests.holds_input();
+        if self.settings.compact.running()
+            && unsent.is_some_and(|kinds| kinds.contains(&OutboundKind::Compact))
+        {
+            // An earlier line can only describe unrelated work. Never
+            // attribute it to a write the host couldn't have delivered.
+            match &message {
+                rpc::Message::Reply(id, _)
+                    if self
+                        .pending
+                        .iter()
+                        .any(|p| p.id == *id && p.call == Call::Compact) =>
+                {
+                    return;
+                }
+                rpc::Message::Notification(
+                    method @ ("turn/started" | "item/started" | "thread/goal/updated"),
+                    params,
+                ) if params["threadId"].as_str() == self.root.as_deref() => {
+                    self.compact_conflict(*method == "turn/started", out)
+                }
+                _ => {}
+            }
+        }
         let result = match message {
             rpc::Message::Request(id, method, params) => {
                 let live = self.decision_turn();
@@ -1177,6 +1307,19 @@ impl DirectAgentDriver for CodexDriver {
             }
             self.read_child(now_ms, out);
             self.publish_roster(before, out);
+            // The host may still be writing an earlier message. A
+            // decision or background task that arrived meanwhile
+            // revokes admission before the compact leaves our queue.
+            if self.settings.compact.running()
+                && unsent.is_some_and(|kinds| kinds.contains(&OutboundKind::Compact))
+                && (!self.context_ready()
+                    || self.requests.waiting() != 0
+                    || !self.requests.questions().is_empty()
+                    || self.roster.background_count() != 0
+                    || self.roster.incomplete())
+            {
+                self.compact_conflict(false, out);
+            }
         }
     }
 
@@ -1187,7 +1330,8 @@ impl DirectAgentDriver for CodexDriver {
         &self,
         plan: &LaunchPlan,
     ) -> Option<Box<farhelm_proto::direct_agent::permissions::PermissionOffer>> {
-        let busy = self.roster.background_count() > 0
+        let busy = self.settings.compact.running()
+            || self.roster.background_count() > 0
             || self.phase() != DriverPhase::Ready
             || self.clearing.is_some()
             || self.recovery.is_some()
@@ -1238,6 +1382,23 @@ impl DirectAgentDriver for CodexDriver {
         out: &mut Effects,
     ) -> Result<(), String> {
         match input {
+            DirectAgentInput::Compact { request_id, .. } => {
+                self.start_compact(request_id, now_ms, out)
+            }
+            DirectAgentInput::Stop {
+                target: farhelm_proto::direct_agent::StopTarget::Compact { request_id },
+            } => self.stop_compact(&request_id, now_ms, out),
+            // The internal peer turn is never exposed as a Stop target.
+            DirectAgentInput::Stop {
+                target: farhelm_proto::direct_agent::StopTarget::Turn { .. },
+            } if self.settings.compact.covers_turn() => Ok(()),
+            DirectAgentInput::SendPrompt { .. }
+            | DirectAgentInput::SetConfigOption { .. }
+            | DirectAgentInput::NewConversation
+                if self.settings.compact.running() =>
+            {
+                Err("Wait for compaction to finish.".into())
+            }
             DirectAgentInput::RespondPermission { .. }
             | DirectAgentInput::RespondQuestion { .. }
                 if self.phase() == DriverPhase::Ready && self.clearing.is_none() =>
@@ -1332,7 +1493,13 @@ impl DirectAgentDriver for CodexDriver {
             return;
         }
         self.permissions.gap(out);
-        self.input.lose_continuity(out);
+        self.settings.compact.gap(self.active_turn.is_some());
+        self.compact_goal(false, out);
+        // A turn that began before Compact reached Codex is on the
+        // viewer's screen, so it needs the same warning as any other.
+        if !self.settings.compact.covers_turn() {
+            self.input.lose_continuity(out);
+        }
         self.settings.context_interrupted = true;
         self.settings
             .set_context(None, self.input.active().is_some(), out);
@@ -1381,6 +1548,7 @@ impl DirectAgentDriver for CodexDriver {
     }
 
     fn on_end(&mut self, why: SessionEnd, _now_ms: u64, out: &mut Effects) {
+        self.compact_goal(false, out);
         self.permissions.lost(out);
         self.settings.abandon_switch(out);
         self.early_failures.clear();
@@ -1408,11 +1576,15 @@ impl DirectAgentDriver for CodexDriver {
         self.publish_roster(before, out);
         self.projection.end(self.run_tag, out);
         self.end_input(out);
+        self.finish_compact(CompactStatus::Uncertain, out);
     }
 
     // The runtime gives a broken stdin five seconds to turn into a
     // normal exit. A lost setup message cannot be retried independently.
     fn on_undelivered(&mut self, kind: OutboundKind, out: &mut Effects) {
+        if kind == OutboundKind::Compact {
+            self.finish_compact(CompactStatus::Failed, out);
+        }
         if matches!(
             kind,
             OutboundKind::NewConversation | OutboundKind::ClearSetup
@@ -1449,19 +1621,23 @@ impl DirectAgentDriver for CodexDriver {
     // Only a matching RPC result or a start's exact client ID proves
     // receipt. This driver never infers it from later output activity.
     fn on_prompt_written(&mut self, _id: &str, _ignore_through: Option<u64>) {}
+
+    // The byte position lets adoption check an inherited mutation
+    // even when Codex replied before the host acknowledged the write.
+    fn on_compact_cancelled_before_handoff(&mut self, out: &mut Effects) {
+        self.finish_compact(CompactStatus::Stopped, out);
+    }
+
+    fn compact_assigned(&mut self, start: Option<u64>) {
+        self.settings.compact.start = start;
+    }
     fn on_replay_start(&mut self, _end: u64) {}
     // Keep the submission until on_undelivered or on_prompt_lost can
     // retire the turn and return any held steers in the same step.
     fn forget_prompt(&mut self, _id: &str) {}
 
     fn restore_prompts(&mut self, restored: &mut Restored) -> Result<(), String> {
-        if restored
-            .intents
-            .iter()
-            .any(|intent| intent.kind == OutboundKind::Compact)
-        {
-            return Err("unexpected Codex compaction write".into());
-        }
+        self.validate_compact_write(restored)?;
         // A steer adds a prompt to a goal without starting it. Only
         // the saved launch distinguishes a possible early resume from
         // a fresh thread. An observed successor started after opening.
@@ -1577,7 +1753,11 @@ impl DirectAgentDriver for CodexDriver {
     }
     fn open_work(&self) -> OpenWork {
         OpenWork {
-            turn: self.input.active().map(|t| t.turn),
+            turn: self
+                .input
+                .active()
+                .filter(|_| !self.settings.compact.covers_turn())
+                .map(|t| t.turn),
             waiting: self.requests.waiting(),
         }
     }
@@ -1604,7 +1784,10 @@ impl DirectAgentDriver for CodexDriver {
     fn view(&self) -> DriverView {
         DriverView {
             phase: self.phase(),
-            turn: self.input.active(),
+            turn: self
+                .input
+                .active()
+                .filter(|_| !self.settings.compact.covers_turn()),
             pending_permissions: self.requests.permissions(),
             pending_questions: self.requests.questions(),
             subagents: self.roster.snapshot(),
