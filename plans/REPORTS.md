@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`host-takeover-mid-clear-hold`](reports/host-takeover-mid-clear-hold.report.md) landed 2026-12-29 in #7283: Return /clear-held chat prompts as unsent drafts when another Farhelm installation takes over a host.
 - [`mac-second-display-restore`](reports/mac-second-display-restore.report.md) landed 2026-12-29 in #7294, #7304: Restore the macOS window on the display where it was last left when connected, and keep a usable saved window size when only the display or position is unusable.
 - [`session-list-nav-switcher`](reports/session-list-nav-switcher.report.md) landed 2026-12-29 in #7298, #7302, #7307: Reset session list scroll on filter or order changes, reveal launched sessions hidden by filters, support multi-word quick switcher search without hidden home-prefix matches, show menu group changes right away by ending the pointer hold, and label queued bulk Restart/Replace rows.
 - [`shared-control-feedback`](reports/shared-control-feedback.report.md) landed 2026-12-29 in #7296, #7301, #7310: Show progress in busy confirmation dialogs, keep hover help on clicked unavailable controls, confirm Copy button clicks, and keep terminal focus on Linux toolbar and bottom-bar clicks.
