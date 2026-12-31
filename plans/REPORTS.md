@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`agent-cli-ergonomics`](reports/agent-cli-ergonomics.report.md) landed 2026-12-29 in #7321, #7326, #7329: List farhelm spawn in the agent manual, note 30-minute sandbox or container build waits on stderr, catch relative folders and working restarts before approval, and use command-line remedies in launch and template refusals.
 - [`supervisor-launch-errors`](reports/supervisor-launch-errors.report.md) landed 2026-12-29 in #7322, #7331, #7337: Show plain errors for missing agents, failed checkouts, and stuck Trash folders, print a notice when a checkout waits on cached repo work, and point uncaptured sessions to Restart with.
 - [`settings-and-ntfy-ux`](reports/settings-and-ntfy-ux.report.md) landed 2026-12-29 in #7330, #7340, #7351: Scroll failed Settings saves into view, show update check results in Settings, clarify the Hosts panel and new-recipe focus, and improve ntfy setup warnings and test errors.
 - [`dictation-pill-feedback`](reports/dictation-pill-feedback.report.md) landed 2026-12-29 in #7336, #7343, #7352: Keep the dictation microphone picker open while choosing, avoid an empty level bar under Reduce Motion or inactive windows, and say when a dictated prompt is added without sending.
