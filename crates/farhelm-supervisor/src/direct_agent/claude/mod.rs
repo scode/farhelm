@@ -1037,7 +1037,7 @@ pub(crate) mod tests {
     /// The row can have a shorter preview. A decision must show the
     /// callback's entire action, including options that change its scope.
     #[farhelm_testtrace::test]
-    fn file_approval_keeps_the_complete_input() {
+    fn approval_keeps_the_complete_input() {
         use farhelm_proto::direct_agent::{DirectAgentOutput as Event, ToolBody};
         for (name, input) in [
             (
@@ -1059,6 +1059,12 @@ pub(crate) mod tests {
             ),
             ("Grep", json!({"pattern":"x","-C":0})),
             ("Grep", json!({"pattern":"x","context":2})),
+            (
+                "Bash",
+                json!({"command":"pwd\npwd","description":"First line only",
+                "run_in_background":true,"timeout":700000,"dangerouslyDisableSandbox":false,
+                "allowed_domains":[]}),
+            ),
         ] {
             let (plan, mut q) = opening();
             step(
@@ -1084,6 +1090,7 @@ pub(crate) mod tests {
             let mut ask = root_write(1);
             ask["name"] = json!(name);
             ask["input"] = input.clone();
+            ask["autoModeUnchecked"] = json!(name == "Bash");
             assert!(step(&mut q, &plan, ask).outbound.is_empty());
             let wait = q.view().pending_permissions.pop().unwrap();
             assert_eq!(wait.tool_call.as_ref(), Some(row));
@@ -1091,6 +1098,11 @@ pub(crate) mod tests {
             let [ToolBody::Text { text }] = wait.body.as_slice() else {
                 panic!("expected exact input")
             };
+            assert_eq!(
+                text.contains("Claude's auto mode couldn't check"),
+                name == "Bash"
+            );
+            assert_eq!(text.contains("may run this command"), name == "Bash");
             // A relative or missing search path doesn't establish that
             // the session folder shown above the input is the search root.
             assert_eq!(
@@ -1720,7 +1732,8 @@ pub(crate) mod tests {
     }
 
     /// An unchecked call must reach a person or be declined. Explain
-    /// the missing check without copying the command into the warning.
+    /// both the sandbox refusal and missing check without copying the
+    /// command into the warning.
     #[farhelm_testtrace::test]
     fn unchecked_call_is_denied_once() {
         use farhelm_proto::direct_agent::DirectAgentOutput;
@@ -1737,7 +1750,8 @@ pub(crate) mod tests {
             &plan,
             json!({
                 "type":"request","id":id,"requestId":"sdk","toolUseID":"call",
-                "name":"Bash","input":{"command":"private"},"autoModeUnchecked":true
+                "name":"Bash","input":{"command":"private","dangerouslyDisableSandbox":true},
+                "autoModeUnchecked":true
             }),
         );
         assert_eq!(out.outbound.len(), 1);
@@ -1747,7 +1761,7 @@ pub(crate) mod tests {
         );
         assert!(
             matches!(out.events.as_slice(), [DirectAgentOutput::Notice{kind:NoticeKind::Warning,text}]
-            if text.contains("auto mode") && !text.contains("private"))
+            if text.contains("sandbox exception") && text.contains("auto mode") && !text.contains("private"))
         );
         assert!(q.available());
     }

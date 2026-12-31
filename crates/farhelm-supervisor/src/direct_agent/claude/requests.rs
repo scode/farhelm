@@ -327,17 +327,19 @@ impl Request {
         }
     }
 
-    /// Recognize built-in file operations and searches we can show in full.
+    /// Recognize built-in actions we can show in full.
     /// Leave the SDK's input intact, including omitted defaults. For
     /// instance an empty replacement deletes text, whereas a missing
     /// replacement doesn't describe an edit we can approve.
-    fn file_action(&self) -> bool {
+    fn supported_action(&self) -> bool {
         let input = &self.input;
         if self.mcp_server.is_some() {
             return false;
         }
-        if matches!(self.name.as_str(), "Glob" | "Grep") {
-            return self.search();
+        match self.name.as_str() {
+            "Glob" | "Grep" => return self.search(),
+            "Bash" => return self.bash(),
+            _ => {}
         }
         if !matches!(input.get("file_path"), Some(Json::Text(path)) if path.starts_with('/') && !path.contains('\0'))
         {
@@ -363,6 +365,33 @@ impl Request {
                 }),
             _ => false,
         }
+    }
+
+    /// A command approval doesn't grant a sandbox exception. Accept
+    /// explicit false and an empty domain list because neither asks
+    /// for extra access. Use the SDK's default timeout bounds even
+    /// when the host might allow longer commands.
+    fn bash(&self) -> bool {
+        let max_ms = if matches!(self.input.get("run_in_background"), Some(Json::Bool(true))) {
+            7_200_000
+        } else {
+            600_000
+        };
+        self.input.contains_key("command")
+            && self
+                .input
+                .iter()
+                .all(|(key, value)| match (key.as_str(), value) {
+                    ("command", Json::Text(s)) => !s.trim().is_empty() && !s.contains('\0'),
+                    ("timeout", Json::Number(n)) => {
+                        n.as_u64().is_some_and(|ms| (1..=max_ms).contains(&ms))
+                    }
+                    ("description", Json::Text(_))
+                    | ("run_in_background", Json::Bool(_))
+                    | ("dangerouslyDisableSandbox", Json::Bool(false)) => true,
+                    ("allowed_domains", Json::List(domains)) => domains.is_empty(),
+                    _ => false,
+                })
     }
 
     /// Both searches can omit the path. Leave it omitted in the
@@ -402,6 +431,9 @@ impl Request {
         }
         // The callback doesn't say where a particular command will run.
         writeln!(text, "Session folder: {}", quoted(cwd)).unwrap();
+        if self.mcp_server.is_none() && self.name == "Bash" {
+            text.push_str("Claude may run this command in a different folder.\n");
+        }
         if self.mcp_server.is_none()
             && matches!(self.name.as_str(), "Glob" | "Grep")
             && !matches!(self.input.get("path"), Some(Json::Text(path)) if path.starts_with('/'))
@@ -495,14 +527,28 @@ fn refusal(action: Option<Request>, id: &str, cwd: &str) -> &'static str {
     let Some(request) = action else {
         return "Farhelm declined an incomplete or unsupported Claude request.";
     };
-    if request.auto_mode_unchecked {
+    // An unchecked command can still be shown for a decision. Say
+    // why this one was declined without repeating the command or hosts.
+    if request.name == "Bash"
+        && request.mcp_server.is_none()
+        && (matches!(
+            request.input.get("dangerouslyDisableSandbox"),
+            Some(Json::Bool(true))
+        ) || matches!(request.input.get("allowed_domains"), Some(Json::List(hosts)) if !hosts.is_empty()))
+    {
+        if request.auto_mode_unchecked {
+            "Farhelm declined a command that requested a sandbox exception. Claude's auto mode couldn't check it."
+        } else {
+            "Farhelm declined a command that requested a sandbox exception."
+        }
+    } else if request.auto_mode_unchecked {
         "Farhelm declined a request that Claude's auto mode couldn't check."
     } else if request.name == "AskUserQuestion" && request.mcp_server.is_none() {
         "Farhelm couldn't show Claude's question and declined it."
     } else if request.permission(id, cwd).is_none() {
         "Farhelm declined a Claude request that was too large to show in full."
     } else {
-        "Farhelm declined a request it couldn't show."
+        "Farhelm declined an unsupported Claude request."
     }
 }
 
@@ -547,7 +593,7 @@ impl Query {
         }
     }
 
-    /// Only admit complete file operations and searches after setup. A child has
+    /// Only admit complete actions after setup. A child has
     /// no root transcript row, even if the SDK tool IDs coincide.
     /// Keep declining defaultToNo until the viewer can suppress its
     /// single-key approval shortcut.
@@ -579,7 +625,7 @@ impl Query {
             {
                 return Err(INVALID);
             }
-            if !action.default_to_no && action.file_action() {
+            if !action.default_to_no && action.supported_action() {
                 if action.agent.is_none() && !self.turns.accepts_approvals() {
                     // A callback racing Escape gets the same quiet
                     // denial as one already waiting when Escape won.
@@ -749,10 +795,78 @@ mod tests {
             ),
         ] {
             let mut ask = json!({"name":name,"input":input});
-            assert_eq!(parse(ask.clone()).unwrap().file_action(), expected, "{ask}");
+            assert_eq!(
+                parse(ask.clone()).unwrap().supported_action(),
+                expected,
+                "{ask}"
+            );
             ask["mcpServer"] = json!({"source":"project","name":"files"});
-            assert!(!parse(ask).unwrap().file_action());
+            assert!(!parse(ask).unwrap().supported_action());
         }
+    }
+
+    /// A missing command can't be recovered from the description.
+    /// Keep sandbox exceptions out even on an otherwise valid command
+    /// and apply the longer timeout only to an explicit background job.
+    #[farhelm_testtrace::test]
+    fn bash_approval_requires_a_known_shape() {
+        for (input, expected) in [
+            (json!({"command":"pwd"}), true),
+            (json!({"description":"pwd"}), false),
+            (json!({"command":true}), false),
+            (json!({"command":"  "}), false),
+            (json!({"command":"pwd\0"}), false),
+            (json!({"command":"pwd","timeout":600000}), true),
+            (json!({"command":"pwd","timeout":600001}), false),
+            (
+                json!({"command":"pwd","timeout":600001,"run_in_background":false}),
+                false,
+            ),
+            (json!({"command":"pwd","timeout":0}), false),
+            (json!({"command":"pwd","timeout":1.5}), false),
+            (
+                json!({"command":"pwd","timeout":7200000,"run_in_background":true}),
+                true,
+            ),
+            (
+                json!({"command":"pwd","timeout":7200001,"run_in_background":true}),
+                false,
+            ),
+            (json!({"command":"pwd","run_in_background":"true"}), false),
+            (json!({"command":"pwd","description":null}), false),
+            (
+                json!({"command":"pwd","dangerouslyDisableSandbox":true}),
+                false,
+            ),
+            (
+                json!({"command":"pwd","allowed_domains":["example.org"]}),
+                false,
+            ),
+            (json!({"command":"pwd","allowed_domains":false}), false),
+            (json!({"command":"pwd","other":true}), false),
+        ] {
+            let mut ask = json!({"name":"Bash","input":input});
+            assert_eq!(
+                parse(ask.clone()).unwrap().supported_action(),
+                expected,
+                "{ask}"
+            );
+            ask["mcpServer"] = json!({"source":"project","name":"shell"});
+            assert!(!parse(ask).unwrap().supported_action());
+        }
+    }
+
+    /// The reason for refusing extra access should be visible even
+    /// without an unchecked flag. Never quote a private host
+    /// or attribute a server's lookalike argument to Claude's sandbox.
+    #[farhelm_testtrace::test]
+    fn bash_refusal_keeps_domains_private() {
+        let mut ask = json!({"name":"Bash","input":{"command":"private","allowed_domains":["private.example"]}});
+        let warning = refusal(parse(ask.clone()), "callback", "/work");
+        assert!(warning.contains("sandbox exception"));
+        assert!(!warning.contains("private") && !warning.contains("auto mode"));
+        ask["mcpServer"] = json!({"source":"project","name":"shell"});
+        assert!(!refusal(parse(ask), "callback", "/work").contains("sandbox"));
     }
 
     /// Omitting the search path lets Claude choose its default. A
@@ -786,9 +900,13 @@ mod tests {
                 ),
             ] {
                 let mut ask = json!({"name":name,"input":input});
-                assert_eq!(parse(ask.clone()).unwrap().file_action(), expected, "{ask}");
+                assert_eq!(
+                    parse(ask.clone()).unwrap().supported_action(),
+                    expected,
+                    "{ask}"
+                );
                 ask["mcpServer"] = json!({"source":"project","name":"files"});
-                assert!(!parse(ask).unwrap().file_action());
+                assert!(!parse(ask).unwrap().supported_action());
             }
         }
     }
