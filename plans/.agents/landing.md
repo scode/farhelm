@@ -259,12 +259,13 @@ Then, for each `[complete]` plan in queue order:
    flow, run the slow builds, lints and suites there per `.agents/boat.md`, `.agents/test-worker.md` or
    `.agents/tensorlake.md`, within the budget the maintainer gave.
 5. Land the stack bottom-up per `jjstack`, marking each PR ready as it lands, and record each merged PR in the monitor
-   log. Before each merge, run `queue status` and confirm the line still carries your claim id; if it does not, the
-   maintainer released it, so stop landing that plan and treat it as released (`plans/.agents/landing.md`, "Starting and
-   resuming"). Bookkeeping commits make main move often, so a merge refused because the base branch changed means
-   re-read and retry, not stop; if main gained non-bookkeeping changes, check them against the stack (running step 2's
-   landing spec-compliance review if step 2 had skipped on the bookkeeping-only rule and reassessing the review choice
-   for changed interactions), and if a PR head had to be edited before merging, check the delta against
+   log. Before each merge, run `queue claim-check <slug> --claim <id>`, never the much slower `queue status`, and merge
+   only if it exits 0. If it exits 10, the maintainer released the claim, so stop landing that plan and treat it as
+   released (`plans/.agents/landing.md`, "Starting and resuming"); for any other exit see `plans/.agents/queue.md`.
+   Bookkeeping commits make main move often, so a merge refused because the base branch changed means re-read and retry,
+   not stop; if main gained non-bookkeeping changes, check them against the stack (running step 2's landing
+   spec-compliance review if step 2 had skipped on the bookkeeping-only rule and reassessing the review choice for
+   changed interactions), and if a PR head had to be edited before merging, check the delta against
    `.agents/spec-compliance-review.md`, "Repeating a review" (Tier 0, Tier 1b `--since <prev-tip>`, or Tier 2 as
    applicable). `landing.py land` does this step for a claimed plan, with that claim check and a head guard before each
    merge, and then compares main with the tree the checks tested (`landing.py tested` records it when they start).

@@ -23,6 +23,7 @@ import io
 import json
 import pathlib
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -447,19 +448,50 @@ class RoundFiles(unittest.TestCase):
             landing.tested_commit(tested, "plan/a/01")
 
 
-class ClaimCheck(unittest.TestCase):
+class ClaimCheck(RecordsCase):
     """The guard before every push and merge: a released or foreign claim must never pass."""
 
-    STATUS = {"plans": [
-        {"slug": "foo-bar", "state": "landing", "claim": "abc123"},
-        {"slug": "foo", "state": "complete", "claim": None},
-    ]}
+    def held(self, stdout: str, code: int = 0) -> bool:
+        """`claim_held` for plan `foo` and claim `abc123`, with the queue script answering `stdout` and `code`."""
+        (self.checkout / "scripts" / "plans-queue.py").write_text(
+            f"import sys\nassert sys.argv[3:] == ['claim-check', 'foo', '--claim', 'abc123'], sys.argv\n"
+            f"print({stdout!r})\nsys.exit({code})\n", encoding="utf-8")
+        return landing.Ctx(self.checkout, "o/n", self.records).claim_held("foo", "abc123")
 
-    def test_only_this_plan_and_claim_in_landing(self):
-        self.assertTrue(landing.claim_held(self.STATUS, "foo-bar", "abc123"))
-        self.assertFalse(landing.claim_held(self.STATUS, "foo-bar", "abc124"))
-        # A slug that is a prefix of the claimed plan's must not match, as a line-prefix grep would.
-        self.assertFalse(landing.claim_held(self.STATUS, "foo", "abc123"))
+    def test_only_a_landing_under_this_claim_is_held(self):
+        """An executor's `in-flight` line is not a landing even under the same id, and exit 10 is a lost claim."""
+        self.assertTrue(self.held("landing abc123"))
+        self.assertFalse(self.held("in-flight abc123"))
+        self.assertFalse(self.held("", code=10))
+
+    def test_a_lost_claim_stops_before_the_push_and_before_the_merge(self):
+        """With the claim released, `land_plan` stops without pushing or marking the PR ready, `merge_one` stops before
+        its first `gh` call, and the command says the plan is released rather than that the claim is still held."""
+
+        class LostClaim(landing.Ctx):
+            def run(self, cmd, check=True, stdin=None):
+                ran.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            def claim_held(self, slug, claim):
+                return False
+
+        ran = []
+        ctx = LostClaim(self.checkout, "o/n", self.records)
+        with self.assertRaisesRegex(landing.ClaimLost, "treat it as released"):
+            landing.land_and_verify(ctx, 1, "foo", "abc123", [("7", "plan/foo/01-x")])
+        self.assertTrue(ran)
+        self.assertFalse([c for c in ran if "push" in c or "ready" in c], ran)
+        ran.clear()
+        with self.assertRaises(landing.ClaimLost):
+            landing.merge_one(ctx, "foo", "abc123", "7", "plan/foo/01-x", "c0ffee")
+        self.assertEqual(ran, [])
+
+    def test_a_check_that_could_not_be_made_stops_the_landing(self):
+        """A GitHub error, or a queue script without the verb (exit 2), neither passes nor reads as a release."""
+        for code in (2, 3):
+            with self.assertRaisesRegex(landing.Refusal, f"claim-check failed \\({code}\\)"):
+                self.held("", code=code)
 
 
 class Notes(unittest.TestCase):

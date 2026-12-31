@@ -368,9 +368,9 @@ every file it names as binding; it is the goal that step 8 runs. Before writing 
 build or test, when the settings give this slot boats or the SSH test worker: `.agents/boat.md` or
 `.agents/test-worker.md`.
 
-Fence: before every push of a plan bookmark, run `queue status` and confirm the line still carries your claim id (step
-9); stay on the step-6 base without rebasing onto `main@origin` mid-stack or before delivery (steps 6, 8 and 11); an
-executor never marks a PR ready and never merges.
+Fence: before every push of a plan bookmark, confirm with `queue claim-check <slug> --claim <id>` that you still hold
+the claim (step 9); stay on the step-6 base without rebasing onto `main@origin` mid-stack or before delivery (steps 6, 8
+and 11); an executor never marks a PR ready and never merges.
 
 ### Drainer ("drain the plans", "drain the plans and keep monitoring")
 
@@ -414,8 +414,8 @@ boats or the SSH test worker: `.agents/boat.md` or `.agents/test-worker.md`.
 Re-read this list at every round boundary; every other instruction file read during the previous round counts as unread
 from then on.
 
-Fence: a round's plans are fixed when it starts; before each merge, run `queue status` and confirm the line still
-carries your claim id; validation during a landing never ends on a clock.
+Fence: a round's plans are fixed when it starts; before each merge, confirm with `queue claim-check <slug> --claim <id>`
+that you still hold the claim; validation during a landing never ends on a clock.
 
 ### Plan reviewer ("review the plans", "show blocked plans", "check for blocked plans")
 
