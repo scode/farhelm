@@ -464,8 +464,8 @@ linux/launcher-custom-escalation--dark.png a8b6c6d30e9811f12f356b16c482aaec0df12
 linux/launcher-custom-escalation--light.png 6b11a21af4bf1f3aebceee62b13b87759fec8c94
 linux/launcher-custom-recents--dark.png 6175e0002ffbb8bb169ddf6dd47a24d9dc488b81
 linux/launcher-custom-recents--light.png 13fd49818a145809330e55a2f64e4e9655646ce9
-linux/launcher-custom-recents-narrow--dark.png c0272ef13e9820e6596d6a75ef6cf32d9d77d07a
-linux/launcher-custom-recents-narrow--light.png 835d04c796329bdc3d607e457a795709650cd218
+linux/launcher-custom-recents-narrow--dark.png 8784bd38d2c89e132a63315e1e202e3de6b2a57c
+linux/launcher-custom-recents-narrow--light.png c44745a0961c6e7e0b5dd61b36dc541b10b2c21a
 linux/launcher-custom-restart-blocked--dark.png d1026919c945ddc8915513c61dd3d3ed8368b0da
 linux/launcher-custom-restart-blocked--light.png 6075d683b9d51ba90ba42bbdb8a08607eb4f61ed
 linux/launcher-custom-restart-menu--dark.png 7d360782ffc9c3a6cc703ce8b5aee34ef89d211d
@@ -476,8 +476,8 @@ linux/launcher-deleted-custom-quick-launch--dark.png 472db29cb5c3596a88f700f364a
 linux/launcher-deleted-custom-quick-launch--light.png 2d8f3ed5f1db80f04a3f8c06452b1b97b39925c8
 linux/launcher-experimental-agent--dark.png 9f5b77d8f0ea39e7752f103971cedfaf9b51d6ab
 linux/launcher-experimental-agent--light.png 30970536013b721d75f14aeb9ea7b8c03449165c
-linux/launcher-experimental-agent-narrow--dark.png 604f7c51638b7dc351b600deccbae9cb72f601ca
-linux/launcher-experimental-agent-narrow--light.png 0f027d082c5aae84b03d8d88bf950f2bef92aa13
+linux/launcher-experimental-agent-narrow--dark.png fc9db10717f27931bcc91492773710e022ac4280
+linux/launcher-experimental-agent-narrow--light.png c30c2b608db179aec8ea16fb111444bff94601b1
 linux/launcher-held-host-help--dark.png 7d81eaf173ecbe72eff04e92da5a04dee682cf76
 linux/launcher-held-host-help--light.png 3f5f9b26ed4b94b5969f8386c7e9d06a67115405
 linux/launcher-hook-setup--dark.png 1382ffe9e0102e749fbf623ec4d648d214fec02a
@@ -508,10 +508,10 @@ linux/launcher-new-sandbox-checkout--dark.png ce5c53a45855d01678723bf4cffc2f4682
 linux/launcher-new-sandbox-checkout--light.png ec769201940d11b3c883991daea0443ebff4dc20
 linux/launcher-new-sandbox-setup--dark.png 1520e09a3209a0bd52c2620b5755fc775a7266b3
 linux/launcher-new-sandbox-setup--light.png bd61af002ebe3334001ffdee2da45a171ade2710
-linux/launcher-recent-custom-flags--dark.png 0d086df524d125aadad505c78e5ae533b622d205
-linux/launcher-recent-custom-flags--light.png 09ad1fe77f74fbc6824e22a2b3423536bc2f408f
-linux/launcher-recent-custom-flags-narrow--dark.png 215ddc42d5c1f28603d5f6dd0501b2a284314a33
-linux/launcher-recent-custom-flags-narrow--light.png 7172c847349fa63a2af725a58a521251044e6f30
+linux/launcher-recent-custom-flags--dark.png f4f4c6f5ef5fe128803a229ecd311e8fce050ada
+linux/launcher-recent-custom-flags--light.png 2660fd9964a14cf074b56f71eb39ed61ca1ccbf8
+linux/launcher-recent-custom-flags-narrow--dark.png ac860a655252069ce9979bc9fde38a024c1eb24c
+linux/launcher-recent-custom-flags-narrow--light.png f30d2431b857ae712b8c902aa25b176224dab237
 linux/launcher-refusal-opens-settings--dark.png 80e75391cd1e916910af0b7633335ffcec94adc6
 linux/launcher-refusal-opens-settings--light.png 14deafc99c4c5d7994e38da790ede210fade5e43
 linux/launcher-renamed-custom-search--dark.png 71bb4e5e34d36d3294bad02fd973ced3cbcdac26

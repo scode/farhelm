@@ -1779,7 +1779,7 @@ fn recent_lines(
         HostSentence::new(SharedString::from(format!("{id}-{name}"))).named_by_parent()
     };
     let selection = &entry.selection;
-    let (permission, yolo) = permission_presentation(selection);
+    let permission = permission_presentation(selection);
     let destination = HostText::from_host(destination_label(entry));
     // An experimental agent's name leads, with its badge right after it, and the destination and host take a line of
     // their own under both. At the end of one truncating sentence, a deep path would push the name out of view and
@@ -1861,17 +1861,42 @@ fn recent_lines(
                     )
                 })
                 .when(!shell, |line| {
-                    // A custom model id is host-supplied text, so it is drawn escaped in an isolate of its own.
+                    // Let long model and effort details truncate ahead of the permission label so neither the label
+                    // nor a high-risk permission word gets pushed off narrow search rows. A custom model id is
+                    // host-supplied text, so it is drawn escaped in an isolate of its own.
                     line.child(
-                        summary_before_permissions(part("selection"), selection)
-                            .text(" · Permissions: ")
-                            .underline_matches(query),
+                        div().min_w_0().truncate().child(
+                            summary_before_permissions(part("selection"), selection)
+                                .underline_matches(query),
+                        ),
+                    )
+                    .child(
+                        div().flex_none().child(
+                            part("permission-label")
+                                .text(" · Permissions: ")
+                                .underline_matches(query),
+                        ),
                     )
                     .child(
                         div()
                             .flex_none()
-                            .when(yolo, |word| word.text_color(theme::color(palette.danger)))
-                            .child(part("permission").text(permission).underline_matches(query)),
+                            .when(permission.high_risk, |word| {
+                                // Give red its own background on the accent fill so a selected narrow row keeps
+                                // legible contrast in both light and dark themes (matching the side-column chip).
+                                word.text_color(theme::color(palette.danger)).when(
+                                    selected,
+                                    |word| {
+                                        word.px(px(4.))
+                                            .rounded(metrics::RADIUS_CAP)
+                                            .bg(theme::color(palette.bg_0))
+                                    },
+                                )
+                            })
+                            .child(
+                                part("permission")
+                                    .text(permission.word)
+                                    .underline_matches(query),
+                            ),
                     )
                 })
                 .when_some(wrapper_summary(selection), |line, wrapper| {

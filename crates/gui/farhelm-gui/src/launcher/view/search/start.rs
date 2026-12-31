@@ -572,7 +572,7 @@ fn recent_choice(
     } else {
         harness::ink(mark, palette).unwrap_or(quiet)
     };
-    let (permission, yolo) = permission_presentation(selection);
+    let permission = permission_presentation(selection);
     // Abbreviating a host also drops its phase. Keep the full label if shortening would hide the match.
     let lower = query.to_ascii_lowercase();
     let short_host = host
@@ -590,22 +590,26 @@ fn recent_choice(
         None => placement.append_phase(destination.mono(&placement.name)),
     };
     let destination = destination.text(":").mono(&folder).underline_matches(query);
-    // The wrapper first, then the explicit choices and a permission the row does not otherwise show. Each value the
-    // user or host supplied is a host part of its own, isolated from the app's labels (R-V21EK, R-N9C6S).
+    // The wrapper first, then the explicit choices and a permission the row does not already badge on line 1. Each
+    // value the user or host supplied is a host part of its own, isolated from the app's labels (R-V21EK, R-N9C6S).
     let mut choices: Vec<Choice> = wrapper_summary(selection).into_iter().collect();
     choices.extend(explicit_before_permissions(selection));
-    if !selection.harness.is_shell() && !yolo && !uses_guarded_default(selection) {
-        choices.push(Choice::permission(permission));
+    if !selection.harness.is_shell()
+        && permission.badge.is_none()
+        && !uses_guarded_default(selection)
+    {
+        choices.push(Choice::permission(permission.word));
     }
     let details = HostSentence::new("launcher-recent-details").named_by_parent();
-    let details = if choices.is_empty() && !yolo {
+    let details = if choices.is_empty() && permission.badge.is_none() {
         details.text(ALL_DEFAULTS)
     } else {
         append_choices(details, &choices)
     }
     .underline_matches(query);
-    // The title wraps rather than clips, so in a narrow pane an experimental agent's badge and a YOLO chip move to a
-    // second line instead of being cut off (R-X7A0R: the badge marks every place the user chooses the agent).
+    // The title wraps rather than clips, so in a narrow pane an experimental agent's badge and a high-risk permission
+    // chip (YOLO or Permissions: Custom) move to a second line instead of being cut off (R-X7A0R: the badge marks
+    // every place the user chooses the agent).
     let title = div()
         .flex()
         .flex_wrap()
@@ -621,10 +625,10 @@ fn recent_choice(
         .when(experimental_setup(selection), |line| {
             line.child(warn_badge(EXPERIMENTAL_BADGE, selected, palette))
         })
-        .when(yolo, |line| {
+        .when_some(permission.badge, |line, badge| {
             // Give red its own background on the accent fill so the selected row keeps the warning.
             line.child(
-                key_chip(permission, palette.danger, palette)
+                key_chip(badge, palette.danger, palette)
                     .when(selected, |chip| chip.bg(theme::color(palette.bg_0))),
             )
         });
