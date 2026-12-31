@@ -5,6 +5,10 @@ nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-30 (R-AGKEP, R-DG7E9) The maintainer confirmed that Retry on a connected host gets the same quick attempts as
+  any other loss of a live connection. The small extra load buys faster recovery. A host that was already unreachable
+  gets one immediate attempt. See plan `host-identity-and-retry-guidance`.
+
 - 2026-12-26 (R-Q0EWA) The latest attempt owns the host row's result across both actions. After a retry, a delayed
   answer from earlier work could otherwise hide the result the user was waiting for. The maintainer adopted Q2 and Q3 in
   `product-council/decisions/2026-12-26-host-commands-do-not-wait-review.md`.

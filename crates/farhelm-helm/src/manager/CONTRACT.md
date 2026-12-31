@@ -96,9 +96,10 @@ module promises on top of that product rule.
   (exceptions in detail).
 - R-H7FQC: Editing a row's connection fields reconnects at once: the connection is torn down, a non-connected state is
   published with the new row, and the actor gets a fresh active window.
-- R-AGKEP: An explicit retry makes one attempt and returns to the re-probe cadence; on a connected host it is a real
-  reconnect. During a user's retry of an unreachable host, the host stays unreachable. The hosts list reports the
-  running attempt and any failure. An interrupted attempt clears the report (R-N2MWH).
+- R-AGKEP: Retry on a connected host drops the connection and starts a fresh active window (R-542A7). On an unreachable
+  host it makes one immediate attempt, then returns to 45-second checks if still unreachable. During that probe the host
+  stays unreachable unless the phase changes. The hosts list reports the user's running probe and any failure.
+  Interruption clears the report (R-N2MWH). Other states follow R-DG7E9.
 - R-2K0SM: Retry reports whether it found the host, and retrying a retired host respawns its actor from the current row.
   Any registry sync respawns it too. No timer looks for retired actors.
 - R-B3258: Adoption is a separate, explicit compare-and-swap that only a user's adopt choice may invoke.
@@ -364,7 +365,9 @@ test:crates/farhelm-helm/src/manager.rs::a_refresh_racing_a_retarget_cannot_repu
 
 ### R-AGKEP: An explicit retry
 
-A retry is the same restart as an edit without the fresh active window.
+Dropping a live connection earns the usual active window (R-DG7E9). If the immediate attempt fails, up to six more
+attempts follow before background checks resume. The waits add up to a minute, plus the time the attempts take. Retry
+alone gives an already unreachable host no fresh window.
 
 Only the user's own retry reports progress (R-N2MWH). Progress ends however the attempt ends. A connection edit,
 removal, takeover, hold or replacement of the host's actor clears the report, including an earlier failure. Never report
@@ -373,6 +376,7 @@ an interrupted attempt as failed.
 Why: a user clicking retry is not evidence that a down host is back.
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::retry_now_on_a_connected_host_reconnects_rather_than_refreshing,
+test:crates/farhelm-helm/src/manager.rs::user_retry_on_a_connected_host_runs_the_ladder_then_reprobes,
 test:crates/farhelm-helm/src/manager.rs::retry_now_on_an_unreachable_host_is_a_single_probe,
 test:crates/farhelm-helm/src/manager.rs::user_retry_reports_running_then_failed,
 test:crates/farhelm-helm/src/manager.rs::a_hold_clears_a_running_user_retry,

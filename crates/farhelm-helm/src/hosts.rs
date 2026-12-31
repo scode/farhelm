@@ -2510,21 +2510,13 @@ pub(crate) async fn take_over_host(
 /// The "try again" control R-8E8QE's always-visible connection state
 /// implies, mapped onto the manager's `user_retry`: drop whatever connection
 /// the host has, reload its registry row, and attempt it again from
-/// scratch. Deliberately ONE attempt rather than a fresh retry ladder — a
-/// user clicking retry is not evidence the host is back, and unfolding a
-/// whole ladder per click is exactly the hammering the two-regime cadence
-/// avoids.
+/// scratch. Dropping a live connection starts a fresh retry window. An
+/// already unreachable host gets one immediate attempt before returning
+/// to background checks if it is still unreachable (R-AGKEP).
 ///
-/// A RETIRED host is the ONE documented exception to that one-attempt rule,
-/// and it is the case that makes this verb load-bearing rather than a
-/// convenience. Its actor is gone, so there is nothing to make one more
-/// attempt WITH; retry respawns it from the current registry row, and the
-/// fresh actor starts on the full active-retry ladder like any other. The
-/// exception is a consequence of the rule rather than a softening of it:
-/// the rule is about not hammering a host that is merely down, and a
-/// retired entry is not attempting anything at all. Without it, an actor
-/// that panicked left its host dark until something else synced the
-/// registry, behind a button that visibly did nothing.
+/// A retired host has no actor to wake. Retry starts one from the current
+/// registry row so a panic cannot leave the host waiting indefinitely for
+/// another registry sync.
 ///
 /// The hosts listing reports progress while the host stays unreachable.
 /// A repeat press during that dial leaves it running.

@@ -1229,8 +1229,8 @@ impl ActorStatus {
     }
 }
 
-/// Internal callers can ask for the same single dial as the Retry button
-/// without reporting it as the user's attempt.
+/// Internal callers can use the Retry button's schedule without reporting
+/// a user's probe, or ask for a fresh window even on an unreachable host.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Retry {
     User,
@@ -1260,7 +1260,8 @@ struct Nudge {
     /// Monotonic; only its CHANGES are meaningful.
     revision: u64,
     /// Whether this request earns a fresh active-retry window on top of
-    /// the restart.
+    /// the restart. Dropping a live connection already earns one, even
+    /// when this flag is false.
     ///
     /// A plain retry against an unreachable host must stay a single probe
     /// — the user asking "try now" is not evidence the host is back, and
@@ -2396,9 +2397,8 @@ impl ConnectionManager {
     /// user fixing a wrong destination sees their fix not take; publishing
     /// the state here rather than leaving it to the actor is what keeps
     /// [`HostSnapshot`]'s new-row/old-state pairing impossible; and the
-    /// fresh window is the same rule freeze resolution already follows,
-    /// generalized — an explicit user action deserves the ladder rather
-    /// than a re-probe wait.
+    /// fresh window gives a corrected destination the same chance to
+    /// connect as a newly registered one.
     ///
     /// Serialized against itself end to end (see [`Self::reconcile`]), so
     /// no two callers can reconcile from different reads of the registry.
@@ -4155,35 +4155,25 @@ impl ConnectionManager {
     /// Reconnect `host` now: drop whatever connection it has, reload its
     /// row, and attempt it again from scratch.
     ///
-    /// A real reconnect, not merely an early wake-up. The wake-only version
-    /// of this was a bug in three directions at once — a connected host
-    /// skipped one refresh tick and nothing else, a host mid-ladder went on
-    /// dialing the row it had captured when the ladder began, and a caller
-    /// reading the doc could reasonably expect either — so the contract is
-    /// settled here as the strongest of the three: after this call the
-    /// actor is back at its row-reload boundary, and everything it does
-    /// next is against the registry as it stands now.
+    /// During an active window, Retry reloads the row and starts the
+    /// window again from the immediate attempt. That way no later dial
+    /// uses a destination the user edited away.
+    /// This call asks for the restart without waiting for it to finish.
     ///
-    /// What it does NOT do is grant a fresh active-retry window (see
-    /// [`Nudge::fresh_window`]): an unreachable host asked to retry makes
-    /// ONE attempt and returns to its re-probe cadence, because a user
-    /// clicking retry is not evidence the host is back. A registry edit,
-    /// which is such evidence, goes through [`Self::sync_registry`]
-    /// instead, and provisioning's attach — same kind of evidence, from a
-    /// restarted unit rather than an edited row — goes through
-    /// [`Self::retry_now_with_fresh_window`]. Resolving a freeze still
-    /// earns the ladder — that decision lives in the actor, where the
-    /// freeze does.
+    /// Dropping a live connection starts a fresh active window. If the
+    /// immediate attempt fails, the actor can make six more attempts
+    /// before settling into 45-second checks. Resolving a freeze also
+    /// earns the ladder.
     ///
-    /// A RETIRED host is the exception, and the important one: its actor is
-    /// gone, so there is no wait to interrupt and nothing a nudge could
-    /// reach. Retry respawns it from the registry row as it stands now, with
-    /// a fresh active-retry window, because retry is exactly how a retired
-    /// entry comes back — nothing else in this module ever restarts an actor
-    /// on its own (a timer cannot resurrect a task, and
-    /// [`Self::sync_registry`] respawns only when it is called). Without
-    /// this, an actor that panicked left its host unreachable until something
-    /// else synced the registry, with a control that visibly did nothing.
+    /// An already unreachable host gets one immediate probe and returns
+    /// to its usual cadence if still down. Clicking Retry gives us no
+    /// evidence the host is back. A connection edit ([`Self::sync_registry`])
+    /// or provisioning's attach ([`Self::retry_now_with_fresh_window`])
+    /// requests a fresh window even then.
+    ///
+    /// A retired host has no actor to wake. Retry respawns it from the
+    /// current row with a fresh window. Otherwise an actor panic would
+    /// leave the host down until the next [`Self::sync_registry`].
     ///
     /// Returns whether a host was actually found: `false` means no such
     /// registry entry, which the REST edge reports as a 404 rather than
@@ -4252,7 +4242,7 @@ impl ConnectionManager {
     /// evidence the host is coming back: provisioning's `AttachSupervisor`
     /// after starting the supervisor's unit, an explicit sandbox Resume, and
     /// the containers of a host that just got a new address.
-    /// A plain retry's single probe races that
+    /// On an unreachable host a plain retry's single probe races that
     /// start latency and, on losing, resets the re-probe clock while
     /// buying only one dial — the next attempt lands a full
     /// [`Cadence::reprobe`] out, past the attach step's own deadline. The
@@ -5584,10 +5574,10 @@ impl HostActor {
     /// forever rather than every forty-five — the exact "hammering a dead
     /// host" behavior the two-regime design exists to avoid. A fresh
     /// active window is granted only where something actually CHANGED:
-    /// startup, a connection that was up and was lost, the resolution of a
-    /// freeze, and a registry edit (which is the same kind of event, and is
-    /// the one that arrives as a [`Nudge`] asking for it). A re-probe that
-    /// fails simply re-probes again, and so does a plain user retry.
+    /// startup, the end of a live connection (including Retry), the
+    /// resolution of a freeze, or a change such as a registry edit that
+    /// asks for a new window through a [`Nudge`]. A failed re-probe or
+    /// user retry of an unreachable host leaves it on the slow cadence.
     ///
     /// `nudge` is the manager's interrupt, and every wait in every phase
     /// races it — including the dial itself. Whatever it interrupts, the
@@ -5893,11 +5883,10 @@ impl HostActor {
                     // A connection that WAS up and was lost earns a fresh
                     // active window: a supervisor restarted by hand is
                     // back within a second or two, and that is precisely
-                    // the case the early ladder steps exist for. A
-                    // connection dropped because the row was retargeted
-                    // earns it for the same reason — the new destination
-                    // deserves the same first-attempt urgency a returning
-                    // host gets.
+                    // the case the early ladder steps exist for. Retry
+                    // and retarget also end a live connection. They get
+                    // the same window even though neither supplies a
+                    // loss reason.
                     active = true;
                 }
                 AttemptOutcome::Skew(skew) => {
@@ -17183,14 +17172,8 @@ mod tests {
         assert!(manager.host_tunnel_view(host).is_none());
     }
 
-    /// `retry_now` against a connected host is a RECONNECT, not a nudged
-    /// refresh.
-    ///
-    /// This was the ambiguity in the old contract: the call only shortened
-    /// the refresh sleep, so a user asking a connected-but-misbehaving host
-    /// to retry got one early poll on the same connection — which is
-    /// precisely the thing that was already not working. One dial before
-    /// and two after is the whole assertion.
+    /// Retry used to poll the same misbehaving connection again. The
+    /// old peer must see it close and a new hello must supply the build.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn retry_now_on_a_connected_host_reconnects_rather_than_refreshing() {
         let fixture = fixture(Cadence::default(), |store, transport| async move {
@@ -17202,17 +17185,18 @@ mod tests {
         })
         .await;
         let host = fixture.store.list_hosts().await.unwrap()[1].id;
-        fixture
-            .manager
-            .wait_for_state(host, HostState::is_connected)
-            .await
-            .expect("actor is running");
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            fixture
+                .manager
+                .wait_for_state(host, HostState::is_connected),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("host never connected: {:?}", fixture.manager.state(host)))
+        .expect("actor is running");
         assert_eq!(fixture.transport.attempts(host).len(), 1);
-        // A distinguishable hello on the far side of the retry: the state's
-        // build version is what proves a NEW handshake happened rather than
-        // the old connection being polled again. No client handle is held
-        // here — holding one would keep the connection this test is trying
-        // to observe being dropped.
+
+        // Only a new hello can change the build the manager reports.
         fixture
             .transport
             .edit(host, |script| script.build = "after-retry".to_string());
@@ -17222,27 +17206,110 @@ mod tests {
             .retry_now(host)
             .await
             .expect("the host exists");
-        fixture.transport.wait_for_closures(host, 1).await;
-        fixture.transport.wait_for_attempts(host, 2).await;
-        let state = fixture
-            .manager
-            .wait_for_state(host, |state| {
-                matches!(state, HostState::Connected { build_version, .. }
-                    if build_version == "after-retry")
-            })
-            .await
-            .expect("actor is running");
-        assert!(
-            state.is_connected(),
-            "a retry on a connected host must produce a genuinely new connection: {state:?}"
+        // A refresh on the old connection would leave the peer open
+        // indefinitely. Bound the entire handoff on the paused clock.
+        tokio::time::timeout(Duration::from_secs(30), async {
+            fixture.transport.wait_for_closures(host, 1).await;
+            fixture.transport.wait_for_attempts(host, 2).await;
+            fixture
+                .manager
+                .wait_for_state(host, |state| {
+                    matches!(state, HostState::Connected { build_version, .. }
+                        if build_version == "after-retry")
+                })
+                .await
+                .expect("actor is running");
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "Timed out waiting for the old peer to close, a new dial and the updated build: {:?}, dials {:?}",
+                fixture.manager.state(host),
+                fixture.transport.attempts(host)
+            )
+        });
+    }
+
+    /// Retry drops a live connection, so a failed reconnect gets the
+    /// same six extra attempts as an unexpected disconnect. A successful
+    /// first dial would hide a regression to a single probe.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn user_retry_on_a_connected_host_runs_the_ladder_then_reprobes() {
+        // A successful startup dial leaves the actor in its active window.
+        // Connect on the first slow probe so only Retry can grant a new one.
+        let fixture = fixture(Cadence::default(), |store, transport| async move {
+            let host = store
+                .add_ssh_host("live.example", None, None)
+                .await
+                .unwrap();
+            transport.set_script(
+                host,
+                Script {
+                    reachable: false,
+                    ..Script::default()
+                },
+            );
+        })
+        .await;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+        let transport = &fixture.transport;
+        tokio::time::timeout(Duration::from_secs(120), async {
+            fixture
+                .manager
+                .wait_for_state(host, |s| matches!(s, HostState::Unreachable { .. }))
+                .await
+                .expect("actor is running");
+            transport.edit(host, |script| script.reachable = true);
+            fixture
+                .manager
+                .wait_for_state(host, HostState::is_connected)
+                .await
+                .expect("actor is running");
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "no recovery on the slow probe: {:?}, dials {:?}",
+                fixture.manager.state(host),
+                transport.attempts(host)
+            )
+        });
+        let before = transport.attempts(host);
+        assert_eq!(seconds(&before), [0, 1, 3, 7, 15, 30, 60, 105]);
+        // Only future dials fail. Killing the peer here would start a
+        // fresh window on its own, before Retry had a chance to do it.
+        transport.edit(host, |script| script.reachable = false);
+        let start = transport.origin.elapsed();
+        assert!(fixture.manager.user_retry(host).await.unwrap());
+
+        let attempts = tokio::time::timeout(
+            Duration::from_secs(160),
+            transport.wait_for_attempts(host, before.len() + 9),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "missing dials after Retry at {start:?}, state {:?}, dials {:?}",
+                fixture.manager.state(host),
+                transport.attempts(host)
+            )
+        });
+        // Exclude the startup and recovery dials. The scripted failures take
+        // no time, so only the six waits and two probe intervals count.
+        assert_eq!(
+            attempts[before.len()..],
+            [0, 1, 3, 7, 15, 30, 60, 105, 150].map(|s| start + Duration::from_secs(s))
         );
+        assert!(matches!(
+            fixture.manager.state(host),
+            Some(HostState::Unreachable { .. })
+        ));
     }
 
     /// `retry_now` against an UNREACHABLE host is a single probe, and
     /// leaves the displayed state alone while it makes it.
     ///
-    /// The other half of the contract, and the reason the two are not the
-    /// same call: a user clicking retry is not evidence the host is back,
+    /// A user clicking retry is not evidence the host is back,
     /// so unfolding a fresh sixty-second ladder per click would let the UI
     /// hammer a dead host on demand. The state must also not flicker into
     /// "connecting" for the duration — an entry that has been down for
