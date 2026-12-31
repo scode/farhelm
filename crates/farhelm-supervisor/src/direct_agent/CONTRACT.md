@@ -2792,7 +2792,8 @@ Show a root tool from its complete assistant block. Only a root result for that 
 result envelopes in the retained window. A launch in the background, a detached request or a staged edit doesn't
 establish completion. Keep the call open when the result lacks the flags needed to tell. Refuse a root tool result
 without a session. Never infer command status from text. Mark omitted output. Retire open calls when Claude retracts
-their assistant message, on loss or on exit (R-MG4R6).
+their assistant message, on loss or on exit (R-MG4R6). For a foreground delegation, show the text of the completed Agent
+report on its call. Omit the model-facing trailer and never treat a launch receipt as a report.
 
 For Codex, match root items by turn and item, even between turns or after another turn has started. The prompt record
 handles echoes of the user's own submissions (R-ACCKR). Only a matching open item takes a delta. An `agentMessage`
@@ -2923,6 +2924,7 @@ enforced_by: test:transcript.rs::subagents_give_way_before_pending_decisions,
 test:claude/tasks.rs::bounded_task_activity, test:claude/replies.rs::completions_follow_text_openings,
 test:claude/replies.rs::fallback_withdraws_only_named_replies, test:claude/mod.rs::unfinished_reply_precedes_turn_end,
 test:claude/tools.rs::reused_call_after_adoption, test:claude/tools.rs::background_flags_belong_to_the_tool,
+test:claude/tools.rs::foreground_agent_report, test:claude/tools.rs::agent_completion_without_text,
 test:claude/tools.rs::withdraw_open_calls_by_message, test:claude/tools.rs::ambiguous_results_and_refused_agent,
 test:claude/mod.rs::root_tool_survives_until_gap_or_exit,
 test:transcript.rs::fitting_keeps_selection_ids_until_their_options_are_cut,

@@ -239,6 +239,10 @@ impl Tools {
             Some(v) => v.as_bool().ok_or(INVALID)?,
         };
         let interrupted = c.name == "Bash" && b["interrupted"] == true;
+        // The adapter sees the structured result but only the open
+        // call tells us whether it came from the Agent tool.
+        let delegation = matches!(c.name.as_str(), "Agent" | "Task");
+        let report = &b["agent_report"];
         let pending = match c.name.as_str() {
             // BashOutput always has an interrupted flag. Without it
             // we can't tell a foreground result from a launch receipt.
@@ -246,17 +250,21 @@ impl Tools {
             "WebFetch" | "WebSearch" => multiple || b["detached"] == true,
             "Edit" | "Write" => multiple || b["staged"] == true,
             "Monitor" => true,
-            // A handback and a launch can both have result text.
-            "Agent" | "Task" => true,
+            "Agent" | "Task" => {
+                multiple
+                    || b["async_launched"] == true
+                    || !report["agent_id"].as_str().is_some_and(valid)
+            }
             _ => false,
         };
         let id = c.id(run);
         let mut parts = vec![];
-        if failed || !matches!(c.name.as_str(), "Agent" | "Task") {
-            if let Some(text) = b["content"].as_str().filter(|s| !s.is_empty()) {
+        if failed || !delegation || !pending {
+            let output = if delegation && !failed { report } else { b };
+            if let Some(text) = output["content"].as_str().filter(|s| !s.is_empty()) {
                 parts.push(ToolBody::Text { text: text.into() });
             }
-            if b["truncated"] == true || b["omitted"] == true {
+            if output["truncated"] == true || output["omitted"] == true {
                 parts.push(ToolBody::Text {
                     text: "[some tool output omitted]".into(),
                 });
@@ -367,6 +375,64 @@ mod tests {
             }
         ] if matches!(parts.as_slice(), [ToolBody::Text { text }, ToolBody::Text { text: note }]
             if text == "exit 8" && note.contains("omitted"))));
+    }
+
+    /// Only the foreground delegation gets the structured report.
+    /// A tool returning the same fields keeps its ordinary result,
+    /// and the async launch remains open for a later notification.
+    #[farhelm_testtrace::test]
+    fn foreground_agent_report() {
+        let mut tools = Tools::default();
+        let mut out = Effects::observed(5);
+        for name in ["Agent", "mcp__server__run", "Task"] {
+            tools
+                .start(1, "a", &json!({"id":name,"name":name}), &mut out)
+                .unwrap();
+            let mut result = json!({"tool_use_id":name,"content":"ordinary"});
+            if name == "Task" {
+                result["async_launched"] = json!(true);
+            } else {
+                result["agent_report"] =
+                    json!({"agent_id":"child","content":"report","truncated":true});
+            }
+            tools.result(1, &result, false, &mut out).unwrap();
+        }
+        assert_eq!(tools.open.len(), 1);
+        assert_eq!(tools.open[0].name, "Task");
+        assert!(matches!(out.events.as_slice(), [
+            Event::ToolCallStarted { .. },
+            Event::ToolCallFinished { outcome: ToolOutcome::Completed, body: Some(agent), .. },
+            Event::ToolCallStarted { .. },
+            Event::ToolCallFinished { body: Some(other), .. },
+            Event::ToolCallStarted { .. }
+        ] if matches!(agent.as_slice(), [ToolBody::Text { text }, ToolBody::Text { text: note }]
+            if text == "report" && note.contains("omitted"))
+            && matches!(other.as_slice(), [ToolBody::Text { text }] if text == "ordinary")));
+    }
+
+    /// A receipt alone doesn't finish a delegation. Once the SDK
+    /// confirms completion, missing text after a plugin rewrite
+    /// must neither keep it running nor expose the ordinary trailer.
+    #[farhelm_testtrace::test]
+    fn agent_completion_without_text() {
+        let mut tools = Tools::default();
+        let mut out = Effects::observed(5);
+        tools
+            .start(1, "a", &json!({"id":"x","name":"Agent"}), &mut out)
+            .unwrap();
+        let mut result = json!({"tool_use_id":"x","content":"receipt"});
+        tools.result(1, &result, false, &mut out).unwrap();
+        assert_eq!(tools.open.len(), 1);
+        assert!(matches!(
+            out.events.as_slice(),
+            [Event::ToolCallStarted { .. }]
+        ));
+        result["agent_report"] = json!({"agent_id":"child","omitted":true});
+        tools.result(1, &result, false, &mut out).unwrap();
+        assert!(tools.open.is_empty());
+        assert!(matches!(out.events.last(), Some(Event::ToolCallFinished {
+            outcome: ToolOutcome::Completed, body: Some(parts), ..
+        }) if matches!(parts.as_slice(), [ToolBody::Text { text }] if text == "[some tool output omitted]")));
     }
 
     /// An explicit launch and a result without attributable flags

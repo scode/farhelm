@@ -70,7 +70,15 @@ export function query({ prompt, options }) {
             {detachedToolCall:true},{staged:true},{status:"async_launched"},{interrupted:"private"}]) {
             yield {type:"user",message:{content:[result]},tool_use_result:{...output,stdout:"private",prompt:"private"}};
           }
-          yield {type:"user",message:{content:[result,{...result,tool_use_id:"u"}]},tool_use_result:{interrupted:true}};
+          const completed = {status:"completed",agentId:"child",prompt:"private",content:[
+            {type:"text",text:"one",citations:["private"]},{type:"text",text:"two"}]};
+          for (const output of [completed,{...completed,content:[null]},{...completed,content:undefined},
+            {...completed,status:"async_launched"}]) {
+            yield {type:"user",message:{content:[result]},tool_use_result:output};
+          }
+          yield {type:"user",message:{content:[result,{...result,tool_use_id:"u"}]},tool_use_result:{...completed,interrupted:true}};
+          yield {type:"user",message:{content:[{...result,content:"x".repeat(100*1024)}]},
+            tool_use_result:{...completed,content:[{type:"text",text:"y".repeat(50*1024)}]}};
           continue;
         }
         if (message.message.content === "tasks") {
@@ -460,10 +468,19 @@ test("separate progress and single-result tool evidence", { timeout: 5000 }, asy
   for (const flags of [
     { interrupted: true }, { interrupted: false, background: true }, { detached: true },
     { staged: true }, { async_launched: true }, {},
+    { agent_report: { agent_id: "child", content: "one\ntwo", omitted: false } },
+    { agent_report: { agent_id: "child", omitted: true } },
+    { agent_report: { agent_id: "child", omitted: true } }, { async_launched: true },
   ]) {
     assert.deepEqual((await f.next()).event, { type: "user", blocks: [{ ...block, ...flags }] });
   }
   assert.deepEqual((await f.next()).event.blocks, [block, { ...block, tool_use_id: "u" }]);
+  // Exhausting the ordinary block's budget must leave the report intact up to its own limit.
+  const [large] = (await f.next()).event.blocks;
+  assert.equal(large.content.length, 96 * 1024);
+  assert.equal(large.truncated, true);
+  assert.equal(large.agent_report.content, "y".repeat(48 * 1024));
+  assert.equal(large.agent_report.truncated, true);
 });
 
 // A text block with no initial bytes still occupies a stream index.
