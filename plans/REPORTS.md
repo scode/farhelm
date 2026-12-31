@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`prompt-setting-help`](reports/prompt-setting-help.report.md) landed 2026-12-29 in #7177, #7231, #7232, #7233: Choose Model, Effort and Permissions in the prompt strip and by command.
 - [`highest-triage-spec-clarifications`](reports/highest-triage-spec-clarifications.report.md) landed 2026-12-29 in #7243, #7244, #7245, #7246, #7247, #7248, #7249, #7250, #7251, #7252: Record ten accepted triage edge cases and rationales in the specification.
 - [`uninstall-manual-advice`](reports/uninstall-manual-advice.report.md) landed 2026-12-29 in #7239, #7242, #7255: Qualify Linux and Mac manual uninstall deletion advice and verify Antigravity's hook path is a real directory before naming it.
 - [`save-template-recreated-original`](reports/save-template-recreated-original.report.md) landed 2026-12-29 in #7254: Detach an open template draft as a new template once its original disappears from the catalog.
