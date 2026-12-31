@@ -133,10 +133,7 @@ impl Setup {
         out: &mut Effects,
     ) -> Result<Self, &'static str> {
         if plan.restart != plan.conversation.is_some()
-            || plan
-                .conversation
-                .as_ref()
-                .is_some_and(|id| !valid_session(id))
+            || plan.conversation.as_ref().is_some_and(|id| !valid_uuid(id))
         {
             return Err(HISTORY);
         }
@@ -169,7 +166,7 @@ impl Setup {
         match (self, frame) {
             (Self::Loading { .. }, reply) => {
                 loaded(plan, &reply)?;
-                if !valid_session(session) {
+                if !valid_uuid(session) {
                     return Err(HISTORY);
                 }
                 let target = match plan.conversation.as_deref() {
@@ -237,9 +234,9 @@ impl Setup {
     }
 }
 
-/// Accept the canonical UUID spelling only. A resume selector must
-/// name the exact session that will be checked against the SDK report.
-fn valid_session(id: &str) -> bool {
+/// Require one spelling for each UUID so session and input identifiers
+/// compare literally with the SDK reports.
+pub(super) fn valid_uuid(id: &str) -> bool {
     uuid::Uuid::parse_str(id).is_ok_and(|uuid| !uuid.is_nil() && uuid.to_string() == id)
 }
 
