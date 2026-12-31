@@ -479,19 +479,27 @@ impl Launcher {
         let tracker = anchor.track();
         self.host_picker.anchor = Some(anchor.clone());
         let (on_key, on_click) = (cx.weak_entity(), cx.weak_entity());
-        // Keep the chevron and mark in view with long names or a phase suffix. Help and the accessible name retain
-        // all the escaped words when the address runs out of room.
+        // The phase comes last and tells the user that Launch can wake the host. Let the words wrap between
+        // the mark and chevron so the phase stays in view even with a long name.
         let content = div()
             .flex()
             .items_center()
-            .gap(px(MARK_GAP))
-            .h(control_content_height())
+            .min_h(control_content_height())
             .w_full()
             .min_w_0()
             .text_size(metrics::TEXT_MD)
             .text_color(theme::color(palette.fg_0))
             .children(mark)
-            .child(div().flex_1().min_w_0().truncate().children(words))
+            // Leave the mark and chevron in place. A smaller gap before the chevron
+            // lets “Local (this machine)” fit without making every new form taller.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .ml(px(MARK_GAP))
+                    .mr(px(4.))
+                    .children(words),
+            )
             .child(
                 svg()
                     .path(Icon::ChevronDown.path())
@@ -541,7 +549,7 @@ impl Launcher {
     }
 }
 
-/// The address's outer height includes its border. Inside it, both buttons share the folder input's height.
+/// The address's outer height includes its border. Both buttons start at the folder input's height.
 pub(super) fn control_content_height() -> gpui::Pixels {
     super::ADDRESS_HEIGHT - metrics::BUTTON_PAD.0 * 2. - px(4.)
 }

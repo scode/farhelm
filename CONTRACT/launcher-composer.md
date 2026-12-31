@@ -52,7 +52,8 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 **The host picker**
 
 - R-YYJ0Y: The launcher's host picker shows each ordinary host's mark and name in the list's existing order, including
-  unavailable hosts labelled with their phase.
+  unavailable hosts labelled with their phase. In New and Clone the closed picker wraps a long name so its phase stays
+  in view.
 - R-D5KC3: The host picker is a single-choice keyboard list (arrows, Home and End browse, Enter or Space choose,
   typeahead, Escape closes unchanged); Enter on the closed field launches. Switching to another app and back leaves an
   open list and its highlight as they were.
@@ -280,8 +281,12 @@ review
 
 ### R-YYJ0Y: What the host picker lists
 
+For a suspended or stopped host, the phase is what tells the user that a press can wake it (R-MQ2SJ).
+
 enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_host_list_offers_every_host_with_its_phase_and_a_click_picks_one
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_host_list_offers_every_host_with_its_phase_and_a_click_picks_one,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::new_wraps_the_host_picker_to_show_the_phase,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::clone_wraps_the_host_picker_to_show_the_phase
 
 ### R-D5KC3: Host picker keys
 

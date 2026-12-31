@@ -603,6 +603,7 @@ impl TensorlakeForm {
                         ID,
                         recipe,
                         &words,
+                        false,
                         None,
                         tensorlake_add::recipe_choice_help(&recipe.name),
                     );

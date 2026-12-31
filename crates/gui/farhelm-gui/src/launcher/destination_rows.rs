@@ -280,7 +280,10 @@ pub(crate) fn build_placement_controls(
         if let Some(size) = listing.as_ref().and_then(|listing| listing.size.as_ref()) {
             label = label.text(format!(" · {size}"));
         }
-        let help = recipe_choice_help(&id, recipe, &label, refusal.as_ref(), RECIPE_HELP);
+        let has_size = listing
+            .as_ref()
+            .is_some_and(|listing| listing.size.is_some());
+        let help = recipe_choice_help(&id, recipe, &label, has_size, refusal.as_ref(), RECIPE_HELP);
         if recipe.name == target.recipe() {
             // Sharing the row's element ids is safe, because only one tooltip shows at a time.
             chosen_help = Some(help.clone());

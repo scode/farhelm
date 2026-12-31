@@ -31,6 +31,25 @@ use super::view_tests::{
 };
 use crate::test_support::{self, keys, meta, settle};
 
+/// The unlabelled `web` recipe has a sandbox size, but a container doesn't use it. Its closed field and open
+/// row should both give just the general recipe help.
+#[gpui::test]
+fn a_container_recipe_leaves_sandbox_size_out_of_both_tooltips(cx: &mut TestAppContext) {
+    use crate::session_list::host_rail::tests::hover_help;
+
+    let (mut helm, cx) = window(cx);
+    answer_except(&mut helm, cx, |_| false);
+    pick_host_menu_row(cx, "launcher-host-option-New container");
+    assert_eq!(draft(cx).target.unwrap().recipe(), "web");
+    let help = Some(super::destination_rows::RECIPE_HELP);
+    assert_eq!(hover_help(cx, "launcher-recipe").as_deref(), help);
+    test_support::click(cx, "launcher-recipe");
+    assert_eq!(
+        hover_help(cx, "launcher-recipe-option-web").as_deref(),
+        help
+    );
+}
+
 /// [`window_with`] on [`command_draft`], host1 to host3 and [`plain_preferences`].
 fn window(
     cx: &mut TestAppContext,

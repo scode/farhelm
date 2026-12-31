@@ -2390,19 +2390,19 @@ pub(crate) fn recipe_words(id: impl Into<SharedString>, recipe: &RecipeView) -> 
     }
 }
 
-/// Hover help for a recipe choice: `help`, after everything the choice says when the recipe has a label or cannot be
-/// chosen. A long label can push the end of the choice out of view, and a reason that names its remedy is often too long
-/// for the list by itself. `shown` is the choice's own sentence, its size included, and `refusal` the reason drawn after
-/// it when it cannot be chosen.
+/// Repeat the whole choice before the general help when a label, size or refusal can get cut off. A name alone
+/// can push the size out of view. `has_size` says whether `shown` includes it, since a recipe can carry a size
+/// that doesn't apply to this choice.
 pub(crate) fn recipe_choice_help(
     id: &str,
     recipe: &RecipeView,
     shown: &HostSentence,
+    has_size: bool,
     refusal: Option<&Line>,
     help: impl Into<Line>,
 ) -> HoverHelp {
     let help = help.into();
-    if recipe.label.is_none() && refusal.is_none() {
+    if !has_size && recipe.label.is_none() && refusal.is_none() {
         return HoverHelp::line(help);
     }
     let shown = shown.clone().with_id(ElementId::Name(
