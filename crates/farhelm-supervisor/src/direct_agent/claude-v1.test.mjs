@@ -128,6 +128,23 @@ export function query({ prompt, options }) {
           }))};
           continue;
         }
+        if (message.message.content === "denials") {
+          yield {type:"result",permission_denials:"private"};
+          yield {type:"result",permission_denials:[]};
+          yield {type:"result",permission_denials:[
+            {tool_use_id:"old",auto_mode_unchecked:"no_verdict"},
+            ...Array.from({length:256},(_,i)=>({tool_use_id:String(i)}))
+          ]};
+          yield {type:"result",subtype:"success",is_error:true,permission_denials:[
+            {tool_use_id:"old"},
+            {tool_use_id:"a",tool_input:{content:"private"},auto_mode_unchecked:"no_verdict"},
+            {tool_use_id:"b".repeat(257),auto_mode_unchecked:"private"},
+            {tool_use_id:"c",auto_mode_unchecked:"no_check_in_session"},
+            {tool_use_id:"d",auto_mode_unchecked:"nobody_to_ask"},
+            ...Array.from({length:252},(_,i)=>({tool_use_id:String(i)}))
+          ]};
+          continue;
+        }
         if (message.message.content === "events") {
           yield {type:"system",subtype:"task_updated",task_id:"t",patch:{status:"paused",is_backgrounded:false,error:"private"}};
           yield {type:"system",subtype:"model_refusal_fallback",retracted_message_uuids:["old"]};
@@ -530,6 +547,40 @@ test("task updates, replacement and bounded tool output", { timeout: 5000 }, asy
   assert.equal(user.blocks[1].content.length, 96 * 1024 - 4);
   assert.equal(user.blocks[1].truncated, true);
   assert.deepEqual((await f.next()).event, { type: "result", origin: "task-notification", result_index: 3 });
+});
+
+// A successful turn can still report a missing safety verdict. Keep
+// the evidence separate from the provider's potentially sensitive input.
+test("result denials keep bounded call IDs and safety outcomes", { timeout: 5000 }, async (t) => {
+  const f = await scenario(t, "denials");
+  assert.deepEqual((await f.next()).event, { type: "result" });
+  assert.deepEqual((await f.next()).event, {
+    type: "result",
+    permission_denials: [],
+    denials_omitted: 0,
+    unchecked_omitted: false,
+  });
+  // Only the omitted call lacked a verdict.
+  assert.deepEqual((await f.next()).event, {
+    type: "result",
+    permission_denials: Array.from({ length: 256 }, (_, i) => ({ tool_use_id: String(i) })),
+    denials_omitted: 1,
+    unchecked_omitted: true,
+  });
+  assert.deepEqual((await f.next()).event, {
+    type: "result",
+    subtype: "success",
+    is_error: true,
+    permission_denials: [
+      { tool_use_id: "a", auto_mode_unchecked: "no_verdict" },
+      { auto_mode_unchecked: "unknown" },
+      { tool_use_id: "c", auto_mode_unchecked: "no_check_in_session" },
+      { tool_use_id: "d", auto_mode_unchecked: "nobody_to_ask" },
+      ...Array.from({ length: 252 }, (_, i) => ({ tool_use_id: String(i) })),
+    ],
+    denials_omitted: 1,
+    unchecked_omitted: false,
+  });
 });
 
 // Keep the edit's own hunks, never the file or unrelated Git changes.
