@@ -1002,7 +1002,9 @@ UUID and confirmation, setup phase and deadline, requested permissions and evide
 counters, outstanding interrupt and prompt queue. Never reopen the Query on adoption. Keep the SDK input UUID in
 `client_user_message_id` on each Claude prompt. Check each saved command against the adapter version, operation, launch
 and any associated UUID before replay. Preserve its original bytes and input position. Keep the host write confirmation
-for a dispatched turn. Reject a pending root approval without its open call and eligible turn (R-2G0T3).
+for a dispatched turn. Reject a pending root approval or form without its open call and eligible turn (R-2G0T3,
+R-FW5K0). A saved form must link to an AskUserQuestion call. Check its structure without reapplying the current
+credential heuristic or requiring the current wording of the message.
 
 Format 14 records the last request identity and run-long permission warnings separately from the viewer binding. Earlier
 formats cannot supply this history. Never reconstruct live authorization from storage alone.
@@ -1250,7 +1252,7 @@ test:claude/mod.rs::adoption_preserves_the_assigned_open, test:claude/mod.rs::ad
 test:claude/mod.rs::failure_with_an_outstanding_write_survives_adoption,
 test:claude/mod.rs::inconsistent_claude_checkpoint_is_refused, test:claude/tools.rs::early_request_keeps_the_call_id,
 test:claude/mod.rs::adoption_checks_root_approval, test:claude/mod.rs::adoption_checks_question_writes,
-test:claude/tasks.rs::resumed_child_rejects_late_completion,
+test:claude/mod.rs::adoption_preserves_claude_question, test:claude/tasks.rs::resumed_child_rejects_late_completion,
 test:checkpoint/tests.rs::codex_context_requires_format_thirteen,
 test:runtime/tests/codex.rs::codex_context_follows_the_retained_tail,
 test:runtime/tests.rs::format_thirteen_acp_golden_checkpoints_are_adopted,
@@ -1579,6 +1581,7 @@ whether or not the lost message is still in its record.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::permission_receipt_waits_for_the_covering_checkpoint,
+test:claude/mod.rs::adoption_preserves_claude_question,
 test:runtime/tests.rs::claude_adopts_the_second_turn_without_repeating_input,
 test:runtime/tests/codex.rs::a_candidate_and_its_first_prompt_survive_both_commit_boundaries,
 test:codex/tests.rs::recovery_never_leaves_an_unsent_mutation_in_flight,
@@ -2418,9 +2421,13 @@ answers by the full question text. Require one to four distinct questions with n
 labeled choices with descriptions each. Reject blank text and apparent credential requests. Compare questions and labels
 after trimming but preserve the originals. Recognize only single choices with explicit `multiSelect: false`, no
 prefilled answers, previews or other fields. The form blocks input and requires explicit submission with a choice or
-custom text for each question. Use ordinary question controls (R-YC4WY). Keep declining with a warning until answers can
-be delivered. An Allow receipt for an answer confirms only that the adapter accepted it. Keep outstanding answers within
-the same eight slots as approvals (R-2G0T3). Warn if the adapter declines an answer or the exchange ends without
+custom text for each question. Use ordinary question controls (R-YC4WY). Require the same live root turn and tool link
+as for an approval (R-2G0T3). Decline unsupported questions with a warning. Keep pending forms and outstanding answers
+within the same eight slots as approvals. Pending forms also share the viewer's 64 KiB form budget. Withdraw a form when
+the callback ends. If the turn or linked call ends first, withdraw the form and deny the callback.
+
+Checkpoint the submitted answer with the removal of the form. A later withdrawal cannot change that answer. An Allow
+receipt confirms only that the adapter accepted it. Warn if the adapter declines an answer or the exchange ends without
 confirmation.
 
 **Codex (Farhelm).** Handle `item/tool/requestUserInput` only for an open, uncancelled root turn. Never enable the
@@ -2504,7 +2511,8 @@ until the turn is stopped. The same goes for a form in lost output, a line dropp
 An answered question is kept in the transcript with its answers.
 
 enforced_by: test:claude/requests.rs::claude_form_keeps_keys_and_labels,
-test:claude/requests.rs::claude_form_answers_follow_handles,
+test:claude/mod.rs::adoption_preserves_claude_question, test:claude/mod.rs::claude_question_withdrawal,
+test:claude/mod.rs::claude_question_admission_limits, test:claude/requests.rs::claude_form_answers_follow_handles,
 test:claude/requests.rs::claude_form_receipts_survive_adoption, test:claude/mod.rs::adoption_checks_question_writes,
 test:claude/requests.rs::claude_form_rejects_ambiguous_or_incomplete_input,
 test:codex/requests/tests.rs::explicit_submit_maps_choices_and_custom_answers,

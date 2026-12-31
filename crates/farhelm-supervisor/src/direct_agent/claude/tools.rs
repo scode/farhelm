@@ -155,6 +155,14 @@ impl Tools {
             .any(|c| c.number == number && c.id(run) == id)
     }
 
+    /// A restored question must still belong to the built-in tool.
+    /// A link to another open call can't establish that.
+    pub(super) fn is_question(&self, run: u64, id: &str) -> bool {
+        self.open
+            .iter()
+            .any(|c| c.name == "AskUserQuestion" && c.id(run) == id)
+    }
+
     /// Only started work can outlive the root turn. A withdrawal
     /// alone may still be followed by the original assistant block.
     pub(super) fn forget_unstarted(&mut self) {
