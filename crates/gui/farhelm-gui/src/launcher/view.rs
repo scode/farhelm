@@ -458,6 +458,13 @@ pub fn prepare_unseen(
 const QUICK_LAUNCH_FOLDER_UNREAD: &str = "Couldn't quick-launch because this host's last folder couldn't be loaded. Check the folder below and launch manually.";
 
 impl Launcher {
+    /// Check that a pick is waiting without advancing the hover timer while the fake helm
+    /// holds the catalog reply. A pending catalog read alone doesn't establish a waiting pick.
+    #[cfg(test)]
+    pub(super) fn has_waiting_template(&self) -> bool {
+        !self.waiting_batches.is_empty()
+    }
+
     /// Stage golden queries through GPUI Kit's real edit event and the launcher's normal input subscription.
     #[cfg(test)]
     pub(crate) fn search_for_golden(&self) -> TextInputState {

@@ -271,6 +271,7 @@ template. A Launch press made before that line has been shown does nothing (R-G9
 wins, and nothing the user chose goes away without a word.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::launch_waits_for_a_picked_template,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::guarded_cancels_a_waiting_template_without_waking,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_waits_for_a_picked_template,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::picking_a_template_shows_the_wait_at_once,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_waiting_template_that_is_refused_frees_launch,

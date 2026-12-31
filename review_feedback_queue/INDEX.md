@@ -720,9 +720,6 @@ consequences.
   another recipe with the old key, then save the replacement without hearing that the new snapshot too may keep costing
   money and be beyond Farhelm's reach.
 
-- [`trailing-restart-replace-wake-billed-sandbox-one.md`](trailing-restart-replace-wake-billed-sandbox-one.md) — A
-  sandbox can start billing again when a user answers the launch question before the screen shows that it fell asleep.
-
 - [`trailing-held-launch-press-send-changed.md`](trailing-held-launch-press-send-changed.md) — Editing a command while
   holding down Launch without can start the edited command on release without a fresh press.
 
