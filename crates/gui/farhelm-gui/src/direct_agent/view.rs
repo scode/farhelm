@@ -7075,12 +7075,22 @@ impl DirectAgentView {
     fn composer_changed(
         &mut self,
         start: Option<usize>,
+        mark: Option<usize>,
         undo: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.editor_used(cx);
         self.invalidate_voice_steer();
+        // Restoring the original spelling can mean the user cancelled composition.
+        // A changed document, unlike that cancellation, proves the mark committed.
+        let start = start.or_else(|| {
+            mark.filter(|_| {
+                self.composer.as_ref().is_some_and(|composer| {
+                    self.slash.draft.text != composer.state.text(cx).as_ref()
+                })
+            })
+        });
         self.apply_draft_edit(start, undo, cx);
         self.clear_voice_note();
         self.offline_warning = None;

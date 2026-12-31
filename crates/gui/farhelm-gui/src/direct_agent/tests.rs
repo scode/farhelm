@@ -14056,6 +14056,174 @@ impl Harness<'_> {
     }
 }
 
+/// An input method can withdraw a suffix by sending an empty preedit or by
+/// deleting the marked text. Neither should make the next space touch the
+/// command name. An identical paste over the name must still count as an edit.
+#[gpui::test]
+fn cancelled_composition_preserves_only_untouched_clear_messages(cx: &mut TestAppContext) {
+    for recalled in [false, true] {
+        for (preedit, empty_mark) in [(Some("日"), false), (Some("日"), true), (None, true)] {
+            for replace in [false, true] {
+                let mut app = cx.new_app();
+                let mut h = harness(&mut app);
+                if recalled {
+                    h.attach(snapshot(vec![user_prompt("/clear")], None, Vec::new()));
+                    h.choose();
+                    keys(h.cx, "up end");
+                } else {
+                    h.returned_clear();
+                }
+                assert_eq!(h.read(|v, _| v.draft_kind()), DraftKind::Message);
+                let editor = h.read(|v, _| v.composer_state()).unwrap();
+                if let Some(text) = preedit {
+                    h.cx.update(|window, cx| editor.compose_for_test(Some(text), window, cx));
+                    settle(h.cx);
+                    assert_eq!(h.draft_text(), "/clear日");
+                }
+                h.cx.update(|window, cx| {
+                    if empty_mark {
+                        editor.compose_for_test(Some(""), window, cx);
+                    } else {
+                        editor.cancel_composition_for_test(window, cx);
+                    }
+                });
+                settle(h.cx);
+                assert_eq!(h.draft_text(), "/clear");
+                assert!(!h.cx.update(|window, cx| editor.is_composing(window, cx)));
+                if replace {
+                    test_support::select_all_text(h.cx);
+                    h.cx.write_to_clipboard(ClipboardItem::new_string("/clear".into()));
+                    h.cx.dispatch_action(crate::actions::Paste);
+                    settle(h.cx);
+                    assert_eq!(h.draft_text(), "/clear");
+                    assert_eq!(h.read(|v, _| v.draft_kind()), DraftKind::Typed);
+                    keys(h.cx, "escape enter");
+                    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+                } else {
+                    h.type_in(" ");
+                    assert_eq!(h.draft_text(), "/clear ");
+                    assert!(
+                        !h.menu_open(),
+                        "recalled={recalled}, preedit={preedit:?}, empty_mark={empty_mark}"
+                    );
+                    keys(h.cx, "enter");
+                    assert_eq!(h.sent(), [send_prompt("/clear ")]);
+                }
+            }
+        }
+    }
+}
+
+/// An input method can commit the same command name while replacing a
+/// longer selection. Unlike a cancelled preedit the draft really changed.
+/// Enter should run the command even though the caret ends after its name.
+#[gpui::test]
+fn committing_over_the_whole_message_replaces_the_command_name(cx: &mut TestAppContext) {
+    for recalled in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        if recalled {
+            h.attach(snapshot(vec![user_prompt("/clear x")], None, Vec::new()));
+            h.choose();
+            keys(h.cx, "up end");
+        } else {
+            h.returned_clear();
+            h.type_in(" x");
+        }
+        let editor = h.read(|v, _| v.composer_state()).unwrap();
+        assert_eq!(h.read(|v, _| v.draft_kind()), DraftKind::Message);
+        test_support::select_all_text(h.cx);
+        h.cx.update(|window, cx| editor.compose_for_test(Some("/clear"), window, cx));
+        settle(h.cx);
+        h.cx.update(|window, cx| editor.compose_for_test(None, window, cx));
+        settle(h.cx);
+        assert_eq!(h.draft_text(), "/clear");
+        assert_eq!(h.read(|v, _| v.draft_kind()), DraftKind::Typed);
+        keys(h.cx, "escape enter");
+        assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    }
+}
+
+/// Removing either copy leaves the same bytes. Only deleting the first word
+/// turns the remaining one into a command, whichever way the IME cancels.
+#[gpui::test]
+fn cancelling_over_one_of_two_identical_words_remembers_which(cx: &mut TestAppContext) {
+    for recalled in [true, false] {
+        for (mark, empty_update) in [(true, true), (true, false), (false, true)] {
+            for range in [6..13, 0..7] {
+                let mut app = cx.new_app();
+                let mut h = harness(&mut app);
+                if recalled {
+                    h.attach(snapshot(
+                        vec![user_prompt("/clear /clear")],
+                        None,
+                        Vec::new(),
+                    ));
+                    h.choose();
+                    keys(h.cx, "up end");
+                } else {
+                    h.returned_clear();
+                    h.type_in(" /clear");
+                }
+                assert_eq!(h.read(|v, _| v.draft_kind()), DraftKind::Message);
+                let editor = h.read(|v, _| v.composer_state()).unwrap();
+                h.cx.update(|_, cx| {
+                    editor.select_ranges_for_test(std::slice::from_ref(&range), cx)
+                });
+                settle(h.cx);
+                if mark {
+                    h.cx.update(|window, cx| editor.compose_for_test(Some("日"), window, cx));
+                    settle(h.cx);
+                }
+                h.cx.update(|window, cx| {
+                    if empty_update {
+                        editor.compose_for_test(Some(""), window, cx);
+                    } else {
+                        editor.cancel_composition_for_test(window, cx);
+                    }
+                });
+                settle(h.cx);
+                assert_eq!(h.draft_text(), "/clear");
+                if range.start == 0 {
+                    keys(h.cx, "escape enter");
+                    assert_eq!(
+                        h.sent(),
+                        [(DirectAgentInput::NewConversation, true)],
+                        "recalled={recalled} mark={mark} empty_update={empty_update} range={range:?}"
+                    );
+                } else {
+                    keys(h.cx, "enter");
+                    assert_eq!(
+                        h.sent(),
+                        [send_prompt("/clear")],
+                        "recalled={recalled} mark={mark} empty_update={empty_update} range={range:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Cancelling over a selected argument can leave only a built-in name and
+/// a space. The deletion must not turn that message into a clear request.
+#[gpui::test]
+fn empty_preedit_over_an_argument_keeps_the_returned_name_literal(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.returned_clear();
+    h.type_in(" x");
+    let editor = h.read(|v, _| v.composer_state()).unwrap();
+    h.cx.update(|_, cx| editor.select_ranges_for_test(std::slice::from_ref(&(7..8)), cx));
+    settle(h.cx);
+    for text in ["日", ""] {
+        h.cx.update(|window, cx| editor.compose_for_test(Some(text), window, cx));
+        settle(h.cx);
+    }
+    assert_eq!(h.draft_text(), "/clear ");
+    assert_eq!(h.read(|v, _| v.draft_kind()), DraftKind::Message);
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/clear ")]);
+}
+
 /// Cancelling a suffix must undo the upload's provisional snapshot before any
 /// further input. Enter sends the returned /clear with its file and Up still
 /// reaches the old conversation's undelivered message.
