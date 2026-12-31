@@ -8,5 +8,5 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `launcher-form-and-confirm-copy.md` — Hold Restart with controls steady across model-settle clicks, keep applied custom model IDs editable in place, name and mark unsupported saved choices, explain locked custom-command YOLO and dim disabled radios, tailor Restart with conversation guidance with a Replace fallback, disable template rows with a reason while Save as template is open, use neutral setup-changed cancel copy, and match YOLO answer verbs to Start, Restart, or Replace. (after `launcher-validation-errors.md`, `template-dialog-polish.md`, `launcher-search-and-lists-polish.md`)
 - [in-flight e58e16] `transcript-text-selection.md` — Select and copy text precisely in direct-agent replies and Markdown tables. (after `claude-conversation.md`)
 - [in-flight 8a4f19] `rename-keeps-session-warnings.md` — Keep lost status and permission warnings through Rename.
-- [in-flight 3b71a0] `cancelled-composition-and-literal-prompts.md` — Keep returned and recalled messages literal after cancelling composition.
+- [complete] `cancelled-composition-and-literal-prompts.md` — Keep returned and recalled messages literal after cancelling composition.
 - [complete] `host-identity-and-retry-guidance.md` — Explain duplicate host IDs and pin the existing Retry schedule.
