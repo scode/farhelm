@@ -10,7 +10,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `transcript-text-selection.md` — Select and copy text precisely in direct-agent replies and Markdown tables. (after `claude-conversation.md`)
 - [in-flight 24c6eb] `safe-return-to-chat-and-dictation.md` — Return safely from approvals and keep new dictation failures visible.
 - [in-flight 674534] `clear-stale-recipe-messages.md` — Clear obsolete recipe messages after import.
-- [in-flight 186478] `verify-app-after-reboot.md` — Check the Mac app after reboot before manual removal.
+- [complete] `verify-app-after-reboot.md` — Check the Mac app after reboot before manual removal.
 - [in-flight d90086] `show-setup-before-launch.md` — Show filled setups and tab changes before a separate launch.
 - [in-flight 92ad00] `marked-session-clicks.md` — Require a fresh click when marked session actions change.
 - [in-flight 909b89] `rename-keeps-session-warnings.md` — Keep lost status and permission warnings through Rename.
