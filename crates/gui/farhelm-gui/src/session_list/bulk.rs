@@ -352,6 +352,8 @@ pub(super) struct Target {
     retired: bool,
     /// What the row's status said when the target was frozen.
     status: Status,
+    /// Even identical status words and guards need a fresh answer after a restart.
+    generation: Option<i64>,
     /// What the action does to this session, stated in full since the title precedes it.
     consequence: BulkStatement,
     /// Keep the loss per session even when a shared environment warning is shortened on later rows.
@@ -457,9 +459,22 @@ impl Start {
     /// at the row's turn, since a row can wait behind others on its host long after the user acted.
     ///
     /// An agent that was not shown as ended may have ended since: that is the same run, and less would stop.
-    fn same_run(&self, row: &SessionRow) -> bool {
-        row.info.failed_run() == self.failed_run && (!self.ended || stop::shows_agent_ended(row))
+    fn same_run(&self, row: &SessionRow, generation: Option<i64>) -> bool {
+        !generation
+            .zip(listed_generation(row))
+            .is_some_and(|(then, now)| then != now)
+            && row.info.failed_run() == self.failed_run
+            && (!self.ended || stop::shows_agent_ended(row))
     }
+}
+
+/// A direct agent can exit and restart between two identical listings. Only the
+/// generation identifies that change. A listing without one gives no additional
+/// evidence either way, and permission observations never authorize an action.
+pub(super) fn listed_generation(row: &SessionRow) -> Option<i64> {
+    row.info
+        .permission_summary
+        .and_then(|summary| summary.listed_generation)
 }
 
 impl Status {
@@ -606,6 +621,7 @@ impl Target {
             host_name: host_name(key, row, collections),
             retired: retired::is(row),
             status: Status::of(row, pending),
+            generation: listed_generation(row),
             consequence,
             managed: false,
             deletes_interrupted: false,
@@ -652,7 +668,7 @@ impl Target {
         if let Some(refusal) = environment {
             return Err(refusal.to_owned());
         }
-        if row.host != self.host || !startable(row) || !start.same_run(row) {
+        if row.host != self.host || !startable(row) || !start.same_run(row, self.generation) {
             return Err(CHANGED_WHILE_ASKING.to_owned());
         }
         Ok(Target::starting(
@@ -739,7 +755,7 @@ impl Target {
             .is_some_and(|row| {
                 row.host != self.host
                     || !startable(row)
-                    || !start.same_run(row)
+                    || !start.same_run(row, self.generation)
                     || How::of(row, start.skipped) != Ok(start.how)
             })
     }
@@ -918,6 +934,9 @@ impl How {
 #[derive(Clone, Debug, PartialEq)]
 struct StartTarget {
     key: String,
+    /// An earlier start can fail without changing the listing or clearing the mark. Its row only
+    /// rejoins the offer once a frame without the exclusion has appeared.
+    already_starting: bool,
     /// Rows the batch can't replace keep their marks and show the reason alongside the row.
     target: Result<Target, CannotStart>,
     /// Only an included Replace can make the press ask (R-4B1FS). Keep this on the press because
@@ -929,12 +948,17 @@ struct StartTarget {
 }
 
 impl StartTarget {
-    /// An earlier Restart/Replace already owns this row. Leave it out before deciding whether to ask.
-    fn in_flight(&self, cx: &App) -> bool {
+    /// Only another start silently removes a row from the batch. Other busy work has its own refusal.
+    fn starting(key: &str, cx: &App) -> bool {
         matches!(
-            outcome::in_flight(&self.key, cx),
+            outcome::in_flight(key, cx),
             Some(Work::Restart | Work::Replace)
         )
+    }
+
+    /// Focus classification and dispatch must agree on which replacements could discard work.
+    fn excluded(&self, cx: &App) -> bool {
+        self.already_starting || Self::starting(&self.key, cx)
     }
 }
 
@@ -1073,7 +1097,7 @@ impl DrawnStart {
         discards_work(
             self.targets
                 .iter()
-                .filter(|row| row.environment_refusal.is_none() && !row.in_flight(cx))
+                .filter(|row| row.environment_refusal.is_none() && !row.excluded(cx))
                 .filter_map(|row| Some((row.target.as_ref().ok()?, row.asks))),
             cx,
         )
@@ -1101,6 +1125,7 @@ impl DrawnStart {
                         && restart::uses_claude_sdk(&row.info);
                     StartTarget {
                         key: key.clone(),
+                        already_starting: StartTarget::starting(key, cx),
                         target: start.map(|start| {
                             Target::starting(
                                 key,
@@ -2036,7 +2061,7 @@ impl SessionList {
         let mut asks = false;
         for row in marked {
             let key = &row.key;
-            if row.in_flight(cx) {
+            if row.excluded(cx) {
                 continue;
             }
             // The live registry can still rule a row out, but it can't add one to the batch the user saw.

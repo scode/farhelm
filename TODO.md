@@ -98,10 +98,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Marked sessions.** The marked bar and menu can act on changes during a click. Require a fresh click if the action,
-  targets, availability or consequences change, including the first terminal opening. Cover Stop, Delete,
-  Restart/Replace and environment actions. Even a changed title may cost a click. Address the queued Stop finding here.
-  From plan `held-click-consent-changes`. Plan: `plans/queue/marked-session-clicks.md`.
 - **Lost status.** A late Rename can show Idle and drop the extra Delete or Replace question. Apply the title, preserve
   existing status loss and request a fresh check immediately. Keep asking until it succeeds, even if the agent really is
   idle. From plan `rename-preserves-status-loss`. Plan: `plans/queue/rename-keeps-session-warnings.md`.

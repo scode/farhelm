@@ -330,6 +330,16 @@ impl Fixture {
         self
     }
 
+    /// Distinguish successive direct runs without changing any visible status or guard.
+    pub(crate) fn direct_run(self, generation: i64) -> Self {
+        self.agent_kind("antigravity-acp").permission_summary(
+            farhelm_proto::direct_agent::permissions::PermissionSummary {
+                listed_generation: Some(generation),
+                ..Default::default()
+            },
+        )
+    }
+
     /// Supply protocol evidence separately so a legacy latch cannot
     /// accidentally count as an observed switch in a test.
     pub(crate) fn permission_summary(

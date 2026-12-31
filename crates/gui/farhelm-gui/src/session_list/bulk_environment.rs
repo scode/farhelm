@@ -62,6 +62,8 @@ struct Row {
     retired: bool,
     title: HostText,
     status: Status,
+    /// Re-arm the question even if the new run has the same Stop guards and label.
+    generation: Option<i64>,
     guard: SessionStopRequest,
     /// A Stop warning is independent of what the later host activity check finds.
     stop_asks: bool,
@@ -166,6 +168,7 @@ impl Row {
             retired,
             title: HostText::from_host(row.info.title.as_str()),
             status: Status::of(row, super::seen::pending(row, cx)),
+            generation: bulk::listed_generation(row),
             guard: stop::guard(row, skipped),
             stop_asks: verb == Verb::StopAndSuspend && stop::asks(row, skipped),
             consequence: stop::bulk_consequence(row),
@@ -369,20 +372,32 @@ impl DrawnEnvAction {
     /// A host cannot join two activity checks at once. Leave all of its marks out together and say so on their rows
     /// (R-87FAP).
     ///
-    /// The lines go on now, not when this press's own check ends. By then the earlier check may have written how it
-    /// ended, and that must stay ([`Self::explain`]).
-    fn exclude_reading(&mut self, cx: &mut App) {
-        let busy: HashSet<_> = self
+    /// The frozen recheck rebuilds eligibility from the store. Take the original exclusions from
+    /// the drawn rows, even if the row carrying the check has since disappeared. The exclusion
+    /// covers a whole host, but only rows in the settled check have a result to preserve.
+    fn exclude_reading(&mut self, drawn: &Self, cx: &mut App) {
+        let mut busy: HashSet<_> = self
             .rows
             .iter()
             .filter(|row| row.eligibility.is_ok() && environment::reading(&row.key, cx))
             .map(|row| row.host)
             .collect();
+        let mut settled = HashSet::new();
+        for row in &drawn.rows {
+            if row.eligibility.as_ref().is_ok_and(|host| host.reading) {
+                busy.insert(row.host);
+                if !environment::reading(&row.key, cx) {
+                    settled.insert(&row.key);
+                }
+            }
+        }
         for row in &mut self.rows {
             if busy.contains(&row.host) && row.eligibility.is_ok() {
                 row.eligibility = Err(EARLIER_CHECK);
-                let reason = format!("skipped — {EARLIER_CHECK}");
-                bulk::leave_line(&row.key, work(self.verb), "", &reason, cx);
+                if !settled.contains(&row.key) {
+                    let reason = format!("skipped — {EARLIER_CHECK}");
+                    bulk::leave_line(&row.key, work(self.verb), "", &reason, cx);
+                }
             }
         }
     }
@@ -390,8 +405,8 @@ impl DrawnEnvAction {
     /// Leave a line on each row this action skips, with its reason, and `otherwise`, if given, on each it would still
     /// have acted on. Explain exclusions even when no modal was needed or the last eligible host just dropped out.
     ///
-    /// A session left out for an earlier check got its line at the press ([`Self::exclude_reading`]). Writing it again
-    /// could replace the one that says how that check ended.
+    /// [`Self::exclude_reading`] has already explained skipped rows or kept the earlier check's
+    /// result. Writing here could replace the line that says how that check ended.
     fn explain(&self, otherwise: Option<&str>, cx: &mut App) {
         for row in &self.rows {
             let reason = match row.eligibility {
@@ -556,7 +571,7 @@ impl SessionList {
         }
         let collections = store.read(cx).collections();
         let mut action = self.recheck(drawn, collections, cx);
-        action.exclude_reading(cx);
+        action.exclude_reading(drawn, cx);
         if !action.offered() {
             action.explain(None, cx);
             return;
