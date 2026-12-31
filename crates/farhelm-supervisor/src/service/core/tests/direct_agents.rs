@@ -28,6 +28,127 @@ use farhelm_proto::{DetachCode, FrameKind, TerminalSelector};
 /// because each step is a round trip through a forked host and a shell.
 const WAIT: Duration = Duration::from_secs(30);
 
+/// The wrapper must see exactly the adapter the session will run. Use
+/// a private Node stand-in so a missing substitution, a changed prefix
+/// or a collision on disk can't accidentally pass via an installed SDK.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn claude_readiness_binds_the_wrapped_command() {
+    use crate::direct_agent::checkpoint::tests::fixture_plan;
+    use crate::direct_agent::driver::LaunchPlan;
+    use tokio::time::Instant;
+
+    let state = StateDir::new();
+    let shell = executable(
+        &state,
+        "login",
+        r#"
+        echo login >> calls
+        unset FLAG BASH_ENV
+        export PATH="$PWD"
+        exec /bin/bash --noprofile --norc "$@"
+    "#,
+    );
+    executable(&state, "bash", r#"exec /bin/bash --noprofile --norc "$@""#);
+    executable(
+        &state,
+        "node",
+        r#"
+        test "$#" = 2 && test "$1" = -- && test -f "$2" || exit 1
+        printf '%s\n%s\n' "$FLAG" "$2" > seen
+        /bin/cat > request
+        echo '{"v":1,"type":"ready","node":"20.0.0","root":"/global","cli":"/cli","cliVersion":"2.1.354","version":"0.3.354"}'
+    "#,
+    );
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        state.path().join("farhelm"),
+        SupervisorTimeouts::default(),
+        SupervisorSeams {
+            launch_shell: Some(shell.to_str().unwrap().into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let cwd = state.path().canonicalize().unwrap();
+    let plan = LaunchPlan {
+        cwd: cwd.to_str().unwrap().into(),
+        conversation: None,
+        ..fixture_plan()
+    };
+    let deadline = || Instant::now() + WAIT;
+    let calls = cwd.join("calls");
+    let prefix = ["FLAG='raw $value'".to_string()];
+    let plain = ["node", "--", "{claude_adapter}"]
+        .map(String::from)
+        .to_vec();
+    let wrapped = [prefix.to_vec(), plain.clone()].concat();
+    let mut wrong = wrapped.clone();
+    wrong[0] = "FLAG=other".into();
+    let mut literal = wrapped.clone();
+    literal[3] = "/other.mjs".into();
+    let mut extra = wrapped.clone();
+    extra.push("--extra".into());
+    let authorized = Some(prefix.as_slice());
+    let reserved = ["{claude_adapter}".to_string()];
+    let ambiguous = [reserved.to_vec(), plain.clone()].concat();
+    let asset = state.path().join("integrations/claude/claude-v1.mjs");
+    for (wrapper, bad) in [
+        (authorized, wrong),
+        (authorized, literal),
+        (authorized, extra),
+        (authorized, plain.clone()),
+        (None, wrapped.clone()),
+        (Some(reserved.as_slice()), ambiguous),
+    ] {
+        assert!(
+            sup.prepare_claude(&plan, wrapper, bad, deadline())
+                .await
+                .is_err()
+        );
+        assert!(!asset.try_exists().unwrap());
+        assert!(!calls.try_exists().unwrap());
+    }
+    for (wrapper, argv, flag) in [
+        (authorized, wrapped, "raw $value"),
+        (None, plain.clone(), ""),
+    ] {
+        let (filled, found) = sup
+            .prepare_claude(&plan, wrapper, argv.clone(), deadline())
+            .await
+            .unwrap();
+        assert_eq!(found.cli, "/cli");
+        assert_eq!(found.root, "/global");
+        assert_eq!(filled[..filled.len() - 1], argv[..argv.len() - 1]);
+        assert_eq!(filled.last().unwrap(), asset.to_str().unwrap());
+        assert_eq!(
+            std::fs::read(&asset).unwrap(),
+            crate::pi_extension::CLAUDE_ADAPTER.source
+        );
+        assert_eq!(
+            std::fs::read_to_string(cwd.join("seen")).unwrap(),
+            format!("{flag}\n{}\n", asset.display())
+        );
+        let request: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(cwd.join("request")).unwrap()).unwrap();
+        assert_eq!(
+            request,
+            serde_json::json!({"v":1,"op":"probe","cwd":plan.cwd})
+        );
+    }
+    // Unlike a missing optional reporter, an unusable adapter must
+    // prevent even the login shell from starting.
+    std::fs::write(&asset, "other").unwrap();
+    assert!(
+        sup.prepare_claude(&plan, None, plain, deadline())
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(calls).unwrap(), "login\nlogin\n");
+    assert_eq!(std::fs::read_to_string(asset).unwrap(), "other");
+}
+
 /// A supervisor whose session `s1` is an Antigravity (Farhelm) session driven
 /// by a runtime adopting a fresh agent host, idle after its initial prompt
 /// (`hello`) was answered. The host and the runtime are returned so the

@@ -1919,6 +1919,73 @@ pub(super) fn run_initial_checkpoint(
 }
 
 impl Supervisor {
+    /// Resolve the host-owned slot once, after authorization and folder
+    /// trust. The caller passes the pinned directory in the plan and the
+    /// wrapper from the authorized selection. Never infer the boundary
+    /// from a word in the command, even if it looks like our marker.
+    ///
+    /// Keep the literal argv for prepare_launch. Only the probe needs
+    /// the executable projection here. Both use the same quoting rules.
+    #[cfg(test)]
+    pub(super) async fn prepare_claude(
+        &self,
+        plan: &LaunchPlan,
+        prefix: Option<&[String]>,
+        mut argv: Vec<String>,
+        deadline: tokio::time::Instant,
+    ) -> Result<
+        (
+            Vec<String>,
+            crate::direct_agent::claude::probe::Installation,
+        ),
+        &'static str,
+    > {
+        use crate::pi_extension::{CLAUDE_ADAPTER, materialize_asset};
+        const COMMAND: &str =
+            "The Claude (Farhelm) launch command doesn't match the selected settings.";
+        const ASSET: &str = "Farhelm couldn't prepare its Claude adapter on the session host.";
+        let words = prefix.unwrap_or_default();
+        farhelm_proto::check_wrapper_prefix_shape(prefix).map_err(|_| COMMAND)?;
+        if argv
+            .strip_prefix(words)
+            .is_none_or(|suffix| suffix != ["node", "--", "{claude_adapter}"])
+            || words.iter().any(|word| word == "{claude_adapter}")
+        {
+            return Err(COMMAND);
+        }
+        let path = materialize_asset(&self.state_dir, &CLAUDE_ADAPTER)
+            .await
+            .map_err(|error| {
+                warn!(error = %format!("{error:#}"), "could not prepare the Claude adapter");
+                ASSET
+            })?;
+        let path = path
+            .to_str()
+            .filter(|s| path.is_absolute() && !s.chars().any(char::is_control))
+            .ok_or(ASSET)?;
+        argv[words.len() + 2] = path.to_owned();
+        let wrapped;
+        let command = if prefix.is_some() {
+            wrapped = [
+                "bash".into(),
+                "-c".into(),
+                super::wrapped_agent_shell_line(&argv, words.len()).map_err(|_| COMMAND)?,
+            ];
+            &wrapped[..]
+        } else {
+            &argv[..]
+        };
+        let installation = crate::direct_agent::claude::probe::inspect(
+            self.probe_shell(&plan.cwd).await,
+            plan,
+            self.session_bin_dir(),
+            command,
+            deadline,
+        )
+        .await?;
+        Ok((argv, installation))
+    }
+
     /// Restart must reject an incompatible endpoint while the old agent is
     /// still running. Use the checked snapshot for the spawn too. A credential
     /// sync in between must not introduce a token we never checked.
