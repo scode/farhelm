@@ -131,7 +131,7 @@ fn model_options_filter_and_keep_harness_defaults() {
 /// Enter applies only a row moved to, or the typed text's own meaning, never the first row by default, which could
 /// erase a valid choice (R-95K17). Specified: a row moved to wins over the text; blank text does nothing; another agent
 /// type's model typed under Codex is said, not applied (typing never switches the agent); with no agent chosen a known
-/// id names its catalog owner and spelling; a custom id keeps its exact bytes under the chosen agent, and needs an
+/// id names its catalog owner and spelling; a custom id keeps its trimmed spelling under the chosen agent, and needs an
 /// agent when none is chosen; a stale row index does nothing.
 #[test]
 fn model_enter_target_distinguishes_navigation_and_draft_semantics() {
@@ -158,7 +158,7 @@ fn model_enter_target_distinguishes_navigation_and_draft_semantics() {
         "typing another agent's model does not switch the chosen agent"
     );
     assert_eq!(
-        model_enter_target(&options, None, "CLAUDE-FAST", &catalog, None),
+        model_enter_target(&options, None, " CLAUDE-FAST ", &catalog, None),
         ModelEnterTarget::Option(model("claude-fast", LaunchHarness::Claude)),
         "with no agent chosen, a known id names its canonical catalog owner"
     );
@@ -170,13 +170,13 @@ fn model_enter_target_distinguishes_navigation_and_draft_semantics() {
     assert_eq!(
         model_enter_target(&options, None, " custom-id ", &catalog, codex),
         ModelEnterTarget::Custom {
-            id: " custom-id ".into(),
+            id: "custom-id".into(),
             harness: LaunchHarness::Codex,
         },
-        "a custom id keeps its bytes and carries its agent"
+        "a custom id drops surrounding whitespace and carries its agent"
     );
     assert_eq!(
-        model_enter_target(&options, None, "custom-id", &catalog, None),
+        model_enter_target(&options, None, " custom-id ", &catalog, None),
         ModelEnterTarget::NeedsHarness("custom-id".into()),
         "a custom id has no owner to infer"
     );
@@ -276,10 +276,46 @@ fn a_borrowed_catalog_is_offered_as_the_borrowers_own() {
     );
 }
 
+/// An id such as `openai/gpt-6-luna` could prompt an agent switch. Under OpenCode the provider comes first so
+/// the user learns how to use the configured model. A bare family word still gets the ordinary ownership advice.
+#[test]
+fn opencode_checks_the_provider_before_catalog_ownership() {
+    let catalog = [
+        ("openai/gpt-6-luna", "luna", LaunchHarness::Pi),
+        ("opencode/gpt-6-luna", "luna", LaunchHarness::OpenCode),
+        ("claude-fable-5-2", "fable", LaunchHarness::Claude),
+    ]
+    .map(|(id, family, harness)| LaunchCatalogModel {
+        id: id.into(),
+        family: family.into(),
+        latest: true,
+        harness,
+        efforts: vec![],
+    });
+    let agent = LaunchHarness::OpenCode;
+    for id in ["openai/gpt-6-luna", "OpenCode/GPT-6-Luna", "opencode/"] {
+        let reason = agent.validate_builtin_model_id(id).unwrap_err();
+        assert!(reason.contains("Agent default"));
+        assert_eq!(
+            model_enter_target(&[], None, id, &catalog, Some(agent)),
+            ModelEnterTarget::InvalidModel(reason),
+            "{id}"
+        );
+    }
+    assert_eq!(
+        model_enter_target(&[], None, " fable ", &catalog, Some(agent)),
+        ModelEnterTarget::OwnedElsewhere {
+            id: "fable".into(),
+            chosen: agent,
+            owners: vec![LaunchHarness::Claude],
+        }
+    );
+}
+
 /// OpenCode accepts a bare Zen model name as well as its `opencode/` spelling, and some bare names are also another
 /// agent's catalog ids; comparing the typed text made Enter treat an OpenCode draft's bare name as that other agent's
 /// model. Why this matters: OpenCode's own model would be refused. Specified: under OpenCode the bare spelling is
-/// OpenCode's model and keeps the typed text, and the catalog spelling, in any case, is its catalog row; with no agent
+/// OpenCode's model and keeps the typed text, and `opencode/` plus the name in any case is its catalog row; with no agent
 /// chosen the bare name names its one plain owner; OpenCode's qualified id typed under Codex is said, not applied.
 #[test]
 fn bare_opencode_names_stay_opencode_models() {
@@ -309,12 +345,12 @@ fn bare_opencode_names_stay_opencode_models() {
         "the bare spelling is OpenCode's model and keeps the typed text"
     );
     assert_eq!(
-        model_enter_target(&[], None, "OpenCode/GPT-6-Luna", &catalog, opencode),
+        model_enter_target(&[], None, " opencode/GPT-6-Luna ", &catalog, opencode),
         ModelEnterTarget::Option(model("opencode/gpt-6-luna", LaunchHarness::OpenCode)),
         "the catalog spelling canonicalizes to its row"
     );
     assert_eq!(
-        model_enter_target(&[], None, "gpt-6-luna", &catalog, None),
+        model_enter_target(&[], None, " gpt-6-luna ", &catalog, None),
         ModelEnterTarget::Option(model("gpt-6-luna", LaunchHarness::Codex)),
         "with no agent chosen the bare name names its plain owner"
     );

@@ -132,8 +132,9 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 
 **Models and custom agents**
 
-- R-BFTM7: A custom model id is typed into the model field and applied with Enter, on leaving the field, on a click
-  outside it or by picking a template; it needs a chosen harness, and text not yet applied blocks the launch.
+- R-BFTM7: A custom model id is typed into the model field and applied, without any whitespace around it, with Enter, on
+  leaving the field, on a click outside it or by picking a template; it needs a chosen harness that can take it, and
+  text not yet applied, refused text included, blocks the launch. Check a model already in the draft before Launch too.
 - R-0S0W2: Both launcher tabs keep a saved custom agent choice visible while its registration list loads or a read
   fails, and can use a retained entry.
 - R-6HFD1: Without the entry, Launch waits and says whether the list is loading or the read failed; a successful list
@@ -619,6 +620,12 @@ focus from a click, as on a Mac, resolves it the same way, whether the list is o
 kept this way, with the list open or closed. Picking a template, by shortcut included, first resolves the text the same
 way, even if the field keeps focus and even if the template is then refused or has to wait.
 
+Whitespace around the typed text counts for nothing, whether the text filters the list, names a family or a catalog
+model, becomes a custom ID or passes to a custom agent chosen later. Text that is only whitespace counts as nothing
+typed. An ID is refused under the field, in plain words, when it holds whitespace or a control character, starts with
+`-`, is longer than 256 bytes, is one of Farhelm's launch placeholders, or names a provider the chosen agent type cannot
+take (R-DZD9X). A model the draft already holds, from a template for example, gets the same check before Launch.
+
 Text that cannot be applied stays with its reason, also when the user returns to the field. It is tried again when a
 harness is chosen, also by a click that left focus in the field, and when the model list arrives, though while the user
 is in the field an arriving list changes only the reason, never the text (R-RBT5F). On the Command tab neither tries it:
@@ -639,6 +646,13 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::enter_on_typed_text_applies_a_custom_id_or_says_who_owns_it,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_custom_id_with_no_agent_says_to_choose_one,
 test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::launch_uses_the_model_typed_in_the_field,
+test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::model_enter_target_distinguishes_navigation_and_draft_semantics,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_spaced_family_word_filters_and_highlights_its_model,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::spaces_alone_keep_the_chosen_model,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::invalid_text_waits_for_an_agent_then_blocks_launch,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_provider_refusal_clears_when_the_agent_accepts_it,
+test:crates/gui/farhelm-gui/src/launcher/request_tests.rs::a_saved_model_gets_the_same_check_before_catalog_ownership,
+test:crates/farhelm-proto/src/launch.rs::builtin_model_ids_reject_bad_arguments_before_catalog_lookup,
 test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::leaving_picks_the_highlighted_row_only_after_typing,
 test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_filter_whose_row_left_the_list_is_never_launched,
 test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_model_without_an_agent_waits_for_one,

@@ -1,4 +1,4 @@
-//! Tests of a model typed into the launcher's model field and not confirmed with Enter, in the real main view over the
+//! Tests of a model typed into the launcher's model field, in the real main view over the
 //! helm client's fake: that leaving the field applies it, that a launch never leaves it out, and what happens to text
 //! that can't be applied (R-BFTM7). A launch that quietly used the model chosen before would run an agent, and spend
 //! money, on something the user had already replaced on screen.
@@ -128,9 +128,151 @@ enum Between {
     EmptyClick,
 }
 
+/// A filter and Enter must agree about pasted whitespace, or the row being picked won't be highlighted.
+#[gpui::test]
+fn a_spaced_family_word_filters_and_highlights_its_model(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
+    answer_catalog(
+        &mut helm,
+        cx,
+        Some(json!([
+            {"id":"gpt-6-luna", "family":"luna", "harness":"codex", "efforts":[]},
+            {"id":"gpt-6-astra", "family":"astra", "harness":"codex", "efforts":[]}
+        ])),
+    );
+    test_support::click(cx, "launcher-harness-Codex");
+    type_model(cx, " luna ");
+    assert_eq!(
+        super::view_tests::selected_state(cx, "launcher-model-option-Codex-gpt-6-luna"),
+        Some(true)
+    );
+    assert!(!has_node(cx, "launcher-model-option-Codex-gpt-6-astra"));
+    keys(cx, "enter");
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("gpt-6-luna"));
+}
+
+/// Spaces alone mustn't block launching a Clone's existing model. With nothing typed, leaving after browsing
+/// the default row mustn't pick it either.
+#[gpui::test]
+fn spaces_alone_keep_the_chosen_model(cx: &mut TestAppContext) {
+    for key in ["tab", "enter", "down tab"] {
+        let mut window = cx.new_app();
+        let (mut helm, cx) = clone_form(&mut window);
+        type_model(cx, "   ");
+        assert_eq!(model_text(cx), "   ");
+        keys(cx, key);
+        assert_eq!(model_text(cx), "gpt-5");
+        assert_eq!(reason(cx), None);
+        test_support::click(cx, "launcher-launch");
+        assert_eq!(launched_model(&mut helm, cx).as_deref(), Some("gpt-5"));
+    }
+}
+
+/// A model needs an agent before its spelling can be checked. Choosing one retries the text immediately,
+/// and a failed retry must keep the text editable and stop Launch from using the default.
+#[gpui::test]
+fn invalid_text_waits_for_an_agent_then_blocks_launch(cx: &mut TestAppContext) {
+    for id in ["GPT 6 Luna", "{cwd}"] {
+        let mut window = cx.new_app();
+        let (mut helm, cx) = new_form(&mut window);
+        let pasted = format!(" {id} ");
+        type_model(cx, &pasted);
+        keys(cx, "enter");
+        assert_eq!(reason(cx).as_deref(), Some(super::model::NEEDS_HARNESS));
+        test_support::click(cx, "launcher-harness-Codex");
+        let expected = LaunchHarness::Codex
+            .validate_builtin_model_id(id)
+            .unwrap_err();
+        assert_eq!(reason(cx).as_ref(), Some(&expected));
+        assert_eq!(model_text(cx), pasted);
+        test_support::click(cx, "launcher-launch");
+        assert!(creates(&mut helm, cx).is_empty());
+        assert_eq!(shown_refusal(cx).as_deref(), Some(CHOOSE_A_MODEL));
+        assert_eq!(reason(cx), Some(expected));
+        assert_eq!(model_text(cx), pasted);
+    }
+}
+
+/// Enter leaves the choices open so the user can still pick Agent default. The list must leave the
+/// provider remedy visible, even when it opens below Model (R-BFTM7, R-DZD9X).
+#[gpui::test]
+fn model_choices_leave_the_provider_remedy_visible(cx: &mut TestAppContext) {
+    let (_helm, cx) = new_form(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(1400.)));
+    settle(cx);
+    click_in_body(cx, "launcher-harness-OpenCode");
+    type_model(cx, "anthropic/claude-x");
+    keys(cx, "enter");
+    assert!(reason(cx).is_some_and(|line| line.contains("Agent default")));
+    let error = test_support::frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some("launcher-model-error"))
+        .expect("the provider refusal is drawn");
+    let list = test_support::bounds(cx, "launcher-model-list");
+    assert!(
+        list.top() >= error.bounds.bottom(),
+        "expected suggestions below the remedy, got {list:?} and {:?}",
+        error.bounds
+    );
+    keys(cx, "escape");
+    assert!(!has_node(cx, "launcher-model-list"));
+    assert_eq!(reason(cx), None);
+}
+
+/// The space above a warning is outside Model even though the list opens below both. Clicking
+/// there must apply the highlighted default while the field still has focus (R-BFTM7).
+#[gpui::test]
+fn pressing_the_gap_above_a_model_error_applies_the_highlight(cx: &mut TestAppContext) {
+    let (_helm, cx) = clone_form(cx);
+    type_model(cx, "bad id");
+    keys(cx, "enter down");
+    assert!(has_node(cx, "launcher-model-list"));
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("gpt-5"));
+    let nodes = test_support::frame(cx);
+    let bounds = |id| {
+        nodes
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(id))
+            .unwrap()
+            .bounds
+    };
+    let input = bounds("launcher-model");
+    let error = bounds("launcher-model-error");
+    assert!(error.top() > input.bottom());
+    let gap = gpui::point(input.center().x, (input.bottom() + error.top()) / 2.);
+    cx.simulate_click(gap, gpui::Modifiers::none());
+    settle(cx);
+    assert!(focused(cx, Field::Model));
+    assert!(!has_node(cx, "launcher-model-list"));
+    assert_eq!(reason(cx), None);
+    assert_eq!(draft(cx).agent.model, None);
+}
+
+/// The provider refusal belongs to the selected agent. Switching to Pi should use the kept ID on the first
+/// click, without making the user retype it or confirm it again.
+#[gpui::test]
+fn a_provider_refusal_clears_when_the_agent_accepts_it(cx: &mut TestAppContext) {
+    let (_helm, cx) = new_form(cx);
+    let id = "anthropic/claude-x";
+    type_model(cx, id);
+    keys(cx, "tab");
+    assert_eq!(reason(cx).as_deref(), Some(super::model::NEEDS_HARNESS));
+    click_in_body(cx, "launcher-harness-OpenCode");
+    assert_eq!(model_text(cx), id);
+    assert_eq!(
+        reason(cx),
+        LaunchHarness::OpenCode.validate_builtin_model_id(id).err()
+    );
+    assert!(reason(cx).is_some_and(|line| line.contains("Agent default")));
+    click_in_body(cx, "launcher-harness-Pi");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Pi));
+    assert_eq!(draft(cx).agent.model.as_deref(), Some(id));
+    assert_eq!(reason(cx), None);
+}
+
 /// The promise itself: the model on screen is the model that launches, whether the user presses Launch straight from
 /// the field or leaves the field first. Specified, for New and for a Clone of a gpt-5 session, under Linux's and
-/// macOS's click rules: with `my-model` typed, a click on Launch, or Tab or a click on empty space and then the click,
+/// macOS's click rules: with ` my-model ` typed, a click on Launch, or Tab or a click on empty space and then the click,
 /// sends one create with `my-model`.
 #[gpui::test]
 fn launch_uses_the_model_typed_in_the_field(cx: &mut TestAppContext) {
@@ -149,7 +291,7 @@ fn launch_uses_the_model_typed_in_the_field(cx: &mut TestAppContext) {
                     click_as_on_macos(cx);
                 }
                 let case = format!("clone: {clone}, macOS: {macos}, {between:?}");
-                type_model(cx, "my-model");
+                type_model(cx, " my-model ");
                 match between {
                     Between::Nothing => {}
                     Between::Tab => keys(cx, "tab"),
@@ -361,7 +503,7 @@ fn the_model_list_arriving_leaves_the_command_tab_alone(cx: &mut TestAppContext)
 }
 
 /// A family word names a model only once the list is read, and the user has already moved on by then. Specified, in New
-/// with Claude chosen and the read unanswered: `sonnet` typed and Launch clicked sends nothing, says to wait, and
+/// with Claude chosen and the read unanswered: ` sonnet ` typed and Launch clicked sends nothing, says to wait, and
 /// keeps the word with "Models are still loading."; the answer applies the word's model; a failed read says so under
 /// the field instead, and Launch asks for a model. Under macOS's click rule the click on Launch leaves focus in the
 /// field, so the answer changes only the reason (R-RBT5F), and a later click on Launch, or Enter, applies the word. That
@@ -382,7 +524,7 @@ fn a_family_word_is_applied_when_the_model_list_arrives(cx: &mut TestAppContext)
             click_as_on_macos(cx);
         }
         test_support::click(cx, "launcher-harness-Claude");
-        type_model(cx, "sonnet");
+        type_model(cx, " sonnet ");
         test_support::click(cx, "launcher-launch");
         assert_eq!(reason(cx).as_deref(), Some("Models are still loading."));
         assert_eq!(shown_refusal(cx).as_deref(), Some(WAIT_FOR_MODELS));
@@ -395,7 +537,11 @@ fn a_family_word_is_applied_when_the_model_list_arrives(cx: &mut TestAppContext)
         );
         if answered {
             if macos {
-                assert_eq!(model_text(cx), "sonnet", "no text changes under the caret");
+                assert_eq!(
+                    model_text(cx),
+                    " sonnet ",
+                    "no text changes under the caret"
+                );
                 assert_eq!(draft(cx).agent.model, None);
                 assert_eq!(reason(cx).as_deref(), Some(LIST_ARRIVED));
             }
@@ -414,7 +560,7 @@ fn a_family_word_is_applied_when_the_model_list_arrives(cx: &mut TestAppContext)
             );
         } else {
             assert_eq!(draft(cx).agent.model, None);
-            assert_eq!(model_text(cx), "sonnet");
+            assert_eq!(model_text(cx), " sonnet ");
             assert!(
                 reason(cx).is_some_and(|line| line.contains("the model list didn't load")),
                 "{:?}",
@@ -1025,35 +1171,37 @@ fn a_release_nobody_hears_does_not_hide_the_reason(cx: &mut TestAppContext) {
     assert!(reason(cx).is_some());
 }
 
-/// A custom agent has a model field of its own that takes any id, so text that was only waiting for an agent type goes
-/// there rather than being lost. Specified, in New with `my-model` refused for want of an agent type: choosing a
-/// registered custom agent makes `my-model` its model.
+/// Choosing a registered agent passes the trimmed ID to its own model field. Whitespace alone mustn't supply
+/// a model to an agent whose own grammar would reject it.
 #[gpui::test]
 fn a_custom_agent_takes_the_typed_model(cx: &mut TestAppContext) {
-    let acme = super::view_tests::acme_agent();
-    let (mut helm, cx) = super::view_tests::launcher_over(
-        cx,
-        LaunchDraft::new(Some(1), "~".into(), None),
-        vec![
-            fixture_hosts(&[0]),
-            CollectionState {
-                collection: Collection::CustomAgents,
-                meta: test_support::meta(&[&acme.id]),
-                entries: vec![KeyedEntry {
-                    key: acme.id.clone(),
-                    value: json!(acme),
-                }],
-            },
-        ],
-    );
-    answer_catalog(&mut helm, cx, Some(model_catalog()));
-    type_model(cx, "my-model");
-    keys(cx, "tab");
-    assert!(reason(cx).is_some(), "the premise: the text was refused");
-    click_in_body(cx, "launcher-custom-acme-code");
-    let agent = draft(cx).agent;
-    assert_eq!(agent.custom_agent.as_deref(), Some("acme-code"));
-    assert_eq!(agent.model.as_deref(), Some("my-model"));
+    for (typed, expected) in [(" my-model ", Some("my-model")), ("   ", None)] {
+        let mut window = cx.new_app();
+        let acme = super::view_tests::acme_agent();
+        let (mut helm, cx) = super::view_tests::launcher_over(
+            &mut window,
+            LaunchDraft::new(Some(1), "~".into(), None),
+            vec![
+                fixture_hosts(&[0]),
+                CollectionState {
+                    collection: Collection::CustomAgents,
+                    meta: test_support::meta(&[&acme.id]),
+                    entries: vec![KeyedEntry {
+                        key: acme.id.clone(),
+                        value: json!(acme),
+                    }],
+                },
+            ],
+        );
+        answer_catalog(&mut helm, cx, Some(model_catalog()));
+        type_model(cx, typed);
+        keys(cx, "tab");
+        assert_eq!(reason(cx).is_some(), expected.is_some());
+        click_in_body(cx, "launcher-custom-acme-code");
+        let agent = draft(cx).agent;
+        assert_eq!(agent.custom_agent.as_deref(), Some("acme-code"));
+        assert_eq!(agent.model.as_deref(), expected);
+    }
 }
 
 /// The window goes inactive and comes back with focus where it was, as when the user switches to another app and back.

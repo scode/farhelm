@@ -85,7 +85,7 @@
 //!   and the launch shim checks it before execution.
 //! - **What a launch can choose.** Exhaustive `LaunchHarness` methods in
 //!   `farhelm-proto/src/launch.rs` (`agent_kind`, `display_name`, `offers_model`,
-//!   `offers_effort`, `offers_permission`, `offers_workspace_trust`,
+//!   `validate_builtin_model_id`, `offers_effort`, `offers_permission`, `offers_workspace_trust`,
 //!   `offers_only_yolo`, `supports_initial_prompt`). Literal prompt arguments
 //!   come from `LaunchHarness::initial_prompt_arguments` in proto and are
 //!   appended by `Supervisor::prepare_launch` only after placeholder and hook

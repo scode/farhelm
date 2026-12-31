@@ -22,9 +22,9 @@ first time it is used.
 It is applied while typing (`crates/gui/farhelm-gui/src/launcher/view/choices.rs`, `custom_agent_fields`), at Launch
 (`launcher/request.rs:432-445`), in templates (`templates/fields.rs:269-284` and `check_template_shape` in
 `crates/farhelm-proto/src/launcher.rs`), and in the helm (`crates/farhelm-helm/src/launches.rs`, about 911). Built-in
-agents accept any ID without whitespace, control characters or a leading hyphen (`validate_model_id`,
-`launches.rs:1590-1607`). The value reaches the agent as one separate argument, so these characters need no quoting; a
-leading hyphen and Farhelm's placeholders would still have to be refused.
+agents allow more punctuation in model IDs (`LaunchHarness::validate_builtin_model_id` in
+`crates/farhelm-proto/src/launch.rs`). The value reaches the agent as one separate argument, so these characters need no
+quoting. A leading hyphen and Farhelm's placeholders would still have to be refused.
 
 Settings, Custom agents previews " [--model <model>] [--effort <effort>]" (`settings/custom_agents.rs:991-1048`) without
 the limit. The public page `website/src/content/docs/docs/agents/custom-agent-contract.md` states the pattern and says a

@@ -310,6 +310,60 @@ fn the_command_tab_needs_a_command_and_a_yolo_answer() {
     assert_eq!(draft.refusal(target(&hosts, None), None), None);
 }
 
+/// A template can supply a provider OpenCode can't use. Launch must explain how to clear the model, including
+/// when a saved draft also fails the catalog check. A spelling already in the draft is checked as stored.
+#[test]
+fn a_saved_model_gets_the_same_check_before_catalog_ownership() {
+    use crate::templates::apply::{Context, Defaults, apply};
+    use farhelm_proto::launcher::{LaunchTemplate, TemplateFields};
+
+    let hosts = hosts();
+    let catalog = [LaunchCatalogModel {
+        id: "openai/gpt-6-luna".into(),
+        family: "luna".into(),
+        latest: true,
+        harness: LaunchHarness::Pi,
+        efforts: vec![],
+    }];
+    let mut draft = draft();
+    let agent = LaunchHarness::OpenCode;
+    let saved = "anthropic/claude-x";
+    let template = LaunchTemplate {
+        name: "work".into(),
+        fields: TemplateFields {
+            agent: Some(agent),
+            model: Some(Some(saved.into())),
+            ..TemplateFields::default()
+        },
+    };
+    let context = Context {
+        hosts: &hosts,
+        catalog: Some(&catalog),
+        defaults: Defaults::Direct,
+        recipes: Ok(&[]),
+    };
+    apply(&mut draft, &[template], &context).unwrap();
+    assert_eq!(draft.agent.model.as_deref(), Some(saved));
+    let provider = agent.validate_builtin_model_id(saved).unwrap_err();
+    assert!(provider.contains("Agent default"));
+    assert_eq!(
+        draft.refusal(target(&hosts, Some(&catalog)), None),
+        Some(provider)
+    );
+    draft.choose_default_model();
+    assert_eq!(draft.refusal(target(&hosts, Some(&catalog)), None), None);
+
+    for id in ["openai/gpt-6-luna", " zen ", "{cwd}", ""] {
+        draft.agent.model = Some(id.into());
+        let reason = agent.validate_builtin_model_id(id).unwrap_err();
+        assert_eq!(
+            draft.refusal(target(&hosts, Some(&catalog)), None),
+            Some(reason),
+            "{id}"
+        );
+    }
+}
+
 /// A model the catalog says belongs to another agent cannot launch once the catalog has been read; without a catalog
 /// read the same choice is not refused, because a slow read says nothing about whether it still fits.
 #[test]

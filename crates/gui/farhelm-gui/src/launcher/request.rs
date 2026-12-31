@@ -433,8 +433,7 @@ impl LaunchDraft {
             .map(|reason| reason.words().accessible_text().to_string())
     }
 
-    /// The Agent tab's reasons: an agent type, flags and a wrapper that parse, choices the catalog still offers, and
-    /// an initial prompt the agent can take.
+    /// Check the Agent tab's launch choices, including models supplied without a trip through the model field.
     fn agent_refusal(&self, catalog: Catalog<'_>) -> Option<String> {
         let Some(selection) = self.agent_selection() else {
             return Some("Choose an agent or shell before launching".to_owned());
@@ -468,6 +467,13 @@ impl LaunchDraft {
                     return Some(format!("Custom agent {field}: {reason}"));
                 }
             }
+        } else if selection.harness.offers_model()
+            && let Some(model) = &selection.model
+            && let Err(reason) = selection.harness.validate_builtin_model_id(model)
+        {
+            // A template can supply a model without going through the field. Give the same provider advice even
+            // when the catalog would also refuse it (R-DZD9X). Check the stored spelling as it would be sent.
+            return Some(reason);
         } else if !selection_fits_catalog(&selection, catalog) {
             return Some(
                 "The saved model or effort is no longer supported. Choose a different one before launching."

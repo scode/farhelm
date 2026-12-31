@@ -2093,8 +2093,8 @@ consequences.
   and Launch stays ready, which invites a second agent in the same folder.
 
 - [`checkout-refusal-blames-folder-path.md`](checkout-refusal-blames-folder-path.md) — With a new GitHub checkout, a
-  launch refused for a mistyped model or a similar reason opens with "managed checkout was not accepted" and ends with
-  advice to review the folder path, which is fine, so pressing Launch again fails the same way.
+  launch refused for a removed custom agent opens with "managed checkout was not accepted" and ends with advice to
+  review the folder path, which is fine, so pressing Launch again fails the same way.
 
 - [`wake-refusal-stays-after-host-connects.md`](wake-refusal-stays-after-host-connects.md) — After a launch fails to
   wake a sandbox or container, the red "This host is unavailable. Wait for it to reconnect" stays when the host comes
