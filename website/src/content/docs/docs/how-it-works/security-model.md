@@ -76,17 +76,17 @@ terminal and no file reading or writing through the protocol: the agent runs com
 under your account on the host, as it would in a terminal, and Farhelm adds no access of its own. For **Claude
 (Farhelm)**, the integration is off by default behind per-helm consent (**Allow Claude (Farhelm)**), runs only on Linux
 x86-64 SSH hosts (never sandboxes or containers), requires Claude's folder-trust switch on every start and Restart
-without editing `~/.claude.json` (pinning the resolved folder and refusing your home folder and its parents), requires
-verified auto mode in Guarded launches (failing closed if auto mode is lost), offers one-time inline approvals for
-supported built-in tools while declining MCP tools, sandbox exceptions, and credential-looking questions, and inherits a
-Farhelm-configured Claude API endpoint on SSH hosts. For **Codex (Farhelm)**, Farhelm never sends a Codex API endpoint,
-refuses command approvals, and warns that with automatic folder trust off Codex itself can still save trust for a new
-project before the first message. Mid-session permission changes require live consent to the shown offer without
-changing launch settings (switching modes in **Antigravity (Farhelm)** never removes a YOLO launch bypass, and `/clear`
-restores launch permissions), the session list shows a green shield only with current verified evidence of checks
-(falling back to amber with a hover reason whenever Farhelm cannot verify current permissions, including while
-disconnected), and Markdown web links whose label differs from their destination open from the label only after the full
-address is disclosed on hover or in the label's menu.
+without editing `~/.claude.json` (pinning the resolved folder), requires verified auto mode in Guarded launches (failing
+closed if auto mode is lost), offers one-time inline approvals for supported built-in tools while declining MCP tools,
+sandbox exceptions, and credential-looking questions, and inherits a Farhelm-configured Claude API endpoint on SSH
+hosts. For **Codex (Farhelm)**, Farhelm never sends a Codex API endpoint, refuses command approvals, and warns that with
+automatic folder trust off Codex itself can still save trust for a new project before the first message. Mid-session
+permission changes require live consent to the shown offer without changing launch settings (switching modes in
+**Antigravity (Farhelm)** never removes a YOLO launch bypass, and `/clear` restores launch permissions), the session
+list shows a green shield only with current verified evidence of checks (falling back to amber with a hover reason
+whenever Farhelm cannot verify current permissions, including while disconnected), and Markdown web links whose label
+differs from their destination open from the label only after the full address is disclosed on hover or in the label's
+menu.
 
 It will also cover Tensorlake's API, which the helm calls over HTTPS with your saved API key (including automatic status
 checks, idle auto-suspension for registered sandboxes, and checking which recorded sandboxes and snapshots a replacement

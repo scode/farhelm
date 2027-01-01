@@ -197,7 +197,8 @@ skips sandbox sessions (leaving them marked) and sessions whose host details can
 while the host list cannot be read. Bulk **Stop and suspend** stops the marked sessions before suspending each sandbox
 or container, freezing any unmarked sessions on that host (keeping the host up if a Stop fails); **Resume** runs without
 asking and starts stopped containers without restoring their processes. **Restart/Replace** appears once every marked
-session has ended or been interrupted: it restarts each session Farhelm can resume and replaces the ones it cannot,
+session has ended or been interrupted (disabling with an explanation while every eligible session is already restarting,
+being replaced, or waiting its turn): it restarts each session Farhelm can resume and replaces the ones it cannot,
 asking once before replacing any marked sessions (keeping a summary above the list of how many may still be running,
 will lose open terminal tabs, or will lose visible unsent drafts or recovery notices, while skipping replacements that would stop a running agent, **Codex (Farhelm)** sessions needing goal confirmation, and
 **Antigravity (Farhelm)**, **Claude (Farhelm)**, or **Codex (Farhelm)** sessions whose last reply may be unread after

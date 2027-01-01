@@ -67,8 +67,8 @@ The **Answer Claude's "trust this folder?"** switch governs both terminal Claude
    (normally `~/.claude.json` on the session's host, which also holds sign-in and per-folder state). Farhelm replaces
    the file atomically and changes only that folder's trust key, and it never adds trust for your home folder or any
    folder above it (including `/`), since Claude inherits trust into subfolders. (**Claude (Farhelm)** never edits
-   `~/.claude.json`, but requires this switch to be on for every start and **Restart** and refuses your home folder and
-   its parents even if Claude already trusts them.)
+   `~/.claude.json`, so it can start in your home folder and folders above it, though it still requires this switch to
+   be on for every start and **Restart**.)
 
 :::caution
 
@@ -127,8 +127,9 @@ Claude (Farhelm) runs your installed Claude Code through Anthropic's official Cl
 Claude's terminal UI. Farhelm draws the session itself as a local, terminal-styled transcript with a prompt editor at
 the bottom, sharing the same layout, folded work groups, character/word/line text selection, links, attachments, and
 keyboard shortcuts as [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) (see
-[Work in a session](/docs/using/work-in-a-session/#antigravity-farhelm-sessions)). No context usage gauge is shown on
-the prompt strip.
+[Work in a session](/docs/using/work-in-a-session/#antigravity-farhelm-sessions)). When space allows, the prompt strip
+shows an estimated `Context ~NN%` gauge (updating after ordinary replies and `/compact`), with exact counts and a note
+that it is based on Claude's effective context window on hover.
 
 Here is what works differently from standard terminal Claude Code:
 
@@ -155,25 +156,32 @@ Here is what works differently from standard terminal Claude Code:
   prompt, **Settings → Agents → Claude Code → Answer Claude's "trust this folder?"** must be on for every start,
   **Restart**, **Replace**, and agent-requested launch. Project hooks, commands, and servers may run without asking.
   Farhelm never edits `~/.claude.json` for Claude (Farhelm), pins the resolved folder through approval and launch, and
-  refuses your home folder and any folder above it (including `/`) even if Claude already trusts that folder.
-- **Queueing while busy and no voice dictation**: Prompts sent while a turn is running wait in the host-side queue and
-  go out in order once the current turn finishes (Claude (Farhelm) does not steer an active turn). Voice dictation is
-  not available for Claude (Farhelm) — Farhelm refuses before opening the microphone and will not send a kept recording
-  to a Claude (Farhelm) session.
+  allows starting in your home folder and folders above it.
+- **Queueing while busy, prompt status, and no voice dictation**: Prompts sent while a turn is running wait in the
+  host-side queue and go out in order once the current turn finishes (Claude (Farhelm) does not steer an active turn).
+  Waiting messages show a dim line underneath saying what they are waiting for and for how long until Claude picks them
+  up, and while Claude has not started on a message the activity line reads `Waiting for Claude`. If one of your Claude
+  hooks blocks a prompt, a warning under it says so and shows the hook's reason. Voice dictation is not available for
+  Claude (Farhelm) — Farhelm refuses before opening the microphone and will not send a kept recording to a Claude
+  (Farhelm) session.
 - **Inline approvals, question forms, and subagents**: In **Guarded** mode, Farhelm asks inline (**Allow once** or
   **Deny**) for supported built-in tools (file reads and edits, searches, notebook edits, web search/fetch, and Bash
   commands without sandbox or domain exceptions), including from subagents. Requests from MCP servers, unsupported
   tools, commands requesting sandbox exceptions, and credential-looking prompts are declined with a notice, and built-in
   tools that change permissions or folders or schedule remote work (such as plan mode, worktrees, and scheduled or
   remote triggers) are excluded at launch. Structured blocking questions open as submit-only forms (no **Decline** or
-  **Cancel question**). Live subagents pin in up to three rows above the activity line with reported progress, and a
-  waiting subagent marks the session **Waiting** without blocking main prompts. Interrupting a turn with `Esc` or
+  **Cancel question**). Live subagents pin in up to three rows above the activity line with reported progress (hover a
+  row for its full name and any known assignment or progress, hidden while a permission request or question form waits),
+  and a waiting subagent marks the session **Waiting** without blocking main prompts. Interrupting a turn with `Esc` or
   `Ctrl+C` can stop background agents while leaving running commands going — use **Stop** to end the session.
-- **Launch-only settings and `/clear`**: Model, effort, and permissions cannot be changed mid-session — use **Restart
-  with…** instead. `/model`, `/effort`, and `/permission` are omitted from the `/` menu (typing `/model` or `/effort`
-  keeps your draft and points to **Restart with…** without sending anything), and typing a bare `/` leaves `/clear`
-  unselected so `Enter` alone cannot accidentally clear the conversation. `Esc` cannot cancel an in-progress `/clear`
-  and explains how to stop the session instead.
+- **Launch-only settings, `/clear`, and `/compact`**: Model, effort, and permissions cannot be changed mid-session — use
+  **Restart with…** instead. `/model`, `/effort`, and `/permission` are omitted from the `/` menu (typing `/model` or
+  `/effort` keeps your draft and points to **Restart with…** without sending anything), leaving `/clear` and (in
+  sessions started on updated builds) `/compact` ahead of agent commands; typing a bare `/` leaves `/clear` unselected
+  so `Enter` alone cannot accidentally clear the conversation. While idle with nothing pending, `/compact` summarizes
+  the conversation to free context while letting you keep editing your draft (compaction itself can use tokens, and
+  updates the estimated context gauge when available). `Esc` cannot cancel an in-progress `/clear` and explains how to
+  stop the session instead.
 - **Restart, hooks, and no Open by ID**: Conversation tracking and **Restart** work natively through the Agent SDK with
   no terminal hooks; Farhelm appends its `farhelm agent` pointer (and blocked-agent instruction when enabled) to Claude
   Code's system prompt preset on start and resume (kept across `/clear`). **Restart** and **Restart with…** become
