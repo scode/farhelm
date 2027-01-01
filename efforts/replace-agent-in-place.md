@@ -84,6 +84,13 @@ Settled with the maintainer on 2026-12-31, except where another date is given:
   today. Do it in milestone 5 or 6.
 - **Milestone 3 doesn't merge the first halves** (2027-01-01). It separates Restart's own questions from stopping the
   old agent, and shares only what fits. See "Milestones".
+- **Replace refuses over a changed checkout when Restart would** (2027-01-01). This is about the session for which
+  Farhelm made the checkout. If that folder is missing, is no longer that checkout or was never made ready, Restart
+  refuses, and so will Replace. Today's Replace doesn't check this, because it starts a new session there. Do it in
+  milestone 5.
+- **Replace goes ahead when the old chat's history can't be read** (2027-01-01). Restart refuses then (R-BQ832), because
+  it carries the history on. Replace clears it, so it doesn't need it. The old agent still has to be confirmed stopped.
+  Do it in milestone 5.
 - **One milestone is planned at a time,** and the effort is reassessed after each. See "Planning and order".
 
 Two more came out of the design review. The maintainer saw the first in the design but was asked about neither:
