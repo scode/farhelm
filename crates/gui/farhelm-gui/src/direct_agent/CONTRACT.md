@@ -150,12 +150,14 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   the estimate sign. Fit context only in spare rule space, dropping its gauge first, then the whole reading (R-3VV6W).
   Shrink permission details before scrolling options to keep the draft or open form visible. For R-3WY57's reply ages
   and live and frozen turn, tool, subagent and approval times, use one shared clock at a time and expose values on
-  demand (detail). Pin subagents above the line. Show confirmed background work on an otherwise idle agent. An optional
-  form keeps Answer on the line even between turns unless a permission request waits. Each undelivered prompt's warning
-  quotes its start where available, says whether it might have reached the agent and counts the prompt's files. For a
-  lasting refusal (R-48MNQ) the card holds no pulse or spinner handle and draws no spinner even under reduced motion.
-  Inset each work summary and its expanded contents together where space permits. Keep reply bullets aligned and
-  preserve the narrow-pane failure indication.
+  demand (detail). Pin subagents above the line on a live, open surface. Show the escaped name and any assignment
+  inline, on passive hover and in full to assistive technology. Give these rows no hover help while the surface is inert
+  or a permission request or form waits, and drop a row's help with the row (detail). Show confirmed background work on
+  an otherwise idle agent. An optional form keeps Answer on the line even between turns unless a permission request
+  waits. Each undelivered prompt's warning quotes its start where available, says whether it might have reached the
+  agent and counts the prompt's files. For a lasting refusal (R-48MNQ) the card holds no pulse or spinner handle and
+  draws no spinner even under reduced motion. Inset each work summary and its expanded contents together where space
+  permits. Keep reply bullets aligned and preserve the narrow-pane failure indication.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: On every platform opening a qualifying web label with a primary click requires full, presented, uncovered
@@ -989,9 +991,14 @@ leave the highlighted answer and the 400 ms guard alone (R-K1HWE).
 Pin the supervisor's current subagents above the activity line, even between turns, only on a live, open surface. Show
 up to three in the supplied order with state and escaped name and assignment, a count of any others and a warning when
 coverage is incomplete. A narrow row shortens the name and assignment but exposes both in full to assistive technology.
-Running and waiting rows with a usable observation time show the elapsed time for this interval, independent of the root
-turn. Unknown, interrupted and failed rows have no running clock. The host's background count includes work without a
-visible row. Neither overflow nor incomplete coverage implies work.
+Show the hover text in paragraphs, clipped only by the window's height (R-VVCRW, R-AVV1M). Give no hover help while the
+surface is inert or a permission request or form waits, including a form put away. Drop pending and visible help when
+one arrives, and bring it back afterwards as R-KYSGE says. When a row disappears, even on a disconnect, drop its help in
+the same frame and never carry it over to another child. New text and clock ticks leave help that waits or shows alone
+(R-KYSGE). Hover adds no focus stop, click action or change to scrolling or row height. Running and waiting rows with a
+usable observation time show the elapsed time for this interval, independent of the root turn. Unknown, interrupted and
+failed rows have no running clock. The host's background count includes work without a visible row. Neither overflow nor
+incomplete coverage implies work.
 
 Hold one `ticker::Clock` for the view (R-6JJR1, R-S3PJN). Use `every_second` while showing any running count (a
 listening dictation's included, R-EF4P7) and while a pending change or a stop waits to show or to change its line or a
@@ -1077,6 +1084,10 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_lea
 test:tests/questions.rs::a_long_permission_request_leaves_the_answer_in_view,
 test:tests/pinned_time.rs::a_child_counts_time_across_the_end_of_the_turn,
 test:tests/pinned_time.rs::a_reattach_replaces_the_pinned_rows,
+test:tests/pinned_time.rs::hovering_a_subagent_shows_all_of_its_words,
+test:tests/pinned_time.rs::a_subagents_help_goes_with_its_row,
+test:tests/pinned_time.rs::a_subagents_help_never_paints_after_its_row_is_gone,
+test:tests/pinned_time.rs::subagent_help_makes_way_for_requests_and_forms,
 test:tests/questions.rs::an_optional_question_between_turns_keeps_answer_in_reach,
 test:transcript.rs::a_revision_changes_only_the_named_item, test:transcript.rs::a_withdrawal_rejoins_work,
 test:transcript.rs::a_command_exposes_its_observed_exit_code,

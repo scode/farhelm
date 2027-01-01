@@ -723,8 +723,9 @@ mod tests {
             "conv-1",
             "thread/started",
             &json!({"thread":{
-                "id":"worker","parentThreadId":"conv-1","agentNickname":"helper",
-                "source":{"subAgent":{"thread_spawn":{"parent_thread_id":"conv-1"}}},
+                "id":"worker","parentThreadId":"conv-1","agentNickname":"Random",
+                "source":{"subAgent":{"thread_spawn":{
+                    "parent_thread_id":"conv-1","agent_path":"/root/ui/helper"}}},
                 "status":{"type":"active","activeFlags":[]}
             }}),
             Some(1),
@@ -777,7 +778,7 @@ mod tests {
                     sent(&out, "thread/unsubscribe")["params"]["threadId"],
                     "conv-1"
                 );
-                assert!(out.events.iter().any(|e|matches!(e,Event::Notice{kind:NoticeKind::Warning,text} if text.contains("helper") && text.contains("serve"))));
+                assert!(out.events.iter().any(|e|matches!(e,Event::Notice{kind:NoticeKind::Warning,text} if text.contains("ui/helper") && !text.contains("/root/") && text.contains("serve"))));
             } else {
                 assert_eq!(driver.view().conversation.as_deref(), Some("conv-1"));
                 assert!(

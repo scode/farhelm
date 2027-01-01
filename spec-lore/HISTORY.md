@@ -5047,3 +5047,7 @@ retired: R-QKS1Y
 - 2026-12-31 (R-T6SEX, R-QJK5S) In the marked-session review the maintainer accepted disabling Restart/Replace while
   every eligible session is already starting. A second press could otherwise appear to do nothing. When another mark is
   free, the press still skips the sessions already starting.
+- 2026-12-28 (R-P2FZ3, R-ZE9PQ) A random nickname hid the task name the parent had chosen. The maintainer chose the task
+  path without its leading `/root/`, keeping nested names so `ui/review` and `host/review` stay distinct, with the
+  nickname while no path is known, and the assignment on hover. See “Pinned subagents without child history” in
+  `efforts/direct-agent-experience.md` and plan `codex-child-names`.

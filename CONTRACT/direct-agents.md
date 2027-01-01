@@ -35,23 +35,25 @@ in notifications-alerts.
   while a ready agent is idle (R-0STE1). Once the conversation overflows, offer a scrollbar and a button to the newest
   rows, and hold the reader's place during selection (detail). Show reasoning from Codex and Claude only as summaries
   they supply. Pin live subagents above the activity line, with an overflow count. Claude's rows can include reported
-  progress. Between turns show work continuing in the background without a turn clock. A rounded elbow, green once the
-  agent is ready, joins the draft to the settings on the editor's top edge (R-QHC43), and the caret is a steady green
-  block (detail). The activity line's spinner moves while the agent works or is stopping, or a prompt is on its way to
-  an idle agent, and a steady mark stands in while the line says that a request or a form waits, once a turn runs on
-  after a stop, and while a setting change or `/clear` goes unanswered (when nothing moves is in detail). Each
-  uninterrupted stretch of thoughts and tool calls in a turn folds into one initially closed work-group row; inside an
-  open work group, consecutive successful reads and searches fold together. Manual folds stay put for retained thoughts,
-  calls, outer and inner groups, and recordings, even after a group loses its first members on reattach. Replies and
-  thoughts keep their identity through corrections. A steer closes the work group and leaves the turn open. A turn
-  starts without a divider. On a normal end, when the turn duration is known, a single uncut work group settles to
-  `Worked for <compact duration>` and split or cut-start work shows `Turn <compact duration>` on the last group
-  (otherwise counts or `Thinking details` remain); a plain reply with no work leaves no completion row, and a normal
-  stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact duration when known,
-  e.g. `Turn complete · 4s`) unless a prompt comes right after it. Manual compaction leaves no turn row (R-KYVNC). An
-  overtaken turn leaves no completion row, keeps neutral counts (or `Thinking details`) with no duration, keeps tools
-  still running from it active rather than `unfinished`, and updates them in place as results arrive, across reconnects
-  too. Cancelled, refused, limited or failed turns and a lost connection say what happened.
+  progress. Name Codex's by task path when available, without one leading `/root/` and keeping nested names. Hover shows
+  a row's name and any known assignment or progress, except while a request or form waits. Between turns show work
+  continuing in the background without a turn clock. A rounded elbow, green once the agent is ready, joins the draft to
+  the settings on the editor's top edge (R-QHC43), and the caret is a steady green block (detail). The activity line's
+  spinner moves while the agent works or is stopping, or a prompt is on its way to an idle agent, and a steady mark
+  stands in while the line says that a request or a form waits, once a turn runs on after a stop, and while a setting
+  change or `/clear` goes unanswered (when nothing moves is in detail). Each uninterrupted stretch of thoughts and tool
+  calls in a turn folds into one initially closed work-group row; inside an open work group, consecutive successful
+  reads and searches fold together. Manual folds stay put for retained thoughts, calls, outer and inner groups, and
+  recordings, even after a group loses its first members on reattach. Replies and thoughts keep their identity through
+  corrections. A steer closes the work group and leaves the turn open. A turn starts without a divider. On a normal end,
+  when the turn duration is known, a single uncut work group settles to `Worked for <compact duration>` and split or
+  cut-start work shows `Turn <compact duration>` on the last group (otherwise counts or `Thinking details` remain); a
+  plain reply with no work leaves no completion row, and a normal stop known to have had neither work nor reply leaves a
+  quiet `Turn complete` row (with compact duration when known, e.g. `Turn complete · 4s`) unless a prompt comes right
+  after it. Manual compaction leaves no turn row (R-KYVNC). An overtaken turn leaves no completion row, keeps neutral
+  counts (or `Thinking details`) with no duration, keeps tools still running from it active rather than `unfinished`,
+  and updates them in place as results arrive, across reconnects too. Cancelled, refused, limited or failed turns and a
+  lost connection say what happened.
 - R-Z2PG9: Withhold the whole Codex (Farhelm) answer, questions included, for `hide`, `block` or an unrecognized
   moderation directive. Show it only for version 1 `show`, absent moderation metadata or an explicit report of no
   moderation without a directive. Withdraw any preview in the same update, including from copy, search and assistive
@@ -398,9 +400,11 @@ permission request waits.
 
 Pin up to three linked subagents above the activity line, outside the scrolling transcript. Show each one's state, name,
 assignment when known and elapsed time when available. A running Claude subagent's row can include its latest progress
-after any known assignment. The last tool it reported may already have finished. Count additional rows and say when the
-list may be incomplete. Hide the rows on disconnect. On reattachment use the host's current list, never the delegation
-calls in the transcript.
+after any known assignment. The last tool it reported may already have finished. For Codex use the task path as the name
+when available (R-ZE9PQ). Remove one leading `/root/` and keep nested names. Hovering over a row shows its name and any
+supplied assignment or progress without opening the child. It shows nothing while a request or form waits. Count
+additional rows and say when the list may be incomplete. Hide the rows on disconnect. On reattachment use the host's
+current list, never the delegation calls in the transcript.
 
 The turn's elapsed time comes right after the status, where the user already looks for the spinner: `Working (1m 5s)`,
 then `Working (1m 5s) · run cargo test` or `Working (1m 5s) · Thinking`. When it is unknown the action follows `Working`
@@ -470,6 +474,9 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_thought_keeps_its_
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_choice_follows_a_thought_after_a_cut,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_revision_changes_only_the_named_item,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_withdrawal_rejoins_work,
+test:crates/farhelm-supervisor/src/direct_agent/codex/children.rs::only_one_root_prefix_leaves_a_task_path,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::hovering_a_subagent_shows_all_of_its_words,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::subagent_help_makes_way_for_requests_and_forms,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_command_exposes_its_observed_exit_code,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_patch_retains_its_paths_hunks_and_status,
 test:crates/farhelm-supervisor/src/direct_agent/codex/projection/tests.rs::only_summary_parts_become_thoughts,

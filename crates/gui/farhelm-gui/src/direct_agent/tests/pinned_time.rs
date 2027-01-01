@@ -11,8 +11,11 @@ use farhelm_proto::direct_agent::{
     ToolKind, ToolOutcome,
 };
 
+use super::super::view::question_dock::{DOCK_ID, IDLE_AFTER};
 use super::super::view::{TOOL_TIME_ID, TURN_TIME_ID};
 use super::*;
+use crate::launcher::view_tests::with_real_text_system;
+use crate::theme;
 
 /// The title in the approved frames.
 const COMMAND: &str = "cargo test";
@@ -157,6 +160,329 @@ fn a_reattach_replaces_the_pinned_rows(cx: &mut TestAppContext) {
     assert_eq!(h.clock_handles(), (0, 0));
     assert!(h.idles());
     assert!(h.rows().is_empty());
+}
+
+/// A running child whose row is `direct-agent-child-<key>`.
+fn child(key: u64, label: &str, assignment: Option<&str>) -> Subagent {
+    Subagent {
+        key,
+        label: label.into(),
+        assignment: assignment.map(Into::into),
+        state: SubagentState::Running,
+        started_at_ms: None,
+    }
+}
+
+fn roster(rows: Vec<Subagent>) -> Event {
+    Event::SubagentsUpdated(Subagents {
+        background_count: rows.len() as u32,
+        rows,
+        ..Default::default()
+    })
+}
+
+impl Harness<'_> {
+    /// What the one tooltip says, if it shows.
+    fn help_shown(&mut self) -> Option<String> {
+        self.cx
+            .update(|window, cx| crate::layers::shown_tooltip(window, cx))
+            .map(|shown| shown.text.to_string())
+    }
+
+    /// Rest the pointer on a pinned row. Its help only waits until [`crate::layers::HOVER_DELAY`] passes.
+    fn rest_on_row(&mut self, id: &str) -> gpui::Point<gpui::Pixels> {
+        let at = node_bounds(&test_support::frame(self.cx), id).center();
+        self.rest_on(at);
+        at
+    }
+
+    /// Deliver one batch and draw once, then say whether that frame still painted a box the size of `card`. Cleanup
+    /// that runs after the frame would hide a card painted just once more, so nothing else may run in between.
+    fn first_frame_paints(&mut self, batch: Vec<Event>, card: gpui::Bounds<gpui::Pixels>) -> bool {
+        let view = self.view.clone();
+        self.cx.update(|window, cx| {
+            let size = card.scale(window.scale_factor()).size;
+            let painted = |window: &gpui::Window| {
+                test_support::painted_boxes(window)
+                    .iter()
+                    .any(|b| b.bounds.size == size && b.fill.is_some())
+            };
+            assert!(painted(window), "the premise: the card was up");
+            view.update(cx, |view, cx| view.deliver_batch_now(batch, cx));
+            window.draw(cx).clear(cx);
+            painted(window)
+        })
+    }
+}
+
+/// Why: R-F20D9, R-P2FZ3 and R-KYSGE. Three compact rows cut most names and assignments, and the cut part is often what
+/// tells two children apart. Claude's progress changes every few seconds, so help that followed it, or closed on it,
+/// could never be read.
+///
+/// Spec: in a narrow window, resting on a row shows its whole name and assignment as separate paragraphs, hidden
+/// characters spelled out, on a card inside the window. The row keeps its height, its full label and the editor's focus.
+/// New progress and clock ticks change the row but not the help. The next hover has the newest words. Without an
+/// assignment there is just the name.
+#[test]
+fn hovering_a_subagent_shows_all_of_its_words() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let now = h.pin_timing();
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        h.minimum_pane();
+        h.choose();
+        // The longest texts a row can have. Claude joins two 256-byte ones into its assignment.
+        let name = format!("ui/{}\u{202e}", &"review ".repeat(36)[..250]);
+        let task = format!("{}\u{1b}", &"check the patch ".repeat(33)[..515]);
+        assert_eq!((name.len(), task.len()), (256, 516));
+        let running = |task: &str| {
+            roster(vec![Subagent {
+                started_at_ms: Some(now - 8_000),
+                ..child(7, &name, Some(task))
+            }])
+        };
+        h.send(running(&task));
+        let row = "direct-agent-child-7";
+        let spelled = name.replace('\u{202e}', "<U+202E>");
+        let words = format!("{spelled}\n\n{}", task.replace('\u{1b}', "<U+001B>"));
+        let bounds = |h: &mut Harness<'_>| node_bounds(&test_support::frame(h.cx), row);
+        let before = (bounds(&mut h), h.exposed(row), h.scroll());
+        assert_eq!(
+            before.1.as_ref().unwrap().1.as_deref(),
+            Some(format!("Subagent · Running · {}", words.replace("\n\n", " · ")).as_str())
+        );
+
+        h.rest_on_row(row);
+        assert_eq!(h.help_shown(), None, "the usual delay");
+        advance(h.cx, crate::layers::HOVER_DELAY);
+        h.present();
+        assert_eq!(h.help_shown().as_deref(), Some(words.as_str()));
+        let card = test_support::bounds(h.cx, "tooltip-card");
+        let window = h.cx.update(|window, _| window.visual_viewport_bounds());
+        assert_eq!(card.intersect(&window), card);
+        // Short help stops at eight lines and all help at the window's height. Between the two, nothing was cut.
+        assert!(
+            card.size.height
+                > theme::metrics::TOOLTIP_LINE_HEIGHT * theme::metrics::TOOLTIP_MAX_LINES as f32
+                && card.size.height < window.size.height - px(8.),
+            "{card:?} in {window:?}"
+        );
+        assert_eq!((bounds(&mut h), h.exposed(row), h.scroll()), before);
+        assert!(h.editor_focused());
+
+        h.send(running("latest progress"));
+        advance(h.cx, Duration::from_secs(3));
+        h.check_times(&[("0:11", "Subagent elapsed 0:11")]);
+        assert!(
+            h.exposed(row)
+                .unwrap()
+                .1
+                .unwrap()
+                .ends_with("latest progress")
+        );
+        assert_eq!(h.help_shown().as_deref(), Some(words.as_str()));
+        h.rest_on(gpui::point(px(1.), px(1.)));
+        assert_eq!(h.help_shown(), None);
+        assert_eq!(h.hover_help(row), format!("{spelled}\n\nlatest progress"));
+
+        h.rest_on(gpui::point(px(1.), px(1.)));
+        h.send(roster(vec![child(7, "fb1", None)]));
+        assert_eq!(h.hover_help(row), "fb1");
+    });
+}
+
+/// Why: R-F20D9. Rows come and go under a resting pointer. Help left from the child that was there would describe the
+/// wrong one.
+///
+/// Spec: waiting or showing help goes when its row does, whether the list empties, another child takes the same place or
+/// the connection drops. Another child's help then shows its own words. The same child back after a reattach starts
+/// over.
+#[gpui::test]
+fn a_subagents_help_goes_with_its_row(cx: &mut TestAppContext) {
+    for showing in [false, true] {
+        for after in ["nothing", "another child", "a dropped connection"] {
+            let mut app = cx.new_app();
+            let mut h = harness(&mut app);
+            h.attach(snapshot(Vec::new(), None, Vec::new()));
+            h.send(roster(vec![child(1, "review", Some("Check the patch"))]));
+            let at = h.rest_on_row("direct-agent-child-1");
+            if showing {
+                advance(h.cx, crate::layers::HOVER_DELAY);
+            }
+            let premise = showing.then(|| "review\n\nCheck the patch".to_owned());
+            assert_eq!(h.help_shown(), premise);
+            match after {
+                "nothing" => h.send(Event::SubagentsUpdated(Subagents::default())),
+                "another child" => h.send(roster(vec![child(2, "build", None)])),
+                _ => {
+                    h.fake().drop_proven_link();
+                    settle(h.cx);
+                }
+            }
+            h.present();
+            assert_eq!(h.exposed("direct-agent-child-1"), None, "{after}");
+            let stale = |help: &Option<String>| help.as_ref().is_some_and(|t| t.contains("review"));
+            let help = h.help_shown();
+            assert!(!stale(&help), "{after}, showing = {showing}");
+            advance(h.cx, crate::layers::HOVER_DELAY);
+            let help = h.help_shown();
+            assert!(!stale(&help), "{after}, showing = {showing}, later");
+            if after == "another child" {
+                let row = node_bounds(&test_support::frame(h.cx), "direct-agent-child-2");
+                assert!(row.contains(&at), "the premise: it took the same place");
+                assert_eq!(help.as_deref(), Some("build"));
+            }
+            if after == "a dropped connection" {
+                let Event::Snapshot(mut attach) = snapshot(Vec::new(), None, Vec::new()) else {
+                    unreachable!()
+                };
+                attach.subagents.rows = vec![child(1, "review again", None)];
+                h.attach(Event::Snapshot(attach));
+                h.rest_on(gpui::point(px(1.), px(1.)));
+                assert_eq!(h.hover_help("direct-agent-child-1"), "review again");
+            }
+            app.quit();
+        }
+    }
+}
+
+/// Why: R-F20D9 and R-N40W8. The overlay is built from the last frame's tooltip, so a card whose row just went can paint
+/// once more, over the request that pushed the row out.
+///
+/// Spec: the first frame drawn after the connection drops has no card, nor has the one after a single update in which a
+/// hidden fourth child starts waiting, takes the hovered row's place and brings its request.
+#[test]
+fn a_subagents_help_never_paints_after_its_row_is_gone() {
+    for dropped in [false, true] {
+        with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.attach(snapshot(Vec::new(), None, Vec::new()));
+            h.choose();
+            let crew = |last: u64| {
+                let rows = [1, 2, last].map(|key| child(key, &format!("task {key}"), Some("Go")));
+                Subagents {
+                    rows: rows.to_vec(),
+                    overflow: 1,
+                    background_count: 4,
+                    incomplete: false,
+                }
+            };
+            h.send(Event::SubagentsUpdated(crew(3)));
+            h.rest_on_row("direct-agent-child-3");
+            advance(h.cx, crate::layers::HOVER_DELAY);
+            h.present();
+            assert_eq!(h.help_shown().as_deref(), Some("task 3\n\nGo"));
+            let card = test_support::bounds(h.cx, "tooltip-card");
+            let batch = if dropped {
+                // A second snapshot on one connection is a fault that ends it at once.
+                vec![snapshot(Vec::new(), None, Vec::new())]
+            } else {
+                let mut next = crew(4);
+                next.rows[2].state = SubagentState::Waiting;
+                vec![
+                    Event::SubagentsUpdated(next),
+                    Event::PermissionRequested(three_way_ask("r1", None)),
+                ]
+            };
+            assert!(!h.first_frame_paints(batch, card), "dropped = {dropped}");
+            settle(h.cx);
+            assert_eq!(h.exposed("direct-agent-child-3"), None);
+            assert_eq!(h.has_element(ASK_BAR_ID), !dropped);
+            assert_eq!(h.help_shown(), None);
+        });
+    }
+}
+
+/// Why: R-F20D9, R-N40W8 and R-YC4WY. The rows sit right above a request or a form, so their help could cover what the
+/// user has to answer. An inert surface gives none either. Afterwards a user whose pointer never left would otherwise
+/// have to leave the row and come back.
+///
+/// Spec: waiting and showing help both go when a permission request or a form arrives, including a form put away, and
+/// when the surface goes inert. None starts while that lasts, though the row stays. Once it ends, help returns under a
+/// pointer that never moved.
+#[test]
+fn subagent_help_makes_way_for_requests_and_forms() {
+    for showing in [false, true] {
+        for cover in [
+            "a request",
+            "an open form",
+            "a form put away",
+            "an inert surface",
+        ] {
+            with_real_text_system(|cx| {
+                let mut h = harness(cx);
+                h.attach(snapshot(Vec::new(), None, Vec::new()));
+                h.choose();
+                if cover == "a form put away" {
+                    h.type_in("a draft in progress");
+                } else {
+                    advance(h.cx, IDLE_AFTER);
+                }
+                h.send(roster(vec![child(1, "review", Some("Check the patch"))]));
+                let row = "direct-agent-child-1";
+                let words = Some("review\n\nCheck the patch".to_owned());
+                let at = h.rest_on_row(row);
+                if showing {
+                    advance(h.cx, crate::layers::HOVER_DELAY);
+                }
+                assert_eq!(h.help_shown(), words.clone().filter(|_| showing));
+                let inert = |h: &mut Harness<'_>, inert| {
+                    let view = h.view.clone();
+                    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(inert, cx)));
+                    settle(h.cx);
+                };
+                match cover {
+                    "a request" => {
+                        h.send(Event::PermissionRequested(three_way_ask("r1", None)));
+                    }
+                    "an inert surface" => inert(&mut h, true),
+                    _ => {
+                        h.send(Event::QuestionRequested(questions::export_format("q1")));
+                    }
+                }
+                h.present();
+                assert_eq!(h.has_element(DOCK_ID), cover == "an open form", "{cover}");
+                assert!(h.exposed(row).is_some(), "{cover}: the row stays");
+                let none = |h: &mut Harness<'_>, when: &str| {
+                    assert_ne!(
+                        h.help_shown(),
+                        words,
+                        "{cover}, {when}, showing = {showing}"
+                    );
+                };
+                // Only a form put away leaves the row under the pointer, so only here can the two checks below show that
+                // help stays away by itself. In the other cases the row moves, and the fresh hover shows it.
+                if cover == "a form put away" {
+                    let under = node_bounds(&test_support::frame(h.cx), row);
+                    assert!(under.contains(&at), "{cover}: the premise, {under:?}");
+                }
+                none(&mut h, "at once");
+                advance(h.cx, crate::layers::HOVER_DELAY);
+                none(&mut h, "later");
+                let over = h.rest_on_row(row);
+                advance(h.cx, crate::layers::HOVER_DELAY);
+                none(&mut h, "hovered afresh");
+                // The request or form pushed the row up. Go back to where the row will be.
+                if over != at {
+                    h.rest_on(at);
+                }
+                match cover {
+                    "a request" => h.send(withdrawn("r1")),
+                    "an inert surface" => inert(&mut h, false),
+                    _ => h.send(questions::settled(
+                        &questions::export_format("q1"),
+                        farhelm_proto::direct_agent::QuestionOutcome::Cancelled,
+                    )),
+                }
+                h.present();
+                advance(h.cx, crate::layers::HOVER_DELAY);
+                h.present();
+                let back = node_bounds(&test_support::frame(h.cx), row);
+                assert!(back.contains(&at), "{cover}: the premise, {back:?}");
+                assert_eq!(h.help_shown(), words, "{cover}, over");
+            });
+        }
+    }
 }
 
 /// Turn 1, open for `ago` milliseconds at `now`.

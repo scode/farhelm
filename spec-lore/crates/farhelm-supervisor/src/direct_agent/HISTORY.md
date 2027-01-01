@@ -883,3 +883,7 @@ cited rule; nothing here is a current rule.
   SDK accepts a single string per question, even when more than one box is checked.
 - 2026-12-30 (R-S4ME6) The SDK's perTaskStopAffordance tells Claude that the user can stop tasks individually. The pane
   has no such controls. Leaving it unset still doesn't guarantee that an interrupt ends a background command.
+- 2026-12-28 (R-ZE9PQ, R-P2FZ3) A random nickname hid the task name the parent had chosen. The maintainer chose the task
+  path without its leading `/root/`, keeping nested names so `ui/review` and `host/review` stay distinct, with the
+  nickname while no path is known, and the assignment on hover. See “Pinned subagents without child history” in
+  `efforts/direct-agent-experience.md` and plan `codex-child-names`.

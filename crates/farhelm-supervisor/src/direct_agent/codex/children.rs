@@ -102,7 +102,22 @@ fn id(value: &Value) -> Option<&str> {
 
 /// Labels are display text only. Keep a short UTF-8 prefix here and leave escaping to HostText.
 fn label(value: &Value) -> Option<String> {
-    let text = value.as_str().filter(|s| !s.trim().is_empty())?;
+    bounded(value.as_str()?)
+}
+
+/// Codex names a child by its place under the root agent. Drop that shared prefix and keep the
+/// rest, since two nested tasks can end in the same word. The result is display text, never a
+/// file path or an identity. The root's own path names no child.
+fn task_name(path: &Value) -> Option<String> {
+    let path = path.as_str().filter(|path| *path != "/root")?;
+    bounded(path.strip_prefix("/root/").unwrap_or(path))
+}
+
+/// Blank text is no name at all, so a caller can fall back to another source.
+fn bounded(text: &str) -> Option<String> {
+    if text.trim().is_empty() {
+        return None;
+    }
     Some(if text.len() <= TEXT_BYTES {
         text.to_owned()
     } else {
@@ -113,7 +128,29 @@ fn label(value: &Value) -> Option<String> {
     })
 }
 
+/// The name of a child until Codex supplies a better one.
+fn numbered(key: u64) -> String {
+    format!("Subagent {key}")
+}
+
 impl Child {
+    /// The parent chose the task path, while the nickname is random. A path therefore replaces any
+    /// earlier name, and the latest path wins. The nickname and role only fill in for the number,
+    /// so a late reply without a path can't take away a task name.
+    fn name(&mut self, path: &Value, nickname: &Value, role: &Value) {
+        if let Some(name) = task_name(path) {
+            self.label = name;
+        } else if self.label == numbered(self.key) {
+            match (label(nickname), label(role)) {
+                (Some(name), Some(role)) if name.len() + role.len() + 3 <= TEXT_BYTES => {
+                    self.label = format!("{name} ({role})");
+                }
+                (Some(name), _) | (_, Some(name)) => self.label = name,
+                (None, None) => {}
+            }
+        }
+    }
+
     /// Turn and thread notifications can both announce the same interval. A repeated start,
     /// including a dated one after an undated replay, never starts that clock again.
     fn set(&mut self, state: Activity, at: Option<u64>) {
@@ -352,7 +389,7 @@ impl Roster {
             thread: thread.into(),
             parent: None,
             retired: false,
-            label: format!("Subagent {}", self.next_key),
+            label: numbered(self.next_key),
             assignment: None,
             turn: None,
             state: Activity::Unknown,
@@ -463,13 +500,12 @@ impl Roster {
         if c.read == Read::Unavailable {
             c.read = Read::None;
         }
-        match (label(&thread["agentNickname"]), label(&thread["agentRole"])) {
-            (Some(name), Some(role)) if name.len() + role.len() + 3 <= TEXT_BYTES => {
-                c.label = format!("{name} ({role})");
-            }
-            (Some(name), _) | (_, Some(name)) => c.label = name,
-            (None, None) => {}
-        }
+        // A newer live report makes only this reply's status stale. Its name is still good.
+        c.name(
+            &thread["source"]["subAgent"]["thread_spawn"]["agent_path"],
+            &thread["agentNickname"],
+            &thread["agentRole"],
+        );
         if c.read != Read::Superseded && (read || c.state == Activity::Unknown) {
             c.status(&thread["status"], at);
         }
@@ -544,14 +580,10 @@ impl Roster {
         if c.retired {
             return;
         }
-        if c.parent.is_none() {
-            if c.read == Read::None {
-                c.read = Read::Needed;
-            }
-            if let Some(name) = label(&item["agentPath"]) {
-                c.label = name;
-            }
+        if c.parent.is_none() && c.read == Read::None {
+            c.read = Read::Needed;
         }
+        c.name(&item["agentPath"], &Value::Null, &Value::Null);
         match item["kind"].as_str() {
             Some("started") if c.state == Activity::Unknown => c.set(Activity::Running, at),
             Some("completed") if c.turn.is_none() && c.state == Activity::Running => {
@@ -781,6 +813,210 @@ mod tests {
             "tool":tool,"status":"completed","prompt":"Check the release",
             "agentsStates":{"worker":{"status":status,"message":"private result"}}
         }})
+    }
+
+    /// Spawn metadata that also carries the task path.
+    fn at_path(child: &str, parent: &str, path: Value) -> Value {
+        let mut thread = thread(child, parent);
+        thread["source"]["subAgent"]["thread_spawn"]["agent_path"] = path;
+        thread
+    }
+
+    /// An activity item naming `child`, seen on the thread `on`.
+    fn activity_on(on: &str, child: &str, path: Value) -> Value {
+        json!({"threadId":on,"item":{
+            "type":"subAgentActivity","agentThreadId":child,"agentPath":path,"kind":"started"
+        }})
+    }
+
+    fn labels(roster: &Roster) -> Vec<String> {
+        let rows = roster.snapshot().rows;
+        rows.into_iter().map(|row| row.label).collect()
+    }
+
+    /// The parent's own name for a task says what the child does, while the nickname is random.
+    /// Metadata and activity arrive in either order, so the name can't depend on which was first
+    /// (R-ZE9PQ).
+    ///
+    /// Spec: a path names the row whether it comes from metadata or an activity item, before or
+    /// after linkage. A later reply without one never takes it away. Of two different paths the
+    /// latest wins. A nickname replaces only the number, never an earlier nickname.
+    #[test]
+    fn a_task_path_names_a_child_in_either_order() {
+        let started = |roster: &mut Roster, thread: Value| {
+            roster.observe("root", "thread/started", &json!({"thread":thread}), Some(1));
+        };
+        let activity = |roster: &mut Roster, path: Value| {
+            let item = activity_on("root", "worker", path);
+            roster.observe("root", "item/started", &item, Some(1));
+        };
+        let mut late = Roster::default();
+        started(&mut late, thread("worker", "root"));
+        assert_eq!(labels(&late), ["worker"]);
+        let mut renamed = thread("worker", "root");
+        renamed["agentNickname"] = json!("Other");
+        started(&mut late, renamed.clone());
+        assert_eq!(labels(&late), ["worker"]);
+        activity(&mut late, json!("/root/review"));
+        assert_eq!(labels(&late), ["review"]);
+
+        let mut early = Roster::default();
+        activity(&mut early, json!("/root/review"));
+        assert!(early.snapshot().rows.is_empty(), "not linked yet");
+        assert_eq!(early.take_read().as_deref(), Some("worker"));
+        early.metadata("root", "worker", &at_path("worker", "root", Value::Null));
+        assert_eq!(labels(&early), ["review"]);
+
+        for mut roster in [late, early] {
+            started(&mut roster, renamed.clone());
+            assert_eq!(labels(&roster), ["review"]);
+            started(
+                &mut roster,
+                at_path("worker", "root", json!("/root/ui/review")),
+            );
+            assert_eq!(labels(&roster), ["ui/review"]);
+            activity(&mut roster, json!("/root/host/review"));
+            assert_eq!(labels(&roster), ["host/review"]);
+            let key = roster.snapshot().rows[0].key;
+            assert_eq!(key, 1, "a name never makes a new row");
+        }
+    }
+
+    /// The path is host text with one prefix Farhelm knows. Cutting more, or guessing at an odd
+    /// one, could give two tasks the same name or blank out a name the user already has (R-ZE9PQ).
+    ///
+    /// Spec: exactly one leading `/root/` goes, before the byte limit applies. Nested names,
+    /// controls and other shapes stay as supplied. A missing, mistyped or blank path, the root's
+    /// own and `/root/` followed by nothing or spaces all leave the nickname.
+    #[test]
+    fn only_one_root_prefix_leaves_a_task_path() {
+        let long = "é".repeat(TEXT_BYTES);
+        let fits = "a".repeat(TEXT_BYTES);
+        let cut = format!("{}…", "é".repeat((TEXT_BYTES - 3) / 2));
+        for (path, expected) in [
+            (json!("/root/review"), "review"),
+            (json!("/root/ui/review"), "ui/review"),
+            (json!("/root/fb1"), "fb1"),
+            (json!("/root/root/x"), "root/x"),
+            (json!("/root//root/x"), "/root/x"),
+            (json!("/rooted/x"), "/rooted/x"),
+            (json!("review"), "review"),
+            (json!("/root/a\u{202e}\n\u{1b}[2J"), "a\u{202e}\n\u{1b}[2J"),
+            (json!(format!("/root/{fits}")), fits.as_str()),
+            (json!(format!("/root/{long}")), cut.as_str()),
+            (Value::Null, "worker"),
+            (json!(7), "worker"),
+            (json!(["/root/x"]), "worker"),
+            (json!(""), "worker"),
+            (json!("  "), "worker"),
+            (json!("/root"), "worker"),
+            (json!("/root/"), "worker"),
+            (json!("/root/ \t"), "worker"),
+        ] {
+            let mut from_metadata = Roster::default();
+            from_metadata.observe(
+                "root",
+                "thread/started",
+                &json!({"thread":at_path("worker", "root", path.clone())}),
+                Some(1),
+            );
+            let mut from_activity = Roster::default();
+            from_activity.observe(
+                "root",
+                "thread/started",
+                &json!({"thread":thread("worker", "root")}),
+                Some(1),
+            );
+            let item = activity_on("root", "worker", path.clone());
+            from_activity.observe("root", "item/started", &item, Some(2));
+            for roster in [from_metadata, from_activity] {
+                assert_eq!(labels(&roster), [expected], "{path}");
+                roster.validate().unwrap();
+            }
+        }
+        let mut nameless = at_path("worker", "root", json!("/root/ "));
+        nameless["agentNickname"] = Value::Null;
+        let mut roster = Roster::default();
+        roster.observe(
+            "root",
+            "thread/started",
+            &json!({"thread":nameless}),
+            Some(1),
+        );
+        assert_eq!(labels(&roster), ["Subagent 1"]);
+    }
+
+    /// Two helpers can share a short name, and a child reports on helpers of its own. A name on the
+    /// wrong row would have the user approve one task's request for another (R-ZE9PQ).
+    ///
+    /// Spec: an item on a child's thread renames only the subagent it identifies, not the child.
+    /// Equal names keep separate rows. Metadata without proof of parentage, and an item on an
+    /// unrelated thread, rename nothing even for a known child.
+    #[test]
+    fn a_task_path_renames_only_the_child_it_identifies() {
+        let mut roster = Roster::default();
+        for (child, parent) in [("a", "root"), ("b", "a")] {
+            roster.observe(
+                "root",
+                "thread/started",
+                &json!({"thread":thread(child, parent)}),
+                Some(1),
+            );
+        }
+        roster.observe(
+            "root",
+            "item/started",
+            &activity_on("a", "b", json!("/root/a/review")),
+            Some(2),
+        );
+        assert_eq!(labels(&roster), ["a", "a/review"]);
+        roster.observe(
+            "root",
+            "item/started",
+            &activity_on("elsewhere", "a", json!("/root/wrong")),
+            Some(3),
+        );
+        let mut fork = at_path("a", "root", json!("/root/wrong"));
+        fork["source"]["subAgent"]["thread_spawn"]["parent_thread_id"] = json!("elsewhere");
+        roster.observe("root", "thread/started", &json!({"thread":fork}), Some(3));
+        assert_eq!(labels(&roster), ["a", "a/review"]);
+        roster.observe(
+            "root",
+            "item/started",
+            &activity_on("root", "a", json!("/root/a/review")),
+            Some(4),
+        );
+        let rows = roster.snapshot().rows;
+        assert_eq!(labels(&roster), ["a/review", "a/review"]);
+        assert_ne!(rows[0].key, rows[1].key);
+    }
+
+    /// A lookup's status can be older than a report that came while it ran, but a name doesn't age
+    /// like that. Throwing the whole reply away would leave the row with a number (R-ZE9PQ).
+    ///
+    /// Spec: a superseded reply carrying the only path links and names the row, and leaves the
+    /// newer state and its clock alone.
+    #[test]
+    fn a_superseded_lookup_still_names_the_child() {
+        let mut roster = Roster::default();
+        let item = activity_on("root", "worker", Value::Null);
+        roster.observe("root", "item/started", &item, Some(10));
+        assert_eq!(roster.take_read().as_deref(), Some("worker"));
+        roster.observe(
+            "root",
+            "thread/status/changed",
+            &json!({"threadId":"worker","status":{
+                "type":"active","activeFlags":["waitingOnApproval"]}}),
+            Some(12),
+        );
+        let mut reply = at_path("worker", "root", json!("/root/review"));
+        reply["agentNickname"] = Value::Null;
+        reply["status"] = json!({"type":"idle"});
+        roster.metadata("root", "worker", &reply);
+        let rows = roster.snapshot().rows;
+        assert_eq!(rows[0].label, "review");
+        assert_eq!(rows[0].state, SubagentState::Waiting);
+        assert_eq!(rows[0].started_at_ms, Some(10));
     }
 
     /// Status can arrive before the parent supplies the link. Waits survive the parent's

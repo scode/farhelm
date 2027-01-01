@@ -813,9 +813,10 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   old viewer. Replace or withdraw an entire reply or thought by ID. Match Claude text by message and block order and
   mark incomplete replies. Withhold raw Claude thinking, signatures and encrypted blocks. Join Claude tool results by
   scope and call ID (detail). Withhold restricted Codex answers, including their questions. Show up to three linked
-  workers and an overflow count outside history. Attach serves one snapshot, the record and list in `Prompts` messages,
-  `ReplayComplete`, then live events, only while connected to the host (refused before takeover otherwise, with the
-  link's reason, or as not found with the way out once the host is gone, and refused to retry while a cleared
+  workers and an overflow count outside history. Name a Codex worker by its task path without one leading `/root/`,
+  keeping nested names (sources and fallbacks in detail). Attach serves one snapshot, the record and list in `Prompts`
+  messages, `ReplayComplete`, then live events, only while connected to the host (refused before takeover otherwise,
+  with the link's reason, or as not found with the way out once the host is gone, and refused to retry while a cleared
   conversation, a change of root confirmation, a queue removal or prompt return awaits publication). Detach viewers on
   re-adoption, a host refused for good or gone, Restart, transcript replacement or a refusal that won't fit the backlog.
   `PromptsSaved` is live only. Phase, queue, pending-change and turn uncertainty changes are live only. The snapshot
@@ -3188,9 +3189,14 @@ same proof of parentage. Never let a stale read displace a newer live report. Fe
 
 Send at most three rows on attachment and on changes, plus overflow, confirmed background count and incomplete coverage
 (R-N0Z5E). Select waiting children first, then failures, running children and the rest. Keep the selected rows in their
-original order. Omit completed children. Use the nickname, role or fallback path, and show an assignment only for a
-single recipient spawned by the root. Keep the first live observation time across Running and Waiting. Repeated reports,
-replay and metadata alone cannot supply a fresh start time.
+original order. Omit completed children. Name a child by its task path once verified thread metadata or an activity item
+naming that child supplies one, even in a late lookup whose status is stale. The latest path wins. Remove one leading
+`/root/` before bounding the name and keep nested names. Ignore a path that is `/root` or has nothing but whitespace
+before or after that removal. Until then use the nickname with the role if both fit, the nickname, the role or a stable
+number. A nickname or role replaces only the number. Accepted gap: a row adopted from an older build keeps its saved
+name until a path arrives. Names establish no identity. Show an assignment only for a single recipient spawned by the
+root. Keep the first live observation time across Running and Waiting. Repeated reports, replay and metadata alone
+cannot supply a fresh start time.
 
 **Attachment lifetime.**
 
@@ -3298,6 +3304,11 @@ test:claude/tools.rs::ambiguous_results_and_refused_agent, test:claude/mod.rs::r
 test:transcript.rs::fitting_keeps_selection_ids_until_their_options_are_cut,
 test:codex/children.rs::early_activity_requires_ancestry_and_keeps_the_first_clock,
 test:codex/children.rs::only_linked_children_compete_for_pins,
+test:codex/children.rs::a_task_path_names_a_child_in_either_order,
+test:codex/children.rs::only_one_root_prefix_leaves_a_task_path,
+test:codex/children.rs::a_task_path_renames_only_the_child_it_identifies,
+test:codex/children.rs::a_superseded_lookup_still_names_the_child,
+test:codex/tests.rs::an_adopted_child_takes_the_next_task_path,
 test:codex/tests.rs::a_metadata_read_never_fetches_child_history,
 test:codex/projection/tests.rs::display_restrictions_withdraw_previews_and_suppress_later_text,
 test:codex/projection/tests.rs::only_summary_parts_become_thoughts,

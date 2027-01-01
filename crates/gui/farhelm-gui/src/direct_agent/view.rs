@@ -3338,6 +3338,8 @@ pub struct DirectAgentView {
     /// The prompt strip's shape in the last frame drawn. The budgets of the editor and of an open form take its height
     /// from here.
     strip_fit: prompt_strip::StripFit,
+    /// The pinned subagent rows that had hover help in the last frame, so the first frame without one can end it.
+    helped_subagents: Vec<SharedString>,
     /// The request, open form or minimized form's Answer row, whichever is closest above the prompt strip.
     /// Strip help can use the space between them (e.g. attachment chips) but must leave the answers uncovered.
     context_clearance: Option<Rc<crate::components::HelpClearance>>,
@@ -3573,6 +3575,7 @@ impl DirectAgentView {
             pane_height: px(0.),
             pane_width: px(0.),
             strip_fit: prompt_strip::StripFit::default(),
+            helped_subagents: Vec::new(),
             context_clearance: None,
             composer: None,
             editor_was_locked: false,
@@ -14677,7 +14680,7 @@ impl Render for DirectAgentView {
             .ask()
             .and_then(|ask| ask.requested_at_ms)
             .and_then(|ms| self.running_for(ms));
-        let (pins, pin_room, child_clock) = self.pinned_subagents();
+        let (pins, pin_room, child_clock) = self.pinned_subagents(window, cx);
         let mut cadence =
             (activity.counts() || wait.is_some() || child_clock || self.line_waits_on_the_clock())
                 .then_some(Cadence::Seconds);

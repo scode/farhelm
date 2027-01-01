@@ -2026,12 +2026,15 @@ fn only_blocking_forms_pause_input() {
 
 /// Activity without a parent permits a single metadata read. A reply
 /// must match that lookup after adoption and cannot leak the preview,
-/// import child text, or claim a child under a different root.
+/// import child text, or claim a child under a different root. The
+/// task path seen before the lookup names the row once the reply links
+/// it, and the reply's nickname doesn't replace it (R-ZE9PQ).
 #[test]
 fn a_metadata_read_never_fetches_child_history() {
     let mut driver = running();
     let activity = json!({"method":"item/started","params":{"threadId":"root","turnId":"one",
-        "item":{"id":"activity","type":"subAgentActivity","agentThreadId":"worker","kind":"started"}}});
+        "item":{"id":"activity","type":"subAgentActivity","agentThreadId":"worker",
+            "agentPath":"/root/ui/review","kind":"started"}}});
     let out = step(&mut driver, activity.clone());
     assert_eq!(out.outbound.len(), 1);
     let read = sent(&out, 0);
@@ -2049,7 +2052,8 @@ fn a_metadata_read_never_fetches_child_history() {
         &mut driver,
         json!({"id":read["id"],"result":{"thread":worker()}}),
     );
-    assert_eq!(driver.view().subagents.rows[0].label, "Reader");
+    assert_eq!(worker()["agentNickname"], "Reader");
+    assert_eq!(driver.view().subagents.rows[0].label, "ui/review");
     assert!(!json!(out.events).to_string().contains("private preview"));
     let out = step(
         &mut driver,
@@ -2061,6 +2065,59 @@ fn a_metadata_read_never_fetches_child_history() {
     let mut bad = driver.save();
     bad["roster"]["children"][0]["parent"] = json!("someone-else");
     assert!(CodexDriver::restore(bad).is_err());
+}
+
+/// A session running through an update keeps the name an older build
+/// saved, since nothing else says what it should be. The next path has
+/// to replace it without a new checkpoint format (R-ZE9PQ, R-AE47K).
+///
+/// Spec: a saved nickname and a saved `/root/` label both load and show
+/// as they were. A later path renames the row for viewers, keeping its
+/// key and the exact origin and words of a request already on screen. A
+/// new request uses the new name.
+#[test]
+fn an_adopted_child_takes_the_next_task_path() {
+    for old in ["Reader", "/root/old/task"] {
+        let mut driver = running();
+        link_worker(&mut driver);
+        let mut saved = driver.save();
+        saved["roster"]["children"][0]["label"] = json!(old);
+        let mut driver = CodexDriver::restore(saved).unwrap();
+        let before = driver.view().subagents.rows[0].clone();
+        assert_eq!(before.label, old);
+        step(&mut driver, access(json!("3"), "worker", "two"));
+        let asked = driver.view().pending_permissions;
+        assert!(asked[0].title.contains(old), "{}", asked[0].title);
+
+        let out = step(
+            &mut driver,
+            json!({"method":"item/started","params":{"threadId":"root","turnId":"one","item":{
+                "id":"activity","type":"subAgentActivity","agentThreadId":"worker",
+                "agentPath":"/root/ui/review","kind":"started"}}}),
+        );
+        assert!(out.outbound.is_empty(), "a name needs no lookup");
+        let Some(Event::SubagentsUpdated(sent_rows)) = out
+            .events
+            .iter()
+            .find(|e| matches!(e, Event::SubagentsUpdated(_)))
+        else {
+            panic!("viewers never heard the name: {:?}", out.events);
+        };
+        assert_eq!(sent_rows, &driver.view().subagents);
+        assert_eq!(sent_rows.rows[0].label, "ui/review");
+        assert_eq!(sent_rows.rows[0].key, before.key);
+        assert_eq!(driver.view().pending_permissions, asked);
+
+        step(&mut driver, access(json!("4"), "worker", "two"));
+        let asked = driver.view().pending_permissions;
+        assert_eq!(asked.len(), 2);
+        assert!(asked[1].child);
+        assert!(
+            asked[1].title.contains("ui/review") && !asked[1].title.contains("/root/"),
+            "{}",
+            asked[1].title
+        );
+    }
 }
 
 /// A lost callback withdrawal can make even a previously safe grant
