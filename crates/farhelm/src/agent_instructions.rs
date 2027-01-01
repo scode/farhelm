@@ -340,12 +340,14 @@ fn render(agent: &Command, spawn: &Command) -> String {
          If a failed launch left a new session, inspect it and keep the original.\n\
          If a replacement started, do not run replace again. Check farhelm agent sessions\n\
          and use farhelm agent delete on the old id only if it's still there. After a lost\n\
-         reply, look in farhelm agent sessions for a second session with the same title\n\
-         and folder before trying again. Check the new title if you or a template changed it.\n\
-         The new session's folder is listed by its real path, which differs if the old one\n\
-         goes through a symlink. Seeing the old session doesn't mean nothing started.\n\
-         If the old id is gone and a new one is listed there, the replacement finished.\n\
-         Replace has no retry key.\n\
+         reply or an unconfirmed launch, check farhelm agent sessions for a replacement in\n\
+         the same folder. Look for the new title if you or a template changed it. The new\n\
+         session's folder is listed by its real path, which differs if the old path goes\n\
+         through a symlink. The replacement finished only if the old id is gone and a\n\
+         replacement is listed there. Otherwise stop, tell the user what is listed, and\n\
+         never replace other sessions, retry replace, or delete the old session on your\n\
+         own. Seeing only the old session does not prove nothing started, and a second\n\
+         session can come from a failed launch. Replace has no retry key.\n\
          \n\
          To start a session on this host, use farhelm spawn. To reuse this session's\n\
          launch, run farhelm spawn --inherit-agent --cwd DIR. Otherwise use the same\n\
@@ -759,11 +761,18 @@ mod tests {
             "Never choose weaker permissions than the user asked for, even after a YOLO refusal",
             "Never substitute farhelm agent create for replace",
             "Stop if a failure leaves or might leave both sessions",
-            "look in farhelm agent sessions for a second session with the same title and folder before trying again",
+            "After a lost reply or an unconfirmed launch, check farhelm agent sessions for a replacement in the same folder",
             "The new session's folder is listed by its real path",
+            "The replacement finished only if the old id is gone and a replacement is listed there",
+            "Otherwise stop, tell the user what is listed, and never replace other sessions, retry replace, or delete the old session on your own",
         ] {
             assert!(manual.contains(advice), "missing {advice:?}");
         }
+        assert!(
+            !manual.contains(
+                "look in farhelm agent sessions for a second session with the same title and folder before trying again"
+            )
+        );
         assert!(
             !manual
                 .contains("If the user didn't say which permissions to use, ask before replacing")

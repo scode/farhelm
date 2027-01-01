@@ -433,12 +433,13 @@ test:crates/farhelm-helm/src/agent_requests.rs::full_self_targets_cannot_enter_d
 
 A connection lost after the request was queued is reported to a mutating caller as `Timeout` (queued, outcome unknown —
 never claiming confirmed delivery, per R-56C4C and R-JMKA8) rather than `Unavailable`, with a remedy that says to look
-at the session before retrying (for a Replace, to look in `farhelm agent sessions` for a second session with the same
-title and folder, allowing for a resolved folder path (R-YMJV2), because the old one can look unchanged). The change may
-already have taken effect, and `Unavailable` would invite applying a mutation twice. A listing keeps `Unavailable`,
-having nothing to double-apply. So do a notify, whose repeat refreshes the same mark (R-QDESX) but can send the blocked
-alert again (`CONTRACT/notifications-alerts.md`, R-0880Z), and a link request (R-RNE2D), although its retry can open the
-page a second time, which is accepted (R-8K281).
+at the session before retrying (for a Replace, to check `farhelm agent sessions` for a replacement in the same folder,
+allowing for a resolved folder path (R-YMJV2), treat only "old session gone and replacement listed" as finished, and
+otherwise stop and report to the user without retrying Replace or deleting the old session). The change may already have
+taken effect, and `Unavailable` would invite applying a mutation twice. A listing keeps `Unavailable`, having nothing to
+double-apply. So do a notify, whose repeat refreshes the same mark (R-QDESX) but can send the blocked alert again
+(`CONTRACT/notifications-alerts.md`, R-0880Z), and a link request (R-RNE2D), although its retry can open the page a
+second time, which is accepted (R-8K281).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_connection_lost_after_queueing_is_unknown_only_for_a_mutation,
