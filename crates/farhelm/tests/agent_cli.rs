@@ -1864,10 +1864,10 @@ fn replace_reports_the_new_id_and_cleanup() {
     );
 }
 
-/// The old session can look unchanged after a successful launch. A disconnect
-/// and an unrelated success reply both need the same check before any retry.
-/// A template can rename the replacement even without an explicit title, and
-/// a session started through a symlink gets one listed under another folder.
+/// The old session can look unchanged after a replacement starts, and `farhelm agent sessions`
+/// can lag behind or show a failed launch. Both a disconnect and an unrelated success reply must
+/// tell the agent to treat only "old session gone and replacement listed" as finished, and
+/// otherwise stop and report to the user without retrying Replace or deleting the original.
 #[farhelm_testtrace::test]
 fn lost_replace_reply_calls_for_a_second_session_check() {
     for output in [
@@ -1889,12 +1889,14 @@ fn lost_replace_reply_calls_for_a_second_session_check() {
         for needed in [
             "outcome is unknown",
             "farhelm agent sessions",
-            "second session with the same title and folder",
-            "look for the new title in that folder",
-            "folder is listed by its real path",
+            "replacement in the same folder",
+            "listed by its real path",
+            "old session is gone and a replacement is listed there",
+            "do not replace other sessions, retry replace, or delete the old session on your own",
         ] {
             assert!(error.contains(needed), "{error}");
         }
+        assert!(!error.contains("before trying again"), "{error}");
     }
 }
 

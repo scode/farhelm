@@ -3789,13 +3789,18 @@ pub const AGENT_MUTATION_UNKNOWN_REMEDY: &str = "check the session's current sta
 pub const AGENT_REPLACE_SELF_REFUSAL: &str = "A session cannot replace itself. Ask the user to replace it in the app or run \
      `farhelm agent replace` from another session.";
 
-/// The old session can look unchanged even after a replacement started.
-/// Checking that session alone would invite a second launch (R-66SF7).
-/// The replacement is listed by its resolved folder. An agent matching
-/// only the old spelling would miss it and launch again.
-pub const AGENT_REPLACE_UNKNOWN_REMEDY: &str = "check `farhelm agent sessions` for a second session with the same title and folder \
-     before trying again. If you or a template changed the title, look for the new title in that folder. \
-     The new session's folder is listed by its real path, which differs if the old one goes through a symlink.";
+/// Advice for a lost or unconfirmed `farhelm agent replace` reply (R-66SF7, R-YMJV2).
+///
+/// The old session can look unchanged even after a replacement started, `farhelm agent sessions`
+/// reads the helm's latest cached listing, and a failed launch can also leave a second session
+/// behind. Only seeing the old session gone and a replacement listed in its resolved folder proves
+/// the replacement finished; anything else must stop the batch and ask the user rather than
+/// retrying Replace or deleting the original.
+pub const AGENT_REPLACE_UNKNOWN_REMEDY: &str = "check `farhelm agent sessions` for a replacement in the same folder. \
+     Look for the new title if you or a template changed it. \
+     The new session's folder is listed by its real path, which differs if the old path goes through a symlink. \
+     If the old session is gone and a replacement is listed there, the replacement finished. \
+     Otherwise stop, tell the user what is listed, and do not replace other sessions, retry replace, or delete the old session on your own.";
 
 /// One host, as an agent sees it.
 ///

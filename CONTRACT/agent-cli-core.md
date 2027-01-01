@@ -540,10 +540,12 @@ it is to check `farhelm agent sessions` and delete the old one only if it is sti
 pin or mute is reported the same way. None of these is ever reported as safe to retry. If the create itself gets no
 answer, the reply names the old session, then the sandbox or container that was kept, if any (R-MSM0D, R-ZKWC6), and
 says that the old session wasn't removed and that a replacement may have started. Then, and after a lost reply, the
-advice is to look in `farhelm agent sessions` for a second session with the same title and folder before trying again,
-because the old session still being listed doesn't show that nothing started. The advice also says that the new session
-lists its folder's resolved path (R-FEC0R), which can differ from the old one's. The bell entry is saved even when the
-reply was timely, because the agent may no longer be listening (R-HFCDH).
+advice is to check `farhelm agent sessions` for a replacement in the same folder (allowing for a changed title and the
+new session's resolved folder path, R-FEC0R): treat the replacement as finished only if the old session is gone and a
+replacement is listed there; otherwise stop replacing further sessions, tell the user what is listed, and never retry
+replace or delete the old session automatically, because seeing only the old session does not prove nothing started and
+a second session can come from a failed launch. The bell entry is saved even when the reply was timely, because the
+agent may no longer be listening (R-HFCDH).
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::agent_replace_reports_partial_outcomes,
 test:crates/farhelm-helm/src/sessions_tests.rs::agent_replace_keeps_the_guard_and_saves_only_relevant_notices,
