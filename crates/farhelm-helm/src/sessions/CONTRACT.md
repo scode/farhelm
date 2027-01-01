@@ -106,10 +106,11 @@ The merged list and the viewer marks are the session list module's.
   and the supervisor uses only the session's own kind's.
 - R-F2SRF: An agent-requested fresh checkout keeps the trust choice shown on its approval card through dispatch and any
   environment startup. Revocation can still refuse Claude (Farhelm) (R-MGFDA).
-- R-MGFDA: Claude (Farhelm) requires a local or ordinary SSH host running Linux x86-64. Require current enablement and
-  Claude folder trust before approval, before stopping a session and before launch, including retries, Restart and
-  Replace. Never upgrade a card. Require the current destination hello and read both switches together. Distinguish
-  unreadable settings from disabled ones. Check the retained launch before a recovery card and again before recovery.
+- R-MGFDA: Claude (Farhelm) requires a local or ordinary SSH host running Linux x86-64 or macOS on Apple silicon.
+  Require current enablement and Claude folder trust before approval, before stopping a session and before launch,
+  including retries, Restart and Replace. Never upgrade a card. Require the current destination hello and read both
+  switches together. Distinguish unreadable settings from disabled ones. Check the retained launch before a recovery
+  card and again before recovery.
 - R-B2QVC: Plain HTTP Stop refuses ineligible session-owned hosts with 409 after routing checks (R-WC0FH). All three
   Stop routes default to protecting tabs and allowing agent stop, and reject ended-agent plus failed-run together.
   Grouped Stop and suspend checks every request before the first Stop. Desktop sends explicit tab, exit and work guards

@@ -142,7 +142,14 @@ if (Deno.args[0] === "--driver") {
   // Check synthetic UUID attribution independently of the human-input
   // control. A missing result ID would leave the following turn waiting.
   await directDenial("default", true);
-  await driverProof(env);
+  // Only global-root discovery needs an npm stand-in.
+  Deno.mkdirSync("/tmp/bin");
+  Deno.writeTextFileSync("/tmp/bin/npm", '#!/bin/sh\ntest "$*" = "root -g" && echo /global\n', { mode: 0o755 });
+  await driverProof(
+    { ...env, FH_PROOF_CLIENT: "/client", FH_PROOF_FARHELM: "/farhelm", FH_PROOF_NODE: "/stage/node" },
+    `export PATH=/tmp/bin:/stage:/usr/bin:/bin HOME=/tmp/home
+exec /bin/bash --noprofile --norc "$@"`,
+  );
   Deno.exit(0);
 }
 

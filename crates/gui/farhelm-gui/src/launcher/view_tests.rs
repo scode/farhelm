@@ -505,7 +505,9 @@ fn claude_setup_keeps_the_launch_draft(cx: &mut TestAppContext) {
     settle(cx);
     let steps = name_of(cx, "launcher-claude-setup-target").unwrap();
     assert!(
-        steps.contains("host1") && steps.contains("Linux x86-64"),
+        ["host1", "Linux x86-64", "Apple silicon Mac"]
+            .iter()
+            .all(|words| steps.contains(words)),
         "{steps}"
     );
     for (button, expected) in [

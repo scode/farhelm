@@ -110,10 +110,10 @@ supervisor use the protocol; they live here because both ends must agree on them
   additive; any new field on a strictly decoded type, new tagged variant, or required field requires a bump once shipped
   (R-62WE3; strict types in detail).
 - R-BHMV9: The protocol version bumps for any incompatible change to frames, messages or relied-on behavior, including a
-  serde-additive field that is semantically load-bearing. Only Linux x86-64 supervisors advertise Claude (Farhelm)
-  support. Require explicit true before approval. This does not establish installed prerequisites. Both terminal and
-  direct sessions must identify the launch whose settings they report. Older saved rows without a number have unknown
-  order. Only the helm marks disputes (R-86HKJ).
+  serde-additive field that is semantically load-bearing. Only Linux x86-64 and Apple silicon Mac supervisors advertise
+  Claude (Farhelm) support. Require explicit true before approval. This does not establish installed prerequisites. Both
+  terminal and direct sessions must identify the launch whose settings they report. Older saved rows without a number
+  have unknown order. Only the helm marks disputes (R-86HKJ).
 - R-62WE3: Once a protocol version has shipped, a new tagged variant, a required field, a new field on a strictly
   decoded type (R-GHG95), or a non-additive edit (such as making a field nullable) needs a version of its own; an
   additive field on a tolerantly decoded type (R-GHG95) does not.
@@ -436,8 +436,8 @@ reading. Without it an older Rename can restore the wrong command and permission
 older saved rows. Only the helm marks an unresolved conflict as disputed (R-86HKJ).
 
 The helm relies on the supervisor's hello to check platform support before offering Claude (Farhelm) approval. Only a
-Linux x86-64 supervisor sends `claude_direct_supported: true`. Absence means unsupported. This does not promise that
-Node, the SDK or the CLI is installed.
+Linux x86-64 or Apple silicon Mac supervisor sends `claude_direct_supported: true`. Absence means unsupported. This does
+not promise that Node, the SDK or the CLI is installed.
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::screen_yolo_is_additive_and_false_is_omitted,
 test:crates/farhelm-proto/src/lib.rs::hello_requires_explicit_claude_direct_support,

@@ -2139,6 +2139,13 @@ SDK lookup to match both the captured session and the bound folder before openin
 launch to match the saved launch and complete readiness before stopping the previous agent. Never start fresh on a
 failed lookup.
 
+Readiness doesn't check the sign-in. When Claude reports a failed one, tell the user to run `claude auth login` in a
+terminal tab and Restart. Claude reports a rejected API key or endpoint token the same way, so mention those too. On
+macOS say that a remote Mac needs this even if Claude works for someone using that Mac directly. Its supervisor runs as
+a launchd Background job (R-GGEHB). On macOS 26.6.2 such a job could neither read nor write the login keychain, while
+Claude Code 2.1.358 accepted a login stored in `~/.claude/.credentials.json`. Claude
+[documents that file](https://code.claude.com/docs/en/authentication) as its fallback when the keychain refuses a write.
+
 Use the Claude Code system preset with `snapshot: false` on both start and resume. Otherwise Claude can reuse a recorded
 prompt and ignore a change to Farhelm's instructions. Pass the pointer and any extra instructions together as one append
 in launch order (R-ANJE2). Omit the append when instructions are off. Keep Claude's user, project and local settings,

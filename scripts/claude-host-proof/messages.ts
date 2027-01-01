@@ -109,14 +109,14 @@ export function provider(dir: string, policyOnly = false) {
 
 /** The supervisor picks a new port per command inside the container.
  * Only a process still running after Escape or Clear can echo its byte. */
-function background(model: string, id: string) {
+function background(model: string, id: string, node: string) {
   const port = Number(Deno.readTextFileSync("/tmp/command-port"));
-  const command = `/stage/node -e 'const s=require("net").connect(${port},"127.0.0.1");s.pipe(s)'`;
+  const command = `'${node}' -e 'const s=require("net").connect(${port},"127.0.0.1");s.pipe(s)'`;
   return reply(model, { name: "Bash", id, input: { command, run_in_background: true } });
 }
 
 /** Observe the tool answers and cold resume on the Messages side. */
-export async function driverProof(env: Record<string, string>) {
+export async function driverProof(env: Record<string, string>, login: string) {
   Deno.mkdirSync("/tmp/project");
   Deno.mkdirSync(env.CLAUDE_CONFIG_DIR, { recursive: true });
   // The offline provider can't supply the auto classifier. Require
@@ -202,7 +202,7 @@ export async function driverProof(env: Record<string, string>) {
         throw Error("wrong conversation after restarting the cleared session");
       }
       reopened = true;
-      return background(body.model, "toolu_after_clear");
+      return background(body.model, "toolu_after_clear", env.FH_PROOF_NODE);
     }
     if (resumed && userText("proof-five")) {
       if (
@@ -293,29 +293,28 @@ export async function driverProof(env: Record<string, string>) {
         if (!last.includes("proof-three") || history.split("proof-two").length !== 2) {
           throw Error("unexpected prompt history");
         }
-        return background(body.model, "toolu_background");
+        return background(body.model, "toolu_background", env.FH_PROOF_NODE);
       }
       default:
         throw Error("unexpected turn");
     }
   });
   Deno.writeTextFileSync("/tmp/provider", "http://127.0.0.1:" + server.addr.port);
-  // Only global-root discovery needs an npm stand-in. The login shell
-  // supplies the disposable account to the actual probe and launch shim.
-  Deno.mkdirSync("/tmp/bin");
-  Deno.writeTextFileSync("/tmp/bin/npm", '#!/bin/sh\ntest "$*" = "root -g" && echo /global\n', { mode: 0o755 });
+  // The login shell supplies the disposable account to the actual probe
+  // and launch shim. The caller says which shell that is and where it finds
+  // the tools.
   Deno.writeTextFileSync(
     "/tmp/login",
     `#!/bin/sh
-export PATH=/tmp/bin:/stage:/usr/bin:/bin HOME=/tmp/home CLAUDE_CONFIG_DIR=/tmp/home/config
+export CLAUDE_CONFIG_DIR=${env.CLAUDE_CONFIG_DIR}
 export ANTHROPIC_API_KEY=dummy-local-proof CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 export ANTHROPIC_BASE_URL="$(cat /tmp/provider)"
-exec /bin/bash --noprofile --norc "$@"
+${login}
 `,
     { mode: 0o755 },
   );
   const name = "service::core::tests::direct_agents::isolated_claude_driver";
-  const result = await new Deno.Command("/client", {
+  const result = await new Deno.Command(env.FH_PROOF_CLIENT, {
     args: ["--ignored", "--exact", name, "--nocapture"],
     clearEnv: true,
     env,

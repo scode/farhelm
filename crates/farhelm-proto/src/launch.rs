@@ -1536,9 +1536,15 @@ pub fn check_wrapper_prefix_shape(words: Option<&[String]>) -> Result<(), String
     Ok(())
 }
 
+/// Said by both the helm and the supervisor, which each check the session
+/// host's platform. Farhelm has no build for an Intel Mac.
+pub const CLAUDE_PLATFORM_REQUIRED: &str =
+    "Claude (Farhelm) requires a Linux x86-64 or Apple silicon Mac host. Use terminal Claude here.";
+
 /// The literal command the helm can show for approval and the supervisor
 /// can reconstruct before filling the last word (R-9GVWJ). Model, effort
 /// and permissions travel over the adapter protocol.
+///
 /// Saved launches are checked against these words on reload. A new
 /// command must leave the old spelling readable (R-A2BX8).
 ///

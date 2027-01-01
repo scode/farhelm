@@ -144,8 +144,8 @@ systemd or SSH substrate ran.
   the old full libtest battery. Every terminal a test's supervisor creates is a terminal host: the e2e suite's
   in-process harness and its real supervisor process fixture start hosts from the built `farhelm`, and the supervisor's
   own unit tests that need a real terminal run in terminal hosts their test binary starts from itself
-  (`hosts::test_program`, glibc Linux only). One test still starts a real tmux server: the test of a user's own tmux
-  (stock `/usr/bin/tmux`) under a session's scope
+  (`hosts::test_program`, glibc Linux and macOS only). One test still starts a real tmux server: the test of a user's
+  own tmux (stock `/usr/bin/tmux`) under a session's scope
   (`session_lifecycle::a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server`). It uses the machine's tmux
   and prints `SKIPPED` without one, which is missing coverage, not a pass; the release gate installs the distribution's
   tmux for it. On Linux the workspace run needs Python 3 at `/usr/bin/python3`: besides the e2e stand-ins named below,
@@ -1396,7 +1396,8 @@ systemd or SSH substrate ran.
   cold Restarts. It checks Compact, passive context estimates and continued conversation before and after Clear. A
   separate SDK control requires the result to identify a synthetic prompt. The driver reconnects during Clear with
   background work running. Same isolation as the host proof below, plus a pinned Node download. Requires separate
-  opt-in. Run only through this wrapper.
+  opt-in. Run only through this wrapper. `scripts/claude-host-proof/macos.ts` runs the same driver on a disposable Apple
+  silicon Mac. See the README beside it.
 - `python3 -B scripts/run-harness-drift.py --claude-host-proof` exercises one pending Write across host client
   replacement. It checks trust and executable refusals before loading the SDK. Direct controls check a policy denial
   without a callback. Opt in separately. Requires Linux x86_64, rootless Podman, Python 3.11+, Rust and setup access to

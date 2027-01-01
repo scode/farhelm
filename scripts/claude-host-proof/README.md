@@ -3,7 +3,8 @@
 ## Replace the supervisor
 
 Opt in with `python3 -B scripts/claude-host-proof/run.py --driver`. Use the Linux setup below. This also downloads a
-pinned Node executable. Run only through the wrapper. The ignored Rust test uses paths private to the container.
+pinned Node executable. On Linux, run only through the wrapper. The ignored Rust test uses paths private to the
+container.
 
 The first supervisor creates a Guarded session and exits while a Write waits for approval. Its replacement loads the
 session, denies that request on the same host, approves a separate Write and submits two choices on a question. The
@@ -30,6 +31,22 @@ This uses the production launch shim, host, Rust driver, Node adapter, SDK and C
 selection directly. The login shell supplies a disposable profile and a loopback endpoint. A stand-in for `npm root -g`
 points to the staged SDK. Explicit ask rules exercise the callbacks without a live classifier. The test disables systemd
 scopes and doesn't exercise the helm, desktop or account setup.
+
+## Replace the supervisor on a Mac
+
+NOTE: Only on a Mac you will throw away. There is no container here. The test writes fixed paths under `/tmp` and
+nothing stops the installed Claude from using the network.
+
+`macos.ts` runs the same test with the Node.js, SDK and Claude Code installed for the user, found through the real login
+shell. Install them first, on an Apple silicon Mac. Close any other Claude session, since the test expects to find
+exactly one. Build the two programs and pass them by absolute path:
+
+- `cargo build --locked -p farhelm`
+- `cargo test --locked --no-run -p farhelm-supervisor --lib`, which prints the test binary's path
+- `deno run -A scripts/claude-host-proof/macos.ts --disposable TEST_BINARY FARHELM`
+
+Delete `/tmp/project` and `/tmp/home` before running it again. To cover a remote Mac, run it from a launchd job with
+`LimitLoadToSessionType` set to `Background`, which is how the supervisor runs there. Neither way tests the sign-in.
 
 ## Replace the host client
 

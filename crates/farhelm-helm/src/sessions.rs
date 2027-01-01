@@ -2834,7 +2834,7 @@ async fn check_claude_policy(state: &AppState, host: store::HostId) -> anyhow::R
         .claude_direct_supported
     {
         return Err(invalid_request(
-            "Claude (Farhelm) requires a Linux x86-64 host. Use terminal Claude here.".into(),
+            farhelm_proto::launch::CLAUDE_PLATFORM_REQUIRED.into(),
         ));
     }
     let (enabled, trusted) = state.store.claude_launch_policy().await.map_err(|_| {

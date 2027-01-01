@@ -3304,7 +3304,7 @@ impl Launcher {
             } else {
                 "Set up Claude on the session host"
             },
-            HoverHelp::tooltip("Show or hide installation steps for Linux x86-64"),
+            HoverHelp::tooltip("Show or hide installation steps"),
             Role::Button,
         )
         .tier(Tier::Neutral)
@@ -3319,7 +3319,7 @@ impl Launcher {
 
         // Never splice the host label or a project path into commands the user might paste into a shell.
         let steps = HostSentence::new("launcher-claude-setup-host")
-            .text("Claude (Farhelm) requires Linux x86-64. On ")
+            .text("Claude (Farhelm) requires Linux x86-64 or an Apple silicon Mac. On ")
             .host(&name)
             .text(", open a terminal outside any project as the user who runs Claude. Install only what's missing. Farhelm won't run these commands.");
         fields.push(
@@ -3328,7 +3328,7 @@ impl Launcher {
         for (id, label, url) in [
             (
                 "launcher-node-link",
-                "Install nvm for Node.js on Linux x86-64",
+                "Install nvm for Node.js",
                 "https://github.com/nvm-sh/nvm#installing-and-updating",
             ),
             (
@@ -3347,7 +3347,7 @@ impl Launcher {
         for (id, label, command) in [
             (
                 "launcher-node-install",
-                "1. Follow the nvm instructions above, then open a new terminal and install Node.js LTS with npm for Linux x86-64.",
+                "1. Follow the nvm instructions above, then open a new terminal and install Node.js LTS with npm.",
                 "nvm install --lts",
             ),
             (

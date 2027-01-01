@@ -460,10 +460,10 @@ linux/launcher-checkout-on-unverified-host--dark.png 85db1dc6cee901f0baea2868f63
 linux/launcher-checkout-on-unverified-host--light.png 593febe9e72006c5d9a0c751f45da1def0f538ea
 linux/launcher-checkout-preview-wake-refusal--dark.png b88b32631a167ab14284f082de9bb1c25166b7ca
 linux/launcher-checkout-preview-wake-refusal--light.png 244b149c15b4145008ddb7d6d7f7fa37c1738317
-linux/launcher-claude-setup--dark.png 34ade2169a1799bf3bbcc0fe7fc2acfc7bc60fec
-linux/launcher-claude-setup--light.png 9fca68b9b6efb9c7ce906596e0e52dafaa2583bd
-linux/launcher-claude-setup-narrow--dark.png 5c6587603f7628130277ea2cec2f2b303e41ebe7
-linux/launcher-claude-setup-narrow--light.png bdd24d05b0caf8f50a89682d09bd5490ef8ceb47
+linux/launcher-claude-setup--dark.png 0d1d21ca9f500816fb01c621408b34ac2b4a1263
+linux/launcher-claude-setup--light.png f2bd2a02537bfd56c985773273db52f59e1aa69c
+linux/launcher-claude-setup-narrow--dark.png f542ac2a2e9f8fcb0eca2b7092960e0bc0466dfa
+linux/launcher-claude-setup-narrow--light.png 93651cca63310bd7bbc87c7c5f069121f0f5f279
 linux/launcher-command-registration-deleted--dark.png 8ee3bb0528010f5bd53ce094d3197f5f66ebeb50
 linux/launcher-command-registration-deleted--light.png 26490c48bb363e0055cb7b1d394f150d2cda60cf
 linux/launcher-command-registration-loading--dark.png e93165f508bc847758f812a95581161b601de21c
