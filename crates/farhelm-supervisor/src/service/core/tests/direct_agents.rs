@@ -1478,7 +1478,6 @@ async fn a_direct_restarts_reply_follows_its_agent_host_and_a_failed_checkout_re
     let reply = sup
         .restart_reply(crate::service::status::entry_info(&entry))
         .await
-        .map_err(|failure| failure.error)
         .expect("the reply is built");
     assert!(!reply.terminal_missing, "{reply:?}");
     assert_eq!(reply.status, SessionStatus::Idle, "{reply:?}");
@@ -1503,11 +1502,7 @@ async fn a_direct_restarts_reply_follows_its_agent_host_and_a_failed_checkout_re
         s.host_missing()
     })
     .await;
-    let reply = sup
-        .restart_reply(stale)
-        .await
-        .map_err(|failure| failure.error)
-        .expect("the reply is built");
+    let reply = sup.restart_reply(stale).await.expect("the reply is built");
     assert!(
         reply.terminal_missing,
         "a host lost after the projection reaches the reply: {reply:?}"
@@ -1522,7 +1517,7 @@ async fn a_direct_restarts_reply_follows_its_agent_host_and_a_failed_checkout_re
     let failed = sup
         .restart_reply(crate::service::status::entry_info(&entry))
         .await
-        .map_err(|failure| format!("{:#}", failure.error))
+        .map_err(|failure| format!("{failure:#}"))
         .expect_err("describing the checkout fails");
     assert!(
         failed.contains("SUCCEEDED") && failed.contains("restarting again would kill"),
@@ -5355,11 +5350,18 @@ async fn a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_genera
     assert_eq!(claim.generation, 2);
     runtime.close();
     let entry = stored.sup.sessions.lock().await[&stored.id].clone();
-    stored
+    let restored = stored
         .sup
-        .restore_after_failed_direct_restart(&entry, claim.generation, &claim.prior)
+        .store
+        .abort_relaunch(&stored.id, claim.generation, &claim.prior)
         .await
         .expect("the undo is saved");
+    if restored {
+        stored
+            .sup
+            .reopen_previous_runtime(&entry, Some((claim.generation, &claim.prior)))
+            .await;
+    }
 
     let entry = stored.sup.sessions.lock().await[&stored.id].clone();
     assert_eq!(
@@ -6129,6 +6131,127 @@ async fn a_direct_restart_whose_confirmation_fails_reports_it_and_keeps_the_new_
         .end_agent_host(restarted.socket(), &stored.id)
         .await
         .expect("end the new host");
+}
+
+/// Losing the row at confirmation must end the new agent host and return
+/// a conflict. Ending it can take the scan lock exclusively. Keeping the
+/// spawn's shared guard through teardown would hang Restart and could
+/// leave even an unrelated chat waiting to start.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_direct_restart_that_loses_its_row_at_confirmation_ends_the_new_host() {
+    use crate::direct_agent::runtime::tests::{agent_host_answers, agent_host_ended};
+
+    let state = StateDir::new();
+    // The replacement is never published and its record goes with it.
+    // Observe both sockets while the verified host still awaits Shutdown.
+    let sockets = Arc::new(std::sync::OnceLock::new());
+    let faults = FaultHooks {
+        agent_host_shutdown_fault: Some(Arc::new({
+            let sockets = Arc::clone(&sockets);
+            let dir = crate::hosts::agents_dir(state.path());
+            move || {
+                sockets.get_or_init(|| {
+                    std::fs::read_dir(&dir)
+                        .unwrap()
+                        .map(|entry| entry.unwrap().path())
+                        .collect::<Vec<_>>()
+                });
+                Ok(())
+            }
+        })),
+        ..FaultHooks::default()
+    };
+    let (sup, _) =
+        restarting_supervisor(&state, RestartPrograms::running(&state, SH_AGENT), faults).await;
+    let create = || {
+        sup.create_session(
+            CreateInputs {
+                setup_persistent_hooks: false,
+                synthetic_prompt: false,
+                prompt: None,
+                extra_instructions: None,
+                named_start: None,
+                cwd: state.path().to_str().unwrap(),
+                github_checkout: None,
+                launch: direct_row("unused", 0).launch,
+                title: None,
+                cols: 80,
+                rows: 24,
+            },
+            None,
+        )
+    };
+    let id = create().await.unwrap().id;
+    let first = published_runtime(&sup, &id).await;
+    until_caught_up(&first, "the first chat to open").await;
+    assert_confirmed_at(&sup, &id, first.socket()).await;
+    assert_eq!(sup.store.session(&id).await.unwrap().unwrap().generation, 0);
+
+    // Ordinary Delete waits for Restart. Remove the row at the claim so
+    // the confirmation's initial SELECT finds it gone. A trigger on the
+    // confirmation UPDATE itself would be too late.
+    rusqlite::Connection::open(state.path().join("supervisor.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER lose_restart AFTER UPDATE OF generation ON sessions
+             WHEN NEW.generation = 1
+             BEGIN DELETE FROM sessions WHERE id = NEW.id; END;",
+        )
+        .unwrap();
+    // A blocked scan and a disappearing fixture can otherwise look alike.
+    // Don't wait for the lock as part of diagnosing a timeout.
+    let timeout_state = || {
+        let dir = crate::hosts::agents_dir(state.path());
+        let current = std::fs::read_dir(dir).map(|entries| {
+            entries
+                .map(|entry| entry.map(|file| file.path()))
+                .collect::<Vec<_>>()
+        });
+        format!(
+            "original {:?}, sockets now {current:?}, scan writable {}",
+            first.socket(),
+            sup.host_scan.try_write().is_ok()
+        )
+    };
+    let error = tokio::time::timeout(WAIT, sup.restart_session(&id, true, None, None))
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "Restart hung. Sockets at shutdown: {:?}, {}",
+                sockets.get(),
+                timeout_state()
+            )
+        })
+        .expect_err("confirmation found the row gone");
+    assert_eq!(error_kind(&error), ErrorKind::Conflict, "{error:#}");
+    assert_eq!(
+        error.to_string(),
+        "the session was deleted while it was being restarted"
+    );
+    assert!(sup.store.session(&id).await.unwrap().is_none());
+    let sockets = sockets.get().expect("shutdown reached a verified host");
+    assert_eq!(sockets.len(), 2, "{sockets:?}");
+    assert!(sockets.iter().any(|socket| socket == first.socket()));
+    let new = sockets
+        .iter()
+        .find(|socket| *socket != first.socket())
+        .unwrap();
+    assert!(agent_host_ended(new).await, "the replacement ended");
+    assert!(
+        agent_host_answers(first.socket()).await,
+        "only the replacement ended"
+    );
+
+    let next = tokio::time::timeout(WAIT, create())
+        .await
+        .unwrap_or_else(|_| panic!("another chat failed to start in time. {}", timeout_state()))
+        .unwrap();
+    let live = published_runtime(&sup, &next.id).await;
+    until_caught_up(&live, "a fresh chat to open after the conflict").await;
+    live.close();
+    sup.end_agent_host(live.socket(), &next.id).await.unwrap();
+    sup.end_agent_host(first.socket(), &id).await.unwrap();
 }
 
 /// Why: only a definitive relaunch failure, with nothing outside the
@@ -16692,6 +16815,50 @@ async fn a_recovered_working_chat_requires_consent_before_restart() {
         runtime.close();
         sup.end_agent_host(runtime.socket(), &id).await.unwrap();
     }
+}
+
+/// A crash after Restart started the replacement but before it saved the
+/// address leaves two answering hosts. The old agent has exited, but its
+/// host still serves history. Reload must confirm and drive the current
+/// launch by its record or the user would miss the running chat.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_reload_adopts_the_new_host_of_an_interrupted_direct_restart() {
+    use super::host_terminals::store_row;
+    use crate::direct_agent::runtime::tests::{
+        agent_host_in, agent_host_info, opened_checkpoint, until_host_info,
+    };
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let old = agent_host_in(state.path(), &id, 0, "exit 0", opened_checkpoint("c-1")).await;
+    let new = agent_host_in(state.path(), &id, 1, SH_AGENT, restart_of_c1()).await;
+    let old_record = write_agent_launch_record(&state, &id, 0, &old);
+    let new_record = write_agent_launch_record(&state, &id, 1, &new);
+    let mut row = direct_row(&id, 1);
+    row.captured_conversation = Some("c-1".into());
+    let before = store_row(&state, row).await;
+    assert_eq!(before.generation, 1);
+    assert_eq!(before.outcome, LastOutcome::Launching);
+    assert!(before.terminal_address.is_empty());
+    assert!(old_record.exists() && new_record.exists());
+    until_host_info(&old, "the old agent to exit", |info| {
+        info.child_exit.is_some()
+    })
+    .await;
+    assert!(agent_host_info(&new).await.child_exit.is_none());
+
+    let sup = restarted_supervisor(&state).await;
+    let runtime = published_runtime(&sup, &id).await;
+    assert_eq!(runtime.socket(), new);
+    until_caught_up(&runtime, "the replacement to resume the conversation").await;
+    assert_eq!(runtime.reading().conversation.as_deref(), Some("c-1"));
+    assert_confirmed_at(&sup, &id, &new).await;
+    assert_eq!(sup.store.session(&id).await.unwrap().unwrap().generation, 1);
+
+    runtime.close();
+    sup.end_agent_host(&new, &id).await.unwrap();
+    sup.end_agent_host(&old, &id).await.unwrap();
 }
 
 /// A chat agent restarted after its database's backup was taken is found and

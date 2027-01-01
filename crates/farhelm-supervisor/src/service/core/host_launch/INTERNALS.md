@@ -425,6 +425,7 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retrie
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_adopts_an_unconfirmed_launch_its_scope_already_settled,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_launch_whose_confirmation_fails_is_confirmed_at_the_next_start,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_finds_a_direct_agent_restarted_after_the_backup,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_adopts_the_new_host_of_an_interrupted_direct_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_newest_later_direct_launch_that_is_not_gone_decides,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_launch_that_cannot_be_recorded_is_found_at_the_next_start,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_leaves_a_restarted_sessions_older_host_alone,

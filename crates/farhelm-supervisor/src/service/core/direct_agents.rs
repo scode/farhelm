@@ -6,6 +6,10 @@
 //! into a fresh host, the conversation the agent reports over its protocol,
 //! and the startup reclaim of orphaned agent hosts.
 //!
+//! Restart hands off to [`super::relaunch`] once the old agent has
+//! stopped. [`DirectRestart`] supplies the chat-specific steps, including
+//! which host can still supply the transcript after a failed start.
+//!
 //! The terminal-host counterparts are `host_launch` (start), `host_handover`
 //! (keeping hosts across a supervisor restart), `host_restart` and
 //! `host_reclaim`. A direct agent's session takes a different path through
@@ -78,6 +82,7 @@ use tracing::{info, warn};
 
 use super::host_handover::{LaterLaunch, LaterLaunches, stand_for_later_launch};
 use super::host_launch::{EndedStart, HostLeft, HostSpawnFailure, agent_host_child_env};
+use super::relaunch::{self, Opening, Recovery, RelaunchFailure, Restart, Started};
 use super::{
     FarhelmArgsMode, LaunchesClosed, PreparedLaunch, SessionEntry, ShellSource, Supervisor,
 };
@@ -100,6 +105,7 @@ use crate::hosts::{
 use crate::launch::LaunchArtifacts;
 use crate::recipe_credentials::{CODEX_ENDPOINT_TOKEN_ENV, RecipeCredentials};
 use crate::store::LastOutcome;
+use crate::store::RelaunchClaim;
 
 /// The notice a Restart puts below the transcript it carries into the new
 /// agent host, which a viewer shows as the line between the two runs. The
@@ -4391,7 +4397,7 @@ impl Supervisor {
     /// processes gone) restores the previous run
     /// (`SessionStore::abort_relaunch`) and puts the old host back on the
     /// session map with a fresh runtime, under the claimed generation
-    /// ([`Self::restore_after_failed_direct_restart`]), so its transcript
+    /// ([`Self::reopen_previous_runtime`]), so its transcript
     /// stays viewable. If the store refuses to restore it, the replacement
     /// stays as launching, read through the previous host, and the error says
     /// so too (R-BQ832). Any other failed start keeps the replacement under
@@ -4858,59 +4864,141 @@ impl Supervisor {
             return Err(error
                 .context("The previous run ended, but Farhelm could not resume the conversation"));
         }
-        // Even submitting the identical launch clears the saved choices.
-        let claim = self
-            .store
-            .begin_relaunch_named(
-                &id,
-                crate::store::OfferBasis {
-                    captured_conversation: snapshot.captured_conversation.clone(),
-                    capture_ownership_version: snapshot.capture_ownership_version,
-                },
-                scoped,
-                false,
-                Some(crate::store::TerminalKind::AgentHost),
-                restart_with.as_ref(),
-                earlier.highest,
-            )
-            .await;
-        let mut claim = match claim {
-            Ok(crate::store::RelaunchDecision::Claimed(claim)) => claim,
-            Err(error) => {
-                self.reopen_previous_runtime(entry, None).await;
-                return Err(error.context("opening a new launch generation for this restart"));
-            }
-            Ok(crate::store::RelaunchDecision::OfferChanged) => {
-                self.reopen_previous_runtime(entry, None).await;
-                return Err(RequestError::new(
-                    ErrorKind::Conflict,
-                    super::RESTART_CONVERSATION_CHANGED,
-                )
-                .into());
-            }
-            Ok(crate::store::RelaunchDecision::Gone) => {
-                return Err(RequestError::new(
-                    ErrorKind::Conflict,
-                    "the session was deleted while its restart was being prepared, so nothing \
-                     was relaunched",
-                )
-                .into());
-            }
+
+        let opening = Opening {
+            basis: crate::store::OfferBasis {
+                captured_conversation: snapshot.captured_conversation.clone(),
+                capture_ownership_version: snapshot.capture_ownership_version,
+            },
+            scoped,
+            clear_capture: false,
+            kind: crate::store::TerminalKind::AgentHost,
+            // Even submitting the identical launch clears the saved choices.
+            replacement: restart_with.as_ref(),
+            highest: earlier.highest,
+            kept_later: earlier
+                .carried
+                .as_ref()
+                .is_some_and(|host| host.generation > entry.generation),
         };
-        if earlier
-            .carried
-            .as_ref()
-            .is_some_and(|host| host.generation > entry.generation)
-        {
-            claim.prior.keep_later_host();
-        }
+        let restart = DirectRestart {
+            entry,
+            launch,
+            replaced_launch: restart_with.is_some(),
+            earlier,
+        };
+        let input = DirectInput {
+            session_token,
+            argv,
+            launch_cwd,
+            credentials,
+            installation,
+            conversation,
+            extra_instructions,
+            carried,
+        };
+        // Keep resume_claim in this frame through publication. Another
+        // session must not claim the same thread while the runtime changes.
+        relaunch::run(self, entry, opening, restart, input).await
+    }
+}
+
+/// The old chat stays listed with its runtime closed. Its launch and
+/// the host supplying the transcript may belong to different generations.
+struct DirectRestart<'a> {
+    entry: &'a Arc<SessionEntry>,
+    launch: &'a farhelm_proto::SessionLaunch,
+    replaced_launch: bool,
+    earlier: EarlierLaunches,
+}
+
+/// Carry the checks made before the stop into the one start they authorized.
+/// The model and effort still have to come from the generation claim.
+struct DirectInput {
+    session_token: String,
+    argv: Vec<String>,
+    launch_cwd: String,
+    credentials: RecipeCredentials,
+    installation: Option<crate::direct_agent::claude::probe::Installation>,
+    conversation: String,
+    extra_instructions: Option<String>,
+    carried: CarriedRun,
+}
+
+/// Before publication a lost row leaves the new host and its record
+/// to this Restart. The integration snapshot gives the new Restart offer.
+struct DirectReplacement {
+    host: DirectHost,
+    artifacts: LaunchArtifacts,
+    integration: IntegrationSnapshot,
+    scope: Option<String>,
+}
+
+/// Keep the host through cleanup even when a concurrent orderly stop
+/// prevented installing its runtime. The reply samples the entry later.
+struct PublishedDirect {
+    host: DirectHost,
+    entry: Arc<SessionEntry>,
+}
+
+/// A sweep can fail with no host left. A surviving host can also have
+/// a known child that the next sweep must still be able to reach.
+struct UncertainDirectStart {
+    remaining: Option<PathBuf>,
+    root: Option<ProcessRoot>,
+}
+
+impl Restart for DirectRestart<'_> {
+    type Input = DirectInput;
+    type Host = DirectReplacement;
+    type Published = PublishedDirect;
+    type Evidence = UncertainDirectStart;
+    fn unconfirmed(&self, error: &anyhow::Error) {
+        warn!(session = %self.entry.info.id, error = %format!("{error:#}"),
+            "could not confirm this restart durably; publishing it as launching");
+    }
+
+    fn gone(&self) -> anyhow::Error {
+        super::RequestError::new(
+            super::ErrorKind::Conflict,
+            "the session was deleted while its restart was being prepared, so nothing \
+             was relaunched",
+        )
+        .into()
+    }
+
+    /// The old entry stayed listed through the stop, but its runtime
+    /// can no longer serve a viewer. Reconnect while the row still exists.
+    async fn refused(&self, sup: &Supervisor) {
+        sup.reopen_previous_runtime(self.entry, None).await;
+    }
+
+    /// Resume over the new host's protocol. The command starts the agent
+    /// without replaying checkout preparation or an initial prompt.
+    async fn start(
+        &self,
+        sup: &Supervisor,
+        claim: &RelaunchClaim,
+        scope: Option<String>,
+        input: Self::Input,
+    ) -> Result<Started<Self::Host>, RelaunchFailure<Self::Evidence>> {
+        let id = &self.entry.info.id;
+        let launch = self.launch;
+        let DirectInput {
+            session_token,
+            argv,
+            launch_cwd,
+            credentials,
+            installation,
+            conversation,
+            extra_instructions,
+            carried,
+        } = input;
         let generation = claim.generation;
-        let scope = super::launch_scope_unit(&id, generation, claim.scoped);
-        self.detach_for_restart(&id).await;
         let integration = IntegrationSnapshot::of(launch);
-        let spawned = self
+        let spawned = sup
             .spawn_direct_agent_in_host(
-                &id,
+                id,
                 &session_token,
                 generation,
                 argv,
@@ -4924,7 +5012,7 @@ impl Supervisor {
                     installation,
                     // Use exactly what the new generation kept, including
                     // after a reboot when there is no runtime to ask.
-                    config_overrides: claim.direct_config_overrides,
+                    config_overrides: claim.direct_config_overrides.clone(),
                     conversation: Some(conversation),
                     synthetic_prompt: false,
                     initial_prompt: None,
@@ -4942,237 +5030,151 @@ impl Supervisor {
         } = match spawned {
             Ok(spawned) => spawned,
             Err(failure) => {
-                // Publication unwinds its own link on a late failure.
-                // An existing spec may belong to another attempt.
-                let (mut error, left, failed) = match failure {
-                    HostSpawnFailure::Spec(error) => (error, HostLeft::Nothing, None),
-                    HostSpawnFailure::Host {
-                        error,
-                        left,
-                        artifacts,
-                    } => (error, left, Some(artifacts)),
-                    // A simulated crash inside the start: return as a killed
-                    // supervisor would, with no cleanup and no restore, as a
-                    // terminal Restart treats it (ambiguous). The variant's
-                    // first stage was handed its spec and abandoned, so a
-                    // host may remain and nothing here may be removed. The
-                    // direct spawn has no interrupt seam today, so this arm
-                    // is unreachable until one is added.
-                    #[cfg(any(test, feature = "test-seams"))]
-                    HostSpawnFailure::Interrupted(error) => return Err(error),
-                };
-                // A host the start may have left is ended first, its child
-                // pinned over the connection it is ended over
-                // (`end_agent_host_rooted`): the agent may already run in
-                // it, and ending the host only hangs up the agent's process
-                // group, so on a launch with no confirmed scope an agent
-                // that ignored the hangup, or its unmarked tree, is reached
-                // only from that root (R-KQHJK, R-SB991). Ending the host
-                // that answered does not settle a first stage that has yet
-                // to bind its second, so the launch record's first stage is
-                // fenced next, as a terminal Restart's unwind does
-                // (`unwind_failed_host_relaunch`). Only then can the
-                // launch's files go and the sweep's verdict mean anything:
-                // a host or first stage still running could start a child
-                // after the sweep looked. A host that could not be ended or
-                // fenced may still run the agent, so the session stays on
-                // the new generation as `Launching`, read through that host,
-                // as a terminal Restart's ambiguous failure does.
-                let (remaining, child) = match left {
-                    HostLeft::Nothing => (None, Ok(None)),
-                    HostLeft::MayRemain { socket } => {
-                        // A root read before the end or the fence failed
-                        // still roots the sweep below: that agent may outlive
-                        // its host.
-                        let EndedStart { ended, child } = self
-                            .end_agent_host_rooted(&socket, &id, UnreadChild::LeaveUnreadHost)
-                            .await;
-                        // While the host may still run, the host error
-                        // already keeps this launch and its runtime. Sweep
-                        // any known root. Once the host ended, an unread
-                        // child must itself prevent restoring the old run
-                        // and force the marker sweep (R-KQHJK).
-                        let child = if ended.is_ok() {
-                            child
-                        } else {
-                            Ok(child.unwrap_or_default())
-                        };
-                        let ended = match ended {
-                            Ok(()) => {
-                                self.fence_failed_direct_start(
-                                    &id,
-                                    generation,
-                                    failed
-                                        .as_ref()
-                                        .expect("a possible host has a published spec"),
-                                )
-                                .await
-                            }
-                            Err(why) => Err(why),
-                        };
-                        match ended {
-                            Ok(()) => (None, child),
-                            Err(why) => {
-                                warn!(session = %id, socket = %socket.display(), error = %format!("{why:#}"),
-                                    "a failed restart's agent host may still be running");
-                                let advice = rollback_advice(&why, true);
-                                error = error.context(format!(
-                                    "An agent process may still be starting or running. {advice} Original error"
-                                ));
-                                (Some(socket), child)
-                            }
-                        }
-                    }
-                };
-                // The failed launch's unconsumed spec (with its waypoint and
-                // handoff) goes once no new host can remain to consume it,
-                // whatever the sweep finds: left behind, it would read to
-                // the observer as this generation's wrapper failure once the
-                // previous agent's exit is seen ("the agent was never
-                // started"), and it holds the session's spawn credential.
-                // The launch record and any sentinel stay
-                // ([`Self::settle_earlier_agent_hosts`], or Delete's
-                // `Supervisor::session_hosts`, settle the launch by them,
-                // sweeping a scope this sweep could not confirm empty).
-                if remaining.is_none()
-                    && let Some(failed) = &failed
-                {
-                    error = failed.remove_unconsumed_relaunch_fail_closed(error).await;
-                }
-                // The test seam runs where the sweep starts, so a test can
-                // see what the unwind finished before sweeping.
-                let injected = self
-                    .seams
-                    .faults
-                    .failed_direct_restart_sweep_fault()
-                    .map(|fault| fault());
-                // The child may have run for a moment in the new scope.
-                let root = child.as_ref().ok().copied().flatten();
-                let swept = self.sweep_failed_start(&id, scope.clone(), child).await;
-                let swept = match injected {
-                    Some(Err(why)) => swept.and_then(|_| Err(anyhow::Error::msg(why))),
-                    Some(Ok(())) | None => swept,
-                };
-                // Definitive only when no new host can remain AND the sweep
-                // confirmed the launch's processes gone: only then may the
-                // previous run come back (R-C0AHZ). Anything else keeps the
-                // replacement under `generation`, as launching, and says in
-                // the reply what could not be confirmed (R-0GZCQ).
-                match (remaining, swept) {
-                    (None, Ok(_)) => {
-                        if let Err(why) = self
-                            .restore_after_failed_direct_restart(entry, generation, &claim.prior)
-                            .await
-                        {
-                            warn!(session = %id, error = %format!("{why:#}"),
-                                start_error = %format!("{error:#}"),
-                                "could not restore the run a failed restart replaced");
-                            // The row still holds the replacement, so the
-                            // session is published as that, but it reads the
-                            // previous host: no new one exists, and leaving
-                            // the closed runtime in place would refuse every
-                            // later Stop and Restart (R-BQ832). After a
-                            // Restart with, that host's run is of the launch
-                            // the row no longer has.
-                            let mut known = old
-                                .as_ref()
-                                .map(DirectAgentHandle::known_run)
-                                .unwrap_or_default();
-                            known.replaced_launch |= restart_with.is_some();
-                            self.publish_ambiguous_direct_restart(
-                                entry,
-                                launch,
-                                generation,
-                                scope,
-                                old.as_ref().map(DirectAgentHandle::socket),
-                                known,
-                            )
-                            .await;
-                            return Err(unsaved_undo_error(&error, &why).into());
-                        }
-                    }
-                    (remaining, swept) => {
-                        if let Err(why) = swept {
-                            warn!(session = %id, error = %format!("{why:#}"),
-                                "could not confirm a failed restart's processes gone");
-                            error = error.context(format!(
-                                "and the failed launch's process tree could not be swept ({why:#})"
-                            ));
-                            if scope.is_some() {
-                                self.leave_failed_direct_restart_scope(&id, generation)
-                                    .await;
-                            }
-                        }
-                        let mut known = KnownRun {
-                            pinned_child: root,
-                            ..KnownRun::default()
-                        };
-                        // A replacement that never answers can't supply its
-                        // initial checkpoint. Adoption discards the fallback.
-                        if remaining.is_some()
-                            && let Some(prompts) = entry.previous_prompts()
-                        {
-                            known.recovery = Arc::unwrap_or_clone(prompts);
-                        }
-                        self.publish_ambiguous_direct_restart(
-                            entry,
-                            launch,
-                            generation,
-                            scope,
-                            remaining.as_deref(),
-                            known,
-                        )
-                        .await;
-                    }
-                }
-                return Err(error.context("starting the restarted agent process"));
+                return Err(sup
+                    .unwind_failed_direct_start(id, generation, scope, failure)
+                    .await);
             }
         };
-        let confirmed = self
-            .store
-            .transition(
-                &id,
-                generation,
-                crate::store::Transition::ConfirmRunning {
-                    address: host.name.as_str().to_string(),
-                },
-            )
-            .await;
-        // A failed confirmation does not undo the restart: the new agent
-        // runs and is published below as launching, and the old host is
-        // still ended. What it changes is the reply. The caller is told the
-        // Restart failed, with what that leaves behind, rather than given a
-        // success its row cannot back up (R-0GZCQ), the same reply a
-        // terminal Restart gives (`relaunch_into_host`).
-        let mut unconfirmed = None;
-        let outcome = match confirmed {
-            Ok(Some(outcome)) => outcome,
-            Ok(None) => {
-                // Deleted meanwhile: the new host is this restart's to end.
-                drop(spawning);
-                host.handle.close();
-                if let Err(why) = self
-                    .end_agent_host_adopted(&host.socket, &id, host.handle.adopted_process(), false)
-                    .await
-                {
-                    warn!(session = %id, %why,
-                        "the agent host of a restart that raced a delete may still be running");
-                } else {
-                    artifacts.remove_host_record_best_effort().await;
-                }
-                return Err(RequestError::new(
-                    ErrorKind::Conflict,
-                    "the session was deleted while it was being restarted",
+        Ok(Started {
+            address: host.name.as_str().to_string(),
+            spawning,
+            host: DirectReplacement {
+                host,
+                artifacts,
+                integration,
+                scope,
+            },
+        })
+    }
+
+    /// An unsaved undo and an uncertain start both keep the new launch.
+    /// The former reads the previous host if available. The latter can use
+    /// the replacement only if a host may remain.
+    async fn recover(
+        &self,
+        sup: &Supervisor,
+        claim: &RelaunchClaim,
+        error: anyhow::Error,
+        recovery: Recovery<Self::Evidence>,
+    ) -> anyhow::Error {
+        let entry = self.entry;
+        let id = &entry.info.id;
+        let launch = self.launch;
+        let generation = claim.generation;
+        let scope = super::launch_scope_unit(id, generation, claim.scoped);
+        match recovery {
+            Recovery::Undo(Ok(true)) => {
+                sup.reopen_previous_runtime(entry, Some((generation, &claim.prior)))
+                    .await;
+            }
+            // The claim moved on. Its new owner decides what to list.
+            Recovery::Undo(Ok(false)) => {}
+            Recovery::Undo(Err(why)) => {
+                let old = &entry.direct;
+                warn!(session = %id, error = %format!("{why:#}"),
+                        start_error = %format!("{error:#}"),
+                        "could not restore the run a failed restart replaced");
+                // The row still holds the replacement, so the
+                // session is published as that, but it reads the
+                // previous host: no new one exists, and leaving
+                // the closed runtime in place would refuse every
+                // later Stop and Restart (R-BQ832). After a
+                // Restart with, that host's run is of the launch
+                // the row no longer has.
+                let mut known = old
+                    .as_ref()
+                    .map(DirectAgentHandle::known_run)
+                    .unwrap_or_default();
+                known.replaced_launch |= self.replaced_launch;
+                sup.publish_ambiguous_direct_restart(
+                    entry,
+                    launch,
+                    generation,
+                    scope,
+                    old.as_ref().map(DirectAgentHandle::socket),
+                    known,
                 )
-                .into());
+                .await;
+                return unsaved_undo_error(&error, &why).into();
             }
-            Err(error) => {
-                warn!(session = %id, error = %format!("{error:#}"),
-                    "could not confirm this restart durably; publishing it as launching");
-                unconfirmed = Some(error);
-                crate::store::LastOutcome::Launching
+            Recovery::Kept {
+                evidence: UncertainDirectStart { remaining, root },
+                ..
+            } => {
+                let mut known = KnownRun {
+                    pinned_child: root,
+                    ..KnownRun::default()
+                };
+                // A replacement that never answers can't supply its
+                // initial checkpoint. Adoption discards the fallback.
+                if remaining.is_some()
+                    && let Some(prompts) = entry.previous_prompts()
+                {
+                    known.recovery = Arc::unwrap_or_clone(prompts);
+                }
+                sup.publish_ambiguous_direct_restart(
+                    entry,
+                    launch,
+                    generation,
+                    scope,
+                    remaining.as_deref(),
+                    known,
+                )
+                .await;
             }
-        };
+        }
+        error.context("starting the restarted agent process")
+    }
+
+    /// On deletion give up only the new host. A chat does no process
+    /// sweep here and leaves no cleanup for startup (R-9A5TQ).
+    async fn deleted(
+        &self,
+        sup: &Supervisor,
+        _claim: &RelaunchClaim,
+        replacement: Self::Host,
+    ) -> anyhow::Error {
+        let id = &self.entry.info.id;
+        let DirectReplacement {
+            host, artifacts, ..
+        } = replacement;
+        host.handle.close();
+        if let Err(why) = sup
+            .end_agent_host_adopted(&host.socket, id, host.handle.adopted_process(), false)
+            .await
+        {
+            warn!(session = %id, %why,
+                "the agent host of a restart that raced a delete may still be running");
+        } else {
+            artifacts.remove_host_record_best_effort().await;
+        }
+        super::RequestError::new(
+            super::ErrorKind::Conflict,
+            "the session was deleted while it was being restarted",
+        )
+        .into()
+    }
+
+    /// An orderly stop sets its flag under the same lock as the map
+    /// insert. Check both the new runtime and the surviving tabs there.
+    async fn publish(
+        &self,
+        sup: &Supervisor,
+        claim: &RelaunchClaim,
+        replacement: Self::Host,
+        outcome: crate::store::LastOutcome,
+        _confirmed: bool,
+    ) -> Self::Published {
+        let entry = self.entry;
+        let id = &entry.info.id;
+        let launch = self.launch;
+        let generation = claim.generation;
+        let DirectReplacement {
+            host,
+            integration,
+            scope,
+            ..
+        } = replacement;
         let restart_offer = {
             let capture = entry.run.capture.lock().expect("capture mutex poisoned");
             integration.restart_offer(
@@ -5194,8 +5196,8 @@ impl Supervisor {
         info.restart_offer = restart_offer;
         info.terminal_missing = false;
         let published = {
-            let mut sessions = self.sessions.lock().await;
-            let direct = self
+            let mut sessions = sup.sessions.lock().await;
+            let direct = sup
                 .publishable_direct(Some(host.clone()))
                 .map(|host| host.handle);
             let published = super::relaunched_entry_with(
@@ -5204,11 +5206,29 @@ impl Supervisor {
             sessions.insert(id.clone(), Arc::clone(&published));
             // The shell tabs ride in the session cells the new entry shares;
             // after an orderly stop began they stop with it.
-            self.fence_republished_tabs(&entry.session.host_tabs);
+            sup.fence_republished_tabs(&entry.session.host_tabs);
             published
         };
-        drop(spawning);
-        self.hint_sessions_changed();
+        PublishedDirect {
+            host,
+            entry: published,
+        }
+    }
+
+    /// The old runtime and the transcript can point to separate hosts.
+    /// Retire each record only after confirming its host ended.
+    async fn end_old(
+        &self,
+        sup: &Supervisor,
+        _claim: &RelaunchClaim,
+        published: &Self::Published,
+        _confirmed: bool,
+    ) -> anyhow::Result<()> {
+        let id = &self.entry.info.id;
+        let host = &published.host;
+        let earlier = &self.earlier;
+        // Chat sends its publication hint after releasing the scan guard.
+        sup.hint_sessions_changed();
         info!(session = %id, socket = %host.socket.display(),
             "direct agent restarted in a fresh agent host");
         // The old host's transcript now lives in the new host's checkpoint;
@@ -5216,15 +5236,15 @@ impl Supervisor {
         // old runtime read, which need not be the generation the entry
         // carried (`EarlierLaunches::running`). A failure leaves both to the
         // next Restart or Delete, which find the host by that record.
-        if let Some(old) = &old {
-            match self
-                .end_agent_host_adopted(old.socket(), &id, old.adopted_process(), false)
+        if let Some(old) = &self.entry.direct {
+            match sup
+                .end_agent_host_adopted(old.socket(), id, old.adopted_process(), false)
                 .await
             {
                 Ok(()) => {
                     if let Some(running) = earlier.running {
-                        LaunchArtifacts::for_launch(&self.state_dir, &id, running)
-                            .remove_existing_host_record_best_effort(self.boot_tag())
+                        LaunchArtifacts::for_launch(&sup.state_dir, id, running)
+                            .remove_existing_host_record_best_effort(sup.boot_tag())
                             .await;
                     }
                 }
@@ -5237,13 +5257,13 @@ impl Supervisor {
         // runtime, so it is reached over a new connection, which checks its
         // tag again, or else by the process it was read from (R-5S878).
         if let Some(host) = &earlier.carried {
-            match self
-                .end_agent_host_adopted(&host.socket, &id, host.process, false)
+            match sup
+                .end_agent_host_adopted(&host.socket, id, host.process, false)
                 .await
             {
                 Ok(()) => {
-                    LaunchArtifacts::for_launch(&self.state_dir, &id, host.generation)
-                        .remove_existing_host_record_best_effort(self.boot_tag())
+                    LaunchArtifacts::for_launch(&sup.state_dir, id, host.generation)
+                        .remove_existing_host_record_best_effort(sup.boot_tag())
                         .await;
                 }
                 Err(why) => warn!(session = %id, generation = host.generation, %why,
@@ -5251,57 +5271,138 @@ impl Supervisor {
                      next Restart or Delete ends it"),
             }
         }
-        if let Some(error) = unconfirmed {
-            return Err(error.context(
-                "confirming the relaunch in the database; the agent is running and the \
-                 session lists as unknown until the next observation",
-            ));
-        }
-        // The reply is the published entry as the listing projects it
-        // (`status::entry_info`), read after the old host was dealt with: the
-        // shell tabs still open (they live in the session cells the new entry
-        // shares, so a reply built from the entry's stored metadata would
-        // report none, and a client judging Delete's open-tab question from
-        // it would skip it, R-PAD9D), the new runtime's status, and the
-        // session's activity and notifications as they are now. The helm
-        // records this reply over its row (R-86HKJ), so a field left stale
-        // here stays stale there until its next refresh.
-        //
-        // Finished by `restart_reply`, as a terminal Restart's is: a failure
-        // to describe the checkout says the Restart itself succeeded, and the
-        // host's availability is sampled again from the map (R-NMG3V).
-        self.restart_reply(crate::service::status::entry_info(&published))
-            .await
-            .map_err(|failure| failure.error)
+        Ok(())
     }
 
-    /// Put session `entry` back as it was before a direct agent's Restart
-    /// that claimed `generation` and then failed to start: the previous run
-    /// restored in the store, and the previous host read again
-    /// ([`Self::reopen_previous_runtime`]). A session deleted meanwhile has
-    /// no row to restore, and its entry is left to the delete.
-    ///
-    /// An error means the store refused the write, so the row still holds the
-    /// replacement launch. Nothing is republished then: the caller has to
-    /// publish the session as the row has it, or it stays on the runtime the
-    /// Restart closed, which refuses everything.
-    ///
-    /// The store restores the previous run's outcome and address but keeps
-    /// the claimed generation, which never goes back
-    /// (`SessionStore::abort_relaunch`), so the entry is republished under
-    /// `generation` and its runtime adopts a host tagged for an earlier one.
-    pub(super) async fn restore_after_failed_direct_restart(
+    /// Sample live state after cleanup. The helm records the reply over
+    /// its row (R-86HKJ). The entry's stored metadata alone would omit
+    /// open tabs and let Delete skip its question (R-PAD9D).
+    fn reply(&self, published: Self::Published) -> farhelm_proto::SessionInfo {
+        crate::service::status::entry_info(&published.entry)
+    }
+}
+
+impl Supervisor {
+    /// A chat always sweeps, even on a failed spec write. Undo requires
+    /// both a confirmed sweep and proof that no host or starter remains.
+    async fn unwind_failed_direct_start(
         &self,
-        entry: &Arc<SessionEntry>,
+        id: &str,
         generation: i64,
-        prior: &crate::store::PriorRun,
-    ) -> anyhow::Result<()> {
-        let id = &entry.info.id;
-        if self.store.abort_relaunch(id, generation, prior).await? {
-            self.reopen_previous_runtime(entry, Some((generation, prior)))
-                .await;
+        scope: Option<String>,
+        failure: HostSpawnFailure,
+    ) -> RelaunchFailure<UncertainDirectStart> {
+        // Publication unwinds its own link on a late failure.
+        // An existing spec may belong to another attempt.
+        let (mut error, left, failed) = match failure {
+            HostSpawnFailure::Spec(error) => (error, HostLeft::Nothing, None),
+            HostSpawnFailure::Host {
+                error,
+                left,
+                artifacts,
+            } => (error, left, Some(artifacts)),
+            // A simulated crash must leave the launch untouched. The direct
+            // spawn has no interrupt seam today.
+            #[cfg(any(test, feature = "test-seams"))]
+            HostSpawnFailure::Interrupted(error) => return RelaunchFailure::interrupted(error),
+        };
+        // Pin the child over the connection that ends its host. Without
+        // a confirmed scope that root may be the only way to reach an
+        // agent that ignored the hangup or its unmarked tree (R-KQHJK,
+        // R-SB991). Fence the starter next. Until then, another host
+        // could still consume the spec and start a child after the sweep.
+        let (remaining, child) = match left {
+            HostLeft::Nothing => (None, Ok(None)),
+            HostLeft::MayRemain { socket } => {
+                // A root read before the end or the fence failed
+                // still roots the sweep below: that agent may outlive
+                // its host.
+                let EndedStart { ended, child } = self
+                    .end_agent_host_rooted(&socket, id, UnreadChild::LeaveUnreadHost)
+                    .await;
+                // While the host may still run, the host error
+                // already keeps this launch and its runtime. Sweep
+                // any known root. Once the host ended, an unread
+                // child must itself prevent restoring the old run
+                // and force the marker sweep (R-KQHJK).
+                let child = if ended.is_ok() {
+                    child
+                } else {
+                    Ok(child.unwrap_or_default())
+                };
+                let ended = match ended {
+                    Ok(()) => {
+                        self.fence_failed_direct_start(
+                            id,
+                            generation,
+                            failed
+                                .as_ref()
+                                .expect("a possible host has a published spec"),
+                        )
+                        .await
+                    }
+                    Err(why) => Err(why),
+                };
+                match ended {
+                    Ok(()) => (None, child),
+                    Err(why) => {
+                        warn!(session = %id, socket = %socket.display(), error = %format!("{why:#}"),
+                            "a failed restart's agent host may still be running");
+                        let advice = rollback_advice(&why, true);
+                        error = error.context(format!(
+                            "An agent process may still be starting or running. {advice} Original error"
+                        ));
+                        (Some(socket), child)
+                    }
+                }
+            }
+        };
+        // The failed launch's unconsumed spec (with its waypoint and
+        // handoff) goes once no new host can remain to consume it,
+        // whatever the sweep finds: left behind, it would read to
+        // the observer as this generation's wrapper failure once the
+        // previous agent's exit is seen ("the agent was never
+        // started"), and it holds the session's spawn credential.
+        // The launch record and any sentinel stay
+        // ([`Self::settle_earlier_agent_hosts`], or Delete's
+        // `Supervisor::session_hosts`, settle the launch by them,
+        // sweeping a scope this sweep could not confirm empty).
+        if remaining.is_none()
+            && let Some(failed) = &failed
+        {
+            error = failed.remove_unconsumed_relaunch_fail_closed(error).await;
         }
-        Ok(())
+        // The test seam runs where the sweep starts, so a test can
+        // see what the unwind finished before sweeping.
+        let injected = self
+            .seams
+            .faults
+            .failed_direct_restart_sweep_fault()
+            .map(|fault| fault());
+        // The child may have run for a moment in the new scope.
+        let root = child.as_ref().ok().copied().flatten();
+        let scoped = scope.is_some();
+        let swept = self.sweep_failed_start(id, scope, child).await;
+        let swept = match injected {
+            Some(Err(why)) => swept.and_then(|_| Err(anyhow::Error::msg(why))),
+            Some(Ok(())) | None => swept,
+        };
+        if remaining.is_none() && swept.is_ok() {
+            return RelaunchFailure::definitive(error);
+        }
+        if let Err(why) = swept {
+            warn!(session = %id, error = %format!("{why:#}"),
+                "could not confirm a failed restart's processes gone");
+            error = error.context(format!(
+                "and the failed launch's process tree could not be swept ({why:#})"
+            ));
+            // Only a failed sweep can leave a chat's scope to startup.
+            // Check for deletion now, before recovery republishes the run.
+            if scoped {
+                self.leave_failed_direct_restart_scope(id, generation).await;
+            }
+        }
+        RelaunchFailure::uncertain(error, UncertainDirectStart { remaining, root })
     }
 
     /// After a Delete that failed closed (`finish_teardown`): republish
@@ -5346,7 +5447,7 @@ impl Supervisor {
     /// the confirmed address of a launch the entry never had a runtime for,
     /// and taking it as confirmed would end that launch's host without
     /// carrying its history (R-BQ832).
-    async fn reopen_previous_runtime(
+    pub(super) async fn reopen_previous_runtime(
         &self,
         entry: &SessionEntry,
         aborted: Option<(i64, &crate::store::PriorRun)>,

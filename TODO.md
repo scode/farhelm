@@ -183,13 +183,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Farhelm under `R-0E2HJ`). Separately decide whether plain printed (non-OSC 8) URLs wrapped across box-drawn table
     cells also warrant multi-row reconstruction. Printed URLs already stop at box-drawing and block characters.
 
-- **Use one implementation for the second half of Restart.** Restart for an agent in a terminal and Restart for an agent
-  shown as a chat each have their own code for the steps from recording the new launch to publishing it and ending the
-  old host, or undoing it when the start fails. Make that one sequence, with each kind of agent supplying only what
-  really differs. Change nothing users see. Stop if the shared code ends up asking which kind of agent it has, or hides
-  whether undoing a failed start is safe. This is milestone 2 of keeping the session and its terminal tabs when its
-  agent is replaced. Effort: `efforts/replace-agent-in-place.md`. Plan: `plans/queue/share-restart-second-half.md`.
-
 ## Linux support
 
 - **Tunnels from remote sessions on Linux.** The desktop app opens Cmd/Ctrl-click tunnels (and approval cards' Tunnel

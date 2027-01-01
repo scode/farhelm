@@ -1,13 +1,18 @@
 +++
 summary = "Putting a terminal in a new host (and the rules an agent host shares with it): terminal kind committed first, the launch record drawn before the first stage, child environment (TERM, no TMUX), each tab its own host, Restart never reuses a host and settles earlier records."
-depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/terminal-host"]
+depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/terminal-host"]
 implements = ["terminal-core","terminal-tabs","session-creation","sessions-lifecycle","sessions-restart","process-cleanup","harness-codex","harness-grok","environments-credentials","direct-agents","durability-and-upgrades"]
-implements_rules = ["R-MSEN9","R-9BG71","R-SBZ3E","R-K3WPG","R-W1MDY","R-48MNQ","R-1DHJ0","R-C34JG"]
+implements_rules = ["R-MSEN9","R-9BG71","R-SBZ3E","R-K3WPG","R-W1MDY","R-48MNQ","R-1DHJ0","R-C34JG","R-1QVQG","R-ZKTPS","R-NEB0H"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/core/host_launch.rs"
 tag = "permanent"
 reason = "module file beside its directory"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/core/relaunch.rs"
+tag = "move"
+reason = "Restart from recording the launch through the reply, to service/core/host_launch/"
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/core/host_restart.rs"
@@ -61,8 +66,8 @@ What the rest of the supervisor (Delete, reload, the ticker, the protocol handle
 rely on when a session's agent or one of its tabs is put in a new terminal host: what is committed before anything
 starts, the launch record every host start leaves, the child's environment, what a tab host is, and what Restart does
 with hosts. The code is `crates/farhelm-supervisor/src/service/core/host_launch.rs`,
-`crates/farhelm-supervisor/src/service/core/host_restart.rs` and
-`crates/farhelm-supervisor/src/service/core/host_tabs.rs`. How Restart's steps are ordered, how a failed or retried
+`crates/farhelm-supervisor/src/service/core/host_restart.rs`, `crates/farhelm-supervisor/src/service/core/relaunch.rs`
+and `crates/farhelm-supervisor/src/service/core/host_tabs.rs`. How Restart's steps are ordered, how a failed or retried
 create is unwound, and how the next start converges after a crash are in this module's INTERNALS.
 
 ## Summary
@@ -697,6 +702,7 @@ still zero. A Restart opens a new generation before it starts anything. So no kn
 replacement can start.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_that_loses_to_delete_ends_both_hosts,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_restart_that_loses_its_row_at_confirmation_ends_the_new_host,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_reboot_leaves_only_the_scope_to_retry_after_a_failed_restart,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_failed_replacement_keeps_scope_cleanup_when_its_row_is_deleted,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_deleted_sessions_failed_replacement_ends_its_agent_and_keeps_its_scope_cleanup,

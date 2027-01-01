@@ -1,17 +1,15 @@
-//! Restarting an agent into a new terminal host (the plan's PR 21, the
-//! goal's "A restart is a new host, and keeps the history").
+//! Restarting an agent in a new terminal host.
 //!
 //! A terminal host runs one child for its whole life and has no message to
 //! start another, so a Restart of an agent whose terminal is a host never
 //! reuses that host: it starts a new one for the new launch generation,
 //! through the same start a create uses (`host_launch`: the launch record,
 //! the `host_scan` fence, adoption), and ends the old host once the new
-//! launch is confirmed. A session with no terminal (its host ended, or it
+//! launch is published. A session with no terminal (its host ended, or it
 //! ran in an earlier release's tmux, which schema 42 left with no address)
-//! restarts here too, into a new, empty host. Restart's own frame is unchanged ([`Supervisor::relaunch`]: the
-//! stop first, the generation claim, the session off the map, the viewer
-//! detached, the republication or the restore); this module is where
-//! `relaunch_into_terminal` starts every new launch.
+//! restarts here too, into a new, empty host. [`TerminalRestart`] supplies
+//! the terminal steps to the sequence in [`super::relaunch`]. It holds
+//! the session's row and tabs while its entry is off the map.
 //!
 //! ## Before anything is stopped
 //!
@@ -83,12 +81,11 @@
 //!
 //! ## A replacement that fails
 //!
-//! A replacement that does not start is unwound like a create's
-//! ([`Supervisor::unwind_failed_host_relaunch`]): a host the start may
-//! have left is ended, the launch's files and process tree are cleaned up,
-//! and the failure is definitive, so the previous run's record and terminal
-//! come back (under the orderly stop's fence, as any publication). An
-//! unconfirmed host, scope or process sweep keeps the launching row. The
+//! [`Supervisor::unwind_failed_host_relaunch`] establishes whether the
+//! host, starter and process tree are gone. A definitive failure lets the
+//! old terminal come back, subject to an orderly stop. Only a successful
+//! undo restores the previous launch settings and any cleared capture.
+//! An unconfirmed host, scope or process sweep keeps the launching row. The
 //! session then holds no terminal, the old runtime is stopped, and both
 //! generations' hosts stay reachable through their records or tags.
 
@@ -102,18 +99,20 @@ use farhelm_proto::{ErrorKind, SessionInfo, SessionLaunch, TabInfo};
 use tracing::{info, warn};
 
 use super::host_launch::{AtRecordedSocket, HostLeft, HostSpawnFailure, SpawnedInHost};
+use super::relaunch::{Opening, Recovery, Restart, Started, run};
 use super::{
-    FarhelmArgsMode, RELAUNCH_COLS, RELAUNCH_ROWS, RelaunchFailure, Relaunched, RequestError,
-    SessionEntry, ShellSource, SimulatedCrash, Supervisor, truncate_for_error,
+    CaptureState, FarhelmArgsMode, RELAUNCH_COLS, RELAUNCH_ROWS, RelaunchFailure, RelaunchPlan,
+    Relaunched, RequestError, RunCells, SessionEntry, SessionSnapshot, ShellSource, SimulatedCrash,
+    Supervisor, launch_scope_unit, relaunched_entry, republished_terminal, truncate_for_error,
 };
-use crate::agent_kind::IntegrationSnapshot;
+use crate::agent_kind::{IntegrationSnapshot, LaunchPhase};
 use crate::hosts::HostTerminal;
 use crate::launch::LaunchArtifacts;
 use crate::service::launch_artifacts::retire_superseded_profiles;
 use crate::service::sweep::{
     ScopeUnits, SweepTarget, reap_process_tree_with_podman_deadline, reap_recorded_scope,
 };
-use crate::store::{LastOutcome, Transition};
+use crate::store::{LastOutcome, OfferBasis, RelaunchClaim, TerminalKind};
 
 /// How long the restart waits for the old host to have settled before it
 /// encodes the seed: its runtime caught up with the host's journal (a host
@@ -201,49 +200,231 @@ pub(super) async fn retire_gone_launch_records(records: impl IntoIterator<Item =
     }
 }
 
-impl Supervisor {
-    /// `relaunch_into_terminal`'s work: start the new launch of session
-    /// `entry` in a new terminal host seeded with the previous terminal's
-    /// history, confirm and publish it, then end the old host, `replacing`
-    /// (module docs).
-    ///
-    /// `replacing` is the session's host runtime when it has one, or none (a
-    /// session that holds no terminal: its host was found gone, a create was
-    /// kept as a launching record, or it ran in an earlier release's tmux,
-    /// which schema 42 left with no address), which restarts with an empty
-    /// terminal unless `seed` says
-    /// otherwise. The other arguments are
-    /// `relaunch_into_terminal`'s:
-    /// the selected launch and its snapshot, the claimed generation and its
-    /// scope, the argv and which of the launch's commands it is (the resume
-    /// command, or the start command when Claude saved no conversation), the
-    /// verified working directory, and the tab
-    /// strip read before anything happened, which a new agent host leaves
-    /// as it was. `seed` is `old`'s history and size, read before the
-    /// generation was claimed ([`Self::restart_seed`]); without one the new
-    /// terminal starts empty at the default relaunch size.
-    ///
-    /// Failures say what the caller may restore, as every relaunch failure
-    /// does ([`RelaunchFailure`]).
-    #[allow(clippy::too_many_arguments)]
-    pub(super) async fn relaunch_into_host(
-        &self,
-        entry: &SessionEntry,
-        replacing: Option<&HostTerminal>,
-        launch: &SessionLaunch,
-        snapshot: &IntegrationSnapshot,
-        generation: i64,
-        scope: Option<String>,
-        argv: Vec<String>,
-        phase: crate::agent_kind::LaunchPhase,
-        launch_cwd: String,
-        tabs: Vec<TabInfo>,
-        seed: Option<RestartSeed>,
-        setup_persistent_hooks: bool,
-        extra_instructions: Option<&str>,
-    ) -> Result<SessionInfo, RelaunchFailure> {
+/// Restart a terminal agent under the lifecycle claim held by the caller's task.
+/// The old entry still describes the run whose history can come back after a failed start.
+pub(super) async fn restart(
+    sup: &Supervisor,
+    entry: &Arc<SessionEntry>,
+    snapshot: &SessionSnapshot,
+    plan: RelaunchPlan,
+) -> anyhow::Result<SessionInfo> {
+    let RelaunchPlan {
+        highest,
+        kept_later,
+        setup_persistent_hooks,
+        extra_instructions,
+        clear_capture,
+        argv,
+        phase,
+        launch_cwd,
+        restart_with,
+        seed,
+    } = plan;
+    let opening = Opening {
+        basis: OfferBasis {
+            captured_conversation: snapshot.captured_conversation.clone(),
+            capture_ownership_version: snapshot.capture_ownership_version,
+        },
+        // An older release may have started this session without a scope.
+        // Select again for the launch we're about to record.
+        scoped: sup.scope_selected(&entry.info.id).await?,
+        clear_capture,
+        kind: TerminalKind::Host,
+        replacement: restart_with.as_ref().map(|bundle| &bundle.launch),
+        highest,
+        kept_later,
+    };
+    // Restart with stores the replacement before the new process can report.
+    // Use the same settings for its shell source, hook decisions and reply.
+    let (launch, integration) = match &restart_with {
+        Some(bundle) => (&bundle.launch, &bundle.snapshot),
+        None => (&entry.info.launch, &entry.snapshot),
+    };
+    let terminal = TerminalRestart {
+        entry: Arc::clone(entry),
+        launch,
+        integration,
+        phase,
+        clear_capture,
+        kept_later,
+        dropped: false,
+    };
+    let input = TerminalStart {
+        argv,
+        launch_cwd,
+        seed,
+        setup_persistent_hooks,
+        extra_instructions,
+    };
+    run(sup, entry, opening, terminal, input).await
+}
+
+/// Once [`Restart::prepare`] replaces the capture cell, both publication and recovery
+/// must use this entry. A late observer may still write to the old cell.
+struct TerminalRestart<'a> {
+    entry: Arc<SessionEntry>,
+    launch: &'a SessionLaunch,
+    integration: &'a IntegrationSnapshot,
+    phase: LaunchPhase,
+    clear_capture: bool,
+    kept_later: bool,
+    /// Only a fresh start can need its dropped-conversation notice withdrawn.
+    dropped: bool,
+}
+
+/// Inputs consumed by the spawn. Use the verified directory even if a symlink
+/// in the path recorded on the session has since been repointed.
+struct TerminalStart {
+    argv: Vec<String>,
+    launch_cwd: String,
+    seed: Option<RestartSeed>,
+    setup_persistent_hooks: bool,
+    extra_instructions: Option<String>,
+}
+
+/// An adopted host needs its files for teardown if the row disappeared.
+/// Otherwise publish its hook decisions and the tabs sampled before spawn.
+struct Replacement {
+    terminal: HostTerminal,
+    artifacts: LaunchArtifacts,
+    scope: Option<String>,
+    hooked: bool,
+    tracking_skip: Option<farhelm_proto::TrackingSkip>,
+    persistent_hook_setup: farhelm_proto::PersistentHookSetup,
+    tabs: Vec<TabInfo>,
+}
+
+impl Restart for TerminalRestart<'_> {
+    type Input = TerminalStart;
+    type Host = Replacement;
+    type Published = SessionInfo;
+    type Evidence = ();
+
+    fn unconfirmed(&self, error: &anyhow::Error) {
+        warn!(session = %self.entry.info.id, error = %format!("{error:#}"),
+            "could not confirm this relaunch durably; publishing it as launching so the agent stays reachable");
+    }
+
+    fn gone(&self) -> anyhow::Error {
+        RequestError::new(
+            ErrorKind::Conflict,
+            format!(
+                "session {} was deleted while its restart was being prepared, so \
+                 nothing was relaunched",
+                truncate_for_error(&self.entry.info.id)
+            ),
+        )
+        .into()
+    }
+
+    /// Hold a listing of the previous run while it is unavailable for attachment.
+    /// Save any dropped conversation now. An orderly stop needn't wait for publication.
+    async fn prepare(&mut self, sup: &Supervisor, claim: &RelaunchClaim) {
+        let entry = self.entry.as_ref();
         let id = entry.info.id.clone();
-        if let Err(crash) = self.host_restart_fault(HostRestartStage::GenerationClaimed) {
+        let current_row = crate::service::status::entry_info(entry);
+        if self.clear_capture {
+            self.entry = Arc::new(SessionEntry {
+                info: entry.info.clone(),
+                terminal: entry.terminal.clone(),
+                direct: entry.direct.clone(),
+                run: RunCells {
+                    capture: Arc::new(std::sync::Mutex::new(CaptureState::Unclaimed)),
+                    ..entry.run.clone()
+                },
+                session: entry.session.clone(),
+                snapshot: entry.snapshot.clone(),
+                canonical_cwd: entry.canonical_cwd.clone(),
+                generation: entry.generation,
+                scope: entry.scope.clone(),
+            });
+        }
+        let entry = self.entry.as_ref();
+        // The lifecycle claim queues Stop and Delete. Removing the entry
+        // also prevents attachments during teardown. Swap in a held row
+        // under the same lock so clients never deselect a missing session
+        // or mistake teardown for an exit. Publication, restoration and
+        // deletion each retire the row atomically and send the list hint.
+        {
+            let mut sessions = sup.sessions.lock().await;
+            let mut held = sup
+                .last_listed
+                .lock()
+                .expect("last-listed mutex poisoned")
+                .get(&id)
+                .filter(|row| row.launch_order == current_row.launch_order)
+                .cloned()
+                .unwrap_or_else(|| current_row.clone());
+            // Keep the last stable status only for the same generation. With no
+            // matching listing, use this run’s own reading. Rename and the
+            // permission latch can advance without another list request.
+            held.title = current_row.title;
+            held.screen_yolo |= current_row.screen_yolo;
+            // Hold the availability of the terminal being replaced. The last
+            // listing can predate its loss, and the entry's row is a snapshot.
+            held.terminal_missing =
+                crate::service::status::agent_terminal_missing(entry.terminal.as_ref());
+            // Tabs survive Restart. The last listing may predate an open or close.
+            held.tabs = sup.session_tabs(entry);
+            sup.restarting_rows
+                .lock()
+                .expect("restarting-rows mutex poisoned")
+                .insert(
+                    id.clone(),
+                    crate::service::listing::RestartRow {
+                        info: held,
+                        activity: Arc::clone(&entry.run.activity),
+                    },
+                );
+            // The session's host tabs keep running across the Restart, so
+            // an orderly stop in the window must still reach them
+            // (`Supervisor::restarting_tabs`).
+            sup.restarting_tabs
+                .lock()
+                .expect("restarting-tabs mutex poisoned")
+                .insert(id.clone(), entry.session.host_tabs.clone());
+            sessions.remove(&id);
+        }
+
+        // Only the transaction can say which conversation it actually cleared.
+        let dropped = (self.phase == LaunchPhase::Start)
+            .then_some(claim.prior.cleared_capture.as_ref())
+            .flatten()
+            .and_then(|(conversation, ..)| {
+                crate::agent_kind::claude::session_id(conversation.as_deref()?)
+            });
+        if let Some(conversation) = &dropped {
+            self.dropped = true;
+            sup.notify_conversation_dropped(&id, claim.generation, self.launch, conversation)
+                .await;
+        }
+        if let Some(gate) = sup.seams.faults.restart_window_gate() {
+            gate().await;
+        }
+    }
+
+    /// A credential or spec error predates any host. Once a host might
+    /// exist, only the unwind can establish that the start left nothing.
+    async fn start(
+        &self,
+        sup: &Supervisor,
+        claim: &RelaunchClaim,
+        scope: Option<String>,
+        input: TerminalStart,
+    ) -> Result<Started<Replacement>, RelaunchFailure> {
+        let TerminalStart {
+            argv,
+            launch_cwd,
+            seed,
+            setup_persistent_hooks,
+            extra_instructions,
+        } = input;
+        let entry = self.entry.as_ref();
+        let (launch, snapshot, phase) = (self.launch, self.integration, self.phase);
+        let generation = claim.generation;
+        let tabs = sup.session_tabs(entry);
+        let id = entry.info.id.clone();
+        if let Err(crash) = sup.host_restart_fault(HostRestartStage::GenerationClaimed) {
             return Err(RelaunchFailure::ambiguous(crash));
         }
         let RestartSeed { blob, cols, rows } = seed.unwrap_or(RestartSeed {
@@ -253,7 +434,7 @@ impl Supervisor {
         });
         // Read before anything starts: a credential read failure leaves the
         // previous terminal as it was.
-        let session_token = match self.store.session_token(&id).await {
+        let session_token = match sup.store.session_token(&id).await {
             Ok(Some(token)) => token,
             Ok(None) => {
                 return Err(RelaunchFailure::definitive(anyhow::anyhow!(
@@ -267,7 +448,7 @@ impl Supervisor {
                 ));
             }
         };
-        let spawned = self
+        let spawned = sup
             .spawn_agent_in_host(
                 &id,
                 &session_token,
@@ -277,8 +458,8 @@ impl Supervisor {
                 // `argv`: its resume command text, or its start command text
                 // for a restart that starts fresh.
                 ShellSource::of(launch, phase),
-                // The session's own snapshot: the kind the session was
-                // created with decides the hook flags.
+                // The selected launch determines the hook flags, including
+                // any change in reporting requested through Restart with.
                 snapshot,
                 FarhelmArgsMode::of(launch, phase),
                 &launch_cwd,
@@ -290,7 +471,7 @@ impl Supervisor {
                 None,
                 blob,
                 setup_persistent_hooks,
-                extra_instructions,
+                extra_instructions.as_deref(),
             )
             .await;
         let SpawnedInHost {
@@ -318,12 +499,12 @@ impl Supervisor {
                 error,
                 left,
             }) => {
-                return Err(self
+                return Err(sup
                     .unwind_failed_host_relaunch(&id, scope.as_deref(), left, &artifacts, error)
                     .await);
             }
         };
-        if let Err(crash) = self.host_restart_fault(HostRestartStage::ReplacementStarted) {
+        if let Err(crash) = sup.host_restart_fault(HostRestartStage::ReplacementStarted) {
             // As a dying supervisor's connections close: the new host keeps
             // running, and so does the old one, whose runtime the caller's
             // recovery stops.
@@ -331,125 +512,339 @@ impl Supervisor {
             return Err(RelaunchFailure::ambiguous(crash));
         }
 
-        // Confirmed as a create confirms its host: the row moves to running
-        // with the new socket's name in `terminal_address` (the plan's D-14),
-        // fenced on this launch's generation.
-        let terminal = host.clone();
-        let address = terminal.recorded_address().to_string();
-        let confirmed = match self.host_restart_fault(HostRestartStage::Confirmation) {
-            Err(failed) => Err(failed),
-            Ok(()) => {
-                self.store
-                    .transition(&id, generation, Transition::ConfirmRunning { address })
-                    .await
+        Ok(Started {
+            address: host.recorded_address().to_string(),
+            spawning,
+            host: Replacement {
+                terminal: host,
+                artifacts,
+                scope,
+                hooked,
+                tracking_skip,
+                persistent_hook_setup,
+                tabs,
+            },
+        })
+    }
+
+    /// Keep the previous terminal whenever the replacement is known gone.
+    /// Its settings and capture can come back only if the store actually restored them.
+    async fn recover(
+        &self,
+        sup: &Supervisor,
+        claim: &RelaunchClaim,
+        mut error: anyhow::Error,
+        recovery: Recovery<()>,
+    ) -> anyhow::Error {
+        let entry = self.entry.as_ref();
+        let id = entry.info.id.clone();
+        let definitive = matches!(recovery, Recovery::Undo(_));
+        let cleanup_owed = matches!(
+            recovery,
+            Recovery::Kept {
+                scope_cleanup_unconfirmed: true,
+                ..
             }
-        };
-        let outcome = match confirmed {
-            Ok(Some(outcome)) => outcome,
-            Ok(None) => {
-                drop(spawning);
-                return Err(self
-                    .tear_down_relaunch_deleted_meanwhile(
-                        &id,
-                        generation,
-                        scope.as_deref(),
-                        &host,
-                        replacing,
-                        &artifacts,
-                    )
-                    .await);
+        );
+        // The generation stays advanced even on undo. The old scope was
+        // reaped before the claim, and a definitive failure left no new scope.
+        let scope = launch_scope_unit(
+            &id,
+            claim.generation,
+            if definitive {
+                claim.prior.scoped
+            } else {
+                claim.scoped
+            },
+        );
+        let previous_launch_restored = match recovery {
+            Recovery::Undo(Ok(restored)) => {
+                if restored && self.clear_capture {
+                    // Restore what the transaction read. The old cell may have
+                    // changed since, even though its writers lost the generation.
+                    *entry.run.capture.lock().expect("capture mutex poisoned") =
+                        match claim.prior.cleared_capture.as_ref() {
+                            Some((Some(conversation), _, ownership_version)) => {
+                                CaptureState::Reported {
+                                    conversation: conversation.clone(),
+                                    ownership_version: *ownership_version,
+                                }
+                            }
+                            _ => CaptureState::Unclaimed,
+                        };
+                }
+                // Preserve the terminal's outcome even for a write that found
+                // no row. The lookup below decides whether to republish at all.
+                *entry.run.outcome.lock().expect("outcome mutex poisoned") =
+                    claim.prior.outcome.clone();
+                restored
             }
-            Err(error) => {
-                // The agent runs and this process could not record it: the
-                // new host is published as launching so the session stays
-                // reachable. The previous terminal is
-                // ended all the same: its history is in the new host's seed
-                // and its program was stopped, and leaving an old host to the
-                // next start would leave it running for good if the new host
-                // ended first (the row would then never show a confirmed
-                // later launch).
-                warn!(
-                    session = %id, error = %format!("{error:#}"),
-                    "could not confirm this relaunch durably; publishing it as launching so the \
-                     agent stays reachable"
+            Recovery::Undo(Err(e)) => {
+                warn!(target: super::RESTART_LOG_TARGET,
+                    session = %id, error = %format!("{e:#}"),
+                    "could not restore the outcome this failed restart replaced; the \
+                     session lists as unknown until it is restarted again"
                 );
-                self.publish_relaunched(
-                    entry,
-                    launch,
-                    snapshot,
-                    generation,
-                    Relaunched {
-                        terminal,
-                        scope,
-                        outcome: LastOutcome::Launching,
-                        hooked,
-                        tracking_skip,
-                        persistent_hook_setup,
-                        tabs,
-                    },
-                )
-                .await;
-                drop(spawning);
-                self.end_replaced(&id, replacing).await;
-                retire_superseded_profiles(&self.state_dir, &id, generation).await;
-                return Err(RelaunchFailure::published(error.context(
-                    "confirming the relaunch in the database; the agent is running and the \
-                     session lists as unknown until the next observation",
-                )));
+                *entry.run.outcome.lock().expect("outcome mutex poisoned") = LastOutcome::Launching;
+                false
+            }
+            Recovery::Kept { .. } => {
+                // The replacement may still run. Reload settles the claim.
+                *entry.run.outcome.lock().expect("outcome mutex poisoned") = LastOutcome::Launching;
+                false
             }
         };
-        if outcome != LastOutcome::Running {
-            // Another writer moved this generation's outcome first: published
-            // as what committed, never as a fabricated `Running`.
-            warn!(
-                session = %id, outcome = ?outcome,
-                "this relaunch's confirmation lost a race; publishing what committed"
-            );
+        let launch_boot_ended = previous_launch_restored && claim.prior.launch_boot_ended;
+
+        // Even an ambiguous start can have prepared hook files. Recover
+        // the decisions for the launch the store kept, unless the lookup
+        // shows the session was deleted while Restart was in flight.
+        let mut recovered_info = entry.info.clone();
+        // Only a confirmed rollback can reuse the old decision if the settlement read fails.
+        let mut tracking_skip = if previous_launch_restored && !self.kept_later {
+            entry.run.tracking_skip
+        } else {
+            None
+        };
+        if !previous_launch_restored {
+            recovered_info.invocation = self.launch.display_command();
+            recovered_info.agent_kind = self.launch.agent_kind();
+            recovered_info.launch = self.launch.clone();
         }
-        info!(session = %id, socket = %host.socket().display(), "session restarted in a new terminal host");
-        let info = self
-            .publish_relaunched(
+        let still_exists = match sup.store.session(&id).await {
+            Ok(Some(row)) => {
+                recovered_info.persistent_hook_setup = row.persistent_hook_setup;
+                if row.generation == claim.generation {
+                    tracking_skip = row.tracking_skip;
+                }
+                true
+            }
+            Ok(None) => false,
+            // Unknown is treated as "still there": losing a live
+            // session from the map costs its terminal, its stop and
+            // its delete, while keeping a doomed entry costs one
+            // confusing row until the next reload.
+            Err(e) => {
+                warn!(target: super::RESTART_LOG_TARGET,
+                    session = %id, error = %format!("{e:#}"),
+                    "could not confirm whether this session still exists after a \
+                     failed restart; keeping its entry"
+                );
+                true
+            }
+        };
+        if !still_exists
+            && cleanup_owed
+            && let Err(save_error) = sup
+                .store
+                .record_pending_scope_cleanup(&id, claim.generation)
+                .await
+        {
+            error = error.context(format!(
+                "could not save the failed restart's scope cleanup for the next start: {save_error:#}"
+            ));
+        }
+        let mut sessions = sup.sessions.lock().await;
+        sup.restarting_rows
+            .lock()
+            .expect("restarting-rows mutex poisoned")
+            .remove(&id);
+        sup.restarting_tabs
+            .lock()
+            .expect("restarting-tabs mutex poisoned")
+            .remove(&id);
+        // An orderly stop may already have gathered the tabs from the
+        // held cell. It won't see any runtime brought back after that.
+        sup.fence_republished_tabs(&entry.session.host_tabs);
+        // Restored only while the row exists, and, for a host
+        // runtime, only before an orderly stop gathers the host
+        // terminals it closes (`Supervisor::publishable`, as for a
+        // successful relaunch): the runtime was off the map while the
+        // stop gathered, so nothing else would close it.
+        // A launch went to a new host, never into the previous
+        // terminal, so an ambiguous one leaves no terminal to name
+        // even when the previous one survives.
+        let terminal = if still_exists {
+            sup.publishable(republished_terminal(definitive, entry.terminal.clone()))
+        } else {
+            None
+        };
+        // A host runtime the restored entry does not hold (an
+        // ambiguous host restart's previous host, or one whose
+        // session is gone) is stopped, leaving its host running:
+        // nothing would end the runtime otherwise while a clone of the
+        // handle lives, and a runtime still connected would take the
+        // host back from whatever settles it next (Delete, by its
+        // launch record). `publishable` stops one it replaces itself.
+        if let Some(previous) = &entry.terminal
+            && !matches!(&terminal, Some(kept) if kept == previous)
+        {
+            previous.abort();
+        }
+        if still_exists {
+            let capture = entry.run.capture.lock().expect("capture mutex poisoned");
+            let integration = IntegrationSnapshot::of(&recovered_info.launch);
+            recovered_info.restart_offer = integration.restart_offer(
+                capture.committed_conversation(),
+                capture.committed_ownership_version().unwrap_or(0),
+            );
+            recovered_info.tracking_skip = crate::service::status::tracking_blocker(
+                recovered_info.restart_offer,
+                capture.committed_conversation(),
+                tracking_skip,
+            );
+            drop(capture);
+            let mut recovered = relaunched_entry(
                 entry,
-                launch,
-                snapshot,
-                generation,
-                Relaunched {
-                    terminal,
-                    scope,
-                    outcome,
-                    hooked,
-                    tracking_skip,
-                    persistent_hook_setup,
-                    tabs,
-                },
+                recovered_info,
+                terminal,
+                claim.generation,
+                scope,
+                entry
+                    .run
+                    .outcome
+                    .lock()
+                    .expect("outcome mutex poisoned")
+                    .clone(),
+                launch_boot_ended,
+            );
+            let run = &mut Arc::get_mut(&mut recovered).expect("not published yet").run;
+            run.tracking_skip = tracking_skip;
+            if previous_launch_restored {
+                run.recovery = entry.run.recovery;
+            }
+            sessions.insert(id.clone(), recovered);
+        }
+        drop(sessions);
+        if self.dropped {
+            // The capture is back exactly when the previous launch is,
+            // and then nothing was dropped.
+            if previous_launch_restored {
+                sup.withdraw_conversation_dropped(&id, claim.generation)
+                    .await;
+            }
+            sup.reload_notification_cell(&id).await;
+        }
+        // Hinted either way: a restored entry is a change from the
+        // window above, and so is a session that stays off the map
+        // because a delete removed it meanwhile.
+        sup.hint_sessions_changed();
+        error
+    }
+
+    fn before_confirm(&self, sup: &Supervisor) -> anyhow::Result<()> {
+        sup.host_restart_fault(HostRestartStage::Confirmation)
+    }
+
+    /// Teardown accounts for the processes. Recovery still has to retire
+    /// the held row and tabs, using the same existence check as a failed start.
+    async fn deleted(
+        &self,
+        sup: &Supervisor,
+        claim: &RelaunchClaim,
+        host: Replacement,
+    ) -> anyhow::Error {
+        let failure = sup
+            .tear_down_relaunch_deleted_meanwhile(
+                &self.entry.info.id,
+                claim.generation,
+                host.scope.as_deref(),
+                &host.terminal,
+                self.entry.terminal.as_ref(),
+                &host.artifacts,
             )
             .await;
-        // The new host is on the session map now, where anything that must
-        // not take it over finds it; released before the old host is ended,
-        // which may take the lock exclusively.
-        drop(spawning);
-        if let Err(crash) = self.host_restart_fault(HostRestartStage::BeforeOldHostEnded) {
+        self.recover(
+            sup,
+            claim,
+            failure.error,
+            Recovery::Kept {
+                evidence: (),
+                scope_cleanup_unconfirmed: failure.scope_cleanup_unconfirmed,
+            },
+        )
+        .await
+    }
+
+    /// An unsaved confirmation leaves the new agent reachable. Only a
+    /// successful confirmation can tell us an exit already won the race.
+    async fn publish(
+        &self,
+        sup: &Supervisor,
+        claim: &RelaunchClaim,
+        host: Replacement,
+        outcome: LastOutcome,
+        confirmed: bool,
+    ) -> SessionInfo {
+        let Replacement {
+            terminal,
+            scope,
+            hooked,
+            tracking_skip,
+            persistent_hook_setup,
+            tabs,
+            ..
+        } = host;
+        if confirmed {
+            let id = &self.entry.info.id;
+            if outcome != LastOutcome::Running {
+                warn!(
+                    session = %id, outcome = ?outcome,
+                    "this relaunch's confirmation lost a race; publishing what committed"
+                );
+            }
+            info!(session = %id, socket = %terminal.socket().display(), "session restarted in a new terminal host");
+        }
+        sup.publish_relaunched(
+            &self.entry,
+            self.launch,
+            self.integration,
+            claim.generation,
+            Relaunched {
+                terminal,
+                scope,
+                outcome,
+                hooked,
+                tracking_skip,
+                persistent_hook_setup,
+                tabs,
+            },
+        )
+        .await
+    }
+
+    /// The old agent was stopped before this one started. Retire its profile
+    /// after dealing with the host, even if the new address couldn't be saved.
+    async fn end_old(
+        &self,
+        sup: &Supervisor,
+        claim: &RelaunchClaim,
+        _published: &SessionInfo,
+        confirmed: bool,
+    ) -> anyhow::Result<()> {
+        let id = &self.entry.info.id;
+        let replacing = self.entry.terminal.as_ref();
+        if confirmed
+            && let Err(crash) = sup.host_restart_fault(HostRestartStage::BeforeOldHostEnded)
+        {
             if let Some(old) = replacing {
                 old.abort();
             }
-            return Err(RelaunchFailure::published(crash));
+            return Err(crash);
         }
-        self.end_replaced(&id, replacing).await;
-        // The replaced launch was stopped before this one started, so its
-        // per-launch profile (and any older one a crash left) has no reader.
-        retire_superseded_profiles(&self.state_dir, &id, generation).await;
-        self.restart_reply(info).await
-    }
-
-    /// End the host a published restart of `session_id` replaced
-    /// ([`Self::end_superseded_host`]). A failure is logged and leaves the
-    /// restart a success: an old host is left to Delete and the next start.
-    async fn end_replaced(&self, session_id: &str, replacing: Option<&HostTerminal>) {
         if let Some(old) = replacing {
-            self.end_superseded_host(session_id, old).await;
+            sup.end_superseded_host(id, old).await;
         }
+        retire_superseded_profiles(&sup.state_dir, id, claim.generation).await;
+        Ok(())
     }
 
+    fn reply(&self, published: SessionInfo) -> SessionInfo {
+        published
+    }
+}
+
+impl Supervisor {
     /// The Restart seed of `old`, the host terminal a Restart of session
     /// `id` replaces, and its size: its history above a blank screen in
     /// default modes (module docs), read before the generation is claimed so
@@ -1435,7 +1830,7 @@ mod tests {
             assert_eq!(ops.lock().unwrap().contains(&ScopeOp::Exists(unit)), !late);
             assert_eq!(failure.scope_cleanup_unconfirmed, late);
             if late {
-                assert_eq!(failure.disposition, RelaunchDisposition::Ambiguous);
+                assert_eq!(failure.disposition, RelaunchDisposition::Ambiguous(()));
                 assert!(
                     format!("{:#}", failure.error).contains("is still running"),
                     "{:#}",
@@ -1503,7 +1898,7 @@ mod tests {
                 anyhow::anyhow!("start failed"),
             )
             .await;
-        assert_eq!(failure.disposition, RelaunchDisposition::Ambiguous);
+        assert_eq!(failure.disposition, RelaunchDisposition::Ambiguous(()));
         assert!(failure.scope_cleanup_unconfirmed);
         assert!(format!("{:#}", failure.error).contains(&scope));
         assert!(artifacts.host().exists());
