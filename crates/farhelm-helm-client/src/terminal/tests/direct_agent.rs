@@ -28,7 +28,7 @@ pub(super) fn agent_attach(session: &str) -> DirectAgentAttach {
 /// The snapshot every direct-agent attach starts with, carrying `reply` as its only transcript event so a test can tell
 /// one attachment's snapshot from another's.
 fn snapshot(reply: &str) -> DirectAgentOutput {
-    DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+    DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
         conversation: 0,
         unexpected_reset: false,
         phase: DirectAgentPhase::Ready,
@@ -43,7 +43,7 @@ fn snapshot(reply: &str) -> DirectAgentOutput {
         pending: None,
         transcript: vec![delta(reply)],
         earlier_omitted: false,
-    })
+    }))
 }
 
 /// Use a known observation so the codec checks catch timing lost in transit.

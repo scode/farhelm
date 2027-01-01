@@ -9676,7 +9676,7 @@ fn attach_direct_holding(
         agent.attach();
         crate::direct_agent::tests::deliver(
             agent,
-            farhelm_proto::direct_agent::DirectAgentOutput::Snapshot(
+            farhelm_proto::direct_agent::DirectAgentOutput::Snapshot(Box::new(
                 farhelm_proto::direct_agent::DirectAgentSnapshot {
                     conversation: 0,
                     unexpected_reset: false,
@@ -9693,7 +9693,7 @@ fn attach_direct_holding(
                     transcript: Vec::new(),
                     earlier_omitted: false,
                 },
-            ),
+            )),
         );
         agent.replay_complete();
     }

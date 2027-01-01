@@ -295,7 +295,7 @@ pub(crate) fn snapshot(
     turn: Option<ActiveTurn>,
     asks: Vec<PermissionRequest>,
 ) -> DirectAgentOutput {
-    DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+    DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
         phase: DirectAgentPhase::Ready,
         run: RUN,
         conversation: 0,
@@ -310,7 +310,7 @@ pub(crate) fn snapshot(
         pending: None,
         transcript,
         earlier_omitted: false,
-    })
+    }))
 }
 
 /// Ordinary fake hosts checkpoint what they show. Keep the protocol boundary explicit, so a test

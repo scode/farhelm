@@ -646,7 +646,11 @@ async fn a_restarted_supervisor_keeps_a_host_tab_attachable_with_its_screen() {
         .iter()
         .find(|s| s.id == session.id)
         .expect("session recovered");
-    assert_eq!(row.tabs, [tab.clone()], "the sole tab is still Terminal 2");
+    assert_eq!(
+        row.tabs,
+        std::slice::from_ref(&tab),
+        "the sole tab is still Terminal 2"
+    );
     let host = tab_host(&sup, &session.id, &tab.id).await;
     assert_eq!(host.socket(), socket, "the same host");
     wait_until_caught_up(&host).await;

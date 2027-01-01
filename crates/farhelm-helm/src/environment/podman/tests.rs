@@ -944,8 +944,7 @@ async fn delete_waits_fifteen_minutes_from_the_unanswered_create() {
     let refusal = provider
         .destroy(&row.environment_binding().unwrap())
         .await
-        .err()
-        .expect("the original create may still finish");
+        .expect_err("the original create may still finish");
     assert_eq!(
         refusal.to_string(),
         "The container may still be starting, so its entry stays in the list for now. Wait until 15 minutes after Farhelm asked to create it, then try Delete container in Hosts."

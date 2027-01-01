@@ -1449,8 +1449,7 @@ async fn cancellation_and_host_refusals_keep_their_own_words_after_a_step() {
     let startup = interrupted_login()
         .run_bounded(&route, &["true".into()], COMMAND, None)
         .await
-        .err()
-        .expect("the greeting must prevent a command result");
+        .expect_err("the greeting must prevent a command result");
     assert!(startup.is::<PlaceStartupFailure>());
     let recipe = f
         .store

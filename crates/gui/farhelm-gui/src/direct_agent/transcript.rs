@@ -948,7 +948,7 @@ impl Transcript {
         self.generation += 1;
         let appended = match event {
             DirectAgentOutput::Snapshot(snapshot) => {
-                self.rebuild(snapshot);
+                self.rebuild(*snapshot);
                 None
             }
             other => self.add(other),
@@ -4785,7 +4785,7 @@ mod tests {
 
     /// Every snapshot shows the same run, so applying one after another is an ordinary reattach.
     fn snapshot(transcript: Vec<DirectAgentOutput>) -> DirectAgentOutput {
-        DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
             phase: DirectAgentPhase::Ready,
             run: FailedRun::Id([7; 16]),
             conversation: 0,
@@ -4800,7 +4800,7 @@ mod tests {
             pending: None,
             transcript,
             earlier_omitted: false,
-        })
+        }))
     }
 
     /// The supervisor's relay of a prompt `text` with no attachments, as it sends the prompt to the agent.
@@ -6785,7 +6785,7 @@ mod tests {
     #[test]
     fn a_waiting_requests_record_outlasts_a_replayed_request_under_its_id() {
         let mut transcript = Transcript::default();
-        transcript.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        transcript.apply(DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
             pending_permissions: vec![asked("r1", "rm src", "Go")],
             ..match snapshot(vec![
                 DirectAgentOutput::PermissionRequested(asked("r1", "rm build", "Allow")),
@@ -6797,10 +6797,10 @@ mod tests {
                     },
                 },
             ]) {
-                DirectAgentOutput::Snapshot(snapshot) => snapshot,
+                DirectAgentOutput::Snapshot(snapshot) => *snapshot,
                 _ => unreachable!("snapshot() makes a snapshot"),
             }
-        }));
+        })));
         assert_eq!(
             transcript.rows().pop().map(|row| row.text),
             Some(RowText::Host("rm build".into())),
@@ -6825,7 +6825,7 @@ mod tests {
     #[test]
     fn a_resolution_cut_from_its_request_never_names_a_waiting_request() {
         let mut transcript = Transcript::default();
-        transcript.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        transcript.apply(DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
             pending_permissions: vec![asked("r1", "rm src", "Go")],
             ..match snapshot(vec![DirectAgentOutput::PermissionResolved {
                 resolved_at_ms: None,
@@ -6834,10 +6834,10 @@ mod tests {
                     option_id: "o1".into(),
                 },
             }]) {
-                DirectAgentOutput::Snapshot(snapshot) => snapshot,
+                DirectAgentOutput::Snapshot(snapshot) => *snapshot,
                 _ => unreachable!("snapshot() makes a snapshot"),
             }
-        }));
+        })));
         let row = transcript
             .rows()
             .pop()
@@ -7269,13 +7269,13 @@ mod tests {
         assert!(!opened(&transcript, "new second"));
         assert!(!opened(&transcript, "earlier"));
 
-        transcript.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        transcript.apply(DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
             earlier_omitted: true,
             ..match snapshot(new_run) {
-                DirectAgentOutput::Snapshot(snapshot) => snapshot,
+                DirectAgentOutput::Snapshot(snapshot) => *snapshot,
                 _ => unreachable!("snapshot() makes a snapshot"),
             }
-        }));
+        })));
         assert!(
             opened(&transcript, "new first"),
             "the user's fold outlives the earlier run's ageing out"
@@ -7461,13 +7461,13 @@ mod tests {
             (DirectAgentPhase::Ready, 1),
         ] {
             let mut transcript = Transcript::default();
-            transcript.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+            transcript.apply(DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
                 queued_prompts: queue(&["a"], 1),
                 ..match snapshot(Vec::new()) {
-                    DirectAgentOutput::Snapshot(snapshot) => snapshot,
+                    DirectAgentOutput::Snapshot(snapshot) => *snapshot,
                     _ => unreachable!("snapshot() makes a snapshot"),
                 }
-            }));
+            })));
             transcript.apply(DirectAgentOutput::PhaseChanged { phase });
             assert_eq!(transcript.held().len(), kept, "{phase:?}");
         }
@@ -7475,14 +7475,14 @@ mod tests {
 
     /// Snapshot fields with `queued` as the supervisor's queue, ids from 1 in order, and `phase` as its phase.
     fn holding(phase: DirectAgentPhase, queued: &[&str]) -> DirectAgentOutput {
-        DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
             phase,
             queued_prompts: queue(queued, 1),
             ..match snapshot(Vec::new()) {
-                DirectAgentOutput::Snapshot(snapshot) => snapshot,
+                DirectAgentOutput::Snapshot(snapshot) => *snapshot,
                 _ => unreachable!("snapshot() makes a snapshot"),
             }
-        })
+        }))
     }
 
     /// The prompts `texts` as the supervisor lists them, with ids counting up from `first`.
@@ -8276,7 +8276,7 @@ mod tests {
     fn in_phase(phase: DirectAgentPhase, transcript: Vec<DirectAgentOutput>) -> DirectAgentOutput {
         match snapshot(transcript) {
             DirectAgentOutput::Snapshot(snapshot) => {
-                DirectAgentOutput::Snapshot(DirectAgentSnapshot { phase, ..snapshot })
+                DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot { phase, ..*snapshot }))
             }
             _ => unreachable!("snapshot() makes a snapshot"),
         }
@@ -8601,14 +8601,14 @@ mod tests {
         );
 
         let mut clipped = Transcript::default();
-        clipped.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        clipped.apply(DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
             pending_permissions: vec![asked("p0", "New", "New option")],
             earlier_omitted: true,
             ..match snapshot(vec![resolved.clone(), restarted()]) {
-                DirectAgentOutput::Snapshot(snapshot) => snapshot,
+                DirectAgentOutput::Snapshot(snapshot) => *snapshot,
                 _ => unreachable!("snapshot() makes a snapshot"),
             }
-        }));
+        })));
         assert_eq!(
             records(&clipped),
             [("p0".to_owned(), Answer::Chose("o1".to_owned()))]
@@ -8670,13 +8670,13 @@ mod tests {
         };
         let waiting = {
             let mut transcript = Transcript::default();
-            transcript.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+            transcript.apply(DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
                 pending_permissions: vec![request.clone()],
                 ..match snapshot(vec![earlier.clone(), restarted()]) {
-                    DirectAgentOutput::Snapshot(snapshot) => snapshot,
+                    DirectAgentOutput::Snapshot(snapshot) => *snapshot,
                     _ => unreachable!("snapshot() makes a snapshot"),
                 }
-            }));
+            })));
             transcript
         };
         let live = {

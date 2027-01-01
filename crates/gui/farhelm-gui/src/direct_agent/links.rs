@@ -520,6 +520,10 @@ impl Hover {
 }
 
 /// Only a reveal needs the view to change the row. A handled click has already acted or explained its refusal.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one value per click, consumed by the caller at once; boxing would only add an allocation"
+)]
 pub(super) enum Release {
     Reveal {
         row: RowIdentity,

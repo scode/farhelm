@@ -4682,7 +4682,7 @@ fn snapshot_of(core: &Core) -> farhelm_proto::direct_agent::DirectAgentSnapshot 
     let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
         panic!("a core's catch-up is a snapshot")
     };
-    snapshot
+    *snapshot
 }
 
 /// Why: a tool call's drawer event can encode past the transcript's event

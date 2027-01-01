@@ -4234,7 +4234,7 @@ mod voice {
             DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot,
         };
 
-        DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
             conversation: 0,
             unexpected_reset: false,
             phase: DirectAgentPhase::Ready,
@@ -4249,7 +4249,7 @@ mod voice {
             pending: None,
             transcript: Vec::new(),
             earlier_omitted: false,
-        })
+        }))
     }
 
     /// [`live_editor`] with uploads to look at.

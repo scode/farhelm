@@ -1192,7 +1192,7 @@ mod tests {
             lease: AttachmentLease::new(),
         };
         let (mut fake, handle, mut events) = FakeDirectAgent::open(&attach);
-        let snapshot = DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        let snapshot = DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
             conversation: 0,
             unexpected_reset: false,
             phase: DirectAgentPhase::Ready,
@@ -1207,7 +1207,7 @@ mod tests {
             pending: None,
             transcript: Vec::new(),
             earlier_omitted: false,
-        });
+        }));
         let record = DirectAgentOutput::Prompts {
             ledger: "session".into(),
             accepted: 0,

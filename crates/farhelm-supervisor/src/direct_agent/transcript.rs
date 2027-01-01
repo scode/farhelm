@@ -506,7 +506,7 @@ pub(crate) fn fit_event(mut event: DirectAgentOutput) -> Vec<DirectAgentOutput> 
 
 /// Make room for pending decisions without reporting a busy session as idle.
 fn shed_subagents(state: &mut DirectAgentSnapshot, budget: usize) {
-    if encoded_len(&DirectAgentOutput::Snapshot(state.clone())) <= budget {
+    if encoded_len(&DirectAgentOutput::Snapshot(Box::new(state.clone()))) <= budget {
         return;
     }
     let roster = &mut state.subagents;
@@ -1771,8 +1771,9 @@ pub(crate) fn snapshot(
 ) -> DirectAgentOutput {
     let limit = DIRECT_AGENT_MAX_OUTPUT_MESSAGE - SNAPSHOT_SLACK;
     state.transcript.clear();
-    let base_len =
-        |state: &DirectAgentSnapshot| encoded_len(&DirectAgentOutput::Snapshot(state.clone()));
+    let base_len = |state: &DirectAgentSnapshot| {
+        encoded_len(&DirectAgentOutput::Snapshot(Box::new(state.clone())))
+    };
     // Charge context against the state limit and the live event limit.
     // For transcript selection it comes out of SNAPSHOT_SLACK, so it can
     // never cost a row that a viewer without the reading would have had.
@@ -1864,7 +1865,7 @@ pub(crate) fn snapshot(
         .collect();
     state.earlier_omitted = transcript.omitted || kept.len() < transcript.len();
     state.transcript = kept;
-    DirectAgentOutput::Snapshot(state)
+    DirectAgentOutput::Snapshot(Box::new(state))
 }
 
 #[cfg(test)]
@@ -2377,7 +2378,7 @@ mod tests {
             started_at_ms: None,
         });
         let questions = state.pending_questions.clone();
-        let budget = encoded_len(&DirectAgentOutput::Snapshot(state.clone())) - 1;
+        let budget = encoded_len(&DirectAgentOutput::Snapshot(Box::new(state.clone()))) - 1;
         shed_subagents(&mut state, budget);
         assert_eq!(state.pending_questions, questions);
         assert!(state.subagents.rows.is_empty());
@@ -2441,7 +2442,7 @@ mod tests {
             assert_eq!(fit_event(event(&state)), [event(&without)]);
             assert_eq!(
                 snapshot(state.clone(), &Transcript::default()),
-                DirectAgentOutput::Snapshot(without.clone())
+                DirectAgentOutput::Snapshot(Box::new(without.clone()))
             );
         }
     }
@@ -2466,7 +2467,7 @@ mod tests {
         );
         assert_eq!(
             snapshot(stale, &Transcript::default()),
-            DirectAgentOutput::Snapshot(state)
+            DirectAgentOutput::Snapshot(Box::new(state))
         );
     }
 
@@ -2475,7 +2476,7 @@ mod tests {
     #[test]
     fn context_never_costs_a_snapshot_event() {
         let mut state = snapshot_state();
-        let base = encoded_len(&DirectAgentOutput::Snapshot(state.clone()));
+        let base = encoded_len(&DirectAgentOutput::Snapshot(Box::new(state.clone())));
         let mut transcript = Transcript::default();
         let delta = |n, revision| DirectAgentOutput::ThoughtDelta {
             item_id: "thought".into(),

@@ -449,7 +449,7 @@ fn live_only_events() -> Vec<DirectAgentOutput> {
 
 /// A snapshot holding every transcript event in its transcript, a pending permission and a pending question.
 pub(super) fn snapshot() -> DirectAgentOutput {
-    DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+    DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
         conversation: 0,
         unexpected_reset: false,
         phase: DirectAgentPhase::Ready,
@@ -478,7 +478,7 @@ pub(super) fn snapshot() -> DirectAgentOutput {
         pending: None,
         transcript: every_event(),
         earlier_omitted: true,
-    })
+    }))
 }
 
 // ---- Wire shape --------------------------------------------------------------------------------------------------------
@@ -1680,7 +1680,7 @@ fn the_phase_is_pinned_and_required() {
             format!(r#"{{"t":"phase_changed","phase":"{name}"}}"#)
         );
     }
-    let snapshot = DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+    let snapshot = DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
         conversation: 0,
         unexpected_reset: false,
         phase: DirectAgentPhase::Starting,
@@ -1695,7 +1695,7 @@ fn the_phase_is_pinned_and_required() {
         pending: None,
         transcript: vec![],
         earlier_omitted: false,
-    });
+    }));
     assert_eq!(
         String::from_utf8(snapshot.encode().unwrap()).unwrap(),
         r#"{"t":"snapshot","phase":"starting","run":"unknown","conversation":0,"unexpected_reset":false,"meta":{}}"#
@@ -1721,7 +1721,7 @@ fn the_phase_is_pinned_and_required() {
 #[test]
 fn the_snapshot_run_is_pinned_and_required() {
     let run = FailedRun::Id(std::array::from_fn(|i| i as u8));
-    let snapshot = DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+    let snapshot = DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
         conversation: 0,
         unexpected_reset: false,
         phase: DirectAgentPhase::Ready,
@@ -1736,7 +1736,7 @@ fn the_snapshot_run_is_pinned_and_required() {
         pending: None,
         transcript: vec![],
         earlier_omitted: false,
-    });
+    }));
     let wire = r#"{"t":"snapshot","phase":"ready","run":"000102030405060708090a0b0c0d0e0f","conversation":0,"unexpected_reset":false,"meta":{}}"#;
     assert_eq!(String::from_utf8(snapshot.encode().unwrap()).unwrap(), wire);
     assert_eq!(

@@ -732,7 +732,7 @@ fn commands_are_checked_against_the_new_session(cx: &mut TestAppContext) {
                 let mut app = cx.new_app();
                 let mut h = opened(&mut app, idle());
                 h.submit(command);
-                assert_eq!(h.sent(), [input.clone()]);
+                assert_eq!(h.sent(), std::slice::from_ref(&input));
                 cut(&mut h, internal);
                 if pending_now {
                     h.attach(pending(5, kind));

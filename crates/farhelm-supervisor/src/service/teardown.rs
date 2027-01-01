@@ -3259,8 +3259,7 @@ mod tests {
                     let roots = terminal.sweep_root(pid).unwrap();
                     let error = super::super::sweep::stop_live_agent(&sup, &id, &entry, roots)
                         .await
-                        .err()
-                        .expect("failed stop");
+                        .expect_err("failed stop");
                     let message = error.message(super::super::sweep::CleanupAction::Stop);
                     assert!(message.starts_with(prefix), "{message}");
                 }

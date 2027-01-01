@@ -335,7 +335,11 @@ pub fn clear_refused(reason: &str) -> String {
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum DirectAgentOutput {
     /// The session's current state and the most recent transcript that fits, sent first on every attach.
-    Snapshot(DirectAgentSnapshot),
+    ///
+    /// Boxed because transcripts are lists of this enum, and no transcript holds a snapshot. Inline, the snapshot
+    /// would set the size of every event in them, at about twice what the next largest variant needs. The box
+    /// doesn't show on the wire.
+    Snapshot(Box<DirectAgentSnapshot>),
     /// The prompt record taken with the snapshot. Wait for `last` before deciding a prompt is missing.
     /// All parts carry the same ledger ID and acceptance count. A later update carries only new undelivered
     /// prompts, each update complete in itself (`last` set). Neither kind belongs in the transcript.
