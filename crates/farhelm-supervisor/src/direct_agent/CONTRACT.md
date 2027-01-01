@@ -751,13 +751,13 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   shell startup (limits in detail). Load user, project and local settings. Render the Claude Code preset fresh with this
   launch's instructions on start and resume. Check the model and effort before the first prompt. Guarded also requires
   advertised auto support and explicit acceptance (versions and tool exclusions in detail). Check the first root
-  initialization against the folder and model, and session and Guarded mode throughout. Latch observed bypass. Give at
-  most one unknown update notice per run and log only its name (R-GB1W8). On disagreement or lost output fail closed,
-  warn and return waiting prompts. Interrupt once on a mode conflict. Codex checks the gateway, provider, instructions
-  and effective permissions before accepting a root. Resume only the verified target, holding the launch prompt behind
-  any automatic goal turn. Model and effort picks apply to the next user turn. Save them only on confirmation (detail).
-  On ACP restore launch permissions on clear and apply mode, model and effort before the first turn and after `/clear`
-  (a model or effort the agent does not offer is a warning: R-ZE9PQ). Save the active pair on an accepted `/model` or
+  initialization against the folder and model, and session and Guarded mode throughout. Latch observed bypass. Log only
+  the name of an unknown update and show no notice (R-GB1W8). On disagreement or lost output fail closed, warn and
+  return waiting prompts. Interrupt once on a mode conflict. Codex checks the gateway, provider, instructions and
+  effective permissions before accepting a root. Resume only the verified target, holding the launch prompt behind any
+  automatic goal turn. Model and effort picks apply to the next user turn. Save them only on confirmation (detail). On
+  ACP restore launch permissions on clear and apply mode, model and effort before the first turn and after `/clear` (a
+  model or effort the agent does not offer is a warning: R-ZE9PQ). Save the active pair on an accepted `/model` or
   `/effort`. When plain Restart carries it, its exact IDs replace both launch selectors (an absent ID leaves that
   setting to the agent), and a fallback at Restart or `/clear` updates it only when setup finishes normally. Warn when
   any setting answer, the user's own included, reports another value or omits the requested choice, or, for the user's
@@ -770,17 +770,17 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   once. An empty reply acknowledges the request. Only the matching compaction item and successful turn can establish
   completion. Withhold estimates on ambiguous evidence (R-GB1W8).
 - R-GB1W8: Codex keeps client and server IDs separate and fails on ambiguous messages or unanswered setup requests. Keep
-  routine MCP startup quiet. Show failures once per attempt and root warnings safely. For unknown root updates give one
-  compatibility notice and log only a safe method identifier (detail). Except for one recomputed estimate during manual
-  compaction (R-BED4Q), Codex accepts only a consistent latest-call breakdown for the confirmed root's active turn and
-  known effective model, as a display proxy (R-K9N6P, exclusions, resets and recovery in detail). On ACP mark each
-  non-text reply or thought part in place. Show one dim notice each for unreadable tool IDs, non-text user messages and
-  other unknown updates. Log distinct kinds as safe identifiers within the diagnostic limit (detail). Show banners
-  before the initialize reply as startup output and reset the warning count on that reply. Unhandled requests are
-  refused (except under a waiting request's ID, R-FW5K0), and non-protocol output is noticed a few times then skipped,
-  though a broken JSON line can count as lost output, which is always noticed, or make later permission requests be
-  cancelled (R-2G0T3; detail). Consume session info and usage quietly. Keep only valid context for the current ready
-  run, conversation and model (validation and resets in detail).
+  routine MCP startup quiet. Show failures once per attempt and root warnings safely. For unknown Codex root updates
+  give one compatibility notice and log only a safe method identifier (detail). Claude's are only logged (R-A6JEC).
+  Except for one recomputed estimate during manual compaction (R-BED4Q), Codex accepts only a consistent latest-call
+  breakdown for the confirmed root's active turn and known effective model, as a display proxy (R-K9N6P, exclusions,
+  resets and recovery in detail). On ACP mark each non-text reply or thought part in place. Show one dim notice each for
+  unreadable tool IDs, non-text user messages and other unknown updates. Log distinct kinds as safe identifiers within
+  the diagnostic limit (detail). Show banners before the initialize reply as startup output and reset the warning count
+  on that reply. Unhandled requests are refused (except under a waiting request's ID, R-FW5K0), and non-protocol output
+  is noticed a few times then skipped, though a broken JSON line can count as lost output, which is always noticed, or
+  make later permission requests be cancelled (R-2G0T3; detail). Consume session info and usage quietly. Keep only valid
+  context for the current ready run, conversation and model (validation and resets in detail).
 - R-FW5K0: Claude root questions need unique texts and never take generic Allow (supported shapes in detail). Codex root
   forms require explicit submission and can be nonblocking. Refuse secret or ambiguous questions. On a connection that
   was offered ACP forms, hold each form of the open turn for the user and answer its request exactly once, in the
@@ -2575,8 +2575,10 @@ request refusal, malformed-message handling and permission checks independent of
 
 **Claude (Farhelm).** Ignore the updates that Farhelm knows and doesn't show: `rate_limit_event`, `tool_use_summary`,
 `auth_status`, `prompt_suggestion`, `active_goal`, `autocompact_state` and `command_lifecycle`. Claude sends the last
-one around every prompt that has a UUID, although the SDK declares no type for it. Give one compatibility notice per run
-for any other unknown type and log only its name with it (a short lowercase identifier, otherwise a fixed label).
+one around every prompt that has a UUID, although the SDK declares no type for it. Never show a notice for any other
+unknown type: the user can't act on it, and a new Claude Code can send one around every prompt. Log only its name (a
+short lowercase identifier, otherwise a fixed label), once per name until 64 are recorded. Restoring the driver from a
+checkpoint starts that record over, so a name can repeat.
 
 **ACP.**
 
@@ -2613,7 +2615,7 @@ waiting form it names (R-FW5K0). One that names anything else, a permission requ
 
 An unhandled request under the ID of one that still waits gets no refusal. It ends the session's protocol (R-FW5K0).
 
-enforced_by: test:claude/mod.rs::unknown_notice_once_across_adoption,
+enforced_by: test:claude/mod.rs::unknown_updates_are_only_logged,
 test:codex/tests/compact.rs::manual_compaction_publishes_one_verified_estimate,
 test:codex/tests/compact.rs::ambiguous_usage_never_supplies_an_estimate,
 test:codex/tests/compact.rs::uncertain_compaction_never_publishes_staged_context,

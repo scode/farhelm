@@ -37,6 +37,7 @@ use replies::Replies;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use setup::Setup;
+use std::collections::BTreeSet;
 use turns::Turns;
 use wire::{Command, Decision, Frame};
 
@@ -46,6 +47,11 @@ const INVALID: &str =
 const MISMATCH: &str = "Claude reported a different conversation or folder. Work may continue. Use Stop to end the session.";
 const MODE: &str = "Claude no longer confirms auto mode. Farhelm won't send prompts or approvals. Work may continue. Use Stop to end the session.";
 const MODEL: &str = "Claude started with a different model. Work may continue. Use Stop to end the session and check the model in the session launcher.";
+
+/// The log is the only trace of an update that Farhelm doesn't know, so
+/// keep a name for each kind. The limit stops an agent that invents names
+/// from growing the record or the log without end.
+const MAX_UNKNOWN_KINDS: usize = 64;
 
 /// One running SDK Query. Adoption resumes the handshake at its
 /// outstanding operation. Even the UUID for a fresh start has to
@@ -67,7 +73,14 @@ pub(super) struct Query {
     /// The first init can precede the catalog. Later turns can run
     /// on a fallback model, so retain only the launch observation.
     first_model: Option<String>,
+    /// Nothing reads this any more. It said that the conversation already
+    /// had its one notice about an unknown update, and every saved format
+    /// with a Claude session requires the field.
     noticed_unknown: bool,
+    /// Names of the unknown updates already logged. It isn't saved, so a
+    /// Query restored from a checkpoint can log a name again.
+    #[serde(skip)]
+    logged_unknown: BTreeSet<String>,
     clear_available: bool,
     /// Viewers follow setup steps across transcript changes and supervisor
     /// replacement. The SDK command UUID only identifies one Clear.
@@ -154,6 +167,7 @@ impl Query {
             setup: Setup::NotStarted,
             first_model: None,
             noticed_unknown: false,
+            logged_unknown: BTreeSet::new(),
             clear_available: false,
             clear_step: None,
             clearing: None,
@@ -550,7 +564,7 @@ impl Query {
         // but leaves them out of its message union, so they don't show up
         // when comparing that with what the adapter handles.
         if kind == "unknown"
-            && !self.noticed_unknown
+            && self.logged_unknown.len() < MAX_UNKNOWN_KINDS
             && !matches!(
                 event["name"].as_str(),
                 Some(
@@ -564,18 +578,14 @@ impl Query {
                 )
             )
         {
-            self.noticed_unknown = true;
-            // The notice can't say what arrived. Without the name here,
-            // finding out takes a reproduction against the real CLI. The
+            // Leave the conversation alone. Claude Code can start sending
+            // a new kind at any time, the user can't act on it, and the
+            // one notice known to have appeared was for bookkeeping. The
             // adapter forwards only a short lowercase identifier.
-            tracing::warn!(
-                name = event["name"].as_str().unwrap_or("unknown"),
-                "Unhandled Claude update"
-            );
-            out.notice(
-                NoticeKind::Info,
-                "Claude sent an update Farhelm doesn't recognize.".into(),
-            );
+            let name = event["name"].as_str().unwrap_or("unknown");
+            if self.logged_unknown.insert(name.into()) {
+                tracing::warn!(name, "Unhandled Claude update");
+            }
         }
         if system && root(&event, &self.session) {
             let init = event["subtype"] == "init";
@@ -3250,18 +3260,30 @@ pub(crate) mod tests {
         ));
     }
 
-    /// Updates that Farhelm knows and leaves out shouldn't consume the
-    /// compatibility notice. Claude sends command_lifecycle around every
-    /// prompt, so missing it put the notice in each new session (found in
-    /// v0.49.0-rc.7). Repeated unknown events mustn't evict history after
-    /// adoption. The log names the one that spent the notice and nothing
-    /// else, since the event can hold private content.
+    /// An update that Farhelm doesn't know must never put anything in the
+    /// conversation. Claude Code can add one at any time, and one sent
+    /// around every prompt put a useless notice in each new session (found
+    /// in v0.49.0-rc.7). The log is then the only trace, so it names each
+    /// kind once, up to a limit, even if another came first. It holds
+    /// nothing else, since the event can carry private content. Kinds that
+    /// Farhelm leaves out on purpose aren't logged either.
     #[farhelm_testtrace::test]
-    fn unknown_notice_once_across_adoption() {
+    fn unknown_updates_are_only_logged() {
         let capture = farhelm_testtrace::current_capture().unwrap();
         let before = capture.snapshot().unwrap().events().len();
+        let logged = || {
+            let logs = capture.snapshot().unwrap();
+            logs.events()[before..]
+                .iter()
+                .map(|event| {
+                    assert_eq!(event.fields.len(), 2);
+                    assert_eq!(event.fields["message"], "Unhandled Claude update");
+                    event.fields["name"].to_string()
+                })
+                .collect::<Vec<_>>()
+        };
         let (plan, mut q) = opening();
-        let update = |name: &str| json!({"type":"event","event":{"type":"unknown","name":name}});
+        let update = |name: Option<&str>| json!({"type":"event","event":{"type":"unknown","name":name,"detail":"private"}});
         let heartbeat = json!({"type":"event","event":{
             "type":"tool_progress","tool_use_id":"t","parent_tool_use_id":null,
             "elapsed_time_seconds":31,"heartbeat":true,"task_id":"task"
@@ -3276,17 +3298,23 @@ pub(crate) mod tests {
             "active_goal",
             "autocompact_state",
         ] {
-            assert!(step(&mut q, &plan, update(name)).is_empty(), "{name}");
+            assert!(step(&mut q, &plan, update(Some(name))).is_empty(), "{name}");
         }
-        assert_eq!(step(&mut q, &plan, update("future")).events.len(), 1);
-        assert!(step(&mut restore(&q), &plan, update("another")).is_empty());
-        let logs = capture.snapshot().unwrap();
-        let [event] = &logs.events()[before..] else {
-            panic!("expected exactly one unknown-update diagnostic");
-        };
-        assert_eq!(event.fields.len(), 2);
-        assert_eq!(event.fields["name"], "future");
-        assert_eq!(event.fields["message"], "Unhandled Claude update");
+        assert!(logged().is_empty());
+
+        for name in [Some("future"), Some("future"), Some("another"), None] {
+            assert!(step(&mut q, &plan, update(name)).is_empty(), "{name:?}");
+        }
+        assert_eq!(logged(), ["future", "another", "unknown"]);
+        assert!(step(&mut restore(&q), &plan, update(Some("future"))).is_empty());
+        assert_eq!(logged().len(), 4);
+
+        for n in 0..2 * MAX_UNKNOWN_KINDS {
+            let name = format!("kind_{}", "x".repeat(n));
+            assert!(step(&mut q, &plan, update(Some(&name))).is_empty());
+        }
+        // The restored copy logged one name of its own.
+        assert_eq!(logged().len(), MAX_UNKNOWN_KINDS + 1);
     }
 
     /// A conflicting startup report must interrupt once before the first
