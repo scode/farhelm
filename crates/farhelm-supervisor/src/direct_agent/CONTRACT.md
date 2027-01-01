@@ -752,20 +752,20 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   launch's instructions on start and resume. Check the model and effort before the first prompt. Guarded also requires
   advertised auto support and explicit acceptance (versions and tool exclusions in detail). Check the first root
   initialization against the folder and model, and session and Guarded mode throughout. Latch observed bypass. Give at
-  most one unknown update notice per run. On disagreement or lost output fail closed, warn and return waiting prompts.
-  Interrupt once on a mode conflict. Codex checks the gateway, provider, instructions and effective permissions before
-  accepting a root. Resume only the verified target, holding the launch prompt behind any automatic goal turn. Model and
-  effort picks apply to the next user turn. Save them only on confirmation (detail). On ACP restore launch permissions
-  on clear and apply mode, model and effort before the first turn and after `/clear` (a model or effort the agent does
-  not offer is a warning: R-ZE9PQ). Save the active pair on an accepted `/model` or `/effort`. When plain Restart
-  carries it, its exact IDs replace both launch selectors (an absent ID leaves that setting to the agent), and a
-  fallback at Restart or `/clear` updates it only when setup finishes normally. Warn when any setting answer, the user's
-  own included, reports another value or omits the requested choice, or, for the user's own mode change, does not say
-  which mode is active. A named start or Restart continues by resume or load or fails. A Restart with no conversation
-  content to carry tries load first when available, unless retrying by resume after an interruption (replay, fallback
-  and warnings in detail). Uncontinuable runs capture nothing new and withdraw Restart of that launch. Unusable or >128
-  B opening IDs, a resume or load answered with another conversation, and a protocol version other than 1 fail
-  (superseded changes and answer order in detail).
+  most one unknown update notice per run and log only its name (R-GB1W8). On disagreement or lost output fail closed,
+  warn and return waiting prompts. Interrupt once on a mode conflict. Codex checks the gateway, provider, instructions
+  and effective permissions before accepting a root. Resume only the verified target, holding the launch prompt behind
+  any automatic goal turn. Model and effort picks apply to the next user turn. Save them only on confirmation (detail).
+  On ACP restore launch permissions on clear and apply mode, model and effort before the first turn and after `/clear`
+  (a model or effort the agent does not offer is a warning: R-ZE9PQ). Save the active pair on an accepted `/model` or
+  `/effort`. When plain Restart carries it, its exact IDs replace both launch selectors (an absent ID leaves that
+  setting to the agent), and a fallback at Restart or `/clear` updates it only when setup finishes normally. Warn when
+  any setting answer, the user's own included, reports another value or omits the requested choice, or, for the user's
+  own mode change, does not say which mode is active. A named start or Restart continues by resume or load or fails. A
+  Restart with no conversation content to carry tries load first when available, unless retrying by resume after an
+  interruption (replay, fallback and warnings in detail). Uncontinuable runs capture nothing new and withdraw Restart of
+  that launch. Unusable or >128 B opening IDs, a resume or load answered with another conversation, and a protocol
+  version other than 1 fail (superseded changes and answer order in detail).
 - R-BED4Q: On a confirmed idle Codex root with live support and no active or unknown goal, use thread/compact/start
   once. An empty reply acknowledges the request. Only the matching compaction item and successful turn can establish
   completion. Withhold estimates on ambiguous evidence (R-GB1W8).
@@ -2573,6 +2573,11 @@ notice log the method through supervisor tracing only as a short ASCII protocol 
 otherwise. Never log parameters, messages, settings, paths, tokens or raw JSON. Replay can repeat the diagnostic. Keep
 request refusal, malformed-message handling and permission checks independent of which notifications stay quiet.
 
+**Claude (Farhelm).** Ignore the updates that Farhelm knows and doesn't show: `rate_limit_event`, `tool_use_summary`,
+`auth_status`, `prompt_suggestion`, `active_goal`, `autocompact_state` and `command_lifecycle`. Claude sends the last
+one around every prompt that has a UUID, although the SDK declares no type for it. Give one compatibility notice per run
+for any other unknown type and log only its name with it (a short lowercase identifier, otherwise a fixed label).
+
 **ACP.**
 
 Ignore `session_info_update` without checking its fields. Take `usage_update` only from a ready conversation's
@@ -2608,7 +2613,8 @@ waiting form it names (R-FW5K0). One that names anything else, a permission requ
 
 An unhandled request under the ID of one that still waits gets no refusal. It ends the session's protocol (R-FW5K0).
 
-enforced_by: test:codex/tests/compact.rs::manual_compaction_publishes_one_verified_estimate,
+enforced_by: test:claude/mod.rs::unknown_notice_once_across_adoption,
+test:codex/tests/compact.rs::manual_compaction_publishes_one_verified_estimate,
 test:codex/tests/compact.rs::ambiguous_usage_never_supplies_an_estimate,
 test:codex/tests/compact.rs::uncertain_compaction_never_publishes_staged_context,
 test:codex/tests/compact.rs::output_loss_invalidates_a_staged_compaction,

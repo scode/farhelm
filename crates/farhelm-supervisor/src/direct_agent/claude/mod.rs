@@ -545,14 +545,33 @@ impl Query {
         {
             return Err(INVALID);
         }
+        // Claude reports command_lifecycle for every prompt that carries a
+        // UUID, and Farhelm's all do. The SDK forwards these last three
+        // but leaves them out of its message union, so they don't show up
+        // when comparing that with what the adapter handles.
         if kind == "unknown"
             && !self.noticed_unknown
             && !matches!(
                 event["name"].as_str(),
-                Some("rate_limit_event" | "tool_use_summary" | "auth_status" | "prompt_suggestion")
+                Some(
+                    "rate_limit_event"
+                        | "tool_use_summary"
+                        | "auth_status"
+                        | "prompt_suggestion"
+                        | "command_lifecycle"
+                        | "active_goal"
+                        | "autocompact_state"
+                )
             )
         {
             self.noticed_unknown = true;
+            // The notice can't say what arrived. Without the name here,
+            // finding out takes a reproduction against the real CLI. The
+            // adapter forwards only a short lowercase identifier.
+            tracing::warn!(
+                name = event["name"].as_str().unwrap_or("unknown"),
+                "Unhandled Claude update"
+            );
             out.notice(
                 NoticeKind::Info,
                 "Claude sent an update Farhelm doesn't recognize.".into(),
@@ -3231,10 +3250,16 @@ pub(crate) mod tests {
         ));
     }
 
-    /// Ordinary heartbeats shouldn't consume the compatibility notice.
-    /// Repeated unknown events mustn't evict history after adoption.
+    /// Updates that Farhelm knows and leaves out shouldn't consume the
+    /// compatibility notice. Claude sends command_lifecycle around every
+    /// prompt, so missing it put the notice in each new session (found in
+    /// v0.49.0-rc.7). Repeated unknown events mustn't evict history after
+    /// adoption. The log names the one that spent the notice and nothing
+    /// else, since the event can hold private content.
     #[farhelm_testtrace::test]
     fn unknown_notice_once_across_adoption() {
+        let capture = farhelm_testtrace::current_capture().unwrap();
+        let before = capture.snapshot().unwrap().events().len();
         let (plan, mut q) = opening();
         let update = |name: &str| json!({"type":"event","event":{"type":"unknown","name":name}});
         let heartbeat = json!({"type":"event","event":{
@@ -3242,9 +3267,26 @@ pub(crate) mod tests {
             "elapsed_time_seconds":31,"heartbeat":true,"task_id":"task"
         }});
         assert!(step(&mut q, &plan, heartbeat).is_empty());
-        assert!(step(&mut q, &plan, update("rate_limit_event")).is_empty());
+        for name in [
+            "rate_limit_event",
+            "tool_use_summary",
+            "auth_status",
+            "prompt_suggestion",
+            "command_lifecycle",
+            "active_goal",
+            "autocompact_state",
+        ] {
+            assert!(step(&mut q, &plan, update(name)).is_empty(), "{name}");
+        }
         assert_eq!(step(&mut q, &plan, update("future")).events.len(), 1);
         assert!(step(&mut restore(&q), &plan, update("another")).is_empty());
+        let logs = capture.snapshot().unwrap();
+        let [event] = &logs.events()[before..] else {
+            panic!("expected exactly one unknown-update diagnostic");
+        };
+        assert_eq!(event.fields.len(), 2);
+        assert_eq!(event.fields["name"], "future");
+        assert_eq!(event.fields["message"], "Unhandled Claude update");
     }
 
     /// A conflicting startup report must interrupt once before the first
