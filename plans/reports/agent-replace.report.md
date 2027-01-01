@@ -87,3 +87,74 @@ Each PR had an independent Opus review. The combined stack passed spec review af
 reviews. The last pass found no remaining behavior issues. I corrected two stale comments locally. The Gemini wording
 review led to eleven edits, including clearer instructions for recovering from a lost reply after a title change and for
 keeping the original when a failed launch leaves another session behind.
+
+### Landing
+
+This landed together with two plans about credentials that don't reach a host:
+[#7569](https://github.com/scode/farhelm/pull/7569/changes) and
+[#7568](https://github.com/scode/farhelm/pull/7568/changes). While it was being built, main gained Claude (Farhelm)
+starting in your home folder (#7564), the new lines under messages an agent hasn't read yet (#7553, #7561, #7562) and
+the cleanup that makes Clippy pass again (#7556). I read all of it against this plan, and so did an independent reader.
+None of it changes how Replace behaves. The approval dialog's warning about unsent text also works with the new message
+states.
+
+**One number in the report above is no longer right.** It says that protocol 134 keeps older supervisors out. Main had
+already used 134 for the message changes, so this landed as protocol 135. Nothing else about it changed: update the helm
+and the supervisors together.
+
+I had the whole plan reviewed against the specs again after the rebase, because Replace deletes sessions and can start
+an agent in YOLO mode. The reviewers looked for a way to do either without the approval it needs and found none. They
+did find advice to agents that could go wrong. I fixed these in #7563:
+
+- **Looking for the new session after a lost reply.** The advice was to look for a second session with the same title
+  and folder. If you started the old session through a symlink, the new one is listed under the real path. An agent
+  could miss it and start a third session in the same folder. The advice now says that the path can differ. The manual
+  also says that if the old session is gone and a new one is listed, the replacement finished.
+- **Naming a template for the same folder.** A template whose folder is `~/src/proj` was refused for a session in that
+  same folder, because Farhelm compares the two as written. The refusal said that the template “changes the host or
+  folder” and to leave it out. That's wrong, and leaving it out alone copies the old launch instead of the one in the
+  template. The refusal now gives the real reason and says to pass the template's other choices as launch flags. It is
+  still refused.
+- **An old session that disappears just before the launch.** The refusal now starts with “No replacement was started.”,
+  like the others.
+
+The spec had one sentence that said Replace always copies the saved launch, and another that advised deleting the old
+session even when the new one had failed to start. The code was already right in both cases, so I corrected the text.
+These are wording fixes, which I checked against the reviewed rules myself without another review.
+
+Two more fixes came from landing it beside other work. Replace's answer to the agent is a larger data type than the
+others, which Clippy flags, so I added an exception there with its reason. Nothing changes for users. And this plan
+changed the folder trust help in Settings for Antigravity, Claude, Codex, Muse and Pi without updating their
+screenshots. I looked at all ten new pictures (light and dark) and updated the references. Only the sentence about
+Replace changed.
+
+Three leftovers:
+
+- The docs pages on starting a session and on approving agent requests don't mention an agent's Replace yet. Code
+  changes don't edit those pages, so this joins the failed launch case the executor left for the next docs refresh.
+- The approval dialog waits a moment before it accepts a click when the unsent text warning appears. It doesn't wait
+  again if a second unsent message shows up while the warning is already there. So a click already on its way can
+  approve the replacement before you've noticed that message, and it's then lost. The app's own Replace has a similar
+  gap in the review queue (`replace-with-new-recovery.md`), so I left it to be decided together with that one.
+- Farhelm could accept a template whose folder is the same place spelled differently, by asking the host. The approved
+  plan compares them as written, so I left that as a possible follow-up. Until then, an agent can't follow the new
+  advice if the template sets custom permission flags, because agents can only get those from a template. You can get
+  around it by changing the template's folder to the path that `farhelm agent sessions` shows.
+
+These checks cover all three plans together, on Linux x86-64 with four test slots and no retries.
+
+- All 17,579 tests of the workspace except the desktop wrapper passed (run `8b720672-0a62-49c2-a3ee-adb67955cf8f`). That
+  was just before the last corrections, which changed only comments, spec text, review queue items that the credential
+  plans fix and the ten screenshot references. One case skipped itself, because it needs zsh and the test machine has
+  none.
+- The screenshot comparison first failed on exactly the ten Settings pictures that the agent replace plan changed (run
+  `ab9082d6-aefb-4518-9998-6573c667641d`). After the update, all 920 pictures match (run
+  `1c3743a7-38a0-446f-9cab-54e46e379470`).
+- Clippy passes on the combined code for every crate, the desktop wrapper included, with warnings as errors.
+
+`cargo fmt --check`, the test delay check, the changelog format check, `python3 -B scripts/spec-for check`,
+`python3 -B scripts/todo-picker.py check`, `python3 scripts/check-agents-md.py` and `dprint check` on the changed
+Markdown all passed.
+
+I skipped sessions with real agents, which need your go-ahead. I didn't repeat the user-facing text review. The landing
+changed no wording in the app, only what agents read from the command line in the agent replace plan.

@@ -5,3 +5,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`context-after-compact`](reports/context-after-compact.report.md) landed 2027-01-01 in #7537, #7538, #7541: Show fresh context after manual compaction in direct Claude Code and Codex sessions.
 - [`codex-child-names`](reports/codex-child-names.report.md) landed 2027-01-01 in #7550: Show Codex task names and let people read assignments on hover.
 - [`prompt-pickup-status`](reports/prompt-pickup-status.report.md) landed 2027-01-01 in #7553, #7561, #7562: Show whether the agent has picked up a message, and why a Claude hook blocked one.
+- [`agent-replace`](reports/agent-replace.report.md) landed 2027-01-01 in #7558, #7560, #7563: Let an agent replace another session with a fresh one in the same folder and checkout.
