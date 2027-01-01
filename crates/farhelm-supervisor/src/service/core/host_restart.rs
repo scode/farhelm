@@ -11,23 +11,11 @@
 //! the terminal steps to the sequence in [`super::relaunch`]. It holds
 //! the session's row and tabs while its entry is off the map.
 //!
-//! ## Before anything is stopped
-//!
-//! Under the session's lifecycle claim, once the consent check has passed
-//! (so that a refusal touches nothing) and before the agent is stopped:
-//! [`Supervisor::settle_outstanding_launches`] settles the session's launch
-//! records after the current host's generation (all of them when the
-//! session holds no host). A host start that outlived the request or
-//! supervisor that made it can still start an agent nothing else would reach
-//! (its first stage holds the whole spec, and nothing it will start carries a
-//! marker yet), so its first stage is fenced as a retried create fences its
-//! own, and a program found running in such a host is rooted into the stop of
-//! the agent. One that cannot be settled refuses the Restart with nothing
-//! stopped. Earlier records belong to hosts a confirmed later launch replaced,
-//! whose programs the Restart that replaced them stopped; they are left to a
-//! later start and to Delete, so a wedged one never holds a Restart up. The
-//! settle can wait seconds while the agent's input is not held, so the
-//! consent check is asked again after it, right before the stop.
+//! [`Supervisor::restart_session_named`] owns the sequence up to the new
+//! launch. Its [`Supervisor::settle_and_stop_terminal_agent`] calls
+//! [`Supervisor::settle_outstanding_launches`] between the two consent
+//! checks. Settling can fence a starter even if the second check refuses.
+//! Stopping the agent leaves its host in place for the history read.
 //!
 //! ## What the new host starts with
 //!
@@ -37,17 +25,10 @@
 //! emulator's history above a blank screen in default modes, at the old
 //! terminal's size (`farhelm_terminal_emulator::Emulator::history_seed`).
 //! The seed is read after the agent is stopped and before the generation is
-//! claimed ([`Supervisor::restart_seed`]), so a crash or an orderly stop while
-//! it is read leaves the session as it was: once the old runtime has caught
-//! up with its host's journal and processed the exit record (bounded; a host
-//! that is gone has nothing more to come), so it holds the old program's last
-//! output; encoded on the blocking pool, cancelled by an orderly stop, and
-//! fitted to the host's `MAX_SNAPSHOT` by leaving out the oldest history
-//! (marked trimmed). A session with no old runtime to read (its host was
-//! gone, or it had no terminal) restarts with an empty terminal; so does one
-//! whose host ended while
-//! the supervisor ran (its runtime has ended, and only a running runtime
-//! gives a seed: the main session's DECISION, R-KTME5).
+//! claimed ([`Supervisor::restart_seed`]). An orderly supervisor stop can
+//! interrupt that read, leaving the agent stopped without a new launch
+//! (R-817Q5). Only a running runtime can supply a seed (R-KTME5). Older
+//! history may be trimmed to fit the host's `MAX_SNAPSHOT` (R-PDDWJ).
 //!
 //! ## Viewers
 //!
@@ -68,9 +49,7 @@
 //! failed (the new host is then published as launching). Ending it before the
 //! reply keeps the session's Delete out meanwhile; the reply can wait for a
 //! wedged old host up to the runtime's 15-second `Shutdown` bound plus the
-//! verified signal's graces. Until then the old host is the session's terminal:
-//! a restart that fails definitively puts it back, with its screen and history,
-//! and the row's restored `terminal_address` keeps naming it. A crash leaves
+//! verified signal's graces. A crash leaves
 //! the next start enough to converge (`host_handover`): before the replacement
 //! has a launch record, the old host is taken back as the row's terminal by the
 //! first start that can read it (one that cannot adopts nothing and leaves it
@@ -847,20 +826,19 @@ impl Restart for TerminalRestart<'_> {
 impl Supervisor {
     /// The Restart seed of `old`, the host terminal a Restart of session
     /// `id` replaces, and its size: its history above a blank screen in
-    /// default modes (module docs), read before the generation is claimed so
-    /// that a crash meanwhile leaves the session exactly as it was.
+    /// default modes (module docs). A crash during the read leaves the old
+    /// generation on record, with the agent already stopped.
     ///
     /// Waits up to [`SEED_SETTLE`] for the runtime to have settled (caught
     /// up with its journal, and the exit record processed, or the host
     /// gone), then asks the runtime for the seed (`HostTerminal::history_seed`,
     /// encoded on the blocking pool). A host that is gone gives none: its
     /// runtime has ended, and the new terminal starts empty, as after a
-    /// supervisor restart (the main session's DECISION; R-KTME5 gives the
-    /// reasons). The old runtime is
-    /// still on the session map while the seed is encoded, so an orderly stop
+    /// supervisor restart (R-KTME5). The old runtime is still on the session
+    /// map while the seed is encoded, so an orderly stop
     /// that begins meanwhile cancels the encode as it closes every runtime;
     /// a seed missing while the supervisor is stopping refuses the Restart,
-    /// having stopped the agent and changed nothing else. A seed missing for
+    /// before the new generation is claimed. A seed missing for
     /// any other reason (an encoder that failed, an emulator lost) starts
     /// the new terminal empty, logged, rather than refuse over its history.
     pub(super) async fn restart_seed(

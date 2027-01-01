@@ -4132,8 +4132,8 @@ fn relaunched_entry_with(
 /// against precisely because it was resolved once, at create, and is
 /// immutable after (`store::StoredSession::canonical_cwd`).
 ///
-/// The two callers are `restart_session` and
-/// [`Supervisor::validate_retry`], and the second wants it for a reason
+/// [`Supervisor::restart_session_named`] and the chat restart check this.
+/// [`Supervisor::validate_retry`] also wants it for a reason
 /// worth stating separately: a pending retry carries the crashed attempt's
 /// `canonical_cwd` forward, so a symlink repointed between the two attempts
 /// would otherwise launch the agent in the new target while the stored
@@ -4460,8 +4460,8 @@ const RESTART_CONVERSATION_CHANGED: &str = "The conversation changed while Farhe
 /// columns, and a restart is the moment a stored argv stops being data and
 /// becomes an exec.
 fn relaunch_argv(snapshot: &SessionSnapshot) -> anyhow::Result<Vec<String>> {
-    // `restart_session` refuses first, knowing whether the session ended;
-    // this keeps the pure function's own guarantee that an unavailable
+    // `check_restart_conversation` refuses first, knowing whether the session ended.
+    // This keeps the pure function's own guarantee that an unavailable
     // offer never yields an argv.
     if let Some(reason) = snapshot.unavailable_reason(false) {
         return Err(RequestError::new(
@@ -4860,6 +4860,65 @@ struct Relaunched {
 struct RestartWithBundle {
     launch: SessionLaunch,
     snapshot: IntegrationSnapshot,
+}
+
+/// The old terminal agent and the consent checked against it. Keep liveness
+/// separate from the sweep root. A child can outlive its host (R-KQHJK),
+/// and an agent can exit between the liveness probe and the identity check.
+struct TerminalAgentToStop<'a> {
+    entry: &'a SessionEntry,
+    stop_if_running: bool,
+    /// False also covers a create whose outcome is unknown. With no terminal
+    /// to probe, Restart needs no consent (R-ZHVGQ) but must still sweep for
+    /// a running agent. Delete counts that same agent as possibly alive.
+    alive: bool,
+    root: Option<(u32, u64)>,
+    kept_identity: Option<(u32, u64)>,
+}
+
+impl<'a> TerminalAgentToStop<'a> {
+    /// Refuse unreadable processes and unapproved work before settling any
+    /// earlier starts (R-RZ3CE). A failed probe cannot count as an exit or
+    /// we risk launching a second agent beside the first.
+    fn inspect(entry: &'a SessionEntry, stop_if_running: bool) -> anyhow::Result<Self> {
+        let alive_pid = match entry.terminal.as_ref() {
+            Some(terminal) => terminal
+                .probe()
+                .context("rechecking whether this session's agent is still running")?
+                .live_pid(),
+            None => None,
+        };
+        // Keep the pinned identity across the stop intent write. A bare
+        // pid could belong to another process by the time we sweep.
+        let root = match (alive_pid, entry.terminal.as_ref()) {
+            (Some(pid), Some(terminal)) => terminal.sweep_root(pid),
+            (None, Some(terminal)) => terminal.leftover_child_root(),
+            (_, None) => Ok(None),
+        }
+        .map_err(|error| {
+            RequestError::new(ErrorKind::Internal, format!("not restarting: {error:#}"))
+        })?;
+        // A failed create can leave just a pin, with no terminal to probe.
+        let kept_identity = entry
+            .run
+            .leftover_child_root()
+            .map_err(|why| {
+                RequestError::new(
+                    ErrorKind::Internal,
+                    format!("Nothing was restarted. Farhelm {why}. Try again."),
+                )
+            })?
+            .map(|root| (root.pid, root.start));
+        let alive = alive_pid.is_some();
+        refuse_unconsented_stop(alive, stop_if_running, entry)?;
+        Ok(Self {
+            entry,
+            stop_if_running,
+            alive,
+            root,
+            kept_identity,
+        })
+    }
 }
 
 /// Inputs that travel together across the supervisor-owned relaunch task.
@@ -14374,103 +14433,7 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Relaunch a session's agent in place — R-8NVQA's restart, PLAN_M3.md
-    /// item 9. The only relaunch mechanism there is: the resume offered
-    /// when opening an interrupted session lands here too.
-    ///
-    /// ## Serialization
-    ///
-    /// The whole operation runs under this session's LIFECYCLE CLAIM
-    /// ([`Supervisor::lifecycle_locks`]), which stop and delete take too.
-    /// Without it, two restarts of one session interleave into a genuinely
-    /// dangerous shape rather than a merely untidy one: both recheck
-    /// liveness before either has stopped anything, both conclude "not
-    /// running", and the second one's kill sweep — which is keyed on the
-    /// session's environment marker, not on a pid — reaps the agent the
-    /// FIRST one just launched, with no consent asked for killing it. The
-    /// claim makes that sequence unconstructible, and makes restart-vs-stop
-    /// and restart-vs-delete resolve to exactly one winner with the loser
-    /// getting an honest answer instead of a half-torn-down session.
-    ///
-    /// ## What it refuses, and when
-    ///
-    /// Every refusal below runs before ANY of this operation's side effects
-    /// — before the stop, before the sweep, before the generation — so a
-    /// restart refused for one of these reasons leaves the session exactly
-    /// as it was, stop annotation included. That is deliberately not the
-    /// same claim as "nothing can fail after a change": a restart that gets
-    /// past these and then fails has stopped an agent, and item 4's
-    /// annotation promise is kept there by restoring the previous outcome
-    /// (`SessionStore::abort_relaunch`), not by nothing having happened.
-    ///
-    /// - **A failed report read** still being retried may supersede the
-    ///   stored conversation. Only a named target bypasses this wait.
-    /// - **The CURRENT offer**, recomputed here rather than trusted from
-    ///   the client's cached `SessionInfo`: capture can make a session
-    ///   resumable, or a failed check unresumable, asynchronously, so the
-    ///   offer the user was shown may already be stale. Anything but
-    ///   `Resume` is a `Conflict` naming the reason NOW, which is
-    ///   what lets a client refresh and re-present rather than retry blindly
-    ///   (`ControlMsg::RestartSession`'s staleness contract). The check is
-    ///   made ATOMIC with the relaunch by the capture pass being awaited —
-    ///   a new reconciliation of reported rows — and by the
-    ///   generation claim being conditional on the same two fields the
-    ///   validation read (`SessionStore::begin_relaunch`).
-    /// - **A vanished or repointed working directory**, named in the error.
-    ///   Existence uses the same check and wording a create uses
-    ///   (`ensure_cwd_usable`); identity additionally requires the path to
-    ///   still resolve to what it resolved to at create
-    ///   (`ensure_cwd_identity`), so a symlink repointed between launches
-    ///   cannot silently relaunch a permissive agent somewhere else. The
-    ///   RESOLVED path is then what the relaunch is aimed at, rather than
-    ///   the session's own spelling of it — otherwise the same link could
-    ///   simply be repointed again between this check and the host start.
-    /// - **A working agent without explicit consent.** Liveness is
-    ///   RE-probed through the terminal here and the activity reading taken
-    ///   now; the client's `status` is only ever a hint about whether to
-    ///   show a confirm dialog, never the authorization to skip it (see
-    ///   `stop_if_running`'s wire docs). Only a live agent reading working
-    ///   needs consent (R-ZHVGQ). A run not yet
-    ///   sampled reads working, so a restart right after a launch asks:
-    ///   an agent that has just started is usually busy starting. A row
-    ///   with no terminal to probe, including an ambiguous create, reads
-    ///   unknown and restarts without consent.
-    ///
-    /// ## What it does, in order
-    ///
-    /// 1. Stops the agent through the SHARED stop lifecycle
-    ///    ([`stop_live_agent`]) when it is alive and the user consented, or
-    ///    otherwise reaps the prior run directly. Confirmed containment or
-    ///    the portable fallback ends its descendants within the cleanup
-    ///    guarantee BEFORE the new launch, never alongside it (R-6EZDQ:
-    ///    Restart reaps leftover descendants before relaunching, within the
-    ///    containment limits).
-    /// 2. Chooses what to run, now that nothing of the old run can still
-    ///    write: the resume command, or, when R-KFY26 calls for a fresh
-    ///    Claude start, the start command prepared before the stop
-    ///    (`agent_kind::unsaved_conversation_check`).
-    /// 3. Hands off to [`Supervisor::relaunch`] for everything destructive,
-    ///    on a supervisor-owned task: from the generation claim through
-    ///    republication, the span must not be cancellable by the connection
-    ///    that asked for it (see that method's docs).
-    ///
-    /// Restart resumes, except for that fresh Claude start (step 2): a session
-    /// whose CURRENT offer is not `Resume` is refused before anything is
-    /// stopped (see [`relaunch_argv`]). The captured conversation identity is
-    /// RETAINED across the relaunch; [`SessionStore::begin_relaunch`] says why.
-    ///
-    /// A replacement launch makes this Restart with. It is validated as a
-    /// create would validate it, and checked against the session's stored
-    /// launch and current durable offer, before this operation stops the
-    /// old process.
-    ///
-    /// `expected_launch`, when set, is the stored launch the requester's
-    /// user approved (an agent's restart card; see
-    /// `ControlMsg::RestartSession::expected_launch`). Any other stored
-    /// launch refuses the restart with `Conflict` before anything is
-    /// stopped. It is compared under the lifecycle claim, which every
-    /// Restart with also takes, so none can land between the comparison and
-    /// the relaunch.
+    /// Tests use this for a single session's Restart that names no conversation.
     #[cfg(test)]
     pub(crate) async fn restart_session(
         self: &Arc<Self>,
@@ -14493,12 +14456,28 @@ impl Supervisor {
         .await
     }
 
-    /// Restart with a user-selected target, without treating it as captured identity.
+    /// Restart the agent in this session, including Resume after interruption (R-8NVQA).
     ///
-    /// Naming the conversation bypasses this session’s automatic resume offer and the wait
-    /// for a newer hook report. Codex (Farhelm) still needs a current capture of the named
-    /// target and a matching goal decision (R-KA324). Launch compatibility, lifecycle
-    /// ownership, stop consent and directory identity still apply.
+    /// Check an edited launch as for Create before looking up the session. Hold the
+    /// lifecycle claim from admission through the reply. Otherwise a second Restart
+    /// could check consent on one run and sweep the first Restart's new agent. The
+    /// same claim keeps Stop, Delete and edits out after we check the launch the
+    /// user approved for an agent request (`expected_launch`, R-QK3AE).
+    ///
+    /// Reconcile reports and save chat settings before deciding from durable state.
+    /// Naming a conversation bypasses the ordinary offer and failed-read wait
+    /// (R-RG0ME). It never counts as a capture. A chat continues in
+    /// [`Self::restart_direct_session`], including the Codex goal checks (R-KA324).
+    ///
+    /// For a terminal, prepare the commands and verify the folder and resume target
+    /// before inspecting the old agent. Check consent on both sides of settling
+    /// earlier starts. Stop the agent, leaving its host for history and its tabs
+    /// running. Only now can we tell whether Claude saved its conversation. Choose
+    /// the command, collect scrollback, then hand the claim to [`Self::relaunch`].
+    /// Failure here can leave a stopped agent with no new launch recorded.
+    ///
+    /// `handle_restart_session` runs this sequence on its mutation task
+    /// (R-S6GA7), including the stop before the terminal task is spawned.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn restart_session_named(
         self: &Arc<Self>,
@@ -14526,106 +14505,9 @@ impl Supervisor {
                 .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))?;
             ensure_named_restart_resumes(launch)?;
         }
-        // R1.1: directory admission is taken BEFORE the lifecycle claim —
-        // every create takes intent → directory → lifecycle, so a restart
-        // that claimed lifecycle first could cycle against a restricted
-        // create holding the parent's claim while waiting for the
-        // directory mutex. The admission is held through the pending-
-        // archive/unresolved-plan check and the durable revalidation
-        // below, then released BEFORE any terminal work: no host start or
-        // process sweep ever runs under it.
-        let directory_admission = self.working_copy_operations.lock().await;
-        // Taken SECOND, and released only when the whole restart is done —
-        // including the republication. See the lock-order table in the
-        // `Supervisor` struct's docs.
-        let lifecycle = self.lifecycle_locks.claim(session_id).await;
-        // A sealed environment starts no new run, including of the session
-        // whose post-seal teardown failed and left its row behind.
-        self.refuse_when_sealed()?;
-        // No gap between the admission-time check and the claim it guards
-        // (R1.1): a checkout whose registry row carries unresolved archive
-        // state, or whose fresh-create plan was never accepted, must not be
-        // restarted into. The archived directory's source name is about to
-        // be vacated — a restart there would spawn an agent into a path
-        // recovery still owns — and an ambiguous planned directory was
-        // never accepted at all (the retained-refusal contract: the user
-        // deletes the session; nothing relaunches).
-        for row in self
-            .store
-            .member_working_copies_all(session_id)
-            .await
-            .context("reading the session's working-copy registry row for restart")?
-        {
-            match row.allocation_state {
-                crate::working_copies::AllocationState::ArchivePending => {
-                    return Err(anyhow::anyhow!(
-                        "this session's checkout has an unresolved archive in progress; \
-                         restart is refused until the archive is resolved (delete the \
-                         session to finish it)"
-                    ));
-                }
-                crate::working_copies::AllocationState::Planned => {
-                    return Err(anyhow::anyhow!(
-                        "this session's checkout was never accepted — its plan is unresolved \
-                         and retained as evidence; restart is refused. Delete the session to \
-                         retire the plan"
-                    ));
-                }
-                _ => {}
-            }
-        }
-        // Only the original fresh session needs Ready. A borrower may
-        // explicitly use incomplete contents, but cannot inherit authority
-        // to rerun their preparation. Independent session provenance also
-        // makes a missing registry record a refusal here.
-        if let Some(origin) = self.store.origin_working_copy(session_id).await? {
-            let cwd = origin
-                .canonical_path
-                .as_deref()
-                .context("managed checkout has no accepted directory")?;
-            // Unlike a retried create, Restart can only reuse an existing
-            // checkout. Check the leaf first so a missing drive and an empty
-            // mount point give the same advice. Never follow a replacement link.
-            if std::fs::symlink_metadata(cwd)
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-            {
-                anyhow::bail!(
-                    "The checkout folder {cwd} no longer exists. If you moved it, move it back, or use Clone in the app to start in a new checkout."
-                );
-            }
-            let state_path = crate::launch::preparation_state_path(&self.state_dir, &origin.id);
-            let state = crate::launch::read_preparation_state(&state_path, &origin.id)?;
-            anyhow::ensure!(
-                state.is_some_and(|record| record.state == crate::launch::PreparationState::Ready),
-                "The checkout folder {cwd} is not ready. Restart will not repeat checkout setup. Use Clone in the app to start in a new checkout."
-            );
-            self.recover_checkout_destination(&origin, cwd)?;
-        }
-        // The row/membership revalidation is done; the admission's job
-        // here is over, and the slow relaunch runs WITHOUT it.
-        drop(directory_admission);
-        if !self.may_record() {
-            // A supervisor with no standing to write cannot open a launch
-            // generation, and launching without one is precisely the state
-            // item 2's ordering rule exists to make impossible.
-            return Err(RequestError::new(
-                ErrorKind::Internal,
-                "this supervisor is not recording session state (it does not hold the state \
-                 directory's claim, or it could not read this host's boot id), so it will not \
-                 relaunch a session it cannot durably account for",
-            )
-            .into());
-        }
-        // Decision-time reconciliation: Restart is about to
-        // validate the session's offer, and a
-        // pass that began before this request cannot answer for it — a
-        // sweep still in flight may be one commit away from changing that
-        // offer, and validating against the pre-commit answer is the
-        // staleness this whole contract exists to exclude. A restart is a
-        // rare, user-initiated operation; waiting out report reconciliation
-        // is free. That includes waiting for a report drain already running
-        // rather than skipping it like a contended timer pass: a report waiting on
-        // disk may name the conversation this restart must resume.
+        let lifecycle = self.admit_restart(session_id).await?;
+        // A report on disk can change the offer. Wait for any pass already
+        // in flight and drain again so we don't decide on the previous target.
         self.capture_pass(true).await;
         // Sample before reading the stored conversation. If another drain
         // commits a newer target and clears the retry between the two, we
@@ -14722,104 +14604,19 @@ impl Supervisor {
             )
             .into());
         }
-        // A directly integrated agent whose current run is known to continue
-        // no conversation is not offered Restart (R-3XDE5), as the listing
-        // says (`status::entry_restart_offer`). Every Restart of the same
-        // launch, plain or with, named or not, runs as a Restart
-        // (`DirectStart::restart`), which that agent fails the same way, so
-        // each is refused here, before anything stops; a named one too,
-        // though it skips the offer checks below (R-RG0ME). A different
-        // launch can still resume the kept capture (R-2S4A6). Without a
-        // named conversation it must pass the mismatch check (R-BPTZ2).
-        if restart_with
-            .as_ref()
-            .is_none_or(|launch| *launch == entry.info.launch)
-            && super::status::continues_no_conversation(&entry)
-        {
-            return Err(RequestError::new(
-                ErrorKind::Conflict,
-                direct_agents::continues_none_refusal(snapshot.captured_conversation.as_deref()),
-            )
-            .into());
-        }
-        // A report put back by the drain may replace the stored target, or
-        // make one ready that isn't yet (Grok). Waiting can't fix an invalid
-        // replacement or a launch without reporting or a resume command.
-        // Keep the usual order of refusals outside the retry window.
-        let waiting_for_report = retrying_read
-            && matches!(
-                snapshot.restart_offer,
-                RestartOffer::Resume | RestartOffer::NotCaptured
-            );
-        // Only for a conversation that WAS captured but cannot be resumed
-        // (an unattributed legacy Codex identity, a record that went
-        // missing). With nothing captured, the refusal below explains
-        // a known tracking skip or gives the usual timing. Direct agents
-        // point to Restart with instead (R-C34JG). Other offers, such
-        // as a missing resume command, have their own reasons.
-        if named_start.is_none()
-            && !waiting_for_report
-            && let Some(refusal) = crate::agent_kind::unverified_resume_refusal(snapshot.kind)
-            && snapshot.restart_offer == RestartOffer::NotCaptured
-            && snapshot.captured_conversation.is_some()
-        {
-            let advice = super::notifications::resume_recovery_advice(&entry.info.launch);
-            return Err(
-                RequestError::new(ErrorKind::Conflict, format!("{refusal} {advice}")).into(),
-            );
-        }
-        // Both unnamed forms need this before the offer's generic reason.
-        // A direct agent can have named a conversation without ever getting
-        // far enough through catch-up for us to save it (R-K32D7).
-        if named_start.is_none()
-            && let Some(reason) =
-                direct_agents::unsaved_conversation_refusal(&entry, reading.as_ref(), &snapshot)
-        {
-            return Err(RequestError::new(ErrorKind::Conflict, reason).into());
-        }
-        if let Some(launch) = &restart_with
-            && let Some(reason) = restart_with_refusal(&entry.info.launch, launch)
-        {
-            return Err(RequestError::new(ErrorKind::Conflict, reason).into());
-        }
-        if waiting_for_report {
-            let mut message = String::from(
-                "Farhelm couldn't check which conversation this agent is in and is still \
-                 trying, so nothing was stopped. Try again in a minute.",
-            );
-            if entry
-                .info
-                .launch
-                .agent_selection()
-                .is_some_and(|selection| selection.harness.offers_named_conversation())
-            {
-                message.push_str(
-                    " To resume a specific conversation now, specify it in the app's Restart with… form.",
-                );
-            }
-            return Err(RequestError::new(ErrorKind::Conflict, message).into());
-        }
-        // Whether the agent is gone for good, so a reporting agent's refusal
-        // can say the conversation was never captured (for Grok Build 2.x,
-        // that no saved one was found) rather than when it normally is (a
-        // directly integrated agent's remaining reasons need no timing).
-        let ended = matches!(
-            *entry.run.outcome.lock().expect("outcome mutex poisoned"),
-            LastOutcome::Exited { .. } | LastOutcome::Interrupted | LastOutcome::Error { .. }
-        );
+        Self::check_restart_conversation(
+            &entry,
+            &snapshot,
+            reading.as_ref(),
+            restart_with.as_ref(),
+            named_start.is_some(),
+            retrying_read,
+        )?;
+
         let direct = runs_direct(entry.snapshot.kind)
             || restart_with
                 .as_ref()
                 .is_some_and(|launch| runs_direct(launch.agent_kind()));
-        if named_start.is_none()
-            && let Some(reason) = snapshot.unavailable_reason(ended)
-        {
-            return Err(RequestError::new(
-                ErrorKind::Conflict,
-                format!("This session cannot be restarted. {reason}."),
-            )
-            .into());
-        }
         // A directly integrated agent restarts into a fresh agent host with
         // its transcript carried over, resuming over its protocol.
         if direct {
@@ -14923,231 +14720,26 @@ impl Supervisor {
             .await?
             .unwrap_or_else(|| entry.info.cwd.clone());
 
-        // Liveness as it is NOW, from the terminal rather than from anything
-        // a client cached. A probe that FAILS is not read as "not running":
-        // that would be the one direction that can kill nothing and relaunch
-        // beside a live agent.
-        let alive_pid = match entry.terminal.as_ref() {
-            Some(terminal) => terminal
-                .probe()
-                .context("rechecking whether this session's agent is still running")?
-                .live_pid(),
-            None => None,
-        };
-        // Capture the process identity before recording the stop intent.
-        // That write and the subsequent sweep may outlive the original
-        // process; the root is the host's child as pinned at adoption
-        // (`HostTerminal::sweep_root`), so a recycled pid cannot become it.
-        let alive_identity = match (alive_pid, entry.terminal.as_ref()) {
-            (Some(pid), Some(terminal)) => terminal.sweep_root(pid).map_err(|error| {
-                RequestError::new(ErrorKind::Internal, format!("not restarting: {error:#}"))
-            })?,
-            (None, _) | (_, None) => None,
-        };
-        // With no live agent, a host killed outright may have left its
-        // pinned child running (it ignored the hangup), which only a root
-        // reaches on a launch with no confirmed scope
-        // (`HostTerminal::leftover_child_root`). Rooted into the leftover
-        // reap below so the new agent never starts beside it; a process
-        // table that cannot be read refuses before anything is touched.
-        let leftover_identity = match (alive_pid, entry.terminal.as_ref()) {
-            (None, Some(terminal)) => terminal.leftover_child_root().map_err(|error| {
-                RequestError::new(ErrorKind::Internal, format!("not restarting: {error:#}"))
-            })?,
-            (Some(_), _) | (_, None) => None,
-        };
-        // A session a failed create kept has no terminal, only the agent
-        // process that create could not confirm gone
-        // (`RunCells::leftover_child`): the same kind of leftover, reaped
-        // with the same refusal.
-        let kept_identity = entry
-            .run
-            .leftover_child_root()
-            .map_err(|why| {
-                RequestError::new(
-                    ErrorKind::Internal,
-                    format!("Nothing was restarted. Farhelm {why}. Try again."),
-                )
-            })?
-            .map(|root| (root.pid, root.start));
-        // Asked first, before anything below touches a process, so that a
-        // refusal in the common case changes nothing; asked again after the
-        // settle, which can take seconds (see `refuse_unconsented_stop`).
-        refuse_unconsented_stop(alive_pid.is_some(), stop_if_running, &entry)?;
+        let agent = TerminalAgentToStop::inspect(&entry, stop_if_running)?;
         self.check_restart_version(executable_launch, &argv, &launch_cwd)
             .await?;
         self.check_restart_scope(session_id, entry.generation)
             .await?;
-        // A host start an earlier request (or supervisor) left behind can
-        // still start an agent nothing below would reach: settled here, under
-        // the claim and before anything is stopped, and any program found
-        // running in such a host is rooted into the stop (or the leftover
-        // reap) below, before the new launch (`host_restart`,
-        // "settle_outstanding_launches"). Refused when one cannot be settled,
-        // with nothing stopped.
-        // Every new launch goes to a new terminal host. A session with no
-        // terminal is settled too: a host start an earlier Restart left (one
-        // that failed definitively keeps the row as it was) would otherwise
-        // go unseen.
-        let outstanding = self.settle_outstanding_launches(&entry).await?;
-        // No terminal to probe is not proof of no agent: an ambiguous create
-        // (`terminal_less_launch_may_be_live`) may have left one running.
-        // Restart no longer asks about it, though. Its status reads unknown,
-        // and an unknown-status agent restarts without consent (R-ZHVGQ),
-        // so the else-branch below reaps whatever
-        // carries this session's marker either way. Delete still treats
-        // that row as possibly alive; see `still_alive_for_delete`.
-        // The settle above may have waited seconds on an earlier start's
-        // first stage or host, and the agent may have started working
-        // meanwhile (its input is not held by the lifecycle claim), so the
-        // reading the early check used is stale. Asked again right before
-        // the stop. A refusal here leaves what the settle did: first stages
-        // ended and records of starts that left nothing removed, which are
-        // strays either way; the programs it found running are not swept.
-        refuse_unconsented_stop(alive_pid.is_some(), stop_if_running, &entry)?;
-        if alive_pid.is_some() {
-            let roots = alive_identity.into_iter().chain(outstanding.roots);
-            if let Err(failure) = stop_live_agent(self, session_id, &entry, roots).await {
-                match failure {
-                    // The tree IS stopped and only the bookkeeping is
-                    // behind — and the outcome it failed to write is one
-                    // this restart is about to replace with a new
-                    // generation anyway. Proceeding is strictly better
-                    // than refusing a restart whose only casualty is a
-                    // record about to be overwritten.
-                    StopFailure::UnrecordedOutcome(e) => warn!(
-                        session = %session_id, error = %format!("{e:#}"),
-                        "could not record the stop that preceded this restart; the relaunch's \
-                         own generation replaces that record regardless"
-                    ),
-                    // Nothing was killed, or the sweep could not confirm
-                    // it: relaunching now would risk exactly the
-                    // "alongside, not after" the SPEC forbids.
-                    failure => {
-                        return Err(RequestError::new(
-                            ErrorKind::Internal,
-                            failure.message(CleanupAction::Restart),
-                        )
-                        .into());
-                    }
-                }
-            }
-        } else {
-            // R-KSHJ6: an agent exiting on its own does not trigger a hunt
-            // for daemonized survivors — the session's next restart does.
-            // This is that hunt, and it runs before the new launch rather
-            // than beside it. The PRIOR run's scope (`entry.scope`, still
-            // the pre-relaunch generation's here) is what those survivors
-            // would be in — a scope outlives its main process for exactly
-            // as long as something it spawned is still alive.
-            // `AgentOnly` for the same reason `stop_live_agent` uses it:
-            // R-RS0C3 says restart touches the agent terminal only, so a
-            // hunt for the PRIOR run's survivors must not reap a tab's
-            // shell that has been happily running across the restart.
-            // The programs of earlier host starts the settle above found
-            // running are rooted into the same sweep, and so is a pinned
-            // child that outlived its host (`leftover_identity` above) or a
-            // failed create's rollback (`kept_identity`). An unconfirmed
-            // reap refuses: relaunching while the prior scope may still hold
-            // survivors is the "alongside" R-6EZDQ forbids.
-            let reaped = reap_process_tree(
-                &self.seams.scopes,
-                ScopeUnits::recorded(entry.scope.clone()),
-                leftover_identity
-                    .into_iter()
-                    .chain(kept_identity)
-                    .chain(outstanding.roots),
-                session_id,
-                &SweepTarget::AgentOnly,
-            )
-            .await;
-            self.notify_podman_cleanup(&entry, Reaped::from_result(&reaped))
-                .await;
-            reaped.map_err(|error| {
-                anyhow::Error::msg(cleanup_failure(&error, CleanupAction::Restart))
-            })?;
-        }
-        host_restart::retire_gone_launch_records(outstanding.gone_current_records).await;
+        let (highest, kept_later) = self
+            .settle_and_stop_terminal_agent(session_id, agent)
+            .await?;
 
         if let Some(stopped) = self.seams.faults.restart_stopped() {
             stopped();
         }
-        // Claude's report of a finished turn can still be a file on disk that
-        // no pass has picked up. Apply it now that the old run can write no
-        // more: the relaunch discards what is left of the old run's reports,
-        // and a missed first turn would start the conversation over (R-31KTP).
-        // Only for a Restart whose transcript check decides that. One that
-        // names its conversation, say, gains nothing from the pass, and a
-        // report of another conversation would make the relaunch refuse it.
-        if fresh_start.is_some() {
-            self.capture_pass(true).await;
-        }
-        // The agent may have finished a turn since `snapshot` was read, and
-        // for Claude that rewrites the stored conversation (R-MY1TD). Take the
-        // new form over: the relaunch compares the capture with the one read
-        // here, and would refuse, with the agent already stopped, although the
-        // conversation is the same. The transcript check goes by the new form
-        // too, so a turn finished this late still counts (R-KFY26). Another
-        // conversation is not taken over, and the relaunch refuses it.
-        let mut fresh_start = fresh_start;
-        let captured = self
-            .store
-            .session(session_id)
-            .await?
-            .and_then(|row| row.captured_conversation);
-        if crate::agent_kind::restates_conversation(
-            snapshot.kind,
-            snapshot.captured_conversation.as_deref(),
-            captured.as_deref(),
-        ) {
-            snapshot.captured_conversation = captured;
-            fresh_start = fresh_start.and_then(|(_, fresh)| {
-                let transcript = crate::agent_kind::unsaved_conversation_check(
-                    snapshot.kind,
-                    snapshot.captured_conversation.as_deref(),
-                )?;
-                Some((transcript, fresh))
-            });
-        }
-        // Decided only now that the old agent's process tree is gone: nothing
-        // can create the transcript any more, so the answer is final, and a
-        // prompt Claude saved at the last moment is resumed. Never a refusal,
-        // so the rule that refusals come before the stop still holds. Only a
-        // missing file starts fresh (R-KFY26). `relaunch` stores the
-        // notification that names the conversation as soon as it has cleared
-        // the capture (R-2Q321); this line is what is left of the ID if the
-        // supervisor dies before that.
-        let (argv, phase) = match fresh_start {
-            Some((transcript, fresh))
-                if !crate::agent_kind::conversation_saved(&transcript).await =>
-            {
-                info!(
-                    session = %session_id,
-                    conversation = snapshot
-                        .captured_conversation
-                        .as_deref()
-                        .and_then(crate::agent_kind::claude::session_id),
-                    "restarting with the start command: found no saved copy of the conversation"
-                );
-                (fresh, crate::agent_kind::LaunchPhase::Start)
-            }
-            _ => (argv, crate::agent_kind::LaunchPhase::Resume),
-        };
-
-        // A new host starts from the previous terminal's history, read here,
-        // after the stop and before the generation is claimed, so that a
-        // crash or an orderly stop while it is read leaves the session as it
-        // was (`host_restart`, "restart_seed").
+        let (argv, phase) = self
+            .restart_command_after_stop(session_id, &mut snapshot, argv, fresh_start)
+            .await?;
         let seed = match entry.terminal.as_ref() {
             Some(old) => Some(self.restart_seed(session_id, old).await?),
             None => None,
         };
 
-        // Everything from here on is destructive, and runs on a task this
-        // SUPERVISOR owns rather than the connection's. See
-        // `Supervisor::relaunch` for why cancellation must not reach it;
-        // awaiting the handle is itself cancellable, so a client that
-        // disconnects mid-restart loses only its reply.
         let sup = Arc::clone(self);
         let entry_for_task = Arc::clone(&entry);
         // Asset-backed reporters must be usable before the transaction chooses
@@ -15205,8 +14797,8 @@ impl Supervisor {
                 &entry_for_task,
                 &snapshot,
                 RelaunchPlan {
-                    highest: outstanding.highest,
-                    kept_later: outstanding.kept_later,
+                    highest,
+                    kept_later,
                     setup_persistent_hooks: setup_persistent_hooks.allows(snapshot.kind),
                     extra_instructions,
                     clear_capture,
@@ -15228,9 +14820,321 @@ impl Supervisor {
         }
     }
 
-    /// The destructive half of [`Supervisor::restart_session`]: open the
-    /// new launch generation, take the session off the map, relaunch, and
-    /// republish — or put everything back.
+    /// Refuse a sealed environment or unresolved checkout before touching the agent.
+    ///
+    /// A retried create can hold directory admission while waiting for this
+    /// session's lifecycle claim. Taking the claim first here could deadlock.
+    /// Keep directory admission through checkout revalidation (R-TNJT3, R-FRD6K)
+    /// but release it before process work. Only the lifecycle claim travels
+    /// with the Restart.
+    async fn admit_restart(&self, session_id: &str) -> anyhow::Result<KeyedGuard> {
+        let directory_admission = self.working_copy_operations.lock().await;
+        let lifecycle = self.lifecycle_locks.claim(session_id).await;
+        // A sealed environment starts no new run, including of the session
+        // whose post-seal teardown failed and left its row behind.
+        self.refuse_when_sealed()?;
+        // An archive may still vacate this path. A planned directory was
+        // never accepted at all. Restart may use neither.
+        for row in self
+            .store
+            .member_working_copies_all(session_id)
+            .await
+            .context("reading the session's working-copy registry row for restart")?
+        {
+            match row.allocation_state {
+                crate::working_copies::AllocationState::ArchivePending => {
+                    return Err(anyhow::anyhow!(
+                        "this session's checkout has an unresolved archive in progress; \
+                         restart is refused until the archive is resolved (delete the \
+                         session to finish it)"
+                    ));
+                }
+                crate::working_copies::AllocationState::Planned => {
+                    return Err(anyhow::anyhow!(
+                        "this session's checkout was never accepted — its plan is unresolved \
+                         and retained as evidence; restart is refused. Delete the session to \
+                         retire the plan"
+                    ));
+                }
+                _ => {}
+            }
+        }
+        // Only the original fresh session needs Ready. A borrower may
+        // explicitly use incomplete contents, but cannot inherit authority
+        // to rerun their preparation. Independent session provenance also
+        // makes a missing registry record a refusal here.
+        if let Some(origin) = self.store.origin_working_copy(session_id).await? {
+            let cwd = origin
+                .canonical_path
+                .as_deref()
+                .context("managed checkout has no accepted directory")?;
+            // Unlike a retried create, Restart can only reuse an existing
+            // checkout. Check the leaf first so a missing drive and an empty
+            // mount point give the same advice. Never follow a replacement link.
+            if std::fs::symlink_metadata(cwd)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                anyhow::bail!(
+                    "The checkout folder {cwd} no longer exists. If you moved it, move it back, or use Clone in the app to start in a new checkout."
+                );
+            }
+            let state_path = crate::launch::preparation_state_path(&self.state_dir, &origin.id);
+            let state = crate::launch::read_preparation_state(&state_path, &origin.id)?;
+            anyhow::ensure!(
+                state.is_some_and(|record| record.state == crate::launch::PreparationState::Ready),
+                "The checkout folder {cwd} is not ready. Restart will not repeat checkout setup. Use Clone in the app to start in a new checkout."
+            );
+            self.recover_checkout_destination(&origin, cwd)?;
+        }
+        drop(directory_admission);
+        if !self.may_record() {
+            // A launch needs a durable generation even when the session already exists.
+            return Err(RequestError::new(
+                ErrorKind::Internal,
+                "this supervisor is not recording session state (it does not hold the state \
+                 directory's claim, or it could not read this host's boot id), so it will not \
+                 relaunch a session it cannot durably account for",
+            )
+            .into());
+        }
+        Ok(lifecycle)
+    }
+
+    /// Check the requested conversation against the durable offer without changing it.
+    ///
+    /// The first refusal is what the user sees (R-8J5JV, R-C34JG). Keep the
+    /// caller's retry sample from before the store read and its chat reading from
+    /// the bulk check. A later sample could describe a different conversation.
+    fn check_restart_conversation(
+        entry: &SessionEntry,
+        snapshot: &SessionSnapshot,
+        reading: Option<&crate::direct_agent::runtime::DirectReading>,
+        restart_with: Option<&SessionLaunch>,
+        named: bool,
+        retrying_read: bool,
+    ) -> anyhow::Result<()> {
+        // A run that cannot continue any conversation would fail even with a
+        // name. A different launch can still use the kept capture (R-8J5JV).
+        // An unnamed Restart must still pass the chat's check for a mismatch
+        // with the conversation the run reached (R-BPTZ2).
+        if restart_with.is_none_or(|launch| *launch == entry.info.launch)
+            && super::status::continues_no_conversation(entry)
+        {
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                direct_agents::continues_none_refusal(snapshot.captured_conversation.as_deref()),
+            )
+            .into());
+        }
+        // A report put back by the drain may replace the stored target, or
+        // make one ready that isn't yet (Grok). Waiting can't fix an invalid
+        // replacement or a launch without reporting or a resume command.
+        // Keep the usual order of refusals outside the retry window.
+        let waiting_for_report = retrying_read
+            && matches!(
+                snapshot.restart_offer,
+                RestartOffer::Resume | RestartOffer::NotCaptured
+            );
+        // Only for a conversation that WAS captured but cannot be resumed
+        // (an unattributed legacy Codex identity, a record that went
+        // missing). With nothing captured, the refusal below explains
+        // a known tracking skip or gives the usual timing. Direct agents
+        // point to Restart with instead (R-C34JG). Other offers, such
+        // as a missing resume command, have their own reasons.
+        if !named
+            && !waiting_for_report
+            && let Some(refusal) = crate::agent_kind::unverified_resume_refusal(snapshot.kind)
+            && snapshot.restart_offer == RestartOffer::NotCaptured
+            && snapshot.captured_conversation.is_some()
+        {
+            let advice = super::notifications::resume_recovery_advice(&entry.info.launch);
+            return Err(
+                RequestError::new(ErrorKind::Conflict, format!("{refusal} {advice}")).into(),
+            );
+        }
+        // Both unnamed forms need this before the offer's generic reason.
+        // A direct agent can have named a conversation without ever getting
+        // far enough through catch-up for us to save it (R-K32D7).
+        if !named
+            && let Some(reason) =
+                direct_agents::unsaved_conversation_refusal(entry, reading, snapshot)
+        {
+            return Err(RequestError::new(ErrorKind::Conflict, reason).into());
+        }
+        if let Some(launch) = restart_with
+            && let Some(reason) = restart_with_refusal(&entry.info.launch, launch)
+        {
+            return Err(RequestError::new(ErrorKind::Conflict, reason).into());
+        }
+        if waiting_for_report {
+            let mut message = String::from(
+                "Farhelm couldn't check which conversation this agent is in and is still \
+                 trying, so nothing was stopped. Try again in a minute.",
+            );
+            if entry
+                .info
+                .launch
+                .agent_selection()
+                .is_some_and(|selection| selection.harness.offers_named_conversation())
+            {
+                message.push_str(
+                    " To resume a specific conversation now, specify it in the app's Restart with… form.",
+                );
+            }
+            return Err(RequestError::new(ErrorKind::Conflict, message).into());
+        }
+        // Whether the agent is gone for good, so a reporting agent's refusal
+        // can say the conversation was never captured (for Grok Build 2.x,
+        // that no saved one was found) rather than when it normally is (a
+        // directly integrated agent's remaining reasons need no timing).
+        let ended = matches!(
+            *entry.run.outcome.lock().expect("outcome mutex poisoned"),
+            LastOutcome::Exited { .. } | LastOutcome::Interrupted | LastOutcome::Error { .. }
+        );
+        if !named && let Some(reason) = snapshot.unavailable_reason(ended) {
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                format!("This session cannot be restarted. {reason}."),
+            )
+            .into());
+        }
+        Ok(())
+    }
+
+    /// Fence unfinished starts and sweep only the agent under the lifecycle claim.
+    /// Refuse a new launch unless the sweep confirmed cleanup (R-6EZDQ), even
+    /// for jobs left by an agent that exited on its own (R-KSHJ6). Of the
+    /// stop failures, only a failed outcome write after a confirmed stop
+    /// lets us warn and continue.
+    ///
+    /// Return the highest launch number seen, counting records retired here
+    /// (R-5P8S9), and whether undo must keep a later host discoverable (R-H47Y8).
+    ///
+    /// Settlement can fence starters and remove stale records even on refusal.
+    /// Input remains open while it waits, so check work again using the original
+    /// liveness probe (R-BB0YW). Refusal then spares the programs we found.
+    /// A failed sweep can leave a stop request on record and processes running.
+    async fn settle_and_stop_terminal_agent(
+        &self,
+        session_id: &str,
+        agent: TerminalAgentToStop<'_>,
+    ) -> anyhow::Result<(Option<i64>, bool)> {
+        let TerminalAgentToStop {
+            entry,
+            stop_if_running,
+            alive,
+            root,
+            kept_identity,
+        } = agent;
+        let outstanding = self.settle_outstanding_launches(entry).await?;
+        refuse_unconsented_stop(alive, stop_if_running, entry)?;
+        if alive {
+            let roots = root.into_iter().chain(outstanding.roots);
+            if let Err(failure) = stop_live_agent(self, session_id, entry, roots).await {
+                match failure {
+                    // Only the outcome write failed. The tree is gone and
+                    // the new generation will replace the outcome anyway.
+                    StopFailure::UnrecordedOutcome(e) => warn!(
+                        session = %session_id, error = %format!("{e:#}"),
+                        "could not record the stop that preceded this restart; the relaunch's \
+                         own generation replaces that record regardless"
+                    ),
+                    failure => {
+                        return Err(RequestError::new(
+                            ErrorKind::Internal,
+                            failure.message(CleanupAction::Restart),
+                        )
+                        .into());
+                    }
+                }
+            }
+        } else {
+            // No live terminal doesn't rule out a surviving child or jobs in
+            // the old scope. As in stop_live_agent, spare the tabs (R-9QPBX).
+            let reaped = reap_process_tree(
+                &self.seams.scopes,
+                ScopeUnits::recorded(entry.scope.clone()),
+                root.into_iter()
+                    .chain(kept_identity)
+                    .chain(outstanding.roots),
+                session_id,
+                &SweepTarget::AgentOnly,
+            )
+            .await;
+            self.notify_podman_cleanup(entry, Reaped::from_result(&reaped))
+                .await;
+            reaped.map_err(|error| {
+                anyhow::Error::msg(cleanup_failure(&error, CleanupAction::Restart))
+            })?;
+        }
+        host_restart::retire_gone_launch_records(outstanding.gone_current_records).await;
+        Ok((outstanding.highest, outstanding.kept_later))
+    }
+
+    /// Choose between the prepared commands after the last possible save and
+    /// before reading history (R-31KTP). Only a missing transcript can select
+    /// a fresh start (R-KFY26).
+    ///
+    /// Re-read the capture even for a named Restart. A store error stops us
+    /// here with the old agent gone. Take over a rewrite of the same conversation
+    /// for both the transcript check and the generation claim (R-8G7M0). Leave
+    /// any other change for the claim to reject.
+    async fn restart_command_after_stop(
+        &self,
+        session_id: &str,
+        snapshot: &mut SessionSnapshot,
+        argv: Vec<String>,
+        mut fresh_start: Option<(PathBuf, Vec<String>)>,
+    ) -> anyhow::Result<(Vec<String>, crate::agent_kind::LaunchPhase)> {
+        // A finished turn can still be waiting on disk. Drain only if it
+        // could rule out a fresh start. Otherwise pulling in a different
+        // conversation here could needlessly refuse a named Restart.
+        if fresh_start.is_some() {
+            self.capture_pass(true).await;
+        }
+        let captured = self
+            .store
+            .session(session_id)
+            .await?
+            .and_then(|row| row.captured_conversation);
+        if crate::agent_kind::restates_conversation(
+            snapshot.kind,
+            snapshot.captured_conversation.as_deref(),
+            captured.as_deref(),
+        ) {
+            snapshot.captured_conversation = captured;
+            fresh_start = fresh_start.and_then(|(_, fresh)| {
+                let transcript = crate::agent_kind::unsaved_conversation_check(
+                    snapshot.kind,
+                    snapshot.captured_conversation.as_deref(),
+                )?;
+                Some((transcript, fresh))
+            });
+        }
+        // Log the ID before clearing it in case the supervisor dies before
+        // the separate notification write (R-NEB0H).
+        let (argv, phase) = match fresh_start {
+            Some((transcript, fresh))
+                if !crate::agent_kind::conversation_saved(&transcript).await =>
+            {
+                info!(
+                    session = %session_id,
+                    conversation = snapshot
+                        .captured_conversation
+                        .as_deref()
+                        .and_then(crate::agent_kind::claude::session_id),
+                    "restarting with the start command: found no saved copy of the conversation"
+                );
+                (fresh, crate::agent_kind::LaunchPhase::Start)
+            }
+            _ => (argv, crate::agent_kind::LaunchPhase::Resume),
+        };
+        Ok((argv, phase))
+    }
+
+    /// Record the next terminal launch for [`Self::restart_session_named`].
+    /// Publish it or, on definitive failure, try to restore the previous
+    /// record and terminal. The previous agent has already stopped.
     ///
     /// ## Why this runs on a supervisor-owned task
     ///
@@ -18308,7 +18212,7 @@ impl Supervisor {
     ///
     /// ## It takes NO lifecycle claim, deliberately
     ///
-    /// Unlike every neighbouring session operation. `restart_session`
+    /// Unlike every neighbouring session operation. `restart_session_named`
     /// holds a session's lifecycle claim for the WHOLE restart, and
     /// Claude's hook fires at the new agent process's startup — squarely
     /// inside that window. Waiting on the claim would queue the report
@@ -24201,6 +24105,65 @@ pub(crate) mod tests {
                 "the {quiet:?} agent was stopped and relaunched"
             );
         }
+    }
+
+    /// Once the sweep succeeds, failure to record the old agent's exit
+    /// must not strand the session. Restart still publishes a live agent
+    /// in the next generation, which replaces the failed outcome anyway.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn a_terminal_restart_continues_after_a_failed_stop_outcome_write() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_seams(
+            state.path(),
+            long_lived_launcher(&state),
+            SupervisorTimeouts::default(),
+            SupervisorSeams {
+                launch_shell: Some("/bin/sh".into()),
+                ..host_seams()
+            },
+        )
+        .await
+        .unwrap();
+        let created = create_resumable_session(&sup, "/tmp", "sleep 300").await;
+        let old = own_agent_host(&sup, &created.id, 0).await;
+        assert!(old.probe().unwrap().live_pid().is_some());
+
+        // The transaction rolls back the trigger's insert. Observe it as
+        // it happens so a Restart skipping the write can't pass this test.
+        let attempted = Arc::new(AtomicBool::new(false));
+        {
+            let conn = sup.store.conn.lock();
+            conn.execute_batch(
+                "CREATE TEMP TABLE stop_attempt (id INTEGER);
+                 CREATE TEMP TRIGGER refuse_outcome BEFORE UPDATE OF outcome_state ON sessions
+                 WHEN OLD.outcome_state = 'stop_requested' AND NEW.outcome_state = 'exited'
+                 BEGIN
+                     INSERT INTO stop_attempt VALUES (1);
+                     SELECT RAISE(FAIL, 'injected outcome failure');
+                 END;",
+            )
+            .unwrap();
+            let seen = Arc::clone(&attempted);
+            conn.update_hook(Some(move |_, _: &str, table: &str, _| {
+                if table == "stop_attempt" {
+                    seen.store(true, Ordering::Relaxed);
+                }
+            }))
+            .unwrap();
+        }
+
+        sup.restart_session(&created.id, true, None, None)
+            .await
+            .unwrap();
+        assert!(
+            attempted.load(Ordering::Relaxed),
+            "stop outcome wasn't attempted"
+        );
+        let new = own_agent_host(&sup, &created.id, 1).await;
+        assert_ne!(new.socket(), old.socket());
+        assert!(new.probe().unwrap().live_pid().is_some());
     }
 
     /// A missing row during Restart used to deselect the session for good.

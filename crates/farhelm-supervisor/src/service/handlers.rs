@@ -10712,8 +10712,8 @@ mod tests {
     /// This is the design's sharpest timing constraint, and it is invisible
     /// in the code — the report path is defined by a lock it does NOT take.
     /// Claude's hook fires at the replacement process's startup, which is
-    /// inside `restart_session`'s claim; a report that waited on that claim
-    /// would queue behind the tail of the very restart that caused it and
+    /// inside `restart_session_named`'s claim. A report that waited on that
+    /// claim would queue behind the tail of the very restart that caused it and
     /// eventually outlive the hook's bounded budget. The hook can retry a
     /// dropped transport, but it cannot recover a report that never gets an
     /// admission reply before its budget expires.
