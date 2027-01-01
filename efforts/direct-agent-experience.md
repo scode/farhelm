@@ -4521,3 +4521,19 @@ Approved 2027-01-01. Following the council's confident recommendation, make a sm
 "waiting" in both waiting-limit refusal messages (count and size limits) so neither contradicts non-retractable Codex
 mid-turn messages, and leave the rare Codex lost-output goal overlap as landed. The effort stays open as is
 (`Leave as is`), with nothing new scheduled yet.
+
+## Review of context-after-compact
+
+[#7537](https://github.com/scode/farhelm/pull/7537/changes),
+[#7538](https://github.com/scode/farhelm/pull/7538/changes), [#7541](https://github.com/scode/farhelm/pull/7541/changes)
+
+Choosing `/compact` in supported Codex (Farhelm) and Claude (Farhelm) chats now compacts the conversation and refreshes
+the context meter with a `~`-marked estimate without an extra model call, while preserving drafts, reconnecting across
+network drops, and leaving Antigravity's own command alone until ACP exposes a structured post-compaction count.
+
+Approved 2027-01-01. Following the council's confident recommendations, plan follow-up work in this effort to accept
+Codex post-compaction estimates on Codex `0.180.0` and later whenever existing checks pass (instead of exact `0.180.0`)
+and to extend and run the local Podman mock-server Claude driver test (`scripts/claude-host-proof/run.py --driver`) with
+a `/compact` and context-summary step. Leave the rare Codex Stop-turn overlap as landed. Separately capture a Near-term
+TODO to reassess how that opt-in local Claude driver test runs (not known to the maintainer, not run by agents, and not
+run automatically in CI). The effort stays open as is (`Leave as is`).
