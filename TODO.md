@@ -88,6 +88,25 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
+- **Accept Codex post-compaction context estimates on Codex 0.180.0 and later, and add a local real-Claude `/compact`
+  integration check.** Follow-up from `context-after-compact` (#7537, #7538, #7541): (1) replace the exact `0.180.0`
+  version pin for Codex post-compaction context estimates with a `>= 0.180.0` SemVer floor while keeping all existing
+  event-order, attribution, and sanity checks, updating `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`,
+  `spec-lore/crates/farhelm-supervisor/src/direct_agent/HISTORY.md`, and `releasing/changelog.d/manual-compact.md`; and
+  (2) extend `scripts/claude-host-proof/run.py --driver` (real pinned Claude Agent SDK + CLI in rootless Podman against
+  the local mock streaming Messages server, zero paid turns) with manual `/compact` and context-summary verification
+  both before and after `/clear` and run it once to verify Farhelm's Claude compaction adapter end to end. From plan
+  `context-after-compact`. Effort: `efforts/direct-agent-experience.md`. Plan:
+  `plans/queue/compact-estimate-followups.md`.
+
+- **Resolve differently spelled template folders on the host in `farhelm agent replace`.** Follow-up from
+  `agent-replace` (#7558, #7560, #7563): when a template passed to `farhelm agent replace` names a folder spelled
+  differently from the session's `cwd` (such as `~/src/proj` or a symlink path), ask the target host whether it resolves
+  to the session's verified canonical folder and accept it when it matches, while continuing to refuse genuinely
+  different or unresolvable folders; also fix the refusal wording so it does not advise passing custom permission flags
+  as CLI flags, and leave the desktop app's **Replace with…** and **Restart with…** dialogs unchanged. From plan
+  `agent-replace`. Plan: `plans/queue/agent-replace-template-folders.md`.
+
 ## Near term
 
 - **Reassess how the opt-in local Claude Podman integration test runs.** `scripts/claude-host-proof/run.py --driver`
