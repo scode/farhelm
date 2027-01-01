@@ -411,8 +411,16 @@ fn live_only_events() -> Vec<DirectAgentOutput> {
                 attachments: vec!["/home/u/.farhelm/uploads/log.txt".into()],
                 recordings: vec![],
                 checkpoint_bytes: 103,
+                wait: None,
             }],
             retracted: Some("prompt-4".into()),
+        },
+        DirectAgentOutput::UnreadUpdated {
+            prompts: vec![UnreadPrompt {
+                prompt_id: "prompt-1".into(),
+                since_ms: Some(1_000),
+                reports_reads: true,
+            }],
         },
         DirectAgentOutput::PendingChanged {
             pending: Some(PendingChange {
@@ -467,6 +475,7 @@ pub(super) fn snapshot() -> DirectAgentOutput {
         pending_permissions: vec![request()],
         pending_questions: vec![question()],
         subagents: subagents(),
+        unread_prompts: Vec::new(),
         queued_prompts: vec![QueuedPrompt {
             prompt_id: "prompt-2".into(),
             synthetic: false,
@@ -474,6 +483,7 @@ pub(super) fn snapshot() -> DirectAgentOutput {
             attachments: vec!["/home/u/.farhelm/uploads/log.txt".into()],
             recordings: vec![],
             checkpoint_bytes: 103,
+            wait: None,
         }],
         pending: None,
         transcript: every_event(),
@@ -609,7 +619,7 @@ fn every_input() -> Vec<DirectAgentInput> {
 /// Every output variant's wire tag, one per variant. The exhaustive match in [`every_output_variant_is_covered`] maps
 /// each variant to its tag, so a new variant fails to compile there until it has one, and its tag must then be listed
 /// here for the fixture check to pass.
-const OUTPUT_TAGS: [&str; 29] = [
+const OUTPUT_TAGS: [&str; 30] = [
     "subagents_updated",
     "snapshot",
     "prompts",
@@ -635,6 +645,7 @@ const OUTPUT_TAGS: [&str; 29] = [
     "exited",
     "phase_changed",
     "queue_updated",
+    "unread_updated",
     "pending_changed",
     "prompt_refused",
     "clear_refused",
@@ -680,6 +691,7 @@ fn every_output_variant_is_covered() {
             DirectAgentOutput::Exited { .. } => "exited",
             DirectAgentOutput::PhaseChanged { .. } => "phase_changed",
             DirectAgentOutput::QueueUpdated { .. } => "queue_updated",
+            DirectAgentOutput::UnreadUpdated { .. } => "unread_updated",
             DirectAgentOutput::PendingChanged { .. } => "pending_changed",
             DirectAgentOutput::PromptRefused { .. } => "prompt_refused",
             DirectAgentOutput::ClearRefused { .. } => "clear_refused",
@@ -814,6 +826,7 @@ fn json_shape_is_pinned() {
         attachments: vec![],
         recordings: vec![],
         checkpoint_bytes: 55,
+        wait: None,
     };
     let update = DirectAgentOutput::QueueUpdated {
         prompts: vec![queued.clone()],
@@ -1691,6 +1704,7 @@ fn the_phase_is_pinned_and_required() {
         pending_permissions: vec![],
         pending_questions: Vec::new(),
         subagents: Subagents::default(),
+        unread_prompts: Vec::new(),
         queued_prompts: vec![],
         pending: None,
         transcript: vec![],
@@ -1732,6 +1746,7 @@ fn the_snapshot_run_is_pinned_and_required() {
         pending_permissions: vec![],
         pending_questions: Vec::new(),
         subagents: Subagents::default(),
+        unread_prompts: Vec::new(),
         queued_prompts: vec![],
         pending: None,
         transcript: vec![],
@@ -2126,6 +2141,7 @@ fn a_prompt_id_is_required_on_a_send_and_bounded_everywhere() {
             attachments: vec![],
             recordings: vec![],
             checkpoint_bytes: queued_prompt_bytes("hi", &[], &[], Some(id)),
+            wait: None,
         };
         let DirectAgentOutput::Snapshot(mut queue) = snapshot() else {
             unreachable!()
@@ -2328,6 +2344,109 @@ fn snapshot_transcript_refuses_a_queue_update() {
     assert!(DirectAgentOutput::decode(&bytes).is_err());
 }
 
+/// Why: the words under a prompt come only from these facts, so their encoding is pinned. An old supervisor's prompt has
+/// no time, and one held for another reason has no wait at all. Neither may turn into a made-up value.
+///
+/// Specified: both waits round-trip with and without a time, an absent wait stays off the wire, and only the current
+/// step makes a listed prompt accepted.
+#[test]
+fn a_listed_prompts_wait_is_pinned() {
+    let prompt = |wait| QueuedPrompt {
+        prompt_id: "p".into(),
+        synthetic: false,
+        text: "next".into(),
+        attachments: vec![],
+        recordings: vec![],
+        checkpoint_bytes: 32,
+        wait,
+    };
+    for (wait, json, accepted) in [
+        (None, "", false),
+        (
+            Some(PromptWait {
+                on: WaitsOn::TurnEnd,
+                since_ms: Some(5),
+            }),
+            r#","wait":{"on":"turn_end","since_ms":5}"#,
+            false,
+        ),
+        (
+            Some(PromptWait {
+                on: WaitsOn::CurrentStep,
+                since_ms: None,
+            }),
+            r#","wait":{"on":"current_step"}"#,
+            true,
+        ),
+    ] {
+        let prompt = prompt(wait);
+        let text = serde_json::to_string(&prompt).unwrap();
+        assert_eq!(
+            text,
+            format!(r#"{{"prompt_id":"p","text":"next","checkpoint_bytes":32{json}}}"#)
+        );
+        assert_eq!(serde_json::from_str::<QueuedPrompt>(&text).unwrap(), prompt);
+        assert_eq!(prompt.accepted(), accepted);
+    }
+}
+
+/// Why: the unread list decides which rows say the agent hasn't picked a prompt up (R-7KWMV, R-77XBE). Replayed from a
+/// transcript it would mark an answered prompt as unread again (R-6A50T).
+///
+/// Specified: 80 distinct prompts are valid, live and in a snapshot. One more, a repeated ID, an empty or oversized ID
+/// or a missing `reports_reads` is refused in both places, and so is the update inside a transcript.
+#[test]
+fn the_unread_list_is_bounded_distinct_and_live_only() {
+    let unread = |id: String| UnreadPrompt {
+        prompt_id: id,
+        since_ms: None,
+        reports_reads: false,
+    };
+    let full: Vec<_> = (0..DIRECT_AGENT_MAX_UNREAD_PROMPTS)
+        .map(|n| unread(format!("p{n}")))
+        .collect();
+    assert_eq!(full.len(), 80);
+    let DirectAgentOutput::Snapshot(inner) = snapshot() else {
+        unreachable!()
+    };
+    let both = |prompts: Vec<UnreadPrompt>| {
+        let mut inner = inner.clone();
+        inner.unread_prompts = prompts.clone();
+        [
+            DirectAgentOutput::Snapshot(inner),
+            DirectAgentOutput::UnreadUpdated { prompts },
+        ]
+    };
+    for message in both(full.clone()) {
+        assert_eq!(
+            DirectAgentOutput::decode(&message.encode().unwrap()).unwrap(),
+            message
+        );
+    }
+    let mut over = full.clone();
+    over.push(unread("one-more".into()));
+    for refused in [
+        over,
+        vec![unread("same".into()), unread("same".into())],
+        vec![unread(String::new())],
+        vec![unread("x".repeat(DIRECT_AGENT_MAX_ID_BYTES + 1))],
+    ] {
+        for message in both(refused) {
+            assert!(message.encode().is_err());
+            assert!(DirectAgentOutput::decode(&serde_json::to_vec(&message).unwrap()).is_err());
+        }
+    }
+    assert!(
+        DirectAgentOutput::decode(br#"{"t":"unread_updated","prompts":[{"prompt_id":"p"}]}"#)
+            .is_err()
+    );
+    let mut nested = inner.clone();
+    nested
+        .transcript
+        .push(DirectAgentOutput::UnreadUpdated { prompts: full });
+    assert!(DirectAgentOutput::Snapshot(nested).validate().is_err());
+}
+
 /// Why: a pending change is live-only (R-6A50T). Replayed from a transcript, it would show an idle agent as waiting for
 /// an answer it gave long ago, and offer a stop for nothing.
 ///
@@ -2490,6 +2609,7 @@ fn a_queued_prompts_id_is_required_and_a_queue_update_is_bounded() {
         attachments: vec![],
         recordings: vec![],
         checkpoint_bytes: 52,
+        wait: None,
     };
     let too_many = DirectAgentOutput::QueueUpdated {
         prompts: (1..=DIRECT_AGENT_MAX_LIST as u64 + 1).map(prompt).collect(),
@@ -2983,6 +3103,7 @@ fn recorded_prompts(
         attachments: vec!["/a".into(), "/b".into(), "/c".into()],
         recordings,
         checkpoint_bytes: 182,
+        wait: None,
     };
     let input = DirectAgentInput::SendPrompt {
         intent: PromptIntent::Default,
@@ -3201,6 +3322,7 @@ fn a_held_prompt_is_measured_as_the_checkpoint_encodes_it() {
         attachments: vec![],
         recordings: vec![],
         checkpoint_bytes: queued_prompt_bytes("a", &[], &[], Some("p-1")),
+        wait: None,
     };
     held.validate().unwrap();
     assert_eq!(held.checkpoint_bytes(), 47);

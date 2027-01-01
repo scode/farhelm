@@ -60,19 +60,19 @@ than a grid is R-HJEGZ.
 - R-6A50T: Attach sends one snapshot, then the whole prompt record and undelivered list through `last`, then
   `ReplayComplete`, then live events. The snapshot names the run (input reaches only it, `unknown` matches none),
   conversation number, whether the latest reset was unexpected, phase, state, active turn's fixed start and uncertainty,
-  held prompts with their prompt IDs, the pending change (including whether a clear named its conversation), pending
-  requests with exact actions (times as space permits, older checkpoints in detail), waiting questions whole and bounded
-  transcript (while starting or failed, a bounded prefix of this run's checkout notices still in the supervisor's
-  transcript is pinned before the newest suffix). No nested snapshot, replayed phase, queue, pending or uncertainty
-  change, live question, refusal, prompt record or save notice. Replay and adoption never date history (ordering in
-  detail). Supply Compact support and the running operation or its outcome in snapshot metadata. Never replay a Compact
-  operation (retention in detail). Supply the current run's context reading with its estimate source (R-MG4R6) when
-  available and space permits without displacing other data. Absence clears any prior reading. A steer joins an open
-  turn without another start. An agent can start a turn without a prompt. Claude echoes before the turn starts,
-  independently of pickup. Codex echoes starts and steers only on acceptance, inside the turn. The record identifies
-  prompts in the open turn and distinguishes a refusal from uncertain delivery. The snapshot carries current child
-  activity. Its updates never enter the transcript. Include current permission evidence, eligibility and pending request
-  state.
+  held prompts with their prompt IDs and what each waits for, sent prompts still to be shown as unread, the pending
+  change (including whether a clear named its conversation), pending requests with exact actions (times as space
+  permits, older checkpoints in detail), waiting questions whole and bounded transcript (while starting or failed, a
+  bounded prefix of this run's checkout notices still in the supervisor's transcript is pinned before the newest
+  suffix). No nested snapshot, replayed phase, queue, unread list, pending or uncertainty change, live question,
+  refusal, prompt record or save notice. Replay and adoption never date history (ordering in detail). Supply Compact
+  support and the running operation or its outcome in snapshot metadata. Never replay a Compact operation (retention in
+  detail). Supply the current run's context reading with its estimate source (R-MG4R6) when available and space permits
+  without displacing other data. Absence clears any prior reading. A steer joins an open turn without another start. An
+  agent can start a turn without a prompt. Claude echoes before the turn starts, independently of pickup. Codex echoes a
+  start on acceptance and a steer once Codex adds it to the conversation, inside the turn. The record identifies prompts
+  in the open turn and distinguishes a refusal from uncertain delivery. The snapshot carries current child activity. Its
+  updates never enter the transcript. Include current permission evidence, eligibility and pending request state.
 - R-BGGMT: A viewer shows a supplied patch with its file operation and proposed, applied or failed status. For a pair of
   file versions it draws changed lines only. The supervisor drops only byte-identical surrounding lines so both draw
   identically (R-2G0T3), and shortens a tool call's diff, never a permission request's, only within its changed lines,
@@ -100,8 +100,8 @@ than a grid is R-HJEGZ.
   have distinct positive keys. An unverified selection requires a model ID and can include an effort ID.
 - R-7KWMV: An output message is at most 1 MiB and an input message at most 64 KiB; an encoded prompt is held to 60 KiB,
   strictly below the input ceiling (R-4DZA6), by the composer and the supervisor both, and so is an encoded question
-  response. The prompt queue (including intent and steer target), record, undelivered list and all pending questions
-  have shared bounds (detail). Pin at most three children.
+  response. The prompt queue (including intent and steer target), record, unread list, undelivered list and all pending
+  questions have shared bounds (detail). Pin at most three children.
 - R-MQ6EB: A prompt's attachments are at most 32 absolute host paths of at most 4096 bytes without control characters
   and never file contents. For Codex (Farhelm) the supervisor verifies they are completed uploads of this session.
   Claude (Farhelm) gets quoted paths as text only.
@@ -122,10 +122,10 @@ user to fill in a form, turns with a stop reason (including `superseded` when a 
 the session's advertised modes, configuration options (model, effort and others) and commands, its mid-turn policy,
 notices (checkout preparation, information, warnings, errors, and the refusal of any other input of a viewer that has no
 ID to name), an output gap, the user's prompt as sent or as a load replays it, the refusal of a prompt, Clear or
-Compact, the prompts waiting for the agent with each change to them (a queue update), what the supervisor waits for
-between turns (an unanswered mode or setting change, or a conversation clear) with each change of it, the agent's exit,
-and the phase of its protocol session with each change of it. The experimental callout is the viewer's own, not an
-event.
+Compact, the prompts waiting for the agent with each change to them (a queue update), the sent prompts without a sign of
+a read with each change to them (R-6A50T), what the supervisor waits for between turns (an unanswered mode or setting
+change, or a conversation clear) with each change of it, the agent's exit, and the phase of its protocol session with
+each change of it. The experimental callout is the viewer's own, not an event.
 
 The supervisor advertises `mid_turn_behavior`. With `wait` (the default) a prompt waits until the turn ends. With
 `split` it supersedes the turn. With `steer` the viewer can direct the prompt to the open turn (R-6A50T). A viewer
@@ -372,11 +372,12 @@ trim can drop them, R-PS4ZX) ahead of the newest suffix while the phase is start
 set whenever events were dropped before or between. The pinned notices come after the last Restart separator, so none
 the snapshot keeps follows them. It holds these within the output bound (R-7KWMV); what gives way first is the
 supervisor's (R-ZE9PQ). The phase is required: a viewer has no safe default for it. Refuse a transcript containing a
-snapshot, `PhaseChanged`, `QueueUpdated`, `PendingChanged`, `TurnUncertain`, `QuestionRequested`, `SubagentsUpdated`,
-`PromptRefused`, `QuestionResponseRefused`, `ClearRefused`, `CompactRefused`, `Prompts`, `PromptsSaved` or a notice of
-the kind `InputRefused`. The first six live messages change state the snapshot already supplies, a refusal answers one
-viewer's input, and prompt settlement belongs to the current attachment. Refuse a transcript metadata update that
-carries a Compact operation. Replaying it could revive a wait or attribute a stale outcome to the current conversation.
+snapshot, `PhaseChanged`, `QueueUpdated`, `UnreadUpdated`, `PendingChanged`, `TurnUncertain`, `QuestionRequested`,
+`SubagentsUpdated`, `PromptRefused`, `QuestionResponseRefused`, `ClearRefused`, `CompactRefused`, `Prompts`,
+`PromptsSaved` or a notice of the kind `InputRefused`. The first seven live messages change state the snapshot already
+supplies, a refusal answers one viewer's input, and prompt settlement belongs to the current attachment. Refuse a
+transcript metadata update that carries a Compact operation. Replaying it could revive a wait or attribute a stale
+outcome to the current conversation.
 
 The snapshot's metadata supplies the current run's Compact capability, operation and context reading (including the
 source of any estimate) on the same terms as a live update (R-MG4R6). Keep the outcome until the next accepted Compact,
@@ -415,15 +416,21 @@ that took a prompt back at a viewer's request names its prompt ID in `retracted`
 to its editor. A queue update is live only, like a phase change. In a transcript it would put back prompts that have
 since left, and a snapshot whose transcript holds one is refused the same way.
 
+Each listed prompt says what it waits for and since when, if known. The unread list names prompts that have a row but no
+sign of a read: every one given to an agent that reports reads, and otherwise only one that split an open turn. Each has
+the time its wait counts from, if known (R-3WY57), and whether the agent reports reads at all. It is replaced whole and
+is live only, like the queue. Refuse it in a transcript.
+
 ACP and Claude (Farhelm) send `UserPrompt` immediately before `TurnStarted`. For Claude this records dispatch. Only
 matching root input evidence establishes pickup (R-650Q4). Codex sends `TurnStarted` at dispatch so the viewer has a
 Stop target. It sends `UserPrompt` inside the turn only once the start is accepted (reply or matching message ID). An
 agent can start a turn on its own, with `TurnStarted` alone. Codex announces a start before acceptance and echoes the
 prompt only on acceptance. A steer names the observed turn in `SendPrompt.steer_turn` and can join only that turn. A
-steer gets a `UserPrompt` on its accepted reply or, during recovery only, on a root `userMessage` with the exact
-`clientId` of the steer in the expected turn (R-ACCKR). Neither starts a turn or resets its clock. A held prompt leaves
-the held list by a queue update before any echo, and one taken back leaves by a queue update alone. A held prompt and
-its `UserPrompt` carry the same ID. A live-only refusal names the prompt to its sender.
+steer gets a `UserPrompt` on a root `userMessage` with its exact `clientId` in the expected turn (R-ACCKR). Between its
+accepted reply and that item the listing holds it, marked as waiting for the current step. Neither starts a turn or
+resets its clock. A held prompt leaves the held list by a queue update before any echo, and one taken back leaves by a
+queue update alone. A held prompt and its `UserPrompt` carry the same ID. A live-only refusal names the prompt to its
+sender.
 
 The snapshot, prompt record and list of undelivered prompts come from the same instant (R-ZE9PQ). The record and list
 follow in one or more `Prompts` messages before `ReplayComplete` and any live event. Each carries the same record ID
@@ -454,7 +461,9 @@ started), and the move to ready is told after that step's own events (R-ZE9PQ). 
 ready. A viewer recognizes a live prompt sent during startup by its ID (R-QEZRK), so a stop need not wait for
 `TurnStarted`. A load's replay has no prompt ID.
 
-enforced_by: test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::startup_notices_trim_oldest_first,
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::a_listed_prompts_wait_is_pinned,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::the_unread_list_is_bounded_distinct_and_live_only,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::startup_notices_trim_oldest_first,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::compact_state_and_context_travel_together,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::compact_operations_and_refusals_stay_out_of_history,
 test:crates/farhelm-supervisor/src/direct_agent/claude/input.rs::merged_inputs_survive_adoption,
@@ -628,9 +637,10 @@ never shortened (R-2G0T3). A tool call update or finish without a body carries n
 alone, and is escaped by its renderer, never here (R-TVR0D).
 
 The prompt ledger, each recorded or saved prompt ID and each ID used to place a prompt in recall order are identifiers
-too. The bounds on the record and undelivered list apply to individual messages and to the entire catch-up (R-7KWMV). An
-undelivered prompt's attachment paths obey R-MQ6EB even when the supervisor no longer has the text. A nonzero
-`missing_files` requires absent text and an empty path list and cannot exceed the same 32 files.
+too. So is each ID in the unread list, which names a prompt only once. The bounds on the record and undelivered list
+apply to individual messages and to the entire catch-up (R-7KWMV). An undelivered prompt's attachment paths obey R-MQ6EB
+even when the supervisor no longer has the text. A nonzero `missing_files` requires absent text and an empty path list
+and cannot exceed the same 32 files.
 
 A question has at least one field, and a choice at least one option, all within the shared counts (R-7KWMV). Its
 `request_id`, a response's `submission_id` and every field and option handle are identifiers, and handles are unique
@@ -644,7 +654,8 @@ their field offers, none twice. A single choice with `other: true` also accepts 
 the field accepts only a selection, even if another field is called Other. Decoding stops there: whether an answer meets
 the form's constraints is not a malformed message but the user's to correct (R-7KWMV's shared check).
 
-enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::malformed_messages_are_refused,
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::the_unread_list_is_bounded_distinct_and_live_only,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::malformed_messages_are_refused,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::compact_requires_a_known_target,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::compact_id_is_bounded_everywhere,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::compact_state_and_context_travel_together,
@@ -677,9 +688,10 @@ the same bound on decode.
 The supervisor's prompt-queue bounds (R-ACCKR: `DIRECT_AGENT_MAX_QUEUED_PROMPTS`,
 `DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`, each prompt measured by `queued_prompt_bytes_with_intent`, the length of its
 checkpoint queue entry including a non-default intent or a steer target) live here too, so the composer refuses a prompt
-the queue would refuse before it clears the editor, while the supervisor's refusal stays the authority. A supervisor and
-a desktop of other builds meet at one protocol version (R-AF6SM), so changing a bound or the measure bumps the protocol
-(R-BHMV9).
+the queue would refuse before it clears the editor, while the supervisor's refusal stays the authority. A listed steer
+that Codex accepted counts like any other. The unread list names at most 80 prompts (the 64 unread at which new ones are
+refused and the 16 the queue can still release), so it fits whole in one message. A supervisor and a desktop of other
+builds meet at one protocol version (R-AF6SM), so changing a bound or the measure bumps the protocol (R-BHMV9).
 
 Each listed prompt carries its share of the queue bound in bytes (`checkpoint_bytes`, 1 through 131072). The viewer
 counts that value. When an older checkpoint omitted or repeated an ID, the replacement lives in the prompt record and
@@ -703,7 +715,8 @@ supervisor judge an answer against its field by one shared check. It refuses bla
 (R-77XBE). Changing what the check accepts bumps the protocol as well. The largest question and its largest response fit
 together in one event a transcript keeps whole (R-PS4ZX).
 
-enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::prompt_bound_is_below_the_frame_ceiling,
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::the_unread_list_is_bounded_distinct_and_live_only,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::prompt_bound_is_below_the_frame_ceiling,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::subagents_are_bounded_live_state,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::prompt_catch_up_fits_whole_entries_in_bounded_frames,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::live_additions_preserve_the_whole_eviction_order,

@@ -1160,8 +1160,94 @@ fn a_turn_stop_reaches_only_work_beside_the_compaction() {
 #[tokio::test(flavor = "multi_thread")]
 async fn format_seventeen_codex_golden_checkpoints_are_adopted() {
     adopts_context_and_switch(17).await;
-    adopts_compact("codex-compact-staged", &codex_compact_tail()).await;
-    adopts_compact("codex-compact-completed", "").await;
+    adopts_compact(17, "codex-compact-staged", &codex_compact_tail()).await;
+    adopts_compact(17, "codex-compact-completed", "").await;
+}
+
+/// Why: a supervisor can restart while Codex holds a message it accepted
+/// for the running turn. Sending it again would ask twice. Showing it as
+/// read, or forgetting it, would tell the user something nobody knows.
+///
+/// Specified: every state of format 17 is adopted as before. Of the saved
+/// messages Codex had accepted one and not yet answered another. Its answer
+/// arrived while no supervisor watched. Both are then listed for the
+/// current step, ahead of the two waiting for the turn. If Codex also added
+/// the first one meanwhile, that one is in the conversation once, after the
+/// one read earlier, and no longer listed. Nothing is written to the host
+/// either way.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_eighteen_codex_golden_checkpoints_are_adopted() {
+    adopts_context_and_switch(18).await;
+    adopts_compact(18, "codex-compact-staged", &codex_compact_tail()).await;
+    adopts_compact(18, "codex-compact-completed", "").await;
+
+    let blob = golden_blob(18, "codex-steers");
+    let saved = checkpoint::decode(&blob).unwrap();
+    let client = &saved.driver["input"]["accepted"][0]["client_id"];
+    assert!(client.is_string());
+    let item = json!({"method":"item/started","params":{
+        "threadId":"019435b7-ae5c-7be2-b081-dc2e37731aa7","turnId":"first",
+        "item":{"type":"userMessage","id":"u2","content":[],"clientId":client}}});
+    // The saved request's deadline is long past by the real clock. Without
+    // its answer in the journal, adoption would fail the session as timed
+    // out, and the test would pass only by attaching before that happens.
+    let answer = json!({"id":10,"result":{"turnId":"first"}});
+    use farhelm_proto::direct_agent::WaitsOn::{CurrentStep, TurnEnd};
+    for (tail, read, listed) in [
+        (
+            format!("{answer}\n"),
+            &["read"][..],
+            &[
+                ("accepted", Some(CurrentStep)),
+                ("sent", Some(CurrentStep)),
+                ("held", Some(TurnEnd)),
+                ("queued", Some(TurnEnd)),
+            ][..],
+        ),
+        (
+            format!("{item}\n{answer}\n"),
+            &["read", "accepted"],
+            &[
+                ("sent", Some(CurrentStep)),
+                ("held", Some(TurnEnd)),
+                ("queued", Some(TurnEnd)),
+            ],
+        ),
+    ] {
+        let script = format!("printf '%s' '{tail}'; exec cat >/dev/null");
+        let mut host = host(&script, blob.clone()).await;
+        host.config.kind = AgentKind::CodexDirect;
+        until_host_info(&host.config.socket, "the journaled item", |info| {
+            info.end == tail.len() as u64 && info.child_exit.is_none()
+        })
+        .await;
+        let handle = DirectAgentHandle::start(host.config.clone());
+        until(&handle, "the saved Codex turn", |s| {
+            s.link == Link::Connected && session(s) == SessionStatus::Running
+        })
+        .await;
+        let DirectAgentOutput::Snapshot(state) = handle.attach().unwrap().0 else {
+            panic!("expected the attachment snapshot");
+        };
+        let rows: Vec<_> = state
+            .transcript
+            .iter()
+            .filter_map(|event| match event {
+                DirectAgentOutput::UserPrompt { prompt_id, .. } => prompt_id.as_deref(),
+                _ => None,
+            })
+            .filter(|id| *id != "switch")
+            .collect();
+        assert_eq!(rows, read);
+        let waits: Vec<_> = state
+            .queued_prompts
+            .iter()
+            .map(|p| (&*p.prompt_id, p.wait.map(|wait| wait.on)))
+            .collect();
+        assert_eq!(waits, listed);
+        let info = close_runtime(&host, &handle).await;
+        assert_eq!(info.input_accepted, 0, "a message was sent again");
+    }
 }
 
 /// The compact turn has no transcript row. Its live item still
@@ -1190,11 +1276,11 @@ fn codex_compact_dates_the_item_and_the_replayed_result() {
 /// The saved deadline has long expired. Journal both completions
 /// before adoption so the staged sample can only survive if replay
 /// precedes timeout. A completed operation needs no peer traffic.
-async fn adopts_compact(name: &str, tail: &str) {
+async fn adopts_compact(format: u16, name: &str, tail: &str) {
     use farhelm_proto::direct_agent::{CompactStatus, ContextSource};
 
     let script = format!("printf '%s' '{tail}'; exec cat >/dev/null");
-    let mut host = host(&script, golden_blob(17, name)).await;
+    let mut host = host(&script, golden_blob(format, name)).await;
     host.config.kind = AgentKind::CodexDirect;
     until_host_info(&host.config.socket, name, |info| {
         info.end == tail.len() as u64 && info.child_exit.is_none()
@@ -1285,8 +1371,7 @@ fn a_prompt_does_not_prove_the_model_of_a_legacy_resumed_goal() {
     let mut source = codex_turn();
     let mut body = source.checkpoint_body();
     body.plan.conversation = Some(OLD.into());
-    let mut blob = checkpoint::encode(body);
-    blob[4..6].copy_from_slice(&checkpoint::FORMAT_V12.to_be_bytes());
+    let blob = checkpoint::tests::encode_before_waits(checkpoint::FORMAT_V12, body);
     let mut replay = restored_codex_blob(&blob, source.offset());
     let sample = codex_usage(42_000);
     let info = adoption_info(source.offset() + sample.len() as u64, None);
@@ -1312,8 +1397,7 @@ fn a_dated_legacy_successor_can_still_have_lost_its_reroute() {
             "next":next,"items":[],"plan":[],"unknown_item":false,
             "answers":{"thread":1,"revision":revision,"withheld":[],"saturated":false}
         });
-        let mut blob = checkpoint::encode(body);
-        blob[4..6].copy_from_slice(&checkpoint::FORMAT_V12.to_be_bytes());
+        let blob = checkpoint::tests::encode_before_waits(checkpoint::FORMAT_V12, body);
         let mut replay = restored_codex_blob(&blob, source.offset());
         let sample = codex_usage(42_000);
         let info = adoption_info(source.offset() + sample.len() as u64, None);
@@ -1331,9 +1415,9 @@ fn a_dated_legacy_successor_can_still_have_lost_its_reroute() {
 fn codex_context_follows_the_retained_tail() {
     let mut source = codex_turn();
     let offset = source.offset();
-    let mut old = checkpoint::encode(source.checkpoint_body());
     // With no switch, MCP failure or reading this turn fits format 12.
-    old[4..6].copy_from_slice(&checkpoint::FORMAT_V12.to_be_bytes());
+    let old =
+        checkpoint::tests::encode_before_waits(checkpoint::FORMAT_V12, source.checkpoint_body());
     let mut replay = restored_codex_blob(&old, offset);
     assert_eq!(replay.driver.view().meta.context, None);
     let first = codex_usage(42_000);
@@ -1496,8 +1580,7 @@ fn legacy_switch(accepted: bool) -> Core {
         body.driver["pending"] = json!([]);
         body.driver["next_id"] = json!(8);
     }
-    let mut blob = checkpoint::encode(body);
-    blob[4..6].copy_from_slice(&checkpoint::FORMAT_V11.to_be_bytes());
+    let blob = checkpoint::tests::encode_before_waits(checkpoint::FORMAT_V11, body);
     restored_codex_blob(&blob, core.offset())
 }
 
@@ -1524,8 +1607,7 @@ fn an_ended_legacy_session_withdraws_its_pick() {
         let mut body = core.checkpoint_body();
         assert!(body.runtime.exit.is_some());
         body.driver["settings"] = settings;
-        let mut blob = checkpoint::encode(body);
-        blob[4..6].copy_from_slice(&checkpoint::FORMAT_V11.to_be_bytes());
+        let blob = checkpoint::tests::encode_before_waits(checkpoint::FORMAT_V11, body);
 
         let mut adopted = restored_codex_blob(&blob, core.offset());
         adopted.reconcile(&adoption_info(core.offset(), Some(ChildExit::Code(0))));

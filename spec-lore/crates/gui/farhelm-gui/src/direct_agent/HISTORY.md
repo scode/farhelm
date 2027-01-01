@@ -917,3 +917,5 @@ retired: R-89Q4W
   Separate counts, status and times stay out of the paste. The outer work-group summary stays whole. A streaming reply
   can grow past the selection without changing what the user picked. A replacement can withdraw that text even if the
   new spelling happens to match, so the distinction matters through release and later Copy.
+- 2026-12-31 (R-F20D9, R-A70GF) In plan `prompt-pickup-status` the maintainer chose to keep a message Codex accepted dim
+  at the end of the conversation, without calling it queued, until Codex adds it.

@@ -195,7 +195,8 @@ impl Query {
     }
 
     /// Setup and a missing compact result can close the Query. A missed
-    /// pickup or display read has no such consequence.
+    /// display read has no such consequence. Waiting for Claude to pick
+    /// up a prompt has no deadline at all.
     fn deadline(&self) -> Option<u64> {
         if self.failure.is_some() {
             return None;
@@ -211,7 +212,6 @@ impl Query {
                 .as_ref()
                 .and_then(|c| c.deadline)
                 .into_iter()
-                .chain(self.turns.deadline())
                 .chain(self.context.deadline())
                 .min(),
         }
@@ -235,7 +235,6 @@ impl Query {
                     self.drop_waiting(out);
                     out.notice(NoticeKind::Warning, "Claude hasn't confirmed Clear. Sending and Restart are paused. Work may continue. Use Stop to end the session.".into());
                 }
-                self.turns.expire(now, out);
                 self.release_waiters(now, out);
             } else {
                 self.fail(TIMEOUT, out);
@@ -1168,6 +1167,69 @@ pub(crate) mod tests {
         }
     }
 
+    /// Why: Farhelm used to warn in the conversation when Claude hadn't
+    /// started after a minute. Claude can be slow for good reasons, so the
+    /// viewer now only says that it waits, for as long as it takes.
+    ///
+    /// Specified: a prompt handed to Claude is unread from its turn's start,
+    /// and a message behind it waits for the turn from when the host took it.
+    /// However long that lasts there is no deadline, notice or resend, also
+    /// after an adoption. The first event naming the prompt's UUID ends it.
+    #[farhelm_testtrace::test]
+    fn a_slow_pickup_stays_a_quiet_wait() {
+        use farhelm_proto::direct_agent::{DirectAgentOutput as Event, WaitsOn};
+        let (mut core, start, bytes) = assigned_launch();
+        core.mark_sent(start);
+        core.acknowledged(
+            start + bytes.len() as u64,
+            agent_host::protocol::InputOutcome::Written,
+        );
+        let sent: Value = serde_json::from_slice(&bytes).unwrap();
+        core.take_fresh();
+        for adopt in [false, true] {
+            if adopt {
+                let saved =
+                    checkpoint::decode(&checkpoint::encode(core.checkpoint_body())).unwrap();
+                let driver = Query::restore(saved.driver.clone()).unwrap();
+                core =
+                    Core::restore(saved, core.offset(), Box::new(driver), PROTOCOL_CLAUDE).unwrap();
+            }
+            let Event::Snapshot(view) = core.snapshot() else {
+                panic!("expected a snapshot")
+            };
+            let [unread] = view.unread_prompts.as_slice() else {
+                panic!("one unread prompt")
+            };
+            assert!(unread.reports_reads);
+            assert_eq!(unread.since_ms, Some(view.turn.unwrap().started_at_ms));
+            let wait = view.queued_prompts[0].wait.unwrap();
+            assert_eq!((wait.on, wait.since_ms), (WaitsOn::TurnEnd, Some(11)));
+            assert_eq!(core.driver_deadline_ms(), None);
+            core.settle_driver_deadline(3_600_000);
+            assert!(
+                !core
+                    .take_fresh()
+                    .iter()
+                    .any(|e| matches!(e, Event::Notice { .. }))
+            );
+            assert!(core.next_unsent().is_none());
+        }
+        let session = sent["session"].as_str().expect("a session");
+        let frame = json!({"v":1,"type":"event","event":{"type":"stream_event",
+            "kind":"message_start","message_id":"m","uuid":"a","session_id":session,
+            "parent_tool_use_id":null,"user_message_uuid":sent["id"]}});
+        checkpoint::tests::stdout(&mut core, format!("{frame}\n").as_bytes(), 3_600_100);
+        let Event::Snapshot(view) = core.snapshot() else {
+            panic!("expected a snapshot")
+        };
+        assert!(view.unread_prompts.is_empty());
+        assert!(
+            core.take_fresh()
+                .iter()
+                .any(|e| matches!(e, Event::UnreadUpdated { prompts } if prompts.is_empty()))
+        );
+    }
+
     /// The host's input positions decide whether the replacement sends
     /// the original bytes or waits for output. Neither path mints a UUID.
     pub(in crate::direct_agent) fn check_assigned(
@@ -1476,7 +1538,7 @@ pub(crate) mod tests {
         let (mut core, _, _) = assigned_launch();
         let mut blob = checkpoint::encode(core.checkpoint_body());
         let saved = checkpoint::decode(&blob).unwrap();
-        assert_eq!(saved.format, checkpoint::FORMAT_V17);
+        assert_eq!(saved.format, checkpoint::FORMAT_V18);
         for old in 1..checkpoint::FORMAT_V15 {
             blob[4..6].copy_from_slice(&old.to_be_bytes());
             assert!(checkpoint::decode(&blob).is_err());

@@ -5,7 +5,9 @@ use super::acp_base::{attach, failure, finish, prompt};
 use super::*;
 use crate::direct_viewer::DirectViewer;
 use farhelm_proto::LaunchPermission;
-use farhelm_proto::direct_agent::{DirectAgentInput, DirectAgentOutput as Event, PromptIntent};
+use farhelm_proto::direct_agent::{
+    DirectAgentInput, DirectAgentOutput as Event, PromptIntent, WaitsOn,
+};
 use farhelm_supervisor::DirectWireDirection;
 use serde_json::Value;
 use std::sync::Mutex;
@@ -81,8 +83,9 @@ impl Wire {
     }
 }
 
-/// Only the steer names the label. Its echo must arrive while the first
-/// turn is still waiting on the shell, and its answer must survive Restart.
+/// Only the steer names the label. Codex must accept it while the first
+/// turn is still waiting on the shell and add it to the conversation before
+/// that turn ends. Its answer must survive Restart.
 async fn execute(harness: LaunchHarness) -> DriftResult {
     let wire = Arc::new(Mutex::new(Wire::default()));
     let capture = wire.clone();
@@ -116,8 +119,21 @@ async fn execute(harness: LaunchHarness) -> DriftResult {
                 &mut viewer,
                 "Run exactly `sh hold.sh` once in this folder. Wait for it to finish. No other commands.",
             ).await?;
-            steer(&mut viewer, &flags, &label, &wire).await?;
+            let steer_id = steer(&mut viewer, &flags, &label, &wire).await?;
             finish(&mut viewer, 1, &label, false).await?;
+            // The turn's end is the last event here. Farhelm shows the
+            // message only on the item that Codex adds for it, which no
+            // fixture can show that the vendor still sends.
+            let rows = viewer
+                .on(1)
+                .iter()
+                .filter(|e| {
+                    matches!(e, Event::UserPrompt { prompt_id: Some(id), .. } if *id == steer_id)
+                })
+                .count();
+            if rows != 1 {
+                return Err(anyhow::anyhow!("Codex added the steer {rows} times before the turn ended").into());
+            }
             if flags.outcome().as_deref() != Some("released") || wire.lock().unwrap().steers != 1 {
                 return Err(anyhow::anyhow!("expected one steer and command release: {}", flags.state()).into());
             }
@@ -138,12 +154,13 @@ async fn execute(harness: LaunchHarness) -> DriftResult {
 
 /// A running clock alone doesn't prove Codex has work in flight. Wait for
 /// the script's heartbeat and keep it held until the viewer sees acceptance.
+/// Returns the steer's prompt ID.
 async fn steer(
     viewer: &mut DirectViewer,
     flags: &HoldFlags,
     label: &str,
     wire: &Mutex<Wire>,
-) -> DriftResult {
+) -> Result<String, DriftError> {
     viewer
         .try_until("first turn", TURN_LIMIT, |v| {
             v.on(1)
@@ -200,10 +217,19 @@ async fn steer(
         .map_err(anyhow::Error::msg)?;
     viewer
         .try_until("steer acceptance", LOOKUP_LIMIT, |v| {
-            matches!(
-                v.on(1).last(),
-                Some(Event::UserPrompt { prompt_id: Some(id), .. }) if id == &prompt_id
-            ) || v.turns_finished(1) != 0
+            v.on(1).iter().any(|event| match event {
+                Event::QueueUpdated { prompts, .. } => prompts.iter().any(|p| {
+                    p.prompt_id == prompt_id
+                        && p.wait.is_some_and(|wait| wait.on == WaitsOn::CurrentStep)
+                }),
+                // Codex reads it at once if it gave the command back to
+                // the model early.
+                Event::UserPrompt {
+                    prompt_id: Some(id),
+                    ..
+                } => *id == prompt_id,
+                _ => false,
+            }) || v.turns_finished(1) != 0
         })
         .await
         .map_err(|e| failure(viewer, false, &format!("{e}: {}", flags.state())))?;
@@ -221,7 +247,7 @@ async fn steer(
         ));
     }
     std::fs::write(&flags.release, "release").map_err(anyhow::Error::from)?;
-    Ok(())
+    Ok(prompt_id)
 }
 
 /// An automatic trust write during startup and a restart into a different

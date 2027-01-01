@@ -1534,6 +1534,8 @@ pub(crate) const REPLACE_STATUS_ID: &str = "direct-agent-replace-status";
 pub(crate) const REPLACE_CANCEL_ID: &str = "direct-agent-replace-cancel";
 pub(crate) const SENDING_ID: &str = "direct-agent-sending";
 pub(crate) const HELD_ID: &str = "direct-agent-held";
+/// A steer the agent accepted, drawn where it waits but never as queued (R-F20D9).
+pub(crate) const ACCEPTED_ID: &str = "direct-agent-accepted";
 pub(crate) const TRANSCRIPT_STOP_ID: &str = "direct-agent-transcript-stop";
 pub(crate) const SKIPPED_ID: &str = "direct-agent-skipped-conversation";
 pub(crate) const SKIPPED_ROW_ID: &str = "direct-agent-skipped-conversation-row";
@@ -2065,7 +2067,7 @@ impl Recall {
     fn reconcile(&mut self, transcript: &Transcript, outbox: &Outbox<Message>, snapshot: bool) {
         if snapshot {
             self.awaiting_echo.clear();
-            for queued in transcript.held() {
+            for queued in transcript.listed() {
                 self.observe(queued.into(), outbox, true);
             }
         }
@@ -4471,6 +4473,15 @@ impl DirectAgentView {
                 },
                 Some((id, at)),
             ) if id == prompt => self.busy_steer().map(|turn| (turn, *at)),
+            // An accepted steer has no echo until the agent's next step, but it already
+            // belongs to the turn, and so does a stop that named it.
+            (DirectAgentOutput::QueueUpdated { prompts, .. }, Some((id, at)))
+                if prompts
+                    .iter()
+                    .any(|prompt| prompt.accepted() && prompt.prompt_id == *id) =>
+            {
+                self.busy_steer().map(|turn| (turn, *at))
+            }
             (DirectAgentOutput::TurnStarted { turn, .. }, Some((id, at)))
                 if self.transcript.starting() == Some(id.as_str()) =>
             {
@@ -4545,19 +4556,7 @@ impl DirectAgentView {
                     &outbox,
                     false,
                 );
-                if let Some(entry) = outbox.entries.iter().find(|entry| {
-                    entry.id == *id && entry.take_back_kind() == Some(TakeBack::Sending)
-                }) {
-                    let label = entry.payload.label();
-                    self.actions.borrow_mut().echoed_escape(id, label);
-                }
-                outbox.echo(id);
-                // The start event already happened for both starts and steers.
-                if self.steers()
-                    && let Some(turn) = self.transcript.turn()
-                {
-                    self.actions.borrow_mut().joined(id, turn.into());
-                }
+                self.reached_agent(&mut outbox, id);
             }
             DirectAgentOutput::PromptRefused { prompt_id, .. } => {
                 self.recall.borrow_mut().forget(prompt_id);
@@ -4568,7 +4567,11 @@ impl DirectAgentView {
                 let mut recall = self.recall.borrow_mut();
                 for prompt in prompts {
                     recall.observe(prompt.into(), &outbox, true);
-                    outbox.queued(&prompt.prompt_id);
+                    if prompt.accepted() {
+                        self.reached_agent(&mut outbox, &prompt.prompt_id);
+                    } else {
+                        outbox.queued(&prompt.prompt_id);
+                    }
                 }
                 if let Some(id) = retracted {
                     if *id == outbox.initial_id() {
@@ -4653,18 +4656,26 @@ impl DirectAgentView {
         }
         // Even two transitions that cancel each other can leave a recording
         // addressing a different turn. Keep the chip for manual review.
-        // An optional question leaves both the editor and its destination alone.
-        if self.steers()
-            && (matches!(
-                &output,
-                DirectAgentOutput::TurnStarted { .. }
-                    | DirectAgentOutput::TurnFinished { .. }
-                    | DirectAgentOutput::QueueUpdated { .. }
-                    | DirectAgentOutput::UserPrompt { .. }
-                    | DirectAgentOutput::Snapshot(_)
-                    | DirectAgentOutput::PermissionRequested(_)
-            ) || matches!(&output, DirectAgentOutput::QuestionRequested(form) if form.blocking))
-        {
+        // An optional question leaves both the editor and its destination alone. So does a steer the agent accepted,
+        // whenever the agent gets to it: it has left the queue, and its row joins the turn that is already open.
+        let redirects = match &output {
+            DirectAgentOutput::TurnStarted { .. }
+            | DirectAgentOutput::TurnFinished { .. }
+            | DirectAgentOutput::Snapshot(_)
+            | DirectAgentOutput::PermissionRequested(_) => true,
+            DirectAgentOutput::QueueUpdated { prompts, .. } => {
+                let held = prompts.iter().filter(|prompt| !prompt.accepted());
+                !held.map(|prompt| &prompt.prompt_id).eq(self
+                    .transcript
+                    .held()
+                    .iter()
+                    .map(|prompt| &prompt.prompt_id))
+            }
+            DirectAgentOutput::UserPrompt { .. } => self.transcript.turn().is_none(),
+            DirectAgentOutput::QuestionRequested(form) => form.blocking,
+            _ => false,
+        };
+        if redirects && self.steers() {
             self.voice_generation = self.voice_generation.wrapping_add(1);
         }
         let was_compacting = self.compacting();
@@ -5006,6 +5017,11 @@ impl DirectAgentView {
             &parts.record,
             self.transcript.undelivered(),
         );
+        // The record calls an accepted steer unread, which alone would keep our copy. Only the
+        // listing says that the agent has it, so the copy can go once it is saved (R-A70GF).
+        for prompt in self.transcript.accepted() {
+            self.outbox.borrow_mut().echo(&prompt.prompt_id);
+        }
         if let Some(id) = clearing {
             self.outbox.borrow_mut().observe_opening(id);
         }
@@ -5020,6 +5036,27 @@ impl DirectAgentView {
             self.went_live(cx);
         }
         true
+    }
+
+    /// The agent has this prompt: its row arrived, or the host lists it as a steer the agent accepted (R-A70GF).
+    /// Either ends a take-back under way, and a stop that named the prompt becomes a stop of the turn it joined. The
+    /// host lists an accepted steer again with every change, so this has to be safe to repeat.
+    fn reached_agent(&self, outbox: &mut Outbox<Message>, id: &str) {
+        if let Some(entry) = outbox
+            .entries
+            .iter()
+            .find(|entry| entry.id == id && entry.take_back_kind() == Some(TakeBack::Sending))
+        {
+            let label = entry.payload.label();
+            self.actions.borrow_mut().echoed_escape(id, label);
+        }
+        outbox.echo(id);
+        // The start event already happened for both starts and steers.
+        if self.steers()
+            && let Some(turn) = self.transcript.turn()
+        {
+            self.actions.borrow_mut().joined(id, turn.into());
+        }
     }
 
     /// Replay can end under the veil, or the veil can lift during replay. Whichever comes
@@ -5461,9 +5498,11 @@ impl DirectAgentView {
     /// Why the supervisor's queue would refuse a prompt of `text` and `attachments` bound for it, if it would: it holds
     /// [`DIRECT_AGENT_MAX_QUEUED_PROMPTS`] already, or this one would take what it holds past
     /// [`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`], measured as the supervisor measures it ([`queued_prompt_bytes_with_intent`]).
-    /// Prompts of ours on their way to the queue count as held, as they will be by the time this one arrives.
+    /// Steers count from the moment the host takes them until the agent adds them to the conversation, even ones that
+    /// went straight out (R-ACCKR). So both the accepted ones listed and ours on their way count here, as do prompts
+    /// of ours on their way to the queue.
     ///
-    /// Check before emptying the editor for a prompt expected to wait ([`Self::takes_prompt_now`]), and again
+    /// Check before emptying the editor for a prompt expected to wait ([`Self::takes_prompt_now`]) or steer, and again
     /// when releasing a prompt held for a clear. By then the user may have typed another draft, so give the
     /// held prompt back by the same rules as one the supervisor refused (R-A70GF).
     fn queue_would_refuse(
@@ -5473,7 +5512,7 @@ impl DirectAgentView {
         intent: PromptIntent,
         steer_turn: Option<u64>,
     ) -> Option<&'static str> {
-        let held = self.transcript.held();
+        let listed = self.transcript.listed();
         let outbox = self.outbox.borrow();
         // At release, later held prompts have yet to go out. Count only the earlier ones.
         let waiting = || {
@@ -5483,13 +5522,15 @@ impl DirectAgentView {
                 .take_while(|e| e.id != id)
                 .filter(|e| e.sending())
                 .enumerate()
-                .filter_map(|(index, entry)| (!self.takes_at(index, entry.intent)).then_some(entry))
+                .filter_map(|(index, entry)| {
+                    (entry.steer_turn.is_some() || !self.takes_at(index, entry.intent))
+                        .then_some(entry)
+                })
         };
-        if held.len() + waiting().count() >= DIRECT_AGENT_MAX_QUEUED_PROMPTS {
+        if listed.clone().count() + waiting().count() >= DIRECT_AGENT_MAX_QUEUED_PROMPTS {
             return Some(QUEUE_FULL_TEXT);
         }
-        let bytes = held
-            .iter()
+        let bytes = listed
             .map(QueuedPrompt::checkpoint_bytes)
             .chain(waiting().map(|in_flight| {
                 queued_prompt_bytes_with_intent(
@@ -5825,8 +5866,9 @@ impl DirectAgentView {
             names,
             place: None,
         };
-        let queued = !self.takes_prompt_now(intent);
-        if let Some(reason) = queued
+        // A steer takes up room at the host even when it goes straight out.
+        let counted = steer_turn.is_some() || !self.takes_prompt_now(intent);
+        if let Some(reason) = counted
             .then(|| self.queue_would_refuse(&message, &id, intent, steer_turn))
             .flatten()
         {
@@ -6998,9 +7040,8 @@ impl DirectAgentView {
         );
         entries.extend(
             self.transcript
-                .held()
-                .iter()
-                .filter_map(|held| recalled(held.into())),
+                .listed()
+                .filter_map(|listed| recalled(listed.into())),
         );
         entries.extend(
             local
@@ -8048,9 +8089,8 @@ impl DirectAgentView {
                 if self.catch_up.is_none()
                     && undelivered.iter().any(|lost| {
                         self.transcript
-                            .held()
-                            .iter()
-                            .any(|held| held.prompt_id == lost.prompt_id)
+                            .listed()
+                            .any(|listed| listed.prompt_id == lost.prompt_id)
                     }) =>
             {
                 HandOver::Lost
@@ -13754,18 +13794,24 @@ impl DirectAgentView {
             .into_any_element()
     }
 
-    /// The rows after the transcript's own: the prompts the supervisor holds, then those on their way.
+    /// The rows after the transcript's own: the steers the agent accepted, which reach the conversation first, the
+    /// prompts the supervisor holds, then those on their way.
     /// The warnings (an unsent prompt, a refused submission or command, attachment refusals and the clear's notes)
     /// stay by the editor instead, where scrolling the transcript cannot take them away ([`Self::prompt_warnings`]).
     fn local_rows(&self) -> Vec<AnyElement> {
         let dim = tone_color(Tone::Dim);
         let mut rows = Vec::new();
         let outbox = self.outbox.borrow();
-        for held in self.transcript.held() {
+        for listed in self.transcript.listed() {
             let entry = outbox
                 .entries
                 .iter()
-                .find(|entry| entry.id == held.prompt_id);
+                .find(|entry| entry.id == listed.prompt_id);
+            let (prefix, suffix) = if listed.accepted() {
+                (ACCEPTED_ID, "")
+            } else {
+                (HELD_ID, HELD_SUFFIX)
+            };
             rows.push(
                 self.line(
                     "◌",
@@ -13774,16 +13820,17 @@ impl DirectAgentView {
                     // The supervisor lists a held prompt's attachments by host path alone, so a prompt of
                     // attachments alone is named after its file's last part, as a chip taken back would be.
                     self.waiting_status(
-                        &held.prompt_id,
+                        &listed.prompt_id,
                         entry,
-                        true,
+                        !listed.accepted(),
                         self.waiting_prompt(
-                            ElementId::Name(format!("{HELD_ID}-{}", held.prompt_id).into()),
-                            HELD_SUFFIX,
-                            &held.text,
-                            &held.attachments,
-                            &held.recordings,
-                            held.attachments
+                            ElementId::Name(format!("{prefix}-{}", listed.prompt_id).into()),
+                            suffix,
+                            &listed.text,
+                            &listed.attachments,
+                            &listed.recordings,
+                            listed
+                                .attachments
                                 .iter()
                                 .map(|path| HostText::from_host(chip_name(path))),
                         ),
@@ -15634,6 +15681,7 @@ mod recall_tests {
             ..submitted()
         };
         let queued = QueuedPrompt {
+            wait: None,
             prompt_id: "a".into(),
             synthetic: message.synthetic,
             text: message.text.clone(),

@@ -160,7 +160,7 @@ use farhelm_proto::direct_agent::{
     PendingKind, PermissionOption, PermissionOptionKind, PermissionOutcome, PermissionRequest,
     PlanEntry, PlanStatus, PromptRecording, QuestionAction, QuestionAnswer, QuestionOutcome,
     SessionMeta, StopReason, StopTarget, ToolBody, ToolDiffTotals, ToolKind, ToolLocation,
-    ToolOutcome, diff_as_drawn,
+    ToolOutcome, WaitsOn, diff_as_drawn,
 };
 use serde::de::{DeserializeOwned, IgnoredAny, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -169,11 +169,11 @@ use serde_json::{Value, json};
 use super::antigravity::AcpAdapter;
 use super::checkpoint::{
     FORMAT_V1, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT_V8, FORMAT_V9,
-    FORMAT_V10, FORMAT_V14, FORMAT_V16,
+    FORMAT_V10, FORMAT_V14, FORMAT_V16, FORMAT_V18,
 };
 use super::driver::{
     DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OpenWork, OutboundKind,
-    Rehydrate, SessionEnd, StepBound, is_false,
+    Rehydrate, SessionEnd, StepBound, UnreadWait, is_false,
 };
 use super::prompts::{MAX_MIGRATED_OPEN, PromptQueue, PromptState, QueuedPrompt, QueuedRecording};
 use super::transcript::{
@@ -1307,6 +1307,11 @@ struct PromptRpc {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     prior_work_unknown: bool,
     written: Option<PromptWrite>,
+    /// Format 18. Whether a turn was open when the prompt went out, so
+    /// only later output can show a read. `split` can't say so. The
+    /// earlier turn's answer clears it even when that proves no read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    into_open_turn: bool,
 }
 
 /// A write discovered at adoption may postdate output still to replay.
@@ -3917,6 +3922,7 @@ impl AcpDriver {
                 split,
                 prior_work_unknown: false,
                 written: None,
+                into_open_turn: split.is_some(),
             });
         }
         let mut blocks = vec![json!({ "type": "text", "text": text })];
@@ -7225,6 +7231,12 @@ impl DirectAgentDriver for AcpDriver {
         {
             return Err("ACP cannot have a pending compaction write".into());
         }
+        if restored.format < FORMAT_V18 {
+            // The closest an older supervisor recorded.
+            for request in &mut self.state.prompt_requests {
+                request.into_open_turn = request.split.is_some();
+            }
+        }
         let record = &mut restored.record;
         let initial = restored.plan.initial_prompt.is_some();
         self.initial_id = record.initial_id();
@@ -7322,6 +7334,7 @@ impl DirectAgentDriver for AcpDriver {
                         split: None,
                         prior_work_unknown: true,
                         written: None,
+                        into_open_turn: false,
                     });
                 }
             }
@@ -7440,6 +7453,27 @@ impl DirectAgentDriver for AcpDriver {
 
     fn queued(&self, prompt_id: &str) -> bool {
         self.state.queued.contains(prompt_id)
+    }
+
+    /// An agent that takes prompts mid-turn keeps one waiting only while
+    /// the user owes it an answer, or once the turn was asked to stop.
+    /// Only the second is a wait for the turn.
+    fn prompt_wait(&self, prompt_id: &str) -> Option<WaitsOn> {
+        let turn = self.state.turn.as_ref()?;
+        let ends_turn =
+            self.state.meta.mid_turn_behavior != MidTurnBehavior::Split || turn.cancel_sent;
+        (ends_turn && self.state.queued.contains(prompt_id)).then_some(WaitsOn::TurnEnd)
+    }
+
+    /// ACP reports no reads. A prompt that opened its own turn needs no
+    /// line, since that turn's output follows it. One sent into an open
+    /// turn stays in doubt until [`Self::read_through`]'s evidence.
+    fn unread_wait(&self, prompt_id: &str) -> Option<UnreadWait> {
+        self.state
+            .prompt_requests
+            .iter()
+            .any(|p| p.into_open_turn && p.prompt_id == prompt_id)
+            .then_some(UnreadWait::Unreported)
     }
 
     /// During a clear, the one request it waits for; its setup goes a step
@@ -7666,6 +7700,16 @@ pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
             }))
     {
         return Err("Restart history recovery requires format 16".into());
+    }
+    // The sixth field of PromptRpc, in either encoding.
+    if format < FORMAT_V18
+        && saved["prompt_requests"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|request| request.get("into_open_turn").is_some() || request.get(5).is_some())
+    {
+        return Err("a prompt sent into an open turn requires format 18".into());
     }
     if format < FORMAT_V14 && has("live_modes") {
         return Err("live modes require format 14".into());

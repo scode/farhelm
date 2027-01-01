@@ -245,15 +245,17 @@ Beyond R-PXT0D, a prompt goes out once, stamped for the live attachment. Several
 keeps each by ID (R-QEZRK), with its text, attachments, chip names and recordings. An echo, queue listing or entry in
 the undelivered list changes how it is drawn (R-F20D9). None proves that the host saved it. A saved notice for that ID
 lets the app drop its outbox copy unless it asked for the prompt back, awaits acceptance or needs to supply missing text
-(below). With `Steer`, a saved start or steer can still be refused after the write. Keep it until its echo, refusal,
-confirmed take-back or listing as undelivered or uncertain. For a refused steer say that the message couldn't join the
-turn. Keep the last observed waiting messages separately in desktop memory for recovery after a host reboot (R-F20D9). A
-refusal naming a prompt gives it back at once. No answer to a later prompt settles an earlier one. A full refusal
-backlog ends the attachment (R-1RGP7).
+(below). With `Steer`, a saved start or steer can still be refused after the write. Keep it until its echo, a listing
+that says the agent accepted it, its refusal, a confirmed take-back or a listing as undelivered or uncertain. An
+accepted steer can't be refused any more. Drop its copy once it is saved. It no longer counts as unfinished input
+(R-WP6AH). For a refused steer say that the message couldn't join the turn. Keep the last observed waiting messages
+separately in desktop memory for recovery after a host reboot (R-F20D9). A refusal naming a prompt gives it back at
+once. No answer to a later prompt settles an earlier one. A full refusal backlog ends the attachment (R-1RGP7).
 
 A take-back keeps its own copy until confirmed, even if the original send was saved. Use the queue listing if the outbox
 no longer has the prompt. A queue update confirming the take-back gives it back only to a viewer that asked. An echo
-ends the request. If the connection breaks, the next attachment settles it by ID too (R-DBDAA).
+ends the request, and so does a listing that says the agent accepted the prompt. If the connection breaks, the next
+attachment settles it by ID too (R-DBDAA).
 
 On each send remember the record's ID and how many prompts the supervisor had accepted at last report. A take-back made
 from a queue listing lacks the count at send. At reattach wait for the entire record and undelivered list (R-48NJ4),
@@ -267,19 +269,19 @@ Carry its chip names and recordings alongside the matching ID and ordered paths 
 undelivered list still holds that prompt, including across a move between them. Use instruction ranges only with the
 text they describe. A local fallback for an omitted list field expires with that list entry.
 
-| What the record says about this ID                       | What the app does                                                                   |
-| -------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `Steer` policy, saved waiting or unread send             | Keep the copy. The agent can still refuse it.                                       |
-| Other waiting or sent, saved                             | Drop the copy. The note below says what became of a cut-off take-back.              |
-| Refused, saved                                           | Give it back.                                                                       |
-| Any state, unsaved                                       | Keep the copy and wait. Show the text once under Up, by ID.                         |
-| Taken back, saved                                        | Give it back if this app asked for it, otherwise drop the copy.                     |
-| Undelivered or uncertain, saved, listed with text        | Drop the copy. Up uses the host's text.                                             |
-| Same, listed without text                                | Keep the local text under Up for as long as the ID stays on the list.               |
-| Same, no longer listed                                   | Drop the copy. A clear removed the entry or the list filled up and the host warned. |
-| Missing, same record, at most 64 accepted since the send | Give it back.                                                                       |
-| Missing otherwise, including an unknown count at send    | Keep its text in history and say it may have been delivered.                        |
-| No further answer because the run closed                 | Keep its text in history as possibly delivered and settle it by ID after Restart.   |
+| What the record says about this ID                         | What the app does                                                                   |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `Steer` policy, saved waiting or unread send, not accepted | Keep the copy. The agent can still refuse it.                                       |
+| Other waiting or sent, saved                               | Drop the copy. The note below says what became of a cut-off take-back.              |
+| Refused, saved                                             | Give it back.                                                                       |
+| Any state, unsaved                                         | Keep the copy and wait. Show the text once under Up, by ID.                         |
+| Taken back, saved                                          | Give it back if this app asked for it, otherwise drop the copy.                     |
+| Undelivered or uncertain, saved, listed with text          | Drop the copy. Up uses the host's text.                                             |
+| Same, listed without text                                  | Keep the local text under Up for as long as the ID stays on the list.               |
+| Same, no longer listed                                     | Drop the copy. A clear removed the entry or the list filled up and the host warned. |
+| Missing, same record, at most 64 accepted since the send   | Give it back.                                                                       |
+| Missing otherwise, including an unknown count at send      | Keep its text in history and say it may have been delivered.                        |
+| No further answer because the run closed                   | Keep its text in history as possibly delivered and settle it by ID after Restart.   |
 
 The app holds prompts from the moment it asks for a `/clear` and while the supervisor reports a clear waiting for the
 agent to name the new conversation. They show as `sending…`. Escape can take one back locally. Only a snapshot with
@@ -358,7 +360,8 @@ Accepted gap: outside a history walk, replacing the entire put-back prompt's tex
 paste (such as Select All followed by typing or pasting) never empties the editor, so the put-back note stays until the
 editor empties, a prompt or command clears the note, or the closed status line replaces the editor.
 
-enforced_by:
+enforced_by: test:tests/accepted.rs::a_saved_accepted_steer_is_not_unfinished_work,
+test:outbox.rs::acceptance_settles_a_steer_before_its_echo,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/clear_hold.rs::takeover_finds_hidden_outboxes_only_in_the_current_ui,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/clear_hold.rs::a_network_outage_keeps_the_clear_hold,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/clear_hold.rs::takeover_returns_even_ready_prompts_before_the_veil_lifts,
@@ -627,7 +630,8 @@ submits where the screen has a Submit, except on a consequential review (R-K1HWE
 Enter acts only there (R-N40W8). Shift+Enter breaks a line in a plain text field or write-in. An optional question
 starts minimized. While it stays there, Enter, Queue, the slash menu and its shortcuts keep their ordinary meanings.
 
-enforced_by:
+enforced_by: test:tests/accepted.rs::accepted_steers_fill_the_host_queue,
+test:tests/accepted.rs::dictation_sends_past_an_accepted_steer,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_blocks_submissions_and_keeps_stop,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_reopens_before_consent,
 test:tests/questions.rs::a_blocking_form_keeps_typed_setting_values,
@@ -874,15 +878,16 @@ do they scroll separately (R-7Q1B1).
 Once the user answers a permission request, the ask bar goes and the transcript keeps one line recording the answer. A
 prompt the host holds shows as queued, apart from the prompts already sent, until it goes or is taken back, and one on
 its way shows `sending…` while the outbox holds it for a clear or still awaits its echo, queue listing, refusal or
-settlement on reattach (R-A70GF). The prompt strip counts the queued ones. Show the turn or permission-request wait with
-queued prompts, including on reattach while the wait continues. Show neither explanation until the agent is live and
-ready, or while a blocking form or `/clear` waits. When the main agent awaits permission, during or between turns, say
-below each queued prompt that it is waiting for the user's answer to the permission request. A linked subagent's request
-adds no such line. Mark slow take-backs in progress without implying a return or displacing the activity line. If a host
-reboot leaves their fate unknown, the recovery card shows how many messages the app last saw waiting for that session
-and run, marks delivery unknown and lets the user copy their text. Count files to add again and tell the user to copy
-before Restart or Replace. A complete queue replaces the previous one even when empty, including on a new run. Leave out
-messages already returned by ID. Never resend automatically.
+settlement on reattach (R-A70GF). The prompt strip counts the queued ones. One the agent accepted for its current step
+keeps the `◌` row at the end without `queued`, isn't counted on the strip and offers no take-back. Show the turn or
+permission-request wait with queued prompts, including on reattach while the wait continues. Show neither explanation
+until the agent is live and ready, or while a blocking form or `/clear` waits. When the main agent awaits permission,
+during or between turns, say below each queued prompt that it is waiting for the user's answer to the permission
+request. A linked subagent's request adds no such line. Mark slow take-backs in progress without implying a return or
+displacing the activity line. If a host reboot leaves their fate unknown, the recovery card shows how many messages the
+app last saw waiting for that session and run, marks delivery unknown and lets the user copy their text. Count files to
+add again and tell the user to copy before Restart or Replace. A complete queue replaces the previous one even when
+empty, including on a new run. Leave out messages already returned by ID. Never resend automatically.
 
 The warning for an undelivered prompt quotes its start where available, says whether the agent may have got it and
 counts the prompt's files. If several prompts come back together the conversation also shows their total and the total
@@ -1072,7 +1077,8 @@ the answers joined with `·` for several, or `Question declined`, `Question dism
 `Question withdrawn, no answer sent` with the question. Opened, it lists every field with all of its options, what was
 sent and what was skipped, and for a form nobody answered only its message.
 
-enforced_by: test:tests/strip.rs::context_uses_only_the_space_left_on_the_strip,
+enforced_by: test:tests/accepted.rs::an_accepted_steer_waits_below_without_being_queued,
+test:tests/strip.rs::context_uses_only_the_space_left_on_the_strip,
 test:tests/work.rs::a_running_command_previews_the_latest_output_until_it_succeeds,
 test:tests.rs::a_lost_connection_names_the_current_way_forward,
 test:transcript.rs::empty_tool_drawers_say_whether_details_can_still_arrive,

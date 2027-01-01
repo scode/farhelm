@@ -247,6 +247,14 @@ fn one_prompt_has_one_fate_with_steering() {
                         json!({"id":request["id"],"result":{"turnId":"active"}})
                     };
                     stdout(core, format!("{reply}\n").as_bytes(), now_ms());
+                    if !reject && !early_end {
+                        assert!(!core.record.get("first").unwrap().read);
+                        let item = json!({"method":"item/started","params":{
+                            "threadId":"019435b7-ae5c-7be2-b081-dc2e37731aa7","turnId":"active",
+                            "item":{"type":"userMessage","id":"u","content":[],
+                                "clientId":request["params"]["clientUserMessageId"]}}});
+                        stdout(core, format!("{item}\n").as_bytes(), now_ms());
+                    }
                     assert_eq!(core.driver.queued("later"), !early_end);
                     core.recorded_through(before);
                 });
@@ -294,9 +302,14 @@ fn one_prompt_has_one_fate_with_steering() {
                 };
                 assert_eq!(record.len(), 2 + usize::from(early_end));
                 let first = &record[0];
-                assert_eq!(first.read, !reject);
+                // Codex took this one after its turn was over, so it was
+                // never read. Otherwise its item came before the restart.
+                let left = !reject && early_end;
+                assert_eq!(first.read, !reject && !early_end);
                 assert_eq!(first.turn, (!reject && !early_end).then_some(1));
-                if !reject {
+                if left {
+                    assert_eq!(first.state, State::Uncertain);
+                } else if !reject {
                     assert_eq!(first.state, State::Sent);
                 }
                 if !early_end {
@@ -304,7 +317,15 @@ fn one_prompt_has_one_fate_with_steering() {
                 }
                 let count = usize::from(reject) + 2 * usize::from(early_end);
                 assert_eq!(refused.len(), if takeover { 0 } else { count });
-                assert_eq!(undelivered.len(), if takeover { count } else { 0 });
+                let listed = if takeover { count } else { 0 };
+                assert_eq!(undelivered.len(), listed + usize::from(left));
+                if left {
+                    let loss = undelivered.iter().find(|u| u.prompt_id == "first");
+                    let loss = loss.expect("an accepted message left unread");
+                    assert!(loss.uncertain);
+                    assert_eq!(loss.text.as_deref(), Some("again"));
+                    assert_eq!(loss.attachments, ["/file"]);
+                }
                 for entry in record.iter().filter(|e| {
                     if e.prompt_id == "first" {
                         reject
@@ -1454,6 +1475,316 @@ fn an_unanswered_prompt_stays_open_across_turn_splits() {
         assert!(answered.record.get("b").unwrap().read);
         assert_eq!(answered.record.unread(), count - 2);
     }
+}
+
+/// The unread list as an attaching viewer gets it, checked against the
+/// list a connected viewer would have from the live events in `fresh`.
+fn unread(
+    core: &Core,
+    seen: &mut Vec<UnreadPrompt>,
+    fresh: &[DirectAgentOutput],
+) -> Vec<UnreadPrompt> {
+    for event in fresh {
+        if let DirectAgentOutput::UnreadUpdated { prompts } = event {
+            seen.clone_from(prompts);
+        }
+    }
+    let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+        panic!("expected a snapshot");
+    };
+    assert_eq!(&snapshot.unread_prompts, seen, "live and snapshot agree");
+    assert!(!core.transcript_events().iter().any(|e| matches!(
+        e,
+        DirectAgentOutput::UnreadUpdated { .. } | DirectAgentOutput::QueueUpdated { .. }
+    )));
+    snapshot.unread_prompts
+}
+
+/// Why: Antigravity never says when it reads a message, so the user has to
+/// be told that Farhelm can't know. Saying so about a prompt that started
+/// its own turn would be noise, since that turn's output follows it.
+///
+/// Specified: a prompt sent while idle is never in the unread list. Each one
+/// sent into an open turn is, from when the host took it, until evidence
+/// that it was read: the text proves only the first prompt, and the answer
+/// to the turn a message split proves that message, even while an earlier
+/// command still runs. The list is the same after an adoption.
+#[test]
+fn a_prompt_sent_into_an_open_turn_is_listed_until_it_is_read() {
+    let mut core = ready_core();
+    all_written(&mut core);
+    core.take_fresh();
+    let mut seen = Vec::new();
+    core.on_input(identified("first"), 4).unwrap();
+    all_written(&mut core);
+    let fresh = core.take_fresh();
+    assert!(unread(&core, &mut seen, &fresh).is_empty());
+    let entry = |id: &str, at| UnreadPrompt {
+        prompt_id: id.into(),
+        since_ms: Some(at),
+        reports_reads: false,
+    };
+    let command = serde_json::json!({"method":"session/update","params":{"sessionId":"s1",
+        "update":{"sessionUpdate":"tool_call","toolCallId":"t","title":"build","status":"in_progress"}}});
+    stdout(&mut core, &agent_line(command), 5);
+    for (id, at) in [("second", 10), ("third", 20)] {
+        core.on_input(identified(id), at).unwrap();
+        all_written(&mut core);
+    }
+    let fresh = core.take_fresh();
+    let both = [entry("second", 10), entry("third", 20)];
+    assert_eq!(unread(&core, &mut seen, &fresh), both);
+    let mut adopted = from_checkpoint(core.checkpoint_body(), core.offset());
+    assert_eq!(unread(&adopted, &mut seen, &[]), both);
+    assert!(adopted.take_fresh().is_empty(), "nothing changed");
+
+    // The split turn's own answer: the agent got to the message after it.
+    stdout(&mut core, b"{\"id\":2,\"result\":{}}\n", 30);
+    let fresh = core.take_fresh();
+    assert_eq!(unread(&core, &mut seen, &fresh), both[1..]);
+    stdout(&mut core, b"{\"id\":3,\"result\":{}}\n", 40);
+    let fresh = core.take_fresh();
+    assert!(unread(&core, &mut seen, &fresh).is_empty());
+}
+
+/// Why: stopping a turn changes what a held message waits for without
+/// touching the queue. A viewer already attached would otherwise never
+/// learn it, and one attaching later would.
+///
+/// Specified: a message held behind a permission request has no wait of the
+/// turn's. Once the turn is asked to stop it waits for the turn to end, from
+/// when the host took it, and the listing goes out again exactly once.
+#[test]
+fn a_changed_wait_is_told_without_a_queue_change() {
+    let mut core = ready_core();
+    all_written(&mut core);
+    core.on_input(identified("first"), 4).unwrap();
+    all_written(&mut core);
+    stdout(&mut core, PERMISSION_REQUEST, 5);
+    core.on_input(identified("held"), 6).unwrap();
+    let waits = |core: &mut Core| {
+        let fresh = core.take_fresh();
+        let mut listings = fresh.into_iter().filter_map(|event| match event {
+            DirectAgentOutput::QueueUpdated { prompts, .. } => Some(prompts),
+            _ => None,
+        });
+        let prompts = listings.next().expect("one listing");
+        assert_eq!(listings.next(), None);
+        let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+            panic!("expected a snapshot");
+        };
+        assert_eq!(snapshot.queued_prompts, prompts);
+        let [held] = prompts.as_slice() else {
+            panic!("one held prompt")
+        };
+        held.wait
+    };
+    assert_eq!(waits(&mut core), None);
+    core.on_input(stop(1), 7).unwrap();
+    assert_eq!(
+        waits(&mut core),
+        Some(PromptWait {
+            on: WaitsOn::TurnEnd,
+            since_ms: Some(6),
+        })
+    );
+    assert!(core.take_fresh().is_empty());
+}
+
+/// Why: Codex drops a message it accepted when the turn is interrupted. The
+/// message must not look delivered, and its words must not be lost.
+///
+/// Specified: with one message accepted, one on its way and one queued, each
+/// says what it waits for and since when. When the turn ends, both steers
+/// become uncertain with their text and files, the warnings come before the
+/// turn's end, and the oldest queued message starts the next turn.
+#[test]
+fn a_steer_left_unread_is_uncertain_before_the_turn_ends() {
+    use serde_json::json;
+    let mut core = super::checkpoint::tests::codex_steers();
+    let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+        panic!("expected a snapshot");
+    };
+    let waits: Vec<_> = snapshot
+        .queued_prompts
+        .iter()
+        .map(|p| (p.prompt_id.as_str(), p.wait.unwrap()))
+        .collect();
+    let wait = |on, at| PromptWait {
+        on,
+        since_ms: Some(at),
+    };
+    assert_eq!(
+        waits,
+        [
+            ("accepted", wait(WaitsOn::CurrentStep, 1300)),
+            ("held", wait(WaitsOn::TurnEnd, 1000)),
+            ("queued", wait(WaitsOn::TurnEnd, 1500)),
+        ]
+    );
+    let steer = core.driver.save()["pending"][0]["id"].clone();
+    stdout(
+        &mut core,
+        &agent_line(json!({"id":steer,"result":{"turnId":"first"}})),
+        1600,
+    );
+    core.take_fresh();
+    stdout(
+        &mut core,
+        &agent_line(json!({"method":"turn/completed","params":{
+            "threadId":"019435b7-ae5c-7be2-b081-dc2e37731aa7",
+            "turn":{"id":"first","status":"interrupted"}}})),
+        1700,
+    );
+    let fresh = core.take_fresh();
+    let warned = fresh
+        .iter()
+        .rposition(|e| {
+            matches!(
+                e,
+                DirectAgentOutput::Notice {
+                    kind: NoticeKind::Warning,
+                    ..
+                }
+            )
+        })
+        .expect("a warning");
+    let ended = fresh
+        .iter()
+        .position(|e| matches!(e, DirectAgentOutput::TurnFinished { .. }))
+        .expect("the turn ended");
+    assert!(warned < ended, "{fresh:?}");
+    assert!(core.record.get("read").unwrap().read);
+    for id in ["accepted", "sent"] {
+        assert_eq!(core.record.get(id).unwrap().state, PromptState::Uncertain);
+        let lost = core.undelivered.0.iter().find(|u| u.prompt_id == id);
+        let lost = lost.expect("listed");
+        assert!(lost.uncertain);
+        assert_eq!(lost.text, Some(format!("message {id}")));
+        assert_eq!(lost.attachments, [format!("/uploads/{id}")]);
+    }
+    assert_eq!(core.record.get("held").unwrap().state, PromptState::Sent);
+    assert!(core.driver.queued("queued"));
+    assert!(core.status().turn.is_some());
+}
+
+/// Why: a supervisor can be replaced while it reads the history of a turn
+/// that already ended. Refusing that checkpoint would cost the whole session.
+///
+/// Specified: after lost output, a finished turn whose accepted messages wait
+/// for the history stays open with both still listed, and nothing is reported
+/// lost. Its checkpoint restores to the same state. The same checkpoint with
+/// no accepted message left to wait for is refused.
+#[test]
+fn a_finished_turn_waiting_for_history_survives_adoption() {
+    use serde_json::json;
+    let mut core = super::checkpoint::tests::codex_steers();
+    let steer = core.driver.save()["pending"][0]["id"].clone();
+    stdout(
+        &mut core,
+        &agent_line(json!({"id":steer,"result":{"turnId":"first"}})),
+        1600,
+    );
+    let at = core.offset();
+    core.on_gap(at, at + 100, 1650);
+    stdout(&mut core, b"cut off\n", 1660);
+    stdout(
+        &mut core,
+        &agent_line(json!({"method":"turn/completed","params":{
+            "threadId":"019435b7-ae5c-7be2-b081-dc2e37731aa7",
+            "turn":{"id":"first","status":"completed"}}})),
+        1700,
+    );
+    let body = core.checkpoint_body();
+    assert!(
+        !body.driver["input"]["turn"]["finish"].is_null(),
+        "the premise: Codex ended the turn"
+    );
+    let adopted = restored_codex_core(body, core.offset());
+    for core in [&core, &adopted] {
+        assert_eq!(core.status().turn.expect("still open").turn, 1);
+        assert!(core.undelivered.0.is_empty());
+        for id in ["accepted", "sent"] {
+            assert_eq!(core.record.get(id).unwrap().state, PromptState::Sent);
+            assert_eq!(core.driver.prompt_wait(id), Some(WaitsOn::CurrentStep));
+        }
+    }
+
+    let mut bare = core.checkpoint_body();
+    bare.driver["input"]["accepted"] = json!([]);
+    let saved = checkpoint::decode(&checkpoint::encode(bare)).expect("decodes");
+    let (driver, protocol) = crate::direct_agent::restore_driver(
+        AgentKind::CodexDirect,
+        &saved.protocol,
+        saved.driver.clone(),
+    )
+    .expect("the driver alone can't tell");
+    assert!(Core::restore(saved, core.offset(), driver, protocol).is_err());
+}
+
+/// Why: one step can show that the agent read one message and left another
+/// unread. The warning about the second belongs below the first, where the
+/// user sent it. Reported at the first listing, it would land above.
+///
+/// Specified: events keep their order. The warning comes right before the
+/// listing that leaves the lost message out. Until then it is still listed
+/// as accepted, never as a queued one.
+#[test]
+fn a_loss_follows_what_the_step_settled_before_it() {
+    let mut core = super::checkpoint::tests::codex_steers();
+    let before = core.driver.queued_prompts();
+    let lost = before[0].clone();
+    assert_eq!(lost.prompt_id, "accepted");
+    core.take_fresh();
+    let mut out = Effects::observed(1700);
+    let listing = |prompts| DirectAgentOutput::QueueUpdated {
+        prompts,
+        retracted: None,
+    };
+    out.event(listing(vec![lost.clone()]));
+    out.event(DirectAgentOutput::UserPrompt {
+        synthetic: false,
+        text: "message sent".into(),
+        attachments: vec![],
+        recordings: vec![],
+        prompt_id: Some("sent".into()),
+    });
+    out.event(listing(vec![]));
+    out.read_prompts.push("sent".into());
+    out.abandoned_prompts.push(lost);
+    core.apply(out, 1700);
+    let fresh = core.take_fresh();
+    let place = |what: &dyn Fn(&DirectAgentOutput) -> bool| {
+        fresh
+            .iter()
+            .position(what)
+            .unwrap_or_else(|| panic!("{fresh:?}"))
+    };
+    let listed = place(&|e| {
+        matches!(e, DirectAgentOutput::QueueUpdated { prompts, .. }
+            if prompts.len() == 1 && prompts[0].accepted())
+    });
+    let row = place(&|e| matches!(e, DirectAgentOutput::UserPrompt { .. }));
+    let warning = place(&|e| {
+        matches!(
+            e,
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::Warning,
+                ..
+            }
+        )
+    });
+    let emptied = place(
+        &|e| matches!(e, DirectAgentOutput::QueueUpdated { prompts, .. } if prompts.is_empty()),
+    );
+    assert!(
+        listed < row && row < warning && warning < emptied,
+        "{fresh:?}"
+    );
+    assert_eq!(
+        core.record.get("accepted").unwrap().state,
+        PromptState::Uncertain
+    );
 }
 
 /// A second send ends the first turn locally. The first text still
@@ -4898,6 +5229,9 @@ mod permission_tests {
         }
         fn queued(&self, prompt_id: &str) -> bool {
             self.base.queued(prompt_id)
+        }
+        fn prompt_wait(&self, prompt_id: &str) -> Option<farhelm_proto::direct_agent::WaitsOn> {
+            self.base.prompt_wait(prompt_id)
         }
         fn view(&self) -> DriverView {
             let mut view = self.base.view();
@@ -14441,6 +14775,13 @@ async fn format_seventeen_acp_golden_checkpoints_are_adopted() {
     adopts_acp_restart_goldens(17).await;
 }
 
+/// Keeping when a prompt was taken must leave ACP on its own opening and
+/// recovery paths.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_eighteen_acp_golden_checkpoints_are_adopted() {
+    adopts_acp_restart_goldens(18).await;
+}
+
 /// Check the actual host cursor. Neither opening request should go out
 /// again, including a fallback that already spent its first attempt.
 async fn adopts_acp_restart_goldens(format: u16) {
@@ -14491,6 +14832,14 @@ async fn format_seventeen_claude_golden_checkpoints_are_adopted() {
     adopts_claude_startup(17).await;
     adopts_claude_active_turn(17).await;
     claude::adopts_compact_goldens().await;
+}
+
+/// Claude lost its pickup deadline with format 18. An unfinished startup
+/// and an active turn must still settle from the original host.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_eighteen_claude_golden_checkpoints_are_adopted() {
+    adopts_claude_startup(18).await;
+    adopts_claude_active_turn(18).await;
 }
 
 /// The initial checkpoint still owes the host one Load. The opening
@@ -15470,14 +15819,14 @@ async fn a_saved_switch_cannot_be_ahead_of_its_checkpoint() {
 async fn an_unreadable_checkpoint_leaves_the_host_alone() {
     let host = host(
         "exec cat >/dev/null",
-        b"FHDA\x00\x12from the future".to_vec(),
+        b"FHDA\x00\x13from the future".to_vec(),
     )
     .await;
     let handle = DirectAgentHandle::start(host.config.clone());
     until(&handle, "the refusal", |status| {
         matches!(
             &status.link,
-            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 18")
+            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 19")
         )
     })
     .await;
@@ -15494,7 +15843,7 @@ async fn an_unreadable_checkpoint_leaves_the_host_alone() {
         .split_once("Delete removes the session and its Farhelm history.")
         .expect("warn before suggesting Delete");
     assert!(advice.contains("try deleting it"));
-    assert!(!refusal.message.contains("checkpoint") && !refusal.message.contains("18"));
+    assert!(!refusal.message.contains("checkpoint") && !refusal.message.contains("19"));
     let (_connection, info) =
         AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
             .await
@@ -15699,7 +16048,7 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
     let stored = takeover
         .checkpoint(
             info.end,
-            b"FHDA\x00\x12from the future".to_vec(),
+            b"FHDA\x00\x13from the future".to_vec(),
             &mut |_| {},
         )
         .await

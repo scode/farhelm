@@ -282,10 +282,11 @@ while a turn runs. Keep the command menu and permission answers' uses of Enter (
 Send steers in order, waiting for the preceding submission's answer. Use the host's one queue (R-ATSYP). A steer joins
 the same turn, whose elapsed time continues. Give it back if its turn ends before dispatch, is stopping or can't take
 it. After dispatch it can't be retracted. A confirmed refusal gives it back even then. Show the message in the turn once
-Codex accepts it. A stop naming that message interrupts only the turn it joined. A turn Codex starts on its own also has
-a clock and can be stopped. It consumes no queued message. If it ends while Codex is still identifying the turn you
-started, keep the clock and controls on your turn without showing a separate turn for that intervening work. At 1,024
-messages in a turn, including those waiting to join it, refuse further steers and suggest Queue instead.
+Codex adds it to the conversation. Until then it waits at the end (R-P2FZ3). A stop naming that message interrupts only
+the turn it joined. A turn Codex starts on its own also has a clock and can be stopped. It consumes no queued message.
+If it ends while Codex is still identifying the turn you started, keep the clock and controls on your turn without
+showing a separate turn for that intervening work. At 1,024 messages in a turn, including those waiting to join it,
+refuse further steers and suggest Queue instead.
 
 Offer the models Codex lists for this provider and the efforts available for the selected model. A change with `/model`
 or `/effort` waits for the next message that starts a turn. Neither steering nor taking back a queued message uses it. A
@@ -312,7 +313,8 @@ input only to a model known to support them. Other files can be named by path. W
 WAV with its whole message, even if the model changed while the message waited. Keep a recording that finishes uploading
 after the intended turn ends for manual submission (R-P8XKC).
 
-enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::queue_is_a_busy_turn_action,
+enforced_by: test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::only_its_own_item_reads_an_accepted_steer,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::queue_is_a_busy_turn_action,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_strip_follows_the_hosts_selection,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_saved_steer_can_come_back_beside_a_newer_draft,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_recording_cannot_steer_a_turn_that_has_ended,

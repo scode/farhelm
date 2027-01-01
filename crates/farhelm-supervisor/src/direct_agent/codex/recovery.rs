@@ -150,6 +150,13 @@ impl Recovery {
         self.history_checked.then_some(self.deadline)
     }
 
+    /// Until the merge, the history can still show that Codex read an
+    /// accepted steer. `batch` can't tell, since an adoption drops it in
+    /// the middle of a scan.
+    pub(super) fn awaiting_history(&self) -> bool {
+        !self.history_checked
+    }
+
     /// Expect exactly one read until the merge commits, then none.
     /// Both checks passing would already have released the queue.
     pub(super) fn validate(&self, read_deadline: Option<u64>) -> Result<(), String> {
@@ -364,37 +371,39 @@ impl Turn {
     /// Item status takes precedence over turn status. A command may still
     /// be running after interruption. History alone cannot confirm that
     /// process is alive, so leave unfinished tools to live notifications.
+    ///
+    /// One item at a time, since the caller puts a steer's row between
+    /// the items that Codex had around it.
     fn project(
         &self,
+        item: &Value,
         live: &BTreeSet<String>,
         projection: &mut projection::Projection,
         run: u64,
         out: &mut Effects,
     ) {
-        for item in self.items.iter().rev() {
-            let Some(key) = item["id"].as_str() else {
-                continue;
-            };
-            if item["type"] == "userMessage"
-                || (live.contains(&projection::key(&self.id, key)) && !withheld(item))
-            {
-                continue;
-            }
-            let done = match item["status"].as_str() {
-                Some("inProgress") => continue,
-                Some("completed" | "failed" | "declined" | "interrupted") => true,
-                _ if matches!(
-                    item["type"].as_str(),
-                    Some("reasoning" | "agentMessage" | "plan")
-                ) =>
-                {
-                    self.status != "inProgress" || item["completedAtMs"].is_u64()
-                }
-                _ if item["completedAtMs"].is_u64() => true,
-                _ => continue,
-            };
-            projection.snapshot(run, &self.id, item, done, out);
+        let Some(key) = item["id"].as_str() else {
+            return;
+        };
+        if item["type"] == "userMessage"
+            || (live.contains(&projection::key(&self.id, key)) && !withheld(item))
+        {
+            return;
         }
+        let done = match item["status"].as_str() {
+            Some("inProgress") => return,
+            Some("completed" | "failed" | "declined" | "interrupted") => true,
+            _ if matches!(
+                item["type"].as_str(),
+                Some("reasoning" | "agentMessage" | "plan")
+            ) =>
+            {
+                self.status != "inProgress" || item["completedAtMs"].is_u64()
+            }
+            _ if item["completedAtMs"].is_u64() => true,
+            _ => return,
+        };
+        projection.snapshot(run, &self.id, item, done, out);
     }
 }
 
@@ -573,7 +582,10 @@ impl CodexDriver {
         self.release(now_ms, out);
     }
 
-    /// Only an exact echoed client ID can settle a missing prompt result.
+    /// Only an exact echoed client ID can settle a missing prompt result
+    /// or show that Codex read an accepted steer. A start opens its turn,
+    /// so settle it first. Each steer gets its row at its place in the
+    /// history. One that history doesn't have keeps waiting.
     /// The prompt ledger already owns its text, attachments and identity.
     /// Neither legacy messages nor unrelated history get new prompt rows.
     fn recover_turn(
@@ -583,36 +595,80 @@ impl CodexDriver {
         now_ms: u64,
         out: &mut Effects,
     ) -> Result<(), String> {
-        if let Some(client) = self.input.pending_client_id()
-            && turn.contains_prompt(client)
-        {
-            let index = self
-                .pending
-                .iter()
-                .position(|p| matches!(p.call, Call::Steer | Call::TurnStart))
-                .ok_or(INVALID)?;
-            let call = self.pending.remove(index).call;
-            if call == Call::Steer && self.active_turn.as_ref() != Some(&turn.id) {
-                return Err(INVALID.into());
-            }
-            let evidence = json!({"turnId":turn.id,"turn":{"id":turn.id}});
-            self.input_reply(call, Ok(&evidence), now_ms, out)?;
+        if self.input.starting() {
+            self.recover_receipt(turn, None, now_ms, out)?;
         }
-        turn.project(live, &mut self.projection, self.run_tag, out);
-        if self.active_turn.as_ref() == Some(&turn.id) && turn.status != "inProgress" {
+        for item in turn.items.iter().rev() {
+            if item["type"] == "userMessage"
+                && let Some(client) = item["clientId"].as_str()
+            {
+                self.recover_receipt(turn, Some(client), now_ms, out)?;
+            }
+            turn.project(item, live, &mut self.projection, self.run_tag, out);
+        }
+        if self.active_turn.as_ref() != Some(&turn.id) {
+            return Ok(());
+        }
+        if turn.status != "inProgress" {
             // Live completions retire callbacks in notification(). A
             // recovered completion has the same effect for this turn
             // only. No history item can propose an edit for approval.
             let root = self.root.as_deref().ok_or(INVALID)?;
             self.requests
                 .retain_active(|thread, id| thread != root || id != turn.id, out);
-            self.turn_completed(
-                &json!({"turn":{"id":turn.id,"status":turn.status}}),
-                now_ms,
-                out,
-            )?;
+            // A live completion already said how the turn ended.
+            if !self.finish_held() {
+                self.turn_completed(
+                    &json!({"turn":{"id":turn.id,"status":turn.status}}),
+                    now_ms,
+                    out,
+                )?;
+            }
         }
+        // A completion held for this merge has waited long enough: every
+        // steer the history shows has its row. The page can predate that
+        // completion and still call the turn running. The scan always
+        // covers a turn that was open at the gap, so none is left behind.
+        self.end_finished(out);
         Ok(())
+    }
+
+    /// Settle the prompt that history shows. `steer` is the client ID of
+    /// the message at hand, or None for a start found anywhere in the turn.
+    fn recover_receipt(
+        &mut self,
+        turn: &Turn,
+        steer: Option<&str>,
+        now_ms: u64,
+        out: &mut Effects,
+    ) -> Result<(), String> {
+        let current = self.active_turn.as_ref() == Some(&turn.id);
+        if let Some(client) = steer
+            && current
+            && self.input.steer_read(client, out)
+        {
+            return Ok(());
+        }
+        let Some(pending) = self.input.pending_client_id() else {
+            return Ok(());
+        };
+        if !match steer {
+            Some(client) => client == pending,
+            None => turn.contains_prompt(pending),
+        } {
+            return Ok(());
+        }
+        let index = self
+            .pending
+            .iter()
+            .position(|p| matches!(p.call, Call::Steer | Call::TurnStart))
+            .ok_or(INVALID)?;
+        let call = self.pending.remove(index).call;
+        if call == Call::Steer && !current {
+            return Err(INVALID.into());
+        }
+        let evidence = json!({"turnId":turn.id,"turn":{"id":turn.id}});
+        self.input_reply(call, Ok(&evidence), true, now_ms, out)
     }
 }
 
@@ -646,6 +702,18 @@ fn check_activity(
 mod tests {
     use super::*;
     use farhelm_proto::direct_agent::DirectAgentOutput as Event;
+
+    /// Project a whole turn in the order recovery does.
+    fn project(
+        turn: &Turn,
+        live: &BTreeSet<String>,
+        projection: &mut projection::Projection,
+        out: &mut Effects,
+    ) {
+        for item in turn.items.iter().rev() {
+            turn.project(item, live, projection, 4, out);
+        }
+    }
 
     /// Both lists can repeat a boundary item. The cursor for one turn
     /// must never leak to the next one, nor a summary into the pane.
@@ -696,7 +764,7 @@ mod tests {
         let mut projection = projection::Projection::default();
         let mut out = Effects::default();
         for turn in recovery.batch.unwrap().turns.iter().rev() {
-            turn.project(&recovery.live, &mut projection, 4, &mut out);
+            project(turn, &recovery.live, &mut projection, &mut out);
         }
         let texts = out
             .events
@@ -733,7 +801,7 @@ mod tests {
             status: "inProgress".into(),
             items: vec![answer("first part")],
         };
-        turn.project(&BTreeSet::new(), &mut projection, 4, &mut out);
+        project(&turn, &BTreeSet::new(), &mut projection, &mut out);
         assert!(
             matches!(out.events.as_slice(), [Event::AssistantTextDelta {item_id,replace:true,text,..}] if item_id == &key && text == "first part")
         );
@@ -744,10 +812,10 @@ mod tests {
         assert!(projection.notification(4, "item/started", &params, &mut out));
         assert_eq!(out.events.len(), 1);
         out.events.clear();
-        turn.project(&recovery.live, &mut projection, 4, &mut out);
+        project(&turn, &recovery.live, &mut projection, &mut out);
         assert!(out.events.is_empty());
         turn.items[0]["moderation"] = json!({"display":{"mode":"hide","version":1}});
-        turn.project(&recovery.live, &mut projection, 4, &mut out);
+        project(&turn, &recovery.live, &mut projection, &mut out);
         assert!(
             matches!(out.events.as_slice(), [Event::AssistantTextDelta {item_id,replace:true,text,..}] if item_id == &key && text.is_empty())
         );
@@ -767,7 +835,7 @@ mod tests {
                 json!({"type":"commandExecution","id":"q","command":"server","status":"inProgress"}),
             ],
         };
-        turn.project(&BTreeSet::new(), &mut projection, 4, &mut out);
+        project(&turn, &BTreeSet::new(), &mut projection, &mut out);
         assert!(matches!(out.events.as_slice(), [
             Event::ToolCallStarted {id,started_at_ms:None,..},
             Event::ToolCallFinished {id:end,finished_at_ms:None,exit_code:Some(1),..}
@@ -870,10 +938,10 @@ mod tests {
         batch.add_items(&[evidence]).unwrap();
         assert!(batch.turns[0].contains_prompt("opaque"));
         let mut out = Effects::default();
-        batch.turns[0].project(
+        project(
+            &batch.turns[0],
             &BTreeSet::new(),
             &mut projection::Projection::default(),
-            4,
             &mut out,
         );
         assert!(

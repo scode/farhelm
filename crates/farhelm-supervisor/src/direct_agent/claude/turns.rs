@@ -11,9 +11,6 @@ use farhelm_proto::direct_agent::{ActiveTurn, DirectAgentOutput as Event, Notice
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// A submit hook can swallow a prompt. Don't wait silently forever,
-/// and don't infer failure from a slow first reply either.
-const PICKUP_MS: u64 = 60_000;
 const INVALID: &str =
     "Claude didn't report how the turn ended. Work may continue. Use Stop to end the session.";
 
@@ -29,7 +26,10 @@ struct Submission {
     /// attaching root decisions. This says nothing about SDK pickup.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     written: bool,
-    pickup_deadline: Option<u64>,
+    /// Formats 15 through 17 saved when to warn that Claude hadn't
+    /// started. There is no such warning any more. Accept and drop it.
+    #[serde(default, rename = "pickup_deadline", skip_serializing)]
+    _pickup_deadline: Option<u64>,
 }
 
 /// An interrupt is a request. Keep the clock and stop target until
@@ -75,7 +75,6 @@ impl Turns {
             let unread = entry.is_some_and(|e| !e.read);
             if entry.is_some_and(|e| e.state != PromptState::Sent)
                 || (unread && !self.inputs.matches(&s.prompt, &s.sdk))
-                || (!unread && s.pickup_deadline.is_some())
             {
                 return Err(INVALID);
             }
@@ -201,7 +200,7 @@ impl Turns {
                 written: false,
                 prompt: prompt.prompt_id.clone().expect("checked at dispatch"),
                 sdk,
-                pickup_deadline: Some(now.saturating_add(PICKUP_MS)),
+                _pickup_deadline: None,
             }),
             interrupted: false,
         });
@@ -229,24 +228,12 @@ impl Turns {
         Ok(())
     }
 
-    /// Once pickup is established there is no time limit on the reply.
-    pub(super) fn deadline(&self) -> Option<u64> {
-        self.open.as_ref()?.submission.as_ref()?.pickup_deadline
-    }
-
-    /// Expiry changes neither the prompt record nor permission to send
-    /// the next prompt. A late reply can still establish pickup.
-    pub(super) fn expire(&mut self, now: u64, out: &mut Effects) {
-        if self.deadline().is_some_and(|at| at <= now)
-            && let Some(submission) = self.open.as_mut().and_then(|t| t.submission.as_mut())
-        {
-            submission.pickup_deadline = None;
-            out.notice(
-                NoticeKind::Warning,
-                "Claude hasn't confirmed reading the prompt. Later prompts will wait. Sending it again could repeat work."
-                    .into(),
-            );
-        }
+    /// When the wait for this prompt's pickup began. Farhelm never gives
+    /// up on it, resends it or warns. A viewer only says how long it has
+    /// been (R-S4ME6).
+    pub(super) fn handed_over(&self, prompt: &str) -> Option<u64> {
+        self.prompt_turn(prompt)?;
+        Some(self.active()?.started_at_ms)
     }
 
     /// Escape and a policy failure can race. Send at most one interrupt
@@ -360,17 +347,14 @@ impl Turns {
                 _ => "Claude couldn't start. Check Claude Code on the session host.",
             });
         }
-        let active = self.open.as_mut().and_then(|turn| turn.submission.as_mut());
-        let matched =
-            self.inputs
-                .observe(event, session, active.as_ref().map(|s| s.sdk.as_str()), out)?;
+        let active = self
+            .open
+            .as_ref()
+            .and_then(|turn| turn.submission.as_ref())
+            .map(|s| s.sdk.as_str());
+        let matched = self.inputs.observe(event, session, active, out)?;
         if !super::root(event, session) {
             return Ok(false);
-        }
-        if let Some(submission) = active
-            && matched
-        {
-            submission.pickup_deadline = None;
         }
         match event["type"].as_str() {
             Some("stream_event" | "assistant") if self.open.is_none() => self.autonomous(out)?,
@@ -559,6 +543,24 @@ mod tests {
             "is_error":false,"queued_turn_count":0,"terminal_reason":"completed","stop_reason":"end_turn"})
     }
 
+    /// A running host can hold a turn whose older supervisor was going to
+    /// warn about it. The deadline must neither refuse the checkpoint nor
+    /// bring the warning back, and this build no longer writes it.
+    #[farhelm_testtrace::test]
+    fn an_old_pickup_deadline_is_read_and_dropped() {
+        let (turns, _) = started();
+        let saved = serde_json::to_value(&turns).unwrap();
+        let submission = "/open/submission/pickup_deadline";
+        assert_eq!(saved.pointer(submission), None);
+        for old in [json!(60_010), Value::Null] {
+            let mut older = saved.clone();
+            older["open"]["submission"]["pickup_deadline"] = old;
+            let restored: Turns = serde_json::from_value(older).unwrap();
+            assert_eq!(restored.handed_over("one"), Some(10));
+            assert_eq!(serde_json::to_value(&restored).unwrap(), saved);
+        }
+    }
+
     /// Host refusal of a write doesn't restart Claude. A subsequent
     /// autonomous result must still follow the previous one.
     #[farhelm_testtrace::test]
@@ -576,7 +578,8 @@ mod tests {
     }
 
     /// Idle can arrive after the next dispatch. Even an unrelated result
-    /// followed by a timeout mustn't release the next waiting prompt.
+    /// after a long silence mustn't release the next waiting prompt, and
+    /// the silence itself leaves nothing in the conversation.
     #[farhelm_testtrace::test]
     fn late_receipt_after_silence() {
         let (mut turns, sdk) = started();
@@ -588,20 +591,9 @@ mod tests {
         ] {
             assert!(!turns.observe(&event, SESSION, &mut out).unwrap());
         }
-        assert_eq!(turns.deadline(), Some(60_010));
-        turns.expire(60_009, &mut out);
         assert!(out.is_empty());
-        turns.expire(60_010, &mut out);
-        turns.expire(65_000, &mut out);
-        assert!(matches!(
-            &out.events[..],
-            [Event::Notice {
-                kind: NoticeKind::Warning,
-                ..
-            }]
-        ));
-        assert!(out.outbound.is_empty());
-        assert_eq!(turns.deadline(), None);
+        assert_eq!(turns.handed_over("one"), Some(10));
+        assert_eq!(turns.handed_over("another"), None);
         assert!(turns.busy());
         let mut reply = result(1);
         reply["user_message_uuid"] = json!(sdk);

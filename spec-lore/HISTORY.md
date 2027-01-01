@@ -5059,3 +5059,7 @@ retired: R-QKS1Y
   path without its leading `/root/`, keeping nested names so `ui/review` and `host/review` stay distinct, with the
   nickname while no path is known, and the assignment on hover. See “Pinned subagents without child history” in
   `efforts/direct-agent-experience.md` and plan `codex-child-names`.
+- 2026-12-31 (R-ATSYP, R-H7VBZ) The maintainer settled these with the mock in plan `prompt-pickup-status`. A message
+  sent to Codex during a turn stays dim at the end of the conversation until Codex adds it there. Showing it in the
+  conversation once Codex had accepted it looked as if Codex had read it, although Codex can hold it through a long step
+  and drop it on an interrupt.

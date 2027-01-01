@@ -484,7 +484,12 @@ pub(crate) struct Transcript {
     /// `UserPrompt`, so no prompt is ever matched by its text: a replayed or launch prompt with the same text as a held
     /// one leaves the held one alone. The agent ending, or its run failing or losing its session, also empties it
     /// here, since nothing held can reach the agent then; the supervisor's own update says so in the same step.
+    /// Steers the agent already accepted are in the same listings but go to [`Self::accepted`].
     held: Vec<QueuedPrompt>,
+    /// Steers the agent accepted but hasn't added to the conversation, oldest first. Nobody can take one back any
+    /// more, so it is no queued prompt to Escape, the strip or `/clear` (R-F20D9). It has no row of its own in the
+    /// conversation until its `UserPrompt` comes, and it still counts toward the host's queue limits (R-ACCKR).
+    accepted: Vec<QueuedPrompt>,
     /// The host ranks these independently of the root conversation. No child row is a transcript
     /// item, so a changed assignment or elapsed time can't disturb selection or count as new output.
     pub(super) subagents: farhelm_proto::direct_agent::Subagents,
@@ -1021,7 +1026,7 @@ impl Transcript {
 
         self.plan = snapshot.plan;
         self.meta = snapshot.meta;
-        self.held = snapshot.queued_prompts;
+        self.list_queue(snapshot.queued_prompts);
         self.subagents = snapshot.subagents;
         self.turn = snapshot.turn;
         // The waiting requests' records go in only now, after the replay. The replay can hold an earlier request under
@@ -1357,6 +1362,7 @@ impl Transcript {
             | DirectAgentOutput::PhaseChanged { .. }
             | DirectAgentOutput::PendingChanged { .. }
             | DirectAgentOutput::QueueUpdated { .. }
+            | DirectAgentOutput::UnreadUpdated { .. }
             | DirectAgentOutput::Prompts { .. }
             | DirectAgentOutput::PromptsSaved { .. }
             | DirectAgentOutput::PromptRefused { .. }
@@ -1388,6 +1394,8 @@ impl Transcript {
             | DirectAgentOutput::PromptsSaved { .. } => {}
             // No row of the transcript: the activity line shows it, from the view's own copy (`view`).
             DirectAgentOutput::PendingChanged { .. } => {}
+            // Nothing draws this list yet. Each prompt it names already has its row.
+            DirectAgentOutput::UnreadUpdated { .. } => {}
             DirectAgentOutput::PhaseChanged { phase } => {
                 // The notices it hides or shows are no output that arrived: they count as a fold change, as a read
                 // folding as it finishes does (see "The phase, runs and startup output" in the module docs).
@@ -1400,7 +1408,7 @@ impl Transcript {
                     phase,
                     DirectAgentPhase::Failed | DirectAgentPhase::SessionLost
                 ) {
-                    self.held.clear();
+                    self.list_queue(Vec::new());
                 }
                 self.fold_rows += row_delta(shown, self.startup_rows());
             }
@@ -1689,13 +1697,13 @@ impl Transcript {
                 self.exited = true;
                 self.turn = None;
                 // Nothing the supervisor still held can reach the agent now.
-                self.held.clear();
+                self.list_queue(Vec::new());
                 self.push(Item::Exited { code, signal });
             }
             // The supervisor's queue, whole. It adds no item, so it changes no row count: the view draws the
-            // waiting prompts below the conversation, from `held`. `retracted` names a prompt a viewer took back,
-            // which only the view that asked would act on.
-            DirectAgentOutput::QueueUpdated { prompts, .. } => self.held = prompts,
+            // waiting prompts below the conversation, from `accepted` and `held`. `retracted` names a prompt a viewer
+            // took back, which only the view that asked would act on.
+            DirectAgentOutput::QueueUpdated { prompts, .. } => self.list_queue(prompts),
             DirectAgentOutput::QuestionRequested(request) => self.questions.push(request),
             DirectAgentOutput::QuestionResolved {
                 request_id,
@@ -1906,8 +1914,25 @@ impl Transcript {
     }
 
     /// The prompts the supervisor holds for the agent, oldest first, as its latest snapshot or queue update listed them.
+    /// All of these can still be taken back. Steers the agent accepted are in [`Self::accepted`] instead.
     pub(crate) fn held(&self) -> &[QueuedPrompt] {
         &self.held
+    }
+
+    /// The steers the agent accepted and hasn't added to the conversation yet, oldest first.
+    pub(crate) fn accepted(&self) -> &[QueuedPrompt] {
+        &self.accepted
+    }
+
+    /// Everything the host lists, accepted steers first since they reach the conversation first. For what needs every
+    /// prompt without a row: the limits the host applies to both, Up, and the copies kept for a host that goes away.
+    pub(crate) fn listed(&self) -> impl Iterator<Item = &QueuedPrompt> + Clone {
+        self.accepted.iter().chain(&self.held)
+    }
+
+    /// Take the host's whole listing and keep what can be taken back apart from what the agent accepted.
+    fn list_queue(&mut self, prompts: Vec<QueuedPrompt>) {
+        (self.accepted, self.held) = prompts.into_iter().partition(QueuedPrompt::accepted);
     }
 
     /// A stop between drawing a live echo and drawing TurnStarted still needs the prompt ID (R-6A50T).
@@ -1932,7 +1957,7 @@ impl Transcript {
 
     /// A local copy of this ID would duplicate an entry in Up. Absence says nothing about delivery.
     pub(crate) fn has_prompt(&self, id: &str) -> bool {
-        self.held.iter().any(|p| p.prompt_id == id)
+        self.listed().any(|p| p.prompt_id == id)
             || self.undelivered.iter().any(|p| p.prompt_id == id)
             || self.items.iter().any(
                 |item| matches!(item, Item::Prompt { prompt_id: Some(sent), .. } if sent == id),
@@ -4795,6 +4820,7 @@ mod tests {
             turn: None,
             pending_permissions: Vec::new(),
             pending_questions: Vec::new(),
+            unread_prompts: Vec::new(),
             queued_prompts: Vec::new(),
             subagents: Default::default(),
             pending: None,
@@ -7462,6 +7488,7 @@ mod tests {
         ] {
             let mut transcript = Transcript::default();
             transcript.apply(DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
+                unread_prompts: Vec::new(),
                 queued_prompts: queue(&["a"], 1),
                 ..match snapshot(Vec::new()) {
                     DirectAgentOutput::Snapshot(snapshot) => *snapshot,
@@ -7477,6 +7504,7 @@ mod tests {
     fn holding(phase: DirectAgentPhase, queued: &[&str]) -> DirectAgentOutput {
         DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
             phase,
+            unread_prompts: Vec::new(),
             queued_prompts: queue(queued, 1),
             ..match snapshot(Vec::new()) {
                 DirectAgentOutput::Snapshot(snapshot) => *snapshot,
@@ -7491,6 +7519,7 @@ mod tests {
             .iter()
             .zip(first..)
             .map(|(text, id)| QueuedPrompt {
+                wait: None,
                 synthetic: false,
                 checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
                     text,

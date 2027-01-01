@@ -456,3 +456,7 @@ retired: R-DPFP7
 - 2026-12-27 (R-MG4R6, R-77XBE) A busy turn doesn't tell a viewer whether a choice has been sent. An unverified attempt
   in the pending field could also fool older viewers into acknowledging a change. Use separate optional display fields
   so old snapshots and viewers still work. See plan `codex-model-confirm-and-notices`.
+
+- 2026-12-31 (R-6A50T) The maintainer chose to leave a message sent to Codex during a turn at the end of the
+  conversation until Codex adds it. Its `UserPrompt` therefore comes with Codex's own item instead of the accepted
+  reply. See plan `prompt-pickup-status`.

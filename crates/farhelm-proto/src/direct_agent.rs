@@ -99,6 +99,10 @@ pub const DIRECT_AGENT_MAX_SNAPSHOT_EVENTS: usize = 4096;
 /// (`crates/gui/farhelm-gui/src/direct_agent`); the supervisor's refusal stays the authority.
 pub const DIRECT_AGENT_MAX_QUEUED_PROMPTS: usize = 16;
 
+/// The most sent prompts [`DirectAgentSnapshot::unread_prompts`] can name. New prompts are refused at 64 unread ones, and
+/// the queue can still release its 16 after that.
+pub const DIRECT_AGENT_MAX_UNREAD_PROMPTS: usize = 64 + DIRECT_AGENT_MAX_QUEUED_PROMPTS;
+
 /// A missing prompt never reached the host if the same ledger has advanced at most this far since
 /// the send. The supervisor keeps settled entries by acceptance order, however late one settles (R-ACCKR).
 pub const DIRECT_AGENT_SETTLED_PROMPTS: usize = 64;
@@ -318,7 +322,8 @@ pub fn clear_refused(reason: &str) -> String {
 /// messages, then the ordinary `ReplayComplete` marker, then live events. Neither prompt records nor
 /// acknowledgements belong in the transcript. It also excludes snapshots
 /// and the live-only [`DirectAgentOutput::PhaseChanged`], [`DirectAgentOutput::QueueUpdated`],
-/// [`DirectAgentOutput::SubagentsUpdated`], [`DirectAgentOutput::PendingChanged`], [`DirectAgentOutput::TurnUncertain`] and
+/// [`DirectAgentOutput::UnreadUpdated`], [`DirectAgentOutput::SubagentsUpdated`],
+/// [`DirectAgentOutput::PendingChanged`], [`DirectAgentOutput::TurnUncertain`] and
 /// [`DirectAgentOutput::QuestionRequested`]. It excludes [`DirectAgentOutput::PromptRefused`],
 /// [`DirectAgentOutput::QuestionResponseRefused`], [`DirectAgentOutput::ClearRefused`],
 /// [`DirectAgentOutput::CompactRefused`] and a notice of the kind
@@ -357,8 +362,9 @@ pub enum DirectAgentOutput {
         accepted: u64,
     },
     /// ACP echoes a new turn's prompt immediately before `TurnStarted`. Codex announces the turn first
-    /// and echoes the prompt only on acceptance. A rejected start has no echo. An accepted steer appears
-    /// inside the open turn. A load can also replay past prompts without starting turns (R-6A50T).
+    /// and echoes the prompt only on acceptance. A rejected start has no echo. A steer appears inside the open
+    /// turn once Codex adds it to the conversation, which may be long after it accepted it, or never. A load
+    /// can also replay past prompts without starting turns (R-6A50T).
     UserPrompt {
         /// An agent supplied this message. Keep the attribution with
         /// the echo even after its prompt record ages out.
@@ -561,8 +567,10 @@ pub enum DirectAgentOutput {
     /// The prompts the supervisor holds for the agent changed: `prompts` is the whole queue after the change, oldest
     /// first, and replaces the list the snapshot or an earlier update gave. The supervisor sends one whenever a prompt
     /// joins the queue, leaves it for the agent, is taken back with [`DirectAgentInput::Stop`] or is dropped
-    /// because the agent can take no more work. The dequeue precedes any [`DirectAgentOutput::UserPrompt`]
-    /// echo. ACP keeps the echo adjacent to `TurnStarted`. Codex waits for acceptance to echo (R-6A50T). Live only, like
+    /// because the agent can take no more work. It also sends one when what a listed prompt waits for changes.
+    /// The dequeue precedes any [`DirectAgentOutput::UserPrompt`]
+    /// echo. ACP keeps the echo adjacent to `TurnStarted`. Codex waits for acceptance to echo a start, and keeps an
+    /// accepted steer listed until it adds the steer to the conversation (R-6A50T). Live only, like
     /// a phase change: [`DirectAgentOutput::validate`] refuses it inside a snapshot's transcript, and a viewer that
     /// attaches later reads the queue from the snapshot's `queued_prompts`.
     QueueUpdated {
@@ -572,6 +580,9 @@ pub enum DirectAgentOutput {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         retracted: Option<String>,
     },
+    /// Sent prompts that already have a row but show no sign of a read. `prompts` replaces the whole list. Live only, like
+    /// the queue: an old list replayed from a transcript would mark answered prompts as unread again.
+    UnreadUpdated { prompts: Vec<UnreadPrompt> },
     /// What the supervisor waits for between turns changed; the new value replaces the one the snapshot or an earlier
     /// change gave. Without this a viewer sees an idle agent while a `/clear` is refused for a reason it cannot name,
     /// and has nothing to aim a stop at. Live only, like a phase change: [`DirectAgentOutput::validate`] refuses it
@@ -940,6 +951,10 @@ pub struct DirectAgentSnapshot {
     /// [`DirectAgentOutput::QueueUpdated`]. Settle a send from the record that follows this snapshot (R-6A50T).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queued_prompts: Vec<QueuedPrompt>,
+    /// Sent prompts without a sign of a read, oldest first. Every later change reaches a live viewer as a
+    /// [`DirectAgentOutput::UnreadUpdated`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread_prompts: Vec<UnreadPrompt>,
     /// What the supervisor waits for between turns, if anything. Later changes reach a live viewer as a
     /// [`DirectAgentOutput::PendingChanged`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -985,7 +1000,41 @@ fn instruction_range<'de, D: serde::Deserializer<'de>>(
     Ok(Option::<Bounds>::deserialize(decoder)?.map(|bounds| bounds.start..bounds.end))
 }
 
+/// What a listed prompt is waiting for. The drivers decide, so a viewer needn't know which agent it talks to (R-48XTJ).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitsOn {
+    /// A new turn. The prompt is the supervisor's until the open one ends, and can be taken back.
+    TurnEnd,
+    /// The agent accepted the prompt and will read it before its next model step. It can no longer be taken back or
+    /// refused, and doesn't count as queued for the user. It still counts toward the queue's limits.
+    CurrentStep,
+}
+
+/// The wait to explain under a listed prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptWait {
+    pub on: WaitsOn,
+    /// When the supervisor took the prompt. Absent for a prompt restored from a checkpoint that didn't save it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_ms: Option<u64>,
+}
+
+/// A prompt the agent was given and hasn't shown any sign of reading.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnreadPrompt {
+    /// The ID of its [`DirectAgentOutput::UserPrompt`].
+    pub prompt_id: String,
+    /// When the wait began: the start of the prompt's turn for an agent that reports reads, else when the supervisor
+    /// took the prompt. Absent when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_ms: Option<u64>,
+    /// Whether the agent reports reads at all. Without it a missing sign proves nothing, however long the wait.
+    pub reports_reads: bool,
+}
+
 /// A held prompt keeps its recordings so a viewer can take it back even after reconnecting.
+/// A steer the agent accepted stays listed until the agent adds it to the conversation ([`WaitsOn::CurrentStep`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedPrompt {
     /// Take-back and recall preserve the original sender.
@@ -1000,6 +1049,10 @@ pub struct QueuedPrompt {
     pub recordings: Vec<PromptRecording>,
     /// Use the reported cost because a derived ID takes no space in the restored queue slot (R-7KWMV).
     pub checkpoint_bytes: usize,
+    /// Absent when the supervisor holds the prompt for any reason other than the two in [`WaitsOn`], such as a steer
+    /// whose request hasn't been answered yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<PromptWait>,
 }
 
 /// A turn in progress, as a snapshot reports it.
@@ -1479,6 +1532,7 @@ impl DirectAgentOutput {
                 for prompt in &snapshot.queued_prompts {
                     prompt.validate()?;
                 }
+                check_unread(&snapshot.unread_prompts)?;
                 if snapshot.transcript.len() > DIRECT_AGENT_MAX_SNAPSHOT_EVENTS {
                     return Err(bound!(
                         "snapshot transcript of {} events, over {DIRECT_AGENT_MAX_SNAPSHOT_EVENTS}",
@@ -1508,6 +1562,11 @@ impl DirectAgentOutput {
                         // would put back prompts that have since left it.
                         DirectAgentOutput::QueueUpdated { .. } => {
                             return Err(bound!("a snapshot's transcript holds a queue update"));
+                        }
+                        DirectAgentOutput::UnreadUpdated { .. } => {
+                            return Err(bound!(
+                                "a snapshot's transcript holds an unread prompt update"
+                            ));
                         }
                         // The same for what the supervisor waits for: replayed, it would offer a stop for a change
                         // that was settled long ago.
@@ -1683,6 +1742,7 @@ impl DirectAgentOutput {
                     check_id("saved prompt id", id)?;
                 }
             }
+            DirectAgentOutput::UnreadUpdated { prompts } => check_unread(prompts)?,
             DirectAgentOutput::QueueUpdated { prompts, retracted } => {
                 check_prompt_id(retracted.as_deref())?;
                 check_list("queued prompts", prompts.len())?;
@@ -1695,7 +1755,32 @@ impl DirectAgentOutput {
     }
 }
 
+/// Hold the unread list to its bound and to one line per prompt. Two entries for one ID could disagree about which line
+/// belongs under its row.
+fn check_unread(prompts: &[UnreadPrompt]) -> Result<(), DirectAgentError> {
+    if prompts.len() > DIRECT_AGENT_MAX_UNREAD_PROMPTS {
+        return Err(bound!(
+            "{} unread prompts, over {DIRECT_AGENT_MAX_UNREAD_PROMPTS}",
+            prompts.len()
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for prompt in prompts {
+        check_prompt_id(Some(&prompt.prompt_id))?;
+        if !seen.insert(prompt.prompt_id.as_str()) {
+            return Err(bound!("an unread prompt is listed twice"));
+        }
+    }
+    Ok(())
+}
+
 impl QueuedPrompt {
+    /// Whether the agent accepted this prompt for its current step, so it can't be taken back.
+    pub fn accepted(&self) -> bool {
+        self.wait
+            .is_some_and(|wait| wait.on == WaitsOn::CurrentStep)
+    }
+
     /// Include restored slots at their original cost when checking whether a new draft fits.
     pub fn checkpoint_bytes(&self) -> usize {
         self.checkpoint_bytes

@@ -8,7 +8,7 @@ mod switch;
 use super::*;
 use crate::direct_agent::checkpoint::tests::fixture_plan;
 use farhelm_proto::direct_agent::{
-    DirectAgentOutput as Event, IfWaiting, PromptIntent, StopTarget,
+    DirectAgentOutput as Event, IfWaiting, PromptIntent, StopTarget, WaitsOn,
 };
 
 /// Start a new thread with instructions but no launch prompt. Nothing
@@ -1098,8 +1098,43 @@ fn echoes(out: &Effects) -> Vec<&str> {
         .collect()
 }
 
+/// The item Codex reports when it adds `message` (an RPC we sent) to the
+/// conversation. Only this shows that the model got a steer.
+fn added(message: &Value, thread: &str, turn: &str, state: &str) -> Value {
+    json!({"method":format!("item/{state}"),"params":{"threadId":thread,"turnId":turn,
+        "item":{"type":"userMessage","id":"u","content":[],
+            "clientId":message["params"]["clientUserMessageId"]}}})
+}
+
+/// The reply to a steer. Codex holds the message from here on.
+fn accept(steer: &Value, turn: &str) -> Value {
+    json!({"id":steer["id"],"result":{"turnId":turn}})
+}
+
+/// Every listed prompt, and whether Codex already accepted it.
+fn listed(driver: &CodexDriver) -> Vec<(String, bool)> {
+    driver
+        .queued_prompts()
+        .into_iter()
+        .map(|p| {
+            let accepted = driver.prompt_wait(&p.prompt_id) == Some(WaitsOn::CurrentStep);
+            (p.prompt_id, accepted)
+        })
+        .collect()
+}
+
+/// The prompts Codex accepted and then left unread.
+fn abandoned(out: &Effects) -> Vec<&str> {
+    out.abandoned_prompts
+        .iter()
+        .map(|p| p.prompt_id.as_str())
+        .collect()
+}
+
 /// Generate both orders of the reply/completion race for successful
 /// and refused steers, with or without taking back the held steer.
+/// A steer Codex accepted after the turn was over was never read, so
+/// it ends up uncertain instead of in the conversation.
 /// The queued start must run exactly once, after both have settled.
 #[test]
 fn one_prompt_has_one_fate() {
@@ -1166,16 +1201,22 @@ fn one_prompt_has_one_fate() {
         effects.push(step(&mut driver, reply.clone()));
         assert!(step(&mut driver, reply).is_empty());
         if !early_end {
-            assert_eq!(driver.view().turn, Some(original));
-            assert_eq!(driver.prompt_turn("viewer-steer"), (!reject).then_some(1));
-            if !retract {
+            let next = effects.last().unwrap().outbound.first().map(|_| {
                 let next = sent(effects.last().unwrap(), 0);
                 assert_eq!(next["method"], "turn/steer");
                 assert_eq!(next["params"]["expectedTurnId"], "t");
-                effects.push(step(
-                    &mut driver,
-                    json!({"id":next["id"],"result":{"turnId":"t"}}),
-                ));
+                next
+            });
+            assert_eq!(next.is_some(), !retract);
+            if !reject {
+                assert_eq!(listed(&driver)[0], ("viewer-steer".into(), true));
+                effects.push(step(&mut driver, added(&steer, "root", "t", "started")));
+            }
+            assert_eq!(driver.view().turn, Some(original));
+            assert_eq!(driver.prompt_turn("viewer-steer"), (!reject).then_some(1));
+            if let Some(next) = next {
+                effects.push(step(&mut driver, accept(&next, "t")));
+                effects.push(step(&mut driver, added(&next, "root", "t", "completed")));
             }
             effects.push(step(&mut driver, end));
         }
@@ -1196,15 +1237,30 @@ fn one_prompt_has_one_fate() {
         assert_eq!(starts, [2]);
         assert_eq!(finished, [1]);
         assert!(!rows.contains(&"later"));
-        for (id, read, refused, taken) in [
-            ("viewer-steer", !reject, reject, false),
+        for (id, read, left, refused, taken) in [
+            (
+                "viewer-steer",
+                !reject && !early_end,
+                !reject && early_end,
+                reject,
+                false,
+            ),
             (
                 "held",
                 !retract && !early_end,
+                false,
                 !retract && early_end,
                 retract,
             ),
         ] {
+            assert_eq!(
+                effects
+                    .iter()
+                    .flat_map(abandoned)
+                    .filter(|&row| row == id)
+                    .count(),
+                usize::from(left)
+            );
             assert_eq!(
                 rows.iter().filter(|&&row| row == id).count(),
                 usize::from(read)
@@ -1251,6 +1307,253 @@ fn one_prompt_has_one_fate() {
         assert_eq!(echoes(&out), ["later"]);
         assert_eq!(out.read_prompts, ["later"]);
     }
+}
+
+/// Why: a steer used to appear in the conversation once Codex accepted
+/// it, which looked as if the model had read it minutes before it did.
+///
+/// Specified: an accepted steer stays in the listing, first, as waiting for
+/// the current step, and neither counts as read nor has a row. The same
+/// item in another thread or turn, or with another ID, changes nothing. Its
+/// own item adds it at that place, before or after the reply and across an
+/// adoption, and a repeat of the item or a late reply changes nothing. Several
+/// accepted messages can be read in one step or in different ones.
+#[test]
+fn only_its_own_item_reads_an_accepted_steer() {
+    for item_first in [false, true] {
+        let mut driver = running();
+        let a = sent(&send(&mut driver, "a", PromptIntent::Default, Some(1)), 0);
+        assert!(listed(&driver).is_empty(), "sent, and not yet accepted");
+        send(&mut driver, "later", PromptIntent::Queue, None);
+        if item_first {
+            let out = step(&mut driver, added(&a, "root", "one", "started"));
+            assert_eq!(echoes(&out), ["a"]);
+            assert_eq!(out.read_prompts, ["a"]);
+            assert!(step(&mut driver, accept(&a, "one")).is_empty());
+            assert_eq!(listed(&driver), [("later".into(), false)]);
+            continue;
+        }
+        let out = step(&mut driver, accept(&a, "one"));
+        assert!(echoes(&out).is_empty() && out.read_prompts.is_empty());
+        assert!(matches!(
+            &out.events[..],
+            [Event::QueueUpdated {
+                retracted: None,
+                ..
+            }]
+        ));
+        let b = sent(&send(&mut driver, "b", PromptIntent::Default, Some(1)), 0);
+        step(&mut driver, accept(&b, "one"));
+        let c = sent(&send(&mut driver, "c", PromptIntent::Default, Some(1)), 0);
+        step(&mut driver, accept(&c, "one"));
+        let all = ["a", "b", "c"].map(|id| (id.to_string(), true));
+        let waiting = [&all[..], &[("later".to_string(), false)]].concat();
+        assert_eq!(listed(&driver), waiting);
+
+        let mut other = a.clone();
+        other["params"]["clientUserMessageId"] = json!("someone-else");
+        for proof in [
+            added(&a, "worker", "one", "started"),
+            added(&a, "root", "two", "started"),
+            added(&other, "root", "one", "started"),
+        ] {
+            let out = step(&mut driver, proof);
+            assert!(echoes(&out).is_empty() && out.read_prompts.is_empty());
+            assert_eq!(listed(&driver), waiting);
+        }
+
+        // Codex adds two at one step and the third at a later one.
+        for message in [&a, &b] {
+            let out = step(&mut driver, added(message, "root", "one", "started"));
+            assert_eq!(echoes(&out).len(), 1);
+            assert!(matches!(
+                &out.events[..],
+                [Event::QueueUpdated { .. }, Event::UserPrompt { .. }]
+            ));
+            assert!(step(&mut driver, added(message, "root", "one", "completed")).is_empty());
+        }
+        assert_eq!(listed(&driver), waiting[2..]);
+        let out = step(&mut driver, added(&c, "root", "one", "completed"));
+        assert_eq!(echoes(&out), ["c"]);
+        assert_eq!(listed(&driver), waiting[3..]);
+    }
+}
+
+/// Why: Codex 0.180.0 drops an accepted message on an interrupt without
+/// saying so. Farhelm used to leave it in the conversation as delivered.
+///
+/// Specified: however the turn or the run ends, each steer accepted and not
+/// read is handed to the runtime once as abandoned, with its text, and
+/// leaves the listing. It is never read, refused or dropped as unsent. A
+/// queued message goes on as it would have.
+#[test]
+fn an_accepted_steer_left_unread_is_abandoned_with_its_turn() {
+    for end in ["interrupted", "completed", "failed", "exit"] {
+        let mut driver = running();
+        let steer = sent(&send(&mut driver, "a", PromptIntent::Default, Some(1)), 0);
+        step(&mut driver, accept(&steer, "one"));
+        send(&mut driver, "later", PromptIntent::Queue, None);
+        let out = if end == "exit" {
+            let mut out = Effects::observed(200);
+            driver.on_end(SessionEnd::AgentEnded, 200, &mut out);
+            out
+        } else {
+            step(
+                &mut driver,
+                json!({"method":"turn/completed","params":{"threadId":"root",
+                    "turn":{"id":"one","status":end}}}),
+            )
+        };
+        assert_eq!(abandoned(&out), ["a"], "{end}");
+        assert_eq!(out.abandoned_prompts[0].text, "same");
+        assert!(echoes(&out).is_empty() && out.read_prompts.is_empty());
+        assert!(out.refused_prompts.is_empty());
+        assert!(!out.dropped_prompts.iter().any(|(p, _)| p.prompt_id == "a"));
+        assert!(listed(&driver).is_empty());
+        if end != "exit" {
+            assert_eq!(out.outbound[0].prompt_id.as_deref(), Some("later"));
+            // A straggling item has nothing left to prove.
+            let late = step(&mut driver, added(&steer, "root", "one", "started"));
+            assert!(echoes(&late).is_empty());
+        }
+    }
+}
+
+/// Why: Codex can answer a steer after it finished the turn. Listing that
+/// steer would show it for a moment as an ordinary queued message, which
+/// the user could then try to take back.
+///
+/// Specified: the late reply abandons the steer with the turn, and no
+/// listing in that step names it.
+#[test]
+fn a_steer_accepted_after_the_turn_is_never_listed() {
+    let mut driver = running();
+    let steer = sent(&send(&mut driver, "a", PromptIntent::Default, Some(1)), 0);
+    let done = json!({"method":"turn/completed","params":{"threadId":"root",
+        "turn":{"id":"one","status":"completed"}}});
+    let out = step(&mut driver, done);
+    assert!(
+        !out.events
+            .iter()
+            .any(|e| matches!(e, Event::TurnFinished { .. })),
+        "the premise: the turn waits for the steer's reply"
+    );
+    let out = step(&mut driver, accept(&steer, "one"));
+    assert_eq!(abandoned(&out), ["a"]);
+    for event in &out.events {
+        if let Event::QueueUpdated { prompts, .. } = event {
+            assert!(prompts.is_empty(), "{prompts:?}");
+        }
+    }
+    assert!(
+        out.events
+            .iter()
+            .any(|e| matches!(e, Event::TurnFinished { .. }))
+    );
+}
+
+/// Why: one Escape or Ctrl+C has to stop the turn when the only message
+/// left is one Codex already has, since nothing can take that one back.
+///
+/// Specified: taking back an accepted steer changes nothing. Naming it in a
+/// stop interrupts the turn it joined, even with another message queued.
+#[test]
+fn an_accepted_steer_cannot_be_taken_back() {
+    for queued in [false, true] {
+        let mut driver = running();
+        let steer = sent(&send(&mut driver, "a", PromptIntent::Default, Some(1)), 0);
+        step(&mut driver, accept(&steer, "one"));
+        if queued {
+            send(&mut driver, "later", PromptIntent::Queue, None);
+        }
+        let before = listed(&driver);
+        let out = stop(
+            &mut driver,
+            StopTarget::Queued {
+                prompt_id: "a".into(),
+            },
+        );
+        assert!(out.is_empty());
+        assert_eq!(listed(&driver), before);
+        let out = stop(
+            &mut driver,
+            StopTarget::Prompt {
+                prompt_id: "a".into(),
+                if_waiting: Some(IfWaiting::TakeBack),
+            },
+        );
+        assert_eq!(out.taken_back, None);
+        assert_eq!(sent(&out, 0)["method"], "turn/interrupt");
+        assert_eq!(listed(&driver), before);
+    }
+}
+
+/// Why: messages sent straight to Codex never counted toward the queue's
+/// limit, so one long command could collect any number of them.
+///
+/// Specified: during one step sixteen messages fit, whether Codex accepted
+/// them, one is unanswered or they are queued. The next, sent or queued, is
+/// refused with the full-queue reason and changes nothing. Once Codex adds
+/// one to the conversation there is room again.
+#[test]
+fn accepted_steers_count_toward_the_queue_limits() {
+    let mut driver = running();
+    let mut first = None;
+    for index in 0..13 {
+        let steer = send(
+            &mut driver,
+            &format!("s{index}"),
+            PromptIntent::Default,
+            Some(1),
+        );
+        let steer = sent(&steer, 0);
+        step(&mut driver, accept(&steer, "one"));
+        first.get_or_insert(steer);
+    }
+    send(&mut driver, "q0", PromptIntent::Queue, None);
+    send(&mut driver, "q1", PromptIntent::Queue, None);
+    let last = sent(&send(&mut driver, "s13", PromptIntent::Default, Some(1)), 0);
+    let refused = |driver: &mut CodexDriver, intent, steer_turn| {
+        let before = driver.save();
+        let mut out = Effects::observed(100);
+        let why = driver
+            .on_input(
+                DirectAgentInput::SendPrompt {
+                    prompt_id: "seventeenth".into(),
+                    intent,
+                    steer_turn,
+                    synthetic: false,
+                    text: "same".into(),
+                    attachments: vec![],
+                    recordings: vec![],
+                },
+                &plan(),
+                100,
+                &mut out,
+            )
+            .unwrap_err();
+        assert!(out.is_empty());
+        assert_eq!(driver.save(), before);
+        why
+    };
+    for answered in [false, true] {
+        if answered {
+            step(&mut driver, accept(&last, "one"));
+        }
+        for (intent, turn) in [
+            (PromptIntent::Default, Some(1)),
+            (PromptIntent::Queue, None),
+        ] {
+            let why = refused(&mut driver, intent, turn);
+            assert!(why.contains("too many prompts"), "{why}");
+        }
+    }
+    step(
+        &mut driver,
+        added(&first.unwrap(), "root", "one", "started"),
+    );
+    let out = send(&mut driver, "seventeenth", PromptIntent::Default, Some(1));
+    assert_eq!(sent(&out, 0)["method"], "turn/steer");
 }
 
 /// A goal turn and a submitted start may race. A matching echo proves
@@ -1353,6 +1656,8 @@ fn ctrl_c_stops_the_turn_before_the_steer_answer() {
         let out = step(&mut driver, reply);
         assert!(out.outbound.is_empty());
         if accept {
+            assert!(echoes(&out).is_empty());
+            let out = step(&mut driver, added(&steer, "root", "peer", "started"));
             assert_eq!(echoes(&out), ["steer"]);
         } else {
             assert_eq!(out.refused_prompts[0].prompt_id, "steer");
@@ -1409,7 +1714,8 @@ fn only_a_fresh_stop_by_steer_retries_a_failed_interrupt() {
             };
             let out = step(&mut driver, reply);
             if accepted {
-                assert_eq!(echoes(&out), ["steer"]);
+                assert!(echoes(&out).is_empty());
+                assert_eq!(listed(&driver), [("steer".into(), true)]);
             } else {
                 assert_eq!(out.refused_prompts[0].prompt_id, "steer");
             }
@@ -1699,7 +2005,13 @@ fn a_goal_can_follow_completion_before_the_prompt_reply() {
         }
         let out = step(&mut driver, reply);
         assert_eq!(driver.phase(), DriverPhase::Ready);
-        assert_eq!(echoes(&out), [expected]);
+        if steer {
+            // The turn ended before anything showed that Codex read it.
+            assert!(echoes(&out).is_empty());
+            assert_eq!(abandoned(&out), [expected]);
+        } else {
+            assert_eq!(echoes(&out), [expected]);
+        }
         let boundaries = out
             .events
             .iter()
@@ -1713,7 +2025,7 @@ fn a_goal_can_follow_completion_before_the_prompt_reply() {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert_eq!(boundaries, [0, 1, 2]);
+        assert_eq!(boundaries, [0, 1, 2][usize::from(steer)..]);
         let released = if short {
             out
         } else {
@@ -2403,6 +2715,439 @@ fn recovery_settles_a_steer_before_releasing_the_queue() {
     );
     assert!(echoes(&late).is_empty());
     assert!(late.outbound.is_empty());
+}
+
+/// Why: lost output can hide the item of any accepted message. Recovery
+/// used to look only for the one still without a reply, so an earlier one
+/// would have waited forever.
+///
+/// Specified: of two accepted messages and one unanswered, history shows the
+/// first and the unanswered one. Both are added once, in history's order.
+/// The other accepted one goes on waiting while its turn runs, and its item
+/// still settles it afterwards.
+#[test]
+fn recovery_reads_every_accepted_steer_history_shows() {
+    let mut driver = running();
+    let [a, b] = ["a", "b"].map(|id| {
+        let steer = sent(&send(&mut driver, id, PromptIntent::Default, Some(1)), 0);
+        step(&mut driver, accept(&steer, "one"));
+        steer
+    });
+    let c = sent(&send(&mut driver, "c", PromptIntent::Default, Some(1)), 0);
+    let id = start_scan(&mut driver);
+    // Codex lists the newest item first.
+    let item = |message: &Value, id: &str| {
+        let mut entry = added(message, "root", "one", "completed")["params"].clone();
+        entry["item"]["id"] = json!(id);
+        entry
+    };
+    let last = history(
+        &mut driver,
+        id,
+        "inProgress",
+        json!([item(&c, "u2"), item(&a, "u1")]),
+    );
+    live_step(&mut driver, settings_update("root"));
+    let out = activity(&mut driver, last, json!({"type":"active","activeFlags":[]}));
+    assert_eq!(echoes(&out), ["a", "c"]);
+    assert_eq!(out.read_prompts, ["a", "c"]);
+    assert!(abandoned(&out).is_empty());
+    assert_eq!(driver.phase(), DriverPhase::Ready);
+    assert_eq!(listed(&driver), [("b".into(), true)]);
+    let out = step(&mut driver, added(&b, "root", "one", "started"));
+    assert_eq!(echoes(&out), ["b"]);
+}
+
+/// Codex ends turn "one" on the live stream.
+fn turn_ended() -> Value {
+    json!({"method":"turn/completed","params":{"threadId":"root",
+        "turn":{"id":"one","status":"completed"}}})
+}
+
+/// Whether this step told viewers that turn 1 is over.
+fn finished(out: &Effects) -> bool {
+    out.events
+        .iter()
+        .any(|e| matches!(e, Event::TurnFinished { turn: 1, .. }))
+}
+
+/// Why: a supervisor that was down can replay the turn's end right behind
+/// the gap, before it has read any history. Taking that end as proof that
+/// Codex dropped an accepted message reported one it had read as possibly
+/// lost, and left it out of the conversation.
+///
+/// Specified: the turn stays open, with the message still waiting, until the
+/// history is merged, also across an adoption in between. If history shows
+/// the message, it is read once, inside its turn. If not, it is abandoned
+/// before the turn's end. Both hold when the page still calls the turn
+/// running. The queue goes on only then.
+#[test]
+fn a_turn_that_ends_during_recovery_waits_for_history() {
+    for bits in 0..8 {
+        let shown = bits & 1 != 0;
+        let adopted = bits & 2 != 0;
+        let status = if bits & 4 != 0 {
+            "inProgress"
+        } else {
+            "completed"
+        };
+        let mut driver = running();
+        let steer = sent(&send(&mut driver, "a", PromptIntent::Default, Some(1)), 0);
+        step(&mut driver, accept(&steer, "one"));
+        send(&mut driver, "later", PromptIntent::Queue, None);
+        let mut read = start_scan(&mut driver);
+        let out = live_step(&mut driver, turn_ended());
+        assert!(!finished(&out) && abandoned(&out).is_empty() && out.outbound.is_empty());
+        assert_eq!(
+            listed(&driver),
+            [("a".into(), true), ("later".into(), false)]
+        );
+        if adopted {
+            let out = step(
+                &mut driver,
+                json!({"id":read,"result":{"data":[],"nextCursor":null}}),
+            );
+            read = sent(&out, 0)["id"].clone();
+        }
+        let items = if shown {
+            json!([added(&steer, "root", "one", "completed")["params"]])
+        } else {
+            json!([])
+        };
+        let last = history(&mut driver, read, status, items);
+        assert!(
+            live_step(&mut driver, settings_update("root"))
+                .outbound
+                .is_empty()
+        );
+        let out = activity(&mut driver, last, json!({"type":"idle"}));
+        assert_eq!(driver.phase(), DriverPhase::Ready);
+        let end = out
+            .events
+            .iter()
+            .position(|e| matches!(e, Event::TurnFinished { turn: 1, .. }))
+            .expect("the merge ends the turn");
+        let settled = out
+            .events
+            .iter()
+            .position(|e| match e {
+                Event::UserPrompt { .. } => shown,
+                Event::QueueUpdated { .. } => !shown,
+                _ => false,
+            })
+            .expect("the steer is settled");
+        assert!(settled < end);
+        let (read, left): (&[&str], &[&str]) = if shown { (&["a"], &[]) } else { (&[], &["a"]) };
+        assert_eq!(echoes(&out), read);
+        assert_eq!(out.read_prompts, read);
+        assert_eq!(abandoned(&out), left);
+        assert_eq!(out.outbound.len(), 1);
+        assert_eq!(out.outbound[0].prompt_id.as_deref(), Some("later"));
+    }
+}
+
+/// Why: the finished turn can also be waiting for a reply. That reply used
+/// to end it, and gave up on the message accepted before.
+///
+/// Specified: a reply that comes during the scan settles only its own
+/// message, whether Codex accepted or refused it. Both accepted ones then
+/// wait for history, which settles each on its own evidence.
+#[test]
+fn a_late_reply_during_recovery_leaves_the_turn_to_history() {
+    for refused in [false, true] {
+        let mut driver = running();
+        let a = sent(&send(&mut driver, "a", PromptIntent::Default, Some(1)), 0);
+        step(&mut driver, accept(&a, "one"));
+        let b = sent(&send(&mut driver, "b", PromptIntent::Default, Some(1)), 0);
+        let first = start_scan(&mut driver);
+        assert!(!finished(&step(&mut driver, turn_ended())));
+        let reply = if refused {
+            json!({"id":b["id"],"error":{"code":-32600,"message":"refused"}})
+        } else {
+            accept(&b, "one")
+        };
+        let out = step(&mut driver, reply);
+        assert!(!finished(&out) && abandoned(&out).is_empty());
+        assert_eq!(out.refused_prompts.len(), usize::from(refused));
+        let waiting = [("a".to_string(), true), ("b".to_string(), true)];
+        assert_eq!(listed(&driver), waiting[..2 - usize::from(refused)]);
+        // Viewers hear about the one that now waits.
+        assert_eq!(
+            out.events
+                .iter()
+                .any(|e| matches!(e, Event::QueueUpdated { prompts, .. } if prompts.len() == 2)),
+            !refused
+        );
+        let out = step(
+            &mut driver,
+            json!({"id":first,"result":{"data":[],"nextCursor":null}}),
+        );
+        let read = sent(&out, 0)["id"].clone();
+        let item = added(&a, "root", "one", "completed")["params"].clone();
+        let last = history(&mut driver, read, "completed", json!([item]));
+        live_step(&mut driver, settings_update("root"));
+        let out = activity(&mut driver, last, json!({"type":"idle"}));
+        assert_eq!(driver.phase(), DriverPhase::Ready);
+        assert_eq!(echoes(&out), ["a"]);
+        assert_eq!(out.read_prompts, ["a"]);
+        let left: &[&str] = if refused { &[] } else { &["b"] };
+        assert_eq!(abandoned(&out), left);
+        assert!(finished(&out));
+        assert!(listed(&driver).is_empty());
+    }
+}
+
+/// Why: a finished turn with nothing left to wait for can't be restored, so
+/// one must never outlast its last message, not even until the scan is done.
+///
+/// Specified: the message's own live item, arriving after the turn's end,
+/// shows it and ends the turn in the same step.
+#[test]
+fn the_last_item_ends_a_turn_held_for_history() {
+    let mut driver = running();
+    let steer = sent(&send(&mut driver, "a", PromptIntent::Default, Some(1)), 0);
+    step(&mut driver, accept(&steer, "one"));
+    start_scan(&mut driver);
+    assert!(!finished(&step(&mut driver, turn_ended())));
+    let out = step(&mut driver, added(&steer, "root", "one", "completed"));
+    assert_eq!(echoes(&out), ["a"]);
+    assert!(abandoned(&out).is_empty());
+    assert!(finished(&out));
+    assert!(driver.view().turn.is_none());
+}
+
+/// A goal starts turn `id` on the live stream.
+fn goal_turn(id: &str) -> Value {
+    json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":id}}})
+}
+
+/// Why: a goal can start its next turn while the finished one still waits
+/// for history. Keeping it back refused its requests without showing them,
+/// left it without a Stop, and failed the session at the turn after it.
+///
+/// Specified: the finished turn ends and gives its accepted messages up as
+/// uncertain, at once or, when a reply is still due, with that reply. The
+/// goal's turn is then an ordinary running one: its request waits for the
+/// user, Stop interrupts it, and another turn can follow. History that
+/// shows the message after all adds nothing.
+#[test]
+fn a_goal_turn_replaces_a_turn_held_for_history() {
+    for reply_due in [false, true] {
+        let mut driver = running();
+        let a = sent(&send(&mut driver, "a", PromptIntent::Default, Some(1)), 0);
+        step(&mut driver, accept(&a, "one"));
+        let b = reply_due.then(|| sent(&send(&mut driver, "b", PromptIntent::Default, Some(1)), 0));
+        let first = start_scan(&mut driver);
+        assert!(!finished(&live_step(&mut driver, turn_ended())));
+        let mut out = live_step(&mut driver, goal_turn("two"));
+        if let Some(b) = b {
+            assert!(!finished(&out), "the reply can still refuse its message");
+            out = live_step(&mut driver, accept(&b, "one"));
+        }
+        let left: &[&str] = if reply_due { &["a", "b"] } else { &["a"] };
+        assert_eq!(abandoned(&out), left);
+        let boundaries: Vec<_> = out
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                Event::TurnFinished { turn, .. } => Some(("end", *turn)),
+                Event::TurnStarted { turn, .. } => Some(("start", *turn)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(boundaries, [("end", 1), ("start", 2)]);
+
+        let out = live_step(&mut driver, access(json!(1), "root", "two"));
+        assert!(out.outbound.is_empty(), "the request isn't refused");
+        assert_eq!(driver.open_work().waiting, 1);
+        let out = stop(&mut driver, StopTarget::Turn { turn: 2 });
+        let interrupt = (0..out.outbound.len())
+            .map(|i| sent(&out, i))
+            .find(|m| m["method"] == "turn/interrupt")
+            .expect("Stop reaches the goal's turn");
+        assert_eq!(interrupt["params"]["turnId"], "two");
+        live_step(
+            &mut driver,
+            json!({"method":"turn/completed","params":{"threadId":"root",
+                "turn":{"id":"two","status":"interrupted"}}}),
+        );
+        live_step(&mut driver, goal_turn("three"));
+        assert_eq!(driver.phase(), DriverPhase::Ready);
+        assert_eq!(driver.view().turn.unwrap().turn, 3);
+
+        let item = added(&a, "root", "one", "completed")["params"].clone();
+        let check = history_of(
+            &mut driver,
+            first,
+            &[
+                ("three", "inProgress", json!([])),
+                ("two", "interrupted", json!([])),
+                ("one", "completed", json!([item])),
+            ],
+        );
+        live_step(&mut driver, settings_update("root"));
+        let out = activity(
+            &mut driver,
+            check,
+            json!({"type":"active","activeFlags":[]}),
+        );
+        assert_eq!(driver.phase(), DriverPhase::Ready);
+        assert!(echoes(&out).is_empty() && out.read_prompts.is_empty());
+        assert_eq!(driver.view().turn.unwrap().turn, 3);
+    }
+}
+
+/// Serve the whole scan for several turns, newest first, and return the ID
+/// of its last read.
+fn history_of(driver: &mut CodexDriver, id: Value, turns: &[(&str, &str, Value)]) -> Value {
+    let data: Vec<_> = turns
+        .iter()
+        .map(|(id, status, _)| json!({"id":id,"status":status}))
+        .collect();
+    let page = json!({"data":data,"nextCursor":null});
+    let mut read = sent(&live_step(driver, json!({"id":id,"result":page})), 0);
+    for (turn, _, items) in turns {
+        assert_eq!(read["params"]["turnId"], *turn);
+        let page = json!({"data":items,"nextCursor":null});
+        read = sent(
+            &live_step(driver, json!({"id":read["id"],"result":page})),
+            0,
+        );
+    }
+    assert_eq!(read["method"], "thread/read");
+    read["id"].clone()
+}
+
+/// Why: the history can be the only answer to a message whose reply was
+/// lost. Ending its finished turn at that message put the rest of the
+/// turn's output below its end, or into the goal's next turn.
+///
+/// Specified: for an unanswered start and an unanswered steer, the message
+/// and everything after it in the turn come before the turn's end. A turn
+/// that a goal started meanwhile begins after that.
+#[test]
+fn history_completes_a_turn_before_its_end() {
+    for (steer, goal) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut driver, message) = if steer {
+            let mut driver = running();
+            let message = sent(&send(&mut driver, "b", PromptIntent::Default, Some(1)), 0);
+            (driver, message)
+        } else {
+            let (mut driver, message) = starting_turn();
+            step(&mut driver, goal_turn("one"));
+            (driver, message)
+        };
+        let first = start_scan(&mut driver);
+        assert!(!finished(&live_step(&mut driver, turn_ended())));
+        let answer = json!({"turnId":"one",
+            "item":{"id":"answer","type":"agentMessage","text":"the answer"}});
+        let prompt = added(&message, "root", "one", "completed")["params"].clone();
+        let mut turns = vec![("one", "completed", json!([answer, prompt]))];
+        if goal {
+            live_step(&mut driver, goal_turn("two"));
+            turns.insert(0, ("two", "inProgress", json!([])));
+        }
+        let check = history_of(&mut driver, first, &turns);
+        live_step(&mut driver, settings_update("root"));
+        let status = if goal {
+            json!({"type":"active","activeFlags":[]})
+        } else {
+            json!({"type":"idle"})
+        };
+        let out = activity(&mut driver, check, status);
+        assert_eq!(driver.phase(), DriverPhase::Ready);
+        let order: Vec<_> = out
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                Event::UserPrompt { .. } => Some("prompt"),
+                Event::AssistantTextDelta { .. } => Some("answer"),
+                Event::TurnFinished { turn: 1, .. } => Some("end"),
+                Event::TurnStarted { turn: 2, .. } => Some("next"),
+                _ => None,
+            })
+            .collect();
+        let expected = ["prompt", "answer", "end", "next"];
+        assert_eq!(order, expected[..3 + usize::from(goal)], "steer {steer}");
+    }
+}
+
+/// Why: viewers read "Turn cancelled" under a turn that Codex had completed,
+/// only because reading the history failed afterwards.
+///
+/// Specified: when the scan times out, a turn held for it ends once, with the
+/// reason Codex gave, after its message is given up as uncertain. While the
+/// turn's own start is unanswered, that end can be a goal's, so the turn
+/// still counts as cancelled.
+#[test]
+fn a_failed_scan_keeps_the_reason_a_turn_ended() {
+    for steer in [true, false] {
+        let mut driver = if steer {
+            let mut driver = running();
+            let a = sent(&send(&mut driver, "a", PromptIntent::Default, Some(1)), 0);
+            step(&mut driver, accept(&a, "one"));
+            driver
+        } else {
+            let (mut driver, _) = starting_turn();
+            step(&mut driver, goal_turn("one"));
+            driver
+        };
+        start_scan(&mut driver);
+        assert!(!finished(&live_step(&mut driver, turn_ended())));
+        // Without this, a driver that ignored the end would pass too, since
+        // an unknown end also reads as cancelled.
+        assert!(driver.finish_held());
+        let deadline = driver.next_deadline_ms().expect("the scan is bounded");
+        let mut out = Effects::observed(deadline);
+        driver.on_deadline(deadline, &mut out);
+        assert!(matches!(driver.phase(), DriverPhase::Failed(_)));
+        let left: &[&str] = if steer { &["a"] } else { &[] };
+        assert_eq!(abandoned(&out), left);
+        let ends: Vec<_> = out
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                Event::TurnFinished { stop_reason, .. } => Some(*stop_reason),
+                _ => None,
+            })
+            .collect();
+        let reason = if steer {
+            farhelm_proto::direct_agent::StopReason::EndTurn
+        } else {
+            farhelm_proto::direct_agent::StopReason::Cancelled
+        };
+        assert_eq!(ends, [reason]);
+    }
+}
+
+/// Why: the agent can exit between a turn's end and the reply to a steer,
+/// and the turn must not look as if it ran until then.
+///
+/// Specified: without lost output, the turn ends once, with the reason Codex
+/// gave and the time it ended, not the time of the exit.
+#[test]
+fn an_exit_keeps_the_time_a_turn_ended() {
+    let mut driver = running();
+    send(&mut driver, "a", PromptIntent::Default, Some(1));
+    assert!(!finished(&step(&mut driver, turn_ended())));
+    let mut out = Effects::observed(200);
+    driver.on_end(SessionEnd::AgentEnded, 200, &mut out);
+    let ends: Vec<_> = out
+        .events
+        .iter()
+        .filter(|e| matches!(e, Event::TurnFinished { .. }))
+        .collect();
+    assert!(
+        matches!(
+            ends[..],
+            [Event::TurnFinished {
+                turn: 1,
+                stop_reason: farhelm_proto::direct_agent::StopReason::EndTurn,
+                finished_at_ms: Some(100),
+            }]
+        ),
+        "{ends:?}"
+    );
 }
 
 /// Permission uncertainty still permits recording evidence that the

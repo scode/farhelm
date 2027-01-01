@@ -1009,6 +1009,7 @@ fn dictated(frame: Frame) -> QueuedPrompt {
         instruction,
     }];
     QueuedPrompt {
+        wait: None,
         checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
             &text,
             &attachments,

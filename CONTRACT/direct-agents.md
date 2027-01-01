@@ -913,15 +913,16 @@ A directly integrated session has one prompt queue, on the session's host (R-ACC
 editing available but refuse desktop sends, steering and Queue before submission. Explain the wait and retain drafts,
 files and recordings. Except during that pause, while waiting on a blocking form or for a `/clear` to open a new
 conversation (below), Enter in an editable prompt box sends the prompt at once. The host gives it to the agent or holds
-it. The queue keeps the order prompts came in and holds at most 16 prompts and 128 KiB. A prompt past either bound is
-refused. The app checks those bounds first. On refusal it keeps the draft and its attachments and says why. It does the
-same while disconnected. The host also refuses new prompts while 64 or more sent prompts have no sign of a read
-(R-ACCKR). A prompt on its way to the host shows as `sending…` and one the host holds as queued. Explain when queued
-messages await an answer to the main agent's permission request or the end of a turn asked to stop, including after
-reconnect. Show a slow take-back as pending until settled. Since the queue lives on the host, it outlives the desktop
-app, disconnects and supervisor restarts, and every viewer of the session sees the same one. Restart starts the new run
-with an empty queue. A prompt still on its way from the app never goes to the replacement run. The app gives it back or
-keeps its text under Up with a note if delivery is uncertain (R-A70GF).
+it. The queue keeps the order prompts came in and holds at most 16 prompts and 128 KiB. A message sent to Codex during a
+turn counts toward both until Codex adds it to the conversation, even while it doesn't show as queued. A prompt past
+either bound is refused. The app checks those bounds first. On refusal it keeps the draft and its attachments and says
+why. It does the same while disconnected. The host also refuses new prompts while 64 or more sent prompts have no sign
+of a read (R-ACCKR). A prompt on its way to the host shows as `sending…` and one the host holds as queued. Explain when
+queued messages await an answer to the main agent's permission request or the end of a turn asked to stop, including
+after reconnect. Show a slow take-back as pending until settled. Since the queue lives on the host, it outlives the
+desktop app, disconnects and supervisor restarts, and every viewer of the session sees the same one. Restart starts the
+new run with an empty queue. A prompt still on its way from the app never goes to the replacement run. The app gives it
+back or keeps its text under Up with a note if delivery is uncertain (R-A70GF).
 
 When a run ends, fails, loses its session or is restarted, Farhelm warns about each message the agent didn't get or may
 not have got, including a launch's first message and any held for a clear. Each warning identifies the message and
@@ -939,11 +940,13 @@ A prompt waits while the agent starts, a permission request from the main agent 
 child's permission request alone leaves steering, Queue and new turns available. Otherwise a message sent during a turn
 waits for that turn to end unless the agent can take it now. Antigravity (Farhelm) ends its open turn at that point
 (R-7SXR6). In Codex (Farhelm), a message for the running turn can pass queued starts. It joins that turn or comes back,
-even if it had to wait (R-H7VBZ). Within each destination the host keeps arrival order.
+even if it had to wait, unless Codex accepted it and never added it (below) (R-H7VBZ). Within each destination the host
+keeps arrival order.
 
-When the agent's protocol rejects a message, or the turn it was waiting to join ends first, return the message to the
-app that sent it as a refusal by ID (R-A70GF). If that attachment is gone, keep it as undelivered for Up instead, even
-if another viewer has taken over. Losing the answer alone leaves delivery uncertain.
+When the agent's protocol rejects a message, or the turn it was meant for ends before the agent accepts it, return the
+message to the app that sent it as a refusal by ID (R-A70GF). If that attachment is gone, keep it as undelivered for Up
+instead, even if another viewer has taken over. Losing the answer alone leaves delivery uncertain. So does a turn that
+ends with a message Codex accepted but never added to the conversation.
 
 With focus on a permission answer, Escape returns to the active form field or draft and does nothing else (R-N40W8). The
 following rules describe Escape in the editor.

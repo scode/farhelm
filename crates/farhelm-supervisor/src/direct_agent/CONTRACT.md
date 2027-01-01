@@ -614,6 +614,11 @@ path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v17/"
 tag = "permanent"
 reason = "checkpoint format 17 goldens and their expected views (permanent surface, never regenerated)"
 
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v18/"
+tag = "permanent"
+reason = "checkpoint format 18 goldens and their expected views (permanent surface, never regenerated)"
+
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
@@ -682,10 +687,11 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   resumed goal could hide a turn-only reroute. Refuse this flag under earlier headers even if false or null (detail).
   Format 14 adds optional run-scoped permission history. Format 15 adds Claude and a prompt's source on launch, in the
   Claude queue or in the undelivered list. Preserve the adapter version, setup, session, mode evidence, queue, SDK input
-  UUIDs, reply and tool identities across adoption. Check writes before replay (detail). Write format 17 for manual
-  compaction (R-650Q4). Format 16 adds the ACP choice to load first, the attempted load and bounded error on fallback,
-  and the ID of an interrupted preferred load. Refuse these under earlier headers even if false or null. Keep all
-  previous readers.
+  UUIDs, reply and tool identities across adoption. Check writes before replay (detail). Format 17 adds manual
+  compaction (R-650Q4). Write format 18. It adds steers Codex accepted but hasn't added to the conversation, when the
+  host took each prompt, and whether an ACP prompt was sent into an open turn. Refuse these under earlier headers.
+  Format 16 adds the ACP choice to load first, the attempted load and bounded error on fallback, and the ID of an
+  interrupted preferred load. Refuse these under earlier headers even if false or null. Keep all previous readers.
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
   without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
   or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
@@ -819,13 +825,14 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   with the link's reason, or as not found with the way out once the host is gone, and refused to retry while a cleared
   conversation, a change of root confirmation, a queue removal or prompt return awaits publication). Detach viewers on
   re-adoption, a host refused for good or gone, Restart, transcript replacement or a refusal that won't fit the backlog.
-  `PromptsSaved` is live only. Phase, queue, pending-change and turn uncertainty changes are live only. The snapshot
-  supplies all four, including lost continuity even without a retained gap. Keep the uncertain turn's start for identity
-  and omit elapsed time through its end. Pass over stdout and gaps after the exit, or once the protocol stream closed or
-  was given up on with an Error (ordering in detail). In snapshots and live metadata, drop context before it costs any
-  other data. Omit it from both and skip usage-only updates unless the full metadata fits a live update with the largest
-  pair with the longest source tag (detail). Withhold viewer events and refuse attachment for retry until a checkpoint
-  holds a live permission change, Compact admission or a user's cancellation of Compact before handoff (R-650Q4).
+  `PromptsSaved` is live only. Phase, queue, unread prompt, pending-change and turn uncertainty changes are live only.
+  The snapshot supplies all five, including lost continuity even without a retained gap. Keep the uncertain turn's start
+  for identity and omit elapsed time through its end. Pass over stdout and gaps after the exit, or once the protocol
+  stream closed or was given up on with an Error (ordering in detail). In snapshots and live metadata, drop context
+  before it costs any other data. Omit it from both and skip usage-only updates unless the full metadata fits a live
+  update with the largest pair with the longest source tag (detail). Withhold viewer events and refuse attachment for
+  retry until a checkpoint holds a live permission change, Compact admission or a user's cancellation of Compact before
+  handoff (R-650Q4).
 - R-HCKBW: Hold the attachments lock from ownership check through delivery, and refuse input from an attachment made
   before the runtime last rebuilt its state from a checkpoint or a clear last opened a conversation (a stop aimed at a
   queued prompt from one does nothing, silently). Runtime refusals go to that viewer alone, naming the prompt, the
@@ -846,9 +853,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-S4ME6: Refuse steering and Queue during manual compaction. Otherwise a steer joins the turn the viewer saw, keeping
   its clock, or comes back without starting a turn. Explicit Queue waits for a new turn. Claude (Farhelm) always waits.
   Only a matching root result finishes a dispatched prompt. Send one interrupt per turn without claiming individual task
-  controls. Keep tracking background work (R-N0Z5E). Keep waiting through a pickup timeout, an outstanding interrupt or
-  reported queued work. Autonomous replies have their own clock (detail). Child requests and nonblocking forms hold
-  neither back. For agents that split, a prompt during a turn ends the open turn as superseded (with no
+  controls. Keep tracking background work (R-N0Z5E). Keep waiting however long pickup takes, and through an outstanding
+  interrupt or reported queued work. Autonomous replies have their own clock (detail). Child requests and nonblocking
+  forms hold neither back. For agents that split, a prompt during a turn ends the open turn as superseded (with no
   `finished_at_ms`) in the same step and starts the new one (carrying over running tool calls), except while a
   permission request or a form is pending or after a cancel (detail).
 - R-KJKNC: On Claude adapter v2 use only the live built-in and verify the manual boundary and command result. Refuse
@@ -859,16 +866,17 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-ACCKR: During manual compaction refuse desktop submissions before queueing. During a live ACP permission change
   refuse new prompts from every sender before queueing, by ID where applicable. Otherwise prompts the agent cannot take
   yet wait in one queue in arrival order (steers go first during their turn, up to 16 prompts and 128 KiB, refusing past
-  either). Each keeps one ID across queue updates, release and adoption. Every change reaches live viewers as one
-  whole-queue update. Record every open prompt and the 64 most recently accepted settled ones by prompt ID in acceptance
-  order, tracking which an accepted checkpoint holds. Refuse repeated IDs still in the record or undelivered list and
-  new prompts while 64 or more sent prompts lack evidence of a read (evidence and settlement in detail). Claude
-  (Farhelm) requires the input UUID on a root reply and echoes the prompt before the turn starts. Preserve who supplied
-  a Claude prompt through approval, recovery and recall. Return protocol refusals and expired steers by ID to the
-  sending attachment if still present. Keep other prompts the agent did not get or may not have got, with their text and
-  file paths, in a separate list across Restart. Warn for each prompt, distinguishing possible from certain loss and
-  quoting its escaped start when available. Count its files and advise adding only those missing on recall. Give totals
-  for several prompts together (bounds and accepted gaps in detail).
+  either and counting each steer from intake until Codex adds it to the conversation). Each keeps one ID across queue
+  updates, release and adoption. Every change reaches live viewers as one whole-queue update. Record every open prompt
+  and the 64 most recently accepted settled ones by prompt ID in acceptance order, tracking which an accepted checkpoint
+  holds. Refuse repeated IDs still in the record or undelivered list and new prompts while 64 or more sent prompts lack
+  evidence of a read (evidence and settlement in detail). Claude (Farhelm) requires the input UUID on a root reply and
+  echoes the prompt before the turn starts. Preserve who supplied a Claude prompt through approval, recovery and recall.
+  Return protocol refusals and expired steers by ID to the sending attachment if still present. Keep other prompts the
+  agent did not get or may not have got, with their text and file paths, in a separate list across Restart. Warn for
+  each prompt, distinguishing possible from certain loss and quoting its escaped start when available. Count its files
+  and advise adding only those missing on recall. Give totals for several prompts together (bounds and accepted gaps in
+  detail).
 
 ## Rules
 
@@ -1067,11 +1075,17 @@ renamed, retyped or removed, and a change that cannot keep that is a new format 
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
-This build writes format 17. Only this format admits manual compaction state, a compaction write and estimate sources.
-Reject a compaction write under earlier headers. Never restore an operation or estimate from a format or driver that
-cannot support it. Discard unsupported optional metadata. An older checkpoint alone cannot establish live support.
+This build writes format 18. It keeps each steer that Codex accepted but hasn't added to the conversation, with its
+text, files, recordings, client ID and target turn, when the host took each prompt in the record, and whether each
+unread ACP prompt was sent into an open turn. Refuse these fields under earlier headers. Read and ignore the pickup
+deadline that formats 15 through 17 saved for Claude. A prompt from an older checkpoint has no time unless its turn has
+one. A steer an older supervisor recorded as read stays read.
 
-The launch kind selects the driver. Its protocol must match the checkpoint's, and only formats 11 through 17 can name
+Only formats 17 and later admit manual compaction state, a compaction write and estimate sources. Reject a compaction
+write under earlier headers. Never restore an operation or estimate from a format or driver that cannot support it.
+Discard unsupported optional metadata. An older checkpoint alone cannot establish live support.
+
+The launch kind selects the driver. Its protocol must match the checkpoint's, and only formats 11 and later can name
 `codex`. Keep the run tag, request counter and outstanding calls with their absolute deadlines, provider ID, root and
 confirmation state, active turn ID, initial prompt ID, failure and warning state and YOLO latch across adoption. Refuse
 inconsistent setup phases and repeated outstanding request IDs. Continue from the saved step, even partway through an
@@ -1256,7 +1270,10 @@ left running keeps its ID and the agent's later messages about it. And a call th
 2 checkpoint was written is not remembered once it is adopted, so the agent's later messages about it, which before
 reached its drawer, show nowhere.
 
-enforced_by: test:codex/recovery.rs::adoption_keeps_the_budget_and_discards_uncommitted_history,
+enforced_by: test:checkpoint/tests.rs::waiting_prompt_fields_require_format_eighteen,
+test:checkpoint/tests.rs::a_format_17_split_still_says_it_is_unconfirmed,
+test:claude/turns.rs::an_old_pickup_deadline_is_read_and_dropped,
+test:codex/recovery.rs::adoption_keeps_the_budget_and_discards_uncommitted_history,
 test:runtime/tests.rs::claude_adopts_the_second_turn_without_repeating_input,
 test:codex/requests/tests.rs::a_restricted_grant_survives_adoption,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unusable_saved_request_is_cancelled_before_the_first_snapshot,
@@ -1305,15 +1322,19 @@ test:runtime/tests.rs::format_fourteen_acp_golden_checkpoints_are_adopted,
 test:runtime/tests/codex.rs::format_fourteen_codex_golden_checkpoints_are_adopted,
 test:checkpoint/tests.rs::format_fifteen_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::format_sixteen_blobs_match_the_golden_fixtures,
-test:checkpoint/tests.rs::format_17_writes_and_adopts_its_goldens,
+test:checkpoint/tests.rs::format_seventeen_blobs_match_the_golden_fixtures,
+test:checkpoint/tests.rs::format_18_writes_and_adopts_its_goldens,
 test:checkpoint/tests.rs::compact_intents_require_format_seventeen_and_a_supporting_driver,
 test:checkpoint/tests.rs::restart_history_fields_require_format_16,
 test:runtime/tests.rs::format_sixteen_acp_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_seventeen_acp_golden_checkpoints_are_adopted,
+test:runtime/tests.rs::format_eighteen_acp_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_sixteen_claude_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_seventeen_claude_golden_checkpoints_are_adopted,
+test:runtime/tests.rs::format_eighteen_claude_golden_checkpoints_are_adopted,
 test:runtime/tests/codex.rs::format_sixteen_codex_golden_checkpoints_are_adopted,
 test:runtime/tests/codex.rs::format_seventeen_codex_golden_checkpoints_are_adopted,
+test:runtime/tests/codex.rs::format_eighteen_codex_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_fifteen_acp_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_fifteen_claude_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_fifteen_claude_active_turn_is_adopted,
@@ -1786,9 +1807,10 @@ on encoded results and the 15-second deadline. Fail visibly on exhaustion or inc
 
 Require the same persistent root, folder and provider. Merge oldest first by turn and item (R-ZE9PQ), without
 observation times. Preserve live updates received during the scan, except that a withheld reply still withdraws its
-text. An unfinished reply can continue under its key. A command's own completion can supply an undated result even
-without its start. A turn ending alone proves nothing about the command. Never recreate a request, grant, prompt write
-or worker from history.
+text. If the turn ends during the scan, keep it open for the steers it accepted until their own items arrive, the
+history is merged or another turn starts (R-ACCKR). An unfinished reply can continue under its key. A command's own
+completion can supply an undated result even without its start. A turn ending alone proves nothing about the command.
+Never recreate a request, grant, prompt write or worker from history.
 
 Continue processing live requests. Until a fresh root settings update passes R-3CZP5, refuse grants and form answers.
 Keep stops and negative permission answers available. Require the final activity report to agree with the open turn or
@@ -1944,7 +1966,15 @@ conversation stays open. Viewers are not shown the request, and it does not make
 Once the adoption has caught up and there is room for the step (R-PS4ZX), it is answered cancelled with a warning,
 unless the agent has ended, and prompts that only it held back then go (R-S4ME6).
 
-enforced_by: test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::execute_drawers_keep_the_approval_raw,
+enforced_by: test:codex/tests.rs::recovery_reads_every_accepted_steer_history_shows,
+test:codex/tests.rs::a_turn_that_ends_during_recovery_waits_for_history,
+test:codex/tests.rs::a_late_reply_during_recovery_leaves_the_turn_to_history,
+test:codex/tests.rs::the_last_item_ends_a_turn_held_for_history,
+test:codex/tests.rs::a_goal_turn_replaces_a_turn_held_for_history,
+test:codex/tests.rs::history_completes_a_turn_before_its_end,
+test:codex/tests.rs::a_failed_scan_keeps_the_reason_a_turn_ended,
+test:runtime/tests.rs::a_finished_turn_waiting_for_history_survives_adoption,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::execute_drawers_keep_the_approval_raw,
 test:claude-v1.test.mjs::overlapping SDK request IDs end the exchange, test:claude-v1.test.mjs::permission input
 survives JSON and stays fixed through approval, test:claude/requests.rs::origin_and_action_survive_decoding,
 test:claude/requests.rs::malformed_requests_remain_addressable,
@@ -3281,16 +3311,18 @@ exceed the live event limit. Otherwise a change in the number of digits could co
 
 When the state would take more than half the output bound, the commands, configuration choices other than the current
 ones, the plan's tail, modes other than the current one, the configuration options' tail and finally subagent rows give
-way, in that order. Keep the counts, pending requests and waiting questions. Held prompts never give way. The prompts'
-record and list travel beside the snapshot (R-ACCKR). What the host waits for between turns never gives way in a
-snapshot. A mode the agent lists more than once is kept once at opening, in configuration updates and replies, and when
-restoring a run saved by an earlier build, so the current mode is a single entry.
+way, in that order. Keep the counts, pending requests and waiting questions. Held prompts never give way. Neither does
+the unread list, at most 80 prompts (R-7KWMV). The prompts' record and list travel beside the snapshot (R-ACCKR). What
+the host waits for between turns never gives way in a snapshot. A mode the agent lists more than once is kept once at
+opening, in configuration updates and replies, and when restoring a run saved by an earlier build, so the current mode
+is a single entry.
 
 When `fit_meta` drops non-current choices, keep the exact IDs for pending and unverified selections so the viewer can
 still name them. If cutting the tail of `config_options` drops a selection, clear both `selection_phase` and the
 unverified display pair with it.
 
-enforced_by: test:runtime/tests.rs::compact_requires_the_idle_target_and_a_saved_admission,
+enforced_by: test:runtime/tests.rs::a_changed_wait_is_told_without_a_queue_change,
+test:runtime/tests.rs::compact_requires_the_idle_target_and_a_saved_admission,
 test:transcript.rs::subagents_give_way_before_pending_decisions,
 test:claude/mod.rs::viewer_prompt_waits_across_clear_and_adoption, test:claude/tasks.rs::bounded_task_activity,
 test:claude/tasks.rs::progress_belongs_to_one_run, test:claude/mod.rs::waiting_child_preserves_sibling_activity,
@@ -3385,14 +3417,14 @@ files send quoted paths as text and warn that the sandbox can prevent access. A 
 including a reroute. Never infer media support from a pending change to a different model.
 
 A viewer's inputs on one attachment are handled one at a time in arrival order. Events produced at intake reach viewers
-in that order, including events held back for a checkpoint (R-650Q4). A steer's `UserPrompt` comes from the later
-acceptance step (R-S4ME6). A refusal at intake causes no event. The refusal, which names the prompt when it was one, the
-question and the submission when it was a response to one (`QuestionResponseRefused`), the clear when it was one
-(`ClearRefused`), or the compact request ID (`CompactRefused`), and is an `InputRefused` notice otherwise, goes to that
-viewer alone on its own path (`crates/farhelm-supervisor/src/service/direct_stream.rs`), never inside one step's events,
-but in any order relative to the events of other inputs on that attachment, earlier ones included. When a refusal finds
-the backlog full, the viewer is detached with `other`, to attach again and settle from the snapshot and prompt record
-(R-1RGP7, R-A70GF).
+in that order, including events held back for a checkpoint (R-650Q4). A steer's `UserPrompt` comes from the later step
+in which Codex adds it (R-S4ME6). A refusal at intake causes no event. The refusal, which names the prompt when it was
+one, the question and the submission when it was a response to one (`QuestionResponseRefused`), the clear when it was
+one (`ClearRefused`), or the compact request ID (`CompactRefused`), and is an `InputRefused` notice otherwise, goes to
+that viewer alone on its own path (`crates/farhelm-supervisor/src/service/direct_stream.rs`), never inside one step's
+events, but in any order relative to the events of other inputs on that attachment, earlier ones included. When a
+refusal finds the backlog full, the viewer is detached with `other`, to attach again and settle from the snapshot and
+prompt record (R-1RGP7, R-A70GF).
 
 A stop names what the viewer saw, and does nothing once that is gone: a manual compaction by its request ID, a turn by
 its number, a prompt by its ID, one permission request with no turn open, which is refused; or a pending change by the
@@ -3429,14 +3461,15 @@ steers and cancelling requests in the meantime. The completion determines how th
 acknowledged. If the prompt waits, the stop says whether to take it back, cancel the older turn the viewer saw, or do
 nothing. The runtime decides and acts in one step. A stop aimed at a queued prompt names it by its ID (R-ACCKR) and
 takes it back only if it still waits. It never cancels a turn. If the prompt has left the queue it causes no event,
-warning or checkpoint.
+warning or checkpoint. A steer Codex accepted can't be taken back.
 
 Taking a prompt back removes it from the queue in any phase. Its queue update names the prompt's ID so the viewer that
 asked can return it to the editor. Viewers get the update only once a checkpoint holds the removal (R-650Q4). A stop
 aimed at the queue, or one aimed at a prompt still waiting that asks for no cancellation, sends the agent nothing. It is
 taken even while backpressure or an ended agent refuses other input.
 
-enforced_by: test:runtime/tests/codex.rs::a_turn_stop_reaches_only_work_beside_the_compaction,
+enforced_by: test:codex/tests.rs::an_accepted_steer_cannot_be_taken_back,
+test:runtime/tests/codex.rs::a_turn_stop_reaches_only_work_beside_the_compaction,
 test:runtime/tests.rs::overdue_compact_never_reaches_handoff,
 test:runtime/tests.rs::local_compact_refusal_reassigns_the_following_answer,
 test:runtime/tests.rs::withdrawing_unsent_compact_forgets_its_position,
@@ -3506,13 +3539,14 @@ test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_
 
 ### R-S4ME6: Prompts during a turn
 
-**Claude (Farhelm).** Never send mid-turn. Warn if pickup remains unconfirmed after a minute. Neither a timeout nor an
-idle notification proves a prompt finished. Wait for a root result naming its input UUID (R-ACCKR). An interrupt goes
-out once per turn. Wait for its receipt too, in either order, and hold further input while Claude reports queued turns.
-An interrupt request alone doesn't prove cancellation. Report a failed model call even in a successful result envelope.
-Leave `perTaskStopAffordance` unset. Setting it would tell Claude to spare tasks the user has no way to stop
-individually. A background command can survive the interrupt either way (R-ATSYP). When Claude starts work on its own,
-start timing at the first root reply output. An empty bookkeeping result alone opens no turn.
+**Claude (Farhelm).** Never send mid-turn. Until pickup is confirmed report the prompt as handed over and unread, with
+its time, and never warn about the wait. Neither a long wait nor an idle notification proves a prompt finished. Wait for
+a root result naming its input UUID (R-ACCKR). An interrupt goes out once per turn. Wait for its receipt too, in either
+order, and hold further input while Claude reports queued turns. An interrupt request alone doesn't prove cancellation.
+Report a failed model call even in a successful result envelope. Leave `perTaskStopAffordance` unset. Setting it would
+tell Claude to spare tasks the user has no way to stop individually. A background command can survive the interrupt
+either way (R-ATSYP). When Claude starts work on its own, start timing at the first root reply output. An empty
+bookkeeping result alone opens no turn.
 
 The session advertises `Wait`, `Split` or `Steer`. A waiting agent takes no prompt until the open turn ends.
 
@@ -3523,9 +3557,10 @@ that turn.
 
 Send one prompt request at a time. A start takes its own turn number and clock. An unsolicited root turn gets both
 without a user prompt. Wait for proof that a start was accepted before steering it. Send `turn/steer` with the root ID
-and that turn's Codex ID as `expectedTurnId`. An accepted steer adds its `UserPrompt` inside the turn. It keeps the same
-number, start time and running tools. If completion wins the race with the reply, refuse held steers and wait for the
-outstanding one's fate before publishing the end. Never turn a refused steer into a start (R-ACCKR).
+and that turn's Codex ID as `expectedTurnId`. An accepted steer stays in the listing until a root `userMessage` with its
+`clientId` in that turn adds its `UserPrompt` there (R-ACCKR). It keeps the same number, start time and running tools.
+If completion wins the race with the reply, refuse held steers and wait for the outstanding one's fate before publishing
+the end. Never turn a refused steer into a start (R-ACCKR).
 
 While a start awaits acceptance, a root notification alone does not identify its turn. If a goal finishes before Codex
 accepts the start under another ID, keep the local number, clock, stops and held steers with the start. Use only the
@@ -3548,7 +3583,8 @@ keeps queueing until its next start or Restart. Such a prompt is checkpointed be
 right before the prompt's `UserPrompt` and its turn's `TurnStarted`, so the session goes from Running to Running with no
 Idle between (R-N0Z5E) and sounds no turn-finished cue. The open turn's running tool calls are not reported cancelled:
 the agent keeps the commands it left running, and their end arrives under the new turn. The agent's later answer to the
-ended turn's prompt can show that it read a prompt (R-ACCKR). It never ends the new turn.
+ended turn's prompt can show that it read a prompt (R-ACCKR). It never ends the new turn. Report each prompt that split
+a turn as sent, without a way to confirm, until R-ACCKR's evidence of a read.
 
 Delivery of held prompts below excludes any taken back by a viewer (R-HCKBW). Nothing goes mid-turn while a permission
 request or a form (R-FW5K0) is pending, since the user answers it first and nobody has checked what an agent does with a
@@ -3570,8 +3606,11 @@ user answers it, or until it is withdrawn (its turn ended, R-HCKBW). A viewer ca
 still queued (R-HCKBW). The runtime never reorders or takes back a prompt already taken for delivery to the agent
 (R-PXT0D).
 
-enforced_by: test:claude/mod.rs::guarded_reset_waits_for_a_fresh_mode_receipt,
-test:claude/turns.rs::late_receipt_after_silence,
+enforced_by: test:claude/mod.rs::a_slow_pickup_stays_a_quiet_wait,
+test:runtime/tests.rs::a_prompt_sent_into_an_open_turn_is_listed_until_it_is_read,
+test:runtime/tests.rs::a_steer_left_unread_is_uncertain_before_the_turn_ends,
+test:runtime/tests.rs::a_loss_follows_what_the_step_settled_before_it,
+test:claude/mod.rs::guarded_reset_waits_for_a_fresh_mode_receipt, test:claude/turns.rs::late_receipt_after_silence,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::isolated_claude_driver,
 test:claude/turns.rs::interrupt_and_result_in_either_order, test:claude/turns.rs::autonomous_turn_has_its_own_clock,
 test:codex/tests.rs::a_child_wait_never_holds_the_root, test:codex/tests.rs::one_prompt_has_one_fate,
@@ -3661,8 +3700,8 @@ prompt in, or behind earlier prompts for the same destination. List them in arri
 one. During a Codex turn only a steer for that turn can go, even past an earlier Queue. Count intent and target in the
 size of the saved prompt (R-S4ME6). The queue holds up to 16 prompts and 128 KiB, so a snapshot always lists it whole
 (R-6A50T) within the stream's bound (R-7KWMV); a prompt past either is refused with the reason, and so is one to a run
-that failed. The queue is saved in every checkpoint, so it outlives viewers, the desktop app and the supervisor
-(R-AE47K).
+that failed. A steer counts toward both from intake until Codex adds it to the conversation, even when it goes out at
+once. The queue is saved in every checkpoint, so it outlives viewers, the desktop app and the supervisor (R-AE47K).
 
 While a Codex switch check remains unresolved (R-A6JEC), hold new starts both at intake and on dequeue. Leave steers for
 an open turn alone. On settlement by reply, notification or expiry, explicitly release eligible prompts even on a silent
@@ -3691,11 +3730,12 @@ may send the fixed built-in /compact without that flag. Never convert a submitte
 `isSynthetic: true` and omit `origin` for agent input. Only human input gets `origin: { kind: "human" }`.
 
 For Codex, a successful start reply or the root user message echoing the supervisor's `clientUserMessageId` proves a
-read. A steer needs its own accepted reply naming the expected turn. During recovery only, a root `userMessage` with
-that exact `clientId` in the expected turn can also settle the outstanding steer (R-2G0T3). A live echo alone cannot. A
-write alone leaves either submission sent and open. No longer retractable, it can still be refused. Preserve its text
-and files even before it has a row. Losing the answer after handoff leaves delivery uncertain unless there is proof of a
-read.
+read. A steer needs a root `userMessage` with its exact `clientId` in the expected turn, live or during recovery
+(R-2G0T3), before or after its reply. An accepted reply alone proves only that Codex holds it. A write alone leaves
+either submission sent and open. No longer retractable, it can still be refused. An accepted steer can't be. Keep it in
+the listing until that item arrives, marked as waiting for the agent's current step. If its turn or the run ends first,
+list it as uncertain, also on a continuing run. Preserve its text and files even before it has a row. Losing the answer
+after handoff leaves delivery uncertain unless there is proof of a read.
 
 A conclusive protocol rejection means the message did not arrive, even after a write. The same goes for a held steer
 whose turn ended. Settle either as `Refused` if the sending attachment is still present. Wait for a checkpoint holding
@@ -3719,11 +3759,12 @@ checkpoint that supplied no ID or repeated one gets an ID derived from the run a
 adoption. The record keeps this ID even when the prompt moves up the queue. The listing gives the size of the saved
 entry, which can still have the old ID or none at all, so an upgrade never puts a full queue over its byte limit.
 
-Every change to the queue (a prompt joining it, leaving it for the agent, taken back, or dropped) is one queue update
-listing the whole queue, emitted in the step that made the change. A prompt leaving for the agent has its update ahead
-of any `UserPrompt` for it. On ACP that row starts a turn immediately. Codex starts the turn first and echoes only
-accepted prompts (R-6A50T). The update is live only (R-ZE9PQ). A removal at the user's request reaches viewers only once
-a checkpoint holds it (R-650Q4).
+Every change to the queue (a prompt joining it, leaving it for the agent, taken back, or dropped), a steer's acceptance
+and read, and any other change in the wait the listing gives a prompt (R-6A50T), is one queue update listing the whole
+queue, emitted in the step that made the change. A prompt leaving for the agent has its update ahead of any `UserPrompt`
+for it. On ACP that row starts a turn immediately. Codex starts the turn first, echoes a start once accepted and a steer
+once read (R-6A50T). The update is live only (R-ZE9PQ). A removal at the user's request reaches viewers only once a
+checkpoint holds it (R-650Q4).
 
 When the run ends or Restart closes it, list every undelivered or uncertain prompt, including the launch's first prompt
 and any a clear still holds. Never list a prompt the user took back. This applies on a failed start, a clear's Guarded
@@ -3759,7 +3800,14 @@ following it takes its list with it (R-8D35C). Once the host is gone the supervi
 Restarts, including an unreachable replacement, until a new host takes over (R-KTME5) or the supervisor's own exit
 (R-VVYHG).
 
-enforced_by: test:claude/input.rs::merged_inputs_survive_adoption, test:claude/input.rs::only_root_evidence_counts,
+enforced_by: test:codex/tests.rs::only_its_own_item_reads_an_accepted_steer,
+test:codex/tests.rs::a_turn_that_ends_during_recovery_waits_for_history,
+test:codex/tests.rs::a_late_reply_during_recovery_leaves_the_turn_to_history,
+test:runtime/tests.rs::a_changed_wait_is_told_without_a_queue_change,
+test:codex/tests.rs::an_accepted_steer_left_unread_is_abandoned_with_its_turn,
+test:codex/tests.rs::a_steer_accepted_after_the_turn_is_never_listed,
+test:codex/tests.rs::accepted_steers_count_toward_the_queue_limits,
+test:claude/input.rs::merged_inputs_survive_adoption, test:claude/input.rs::only_root_evidence_counts,
 test:crates/farhelm-helm/src/agent_requests.rs::claude_approval_preserves_the_agent_prompt_source,
 test:crates/farhelm-helm/src/sessions_tests.rs::claude_create_pins_the_folder_shown_in_the_launcher,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::recalled_agent_prompt_keeps_its_source_across_a_remount,

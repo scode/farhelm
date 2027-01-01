@@ -60,6 +60,16 @@ pub(crate) struct PromptEntry {
     /// The warning still owes a count after the echo and its paths are gone.
     #[serde(default, skip_serializing_if = "no_files")]
     pub(crate) missing_files: u8,
+    /// Format 18. When the host took the prompt, in Unix milliseconds,
+    /// so a wait keeps its age across adoption. Absent for a prompt
+    /// from an older checkpoint. The queue's own entries leave it out,
+    /// since their encoded size is the budget the desktop app computes.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub(crate) taken_at_ms: Option<u64>,
     #[serde(skip, default = "saved")]
     pub(crate) saved: bool,
     #[serde(skip)]
@@ -72,6 +82,12 @@ fn no_files(files: &u8) -> bool {
 
 fn saved() -> bool {
     true
+}
+
+/// A null is no time this build ever wrote. Refuse it, so that an older
+/// format can be checked for the field by its value alone.
+fn present<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(decoder).map(Some)
 }
 
 impl PromptEntry {
@@ -135,6 +151,7 @@ impl PromptRecord {
             legacy_turn: None,
             legacy_clear: false,
             missing_files: 0,
+            taken_at_ms: None,
             saved: false,
             seq,
         });
@@ -719,6 +736,8 @@ impl QueuedPrompt {
             attachments: self.attachments.clone(),
             recordings: self.stream_recordings(),
             prompt_id: id.to_owned(),
+            // Only the runtime has both the driver's answer and the time.
+            wait: None,
         }
     }
 }
@@ -772,17 +791,33 @@ impl PromptQueue {
             .fold(0, usize::saturating_add)
     }
 
-    /// Refuse before changing either the listing or the IDs.
-    pub(crate) fn enqueue(&mut self, prompt: QueuedPrompt) -> Result<(), String> {
-        if self.held.len() >= MAX_QUEUED_PROMPTS {
+    /// Whether one more prompt fits. `beside` are prompts that count
+    /// toward the same limits without being in the queue, such as steers
+    /// Codex took but hasn't added to the conversation (R-ACCKR).
+    pub(crate) fn room_for<'a>(
+        &self,
+        prompt: &QueuedPrompt,
+        beside: impl Iterator<Item = &'a QueuedPrompt>,
+    ) -> Result<(), String> {
+        let (count, bytes) = beside.fold(
+            (self.held.len(), self.bytes()),
+            |(count, bytes), outside| (count + 1, bytes.saturating_add(outside.bytes())),
+        );
+        if count >= MAX_QUEUED_PROMPTS {
             return Err("too many prompts are waiting for the agent".to_string());
         }
-        if self.bytes().saturating_add(prompt.bytes()) > MAX_QUEUED_PROMPT_BYTES {
+        if bytes.saturating_add(prompt.bytes()) > MAX_QUEUED_PROMPT_BYTES {
             return Err(
                 "the prompts waiting for the agent are too large; send it when the turn ends"
                     .to_string(),
             );
         }
+        Ok(())
+    }
+
+    /// Refuse before changing either the listing or the IDs.
+    pub(crate) fn enqueue(&mut self, prompt: QueuedPrompt) -> Result<(), String> {
+        self.room_for(&prompt, std::iter::empty())?;
         self.ids
             .push_back(prompt.prompt_id.clone().expect("new prompts have IDs"));
         self.held.push_back(prompt);

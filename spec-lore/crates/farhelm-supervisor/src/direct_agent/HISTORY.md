@@ -895,3 +895,8 @@ cited rule; nothing here is a current rule.
   path without its leading `/root/`, keeping nested names so `ui/review` and `host/review` stay distinct, with the
   nickname while no path is known, and the assignment on hover. See “Pinned subagents without child history” in
   `efforts/direct-agent-experience.md` and plan `codex-child-names`.
+- 2026-12-31 (R-S4ME6) The maintainer chose to drop the transcript warning for a prompt Claude hasn't picked up after a
+  minute. A slow start isn't a failure, and the warning stayed in the conversation after Claude had answered. See plan
+  `prompt-pickup-status`.
+- 2026-12-31 (R-S4ME6, R-ACCKR, R-HCKBW) In the same plan the maintainer chose to keep a message Codex accepted out of
+  the conversation until Codex adds it. Its acceptance says only that Codex holds it.

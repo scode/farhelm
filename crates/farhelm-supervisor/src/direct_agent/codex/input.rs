@@ -41,6 +41,20 @@ pub(super) struct Input {
     /// A local upload refusal can retire an RPC outside step admission.
     /// The runtime can send again only at a fresh, admitted step.
     pub(super) retry_ms: Option<u64>,
+    /// Format 18. Steers of the open turn that Codex accepted but hasn't
+    /// added to the conversation, in acceptance order. They stay out of
+    /// the queue so that taking back and releasing never see them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    accepted: Vec<Accepted>,
+}
+
+/// Codex holds an accepted steer until its next model step. Only a root
+/// `userMessage` carrying this client ID shows that it got there.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Accepted {
+    prompt: QueuedPrompt,
+    client_id: String,
 }
 
 /// The corresponding peer ID lives in CodexDriver::active_turn. While
@@ -62,7 +76,8 @@ struct Turn {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     retry_interrupt: bool,
     unsteerable: bool,
-    /// Completion can beat a steer reply. Keep the row inside the turn
+    /// Completion can beat a steer reply, or the history that shows
+    /// whether Codex read an accepted steer. Keep the row inside the turn
     /// even in that order, and retain the actual completion observation.
     finish: Option<(StopReason, Option<u64>)>,
     /// A turn observed during a pending start may belong to a goal.
@@ -267,9 +282,86 @@ impl Input {
 
     fn changed(&self, retracted: Option<String>, out: &mut Effects) {
         out.event(Event::QueueUpdated {
-            prompts: self.queue.listing(),
+            prompts: self.listing(),
             retracted,
         });
+    }
+
+    /// Accepted steers come first, since they reach the conversation
+    /// before anything Farhelm still holds.
+    pub(super) fn listing(&self) -> Vec<wire::QueuedPrompt> {
+        let mut listed: Vec<_> = self
+            .accepted
+            .iter()
+            .map(|a| wire::QueuedPrompt {
+                // Say this here. By the time the runtime fills in the
+                // rest, a later event of the step can have settled it.
+                wait: Some(wire::PromptWait {
+                    on: wire::WaitsOn::CurrentStep,
+                    since_ms: None,
+                }),
+                ..a.prompt.listing(a.prompt.id())
+            })
+            .collect();
+        listed.extend(self.queue.listing());
+        listed
+    }
+
+    /// Codex gives a queued prompt a turn of its own, so an open turn is
+    /// what it waits for. A held steer waits for an answer or for an
+    /// earlier request instead, which neither of the two words covers.
+    pub(super) fn prompt_wait(&self, id: &str) -> Option<wire::WaitsOn> {
+        if self.accepted.iter().any(|a| a.prompt.id() == id) {
+            return Some(wire::WaitsOn::CurrentStep);
+        }
+        let queued = self
+            .queue
+            .iter()
+            .find(|p| p.prompt_id.as_deref() == Some(id))?;
+        (self.turn.is_some() && queued.steer_turn.is_none()).then_some(wire::WaitsOn::TurnEnd)
+    }
+
+    /// Steers outside the queue that still count toward its limits. An
+    /// unanswered one counts too, so a burst can't pass the limit while
+    /// its replies are on their way.
+    fn outside_queue(&self) -> impl Iterator<Item = &QueuedPrompt> {
+        let sending = self
+            .submission
+            .as_ref()
+            .map(|s| &s.prompt)
+            .filter(|p| p.steer_turn.is_some());
+        self.accepted.iter().map(|a| &a.prompt).chain(sending)
+    }
+
+    /// Codex added this steer to the conversation. Return false for any
+    /// other message, including the same one reported again as completed.
+    pub(super) fn steer_read(&mut self, client: &str, out: &mut Effects) -> bool {
+        let Some(index) = self.accepted.iter().position(|a| a.client_id == client) else {
+            return false;
+        };
+        let prompt = self.accepted.remove(index).prompt;
+        self.joined(&prompt, out);
+        true
+    }
+
+    /// Put a steer that Codex read in the conversation, at this place.
+    fn joined(&self, prompt: &QueuedPrompt, out: &mut Effects) {
+        self.changed(None, out);
+        out.read_prompts.push(prompt.id().to_owned());
+        out.event(prompt.echo());
+    }
+
+    /// The turn is over, and nothing shows that Codex read these. It
+    /// drops them on an interrupt (observed in 0.180.0) without saying so.
+    fn abandon_accepted(&mut self, out: &mut Effects) {
+        if self.accepted.is_empty() {
+            return;
+        }
+        for steer in std::mem::take(&mut self.accepted) {
+            out.abandoned_prompts
+                .push(steer.prompt.listing(steer.prompt.id()));
+        }
+        self.changed(None, out);
     }
 
     fn take_back(&mut self, id: String, out: &mut Effects) {
@@ -319,9 +411,19 @@ impl CodexDriver {
     pub(super) fn input_pending(&self, id: &str) -> Option<wire::QueuedPrompt> {
         self.input
             .submission
+            .iter()
+            .map(|s| &s.prompt)
+            .chain(self.input.accepted.iter().map(|a| &a.prompt))
+            .find(|p| p.id() == id)
+            .map(|p| p.listing(id))
+    }
+
+    /// A lost write can only be the one still waiting for its reply.
+    pub(super) fn unanswered(&self, id: &str) -> bool {
+        self.input
+            .submission
             .as_ref()
-            .filter(|s| s.prompt.id() == id)
-            .map(|s| s.prompt.listing(id))
+            .is_some_and(|s| s.prompt.id() == id)
     }
 
     /// Treat an unbound send as a new turn, even if a turn began in
@@ -376,8 +478,18 @@ impl CodexDriver {
                 .iter()
                 .any(|p| p.steer_turn == prompt.steer_turn)
         {
+            // A steer counts from here until Codex adds it to the
+            // conversation, even though it never joins the queue.
+            if prompt.steer_turn.is_some() {
+                self.input
+                    .queue
+                    .room_for(&prompt, self.input.outside_queue())?;
+            }
             return self.dispatch(prompt, now_ms, out);
         }
+        self.input
+            .queue
+            .room_for(&prompt, self.input.outside_queue())?;
         self.input.queue.enqueue(prompt)?;
         self.arm_switch_deadline(now_ms);
         self.input.changed(None, out);
@@ -584,10 +696,15 @@ impl CodexDriver {
     /// A rejected request proves non-delivery only when Codex refused
     /// the request itself. A server failure could follow a successful
     /// write. Leave it open for the runtime's uncertain-loss handling.
+    ///
+    /// Accepting a start means Codex read it. An accepted steer only
+    /// waits for the model's next step, unless `read` says that its
+    /// `userMessage` is what stands in for the reply here.
     pub(super) fn input_reply(
         &mut self,
         call: Call,
         result: Result<&Value, &Value>,
+        read: bool,
         now_ms: u64,
         out: &mut Effects,
     ) -> Result<(), String> {
@@ -647,15 +764,29 @@ impl CodexDriver {
             if self.settings.compact.confirm() {
                 self.settings.publish(true, out);
             }
-            out.read_prompts.push(prompt.id().to_owned());
-            out.event(prompt.echo());
             if steer {
+                let client_id = submission.client_id;
                 let turn = self.input.turn.as_mut().expect("steer has a turn");
                 turn.prompts.push(prompt.id().to_owned());
-                if submission.stop_on_accept && turn.can_stop() && turn.finish.is_none() {
+                let finished = turn.finish.is_some();
+                let stop = submission.stop_on_accept && turn.can_stop() && !finished;
+                if read {
+                    self.input.joined(&prompt, out);
+                } else {
+                    self.input.accepted.push(Accepted { prompt, client_id });
+                    // A finished turn usually waited only for this reply.
+                    // It abandons the steer in the same step, so there is
+                    // no wait to list unless lost output keeps it open.
+                    if !finished || self.awaits_history() {
+                        self.input.changed(None, out);
+                    }
+                }
+                if stop {
                     self.interrupt(now_ms, out)?;
                 }
             } else {
+                out.read_prompts.push(prompt.id().to_owned());
+                out.event(prompt.echo());
                 self.input
                     .turn
                     .as_mut()
@@ -679,27 +810,63 @@ impl CodexDriver {
                 self.reject_start(out);
             }
         }
-        if let Some(turn) = self.input.turn.as_ref() {
-            if let Some((reason, at)) = turn.finish {
-                self.end_turn(reason, at, out);
-            } else if turn.unsteerable {
-                self.input.refuse_steers(turn.number, out);
-            }
+        if let Some(turn) = self.input.turn.as_ref()
+            && turn.unsteerable
+            && turn.finish.is_none()
+        {
+            self.input.refuse_steers(turn.number, out);
         }
+        Ok(())
+    }
+
+    /// Handle a reply, or the live item that stands in for it, and end a
+    /// turn that waited only for that. Recovery calls `input_reply` on its
+    /// own instead. It still has the rest of the turn's history to show,
+    /// which belongs above the turn's end.
+    pub(super) fn settle_input(
+        &mut self,
+        call: Call,
+        result: Result<&Value, &Value>,
+        read: bool,
+        now_ms: u64,
+        out: &mut Effects,
+    ) -> Result<(), String> {
+        self.input_reply(call, result, read, now_ms, out)?;
+        self.settle_finished(out);
         self.release(now_ms, out);
         Ok(())
     }
 
     /// The root filter runs before this handler. A userMessage's
-    /// clientId can prove a start was read even if its reply is lost.
-    /// A live echo alone doesn't confirm a steer. Gap recovery can
-    /// separately prove delivery from the expected turn's history.
+    /// clientId proves that Codex read a start or a steer, before or
+    /// after the reply. A steer also has to be in its own turn. Codex
+    /// reports the item twice (started, completed) and the second finds
+    /// nothing left to settle.
     pub(super) fn user_message(
         &mut self,
         params: &Value,
         now_ms: u64,
         out: &mut Effects,
     ) -> Result<(), String> {
+        let client = params["item"]["clientId"].as_str();
+        let turn = params["turnId"].as_str();
+        if turn.is_some()
+            && turn == self.active_turn.as_deref()
+            && let Some(client) = client
+        {
+            if self.input.steer_read(client, out) {
+                // This can be the last steer a finished turn waited for.
+                self.settle_finished(out);
+                return Ok(());
+            }
+            if !self.input.starting() && self.input.pending_client_id() == Some(client) {
+                // The reply is still to come. It finds no pending call
+                // then, like the reply of a start settled this way.
+                self.pending.retain(|p| p.call != Call::Steer);
+                let reply = json!({"turnId":turn});
+                return self.settle_input(Call::Steer, Ok(&reply), true, now_ms, out);
+            }
+        }
         // The echo identifies the message but says nothing about a
         // permission override. Keep that RPC pending for its own reply.
         if !self.permissions.dispatched()
@@ -708,11 +875,11 @@ impl CodexDriver {
                 .input
                 .submission
                 .as_ref()
-                .is_some_and(|s| params["item"]["clientId"].as_str() == Some(s.client_id.as_str()))
+                .is_some_and(|s| client == Some(s.client_id.as_str()))
         {
             self.pending.retain(|p| p.call != Call::TurnStart);
             let reply = json!({"turn":{"id":params["turnId"]}});
-            self.input_reply(Call::TurnStart, Ok(&reply), now_ms, out)?;
+            self.settle_input(Call::TurnStart, Ok(&reply), true, now_ms, out)?;
         }
         Ok(())
     }
@@ -746,6 +913,11 @@ impl CodexDriver {
     pub(super) fn turn_started(&mut self, params: &Value, out: &mut Effects) -> Result<(), String> {
         let peer = turn_id(&params["turn"]["id"])?;
         self.permissions.intervened(out);
+        // The running turn needs its own Stop and requests. Don't hide it
+        // behind a finished one that only waits for the history.
+        if self.active_turn.as_deref() != Some(peer) {
+            self.end_finished(out);
+        }
         if let Some(active) = &self.active_turn {
             if active == peer {
                 return Ok(());
@@ -834,8 +1006,8 @@ impl CodexDriver {
         self.last_completed_turn = Some(id.to_owned());
         if let Some(next) = successor {
             next.finish = Some((reason, out.event_time));
-        } else if self.input.submission.is_some() {
-            let open = self.input.turn.as_mut().expect("a submission has a turn");
+        } else if self.input.submission.is_some() || self.awaits_history() {
+            let open = self.input.turn.as_mut().expect("a sent prompt has a turn");
             open.finish = Some((reason, out.event_time));
             let number = open.number;
             // While a start is outstanding this completion might
@@ -893,6 +1065,44 @@ impl CodexDriver {
         }
     }
 
+    /// Lost output can hide the item that shows Codex read a steer. The
+    /// turn's end is no evidence against it until the recovery scan has
+    /// merged the history, which can still hold that item. Once another
+    /// turn has started, that one matters more, and the steer is given up
+    /// as uncertain.
+    fn awaits_history(&self) -> bool {
+        !self.input.accepted.is_empty()
+            && self.input.successor_id().is_none()
+            && self
+                .recovery
+                .as_ref()
+                .is_some_and(|scan| scan.awaiting_history())
+    }
+
+    /// End a turn held past its completion, unless the recovery scan can
+    /// still settle one of its steers.
+    fn settle_finished(&mut self, out: &mut Effects) {
+        if !self.awaits_history() {
+            self.end_finished(out);
+        }
+    }
+
+    /// End a turn held past its completion once no steer reply is due.
+    /// What Codex accepted and nothing showed as read is abandoned here.
+    /// A turn that hasn't completed stays open.
+    pub(super) fn end_finished(&mut self, out: &mut Effects) {
+        if self.input.submission.is_none()
+            && let Some((reason, at)) = self.input.turn.as_ref().and_then(|t| t.finish)
+        {
+            self.end_turn(reason, at, out);
+        }
+    }
+
+    /// Whether the open turn completed and only waits for its steers.
+    pub(super) fn finish_held(&self) -> bool {
+        self.input.turn.as_ref().is_some_and(|t| t.finish.is_some())
+    }
+
     /// A pending goal continuation gets the next turn ahead of any
     /// queued start. The old settings belong to the finished turn.
     fn end_turn(&mut self, reason: StopReason, finished_at_ms: Option<u64>, out: &mut Effects) {
@@ -916,6 +1126,7 @@ impl CodexDriver {
         self.pending.retain(|p| p.call != Call::Interrupt);
         self.active_turn = None;
         let turn = self.input.turn.take()?;
+        self.input.abandon_accepted(out);
         self.input.refuse_steers(turn.number, out);
         if self.settings.compact.covers_turn() {
             return Some(turn);
@@ -1060,8 +1271,8 @@ impl CodexDriver {
         if submission.prompt.steer_turn.is_none() {
             self.permissions.reply(false, out);
             self.reject_start(out);
-        } else if let Some((reason, at)) = self.input.turn.as_ref().and_then(|t| t.finish) {
-            self.end_turn(reason, at, out);
+        } else {
+            self.settle_finished(out);
         }
         self.input.retry_ms = now;
     }
@@ -1070,6 +1281,7 @@ impl CodexDriver {
     /// it settles the loss after on_end. Keep it out of the waiting
     /// queue so it cannot be mistaken for a retractable message.
     pub(super) fn end_input(&mut self, out: &mut Effects) {
+        self.input.abandon_accepted(out);
         if !self.input.queue.is_empty() {
             let dropped = self
                 .input
@@ -1080,15 +1292,23 @@ impl CodexDriver {
             self.input.changed(None, out);
         }
         self.input.retry_ms = None;
+        let starting = self.input.starting();
         // Compact can still be pending beside a turn that began before
         // its delivery. The viewer saw that turn start, so close it.
         if let Some(turn) = self.input.turn.take()
             && !self.settings.compact.covers_turn()
         {
+            // The turn can have ended before, and only waited for a steer
+            // or the history. While its start is unanswered, that end can
+            // be a goal's.
+            let (stop_reason, finished_at_ms) = turn
+                .finish
+                .filter(|_| !starting)
+                .unwrap_or((StopReason::Cancelled, None));
             out.event(Event::TurnFinished {
                 turn: turn.number,
-                stop_reason: StopReason::Cancelled,
-                finished_at_ms: None,
+                stop_reason,
+                finished_at_ms: if turn.uncertain { None } else { finished_at_ms },
             });
         }
     }
@@ -1101,6 +1321,7 @@ impl CodexDriver {
         restored: &Restored,
         initial: Option<&str>,
     ) -> Result<(), String> {
+        let awaits_history = self.awaits_history();
         let input = &mut self.input;
         let waiting =
             restored.record.entries.iter().filter(|p| {
@@ -1118,7 +1339,8 @@ impl CodexDriver {
                     || t.prompts.iter().any(|id| !fits_stream_id(id))
                     || t.candidate_at.is_some() && (!input.starting() || self.active_turn.is_none())
                     || t.finish.is_some()
-                        && (input.submission.is_none() || self.active_turn.is_none())
+                        && (input.submission.is_none() && !awaits_history
+                            || self.active_turn.is_none())
                     || t.successor.as_ref().is_some_and(|next| {
                         t.finish.is_none()
                             || !fits_stream_id(&next.id)
@@ -1136,6 +1358,34 @@ impl CodexDriver {
                         || input.turn.as_ref().is_none_or(|t| t.number != n)
                 })
         }) {
+            return Err(invalid());
+        }
+        // An accepted steer belongs to the open turn and to one unread
+        // prompt in the record. Its RPC is over, so only the run's tag
+        // can be checked in its client ID.
+        let tag = format!("fh-{:016x}-", self.run_tag);
+        let mut steers = std::collections::HashSet::new();
+        if input.accepted.len() > wire::DIRECT_AGENT_MAX_QUEUED_PROMPTS + 1
+            || input.accepted.iter().any(|a| {
+                let prompt = &a.prompt;
+                prompt.prompt_id.as_deref().is_none_or(|id| {
+                    !fits_stream_id(id)
+                        || !steers.insert(a.client_id.as_str())
+                        || restored
+                            .record
+                            .get(id)
+                            .is_none_or(|r| r.state != PromptState::Sent || r.read)
+                        || input.turn.as_ref().is_none_or(|t| {
+                            prompt.steer_turn != Some(t.number)
+                                || !t.prompts.iter().any(|p| p == id)
+                        })
+                }) || !fits_stream_id(&a.client_id)
+                    || !a.client_id.starts_with(&tag)
+                    || prompt.intent != PromptIntent::Default
+                    || prompt.synthetic
+                    || prompt.echo().validate().is_err()
+            })
+        {
             return Err(invalid());
         }
         let mut calls = self

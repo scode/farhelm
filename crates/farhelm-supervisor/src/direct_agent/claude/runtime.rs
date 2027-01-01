@@ -5,7 +5,7 @@ use super::super::{
     checkpoint::Restored,
     driver::{
         DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OpenWork, OutboundKind,
-        SessionEnd, StepBound,
+        SessionEnd, StepBound, UnreadWait,
     },
     prompts::{PromptRecord, PromptState},
     runtime::ENDED_BEFORE_OPENING,
@@ -13,7 +13,7 @@ use super::super::{
 use super::{INVALID, Query, Setup};
 use crate::store::DirectConfigOverrides;
 use farhelm_proto::direct_agent::permissions::PermissionSummary;
-use farhelm_proto::direct_agent::{DirectAgentInput, PendingChange, QueuedPrompt};
+use farhelm_proto::direct_agent::{DirectAgentInput, PendingChange, QueuedPrompt, WaitsOn};
 use serde_json::Value;
 
 impl DirectAgentDriver for Query {
@@ -275,6 +275,16 @@ impl DirectAgentDriver for Query {
     }
     fn queued(&self, id: &str) -> bool {
         self.queue.contains(id)
+    }
+    // Claude takes nothing mid-turn. Without an open turn the queue waits
+    // for something else, such as setup or an interrupt's receipt.
+    fn prompt_wait(&self, id: &str) -> Option<WaitsOn> {
+        (self.turns.active().is_some() && self.queue.contains(id)).then_some(WaitsOn::TurnEnd)
+    }
+    fn unread_wait(&self, id: &str) -> Option<UnreadWait> {
+        // Zero marks a start nobody saw.
+        let started = self.turns.handed_over(id)?;
+        Some(UnreadWait::SinceTurn(Some(started).filter(|at| *at > 0)))
     }
 
     fn on_compact_cancelled_before_handoff(&mut self, out: &mut Effects) {

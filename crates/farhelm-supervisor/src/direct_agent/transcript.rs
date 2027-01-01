@@ -643,6 +643,7 @@ pub(crate) fn cut_to_fit(event: &DirectAgentOutput) -> bool {
         | DirectAgentOutput::PromptsSaved { .. }
         | DirectAgentOutput::PhaseChanged { .. }
         | DirectAgentOutput::QueueUpdated { .. }
+        | DirectAgentOutput::UnreadUpdated { .. }
         | DirectAgentOutput::PendingChanged { .. }
         | DirectAgentOutput::QuestionRequested(_)
         | DirectAgentOutput::QuestionResponseRefused { .. }
@@ -1297,6 +1298,7 @@ impl Transcript {
                 | DirectAgentOutput::PhaseChanged { .. }
                 | DirectAgentOutput::TurnUncertain { .. }
                 | DirectAgentOutput::QueueUpdated { .. }
+                | DirectAgentOutput::UnreadUpdated { .. }
                 | DirectAgentOutput::PendingChanged { .. }
                 | DirectAgentOutput::PromptRefused { .. }
                 | DirectAgentOutput::ClearRefused { .. }
@@ -1609,6 +1611,7 @@ pub(super) fn is_conversation(event: &DirectAgentOutput) -> bool {
         | PhaseChanged { .. }
         | SubagentsUpdated(_)
         | QueueUpdated { .. }
+        | UnreadUpdated { .. }
         | PendingChanged { .. } => false,
     }
 }
@@ -1999,6 +2002,7 @@ mod tests {
                 submission_id: "c".into(),
                 text: "late".into(),
             },
+            UnreadUpdated { prompts: vec![] },
             QueueUpdated {
                 prompts: vec![],
                 retracted: None,
@@ -2314,6 +2318,7 @@ mod tests {
         transcript.push(DirectAgentOutput::TurnUncertain { turn: 1 });
         transcript.push(DirectAgentOutput::QueueUpdated {
             prompts: vec![QueuedPrompt {
+                wait: None,
                 checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
                     "next",
                     &[],
@@ -2399,6 +2404,7 @@ mod tests {
             pending_permissions: Vec::new(),
             pending_questions: Vec::new(),
             subagents: Default::default(),
+            unread_prompts: Vec::new(),
             queued_prompts: Vec::new(),
             pending: None,
             transcript: Vec::new(),
@@ -3999,6 +4005,7 @@ mod tests {
         let prompt_text = "\u{1}".repeat(MAX_QUEUED_PROMPT_BYTES / MAX_QUEUED_PROMPTS / 6 - 8);
         let queued_prompts: Vec<QueuedPrompt> = (0..MAX_QUEUED_PROMPTS)
             .map(|index| QueuedPrompt {
+                wait: None,
                 checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
                     &prompt_text,
                     &[],
@@ -4072,6 +4079,7 @@ mod tests {
                 pending_permissions: pending_permissions.clone(),
                 pending_questions: pending_questions.clone(),
                 subagents: Default::default(),
+                unread_prompts: Vec::new(),
                 queued_prompts: queued_prompts.clone(),
                 transcript: Vec::new(),
                 earlier_omitted: false,

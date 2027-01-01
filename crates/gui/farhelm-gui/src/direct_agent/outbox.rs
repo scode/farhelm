@@ -439,7 +439,8 @@ impl<T> Outbox<T> {
         }
     }
 
-    /// An echo answers a pending take-back. Only forget it if the send is also safe.
+    /// The agent has the prompt: it was echoed, or the host lists it as an accepted steer. Both answer a pending
+    /// take-back, and neither can be refused any more. Only forget the copy if the send is also safe.
     pub(crate) fn echo(&mut self, id: &str) {
         self.entries.retain_mut(|entry| {
             if entry.id != id {
@@ -946,6 +947,39 @@ mod tests {
                 assert_eq!(outbox.entries[0].payload, ("same", "left.txt"));
                 assert_eq!(outbox.entries[0].returned(), Some(HandedBack::Retracted));
             }
+        }
+    }
+
+    /// Why: a steer the agent accepted can wait minutes for its echo. Keeping its copy that long would warn about an
+    /// unsettled message on Quit, and leaving a take-back open would promise a return that can't come.
+    ///
+    /// Spec: once the host lists a steer as accepted, a take-back ends and the saved copy goes, whether the listing
+    /// comes live before the save or in a snapshot whose record still calls the steer unread.
+    #[test]
+    fn acceptance_settles_a_steer_before_its_echo() {
+        for live in [true, false] {
+            let mut outbox = Outbox::default();
+            outbox.snapshot(RUN, 0, false, "host", 0, &[], &[]);
+            assert!(outbox.send(
+                "a".into(),
+                ("steer", "file"),
+                PromptIntent::Default,
+                Some(1),
+                MidTurnBehavior::Steer
+            ));
+            if live {
+                assert!(outbox.take_back("a", || unreachable!()));
+                outbox.echo("a");
+                assert!(!outbox.entries[0].requested());
+                assert!(!outbox.entries[0].needs_local_copy());
+                outbox.saved(&["a".into()], 1);
+            } else {
+                let unread = entry(PromptState::Sent, true);
+                outbox.snapshot(RUN, 0, false, "host", 1, &[unread], &[]);
+                assert!(outbox.entries[0].needs_local_copy());
+                outbox.echo("a");
+            }
+            assert!(outbox.entries.is_empty(), "live {live}");
         }
     }
 

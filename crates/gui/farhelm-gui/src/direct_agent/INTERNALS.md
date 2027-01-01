@@ -233,10 +233,12 @@ While voice dictation is active (opening or listening), Escape cancels it before
 a turn (R-Y35VV, R-X7RG1).
 
 The editor's keys keep their usual guards and menu priority (R-REG31, R-51AQN). The held prompts Escape reads are the
-snapshot's `queued_prompts`, replaced whole by each live queue update, which the supervisor sends for every change to
-its queue, a prompt it sends to the agent included, ahead of that prompt's `UserPrompt` (R-6A50T, R-ACCKR). No
-`UserPrompt` takes a held prompt off the list by its text, so neither a load's replay nor a launch prompt sent directly
-can make the view read that queue as emptier than it is.
+snapshot's `queued_prompts` without the steers the agent has accepted, replaced whole by each live queue update, which
+the supervisor sends for every change to its queue, a prompt it sends to the agent included, ahead of that prompt's
+`UserPrompt` (R-6A50T, R-ACCKR). No `UserPrompt` takes a held prompt off the list by its text, so neither a load's
+replay nor a launch prompt sent directly can make the view read that queue as emptier than it is. A steer the agent
+accepted can't be taken back (R-HCKBW). Escape passes it by, and a stop that named it goes on as a stop of the turn it
+joined.
 
 From a focused permission answer a fresh Escape returns to the active form field or draft without acting on the request,
 form, queue or turn. In the editor each press of Escape does the first of these that the frame on screen showed,
@@ -301,7 +303,11 @@ editable draft text and sends or arms no stop. A stop would withdraw the questio
 clears a draft. Escape gets there one visible step at a time. The Stop turn button beside the form's line stops the turn
 at once. An optional question left on the line changes neither shortcut in the editor.
 
-enforced_by: test:tests/stopping.rs::escape_reaches_idle_with_nothing_typed,
+enforced_by: test:tests/accepted.rs::the_first_press_stops_the_turn_past_an_accepted_steer,
+test:tests/accepted.rs::escape_still_takes_back_a_queued_message_beside_an_accepted_one,
+test:tests/accepted.rs::acceptance_ends_a_take_back_that_came_too_late,
+test:tests/accepted.rs::a_stop_that_named_a_steer_goes_on_after_acceptance,
+test:tests/stopping.rs::escape_reaches_idle_with_nothing_typed,
 test:tests.rs::replace_allows_stopping_from_an_empty_editor,
 test:tests.rs::replace_keeps_the_draft_copyable_without_sending_or_stopping,
 test:tests/action_notes.rs::offline_stop_respects_editor_priority,

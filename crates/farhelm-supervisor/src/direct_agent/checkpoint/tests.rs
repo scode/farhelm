@@ -776,9 +776,72 @@ fn split_fixture() -> Vec<u8> {
     encode(body)
 }
 
+/// Two steers Codex took while the turn's command ran. It added the first
+/// to the conversation and still holds the second. A third is written and
+/// unanswered, and a fourth prompt waits for a turn of its own. So the blob
+/// has a prompt in each place a Codex prompt can be in format 18.
+pub(crate) fn codex_steers() -> Core {
+    let mut core = codex_turn();
+    let send = |core: &mut Core, id: &str, steer: bool, at: u64| {
+        core.on_input(
+            DirectAgentInput::SendPrompt {
+                intent: if steer {
+                    farhelm_proto::direct_agent::PromptIntent::Default
+                } else {
+                    farhelm_proto::direct_agent::PromptIntent::Queue
+                },
+                steer_turn: steer.then_some(1),
+                synthetic: false,
+                text: format!("message {id}"),
+                attachments: vec![format!("/uploads/{id}")],
+                recordings: vec![],
+                prompt_id: id.into(),
+            },
+            at,
+        )
+        .expect("the turn takes messages");
+    };
+    for (id, at) in [("read", 1200), ("accepted", 1300)] {
+        send(&mut core, id, true, at);
+        let rpc = write_one(&mut core);
+        assert_eq!(rpc["method"], "turn/steer");
+        stdout(
+            &mut core,
+            &line(json!({"id":rpc["id"],"result":{"turnId":"first"}})),
+            at + 50,
+        );
+        if id == "read" {
+            stdout(
+                &mut core,
+                &line(json!({"method":"item/started","params":{
+                    "threadId":rpc["params"]["threadId"],"turnId":"first",
+                    "item":{"type":"userMessage","id":"u1","content":[],
+                        "clientId":rpc["params"]["clientUserMessageId"]}}})),
+                at + 60,
+            );
+        }
+    }
+    send(&mut core, "sent", true, 1400);
+    assert_eq!(write_one(&mut core)["method"], "turn/steer");
+    send(&mut core, "queued", false, 1500);
+    let body = core.checkpoint_body();
+    assert_eq!(
+        body.driver["input"]["accepted"].as_array().unwrap().len(),
+        1
+    );
+    core
+}
+
+/// Format 18's own state beside everything the earlier formats pin.
+fn written_fixtures() -> Vec<(&'static str, Vec<u8>)> {
+    let mut fixtures = format_seventeen_fixtures();
+    fixtures.push(("codex-steers", encode(codex_steers().checkpoint_body())));
+    fixtures
+}
+
 /// The candidate and the published estimate occupy different fields.
 /// Pin both sides of the item and turn completion in format 17.
-fn written_fixtures() -> Vec<(&'static str, Vec<u8>)> {
+fn format_seventeen_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     let mut fixtures = format_sixteen_fixtures();
     let mut core = codex_compact_staged();
     // These frozen checkpoints predate activity sampling for manual work.
@@ -1237,6 +1300,29 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
         )
         .expect("view JSON");
         let (mut snapshot, status) = restored(name, &golden);
+        // The older views predate what a prompt waits for. Nothing in those
+        // blobs says when a held prompt was taken, and a sent one can only
+        // borrow its turn's start. Check that, then compare the rest.
+        if format < FORMAT_V18 {
+            let DirectAgentOutput::Snapshot(ref mut state) = snapshot else {
+                unreachable!()
+            };
+            for prompt in &mut state.queued_prompts {
+                assert!(
+                    prompt
+                        .wait
+                        .take()
+                        .is_none_or(|wait| wait.since_ms.is_none())
+                );
+            }
+            let started = state.turn.map(|turn| turn.started_at_ms);
+            for prompt in std::mem::take(&mut state.unread_prompts) {
+                assert!(
+                    prompt.since_ms.is_none() || prompt.since_ms == started,
+                    "{name}"
+                );
+            }
+        }
         // Older unguarded ACP launches already carry the skip flag.
         // Check its new display separately, then compare every original
         // field against the view written by that version.
@@ -1660,20 +1746,29 @@ fn format_sixteen_blobs_match_the_golden_fixtures() {
     check_adopted(FORMAT_V16, &names);
 }
 
-/// Pin the writer as well as adoption. Renaming a saved field could
-/// strand a host in mid-compaction or lose its estimate on restart.
+/// Hosts written by format 17 can be in mid-compaction. They must still
+/// be adopted after the supervisor moved on to saving waits.
 #[test]
-fn format_17_writes_and_adopts_its_goldens() {
+fn format_seventeen_blobs_match_the_golden_fixtures() {
+    let written = format_seventeen_fixtures();
+    let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+    check_adopted(FORMAT_V17, &names);
+}
+
+/// Pin the writer as well as adoption. Renaming a saved field could
+/// strand a host in mid-compaction or lose a steer Codex still holds.
+#[test]
+fn format_18_writes_and_adopts_its_goldens() {
     let written = written_fixtures();
     let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-    let goldens = check_adopted(FORMAT_V17, &names);
+    let goldens = check_adopted(FORMAT_V18, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
         let (_, golden_body) = frozen_part(&golden);
         assert_eq!(
             written_header,
-            header(FORMAT_V17),
-            "this build writes format 17"
+            header(FORMAT_V18),
+            "this build writes format 18"
         );
         assert_eq!(
             written_body, golden_body,
@@ -1706,7 +1801,7 @@ fn claude_adoption_requires_the_matching_launch_kind() {
     ));
 }
 
-/// Writes format 17's golden fixtures that do not exist yet. Run by hand
+/// Writes format 18's golden fixtures that do not exist yet. Run by hand
 /// when adding a fixture or a format; never to make a failing comparison
 /// pass. It only creates files: an existing fixture is the record of bytes
 /// that running hosts hold. It never writes an older format's directory:
@@ -1716,7 +1811,7 @@ fn claude_adoption_requires_the_matching_launch_kind() {
 #[ignore = "writes tests/fixtures/direct-agent-checkpoint; run by hand only when adding fixtures"]
 fn write_golden_fixtures() {
     use std::io::Write as _;
-    let dir = golden_dir(FORMAT_V17);
+    let dir = golden_dir(FORMAT_V18);
     std::fs::create_dir_all(&dir).expect("fixture directory");
     for (name, blob) in written_fixtures() {
         let mut view = serde_json::to_vec_pretty(&restored_view(name, &blob)).expect("encodes");
@@ -1939,7 +2034,7 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
 fn a_clear_in_flight_restores_to_the_same_checkpoint() {
     let mut core = clearing_core(true);
     let blob = encode(core.checkpoint_body());
-    assert_eq!(blob[..6], header(FORMAT_V17)[..], "written in format 17");
+    assert_eq!(blob[..6], header(FORMAT_V18)[..], "written in format 18");
     let restored = decode(&blob).expect("decodes");
     let (driver, protocol) = restore_driver(
         AgentKind::AntigravityAcp,
@@ -2484,13 +2579,14 @@ fn older_headers_refuse_codex_state() {
 #[test]
 fn switch_checks_require_format_twelve() {
     let mut body = body_of(&encode(codex_switch().checkpoint_body()));
+    remove_prompt_waits(&mut body);
     let read = body["driver"]["pending"].take();
     body["driver"]["pending"] = json!([]);
     let sent = body["driver"]["settings"]["sent"].as_object_mut().unwrap();
     assert!(sent.remove("before").is_some());
     assert!(sent.remove("check").is_some());
     assert!(decode(&blob_in(FORMAT_V11, &body)).is_ok());
-    for format in FORMAT_V12..=FORMAT_V17 {
+    for format in FORMAT_V12..=FORMAT_V18 {
         assert!(
             decode(&blob_in(format, &body)).is_err(),
             "format {format} must name the check"
@@ -2520,10 +2616,10 @@ fn switch_checks_require_format_twelve() {
 /// queued prompt without making the rest of Settings permissive.
 #[test]
 fn codex_context_requires_format_thirteen() {
-    let original = encode(codex_turn().checkpoint_body());
-    let mut body = body_of(&original);
+    let mut body = body_of(&encode(codex_turn().checkpoint_body()));
+    remove_prompt_waits(&mut body);
     assert!(body["driver"]["settings"].get("context").is_none());
-    let expected = restored("codex-context", &original);
+    let expected = restored("codex-context", &blob_of(&body));
     assert!(matches!(&expected.0, DirectAgentOutput::Snapshot(s) if s.meta.context.is_none()));
     for format in [FORMAT_V11, FORMAT_V12] {
         assert_eq!(restored("codex-context", &blob_in(format, &body)), expected);
@@ -2906,7 +3002,7 @@ fn body_of(blob: &[u8]) -> serde_json::Value {
 
 /// `body` under the header of the format this build writes.
 fn blob_of(body: &serde_json::Value) -> Vec<u8> {
-    blob_in(FORMAT_V17, body)
+    blob_in(FORMAT_V18, body)
 }
 
 /// `body` under format `format`'s header, whatever the body holds.
@@ -2917,9 +3013,41 @@ fn blob_in(format: u16, body: &serde_json::Value) -> Vec<u8> {
     blob
 }
 
+/// `body` as a supervisor that wrote `format` would have saved it. Only the
+/// state that came with format 18 is taken out. A caller whose body holds
+/// anything else newer than `format` removes it first.
+pub(crate) fn encode_before_waits(format: u16, body: CheckpointV1Out) -> Vec<u8> {
+    assert!(format < FORMAT_V18, "format 18 keeps these fields");
+    let mut body = body_of(&encode(body));
+    remove_prompt_waits(&mut body);
+    blob_in(format, &body)
+}
+
+/// Before format 18 nothing said when the host took a prompt or whether an
+/// ACP prompt went into an open turn.
+fn remove_prompt_waits(body: &mut Value) {
+    if let Some(entries) = body
+        .pointer_mut("/runtime/record/entries")
+        .and_then(Value::as_array_mut)
+    {
+        for entry in entries {
+            entry.as_object_mut().unwrap().remove("taken_at_ms");
+        }
+    }
+    if let Some(requests) = body
+        .pointer_mut("/driver/prompt_requests")
+        .and_then(Value::as_array_mut)
+    {
+        for request in requests {
+            request.as_object_mut().unwrap().remove("into_open_turn");
+        }
+    }
+}
+
 /// Older writers didn't save the choice of opening method. The tests
 /// using this helper never have a fallback resume outstanding.
 fn remove_replay_policy(body: &mut Value) {
+    remove_prompt_waits(body);
     let driver = body["driver"].as_object_mut().unwrap();
     driver.remove("replay_policy");
     driver.remove("interrupted_load");
@@ -3101,7 +3229,7 @@ type Break = Box<dyn Fn(&mut serde_json::Value)>;
 ///
 /// Specified: short, foreign, newer-format, non-object, unknown-field,
 /// over-bound, overlapping and non-base64 blobs are each `Unreadable`; only
-/// a format past 17 counts as a newer Farhelm's (format 0 is corruption).
+/// a format past 18 counts as a newer Farhelm's (format 0 is corruption).
 #[test]
 fn malformed_blobs_are_unreadable() {
     let good = encode(mid_turn_core().checkpoint_body());
@@ -3109,12 +3237,12 @@ fn malformed_blobs_are_unreadable() {
     assert!(matches!(decode(b"FHD"), Err(Unreadable::Short(3))));
     assert!(matches!(decode(b"FHTS\x00\x01{}"), Err(Unreadable::Magic)));
     let mut newer = good.clone();
-    newer[5] = 18;
+    newer[5] = 19;
     let Err(refusal) = decode(&newer) else {
-        panic!("format 18 is unknown");
+        panic!("format 19 is unknown");
     };
-    assert_eq!(refusal, Unreadable::Format(18));
-    assert!(refusal.is_newer_format(), "format 18 is a newer writer's");
+    assert_eq!(refusal, Unreadable::Format(19));
+    assert!(refusal.is_newer_format(), "format 19 is a newer writer's");
     let mut ancient = good.clone();
     ancient[5] = 0;
     let Err(refusal) = decode(&ancient) else {
@@ -3594,7 +3722,7 @@ fn a_waiting_prompts_id_requires_format_seven() {
 /// a journal, and ACP must refuse even one.
 #[test]
 fn compact_intents_require_format_seventeen_and_a_supporting_driver() {
-    for format in FORMAT_V1..=FORMAT_V17 {
+    for format in FORMAT_V1..=FORMAT_V18 {
         let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).unwrap();
         let mut body = body_of(&golden);
         body["runtime"]["intents"] =
@@ -3624,6 +3752,79 @@ fn compact_intents_require_format_seventeen_and_a_supporting_driver() {
             );
         }
     }
+}
+
+/// Why: an older supervisor never wrote these fields, so a blob that has
+/// one under an older header is corrupt or forged (R-AE47K). Reading one
+/// anyway could date a prompt by a time nobody recorded, or list a steer
+/// that the older format already counted as read.
+///
+/// Specified: each field alone is accepted under format 18 and refused
+/// under format 17, whose error names the newer format. Without any of
+/// them the same states read under both.
+#[test]
+fn waiting_prompt_fields_require_format_eighteen() {
+    let codex = body_of(&encode(codex_steers().checkpoint_body()));
+    let acp = body_of(&split_fixture());
+    let mut plain_codex = codex.clone();
+    remove_prompt_waits(&mut plain_codex);
+    plain_codex["driver"]["input"]
+        .as_object_mut()
+        .unwrap()
+        .remove("accepted");
+    let mut plain_acp = acp.clone();
+    remove_prompt_waits(&mut plain_acp);
+    for plain in [&plain_codex, &plain_acp] {
+        for format in [FORMAT_V17, FORMAT_V18] {
+            decode(&blob_in(format, plain)).expect("the state without the new fields");
+        }
+    }
+    for (path, plain, full) in [
+        ("/driver/input", &plain_codex, &codex),
+        ("/runtime/record/entries/1", &plain_codex, &codex),
+        ("/driver/prompt_requests/1", &plain_acp, &acp),
+        ("/runtime/record/entries/1", &plain_acp, &acp),
+    ] {
+        let mut body = plain.clone();
+        let whole = full.pointer(path).expect("the fixture has it");
+        assert_ne!(whole, body.pointer(path).unwrap(), "premise: {path}");
+        *body.pointer_mut(path).unwrap() = whole.clone();
+        decode(&blob_in(FORMAT_V18, &body)).expect("format 18 has the field");
+        assert!(
+            matches!(
+                decode(&blob_in(FORMAT_V17, &body)),
+                Err(Unreadable::Body(detail)) if detail.contains("format 18")
+            ),
+            "{path}"
+        );
+    }
+}
+
+/// Why: a session from before the upgrade can have a prompt in the middle
+/// of Antigravity's turn right now, and its user needs the same answer as
+/// anyone else. The saved state doesn't say that the prompt went into an
+/// open turn, and no later event will.
+///
+/// Specified: of format 17's two unread prompts only the second split an
+/// open turn, so adoption reports that one alone as unread, by an agent
+/// that reports no reads and without a time, since none was saved.
+#[test]
+fn a_format_17_split_still_says_it_is_unconfirmed() {
+    let golden = std::fs::read(golden_dir(FORMAT_V17).join("split.blob")).unwrap();
+    let body = body_of(&golden);
+    let requests = body["driver"]["prompt_requests"].as_array().unwrap();
+    assert_eq!(requests.len(), 2, "premise: two unread prompts");
+    assert!(requests[0].get("split").is_none_or(Value::is_null));
+    assert!(requests[1]["split"].is_u64());
+    let unread = snapshot_of(&adopted(&golden)).unread_prompts;
+    assert_eq!(
+        unread,
+        [farhelm_proto::direct_agent::UnreadPrompt {
+            prompt_id: requests[1]["prompt_id"].as_str().unwrap().into(),
+            since_ms: None,
+            reports_reads: false,
+        }]
+    );
 }
 
 /// Why: only a format 8 writer ever offered an agent forms, so an older
@@ -4036,7 +4237,7 @@ fn transcript_recordings_require_format_six_and_valid_metadata() {
         recordings,
         prompt_id: None,
     };
-    for format in FORMAT_V1..=FORMAT_V17 {
+    for format in FORMAT_V1..=FORMAT_V18 {
         let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).expect("golden");
         let mut body = body_of(&golden);
         let mut check = |list: Value, expected| {
@@ -4103,7 +4304,7 @@ fn a_failed_load_restores_only_known_finish_times() {
     // Give the two histories different turn IDs so the replacement
     // stays observable even when both timestamps disappear.
     body["runtime"]["transcript"] = json!([finish(2, Some(61))]);
-    for format in FORMAT_V1..=FORMAT_V17 {
+    for format in FORMAT_V1..=FORMAT_V18 {
         let mut body = body.clone();
         if format < FORMAT_V16 {
             remove_replay_policy(&mut body);
@@ -4189,7 +4390,7 @@ fn an_exact_fit_pair_survives_adoption() {
     let mut core = adopted(&blob_of(&body));
     assert_eq!(snapshot_of(&core).pending_permissions, expected);
     let next = encode(core.checkpoint_body());
-    assert_eq!(next[..6], header(FORMAT_V17)[..]);
+    assert_eq!(next[..6], header(FORMAT_V18)[..]);
     assert_eq!(snapshot_of(&adopted(&next)).pending_permissions, expected);
 }
 
@@ -4411,7 +4612,7 @@ fn a_driver_state_must_fit_its_headers_format() {
 /// running and a permission request pending about it, restores with the
 /// request still naming `call-1`; the agent's update completing `call-1`
 /// then finishes it under `call-1`; and the checkpoint this build writes
-/// next is in format 17 and remembers `call-1` under its own ID, ended.
+/// next is in format 18 and remembers `call-1` under its own ID, ended.
 #[test]
 fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
     let golden = std::fs::read(golden_dir(FORMAT_V2).join("mid-turn.blob")).expect("golden");
@@ -4455,7 +4656,7 @@ fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
         )]
     );
     let written = encode(core.checkpoint_body());
-    assert_eq!(written[..6], header(FORMAT_V17)[..]);
+    assert_eq!(written[..6], header(FORMAT_V18)[..]);
     assert_eq!(
         body_of(&written)["driver"]["calls"],
         json!([{ "key": "call-1", "id": "call-1", "running": false }])
@@ -5531,7 +5732,7 @@ fn an_older_certain_turn_keeps_its_calls_without_their_saved_actions() {
 ///
 /// Spec: the golden mid-turn checkpoint of format 9 with a reading added is
 /// adopted with that reading and its one sent prompt still unread, and both
-/// survive a second adoption, now from format 17.
+/// survive a second adoption, now from format 18.
 #[test]
 fn a_format_9_context_reading_survives_beside_an_open_prompt() {
     let mut body = golden_mid_turn(FORMAT_V9, false);

@@ -62,6 +62,7 @@ use crate::voice::files::{Stopped, Undelivered};
 use crate::voice::recordings;
 use crate::{focus, root};
 
+mod accepted;
 mod action_notes;
 mod bottom;
 mod clear_hold;
@@ -305,6 +306,7 @@ pub(crate) fn snapshot(
         turn,
         pending_permissions: asks,
         pending_questions: Vec::new(),
+        unread_prompts: Vec::new(),
         queued_prompts: Vec::new(),
         subagents: Default::default(),
         pending: None,
@@ -813,6 +815,7 @@ fn queue(texts: &[&str], first: u64) -> Vec<farhelm_proto::direct_agent::QueuedP
         .iter()
         .zip(first..)
         .map(|(text, id)| farhelm_proto::direct_agent::QueuedPrompt {
+            wait: None,
             synthetic: false,
             checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
                 text,
@@ -2557,6 +2560,7 @@ fn a_retracted_prompt_returns_with_its_attachments(cx: &mut TestAppContext) {
     h.attach(holding_prompts(
         snapshot(Vec::new(), turn_one(), Vec::new()),
         vec![farhelm_proto::direct_agent::QueuedPrompt {
+            wait: None,
             checkpoint_bytes: 0,
             synthetic: false,
             text: "look at this".into(),
@@ -2665,6 +2669,7 @@ fn holding_screenshots(snapshot: DirectAgentOutput) -> DirectAgentOutput {
     holding_prompts(
         snapshot,
         vec![farhelm_proto::direct_agent::QueuedPrompt {
+            wait: None,
             checkpoint_bytes: 0,
             synthetic: false,
             text: "review these".into(),
@@ -5711,6 +5716,7 @@ fn an_attachment_only_prompt_cut_off_is_never_taken_for_a_held_one(cx: &mut Test
     h.attach(holding_prompts(
         snapshot(Vec::new(), turn_one(), Vec::new()),
         vec![farhelm_proto::direct_agent::QueuedPrompt {
+            wait: None,
             checkpoint_bytes: 0,
             synthetic: false,
             text: String::new(),
@@ -12288,6 +12294,7 @@ fn up_recalls_file_only_messages_from_each_source(cx: &mut TestAppContext) {
             Vec::new(),
         ),
         vec![farhelm_proto::direct_agent::QueuedPrompt {
+            wait: None,
             checkpoint_bytes: 0,
             synthetic: false,
             text: String::new(),
@@ -12634,6 +12641,7 @@ fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut T
     h.attach(holding_prompts(
         snapshot(vec![user_prompt("older")], turn_one(), Vec::new()),
         vec![farhelm_proto::direct_agent::QueuedPrompt {
+            wait: None,
             checkpoint_bytes: 0,
             synthetic: false,
             text: String::new(),
@@ -14480,6 +14488,7 @@ fn retracted_recording_follows_the_escaped_command_name(cx: &mut TestAppContext)
     h.attach(holding_prompts(
         advertising(snapshot(Vec::new(), turn_one(), Vec::new()), meta),
         vec![farhelm_proto::direct_agent::QueuedPrompt {
+            wait: None,
             checkpoint_bytes: 0,
             synthetic: false,
             text: raw.into(),
@@ -35816,6 +35825,7 @@ fn a_held_prompt_of_attachments_alone_is_named_by_its_files(cx: &mut TestAppCont
         snapshot(Vec::new(), turn_one(), Vec::new()),
         vec![
             farhelm_proto::direct_agent::QueuedPrompt {
+                wait: None,
                 checkpoint_bytes: 0,
                 synthetic: false,
                 text: String::new(),
@@ -35824,6 +35834,7 @@ fn a_held_prompt_of_attachments_alone_is_named_by_its_files(cx: &mut TestAppCont
                 prompt_id: "1".into(),
             },
             farhelm_proto::direct_agent::QueuedPrompt {
+                wait: None,
                 checkpoint_bytes: 0,
                 synthetic: false,
                 text: " \n".into(),
@@ -38375,6 +38386,7 @@ impl Unsettled {
             h.attach(holding_prompts(
                 snapshot(Vec::new(), turn_one(), Vec::new()),
                 vec![farhelm_proto::direct_agent::QueuedPrompt {
+                    wait: None,
                     checkpoint_bytes: 0,
                     synthetic: false,
                     text: long.into(),
@@ -39153,6 +39165,7 @@ fn a_recording_copies_only_what_it_discloses(cx: &mut TestAppContext) {
 fn waiting_recordings_name_the_users_text_first(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let prompt = |id, text: &str, instruction| farhelm_proto::direct_agent::QueuedPrompt {
+        wait: None,
         checkpoint_bytes: 0,
         synthetic: false,
         text: text.into(),

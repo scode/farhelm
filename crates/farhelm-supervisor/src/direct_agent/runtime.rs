@@ -197,9 +197,9 @@ use farhelm_proto::direct_agent::permissions::{
     PermissionBinding, PermissionChange, PermissionOffer, PermissionSummary,
 };
 use farhelm_proto::direct_agent::{
-    ActiveTurn, DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentInput, DirectAgentOutput,
-    DirectAgentPhase, DirectAgentSnapshot, IfWaiting, NoticeKind, PendingChange, PendingKind,
-    QueuedPrompt, StopTarget,
+    ActiveTurn, DIRECT_AGENT_MAX_PROMPT_MESSAGE, DIRECT_AGENT_MAX_UNREAD_PROMPTS, DirectAgentInput,
+    DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, IfWaiting, NoticeKind, PendingChange,
+    PendingKind, PromptWait, QueuedPrompt, StopTarget, UnreadPrompt, WaitsOn,
 };
 use farhelm_proto::{FailedRun, SessionStatus};
 use tokio::sync::{Notify, broadcast, mpsc, watch};
@@ -210,7 +210,7 @@ use super::checkpoint::{
 };
 use super::driver::{
     CompactActivity, DirectAgentDriver, DriverPhase, Effects, LaunchPlan, OpenWork, OutboundKind,
-    Rehydrate, SessionEnd,
+    Rehydrate, SessionEnd, UnreadWait,
 };
 use super::transcript::{
     Transcript, clamp_text, current_run_checkout_notices, current_run_warnings, fit_event,
@@ -726,6 +726,11 @@ pub(crate) struct Core {
     /// snapshot or a `PendingChanged` ([`Self::note_pending`]). Not
     /// checkpointed, for the reason `told_phase` is not.
     told_pending: Option<PendingChange>,
+    /// The listed prompts viewers know of, each with what they were told it
+    /// waits for ([`Self::note_waits`]). Not checkpointed, as above.
+    told_waits: Vec<(String, Option<WaitsOn>)>,
+    /// The unread list viewers last got. Not checkpointed, as above.
+    told_unread: Vec<UnreadPrompt>,
     /// Something a checkpoint carries changed since the last one.
     dirty: bool,
     /// The next flush should checkpoint at once, even when the input
@@ -906,6 +911,8 @@ impl Core {
             fresh: Vec::new(),
             told_phase: DirectAgentPhase::Starting,
             told_pending: None,
+            told_waits: Vec::new(),
+            told_unread: Vec::new(),
             dirty: false,
             urgent: false,
             unsaved_input: None,
@@ -1007,6 +1014,8 @@ impl Core {
             fresh: Vec::new(),
             told_phase: DirectAgentPhase::Starting,
             told_pending: None,
+            told_waits: Vec::new(),
+            told_unread: Vec::new(),
             dirty: false,
             urgent: false,
             unsaved_input: None,
@@ -1043,6 +1052,12 @@ impl Core {
         }
         core.told_phase = core.direct_agent_phase();
         core.told_pending = core.driver.pending_change(&core.plan);
+        core.told_waits = core
+            .listed_prompts()
+            .into_iter()
+            .map(|p| (p.prompt_id, p.wait.map(|wait| wait.on)))
+            .collect();
+        core.told_unread = core.unread_prompts();
         // A viewer attaches with the restored offer in its snapshot.
         // As with phase and pending above, reading the next batch must
         // not invent an update, especially after a recorded exit.
@@ -1130,6 +1145,13 @@ impl Core {
         // are live actions, even after replay of undated history.
         let mut out = Effects::observed(now_ms);
         if start {
+            // The launch prompt is in the record before there is a clock
+            // to date it with. The agent starts only once.
+            if let Some(launch) = self.record.entries.last_mut()
+                && launch.state == PromptState::Waiting
+            {
+                launch.taken_at_ms.get_or_insert(now_ms);
+            }
             self.driver.begin(&self.plan, &mut out);
         }
         if settle {
@@ -1145,7 +1167,7 @@ impl Core {
     /// for replay and any output an input poll reported ahead of the
     /// stream. A broken pipe during startup has its own grace so Stop
     /// can still win (R-650Q4).
-    fn driver_deadline_ms(&self) -> Option<u64> {
+    pub(super) fn driver_deadline_ms(&self) -> Option<u64> {
         let deadline = self.driver.next_deadline_ms()?;
         if self.ended()
             || self.error.is_some()
@@ -1161,7 +1183,7 @@ impl Core {
 
     /// Recheck under the same lock as input. A wake can be stale because
     /// a viewer cancelled the request or a reply arrived during a flush.
-    fn settle_driver_deadline(&mut self, now_ms: u64) {
+    pub(super) fn settle_driver_deadline(&mut self, now_ms: u64) {
         if self.driver_deadline_ms().is_none_or(|at| at > now_ms) {
             return;
         }
@@ -1898,15 +1920,22 @@ impl Core {
     /// prompt may still have the only copy, even after a write. A
     /// pre-10 row may have no usable ID, but the following turn still
     /// identifies it within this run. Never borrow from a previous run.
+    /// The driver has let go of `abandoned` prompts too, but the agent had
+    /// accepted those, so delivery stays uncertain.
     fn prompt_losses(
         &self,
         dropped: &[(QueuedPrompt, String)],
+        abandoned: &[QueuedPrompt],
         only: Option<&str>,
         ending: bool,
     ) -> Vec<Undelivered> {
         use std::collections::{HashMap, HashSet};
-        let wanted =
-            |id: &str| ending || only == Some(id) || dropped.iter().any(|(p, _)| p.prompt_id == id);
+        let wanted = |id: &str| {
+            ending
+                || only == Some(id)
+                || dropped.iter().any(|(p, _)| p.prompt_id == id)
+                || abandoned.iter().any(|p| p.prompt_id == id)
+        };
         let mut entries = self
             .record
             .entries
@@ -1962,11 +1991,12 @@ impl Core {
         entries
             .map(|entry| {
                 let id = &entry.prompt_id;
-                // Pending steers have no echo until accepted. A driver
-                // that supplied a dropped prompt has already let it go.
+                // A steer has no echo until the agent adds it. A driver that
+                // supplied a dropped or abandoned prompt has let it go.
                 let (text, attachments, synthetic) = if let Some(q) = held
                     .iter()
                     .chain(dropped.iter().map(|(p, _)| p))
+                    .chain(abandoned)
                     .find(|p| &p.prompt_id == id)
                 {
                     (Some(q.text.clone()), q.attachments.clone(), q.synthetic)
@@ -2013,7 +2043,7 @@ impl Core {
     /// take-back is final, and an unsaved one can be undone by adoption.
     /// Neither warrants inventing an undelivered prompt.
     fn unsaved_prompts(&self) -> Vec<Undelivered> {
-        let mut missing = self.prompt_losses(&[], None, true);
+        let mut missing = self.prompt_losses(&[], &[], None, true);
         missing.retain(|p| {
             self.record
                 .get(&p.prompt_id)
@@ -2055,7 +2085,7 @@ impl Core {
             warnings.extend(combined.append(&list.0));
             list = combined;
         }
-        let losses = self.prompt_losses(&[], None, true);
+        let losses = self.prompt_losses(&[], &[], None, true);
         record.finish(&losses, self.next_input_seq);
         warnings.extend(list.add(&losses, &[]));
         (record, list, warnings)
@@ -2126,10 +2156,11 @@ impl Core {
     fn report_losses(
         &mut self,
         dropped: &[(QueuedPrompt, String)],
+        abandoned: &[QueuedPrompt],
         only: Option<&str>,
         ending: bool,
     ) {
-        let losses = self.prompt_losses(dropped, only, ending);
+        let losses = self.prompt_losses(dropped, abandoned, only, ending);
         self.publish_losses(losses, dropped);
     }
 
@@ -2169,7 +2200,7 @@ impl Core {
     /// Final pass for a run ending without a queue update. The queue
     /// path may already have settled everything in this same step.
     fn settle_prompts(&mut self) {
-        self.report_losses(&[], None, true);
+        self.report_losses(&[], &[], None, true);
     }
 
     /// The last lines the agent wrote, newest last. Separators count toward
@@ -2468,7 +2499,7 @@ impl Core {
         }
         self.unsaved_input = Some(self.next_input_seq);
         if let Some(id) = accepted {
-            self.record.accept(id, self.next_input_seq);
+            self.record.accept(id, self.next_input_seq).taken_at_ms = Some(now_ms);
         }
         self.next_input_seq += 1;
         self.apply(out, now_ms);
@@ -2882,7 +2913,7 @@ impl Core {
         if let Some(id) = intent.prompt_id {
             // Recover text and files while the driver still has them. A
             // pending steer, for example, has no transcript row to copy.
-            self.report_losses(&[], Some(&id), false);
+            self.report_losses(&[], &[], Some(&id), false);
             let mut out = Effects::observed(now_ms);
             self.driver.on_prompt_lost(&id, now_ms, &mut out);
             debug_assert!(out.outbound.is_empty());
@@ -3031,6 +3062,7 @@ impl Core {
             refused_prompts,
             taken_back,
             dropped_prompts,
+            abandoned_prompts,
             protocol_broken,
         } = out;
         for id in read_prompts {
@@ -3095,7 +3127,7 @@ impl Core {
             // the echoes while we still have them, but put the warnings
             // where the viewer can see them after attaching again.
             let mut losses = if withdraw_unsent {
-                self.prompt_losses(&dropped_prompts, None, true)
+                self.prompt_losses(&dropped_prompts, &abandoned_prompts, None, true)
             } else {
                 Vec::new()
             };
@@ -3201,22 +3233,37 @@ impl Core {
         for warning in replaced_warnings {
             self.emit(warning);
         }
-        let mut dropped = Some(dropped_prompts).filter(|d| !d.is_empty());
+        let mut lost = Some((dropped_prompts, abandoned_prompts))
+            .filter(|(dropped, abandoned)| !dropped.is_empty() || !abandoned.is_empty());
         for (index, event) in events.into_iter().enumerate() {
-            if matches!(&event, DirectAgentOutput::QueueUpdated { .. })
-                && let Some(batch) = dropped.take()
-            {
-                // The warnings precede the update that empties the queue.
+            // The warnings precede the update that leaves a lost prompt out,
+            // and the end of the turn that left it unread. An earlier update
+            // can still list them all, when recovery finds that the agent
+            // read another prompt first. That one's row goes above them.
+            let settles = match &event {
+                DirectAgentOutput::QueueUpdated { prompts, .. } => {
+                    lost.as_ref().is_some_and(|(dropped, abandoned)| {
+                        dropped
+                            .iter()
+                            .map(|(prompt, _)| prompt)
+                            .chain(abandoned)
+                            .any(|lost| !prompts.iter().any(|p| p.prompt_id == lost.prompt_id))
+                    })
+                }
+                DirectAgentOutput::TurnFinished { .. } => true,
+                _ => false,
+            };
+            if settles && let Some((dropped, abandoned)) = lost.take() {
                 let ending =
                     self.output_is_over() || matches!(self.driver.phase(), DriverPhase::Failed(_));
-                self.report_losses(&batch, None, ending);
+                self.report_losses(&dropped, &abandoned, None, ending);
             }
             self.emit_with_boundary(event, first_append == Some(index));
         }
         // A submission rejected after it went out no longer occupies
         // a queue slot. Its reply needn't change the queue at all.
-        if let Some(batch) = dropped {
-            self.report_losses(&batch, None, false);
+        if let Some((dropped, abandoned)) = lost {
+            self.report_losses(&dropped, &abandoned, None, false);
         }
         if withdraw_unsent {
             self.withdraw_unsent();
@@ -3268,6 +3315,7 @@ impl Core {
         // The move to ready is told after the events of the step that made
         // it ([`Self::emit`]); every later step's events follow it.
         self.note_phase();
+        self.note_waits();
         self.note_pending();
         self.dirty = true;
         if let Some(reason) = protocol_broken {
@@ -3287,6 +3335,15 @@ impl Core {
         // note_offer publishes a replacement if this step changed it.
         if let DirectAgentOutput::SessionMetaUpdated(meta) = &mut event {
             meta.permissions = self.last_offer.clone();
+        }
+        // The driver lists the prompts. The record knows how long they
+        // have waited, and the driver's state after the step says for what.
+        if let DirectAgentOutput::QueueUpdated { prompts, .. } = &mut event {
+            self.fill_waits(prompts);
+            self.told_waits = prompts
+                .iter()
+                .map(|p| (p.prompt_id.clone(), p.wait.map(|wait| wait.on)))
+                .collect();
         }
         // A phase change comes before the events of the step that made it,
         // except the move to ready, which comes after them (R-ZE9PQ). The
@@ -3358,6 +3415,82 @@ impl Core {
         }
     }
 
+    /// Say what each listed prompt waits for and since when. A driver that
+    /// already said what in its listing knew better than its state after the
+    /// whole step does.
+    fn fill_waits(&self, prompts: &mut [QueuedPrompt]) {
+        for prompt in prompts {
+            prompt.wait = prompt
+                .wait
+                .map(|wait| wait.on)
+                .or_else(|| self.driver.prompt_wait(&prompt.prompt_id))
+                .map(|on| PromptWait {
+                    on,
+                    since_ms: self
+                        .record
+                        .get(&prompt.prompt_id)
+                        .and_then(|entry| entry.taken_at_ms),
+                });
+        }
+    }
+
+    /// The driver's listing as viewers get it.
+    fn listed_prompts(&self) -> Vec<QueuedPrompt> {
+        let mut prompts = self.driver.queued_prompts();
+        self.fill_waits(&mut prompts);
+        prompts
+    }
+
+    /// The sent prompts a viewer should still say something about. The
+    /// record decides what is unread, and the driver whether that is worth
+    /// a line. Keep the newest if an old checkpoint has more than fit.
+    fn unread_prompts(&self) -> Vec<UnreadPrompt> {
+        let mut unread: Vec<_> = self
+            .record
+            .entries
+            .iter()
+            .filter(|entry| entry.state == PromptState::Sent && !entry.read)
+            .filter_map(|entry| {
+                let (since_ms, reports_reads) = match self.driver.unread_wait(&entry.prompt_id)? {
+                    UnreadWait::SinceTurn(started) => (started, true),
+                    UnreadWait::Unreported => (entry.taken_at_ms, false),
+                };
+                Some(UnreadPrompt {
+                    prompt_id: entry.prompt_id.clone(),
+                    since_ms,
+                    reports_reads,
+                })
+            })
+            .collect();
+        let excess = unread.len().saturating_sub(DIRECT_AGENT_MAX_UNREAD_PROMPTS);
+        unread.drain(..excess);
+        unread
+    }
+
+    /// Tell viewers when a wait or the unread list changed. Live only,
+    /// like the phase. A turn that begins or ends changes what a queued
+    /// prompt waits for without touching the queue, so compare after every
+    /// step. Ask only about the prompts viewers know of, since building the
+    /// listing copies every waiting text.
+    fn note_waits(&mut self) {
+        if self
+            .told_waits
+            .iter()
+            .any(|(id, on)| self.driver.prompt_wait(id) != *on)
+        {
+            self.emit(DirectAgentOutput::QueueUpdated {
+                prompts: self.driver.queued_prompts(),
+                retracted: None,
+            });
+        }
+        let unread = self.unread_prompts();
+        if unread != self.told_unread {
+            self.told_unread.clone_from(&unread);
+            self.fresh
+                .push(DirectAgentOutput::UnreadUpdated { prompts: unread });
+        }
+    }
+
     /// Tell viewers what the driver waits for between turns, when it
     /// changed since they were last told (R-ZE9PQ). Live only, like the
     /// phase, and for the same reason.
@@ -3394,13 +3527,14 @@ impl Core {
     }
 
     /// The events produced since the last call, for viewers, ending with a
-    /// phase or pending change not yet told ([`Self::note_phase`],
-    /// [`Self::note_pending`]). Every caller either
+    /// phase, wait or pending change not yet told ([`Self::note_phase`],
+    /// [`Self::note_waits`], [`Self::note_pending`]). Every caller either
     /// publishes them or replaces the viewers' channel, so from here on the
     /// viewers know the current phase, through these events or through the
     /// snapshot they attach with.
     pub(crate) fn take_fresh(&mut self) -> Vec<DirectAgentOutput> {
         self.note_phase();
+        self.note_waits();
         self.note_pending();
         std::mem::take(&mut self.fresh)
     }
@@ -3501,7 +3635,7 @@ impl Core {
     /// A later response on this run must never mark discarded input read.
     fn undelivered_prompt(&mut self, id: Option<String>) {
         if let Some(id) = id {
-            self.report_losses(&[], Some(&id), false);
+            self.report_losses(&[], &[], Some(&id), false);
             self.driver.forget_prompt(&id);
         }
     }
@@ -3770,7 +3904,8 @@ impl Core {
                 pending_permissions: view.pending_permissions,
                 pending_questions: view.pending_questions,
                 subagents: view.subagents,
-                queued_prompts: self.driver.queued_prompts(),
+                queued_prompts: self.listed_prompts(),
+                unread_prompts: self.unread_prompts(),
                 pending: self.driver.pending_change(&self.plan),
                 transcript: Vec::new(),
                 earlier_omitted: false,

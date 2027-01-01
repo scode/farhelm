@@ -24,7 +24,7 @@ use farhelm_proto::{
     conversation::validate_named_conversation,
     direct_agent::{
         CompactStatus, DirectAgentInput, DirectAgentOutput, NoticeKind, PendingChange,
-        QueuedPrompt, Subagents,
+        QueuedPrompt, Subagents, WaitsOn,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -256,6 +256,11 @@ pub(super) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
     }
     if format < super::checkpoint::FORMAT_V14 && saved.get("permissions").is_some() {
         return Err("Codex live permissions require format 14".into());
+    }
+    if format < super::checkpoint::FORMAT_V18
+        && (input.get("accepted").is_some() || input.get(5).is_some())
+    {
+        return Err("accepted Codex steers require format 18".into());
     }
     let settings = &saved["settings"];
     if format < super::checkpoint::FORMAT_V17
@@ -759,7 +764,9 @@ impl CodexDriver {
                 }
                 return Ok(());
             }
-            Call::TurnStart | Call::Steer => return self.input_reply(call, result, now_ms, out),
+            Call::TurnStart | Call::Steer => {
+                return self.settle_input(call, result, false, now_ms, out);
+            }
             Call::Interrupt => {
                 if result.is_err() {
                     self.interrupt_failed(out, "Codex did not accept the stop request. You can ask to stop the turn again.");
@@ -1599,7 +1606,7 @@ impl DirectAgentDriver for CodexDriver {
     }
 
     fn on_prompt_lost(&mut self, id: &str, now_ms: u64, out: &mut Effects) {
-        if self.input_pending(id).is_some() {
+        if self.unanswered(id) {
             self.input_lost(Some(now_ms), out);
         }
     }
@@ -1618,7 +1625,7 @@ impl DirectAgentDriver for CodexDriver {
     fn set_initial_id(&mut self, id: String) {
         self.initial_id = Some(id);
     }
-    // Only a matching RPC result or a start's exact client ID proves
+    // Only a matching RPC result or the exact client ID proves
     // receipt. This driver never infers it from later output activity.
     fn on_prompt_written(&mut self, _id: &str, _ignore_through: Option<u64>) {}
 
@@ -1771,7 +1778,12 @@ impl DirectAgentDriver for CodexDriver {
         })
     }
     fn queued_prompts(&self) -> Vec<QueuedPrompt> {
-        self.input.queue.listing()
+        self.input.listing()
+    }
+    fn prompt_wait(&self, prompt_id: &str) -> Option<WaitsOn> {
+        self.input
+            .prompt_wait(prompt_id)
+            .filter(|_| !self.settings.compact.covers_turn())
     }
     fn queued(&self, prompt_id: &str) -> bool {
         self.input.queue.contains(prompt_id)

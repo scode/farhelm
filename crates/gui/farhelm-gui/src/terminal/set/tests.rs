@@ -9688,6 +9688,7 @@ fn attach_direct_holding(
                     pending_permissions: Vec::new(),
                     pending_questions: Vec::new(),
                     subagents: Default::default(),
+                    unread_prompts: Vec::new(),
                     queued_prompts: held,
                     pending: None,
                     transcript: Vec::new(),
@@ -9728,6 +9729,7 @@ fn queue(texts: &[&str], first: u64) -> Vec<farhelm_proto::direct_agent::QueuedP
         .iter()
         .zip(first..)
         .map(|(text, id)| farhelm_proto::direct_agent::QueuedPrompt {
+            wait: None,
             synthetic: false,
             checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
                 text,

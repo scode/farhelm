@@ -3969,6 +3969,7 @@ fn listed(prompts: &[&str]) -> Vec<farhelm_proto::direct_agent::QueuedPrompt> {
     prompts
         .iter()
         .map(|text| farhelm_proto::direct_agent::QueuedPrompt {
+            wait: None,
             checkpoint_bytes: queued_prompt_bytes(text, &[], &[], Some(&id_of(text))),
             synthetic: false,
             text: (*text).to_string(),

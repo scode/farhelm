@@ -12,7 +12,7 @@
 
 use farhelm_proto::direct_agent::{
     ActiveTurn, DirectAgentInput, DirectAgentOutput, PendingChange, PermissionRequest, PlanEntry,
-    QuestionRequest, QueuedPrompt, SessionMeta,
+    QuestionRequest, QueuedPrompt, SessionMeta, WaitsOn,
 };
 use serde::{Deserialize, Serialize};
 
@@ -288,12 +288,28 @@ pub(crate) struct Effects {
     /// Once dropped, a waiting prompt has no transcript row. Give the
     /// runtime its whole contents along with the reason for the warning.
     pub(crate) dropped_prompts: Vec<(QueuedPrompt, String)>,
+    /// The agent accepted these and its turn then ended without a sign
+    /// that it read them. Neither list above fits, since both claim the
+    /// prompt never arrived. The runtime lists them as uncertain before
+    /// the turn's end, on a continuing run too.
+    pub(crate) abandoned_prompts: Vec<QueuedPrompt>,
     /// The agent broke the protocol so that nothing more can safely be said
     /// to it, and why, for the run's error. The runtime treats its output
     /// as closed from here on: it writes nothing more, reads nothing more,
     /// and the session is lost although the agent still runs (R-FW5K0). The
     /// driver sends nothing in such a step.
     pub(crate) protocol_broken: Option<String>,
+}
+
+/// Why a prompt the agent was given still needs a line under its row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnreadWait {
+    /// The agent says when it reads a prompt and hasn't yet. The wait
+    /// counts from the start of the prompt's turn, if that is known.
+    SinceTurn(Option<u64>),
+    /// The agent never says, so only later output can settle it. The
+    /// wait counts from when the host took the prompt.
+    Unreported,
 }
 
 /// Why a driver's session is over, for the notices about what it leaves
@@ -382,6 +398,7 @@ impl Effects {
             refused_prompts,
             taken_back,
             dropped_prompts,
+            abandoned_prompts,
             protocol_broken,
         } = self;
         outbound.is_empty()
@@ -394,6 +411,7 @@ impl Effects {
             && refused_prompts.is_empty()
             && taken_back.is_none()
             && dropped_prompts.is_empty()
+            && abandoned_prompts.is_empty()
             && protocol_broken.is_none()
     }
 
@@ -798,7 +816,23 @@ pub(crate) trait DirectAgentDriver: Send {
     /// delivery (`UserPrompt` and `TurnStarted`), on a failure that
     /// prevents delivery, or when a viewer takes it back. Every one of those changes emits a `QueueUpdated` holding
     /// this whole list, in the same step.
+    ///
+    /// A steer the agent accepted but hasn't added to its conversation
+    /// leads the list ([`WaitsOn::CurrentStep`]). It can't be taken back,
+    /// so [`Self::queued`] is false for it. The runtime adds every entry's
+    /// time, and what it waits for from [`Self::prompt_wait`] where the
+    /// driver didn't say.
     fn queued_prompts(&self) -> Vec<QueuedPrompt>;
+    /// What a listed prompt waits for, or None when neither of
+    /// [`WaitsOn`]'s words would be true. The runtime asks after every
+    /// step, since a turn can begin or end without changing the list.
+    fn prompt_wait(&self, prompt_id: &str) -> Option<WaitsOn>;
+    /// What to say under a sent prompt the record still calls unread. A
+    /// driver answers only whether and since when. The record alone
+    /// holds the evidence of a read (R-ACCKR).
+    fn unread_wait(&self, _prompt_id: &str) -> Option<UnreadWait> {
+        None
+    }
     /// Whether a stop of this prompt has to follow its waiting branch.
     /// The runtime checks under the same lock as delivery so it can
     /// accept a take-back even when a cancel could overflow the journal.
