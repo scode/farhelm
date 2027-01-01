@@ -629,8 +629,6 @@ pub(super) struct SaveLoop {
     page_press: Option<Mark>,
     /// Prefer the last skipped draft if it still needs saving. It may have been discarded before the loop ends.
     changed: Option<EntityId>,
-    /// A saved credential can still miss hosts. Keep Settings open for the report on the Credentials overview.
-    has_delivery_warnings: bool,
 }
 
 /// Where the closing Save stopped after the user moved on. The report belongs to the dialog, even when search
@@ -653,9 +651,6 @@ pub(super) struct PendingClose {
     /// Shared with the receipts armed for this close ([`SaveReceipt::close_press`]), so a repeated press that takes
     /// this one's place counts for them too.
     mark: Rc<Cell<Mark>>,
-    /// The Credentials overview's delivery-report count when the close was asked. A report that arrives while the close
-    /// waits keeps Settings open on the overview; one already seen does not.
-    delivery_generation: u64,
     /// The forms' receipts armed for this close and not yet fired ([`SaveReceipt::wait_close`]). While any is out, the
     /// operation store's own notification does not resume the close: that form's completion will.
     armed: Rc<Cell<usize>>,
@@ -1101,7 +1096,6 @@ impl SettingsDialog {
             close: closes.then(|| Rc::new(Cell::new(press))),
             page_press: (!closes).then_some(press),
             changed: None,
-            has_delivery_warnings: false,
         });
         self.advance_loop(window, cx);
     }
@@ -1149,7 +1143,6 @@ impl SettingsDialog {
     fn dispatch_edit(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         let dialog = cx.weak_entity();
         let handle = window.window_handle();
-        let reports = self.delivery_generation(cx);
         let finished = edit.clone();
         let closes = self
             .save_loop
@@ -1158,32 +1151,26 @@ impl SettingsDialog {
         let started = edit.save(closes, window, cx, move |saved, cx| {
             let _ = handle.update(cx, |_, window, cx| {
                 let _ = dialog.update(cx, |dialog, cx| {
-                    dialog.edit_finished(&finished, saved, reports, window, cx)
+                    dialog.edit_finished(&finished, saved, window, cx)
                 });
             });
         });
         if !started {
-            self.edit_finished(&edit, false, reports, window, cx);
+            self.edit_finished(&edit, false, window, cx);
         }
     }
 
-    /// `edit`'s save, sent by the loop when the overview's delivery reports stood at `reports`, settled: go on after a
-    /// done save, and stop after a refused one, showing its page unless the user moved on from Save
-    /// ([`Self::reveal_loop_failure`]).
+    /// A missed delivery still counts as a successful save. Finish the remaining drafts before showing it.
     fn edit_finished(
         &mut self,
         edit: &Edit,
         saved: bool,
-        reports: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let missed_hosts =
-            matches!(edit, Edit::Credential(_)) && self.delivery_generation(cx) > reports;
-        let Some(save_loop) = &mut self.save_loop else {
+        if self.save_loop.is_none() {
             return;
-        };
-        save_loop.has_delivery_warnings |= missed_hosts;
+        }
         if saved {
             self.advance_loop(window, cx);
             return;
@@ -1191,23 +1178,13 @@ impl SettingsDialog {
         self.reveal_loop_failure(edit, window, cx);
     }
 
-    /// Every approved draft was sent or skipped. Delivery failures take precedence over newer drafts and work.
-    /// Only then does [`Self::finish_close`] check for a newer dialog and an unseen refusal. Input alone
-    /// never keeps Settings open after a successful Save (R-51X61).
+    /// A closing Save settles new work and changed drafts before checking for unseen results in
+    /// [`Self::finish_close`]. An ordinary page Save leaves those results for the next Close.
     fn finish_loop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(save_loop) = self.save_loop.take() else {
             return;
         };
-        if save_loop.has_delivery_warnings {
-            if save_loop
-                .close
-                .is_some_and(|press| self.may_reveal(press.get(), window, cx))
-            {
-                self.show_delivery_reports(window, cx);
-            } else {
-                self.close_outcome = Some(CloseOutcome::Deliveries);
-            }
-        } else if let Some(close) = save_loop.close {
+        if let Some(close) = save_loop.close {
             let press = close.get();
             let loaded = self.loaded(cx);
             let changed = loaded
@@ -1438,7 +1415,7 @@ impl SettingsDialog {
                     page(
                         Section::Credentials,
                         "Credential saved. See ",
-                        " for hosts that missed it.",
+                        " for hosts with delivery warnings.",
                     )
                 }),
             CloseOutcome::OtherWork => {
@@ -1538,8 +1515,22 @@ impl SettingsDialog {
 
     /// The shown page is being drawn, not covered by search results, so a refusal waiting on it counts as seen. Called
     /// before the section list is drawn, so its mark goes in the same frame.
-    pub(super) fn page_drawn(&mut self) {
+    pub(super) fn page_drawn(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.unseen_refusals.retain(|r| r.section != self.shown);
+        // The overview can flash up between saves or behind the question about the remaining
+        // drafts. Neither frame gives the user a chance to inspect the missed hosts (R-6EQWQ).
+        if self.shown == Section::Credentials
+            && self.save_loop.is_none()
+            && self.close_waiting.is_none()
+            && let Some(credentials) = &self.credentials
+            && credentials.read(cx).has_unseen_delivery_report()
+            // A dialog opened from an approval card can cover Settings without being its child.
+            && self
+                .layer
+                .is_some_and(|layer| layers::top_layer(window, cx) == Some(layer))
+        {
+            credentials.update(cx, |view, _| view.mark_delivery_report_seen());
+        }
     }
 
     /// A page already on screen can have a result below the fold. Retire the frame explanation
@@ -1725,18 +1716,30 @@ impl SettingsDialog {
         }
     }
 
-    /// The Credentials overview's count of delivery reports in this opening ([`credentials::Credentials`]).
-    fn delivery_generation(&self, cx: &App) -> u64 {
+    /// The sidebar, Search and Close all follow the same report, even across separate saves.
+    pub(super) fn has_unseen_delivery_report(&self, cx: &App) -> bool {
         self.credentials
             .as_ref()
-            .map_or(0, |credentials| credentials.read(cx).delivery_generation())
+            .is_some_and(|credentials| credentials.read(cx).has_unseen_delivery_report())
     }
 
-    /// Stay open on the top of the Credentials overview, where a save's missed hosts are listed.
-    fn show_delivery_reports(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Keep the first missed host in view through layout and focus recovery. A sidebar press has its
+    /// own focus target. On Close, a control disappearing with the old page needs a safe fallback.
+    pub(super) fn show_delivery_reports(
+        &mut self,
+        close: Option<Mark>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(press) = close {
+            focus::recover_in_layer_to(&self.close_focus, &press, window, cx);
+        }
         self.show_credential_key(cx);
         self.show_page(Section::Credentials, window, cx);
-        self.page_scroll.set_offset(gpui::Point::default());
+        self.close_scroll = Some(CloseScroll {
+            from: PageEnd::Top,
+            reveal: None,
+        });
     }
 
     /// Reveal the result under its own button, leaving focus with the layer manager.
@@ -1756,7 +1759,17 @@ impl SettingsDialog {
             && !layers::has_interactive_child(layer, window, cx)
         {
             let moved = saving.is_some_and(|press| focus::has_moved_on(&press, cx));
-            if let Some(refusal) = self.unseen_clean_refusal(cx) {
+            if self.has_unseen_delivery_report(cx) {
+                if moved {
+                    self.close_outcome = Some(CloseOutcome::Deliveries);
+                } else {
+                    self.show_delivery_reports(
+                        Some(saving.unwrap_or_else(|| Mark::take(cx))),
+                        window,
+                        cx,
+                    );
+                }
+            } else if let Some(refusal) = self.unseen_clean_refusal(cx) {
                 if moved
                     && let Some(edit) = self
                         .loaded(cx)
@@ -1870,6 +1883,10 @@ impl SettingsDialog {
         }
         let edits = self.edits(cx);
         if edits.is_empty() {
+            if self.has_unseen_delivery_report(cx) {
+                self.show_delivery_reports(Some(Mark::take(cx)), window, cx);
+                return Dismissal::Stay;
+            }
             return Dismissal::Close;
         }
         // One line names every affected form ([`SettingsDialog::name_edits`]).
@@ -1920,7 +1937,9 @@ impl SettingsDialog {
                         // An independent preference write can start even while the question is up.
                         None if dialog.forms_busy(cx) => dialog.wait_to_close(window, cx),
                         None => {
-                            if dialog.unseen_clean_refusal(cx).is_some() {
+                            if dialog.unseen_clean_refusal(cx).is_some()
+                                || dialog.has_unseen_delivery_report(cx)
+                            {
                                 dialog.discard_all_edits(window, cx);
                             }
                             dialog.finish_close(None, window, cx);
@@ -1956,7 +1975,6 @@ impl SettingsDialog {
             None => {
                 self.close_waiting = Some(PendingClose {
                     mark: Rc::new(Cell::new(mark)),
-                    delivery_generation: self.delivery_generation(cx),
                     armed: Rc::default(),
                     refused: None,
                 });
@@ -2005,10 +2023,9 @@ impl SettingsDialog {
         }
     }
 
-    /// Something a waiting close may depend on settled, with the page of its refusal when it was refused. Once nothing
-    /// holds the close, it goes on: it does nothing if the person moved on since asking, shows the first refused page,
-    /// shows the Credentials overview if a credential save reported missed hosts meanwhile, and otherwise asks again
-    /// from the start ([`SettingsDialog::ask_to_close`]).
+    /// A waiting close gets the first refusal from the work it waited for. Otherwise start over
+    /// with the current drafts and unseen reports. Moving on cancels the wait, leaving any unseen
+    /// report for the next Close.
     pub(super) fn close_settled(
         &mut self,
         refused: Option<CloseRefusal>,
@@ -2034,8 +2051,6 @@ impl SettingsDialog {
         }
         if let Some(refusal) = pending.refused {
             self.show_close_refusal(&refusal, window, cx);
-        } else if self.delivery_generation(cx) > pending.delivery_generation {
-            self.show_delivery_reports(window, cx);
         } else if self.ask_to_close(window, cx) == Dismissal::Close {
             self.finish_close(None, window, cx);
         }

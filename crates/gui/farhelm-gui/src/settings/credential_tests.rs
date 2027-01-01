@@ -701,14 +701,188 @@ fn a_later_credential_save_leaves_focus_in_search(cx: &mut TestAppContext) {
     assert_eq!(sent(&mut helm), []);
 }
 
-/// A close that missed hosts has to stay open even if the user cancels another edit
-/// while the last approved write is out. The overview must still explain why.
+/// The same slot can flag a refusal. A successful replacement must never be called a failed save.
+fn assert_delivery_mark(cx: &mut VisualTestContext, marked: bool) {
+    let label = label_of(cx, section_button(Section::Credentials)).expect("Credentials row");
+    assert_eq!(label.contains("delivery warning"), marked, "{label}");
+    assert!(!label.contains("save failed"), "{label}");
+}
+
+/// Seeing the hosts retires just the mark. A second Close must find neither a draft nor a warning
+/// that still needs showing, even if the catalog refresh hasn't finished.
+fn close_after_report(cx: &mut VisualTestContext) {
+    assert_eq!(super::tests::heading(cx).as_deref(), Some("Credentials"));
+    assert_eq!(
+        label_of(cx, "credentials-undelivered-0").as_deref(),
+        Some(MISSED_EXAMPLE_LINE)
+    );
+    assert!(super::tests::shows_whole(
+        cx,
+        "credentials-undelivered-0",
+        super::tests::DIALOG_BODY
+    ));
+    assert_delivery_mark(cx, false);
+    click(cx, "settings-close");
+    assert!(!any_open(cx));
+}
+
+/// Finish an ordinary replacement away from the overview, including the refresh that can
+/// move focus again. Search keeps Credentials selected underneath its results.
+fn missed_while_away(cx: &mut TestAppContext, search: bool) -> (FakeHelm, &mut VisualTestContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(gpui::size(gpui::px(720.), gpui::px(560.)));
+    settle(cx);
+    let catalog = json!([entry("ci-token", "github_token", 1, &[])]);
+    show_credentials(&mut helm, cx, catalog.clone());
+    press(cx, "credential-edit-ci-token");
+    fill(cx, "credential-secret", "fixture");
+    press(cx, "credential-save");
+    let (save, _) =
+        crate::test_support::one_command(&mut helm, Method::Put, "/api/credentials/ci-token");
+    if search {
+        click(cx, "settings-search-field");
+        assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+        cx.simulate_input("github tokens");
+        settle(cx);
+    } else {
+        click_section(cx, Section::Sessions);
+        reach(cx, super::Choice::ColorTerminalFrames.id());
+    }
+    let report = missed_example_host();
+    helm.reply(save, 200, Some(report.clone()));
+    settle(cx);
+    refresh_saved_token(&mut helm, catalog, &report);
+    settle(cx);
+    assert_delivery_mark(cx, true);
+    assert!(!drawn(cx, "settings-close-outcome"));
+    (helm, cx)
+}
+
+/// Escape from a departing page must recover focus outside the short viewport. Focusing an Add
+/// button would scroll past the very line that explains why Settings stayed open.
 #[gpui::test]
-fn cancelling_another_edit_preserves_the_delivery_report_during_a_closing_save(
+fn unseen_delivery_survives_a_section_switch_until_escape(cx: &mut TestAppContext) {
+    let (_helm, cx) = missed_while_away(cx, false);
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some(super::Choice::ColorTerminalFrames.id())
+    );
+    keys(cx, "escape");
+    assert_eq!(focused_id(cx).as_deref(), Some("settings-footer-close"));
+    close_after_report(cx);
+}
+
+/// A query can hide the report even with Credentials selected. The sidebar must open the
+/// overview at the top without making the user clear Search first.
+#[gpui::test]
+fn search_points_to_an_unseen_delivery(cx: &mut TestAppContext) {
+    let (_helm, cx) = missed_while_away(cx, true);
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    assert!(drawn(cx, "settings-search-heading"));
+    assert!(
+        label_of(cx, "settings-delivery-warning")
+            .unwrap()
+            .contains("Credentials")
+    );
+    click_section(cx, Section::Credentials);
+    assert!(!drawn(cx, "settings-delivery-warning"));
+    close_after_report(cx);
+}
+
+/// Import replaces the whole catalog. Even a report hidden by Search must go with it or a
+/// later Close could point to hosts belonging to the previous configuration.
+#[gpui::test]
+fn replacing_configuration_retires_unseen_delivery(cx: &mut TestAppContext) {
+    let (_helm, cx) = missed_while_away(cx, true);
+    assert!(drawn(cx, "settings-delivery-warning"));
+    cx.update(|_, cx| {
+        let dialog = layers::last_opened::<super::SettingsDialog>(cx).unwrap();
+        dialog.update(cx, |dialog, cx| {
+            dialog.configuration_replaced(cx);
+        });
+    });
+    settle(cx);
+    assert!(!drawn(cx, "settings-delivery-warning"));
+    assert_delivery_mark(cx, false);
+    click(cx, "settings-close");
+    assert!(!any_open(cx));
+}
+
+/// An approval card can open a dialog that covers Settings but isn't its child (R-9B0KF).
+/// Keep the warning marked until dismissing that dialog actually exposes the overview.
+#[gpui::test]
+fn delivery_under_an_approval_dialog_stays_marked(cx: &mut TestAppContext) {
+    use crate::test_support::{is_open, one_command, open_dialog};
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    let catalog = json!([entry("ci-token", "github_token", 1, &[])]);
+    show_credentials(&mut helm, cx, catalog.clone());
+    press(cx, "credential-edit-ci-token");
+    fill(cx, "credential-secret", "fixture");
+    press(cx, "credential-save");
+    let (save, _) = one_command(&mut helm, Method::Put, "/api/credentials/ci-token");
+    let button = cx.update(|_, cx| cx.focus_handle().tab_stop(true));
+    let (dialog, _, _) = open_dialog(cx, vec![("card-dialog-button", button.clone())], &button);
+    cx.update(|window, cx| layers::opened_from_approval_card(dialog, window, cx));
+    let report = missed_example_host();
+    helm.reply(save, 200, Some(report.clone()));
+    settle(cx);
+    refresh_saved_token(&mut helm, catalog, &report);
+    settle(cx);
+    assert!(is_open(cx, dialog));
+    assert!(drawn(cx, "credentials-undelivered-0"));
+    assert_delivery_mark(cx, true);
+    keys(cx, "escape");
+    assert!(!is_open(cx, dialog));
+    close_after_report(cx);
+}
+
+/// A waiting Close can put the question about the key right over the newly saved token's
+/// report. Both answers must leave the user a chance to see the hosts without the prompt.
+#[gpui::test]
+fn a_close_question_covering_missed_hosts_does_not_count_as_seen(cx: &mut TestAppContext) {
+    use crate::test_support::one_command;
+    for save_key in [false, true] {
+        let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+        let catalog = json!([entry("ci-token", "github_token", 1, &[])]);
+        show_credentials(&mut helm, cx, catalog.clone());
+        fill(cx, "tensorlake-key", "fictional-key");
+        press(cx, "credential-edit-ci-token");
+        fill(cx, "credential-secret", "fixture");
+        press(cx, "credential-save");
+        let (save, _) = one_command(&mut helm, Method::Put, "/api/credentials/ci-token");
+        click(cx, "settings-close");
+        assert!(any_open(cx) && !drawn(cx, "prompt"));
+        let report = missed_example_host();
+        helm.reply(save, 200, Some(report.clone()));
+        settle(cx);
+        refresh_saved_token(&mut helm, catalog, &report);
+        settle(cx);
+        assert_eq!(
+            label_of(cx, "settings-close-unsaved").as_deref(),
+            Some("Unsaved: Tensorlake API key in Credentials")
+        );
+        assert!(drawn(cx, "credentials-undelivered-0"));
+        assert_delivery_mark(cx, true);
+        if save_key {
+            click(cx, "prompt-confirm");
+            super::tensorlake_tests::pass_key_check(&mut helm, cx);
+            let (key, _) = one_command(&mut helm, Method::Put, "/api/tensorlake");
+            helm.reply(key, 200, Some(account(true)));
+            settle(cx);
+        } else {
+            click(cx, "prompt-alternative-0");
+        }
+        close_after_report(cx);
+    }
+}
+
+/// Leave the last write of a closing Save outstanding. Draw the overview between replies to
+/// exercise the frame that would otherwise retire the warning before Add can fail.
+fn closing_with_add_pending(
     cx: &mut TestAppContext,
-) {
+) -> (FakeHelm, &mut VisualTestContext, FakeCommand, Value) {
     use crate::test_support::{meta, one_command};
-    use farhelm_proto::ui_channel::{Collection, CollectionChanges, CollectionState, KeyedEntry};
+    use farhelm_proto::ui_channel::{Collection, CollectionState};
     let (mut helm, cx, _) = super::tests::open_rail_with(
         cx,
         &Preferences::default(),
@@ -735,32 +909,120 @@ fn cancelling_another_edit_preserves_the_delivery_report_during_a_closing_save(
     helm.reply(save, 200, Some(missed_example_host()));
     settle(cx);
     let writes = sent(&mut helm);
-    let [read, add] = writes.as_slice() else {
-        panic!("expected catalog and Add, got {writes:?}")
-    };
+    let [read, add]: [FakeCommand; 2] = writes.try_into().expect("catalog and Add");
     assert_eq!(read.path, "/api/credentials");
     assert_eq!(add.path, "/api/custom-agents");
     let catalog = json!([entry("ci-token", "github_token", 2, &[])]);
     helm.reply(read.id, 200, Some(catalog.clone()));
     settle(cx);
     assert!(drawn(cx, "credentials-undelivered-0"));
+    assert_delivery_mark(cx, true);
+    (helm, cx, add, catalog)
+}
+
+/// Reopen the reported token while Add is out. The editor covers the overview when Add fails,
+/// so only resolving the token can retire the mark while Search hides the next reply.
+#[gpui::test]
+fn resolving_a_hidden_report_retires_the_delivery_mark(cx: &mut TestAppContext) {
+    for delete in [true, false] {
+        let (mut helm, cx, add, _) = closing_with_add_pending(cx);
+        press(cx, "credential-edit-ci-token");
+        helm.reply(add.id, 409, Some(json!("registration changed")));
+        settle(cx);
+        assert!(drawn(cx, "credential-editor"));
+        assert_delivery_mark(cx, true);
+        let (method, reply) = if delete {
+            delete_credential(cx);
+            (Method::Delete, json!({}))
+        } else {
+            fill(cx, "credential-secret", "replacement");
+            press(cx, "credential-save");
+            (
+                Method::Put,
+                json!({"credential":entry("ci-token","github_token",3,&[]),"delivery_failures":[]}),
+            )
+        };
+        let (request, _) =
+            crate::test_support::one_command(&mut helm, method, "/api/credentials/ci-token");
+        click(cx, "settings-search-field");
+        assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+        cx.simulate_input("github tokens");
+        settle(cx);
+        assert!(drawn(cx, "settings-delivery-warning"));
+        helm.reply(request, 200, Some(reply));
+        settle(cx);
+        assert!(drawn(cx, "settings-search-heading"));
+        assert!(!drawn(cx, "settings-delivery-warning"));
+        assert_delivery_mark(cx, false);
+    }
+}
+
+/// When Add fails during Search its error must remain primary. Discard still has to drop
+/// the refused draft before the earlier delivery report can hold the dialog open.
+#[gpui::test]
+fn discarding_a_refused_add_reveals_missed_hosts(cx: &mut TestAppContext) {
+    let (mut helm, cx, add, _) = closing_with_add_pending(cx);
+    click(cx, "settings-search-field");
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    cx.simulate_input("checkout folder");
+    settle(cx);
+    helm.reply(add.id, 409, Some(json!("registration changed")));
+    settle(cx);
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    assert!(super::tests::close_outcome(cx).contains("Add custom agent"));
+    assert!(drawn(cx, "settings-delivery-warning"));
+    super::tests::ask_to_close_over_a_draft(cx);
+    click(cx, "prompt-alternative-0");
+    close_after_report(cx);
+}
+
+/// Retrying Add from its page must leave the warning alone. Retrying through Close should
+/// reveal it immediately. Neither path should forget it along with the failed save sequence.
+#[gpui::test]
+fn fixing_a_refused_add_preserves_unseen_delivery(cx: &mut TestAppContext) {
+    for closing in [true, false] {
+        let (mut helm, cx, add, _) = closing_with_add_pending(cx);
+        helm.reply(add.id, 409, Some(json!("registration changed")));
+        settle(cx);
+        assert_eq!(
+            label_of(cx, "custom-agent-error").as_deref(),
+            Some("registration changed")
+        );
+        assert_delivery_mark(cx, true);
+        fill(cx, "custom-agent-command", "fixed-agent");
+        if closing {
+            super::tests::ask_to_close_over_a_draft(cx);
+            click(cx, "prompt-confirm");
+        } else {
+            click(cx, "custom-agent-save-add-custom-agent");
+        }
+        let (id, body) =
+            crate::test_support::one_command(&mut helm, Method::Post, "/api/custom-agents");
+        accept_add(&mut helm, id, body);
+        settle(cx);
+        if !closing {
+            assert_delivery_mark(cx, true);
+            assert!(!drawn(cx, "settings-close-outcome"));
+            click(cx, "settings-close");
+        }
+        close_after_report(cx);
+    }
+}
+
+/// A close that missed hosts has to stay open even if the user cancels another edit
+/// while the last approved write is out. The overview must still explain why.
+#[gpui::test]
+fn cancelling_another_edit_preserves_the_delivery_report_during_a_closing_save(
+    cx: &mut TestAppContext,
+) {
+    use crate::test_support::one_command;
+    let (mut helm, cx, add, catalog) = closing_with_add_pending(cx);
     press(cx, "credentials-add-endpoint");
     press(cx, "credential-cancel");
     let (refresh, _) = one_command(&mut helm, Method::Get, "/api/credentials");
     // The report must already be back while the catalog refresh queues behind Add.
     assert!(drawn(cx, "credentials-undelivered-0"));
-    let body = add.body.clone().expect("registration");
-    let id = body["id"].as_str().expect("agent id");
-    helm.push(CollectionChanges {
-        collection: Collection::CustomAgents,
-        meta: meta(&[id]),
-        upsert: vec![KeyedEntry {
-            key: id.into(),
-            value: body.clone(),
-        }],
-        remove: vec![],
-    });
-    helm.reply(add.id, 201, Some(body));
+    accept_add(&mut helm, add.id, add.body.expect("registration"));
     settle(cx);
     assert!(any_open(cx));
     // Cancel counts as moving on. The closing Save can still point to the
@@ -775,6 +1037,23 @@ fn cancelling_another_edit_preserves_the_delivery_report_during_a_closing_save(
     assert_eq!(super::tests::close_outcome(cx), outcome);
     assert!(drawn(cx, "credentials-undelivered-0"));
     assert_eq!(sent(&mut helm), []);
+}
+
+/// Model Add's reply ordering (R-6XCCZ). The new row can affect which page and control survive the reply.
+fn accept_add(helm: &mut FakeHelm, request: u64, body: Value) {
+    use crate::test_support::meta;
+    use farhelm_proto::ui_channel::{Collection, CollectionChanges, KeyedEntry};
+    let id = body["id"].as_str().expect("agent id");
+    helm.push(CollectionChanges {
+        collection: Collection::CustomAgents,
+        meta: meta(&[id]),
+        upsert: vec![KeyedEntry {
+            key: id.into(),
+            value: body.clone(),
+        }],
+        remove: vec![],
+    });
+    helm.reply(request, 201, Some(body));
 }
 
 /// A saved token that missed hosts needs a delivery report even when search excludes Credentials.
@@ -1337,9 +1616,8 @@ fn two_drafts_on_credentials_show_that_page_behind_the_close_question(cx: &mut T
     assert_eq!(super::tests::heading(cx).as_deref(), Some("Credentials"));
 }
 
-/// A delivery report already on screen when Close is pressed has been seen, so it must not keep Settings open again;
-/// only a report that arrives while the close waits does. Specified: a replacement answered with a missed host, the
-/// line shown; then a frames-switch save out on Sessions and Escape; the switch's answer closes Settings.
+/// Once the overview has shown the missed host, Escape during an unrelated switch save should
+/// close Settings as soon as that save finishes. Retaining the report must not hold every Close.
 #[gpui::test]
 fn a_delivery_report_already_seen_does_not_hold_a_later_close(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());

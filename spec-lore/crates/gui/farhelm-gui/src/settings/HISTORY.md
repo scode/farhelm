@@ -63,3 +63,7 @@ retired: R-EDHH3
 - 2026-12-27 (R-8YPQ2, R-6EQWQ) Keeping a refused checkout edit still leaves a clean form when the reload finds exactly
   what the user typed. The unsaved-changes dot then goes away, so the unseen refusal mark still matters. Source is plan
   `retain-refused-checkout-edits`.
+- 2027-01-01 (R-FCTN5, R-6EQWQ) Credentials can appear briefly between two saves, before a later failure takes the user
+  to another page. That frame doesn't count as seeing the report. Returning focus to a control down the page can hide
+  the hosts again in a short window, so Close recovers lost focus in the footer. From plan
+  `unseen-credential-delivery-report`.

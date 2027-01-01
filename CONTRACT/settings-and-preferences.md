@@ -113,13 +113,14 @@ error rule and its full list of best-effort exceptions are in the global part.
   close (exceptions in detail). During a configuration transfer (R-5YFKT), a request to close Settings does nothing.
 - R-NS0X3: Closing Settings with unsaved changes asks once (again only if Discard had to wait for work, in detail),
   naming the affected forms, with **Keep editing**, **Discard** and **Save** (page shown in detail). A refused Save
-  nobody has seen can take precedence and can keep Settings open after Discard (detail, including a recipe being
-  deleted).
-- R-MBG7X: A saving close sends saves one at a time; the first failure, a credential replacement that missed hosts while
-  closing, two different unsaved Tensorlake keys, a Tensorlake key whose save has to ask first (R-QAZZH), or an earlier
-  refused Save nobody has seen (R-NS0X3) keep Settings open. Whenever a saving close stops, show the affected page
-  directly if the user waited. After the user moved on, preserve page, search, focus and text and show what failed even
-  during search (precedence and other stops in detail). Editor saves cannot run ahead of the close (R-2743Q, R-H6N07).
+  nobody has seen can take precedence. Either it or an unseen credential delivery report (R-JTP60) can keep Settings
+  open on clean Close or after Discard (detail, including a recipe being deleted).
+- R-MBG7X: A saving close sends saves one at a time. The first failure, an unseen credential delivery report from this
+  or an earlier save (R-JTP60), two different unsaved Tensorlake keys, a Tensorlake key whose save has to ask first
+  (R-QAZZH), or an earlier refused Save nobody has seen (R-NS0X3) keep Settings open. Whenever a saving close stops,
+  show the affected page directly if the user waited. After the user moved on, preserve page, search, focus and text and
+  show what failed even during search (precedence and other stops in detail). Editor saves cannot run ahead of the close
+  (R-2743Q, R-H6N07).
 - R-7HPJ6: Settings close answers and page Saves apply only to the drafts present when they started; one with nothing
   left to save when its turn comes is skipped, and new or changed drafts stay in Settings for a fresh action.
 - R-56SP9: If a dialog or menu opened from Settings, an unanswered Tensorlake key question, an inline Delete
@@ -601,7 +602,12 @@ The question names the affected forms, each custom agent draft by its own name. 
 that page is shown behind the question. Otherwise the shown page stays. If work that holds a close starts under the
 question, **Discard** waits for it and asks again after success (R-NR1D5). A reload can match a refused checkout edit
 while the question is open (R-8YPQ2). If that failure is still unseen on Discard, with no work out and no new or changed
-draft (R-7HPJ6), discard the listed edits and stay open on the failure.
+draft (R-7HPJ6), discard the listed edits and stay open on the failure unless a delivery report comes first.
+
+An unseen credential delivery report yields to unsaved edits, including a refused custom agent draft. Once no edits
+remain, Close shows the top of Credentials once. On Discard with no work out and no new or changed draft, discard the
+listed edits first and show that overview ahead of any unseen refusal that now has no draft. That refusal stays marked
+for the next Close.
 
 While a recipe's Delete is out, the question leaves out that recipe's unsaved edits. If the Delete fails after Settings
 has closed, they are gone. Accepted, because the user has just agreed to delete the whole recipe.
@@ -614,6 +620,8 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_closing_save_leaves
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::two_drafts_on_credentials_show_that_page_behind_the_close_question,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::discard_waits_for_an_independent_preference_save_and_asks_again,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::discard_drops_only_listed_drafts_before_showing_a_checkout_refusal,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::discarding_a_refused_add_reveals_missed_hosts,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::unseen_delivery_survives_a_section_switch_until_escape,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::discard_retires_a_closing_save_failure_before_showing_a_checkout_refusal,
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::discard_drops_a_listed_recipe_and_its_delete_question,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::discard_restores_a_saved_agent_and_keeps_its_delete_question,
@@ -623,12 +631,16 @@ test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::a_close_while_th
 ### R-MBG7X: A close that saves
 
 A close that saves sends the saves one at a time. The first failure stops the saves and keeps Settings open. Show the
-failed form with its error. A credential replacement that missed hosts keeps Settings open on the Credentials overview
-listing those hosts. Two different unsaved Tensorlake keys leave Settings open on Credentials with a message to save the
-desired key first. A Tensorlake key whose save has to ask first keeps Settings open on its page with that question. An
-earlier refused Save that left no unsaved edit (R-NS0X3), if nobody has seen it, keeps Settings open once the saves are
-done, and they stand. Show that failure unless something else keeps Settings open first (including R-56SP9), in which
-case a later close shows it.
+failed form with its error. If an earlier save missed hosts, the later failure still comes first. Drawing Credentials
+between replies leaves the report marked for a later close. Two different unsaved Tensorlake keys leave Settings open on
+Credentials with a message to save the desired key first. A Tensorlake key whose save has to ask first keeps Settings
+open on its page with that question. An earlier refused Save that left no unsaved edit (R-NS0X3), if nobody has seen it,
+keeps Settings open once the saves are done, and they stand. Show that failure unless something else keeps Settings open
+first (including R-56SP9), in which case a later close shows it.
+
+Once no failure, key conflict or question, changed draft, newer dialog or other work (R-56SP9) stops the close, an
+unseen delivery report keeps Settings open ahead of an earlier refusal with no draft. Show the top of Credentials once
+if the user waited. Otherwise identify the report in place.
 
 Throughout the sequence, eligible editor Save buttons stay busy and the recipe leave question disables Save. Otherwise
 an editor could save before its turn and the close could miss a delivery warning or repeat a refused request.
@@ -655,6 +667,8 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::a_closing_save_leaves_a_test_
 test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_key_clear_blocks_the_closing_save_without_interrupting_search,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_successful_closing_save_can_close_after_a_click,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::missed_hosts_do_not_interrupt_search,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::fixing_a_refused_add_preserves_unseen_delivery,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::discarding_a_refused_add_reveals_missed_hosts,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_later_key_question_leaves_focus_in_search,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::missed_hosts_take_precedence_over_an_unseen_checkout_refusal,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::discard_drops_the_key_question_before_showing_a_checkout_refusal,

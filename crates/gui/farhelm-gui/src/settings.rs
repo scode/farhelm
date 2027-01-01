@@ -2582,7 +2582,7 @@ impl Render for SettingsDialog {
                 .child(self.search.pane(window, cx))
                 .into_any_element()
         } else {
-            self.page_drawn();
+            self.page_drawn(window, cx);
             self.page(preferences.as_ref(), window, cx)
         };
         let body = div()
@@ -2697,22 +2697,42 @@ impl Render for SettingsDialog {
             }
             None => (frame, None),
         };
-        // Search can hide both the affected page and its navigation row. The
-        // frame stays visible, including when an editor owns the action row.
-        if let Some(outcome) = self.close_outcome(cx) {
+        // Search can hide even the marked sidebar row. Keep this pointer independent of the
+        // closing Save's result so a later refusal still explains why the sequence stopped.
+        let pointer = (searching
+            && self.has_unseen_delivery_report(cx)
+            && !matches!(self.close_outcome, Some(editing::CloseOutcome::Deliveries)))
+        .then(|| {
+            let text = frame::DELIVERY_HELP;
+            choices::outcome_line(
+                "settings-delivery-warning",
+                Role::Alert,
+                theme::color(palette.warn_bright),
+            )
+            .aria_label(text)
+            .child(text)
+        });
+        let result = if let Some(outcome) = self.close_outcome(cx) {
             let label = outcome.accessible_name();
             let at_target = self.showing_close_result(cx);
             if self.drawn_close_outcome.as_ref().map(|(text, _)| text) != Some(&label) {
                 frame = frame.notices_from_start();
             }
             self.drawn_close_outcome = Some((label.clone(), at_target));
-            let line = choices::outcome_line(
-                "settings-close-outcome",
-                Role::Alert,
-                theme::color(palette.warn_bright),
+            Some(
+                choices::outcome_line(
+                    "settings-close-outcome",
+                    Role::Alert,
+                    theme::color(palette.warn_bright),
+                )
+                .aria_label(label)
+                .child(outcome.named_by_parent()),
             )
-            .aria_label(label)
-            .child(outcome.named_by_parent());
+        } else {
+            self.drawn_close_outcome = None;
+            None
+        };
+        if result.is_some() || pointer.is_some() {
             // A registration name can wrap past the height limit even during search,
             // when there are no editor controls to take keyboard focus.
             frame = frame.notices_stop("Settings save result").notices(
@@ -2720,14 +2740,12 @@ impl Render for SettingsDialog {
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child(line)
+                    .children(result)
+                    .children(pointer)
                     .children(notices),
             );
-        } else {
-            self.drawn_close_outcome = None;
-            if let Some(notices) = notices {
-                frame = frame.notices(notices);
-            }
+        } else if let Some(notices) = notices {
+            frame = frame.notices(notices);
         }
         let frame = if divided {
             frame.separate_close()

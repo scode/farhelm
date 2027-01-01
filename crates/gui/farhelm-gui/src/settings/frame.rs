@@ -14,6 +14,10 @@ use crate::components::{self, Button, HoverHelp, Tier, scroll_from_controls, scr
 use crate::host_text::Line;
 use crate::{focus, layers, theme};
 
+/// Search can hide the sidebar row, so its notice gives the same direction as the row's tooltip.
+pub(super) const DELIVERY_HELP: &str =
+    "Open Credentials to see delivery warnings for a saved credential.";
+
 /// Settings' visual grouping determines the tile hue, independent of the page's storage scope.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Group {
@@ -365,15 +369,15 @@ impl SettingsDialog {
 
     /// The shared button keeps the platform's focus, tooltip and selection behavior for both ordinary and search rows.
     ///
-    /// A row shows search matches, unsaved changes (the dot), and a failed save nobody has seen yet
-    /// (a red mark, R-6EQWQ). The accessible name says all of them in words, since the marks alone say nothing to
-    /// a screen reader, and the red mark also takes over the hover help, to say what it means ([`Section::nav_help`]).
+    /// The dot marks a draft. The ! marks a refusal in red or missed deliveries in amber (R-6EQWQ).
+    /// Red wins when both apply, but the tooltip here and the accessible name still explain both.
     fn section_button(&self, section: Section, count: Option<usize>, cx: &Context<Self>) -> Button {
         let weak = cx.weak_entity();
         let palette = theme::palette(cx);
         let selected = count.is_none() && section == self.shown;
         let edited = self.section_edited(&section, cx);
         let failed = self.has_unseen_refusal(&section, cx);
+        let missed = section == Section::Credentials && self.has_unseen_delivery_report(cx);
         let display = section.display_label(cx);
         let label = display.accessible_text();
         // The button is named with a custom agent's name, so the name drawn inside is no label of its own.
@@ -398,16 +402,27 @@ impl SettingsDialog {
                 )
             })
             .children(edited.then(|| super::editing::dot(selected, palette)))
-            .children(failed.then(|| {
+            .children((failed || missed).then(|| {
                 // A character rather than a second dot, so the two marks differ in more than their color.
                 div()
                     .flex_none()
                     .text_size(theme::metrics::TEXT_MD)
                     .font_weight(FontWeight::BOLD)
-                    .text_color(theme::color(palette.danger))
+                    .text_color(theme::color(if failed {
+                        palette.danger
+                    } else {
+                        palette.warn_bright
+                    }))
                     .child("!")
             }));
-        let help = section.nav_help(&label, failed, cx);
+        // The credential was saved. A refusal on the same page is a separate problem.
+        let help = match (missed, failed) {
+            (true, true) => HoverHelp::tooltip(
+                "A save failed. Open Credentials to see why and review delivery warnings.",
+            ),
+            (true, false) => HoverHelp::tooltip(DELIVERY_HELP),
+            (false, _) => section.nav_help(&label, failed, cx),
+        };
         let states: Vec<String> = [
             count.map(|count| {
                 let matches = if count == 1 { "match" } else { "matches" };
@@ -415,6 +430,7 @@ impl SettingsDialog {
             }),
             edited.then(|| "unsaved changes".into()),
             failed.then(|| "save failed".into()),
+            missed.then(|| "delivery warning".into()),
         ]
         .into_iter()
         .flatten()
@@ -438,6 +454,8 @@ impl SettingsDialog {
                 // Only a sidebar press follows the mark. Search also calls show, with its own target.
                 if let Some(refusal) = dialog.unseen_refusal_for(&section, cx) {
                     dialog.scroll_to_close_refusal(&refusal, cx);
+                } else if missed && dialog.has_unseen_delivery_report(cx) {
+                    dialog.show_delivery_reports(None, window, cx);
                 }
             });
         })

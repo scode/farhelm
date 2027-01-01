@@ -7,6 +7,12 @@ removing a cited rule; nothing here is a current rule.
 The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
 where a later entry describes one of those decisions at more length, it repeats the date.
 
+## Missed credential deliveries before closing Settings
+
+- 2027-01-01 (R-JTP60, R-NS0X3, R-MBG7X) The maintainer chose to keep track of whether the overview showed the report.
+  Switching sections during delivery or having a later custom agent save fail could otherwise leave no reason for Close
+  to stop. The refused draft takes precedence until resolved. From plan `unseen-credential-delivery-report`.
+
 ## Replacing another session from the agent CLI
 
 The maintainer confirmed these choices in plan `agent-replace`.

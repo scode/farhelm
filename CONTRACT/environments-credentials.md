@@ -32,8 +32,10 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
   compact warning pinned above the scrolling Credentials overview and in each host's line. Make every host and reason
   reachable by keyboard and pointer. Explain both ways to retry. Within one Settings opening and configuration
   (R-YBFYG), keep the report until that credential is replaced without failures or deleted, or another save reports
-  missed hosts. After ordinary Save, return focus to the previous control or edited row if the user waited. A close that
-  sent or awaits the save follows R-MBG7X.
+  missed hosts. Until the uncovered overview shows the report outside Search, with no page or closing Save running and
+  no close waiting for work, mark Credentials in the sidebar, point to it during Search without moving focus and show it
+  once before closing (R-NS0X3, R-MBG7X). After ordinary Save, return focus to the previous control or edited row if the
+  user waited.
 - R-CQFT2: Credential Delete is unavailable while a recipe or ordinary SSH host uses it, naming the recipes and hosts;
   reference changes refresh an open editor without losing its unsaved text.
 - R-YX7JW: Credentials includes the Tensorlake API key form (Save, Test, Clear), labelled **Tensorlake API key** there
@@ -197,6 +199,10 @@ Keep one report in the open Settings dialog. Back, Cancel and adding a credentia
 or replacing it without delivery failures clears the report only if it names that credential. Any replacement that
 misses hosts supersedes the whole report, even for a different credential.
 
+Each new report starts unseen. Drawing the overview with no editor or dialog covering it, outside Search and while no
+page or closing Save is running and no close is waiting for work, clears only the unseen mark. Clearing the report or
+importing a configuration (R-YBFYG) clears the mark with it.
+
 Returning focus can scroll a long list past every failure. Keep the warning in view while the list scrolls. For ordinary
 Save, follow R-DK175 and R-V4P1S. When Settings is closing, keep the missed-host lines in view if the user waited
 (R-MBG7X).
@@ -205,6 +211,9 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_replacement_sends_only_the_secret_and_shows_the_hosts_it_did_not_reach,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::ordinary_missed_delivery_returns_to_edit_with_a_visible_warning,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::only_resolving_the_reported_credential_clears_its_warning,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::search_points_to_an_unseen_delivery,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::resolving_a_hidden_report_retires_the_delivery_mark,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::replacing_configuration_retires_unseen_delivery,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::cancelling_another_edit_preserves_the_delivery_report_during_a_closing_save
 
 ### R-CQFT2: Delete while a recipe or host uses a credential

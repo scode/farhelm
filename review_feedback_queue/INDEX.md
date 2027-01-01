@@ -5861,10 +5861,6 @@ consequences.
 - [`trailing-changed-host-settings-escape-test.md`](trailing-changed-host-settings-escape-test.md) — The test no longer
   catches a save that takes focus back after the user moved on.
 
-- [`trailing-later-custom-agent-refusal-hides.md`](trailing-later-custom-agent-refusal-hides.md) — When Settings saves a
-  credential but cannot deliver it to some hosts, a subsequent failed custom agent registration can leave the user
-  unaware of those hosts even through the next close.
-
 - [`trailing-pointer-movement-over-help-clear.md`](trailing-pointer-movement-over-help-clear.md) — A click with slight
   movement on a switch explanation can cancel the selected text in a still-focused field. Typing then inserts at the
   caret instead of replacing the selection.

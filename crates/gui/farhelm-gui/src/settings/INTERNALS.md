@@ -18,10 +18,10 @@ leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake
   and resumes only after the form's follow-up updates.
 - R-5QYXT: Settings switches record a refusal when it arrives; only the operation store's notification resumes a waiting
   close for a preference save no Settings form owns.
-- R-FCTN5: A refusal met while waiting to close, a Tensorlake key question, or a credential replacement that missed
-  hosts, keeps Settings open. Only if the user waited, show the page with the refusal, question or missed-host lines in
-  view and reveal any recipe tunnel field that failed validation (R-NR1D5, R-MBG7X, R-Q5RRJ). A closing credential save
-  that missed hosts moves no focus into the page.
+- R-FCTN5: A refusal met while waiting to close, a Tensorlake key question or an unseen credential delivery report keeps
+  Settings open. Only if the user waited, show the page with the refusal, question or missed-host lines in view and
+  reveal any recipe tunnel field that failed validation (R-NR1D5, R-MBG7X, R-Q5RRJ). Revealing missed hosts on close
+  moves no focus into the page.
 - R-1VRAE: Closing Settings waits for the spare row's save; the shared synchronous configuration-save fence makes a save
   that outlives the dialog finish before a reopened read can seed another edit.
 - R-82HQS: Closing Settings waits for an outstanding ntfy save or test; one that outlives the dialog is not retracted,
@@ -46,9 +46,10 @@ leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake
   they were shown offering, with per-page element ids (Delete included) so a press held across a page change cannot hit
   the next page's buttons.
 - R-6EQWQ: A page Save refused while the user stayed shows its page with the refusal in view and moves no focus. After
-  the user moved on it leaves page, search and focus alone unless a close shows it. A clean form's refusal marks its
-  page until seen, and choosing the marked section brings it into view. A close shows it first (Discard and Save in
-  detail).
+  the user moved on it leaves page, search and focus alone unless a close shows it. A clean form's refusal or a delivery
+  report marks its sidebar section until seen (R-JTP60). Search also points to unseen deliveries. Choosing the marked
+  section reveals the problem. Close shows clean refusals first and unseen deliveries once drafts are settled (Discard
+  and Save in detail).
 - R-JT9J7: Settings pages hold their own card bodies so rows, pending questions and outcomes stay with their controls;
   the recipe editor uses that layout only in Settings.
 
@@ -173,15 +174,16 @@ even if the page already shows another error. Reveal a refused switch, the Termi
 microphone choice, or the Hosts idle auto-suspend picker with its failure line under it. A form whose words sit in the
 page (the file types list, the Voice preamble, a checkout field, a Tensorlake key) has its field revealed. ntfy's
 refusal and a failed Send test take the page's bottom. The recipe, credential and custom agent editors pin their
-refusals by the footer. They scroll only to reveal a recipe tunnel field whose validation stopped the close (R-Q5RRJ). A
-credential save that a close sent or waits on and that missed hosts moves no focus into the page, where revealing a
-control could scroll the missed-host lines at the overview's top away. Focus stays where it was, or goes to the footer's
-Close when it was in the closing editor, unless the user moved on since the close's latest press (R-8E0C9). That can be
-the Close or Escape that asked, the question's Save, or a Close or Escape pressed again while it waits.
+refusals by the footer. They scroll only to reveal a recipe tunnel field whose validation stopped the close (R-Q5RRJ).
+Any close revealing missed hosts moves no focus into the page, where revealing a control could scroll the missed-host
+lines at the overview's top away. Focus stays where it was, or goes to the footer's Close when it was in the closing
+editor or on a departing page, unless the user moved on since the close's latest press (R-8E0C9). That can be the Close
+or Escape that asked, the question's Save, or a Close or Escape pressed again while it waits.
 
 enforced_by: test:recipe_leave_tests.rs::a_closing_save_reveals_the_invalid_recipe_tunnel_field,
 test:recipe_leave_tests.rs::a_closing_save_reports_a_bad_recipe_tunnel_without_interrupting_search,
 test:credential_tests.rs::missed_hosts_reported_while_closing_keep_settings_on_the_overview,
+test:credential_tests.rs::unseen_delivery_survives_a_section_switch_until_escape,
 test:credential_tests.rs::missed_hosts_do_not_interrupt_search,
 test:tensorlake_key_tests.rs::a_later_key_question_leaves_focus_in_search,
 test:tests.rs::a_second_close_renews_the_request_to_see_a_refusal,
@@ -255,7 +257,18 @@ since a checkout reload can turn the form clean under the question (R-NS0X3, R-M
 is not on screen. For a Save from either the page or the close question, drawing the page or importing a configuration
 takes the refusal mark away.
 
+For a saved credential that missed hosts (R-JTP60), mark Credentials with an amber !. The accessible name and hover help
+describe a delivery warning. If a refusal also applies, keep the red ! and describe both. Choosing the row reveals the
+refusal first, otherwise the top of the overview. Search points to the report below any other close outcome without
+replacing it or taking focus. Only an overview drawn without an editor or dialog covering it, outside Search and with no
+page or closing Save running and no close waiting for work, counts as seen. Clearing the report or replacing the
+configuration clears the mark too. The report yields to unsaved edits before holding Close once (R-NS0X3, R-MBG7X).
+
 enforced_by: test:tests.rs::a_page_save_refused_after_moving_on_leaves_the_user_there_and_marks_its_row,
+test:credential_tests.rs::search_points_to_an_unseen_delivery,
+test:credential_tests.rs::a_close_question_covering_missed_hosts_does_not_count_as_seen,
+test:credential_tests.rs::delivery_under_an_approval_dialog_stays_marked,
+test:credential_tests.rs::discarding_a_refused_add_reveals_missed_hosts,
 test:tests.rs::a_refusal_covered_by_search_results_marks_its_row_until_the_page_is_drawn,
 test:tests.rs::a_page_save_refused_with_no_input_since_shows_its_page,
 test:tests.rs::a_refused_ntfy_page_save_scrolls_only_if_the_user_waited,

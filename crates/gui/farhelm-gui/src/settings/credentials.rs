@@ -277,9 +277,10 @@ impl Group {
 
 // ---- The overview -------------------------------------------------------------------------------------------------
 
-/// The last replacement that missed hosts in this dialog. Only the name and failures
-/// belong here. The editor drops the token when it closes.
+/// The last replacement that missed hosts in this dialog. The editor drops the token when it closes.
 struct DeliveryReport {
+    /// A later form can stop a closing Save. The warning must outlive that save sequence.
+    unseen: bool,
     name: String,
     failures: Vec<DeliveryFailure>,
 }
@@ -305,9 +306,6 @@ pub(super) struct Credentials {
     /// Search or a failed key save can bring the overview forward without dropping the credential draft.
     key_revealed: bool,
     undelivered: Option<DeliveryReport>,
-    /// How many times in this opening an editor closed with hosts it did not reach: a close of Settings compares it to
-    /// tell a fresh report, which keeps Settings open on this overview, from one already seen.
-    delivery_generation: u64,
     key: Entity<TensorlakeKey>,
     /// The row to restore when its ephemeral Edit button disappears, and any surviving opener (R-DK175).
     edited: Option<String>,
@@ -339,7 +337,6 @@ impl Credentials {
             editor: None,
             key_revealed: false,
             undelivered: None,
-            delivery_generation: 0,
             key,
             linked: None,
             edited: None,
@@ -352,12 +349,23 @@ impl Credentials {
         credentials
     }
 
-    /// The count of delivery reports in this opening (see the field).
-    pub(super) fn delivery_generation(&self) -> u64 {
-        self.delivery_generation
+    /// Only a report the overview hasn't shown yet holds up Close (R-JTP60).
+    pub(super) fn has_unseen_delivery_report(&self) -> bool {
+        self.undelivered
+            .as_ref()
+            .is_some_and(|report| report.unseen)
     }
 
-    /// A clean replacement or deletion can resolve a report without changing its generation.
+    /// Drawing the editor doesn't show the report. Keep the details even after the sidebar mark goes away.
+    pub(super) fn mark_delivery_report_seen(&mut self) {
+        if self.visible_editor().is_none()
+            && let Some(report) = &mut self.undelivered
+        {
+            report.unseen = false;
+        }
+    }
+
+    /// A closing Save's explanation can stay on screen alongside the report until the user leaves.
     pub(super) fn has_delivery_failures(&self) -> bool {
         self.undelivered.is_some()
     }
@@ -526,15 +534,15 @@ impl Credentials {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        // Only a fresh failure affects focus and a waiting Close. A report retained
+        // Only a fresh failure affects this editor's focus recovery. A report retained
         // from an earlier edit is still useful, but didn't result from this save.
         let mut deleted = None;
         let mut missed_hosts = false;
         match reason {
             EditorClose::Replaced(saved) if !saved.delivery_failures.is_empty() => {
                 missed_hosts = true;
-                self.delivery_generation += 1;
                 self.undelivered = Some(DeliveryReport {
+                    unseen: true,
                     name: saved.credential.name,
                     failures: saved.delivery_failures,
                 });
