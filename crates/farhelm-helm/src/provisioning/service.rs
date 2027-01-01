@@ -2790,9 +2790,7 @@ impl ProvisioningService {
             .manager
             .status(host)
             .filter(|now| before.is_some_and(|old| old.entry_uuid == now.entry_uuid));
-        if let Some(now) = &current
-            && matches!(now.state, HostState::Duplicate { .. })
-        {
+        if let Some(now) = &current {
             self.check_uninstall_identity(host, &now.state).await?;
         }
         Ok(current)
