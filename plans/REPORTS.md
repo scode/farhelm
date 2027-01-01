@@ -4,4 +4,3 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 
 - [`context-after-compact`](reports/context-after-compact.report.md) landed 2027-01-01 in #7537, #7538, #7541: Show fresh context after manual compaction in direct Claude Code and Codex sessions.
 - [`agent-replace`](reports/agent-replace.report.md) landed 2027-01-01 in #7558, #7560, #7563: Let an agent replace another session with a fresh one in the same folder and checkout.
-- [`agent-session-launch-settings`](reports/agent-session-launch-settings.report.md) landed 2027-01-01 in #7570, #7571: Show agents each session's model, effort and permissions.
