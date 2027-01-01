@@ -129,6 +129,7 @@ export async function driverProof(env: Record<string, string>) {
   let failed = false;
   let resumed = false;
   let cleared = false;
+  let compact: "expected" | "summarized" | "continued" = "expected";
   let reopened = false;
   let launched = false;
   let notified = false;
@@ -170,11 +171,33 @@ export async function driverProof(env: Record<string, string>) {
       notified = true;
       return reply(body.model, undefined, "second command finished");
     }
+    // A passive context read must never get a model turn. Accept just
+    // the summary request and a prompt carrying the marker we returned.
+    const phase = cleared ? "after-clear" : "before-clear";
+    const marker = "summary-" + phase;
+    const oldHistory = /proof-(one|two|three)|first complete|cold complete|before-clear/.test(history);
+    if (resumed && compact === "expected") {
+      const prior = cleared ? "new conversation complete" : "cold complete";
+      if (
+        !history.includes(prior) || !/summar/i.test(JSON.stringify(latest)) ||
+        (cleared && (oldHistory || history.split("proof-five").length !== 2))
+      ) {
+        throw Error("expected compaction " + phase);
+      }
+      compact = "summarized";
+      return reply(body.model, undefined, "<summary>" + marker + "</summary>");
+    }
+    if (resumed && compact === "summarized") {
+      if (!userText("continue-" + phase) || !history.includes(marker) || (cleared && oldHistory)) {
+        throw Error("expected follow-up to compaction " + phase);
+      }
+      compact = "continued";
+      return reply(body.model, undefined, "continued-" + phase);
+    }
     if (cleared && userText("proof-six")) {
       if (
-        reopened || history.split("proof-six").length !== 2 || history.split("proof-five").length !== 2 ||
-        !history.includes("new conversation complete") ||
-        /proof-(one|two|three)|first complete|cold complete/.test(history)
+        reopened || history.split("proof-six").length !== 2 || oldHistory || !history.includes(marker) ||
+        history.split("continue-after-clear").length !== 2 || !history.includes("continued-after-clear")
       ) {
         throw Error("wrong conversation after restarting the cleared session");
       }
@@ -183,12 +206,12 @@ export async function driverProof(env: Record<string, string>) {
     }
     if (resumed && userText("proof-five")) {
       if (
-        cleared || history.split("proof-five").length !== 2 ||
-        /proof-(one|two|three)|first complete|cold complete/.test(history)
+        cleared || history.split("proof-five").length !== 2 || oldHistory
       ) {
         throw Error("old history or duplicate prompt after Clear");
       }
       cleared = true;
+      compact = "expected";
       return reply(body.model, undefined, "new conversation complete");
     }
     if (step >= 7 && userText("/clear")) {
@@ -200,7 +223,7 @@ export async function driverProof(env: Record<string, string>) {
       resumed = true;
       return reply(body.model, undefined, "cold complete");
     }
-    if (step === 7) {
+    if (!resumed && step === 7) {
       // Claude may bring the completion notification back to the model.
       if (!history.includes("task-notification")) throw Error("unexpected follow-up");
       step++;

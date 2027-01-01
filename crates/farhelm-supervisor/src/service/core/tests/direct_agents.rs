@@ -3363,12 +3363,15 @@ async fn stored_direct_session_from_row(
 /// approval. Its replacement gets only the state directory and session
 /// ID. Replaying the prompt or starting a fresh host would lose the
 /// original callback even if the user saw the same question again.
+/// Compact on both sides of Clear so a stale session ID or summary
+/// cannot stand in for the new conversation.
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "only scripts/claude-host-proof/run.py --driver inside isolated Podman"]
 async fn isolated_claude_driver() {
     use crate::direct_agent::runtime::tests::{
-        agent_host_info, isolated_after_reload, isolated_first_write,
+        agent_host_info, isolated_after_reload, isolated_clear, isolated_compact,
+        isolated_first_write,
     };
     assert_eq!(std::env::var("FH_PROOF_ISOLATED").as_deref(), Ok("1"));
     let programs = || SupervisorSeams {
@@ -3515,6 +3518,8 @@ async fn isolated_claude_driver() {
     let resumed = published_runtime(&sup, &id).await;
     let adapter = resumed.pinned_child_root().unwrap().unwrap();
     crate::direct_agent::runtime::tests::isolated_cold_prompt(resumed.clone(), &conversation).await;
+    isolated_compact(&resumed, &conversation, "before-clear").await;
+    isolated_clear(resumed.clone()).await;
 
     // Neither ID from the reset proves that a turn was saved. Even
     // with permission to stop, Restart must refuse here.
@@ -3532,6 +3537,7 @@ async fn isolated_claude_driver() {
         adapter.pid
     );
     eprintln!("explicit Clear opened a new session on the same adapter");
+    isolated_compact(&resumed, &saved, "after-clear").await;
     let stop = async |req_id| {
         let reply = super::host_terminals::control_reply(
             &sup,

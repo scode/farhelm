@@ -15468,9 +15468,12 @@ pub(crate) async fn isolated_cold_prompt(handle: DirectAgentHandle, conversation
     .await;
     assert_eq!(handle.reading().conversation.as_deref(), Some(conversation));
     eprintln!("cold Restart kept the confirmed Claude conversation");
+}
 
-    // The same spelling reached the provider above. Only the explicit
-    // action may retire its history, without replacing the adapter.
+/// The literal /clear prompt kept the history. The explicit Clear action
+/// must retire it and keep the adapter alive for the new conversation.
+#[cfg(target_os = "linux")]
+pub(crate) async fn isolated_clear(handle: DirectAgentHandle) {
     let adapter = handle.pinned_child_root().unwrap().unwrap();
     let (_, _, seen, _) = handle.attach().unwrap();
     handle
@@ -15515,6 +15518,68 @@ pub(crate) async fn isolated_after_clear(handle: DirectAgentHandle, conversation
     saved
 }
 
+/// Run the same action on the resumed Query and on the conversation
+/// confirmed after Clear. The provider checks which summary the next
+/// prompt carries. Check the meter before that prompt can replace it.
+#[cfg(target_os = "linux")]
+pub(crate) async fn isolated_compact(handle: &DirectAgentHandle, conversation: &str, phase: &str) {
+    use farhelm_proto::direct_agent::{CompactStatus, ContextSource};
+
+    let (DirectAgentOutput::Snapshot(view), _, seen, _) = handle.attach().unwrap() else {
+        unreachable!()
+    };
+    assert!(view.meta.compact_supported, "Compact unavailable {phase}");
+    handle
+        .viewer_input(
+            seen,
+            DirectAgentInput::Compact {
+                request_id: phase.into(),
+                run: view.run,
+                conversation: view.conversation,
+            },
+        )
+        .unwrap();
+    until_core(handle, "manual Claude compaction", |core| {
+        core.driver
+            .view()
+            .meta
+            .compact
+            .is_some_and(|op| op.request_id == phase && op.status != CompactStatus::Running)
+    })
+    .await;
+    let (DirectAgentOutput::Snapshot(view), _, seen, _) = handle.attach().unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(
+        view.meta.compact.unwrap().status,
+        CompactStatus::Succeeded,
+        "{phase}, recent events: {:?}",
+        &view.transcript[view.transcript.len().saturating_sub(5)..]
+    );
+    let context = view.meta.context.expect("Claude summary after Compact");
+    assert_eq!(context.source, ContextSource::ClaudeEstimate);
+    assert!(context.used > 0, "{context:?}");
+    assert_eq!(handle.reading().conversation.as_deref(), Some(conversation));
+    eprintln!("Compact {phase} succeeded with {context:?}");
+
+    let mut input = identified(&format!("continue-{phase}"));
+    let DirectAgentInput::SendPrompt { text, .. } = &mut input else {
+        unreachable!()
+    };
+    *text = format!("continue-{phase}");
+    handle.viewer_input(seen, input).unwrap();
+    let answer = format!("continued-{phase}");
+    until_core(handle, "answer after Compact", |core| {
+        said(&core.transcript_events()).contains(&answer)
+    })
+    .await;
+    until(handle, "idle after Compact follow-up", |s| {
+        session(s) == SessionStatus::Idle
+    })
+    .await;
+    assert_eq!(handle.reading().conversation.as_deref(), Some(conversation));
+}
+
 /// Check the pane after a second cold start. The provider independently
 /// checks that only the conversation started after Clear survived.
 #[cfg(target_os = "linux")]
@@ -15535,6 +15600,8 @@ pub(crate) async fn isolated_resume_after_clear(handle: DirectAgentHandle, saved
     until_core(&handle, "cold answer after Clear", |core| {
         let transcript = said(&core.transcript_events());
         transcript.contains("new conversation complete")
+            && transcript.contains("continued-after-clear")
+            && !transcript.contains("continued-before-clear")
             && transcript.contains("resumed after clear")
             && !transcript.contains("cold complete")
             && !transcript.contains("first complete")

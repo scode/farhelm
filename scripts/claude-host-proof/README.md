@@ -13,11 +13,18 @@ The command must echo a byte sent after the turn was cancelled. Closing the sock
 return to idle. A Restart without a checked launch must leave the CLI running. Stop must then end both the adapter and
 the CLI. On cold Restart the fourth prompt sends `/clear` as ordinary text. The provider must receive that literal
 prompt with the first exchange in its history. The pane must receive the answer under the original Claude session ID.
-Then the explicit Clear action must withdraw that ID. Restart must refuse before the next prompt. The fifth prompt
-reaches the provider without the old history and gets an answer under a new session ID on the same adapter. After
-another Stop and Restart, the sixth prompt must include the fifth exchange and none of the earlier ones. It starts
-another background command. The test pauses the adapter, sends Clear and reconnects to the host while Clear is pending.
-After the reset the pane must warn about the running command and the command must still answer.
+The explicit Clear action must withdraw that ID. Restart must refuse before the next prompt. The prompt `proof-five`
+reaches the provider without the old history and gets an answer under a new session ID on the same adapter.
+
+After the literal `/clear` reply and again after `proof-five`, the pane must offer Compact. Each time, the provider
+returns a distinct summary. Farhelm must report success and an estimated context reading against Claude's effective
+window before the next prompt. The provider rejects any extra model call, including one to measure context. A follow-up
+must carry the summary and get an answer in the same conversation.
+
+After another Stop and Restart, `proof-six` must carry the second summary and its follow-up, with no pre-Clear history.
+The pane must still have the original reply to `proof-five`. The new turn starts another background command. The test
+pauses the adapter, sends Clear and reconnects to the host while Clear is pending. After the reset the pane must warn
+about the running command and the command must still answer.
 
 This uses the production launch shim, host, Rust driver, Node adapter, SDK and CLI. The supervisor gets a trusted
 selection directly. The login shell supplies a disposable profile and a loopback endpoint. A stand-in for `npm root -g`
