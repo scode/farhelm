@@ -258,9 +258,10 @@ async fn check_host() -> DriftResult {
 /// Set up the private supervisor and helm that [`check`] drives. They share a state directory, as the app's do on its
 /// own machine.
 async fn execute(harness: LaunchHarness) -> DriftResult {
+    // Macs are supported too, but nobody has run this case on one.
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err(DriftError::CouldNotRun(
-            "Claude (Farhelm) needs a Linux x86-64 host".into(),
+            "this case needs a Linux x86-64 host".into(),
         ));
     }
     check_host().await?;

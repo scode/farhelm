@@ -22,9 +22,9 @@ and agent-cli-approvals parts; the GUI launcher's own rules are the launcher par
 - R-YHNGN: A command launch refuses a directly integrated agent type as its declared agent
   (`--command ... --agent antigravity-acp`), as it refuses the shells (R-8TXJ4); such an agent runs only as an agent
   launch.
-- R-QWGG7: For agent requests for Claude (Farhelm), require an ordinary local or SSH Linux x86-64 host, current helm
-  consent and folder trust before asking and again before acting, including a retained launch that can still start.
-  Approval grants none of these. See detail for refusals.
+- R-QWGG7: For agent requests for Claude (Farhelm), require an ordinary local or SSH host running Linux x86-64 or macOS
+  on Apple silicon, current helm consent and folder trust before asking and again before acting, including a retained
+  launch that can still start. Approval grants none of these. See detail for refusals.
 - R-3R2PJ: For a command launch, a custom agent declaration supplies the YOLO answer; otherwise `--yolo`, `--no-yolo` or
   a template does.
 - R-HVVWM: Templates apply first, in order, then the other flags act as further edits.

@@ -1125,7 +1125,7 @@ consequences.
 
 - [`remote-mac-claude-reads-signed-out.md`](remote-mac-claude-reads-signed-out.md) — On a remote Mac, a Claude login
   made at the Mac's own screen is in its keychain, which Farhelm's background service (`provisioning/macos.rs:95`)
-  likely cannot read, so sessions may ask for a login again with no explanation in the app or docs.
+  cannot read, so terminal Claude may ask for a login again with no explanation in the app or docs.
 
 - [`claude-lock-delays-trusted-folder-launch.md`](claude-lock-delays-trusted-folder-launch.md) — With Claude folder
   trust on and a leftover `~/.claude.json.lock`, starting Claude in an already trusted folder stays blank for 12

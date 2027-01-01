@@ -188,7 +188,8 @@ fn render(agent: &Command, spawn: &Command) -> String {
          before the first prompt. Even with folder trust off, Codex can save\n\
          trust for a project with no recorded choice when the thread starts.\n\
          --agent claude-direct starts Claude (Farhelm), an experimental chat on a local\n\
-         or SSH host running Linux x86-64. It cannot run in sandboxes or containers.\n\
+         or SSH host running Linux x86-64 or macOS on Apple silicon. It cannot run in\n\
+         sandboxes or containers.\n\
          A Claude model alone selects terminal Claude.\n\
          The user must enable Allow Claude (Farhelm) and folder trust in\n\
          Settings → Agents → Claude Code. Project hooks, commands and servers can run\n\

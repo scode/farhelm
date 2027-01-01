@@ -267,7 +267,7 @@ async fn waiting_command(case: Case, resume: Option<&str>) -> Waiting {
 
 /// A real host for tests that go all the way through stopping the old agent
 /// and starting a new one. Like the other tests using `scopeless_seams`,
-/// these need the glibc Linux test host. The shim leaves the launch spec for
+/// these need the unit test host (glibc Linux and macOS). The shim leaves the launch spec for
 /// inspection.
 async fn waiting_agent() -> Waiting {
     let state = StateDir::new();

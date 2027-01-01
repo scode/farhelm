@@ -15193,7 +15193,6 @@ async fn claude_adopts_the_second_turn_without_repeating_input() {
 
 /// Both owners use the real driver. Keep the viewer operations here so
 /// they exercise the same attachment fence as the other runtime tests.
-#[cfg(target_os = "linux")]
 pub(crate) async fn isolated_first_write(handle: DirectAgentHandle) {
     until_core(&handle, "the first Write", |c| {
         matches!(c.snapshot(),
@@ -15211,7 +15210,6 @@ pub(crate) async fn isolated_first_write(handle: DirectAgentHandle) {
 
 /// The same single agent prompt must be visible before and after adoption.
 /// Counting all echoes catches a replay even if the second copy lost its source.
-#[cfg(target_os = "linux")]
 fn assert_agent_launch_echo(transcript: &[DirectAgentOutput]) {
     let mut prompts = transcript.iter().filter_map(|event| match event {
         DirectAgentOutput::UserPrompt {
@@ -15225,7 +15223,6 @@ fn assert_agent_launch_echo(transcript: &[DirectAgentOutput]) {
 
 /// Deny the original callback on the replacement supervisor. Only a
 /// distinct Write may proceed. Both Escape cases use that same Query.
-#[cfg(target_os = "linux")]
 pub(crate) async fn isolated_after_reload(next: DirectAgentHandle) {
     use farhelm_proto::direct_agent::{QuestionAction, QuestionAnswer, QuestionValue};
     until(&next, "adopted Write", |s| {
@@ -15368,7 +15365,6 @@ pub(crate) async fn isolated_after_reload(next: DirectAgentHandle) {
 
 /// The provider reads the port from the container's private tmpfs.
 /// Bind before the prompt so even a fast tool call can connect.
-#[cfg(target_os = "linux")]
 async fn isolated_listener() -> tokio::net::TcpListener {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     std::fs::write(
@@ -15381,7 +15377,6 @@ async fn isolated_listener() -> tokio::net::TcpListener {
 
 /// Keep the connection open until the supervisor has observed the
 /// transition whose effect on the child we want to measure.
-#[cfg(target_os = "linux")]
 async fn isolated_approve_bash(
     next: &DirectAgentHandle,
     listener: tokio::net::TcpListener,
@@ -15411,7 +15406,6 @@ async fn isolated_approve_bash(
 
 /// A stale task row can't answer the challenge. EOF lets the command
 /// exit and must eventually retire the last background task.
-#[cfg(target_os = "linux")]
 async fn isolated_echo(
     next: &DirectAgentHandle,
     mut command_socket: tokio::net::TcpStream,
@@ -15441,7 +15435,6 @@ async fn isolated_echo(
 /// A cold Query must keep the transcript but never inherit a live
 /// callback. Sending the text of a command as an ordinary prompt must
 /// reach the provider and get an answer under the original confirmed ID.
-#[cfg(target_os = "linux")]
 pub(crate) async fn isolated_cold_prompt(handle: DirectAgentHandle, conversation: &str) {
     until(&handle, "cold Claude startup", |s| {
         session(s) == SessionStatus::Idle
@@ -15472,7 +15465,6 @@ pub(crate) async fn isolated_cold_prompt(handle: DirectAgentHandle, conversation
 
 /// The literal /clear prompt kept the history. The explicit Clear action
 /// must retire it and keep the adapter alive for the new conversation.
-#[cfg(target_os = "linux")]
 pub(crate) async fn isolated_clear(handle: DirectAgentHandle) {
     let adapter = handle.pinned_child_root().unwrap().unwrap();
     let (_, _, seen, _) = handle.attach().unwrap();
@@ -15496,7 +15488,6 @@ pub(crate) async fn isolated_clear(handle: DirectAgentHandle) {
 
 /// The supervisor tried Restart since Clear. Its refusal must leave
 /// this Query usable. The new session ID must survive a cold restart.
-#[cfg(target_os = "linux")]
 pub(crate) async fn isolated_after_clear(handle: DirectAgentHandle, conversation: &str) -> String {
     let (_, _, seen, _) = handle.attach().unwrap();
     let mut input = identified("proof-five");
@@ -15521,7 +15512,6 @@ pub(crate) async fn isolated_after_clear(handle: DirectAgentHandle, conversation
 /// Run the same action on the resumed Query and on the conversation
 /// confirmed after Clear. The provider checks which summary the next
 /// prompt carries. Check the meter before that prompt can replace it.
-#[cfg(target_os = "linux")]
 pub(crate) async fn isolated_compact(handle: &DirectAgentHandle, conversation: &str, phase: &str) {
     use farhelm_proto::direct_agent::{CompactStatus, ContextSource};
 
@@ -15582,7 +15572,6 @@ pub(crate) async fn isolated_compact(handle: &DirectAgentHandle, conversation: &
 
 /// Check the pane after a second cold start. The provider independently
 /// checks that only the conversation started after Clear survived.
-#[cfg(target_os = "linux")]
 pub(crate) async fn isolated_resume_after_clear(handle: DirectAgentHandle, saved: &str) {
     until(&handle, "cold startup after Clear", |s| {
         session(s) == SessionStatus::Idle
@@ -15621,7 +15610,6 @@ pub(crate) async fn isolated_resume_after_clear(handle: DirectAgentHandle, saved
 
 /// Hold the adapter between the host accepting Clear and Claude seeing it.
 /// Otherwise a reconnect could easily test only the already reset state.
-#[cfg(target_os = "linux")]
 async fn isolated_reconnect_during_clear(handle: &DirectAgentHandle) {
     struct Paused(crate::hosts::terminal::ProcessRoot);
     impl Drop for Paused {
@@ -15644,9 +15632,17 @@ async fn isolated_reconnect_during_clear(handle: &DirectAgentHandle) {
     );
     let paused = Paused(adapter);
     until_core(handle, "stopped adapter", |_| {
-        std::fs::read_to_string(format!("/proc/{}/status", adapter.pid))
+        #[cfg(target_os = "linux")]
+        return std::fs::read_to_string(format!("/proc/{}/status", adapter.pid))
             .unwrap()
-            .contains("State:\tT")
+            .contains("State:\tT");
+        #[cfg(not(target_os = "linux"))]
+        std::process::Command::new("/bin/ps")
+            .args(["-o", "state=", "-p", &adapter.pid.to_string()])
+            .output()
+            .unwrap()
+            .stdout
+            .starts_with(b"T")
     })
     .await;
     handle

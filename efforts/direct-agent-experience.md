@@ -3369,9 +3369,13 @@ without losing the draft. A user should be able to finish without looking up doc
 Revisit distribution, licensing, compatible updates and the experience on remote hosts after the first delivery. Keep
 already running sessions working. This is independent of shared history.
 
-**Later milestone — Claude (Farhelm) on macOS session hosts.** Verify the direct Claude integration on a disposable Mac
-(local and SSH) and remove the Linux x86-64 host restriction once verified. Leave the premature first-use risk consent
-dialog on unsupported macOS hosts unchanged in the meantime, since macOS enablement is part of this effort.
+**Done — Claude (Farhelm) on macOS session hosts.** Checked 2027-01-01 on a disposable Apple silicon Mac (macOS 26.6.2,
+Claude Code 2.1.358, Agent SDK 0.3.358, Node.js from nvm) with a local stand-in for the model. The desktop app launched
+a session, ran a Write, then stopped and restarted it. The driver test passed both in the logged-in session and from a
+launchd Background job, which is how a remote Mac's supervisor runs. No SSH host was added through the app and no real
+account was used. A Background job can't read the login keychain, so a sign-in made at a remote Mac's screen doesn't
+reach Farhelm. The pane now says to sign in from a terminal tab. Homebrew's `claude-code` cask was 2.1.352 that day,
+below the minimum. Intel Macs and Linux arm64 stay unsupported.
 
 **Later milestone — track active main turn during subagent permission waits (Codex and Claude).** Currently, in both
 Codex (Farhelm) and Claude (Farhelm), when only a subagent awaits permission approval and no other subagent or outliving

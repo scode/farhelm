@@ -23,8 +23,8 @@ the test seams for starting hosts.
 
 - R-F5S2N: Test-seam builds start hosts from the launch shim program (or `SupervisorSeams::host_program`); a real
   `farhelm supervisor run` always starts them the shipped way.
-- R-4WXB4: The unit-test host initializer is registered on glibc Linux only; elsewhere host starts from unit tests are
-  refused, so those tests fail by name.
+- R-4WXB4: The unit-test host initializer is registered on glibc Linux and macOS only; elsewhere host starts from unit
+  tests are refused, so those tests fail by name.
 
 ## Rules
 
@@ -76,8 +76,8 @@ enforced_by: test:spawn.rs::the_host_program_is_the_running_executable, review
 ### R-4WXB4: The unit-test host program
 
 The loader initializer that lets the supervisor crate's unit test binary act as a host program
-(`crates/farhelm-supervisor/src/hosts/test_program.rs`) is registered on glibc Linux only. Elsewhere every host start
-from a unit test is refused (libtest rejects the arguments).
+(`crates/farhelm-supervisor/src/hosts/test_program.rs`) is registered on glibc Linux and macOS only. Elsewhere every
+host start from a unit test is refused (libtest rejects the arguments).
 
 Why: so tests that need a host fail by name rather than run on another kind of terminal.
 

@@ -711,7 +711,6 @@ pub(crate) mod tests {
     /// The service's login wrapper can select different programs from
     /// the supervisor's PATH. Restore the runtime before Load and
     /// inspect both writes to catch a second lookup or swapped paths.
-    #[cfg(target_os = "linux")]
     pub(crate) fn check_probed_start(blob: &[u8], root: &str, cli: &str) {
         use crate::direct_agent::restore_driver;
         use farhelm_proto::AgentKind;
@@ -4175,6 +4174,70 @@ Attached file path: "/folder/a \"quote\".png""#
                 Event::TurnFinished { .. }
             ]
         ));
+    }
+
+    /// Without a sign-in Claude answers with an error of its own and a
+    /// result that only says the model request failed. Found on a Mac,
+    /// where a remote host can't see a sign-in made at the Mac itself. The
+    /// advice ends with Restart, so this failed first turn must also leave
+    /// a conversation to restart. The events match what Claude Code 2.1.358
+    /// sent for a real prompt, after the adapter drops its error text.
+    ///
+    /// Specified: the error names the sign-in command before the turn
+    /// fails. The prompt is read, the conversation is confirmed and the
+    /// next prompt isn't held up.
+    #[farhelm_testtrace::test]
+    fn a_failed_sign_in_says_how_to_fix_it() {
+        use farhelm_proto::direct_agent::{DirectAgentOutput as Event, StopReason};
+        let (plan, mut q) = opening();
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        let session = q.session.clone();
+        let mut out = Effects::observed(40);
+        q.input(send("one"), 40, &mut out).unwrap();
+        let sent: Value = serde_json::from_slice(&out.outbound[0].bytes).unwrap();
+        assert!(q.view().conversation.is_none());
+
+        let refused = step(
+            &mut q,
+            &plan,
+            json!({"type":"event","event":{"type":"assistant","session_id":session,"uuid":"a",
+                "message_id":"m","user_message_uuid":sent["id"],
+                "error":"authentication_failed","blocks":[]}}),
+        );
+        assert!(
+            matches!(
+                refused.events.as_slice(),
+                [Event::Notice { kind: NoticeKind::Error, text }]
+                    if text.contains("claude auth login") && text.contains("API key")
+            ),
+            "{:?}",
+            refused.events
+        );
+        let ended = step(
+            &mut q,
+            &plan,
+            json!({"type":"event","event":{"type":"result","session_id":session,"uuid":"r",
+                "result_index":0,"queued_turn_count":0,"user_message_uuid":sent["id"],
+                "is_error":true,"subtype":"success","terminal_reason":"api_error"}}),
+        );
+        assert!(
+            matches!(
+                ended.events.last(),
+                Some(Event::TurnFinished {
+                    stop_reason: StopReason::Error,
+                    ..
+                })
+            ),
+            "{:?}",
+            ended.events
+        );
+        assert_eq!([refused.read_prompts, ended.read_prompts].concat(), ["one"]);
+        assert_eq!(q.view().conversation, Some(session));
+        assert!(q.available());
     }
 
     /// A child can report the same tool use ID. Only a notification

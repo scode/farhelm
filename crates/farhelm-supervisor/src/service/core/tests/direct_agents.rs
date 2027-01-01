@@ -34,7 +34,10 @@ const WAIT: Duration = Duration::from_secs(30);
 /// intent after installation must reach the host with the checked paths
 /// and deliver the instructions once, when opening the query. Sending
 /// them during readiness would disclose them even on a refused create.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 #[farhelm_testtrace::test]
 async fn claude_create_refuses_before_recording_a_session() {
     let state = StateDir::new();
@@ -204,7 +207,7 @@ async fn claude_create_refuses_before_recording_a_session() {
         )
     );
     let spec: crate::launch::LaunchSpec = serde_json::from_slice(&spec.unwrap()).unwrap();
-    let asset = state.path().join("integrations/claude/claude-v3.mjs");
+    let asset = cwd.join("integrations/claude/claude-v3.mjs");
     assert_eq!(spec.argv, ["node", "--", asset.to_str().unwrap()]);
 
     // Check the literal stored JSON. The host-specific path must never
@@ -227,7 +230,10 @@ async fn claude_create_refuses_before_recording_a_session() {
 /// recovered create runs the wrapper in the folder it actually acquired,
 /// exactly once across replay. Keep all probe output outside that folder
 /// so the fixture doesn't itself make the clone destination nonempty.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 #[farhelm_testtrace::test]
 async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
     use crate::service::status::entry_info;
@@ -406,7 +412,11 @@ async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
             )
             .unwrap();
             assert_eq!(spec.preparation.unwrap().cwd, checkout.preview.cwd);
-            let asset = state.path().join("integrations/claude/claude-v3.mjs");
+            let asset = state
+                .path()
+                .canonicalize()
+                .unwrap()
+                .join("integrations/claude/claude-v3.mjs");
             assert_eq!(
                 spec.argv,
                 [
@@ -486,7 +496,10 @@ async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
 /// home, so refusing it there broke a first launch (found in v0.49.0-rc.7).
 /// The adapter must be told which folder is home, since a wrapper can set
 /// `HOME` to another one.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 #[farhelm_testtrace::test]
 async fn claude_readiness_binds_the_wrapped_command() {
     use crate::direct_agent::checkpoint::tests::fixture_plan;
@@ -554,7 +567,8 @@ async fn claude_readiness_binds_the_wrapped_command() {
     let authorized = Some(prefix.as_slice());
     let reserved = ["{claude_adapter}".to_string()];
     let ambiguous = [reserved.to_vec(), plain.clone()].concat();
-    let asset = state.path().join("integrations/claude/claude-v3.mjs");
+    // The supervisor resolves its state folder, and /tmp is a link on macOS.
+    let asset = cwd.join("integrations/claude/claude-v3.mjs");
 
     // Use a valid command throughout. Even an alias still pointing at
     // the project would give the shell a path that could be redirected.
@@ -1774,7 +1788,9 @@ async fn a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone
     let state = StateDir::new();
     let sup = open_failed_start(&state).await;
     let name = crate::hosts::HostName::random().unwrap();
-    let socket = name.socket_in(&crate::hosts::agents_dir(state.path()));
+    // Reload resolves the state folder, and /tmp is a link on macOS.
+    let root = state.path().canonicalize().unwrap();
+    let socket = name.socket_in(&crate::hosts::agents_dir(&root));
     let row = failed_direct_row(&socket);
     sup.store.insert_session(row, None).await.unwrap();
     drop(sup);
@@ -3223,7 +3239,6 @@ async fn stored_unscoped_direct_session(
 }
 
 /// What a supervisor starts a Restart's new agent host from.
-#[cfg(target_os = "linux")]
 pub(super) struct RestartPrograms {
     /// Runs as the launch shim, so it is the new host's child: the agent.
     shim: PathBuf,
@@ -3231,7 +3246,6 @@ pub(super) struct RestartPrograms {
     host: PathBuf,
 }
 
-#[cfg(target_os = "linux")]
 impl RestartPrograms {
     /// Real agent hosts, started from this test binary, whose agent runs the
     /// sh script `agent`, whatever the shim's arguments say.
@@ -3245,7 +3259,6 @@ impl RestartPrograms {
 
 /// Write `script` as an executable sh program called `name` in `state`, and
 /// return its path.
-#[cfg(target_os = "linux")]
 pub(super) fn executable(state: &StateDir, name: &str, script: &str) -> PathBuf {
     let path = state.path().join(name);
     std::fs::write(&path, format!("#!/bin/sh\n{script}")).expect("write the program");
@@ -3365,26 +3378,26 @@ async fn stored_direct_session_from_row(
 /// original callback even if the user saw the same question again.
 /// Compact on both sides of Clear so a stale session ID or summary
 /// cannot stand in for the new conversation.
-#[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "only scripts/claude-host-proof/run.py --driver inside isolated Podman"]
+#[ignore = "only scripts/claude-host-proof, in isolated Podman or on a disposable Mac"]
 async fn isolated_claude_driver() {
     use crate::direct_agent::runtime::tests::{
         agent_host_info, isolated_after_reload, isolated_clear, isolated_compact,
         isolated_first_write,
     };
     assert_eq!(std::env::var("FH_PROOF_ISOLATED").as_deref(), Ok("1"));
+    let farhelm = PathBuf::from(std::env::var_os("FH_PROOF_FARHELM").unwrap());
     let programs = || SupervisorSeams {
-        host_program: Some("/farhelm".into()),
+        host_program: Some(farhelm.clone()),
         launch_shell: Some("/tmp/login".into()),
-        user_home: Some("/tmp/home".into()),
+        user_home: Some(std::env::var_os("HOME").unwrap().into()),
         scopes: Arc::new(crate::scope::ScopeManager::disabled()),
         ..Default::default()
     };
     if let Some(path) = std::env::var_os("FH_PROOF_STATE") {
         let sup = Supervisor::new_with_seams(
             std::path::Path::new(&path),
-            "/farhelm".into(),
+            farhelm.clone(),
             SupervisorTimeouts::default(),
             programs(),
         )
@@ -3413,7 +3426,13 @@ async fn isolated_claude_driver() {
                     prompt: Some("proof-one".into()),
                     extra_instructions: None,
                     named_start: None,
-                    cwd: "/tmp/project",
+                    // /tmp is itself a link on macOS. The helm sends the
+                    // resolved spelling, which is the only one accepted.
+                    cwd: Path::new("/tmp/project")
+                        .canonicalize()
+                        .unwrap()
+                        .to_str()
+                        .unwrap(),
                     github_checkout: None,
                     launch,
                     title: None,
@@ -3459,7 +3478,7 @@ async fn isolated_claude_driver() {
     let cli = isolated_cli(before.child_pid);
     let sup = Supervisor::new_with_seams(
         state.path(),
-        "/farhelm".into(),
+        farhelm.clone(),
         SupervisorTimeouts::default(),
         programs(),
     )
@@ -3566,20 +3585,23 @@ async fn isolated_claude_driver() {
     stop(3).await;
 }
 
-/// Pin the actual CLI across adoption and Stop. The process namespace
-/// belongs to this proof and only the staged CLI can have this image.
-#[cfg(target_os = "linux")]
+/// Pin the actual CLI across adoption and Stop. Nothing else
+/// may run this CLI image during the proof, which a container ensures on
+/// Linux. On a Mac the person running it has to close other sessions.
 fn isolated_cli(adapter: u32) -> crate::hosts::terminal::ProcessRoot {
-    let mut children = std::fs::read_dir("/proc").unwrap().filter_map(|entry| {
-        let entry = entry.ok()?;
-        let pid = entry.file_name().to_str()?.parse().ok()?;
-        let exe = std::fs::read_link(entry.path().join("exe")).ok()?;
-        if exe != Path::new("/stage/claude") {
+    let image = std::env::var_os("FH_PROOF_CLI").unwrap();
+    let image = Path::new(&image).canonicalize().unwrap();
+    let (table, _) = crate::procs::snapshot().unwrap();
+    let mut children = table.into_iter().filter_map(|(pid, (parent, start))| {
+        let running = crate::procs::process_image(pid).ok()?;
+        if running.path != image {
             return None;
         }
-        let (parent, start, state) = crate::procs::read_process(pid).unwrap()?;
         assert_eq!(parent, adapter);
-        assert_eq!(state, crate::procs::ProcessState::Running);
+        assert_eq!(
+            crate::procs::ProcessIdentity::read(pid),
+            Some(crate::procs::ProcessIdentity { pid, start })
+        );
         Some(crate::hosts::terminal::ProcessRoot { pid, start })
     });
     let cli = children.next().expect("the adapter has a live Claude CLI");
@@ -3588,7 +3610,6 @@ fn isolated_cli(adapter: u32) -> crate::hosts::terminal::ProcessRoot {
 }
 
 /// The runtime session `id`'s entry on `sup`'s session map holds.
-#[cfg(target_os = "linux")]
 async fn published_runtime(sup: &Supervisor, id: &str) -> DirectAgentHandle {
     sup.sessions.lock().await[id]
         .direct
@@ -9896,7 +9917,6 @@ pub(super) async fn reservation_outcome(
 
 /// A keyed create's reservation claim with intent key `key`, scoped to the
 /// session's lifetime as the helm's creates are.
-#[cfg(target_os = "linux")]
 pub(super) fn create_claim(key: &str) -> crate::store::IntentClaim {
     crate::store::IntentClaim {
         intent_key: key.to_string(),

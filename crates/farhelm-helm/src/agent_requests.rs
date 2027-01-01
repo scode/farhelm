@@ -17090,7 +17090,7 @@ mod tests {
             .expect("unsupported destinations must refuse without waiting for Allow");
             assert!(
                 matches!(&outcome, AgentOutcome::Err { message, .. }
-            if message.contains("Linux x86-64")),
+            if message.contains("Apple silicon Mac")),
                 "{outcome:?}"
             );
             assert!(h.state.approvals.list().is_empty());

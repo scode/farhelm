@@ -2015,8 +2015,10 @@ pub(super) fn require_restart_source(
 impl Supervisor {
     /// The hello and the last check before launch must agree even when
     /// the helm was built for another platform.
-    pub(in crate::service) const CLAUDE_DIRECT_SUPPORTED: bool =
-        cfg!(all(target_os = "linux", target_arch = "x86_64"));
+    pub(in crate::service) const CLAUDE_DIRECT_SUPPORTED: bool = cfg!(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+    ));
 
     /// A replay that already has an outcome never comes here. Keep the
     /// host path out of the stored launch so a retry that really starts
@@ -2032,10 +2034,7 @@ impl Supervisor {
         // before entering it. Check what we can without a folder first.
         if request.destination.is_fresh() {
             if !Self::CLAUDE_DIRECT_SUPPORTED {
-                return Err(
-                    "Claude (Farhelm) requires a Linux x86-64 host. Use terminal Claude here."
-                        .into(),
-                );
+                return Err(farhelm_proto::launch::CLAUDE_PLATFORM_REQUIRED.into());
             }
             Self::require_claude_trust(
                 request
@@ -2179,9 +2178,7 @@ impl Supervisor {
         // The supervisor runs on the session host. The desktop's platform
         // says nothing about which SDK and CLI the adapter would load.
         if !Self::CLAUDE_DIRECT_SUPPORTED {
-            return Err(
-                "Claude (Farhelm) requires a Linux x86-64 host. Use terminal Claude here.".into(),
-            );
+            return Err(farhelm_proto::launch::CLAUDE_PLATFORM_REQUIRED.into());
         }
         const COMMAND: &str =
             "The Claude (Farhelm) launch command doesn't match the selected settings.";

@@ -11,7 +11,7 @@ test bar in detail.
 - R-ZKG1R: The terminal host crate has a higher test bar than the rest of the workspace (real ptys, golden frames per
   protocol version, property tests, at least 95% line coverage, mutation testing).
 - R-JDG82: Tests start terminal hosts in separate processes because a host forks: the e2e suite from the built
-  `farhelm`, the supervisor's unit tests (glibc Linux) from a fresh invocation of their own test binary.
+  `farhelm`, the supervisor's unit tests (glibc Linux and macOS) from a fresh invocation of their own test binary.
 
 ## Rules
 
@@ -39,8 +39,8 @@ review
 
 ### R-JDG82: Tests start hosts in separate processes
 
-The Rust e2e suite starts hosts from the built `farhelm`. On glibc Linux, the supervisor crate's unit tests start them
-from a fresh invocation of their own test binary, before its test runner starts.
+The Rust e2e suite starts hosts from the built `farhelm`. On glibc Linux and macOS, the supervisor crate's unit tests
+start them from a fresh invocation of their own test binary, before its test runner starts.
 
 Why: a host forks.
 

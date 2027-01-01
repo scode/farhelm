@@ -417,7 +417,11 @@ async function expectFolderRefusal(f, cwd) {
 
 // A lossy decode would run a different npm. Leave both a replacement
 // spelling and a working fallback on PATH so neither can hide the error.
-test("readiness refuses an undecodable tool directory", { timeout: 5000 }, async (t) => {
+// The Mac's file system refuses to create such a name.
+test("readiness refuses an undecodable tool directory", {
+  timeout: 5000,
+  skip: process.platform === "darwin",
+}, async (t) => {
   const f = await fixture(t, async (root) => {
     const raw = Buffer.concat([Buffer.from(root + "/"), Buffer.from([255])]);
     const other = raw.toString("utf8");

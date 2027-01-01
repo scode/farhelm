@@ -1,7 +1,7 @@
 //! This crate's unit test binary as a terminal host and agent host program,
 //! so that its tests run their sessions in real hosts, as a shipped
 //! supervisor does, without a `farhelm` binary to start them from. glibc
-//! Linux only.
+//! Linux and macOS only.
 //!
 //! An agent host start (`<program> internal agent-host --socket <path>`)
 //! is answered the same way, through [`agent_host::main_entry`], which is
@@ -35,10 +35,10 @@
 //! and its first stage only reads the spec and reports on stderr and its
 //! readiness pipe.
 //!
-//! The initializer is registered for glibc Linux, whose loader passes
-//! `argc` and `argv` to initializers, and which is where these tests run.
-//! It is not registered anywhere else (musl calls initializers with no
-//! arguments; macOS's would be untested). There [`unit_test_host_program`]
+//! The initializer is registered for glibc Linux and macOS, whose loaders
+//! pass `argc` and `argv` to initializers. It is not registered anywhere
+//! else (musl calls initializers with no arguments). There
+//! [`unit_test_host_program`]
 //! still names the test binary, and every host start through it fails:
 //! libtest refuses `--socket` as an unknown option, which the spawn reports
 //! as a refused start, so a unit test that needs a host fails by name.
@@ -52,8 +52,9 @@ pub(crate) fn unit_test_host_program() -> PathBuf {
     std::env::current_exe().expect("the unit test binary's own path")
 }
 
-/// The loader initializer, registered on glibc Linux only (module docs).
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
+/// The loader initializer, registered on glibc Linux and macOS only (module
+/// docs).
+#[cfg(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
 mod entry {
     use std::ffi::{CStr, OsStr, OsString, c_char, c_int};
     use std::os::unix::ffi::OsStrExt as _;
@@ -66,12 +67,14 @@ mod entry {
     /// The same for an agent host.
     const AGENT_HOST_PREFIX: [&str; 3] = ["internal", "agent-host", "--socket"];
 
-    /// The initializer's signature, as glibc's loader calls it.
+    /// The initializer's signature, as glibc's loader calls it. macOS's dyld
+    /// passes a fourth argument, which the callee may leave undeclared.
     type Initializer = extern "C" fn(c_int, *const *const c_char, *const *const c_char);
 
     /// Registered with the loader, which calls it once before `main`.
     #[used]
-    #[unsafe(link_section = ".init_array")]
+    #[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]
+    #[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
     static ENTRY: Initializer = host_entry;
 
     /// Run as a host when the arguments are a host start, and return at once

@@ -13,6 +13,23 @@ const LIMIT: usize = 256;
 // Like Codex, leave room for the runtime to split a frame into appends.
 const STEP: u64 = 256;
 
+/// Claude reports a missing sign-in and a rejected key or token alike, so
+/// the advice has to cover both. An API endpoint set in Farhelm wins over
+/// any sign-in made on the host.
+///
+/// Claude keeps a Mac's sign-in in the login keychain. A remote Mac's
+/// supervisor is a launchd Background job, which can't read or write that
+/// keychain, so Claude working for someone at that Mac proves nothing. Our
+/// terminals run under the same limit as the session. Claude's docs say it
+/// saves the sign-in to a file when the keychain refuses, which we haven't
+/// checked with a real account. The supervisor can't tell whether its Mac
+/// is remote, so the text names the case.
+const SIGN_IN: &str = if cfg!(target_os = "macos") {
+    "Claude Code isn't signed in on this host, or its sign-in was rejected. Open a terminal tab, run claude auth login, then Restart this session. On a remote Mac, do this even if Claude already works when you use that Mac directly. If you use an API key or API endpoint, check that instead."
+} else {
+    "Claude Code isn't signed in on this host, or its sign-in was rejected. Open a terminal tab, run claude auth login, then Restart this session. If you use an API key or API endpoint, check that instead."
+};
+
 /// An opening with no text still occupies a position in completion
 /// order. A stop closes the delta channel but leaves that position.
 #[derive(Debug, Serialize, Deserialize)]
@@ -163,6 +180,11 @@ impl Replies {
                             self.complete(run, e, block, out)?;
                         }
                     }
+                }
+                // The result only calls this a failed model request. Name
+                // what the user can fix before it closes the turn.
+                if e["error"] == "authentication_failed" {
+                    out.notice(NoticeKind::Error, SIGN_IN.into());
                 }
                 if e["aborted"] == true {
                     self.finish(out);
