@@ -19,7 +19,14 @@ const COMPLETE_MS: u64 = 30 * 60_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Peer {
     Stable,
+    /// At least 0.180.0. Keep the spelling saved in format 17.
     V180,
+}
+
+/// Only the estimate depends on this floor. A prerelease of a later
+/// minor version already sorts above it, unlike a 0.180.0 prerelease.
+fn supports_estimate(version: &str) -> bool {
+    semver::Version::parse(version).is_ok_and(|v| v >= semver::Version::new(0, 180, 0))
 }
 
 /// Keep the responder evidence across clears. Goal evidence belongs to
@@ -89,7 +96,12 @@ impl State {
             return;
         }
         self.peer = Some(
-            if agent.split_ascii_whitespace().next() == Some("farhelm/0.180.0") {
+            if agent
+                .split_ascii_whitespace()
+                .next()
+                .and_then(|token| token.strip_prefix("farhelm/"))
+                .is_some_and(supports_estimate)
+            {
                 Peer::V180
             } else {
                 Peer::Stable
@@ -107,7 +119,7 @@ impl State {
             self.confirmed = resume;
             self.goal_inactive = !resume;
             if !resume && let Some(version) = thread.get("cliVersion") {
-                self.peer = Some(if version == "0.180.0" {
+                self.peer = Some(if version.as_str().is_some_and(supports_estimate) {
                     Peer::V180
                 } else {
                     Peer::Stable

@@ -5,8 +5,8 @@
 use super::*;
 use farhelm_proto::direct_agent::{ContextSource, ContextUsage};
 
-/// Start with an accepted user prompt and a real reading. Only a
-/// confirmed responder running the audited version can supply estimates.
+/// Start with an accepted user prompt and an ordinary reading. The
+/// fresh thread supplies the responder version under test.
 fn idle(version: &str) -> CodexDriver {
     let mut driver = opening();
     driver.settings.compact.initialize(&json!({
@@ -238,10 +238,47 @@ fn ambiguous_usage_never_supplies_an_estimate() {
         settle(&mut driver, "completed", CompactStatus::Succeeded);
         assert_eq!(driver.view().meta.context, None);
     }
-    let mut driver = inside_item("0.181.0");
-    observe(&mut driver, report());
-    settle(&mut driver, "completed", CompactStatus::Succeeded);
-    assert_eq!(driver.view().meta.context, None);
+}
+
+/// An update should keep the meter. Only a fresh thread can identify
+/// the responder independently of the handshake. On resume, even a
+/// plausible creator version must neither grant nor revoke estimates.
+#[test]
+fn estimates_use_the_live_responder_version() {
+    use super::super::compact::{Peer, State};
+
+    for (version, eligible) in [
+        ("0.179.9", false),
+        ("0.180.0-alpha.1", false),
+        ("", false),
+        ("0.180", false),
+        ("0.181.0junk", false),
+        ("0.180.0", true),
+        ("0.180.0+build", true),
+        ("0.180.1", true),
+        ("0.181.0-alpha.1", true),
+        ("0.181.0", true),
+        ("1.0.0", true),
+    ] {
+        let mut driver = inside_item(version);
+        observe(&mut driver, report());
+        settle(&mut driver, "completed", CompactStatus::Succeeded);
+        assert_eq!(
+            driver.view().meta.context.map(|c| c.source),
+            eligible.then_some(ContextSource::CodexEstimate),
+            "{version}"
+        );
+
+        let mut state = State::default();
+        state.initialize(&json!({
+            "userAgent":format!("farhelm/{version} (fixture) farhelm/1.0.0"),
+            "platformFamily":"unix", "platformOs":"linux"
+        }));
+        let creator = if eligible { "0.179.9" } else { "1.0.0" };
+        state.opened(&json!({"cliVersion":creator}), true);
+        let expected = if eligible { Peer::V180 } else { Peer::Stable };
+        assert_eq!(state.peer, Some(expected), "{version}");
+    }
 }
 
 /// A stale item, a lost boundary, a change of goal and a failed turn

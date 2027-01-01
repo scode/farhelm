@@ -13,6 +13,9 @@ cited rule; nothing here is a current rule.
 
 ## Manual compaction
 
+- 2027-01-01 (R-GB1W8) The maintainer approved estimates from Codex 0.180.0 and later so routine updates keep the
+  context meter. The same checks on event order and token counts still apply.
+
 - 2026-12-31 (R-KJKNC, R-ACCKR) The maintainer approved a separate built-in action and ongoing Claude context readings.
   A summary on the same Query can measure the effective window without another model turn. Literal prompts still use
   client_composed.

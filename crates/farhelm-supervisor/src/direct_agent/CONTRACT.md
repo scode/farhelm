@@ -772,15 +772,16 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-GB1W8: Codex keeps client and server IDs separate and fails on ambiguous messages or unanswered setup requests. Keep
   routine MCP startup quiet. Show failures once per attempt and root warnings safely. For unknown Codex root updates
   give one compatibility notice and log only a safe method identifier (detail). Claude's are only logged (R-A6JEC).
-  Except for one recomputed estimate during manual compaction (R-BED4Q), Codex accepts only a consistent latest-call
-  breakdown for the confirmed root's active turn and known effective model, as a display proxy (R-K9N6P, exclusions,
-  resets and recovery in detail). On ACP mark each non-text reply or thought part in place. Show one dim notice each for
-  unreadable tool IDs, non-text user messages and other unknown updates. Log distinct kinds as safe identifiers within
-  the diagnostic limit (detail). Show banners before the initialize reply as startup output and reset the warning count
-  on that reply. Unhandled requests are refused (except under a waiting request's ID, R-FW5K0), and non-protocol output
-  is noticed a few times then skipped, though a broken JSON line can count as lost output, which is always noticed, or
-  make later permission requests be cancelled (R-2G0T3; detail). Consume session info and usage quietly. Keep only valid
-  context for the current ready run, conversation and model (validation and resets in detail).
+  Except for one recomputed estimate during manual compaction on verified Codex 0.180.0 or later (R-BED4Q, exclusions in
+  detail), Codex accepts only a consistent latest-call breakdown for the confirmed root's active turn and known
+  effective model, as a display proxy (R-K9N6P, exclusions, resets and recovery in detail). On ACP mark each non-text
+  reply or thought part in place. Show one dim notice each for unreadable tool IDs, non-text user messages and other
+  unknown updates. Log distinct kinds as safe identifiers within the diagnostic limit (detail). Show banners before the
+  initialize reply as startup output and reset the warning count on that reply. Unhandled requests are refused (except
+  under a waiting request's ID, R-FW5K0), and non-protocol output is noticed a few times then skipped, though a broken
+  JSON line can count as lost output, which is always noticed, or make later permission requests be cancelled (R-2G0T3;
+  detail). Consume session info and usage quietly. Keep only valid context for the current ready run, conversation and
+  model (validation and resets in detail).
 - R-FW5K0: Claude root questions need unique texts and never take generic Allow (supported shapes in detail). Codex root
   forms require explicit submission and can be nonblocking. Refuse secret or ambiguous questions. On a connection that
   was offered ACP forms, hold each form of the open turn for the user and answer its request exactly once, in the
@@ -2537,9 +2538,9 @@ and reasoning already count toward those two fields. Accept decreases and window
 activity of its own (R-R1Z4Y).
 
 Stage a single recomputed estimate during a matching manual compaction item. Publish it only after that item and its
-dedicated root turn succeed. Drop it on any ambiguity. Require verified responder version 0.180.0 for this reading
-(R-K9N6P). Use a fresh thread's cliVersion or the responder version in initialize for display only. A resumed thread's
-creator version does not identify its responder.
+dedicated root turn succeed. Drop it on any ambiguity. Require verified responder version 0.180.0 or later (SemVer
+precedence) for this reading (R-K9N6P). Use a fresh thread's cliVersion or the responder version in initialize for
+display only. A resumed thread's creator version does not identify its responder.
 
 Require one report between item start and completion, on the same confirmed root, active turn, effective model and
 operation. Require positive signed 64-bit last.totalTokens within the same report's positive signed modelContextWindow
@@ -2617,6 +2618,7 @@ An unhandled request under the ID of one that still waits gets no refusal. It en
 
 enforced_by: test:claude/mod.rs::unknown_updates_are_only_logged,
 test:codex/tests/compact.rs::manual_compaction_publishes_one_verified_estimate,
+test:codex/tests/compact.rs::estimates_use_the_live_responder_version,
 test:codex/tests/compact.rs::ambiguous_usage_never_supplies_an_estimate,
 test:codex/tests/compact.rs::uncertain_compaction_never_publishes_staged_context,
 test:codex/tests/compact.rs::output_loss_invalidates_a_staged_compaction,

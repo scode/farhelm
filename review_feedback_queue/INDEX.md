@@ -6480,9 +6480,6 @@ consequences.
 - [`trailing-compact-timeout-summary.md`](trailing-compact-timeout-summary.md) — A reader implementing the summary could
   let the user send again while Codex may still be compacting.
 
-- [`trailing-compact-estimate-summary.md`](trailing-compact-estimate-summary.md) — The summary could lead a future
-  implementation to show context estimates for Codex versions whose accounting has not been verified.
-
 - [`trailing-compact-duplicate-request-test.md`](trailing-compact-duplicate-request-test.md) — The test can pass even if
   another viewer can start a new compaction while one is already running.
 
