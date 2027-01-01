@@ -21,10 +21,10 @@ public write.
 Rustup reads the pinned compiler from the checkout. Native Linux builders install musl-tools for SQLite. Mac builds
 produce both archives. Linux tests, Mac CLI tests and Mac desktop tests have separate runners. The privileged CentOS
 fixture and rootless Podman use test builds. Keep those machines separate from the ones supplying release bytes. Trust
-includes the runner providers and images, actions, apt repositories and pinned Rust inputs. Boat test jobs cap Cargo at
-three concurrent compilers after two cold builds lost rustc to SIGKILL. Boat large has eight vCPUs and 16 GB. If
-capacity is unavailable, future tags can switch to `ubuntu-latest` for x86 or `ubuntu-24.04-arm` for ARM. Existing tags
-keep their runner choices.
+includes the runner providers and images, actions, apt repositories and pinned Rust inputs. The Linux test job runs on
+`boat-xlarge` (32 GB) and caps Cargo at three concurrent compilers, because cold test builds lost rustc to SIGKILL on
+`boat-large` (16 GB) even with that cap. The x86 release build stays on `boat-large`. If capacity is unavailable, future
+tags can switch to `ubuntu-latest` for x86 or `ubuntu-24.04-arm` for ARM. Existing tags keep their runner choices.
 
 Assembly checks all four archives and runs the x86 CLI. Mac and ARM runners check their own CLI. The verdict requires
 all test and producer jobs, archive hashes and the candidate inventory. Only the publisher has write access. After
