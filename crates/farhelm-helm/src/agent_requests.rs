@@ -6252,10 +6252,12 @@ fn agent_session(
 
 /// The non-secret name for what is running in a session.
 ///
-/// Use the recorded integration kind's word, or [`CUSTOM_AGENT_LABEL`] when
-/// there is none. Both Grok launches use the same integration. Only a stored
-/// Grok Build selection or declaration can justify the newer word. A legacy
-/// row recording just the Grok kind keeps its original label.
+/// The recorded launch type takes precedence over the integration kind
+/// because several types share a kind (both Groks, the shells). Even in
+/// a dispute the type is safe to report (R-VE4WN).
+/// A legacy row has only the kind, so old Grok stays `grok`. An undeclared
+/// command, any custom agent and a row with neither type nor integration
+/// all read `custom`.
 ///
 /// The invocation is never consulted, and that is the whole design. See
 /// [`AgentSession::agent`] for why this label must not carry a credential:
@@ -6268,34 +6270,14 @@ fn agent_session(
 /// cannot leak anything, whatever the user typed.
 #[warn(clippy::wildcard_enum_match_arm)]
 fn agent_label(info: &farhelm_proto::SessionInfo) -> String {
-    use farhelm_proto::{AgentKind, LaunchHarness};
+    use farhelm_proto::AgentKind;
+    if let Some(harness) = info.launch.agent_type() {
+        return farhelm_proto::launcher::harness_word(harness);
+    }
     let label = match info.agent_kind {
-        AgentKind::Generic => CUSTOM_AGENT_LABEL,
-        AgentKind::Grok => match info.launch.agent_type() {
-            Some(LaunchHarness::GrokBuild) => "grok-build",
-            // A missing selection is normal for a legacy row. Even a peer
-            // sending inconsistent fields cannot imply the new choice.
-            None
-            | Some(
-                LaunchHarness::Grok
-                | LaunchHarness::Codex
-                | LaunchHarness::Claude
-                | LaunchHarness::Muse
-                | LaunchHarness::Cursor
-                | LaunchHarness::OpenCode
-                | LaunchHarness::Goose
-                | LaunchHarness::Pi
-                | LaunchHarness::Omp
-                | LaunchHarness::Antigravity
-                | LaunchHarness::AntigravityAcp
-                | LaunchHarness::ClaudeDirect
-                | LaunchHarness::CodexDirect
-                | LaunchHarness::Bash
-                | LaunchHarness::Zsh
-                | LaunchHarness::Custom,
-            ) => info.agent_kind.word(),
-        },
-        AgentKind::Claude
+        AgentKind::Generic => "custom",
+        AgentKind::Grok
+        | AgentKind::Claude
         | AgentKind::Codex
         | AgentKind::Goose
         | AgentKind::Pi
@@ -6309,10 +6291,6 @@ fn agent_label(info: &farhelm_proto::SessionInfo) -> String {
     };
     label.to_string()
 }
-
-/// The `agent` label for a session with no supported agent kind: a generic
-/// program, or a row from a supervisor too old to report a kind at all.
-const CUSTOM_AGENT_LABEL: &str = "custom";
 
 /// The status word a user sees for one session, or `""` for a session
 /// nothing has classified.
@@ -7306,64 +7284,125 @@ mod tests {
         assert!(!agent.to_string().contains("private-ssh-error"));
     }
 
-    /// Spec: a session's `agent` label is the supervisor-recorded agent
-    /// kind's word, or `custom`; the invocation never contributes a single
-    /// character.
-    ///
-    /// This is the fleet-wide label any attached session's credential can
-    /// read, so it is a redaction boundary. The two command-line shapes
-    /// pinned here are the ones that broke the old "first word's basename"
-    /// rule: a leading `NAME=secret` assignment surfaced the secret whole,
-    /// and every `env …` launch (including the helm's own composed Goose
-    /// launches) read as `env`.
-    #[farhelm_testtrace::test]
-    fn a_sessions_agent_is_its_agent_kind_or_custom() {
-        use farhelm_proto::AgentKind;
-
-        let raw = session_row(session_info("s1", SessionStatus::Running), "this machine");
-        assert_eq!(projected(&raw, 1, "s1").agent, "claude");
-        // A vendor name alone can't distinguish a terminal session
-        // from a conversation in the agent pane.
-        for (kind, word) in [
-            (AgentKind::ClaudeDirect, "claude-direct"),
-            (AgentKind::Codex, "codex"),
-            (AgentKind::CodexDirect, "codex-direct"),
-        ] {
-            let mut info = session_info("s1", SessionStatus::Running);
-            info.agent_kind = kind;
-            let row = session_row(info, "this machine");
-            assert_eq!(projected(&row, 1, "s1").agent, word);
+    /// Leave every option to the compiler unless the test needs a specific
+    /// choice or a snapshot that predates today's defaults.
+    fn selection(harness: farhelm_proto::LaunchHarness) -> farhelm_proto::LaunchSelection {
+        farhelm_proto::LaunchSelection {
+            harness,
+            custom_agent: None,
+            model: None,
+            effort: None,
+            permissions: None,
+            guarded_reviewer: None,
+            permission_flags: None,
+            wrapper_prefix: None,
+            container: None,
+            workspace_trust: None,
         }
+    }
 
-        let mut leading_secret = session_info(
-            "s2",
-            SessionStatus::Error {
-                detail: "exec failed".to_string(),
-                failed_run: None,
-                agent_ended: false,
-            },
-        );
-        leading_secret.invocation = "ANTHROPIC_API_KEY=sk-secret-value claude".to_string();
-        leading_secret.agent_kind = farhelm_proto::AgentKind::Generic;
-        let row = session_row(leading_secret, "this machine");
-        assert_eq!(
-            projected(&row, 1, "s1").agent,
-            "custom",
-            "a leading assignment must never reach this wire"
-        );
+    /// Derive both fields the supervisor supplies alongside the launch.
+    /// A hand-picked kind can hide a listing that ignores the launch.
+    fn saved_session(id: &str, launch: farhelm_proto::SessionLaunch) -> SessionInfo {
+        SessionInfo {
+            invocation: launch.display_command(),
+            agent_kind: launch.agent_kind(),
+            launch,
+            ..session(id, 1)
+        }
+    }
 
-        let mut composed_goose = session_info("s3", SessionStatus::Running);
-        composed_goose.invocation =
-            "env GOOSE_THINKING_EFFORT=high GOOSE_MODE=auto goose session".to_string();
-        composed_goose.agent_kind = farhelm_proto::AgentKind::Goose;
-        let row = session_row(composed_goose, "this machine");
-        assert_eq!(projected(&row, 1, "s1").agent, "goose");
+    /// A vendor name can't distinguish terminal and direct sessions, and
+    /// a generic integration would lose both shell choices and OpenCode.
+    /// Keep each launch's own word, even for a command declaring a retired type.
+    #[farhelm_testtrace::test]
+    fn session_labels_follow_the_recorded_agent_type() {
+        use farhelm_proto::LaunchHarness;
 
-        let mut unrecognized = session_info("s4", SessionStatus::Running);
-        unrecognized.invocation = "/opt/bin/my-tool --token abc123".to_string();
-        unrecognized.agent_kind = farhelm_proto::AgentKind::Generic;
-        let row = session_row(unrecognized, "this machine");
-        assert_eq!(projected(&row, 1, "s1").agent, "custom");
+        for (harness, word) in [
+            (LaunchHarness::Claude, "claude"),
+            (LaunchHarness::ClaudeDirect, "claude-direct"),
+            (LaunchHarness::Codex, "codex"),
+            (LaunchHarness::CodexDirect, "codex-direct"),
+            (LaunchHarness::Muse, "muse"),
+            (LaunchHarness::Goose, "goose"),
+            (LaunchHarness::Pi, "pi"),
+            (LaunchHarness::Omp, "omp"),
+            (LaunchHarness::Antigravity, "antigravity"),
+            (LaunchHarness::AntigravityAcp, "antigravity-acp"),
+            (LaunchHarness::OpenCode, "open_code"),
+            (LaunchHarness::Bash, "bash"),
+            (LaunchHarness::Zsh, "zsh"),
+            (LaunchHarness::GrokBuild, "grok-build"),
+        ] {
+            let launch = crate::launches::compile(selection(harness)).unwrap();
+            let row = session_row(saved_session("source", launch), "builder");
+            assert_eq!(projected(&row, 1, "asker").agent, word, "{harness:?}");
+        }
+        let row = session_row(retired_source("source", LaunchHarness::Cursor), "builder");
+        assert_eq!(projected(&row, 1, "asker").agent, "cursor");
+    }
+
+    /// Taking even the first word exposed a leading secret to other hosts
+    /// and called a wrapped agent `env`. Only a declaration or an older
+    /// session's stored integration can give a command a built-in label.
+    #[farhelm_testtrace::test]
+    fn session_labels_never_come_from_the_command_line() {
+        use farhelm_proto::{AgentKind, CommandLaunch, LaunchHarness, SessionLaunch};
+
+        let label = |launch| {
+            projected(
+                &session_row(saved_session("source", launch), "builder"),
+                1,
+                "asker",
+            )
+            .agent
+        };
+        let secret = "ANTHROPIC_API_KEY=sk-secret-value claude";
+        assert_eq!(label(SessionLaunch::plain_command(secret)), "custom");
+        let mut declared = CommandLaunch {
+            command: "env GOOSE_MODE=auto goose session {farhelm_args}".into(),
+            agent: Some(LaunchHarness::Goose),
+            custom_agent: None,
+            resume: None,
+            yolo: true,
+        };
+        assert_eq!(label(SessionLaunch::Command(declared.clone())), "goose");
+        declared.agent = Some(LaunchHarness::Custom);
+        declared.custom_agent = Some("goose".into());
+        assert_eq!(label(SessionLaunch::Command(declared)), "custom");
+        for (agent_kind, expected) in [
+            (AgentKind::Generic, "custom"),
+            (AgentKind::Claude, "claude"),
+        ] {
+            assert_eq!(
+                label(SessionLaunch::Legacy {
+                    invocation: secret.into(),
+                    agent_kind,
+                    resume_template: None,
+                }),
+                expected
+            );
+        }
+    }
+
+    /// A dispute leaves the agent type usable (R-VE4WN). Falling back
+    /// to the kind here would misidentify both.
+    #[farhelm_testtrace::test]
+    fn disputed_launches_keep_their_agent_labels() {
+        use farhelm_proto::{LaunchHarness, LaunchOrder};
+        for (harness, word) in [
+            (LaunchHarness::GrokBuild, "grok-build"),
+            (LaunchHarness::OpenCode, "open_code"),
+        ] {
+            let mut info = saved_session(
+                "source",
+                crate::launches::compile(selection(harness)).unwrap(),
+            );
+            info.launch_order = LaunchOrder::Disputed(Some(2));
+            let row = session_row(info, "builder");
+            assert_eq!(projected(&row, 1, "asker").agent, word);
+        }
     }
 
     /// An offline host can still have a pre-upgrade Resume offer. On both
@@ -14115,23 +14154,6 @@ mod tests {
         use farhelm_proto::launcher::TemplateFields;
         use farhelm_proto::{LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch};
 
-        /// Use today's compiler for the stored launch so each test controls exactly
-        /// which part of the snapshot no longer matches the current choices.
-        fn selection(harness: LaunchHarness) -> LaunchSelection {
-            LaunchSelection {
-                harness,
-                custom_agent: None,
-                model: None,
-                effort: None,
-                permissions: None,
-                guarded_reviewer: None,
-                permission_flags: None,
-                wrapper_prefix: None,
-                container: None,
-                workspace_trust: None,
-            }
-        }
-
         /// Resumption gives the registration two commands to pin at approval.
         fn registration() -> CustomAgent {
             CustomAgent {
@@ -14140,17 +14162,6 @@ mod tests {
                 command: "review-code-wrapper".into(),
                 supports_resumption: true,
                 supports_reporting: false,
-            }
-        }
-
-        /// Keep the host's listing internally consistent when changing the launch
-        /// without changing the session's identity or liveness.
-        fn source(launch: SessionLaunch) -> SessionInfo {
-            SessionInfo {
-                invocation: launch.display_command(),
-                agent_kind: launch.agent_kind(),
-                launch,
-                ..session("source", 2)
             }
         }
 
@@ -14209,11 +14220,14 @@ mod tests {
         /// choice. The remedy must work from the CLI and keep the same target.
         #[farhelm_testtrace::test]
         async fn agent_replace_requires_launch_flags_for_an_uncopyable_source() {
-            let legacy = source(SessionLaunch::Legacy {
-                invocation: "claude".into(),
-                agent_kind: farhelm_proto::AgentKind::Claude,
-                resume_template: None,
-            });
+            let legacy = saved_session(
+                "source",
+                SessionLaunch::Legacy {
+                    invocation: "claude".into(),
+                    agent_kind: farhelm_proto::AgentKind::Claude,
+                    resume_template: None,
+                },
+            );
             for (target, reason) in [
                 (legacy, "before launch kinds"),
                 (retired_source("source", LaunchHarness::Cursor), "Cursor"),
@@ -14253,7 +14267,7 @@ mod tests {
                     ..Default::default()
                 };
                 let message = refused_before_card(
-                    source(launch.clone()),
+                    saved_session("source", launch.clone()),
                     edits,
                     false,
                     ErrorKind::InvalidRequest,
@@ -14286,9 +14300,13 @@ mod tests {
                     prompt: Some("Review this change".into()),
                     ..Default::default()
                 };
-                let message =
-                    refused_before_card(source(launch), edits, false, ErrorKind::InvalidRequest)
-                        .await;
+                let message = refused_before_card(
+                    saved_session("source", launch),
+                    edits,
+                    false,
+                    ErrorKind::InvalidRequest,
+                )
+                .await;
                 assert!(message.contains("initial prompt"), "{message}");
             }
         }
@@ -14312,7 +14330,7 @@ mod tests {
                 launch
             );
             let message = refused_before_card(
-                source(launch),
+                saved_session("source", launch),
                 TemplateFields::default(),
                 true,
                 ErrorKind::Unauthorized,
@@ -14413,7 +14431,7 @@ mod tests {
                 .unwrap()
             };
             let original = goose(LaunchPermission::Approve);
-            let (h, local, seen) = fleet(source(original.clone())).await;
+            let (h, local, seen) = fleet(saved_session("source", original.clone())).await;
             let _gui = h.manager.ui_seat().hold();
             let (shown, task) = pending(&h, local, TemplateFields::default()).await;
             assert_eq!(shown, original);
@@ -14421,7 +14439,7 @@ mod tests {
             assert_ne!(shown, changed);
             h.fleet.edit(local, |script| {
                 assert_eq!(script.sessions[1].launch, original);
-                script.sessions[1] = source(changed);
+                script.sessions[1] = saved_session("source", changed);
             });
             assert_eq!(
                 answer_card(&h, "allow").await,
@@ -16971,7 +16989,7 @@ mod tests {
                 "start": ["cursor-agent", "--force", "{farhelm_args}"],
                 "resume": null
             }),
-            "custom",
+            "cursor",
         )
         .await;
     }

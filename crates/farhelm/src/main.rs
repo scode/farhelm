@@ -3130,6 +3130,9 @@ fn write_agent_listing(
         // 7: session IDs bind to their host entry, including caller.session_id;
         // host IDs are the entry UUID rather than the helm's integer row ID.
         // 8: agent discovery exposes built-in and custom launch choices.
+        // Within 8, session labels changed from `custom` to `open_code`,
+        // `bash`, `zsh` and `cursor` for those launch types. The manual
+        // never told agents to expect `custom` for them.
         // Spell out the default in this discovery view, where an agent needs
         // to know what a named template does. Persistence and write replies
         // still omit Base; changing their normalized shape would dirty editors.

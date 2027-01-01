@@ -54,8 +54,9 @@
 //!   sessions, OpenCode, Bash and Zsh all run as `AgentKind::Generic`.
 //!   Grok Build 2.x and old Grok share `AgentKind::Grok`. The stored
 //!   launch distinguishes the two for report admission, Restart and the
-//!   silent-hook warning. The helm's `agent_requests::agent_label` chooses
-//!   the closed-vocabulary label agents see in session listings.
+//!   silent-hook warning. See the helm's `agent_requests::agent_label`
+//!   (R-Y95TV) for how a listing distinguishes launches that share an
+//!   integration.
 //!   Muse shares Claude's positional capture and has its own screen reader
 //!   for work, rest, workspace trust, questions, shell approvals and the
 //!   model picker. `AgentKind::waiting_alert_support` in the proto crate

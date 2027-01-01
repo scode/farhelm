@@ -54,6 +54,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   rule's wording on 2026-12-25; source: triage outcome `agent-json-listings-print-raw-hidden-characters.md` and the
   `agent-commands-answer-cleanly` plan.
 
+- 2026-12-31 (R-7XYR0, R-RMDS0): In the planning answers for `agent-session-launch-settings`, the maintainer approved
+  changing `custom` to `open_code`, `bash`, `zsh` and `cursor` for those launches within JSON schema version 8. The
+  manual never taught agents to expect the old label for them.
+
 ## Hyphen-leading values
 
 - undated (R-T5BK9): before free-text values refused a separate hyphen-leading word, `host add dev --alias --tailscale`

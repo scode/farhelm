@@ -101,9 +101,9 @@ here add the command-line surface on top of them. Agents are taught this surface
   stays 8.
 - R-59EY3: Host rows carry an additive `tailscale` flag (schema stays 8); the table shows it as a last `TAILSCALE`
   column (`yes` or `no`), and `KIND` stays the host's kind.
-- R-7XYR0: A listed session's `agent` is its agent type's word (including `claude-direct`, `codex-direct` and
-  `antigravity-acp`) or `custom`, never a profile name. Unified Grok uses `grok-build`. Old Grok retains `grok`, which
-  new launches refuse.
+- R-7XYR0: A listed session's `agent` is its agent type's word (including `claude-direct`, `codex-direct`,
+  `antigravity-acp`, `open_code`, `bash` and `zsh`) or `custom` (R-Y95TV), never a profile name or a custom agent's ID.
+  Unified Grok uses `grok-build`. Old Grok retains `grok` and Cursor `cursor`, which new launches refuse.
 - R-NW1CY: A session row's `OFFER` is `resume` or the reason Restart cannot resume (spellings in detail), and never
   discloses the template, the captured conversation locator or a live-stop recommendation.
 - R-Q21HW: The sessions listing's restart offer has no `fresh_only` or `fallback_template` value; `resume` keeps its
@@ -331,7 +331,8 @@ The direct agents' session labels are `antigravity-acp` for Antigravity (Farhelm
 and `codex-direct` for Codex (Farhelm). Terminal Claude and Codex retain `claude` and `codex`. Use the same word for the
 session label and the corresponding `--agent` choice.
 
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_sessions_agent_is_its_agent_kind_or_custom,
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::session_labels_follow_the_recorded_agent_type,
+test:crates/farhelm-helm/src/agent_requests.rs::session_labels_never_come_from_the_command_line,
 test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::grok_generations_survive_adoption_without_permitting_old_launches,
 test:crates/farhelm-proto/src/lib.rs::agent_kind_restart_and_terminal_selector_vocabulary_json_shapes_are_pinned
 

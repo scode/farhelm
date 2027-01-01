@@ -1515,11 +1515,9 @@ pub struct SessionInfo {
     ///
     /// This is the supervisor's own classification, fixed at creation from
     /// the launch ([`SessionLaunch::agent_kind`]) and the same value that
-    /// drives hook injection and resume. It exists on the wire so a reader that must NOT look at
-    /// `invocation` still has a closed-vocabulary answer to "what is
-    /// running": `farhelm agent sessions`' fleet-wide `agent` label is built
-    /// from it (see [`AgentSession::agent`]) precisely because anything
-    /// derived from the command line can carry a credential.
+    /// drives hook injection and resume. Several launch types share a kind,
+    /// so this field alone can't distinguish their labels (R-Y95TV).
+    /// A reader never needs to inspect `invocation`, which can carry a credential.
     ///
     /// A sender that predates the field leaves it absent, which reads as
     /// `Generic`; a reader cannot tell that apart from a genuinely generic
@@ -2307,8 +2305,8 @@ crate::enum_with_all! {
         /// Experimental: Antigravity driven over the Agent Client Protocol. Its main surface is a direct-agent stream
         /// ([`AgentKind::stream_kind`]), and its conversation identity is the protocol's own session ID, captured
         /// when the session starts rather than reported by a hook. Its wire word is `antigravity-acp`, the same
-        /// as its launch harness's, so the sessions listing's `agent` column (this kind's word) is a word `--agent`
-        /// accepts (R-7XYR0).
+        /// as its launch harness's, so even a session with only the kind recorded has the same `agent` label
+        /// that `--agent` accepts (R-7XYR0).
         #[serde(rename = "antigravity-acp")]
         AntigravityAcp,
         /// Muse Code, with per-launch hooks and positional conversation capture.
@@ -3875,8 +3873,9 @@ pub struct AgentSession {
     pub host: Option<String>,
     pub title: String,
     pub cwd: String,
-    /// What is running, as a DELIBERATELY NON-SECRET label: the word for
-    /// the integrated agent kind the supervisor recorded, or `custom`.
+    /// The selected or declared agent type's wire word, falling back to
+    /// the recorded integration kind. Custom agents, undeclared commands
+    /// and legacy rows with no integration all read `custom`.
     /// Only an explicit unified Grok selection or declaration yields `grok-build`.
     /// A Grok kind on its own retains the old `grok` label.
     ///
@@ -10668,9 +10667,9 @@ mod tests {
     /// word, and a sender that predates the field (an older supervisor, or a
     /// row the helm cached before it existed) decodes as `generic`.
     ///
-    /// The fleet `agent` label falls back to `custom` for exactly that
-    /// reading, so the default is load-bearing: a missing field must neither
-    /// fail the decode (dropping the row) nor invent an integrated kind.
+    /// For a legacy row this default determines the fallback label
+    /// (R-Y95TV). A missing field must neither drop the row nor invent
+    /// an integrated kind.
     #[farhelm_testtrace::test]
     fn session_info_agent_kind_decodes_absent_as_generic_and_roundtrips() {
         let info = SessionInfo {
@@ -11458,7 +11457,8 @@ mod tests {
                 serde_json::to_value(kind).unwrap(),
                 serde_json::json!(expected)
             );
-            // The sessions listing prints `word()` (R-7XYR0), so it must be the serde spelling too.
+            // Without a recorded launch type the listing uses the integrated
+            // kind's `word()` (R-7XYR0), which must match its serde spelling.
             assert_eq!(kind.word(), expected);
             assert_eq!(
                 serde_json::from_value::<AgentKind>(serde_json::json!(expected)).unwrap(),

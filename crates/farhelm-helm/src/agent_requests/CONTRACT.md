@@ -86,8 +86,9 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
 - R-R1PFW: Agent discovery verbs answer from the helm's own listings, narrowed to what an agent can name and act on.
 - R-MTH87: The agent session listing is the UI's whole-fleet listing cut at `LIST_SESSIONS_CAP` and at 6 MiB (the only
   second cut in any listing path), with `truncated` set when either cuts.
-- R-Y95TV: The listing's per-session `agent` field is a closed-vocabulary label (agent kind, distinguished for Grok by
-  the recorded launch type, or `custom`). Nothing from the command line crosses to agents.
+- R-Y95TV: The listing's per-session `agent` field is a closed-vocabulary label: the recorded launch type's word, or
+  without one the integrated agent kind's word. It is `custom` for an undeclared command, any custom agent and a session
+  with neither. Nothing from the command line crosses to agents.
 - R-BHDF1: A template catalog too big for one 8 MiB agent reply (about 130 max-size templates) is unsupported; agent
   template listing may fail (known gap).
 - R-V03Z5: The agents listing is the built-in types then the helm's catalog in ID order, without configured commands;
@@ -367,15 +368,17 @@ test:crates/farhelm-helm/src/agent_requests.rs::a_fleet_past_the_row_cap_is_cut_
 
 ### R-Y95TV: The `agent` field is a closed vocabulary
 
-It is the word for the integrated agent kind the supervisor recorded for the session (carried on `SessionInfo`), or
-`custom` when there is none, and never text derived from the invocation. For Grok, use the stored selection or
-declaration to distinguish `grok-build` from `grok`. Only a recorded unified choice yields `grok-build`. Even the
-program's basename is not safe, since a leading `NAME=secret` assignment is the first word.
+`agent` is the word of the recorded launch type (the selection or a command's declaration), else of the integrated agent
+kind the supervisor recorded, and never text derived from the invocation. A disputed launch (R-86HKJ) keeps this word,
+since Restart with can't change the agent type (R-VE4WN). For Grok, only a recorded unified choice yields `grok-build`.
+Even the program's basename is not safe, since a leading `NAME=secret` assignment is the first word.
 
 Why: users put credentials in command lines, this listing is readable with any one attached session's credential, and
 its reader is a model that will quote what it read.
 
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_sessions_agent_is_its_agent_kind_or_custom,
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::session_labels_follow_the_recorded_agent_type,
+test:crates/farhelm-helm/src/agent_requests.rs::session_labels_never_come_from_the_command_line,
+test:crates/farhelm-helm/src/agent_requests.rs::disputed_launches_keep_their_agent_labels,
 test:crates/farhelm-helm/src/agent_requests.rs::grok_session_labels_and_offers_follow_the_recorded_launch
 
 ### R-BHDF1: Template catalogs past one frame

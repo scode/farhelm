@@ -25758,12 +25758,10 @@ pub(crate) mod tests {
     /// Spec: a reloaded session's `SessionInfo::agent_kind` is the kind its
     /// stored row recorded, not something re-derived from the invocation.
     ///
-    /// The helm builds the fleet-wide `agent` label from this field alone
-    /// (so that no command-line text can reach that label), which makes the
-    /// reload path the one that matters most: every session a supervisor
-    /// restart brings back is described by it. The invocation here is
-    /// deliberately one basename recognition would NOT call Claude, so only
-    /// the stored column can explain the answer.
+    /// This legacy row has no recorded agent type, so its label depends
+    /// on this field (R-Y95TV).
+    /// Nothing in the wrapper's basename identifies Claude, so only the
+    /// stored kind can explain the answer after a supervisor restart.
     #[farhelm_testtrace::test]
     async fn reload_reports_the_stored_agent_kind() {
         let state = StateDir::new();

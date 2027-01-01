@@ -82,6 +82,10 @@ together with the dormant helm path (R-H5FSH, R-JPYRV, R-4WWN3, R-04TZ5, R-VH0PT
   asking session. The delete fence the rule also described is R-MZC01's and stays; source: maintainer decision
   2026-12-23, planning of the `remove-session-parent-tracking` plan
 
+- 2026-12-31 (R-Y95TV): In the planning answers for `agent-session-launch-settings`, the maintainer chose the recorded
+  launch type for the agent label. The integration alone lost the distinction between OpenCode, Bash, Zsh and Cursor,
+  calling all four `custom`.
+
 retired: R-YMBBX
 
 ## New-environment approval cards

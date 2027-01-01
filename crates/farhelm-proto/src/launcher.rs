@@ -1225,9 +1225,9 @@ impl std::fmt::Display for TemplateRefusal {
     }
 }
 
-/// An agent type's protocol word (`claude`, `open_code`), as refusals name
-/// it: the spelling a template and the CLI's `--agent` use.
-fn harness_word(harness: LaunchHarness) -> String {
+/// An agent type's protocol word (`claude`, `open_code`). Session labels
+/// and template refusals use the same spelling as templates and `--agent`.
+pub fn harness_word(harness: LaunchHarness) -> String {
     match serde_json::to_value(harness) {
         Ok(serde_json::Value::String(word)) => word,
         _ => format!("{harness:?}"),

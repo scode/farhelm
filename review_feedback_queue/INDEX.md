@@ -1039,10 +1039,6 @@ consequences.
   reported itself blocked is Waiting in the app, but `farhelm agent sessions` lists it as idle or running with no hint,
   so an agent asked "which sessions need me?" leaves it out.
 
-- [`agent-list-calls-many-agents-custom.md`](agent-list-calls-many-agents-custom.md) — The agents' session list labels
-  OpenCode, Cursor, Bash, Zsh and every registered custom agent "custom", so an agent asked to act on "my OpenCode
-  session" cannot tell which one it is.
-
 - [`agent-container-launch-needs-podman-check.md`](agent-container-launch-needs-podman-check.md) — After a Farhelm
   restart, an agent's request for a container session is refused with "this host needs a Podman check; nothing was
   started" until the user opens New or Settings, which the message does not say.
