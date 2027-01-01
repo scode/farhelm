@@ -6,27 +6,49 @@ mod rss;
 use crate::harness::*;
 use farhelm_supervisor::hosts::{DEFAULT_JOURNAL_CAP, HostTerminal, Liveness};
 
-/// Sample just after an accepted checkpoint. The journal may grow between
-/// checkpoints even at steady state, so compare the same part of each cycle.
-async fn wait_for_checkpoint(host: &HostTerminal, minimum: u64) {
+/// What `fake-agent --script flood-memory` writes for each input byte after
+/// its warm-up (`flood_memory` in `farhelm-fixtures`, which this can't link).
+const FLOOD_BATCH: u64 = 1024 * 1024;
+
+/// Keep output coming, as fast as the supervisor processes it, until the host
+/// has accepted a checkpoint at or past `minimum`.
+///
+/// Sampling just after a checkpoint compares the same part of each cycle,
+/// since the journal may grow between checkpoints even at steady state.
+///
+/// Each batch is asked for only once the previous one is processed, so a slow
+/// machine takes longer but never falls behind. Nothing here limits the total
+/// time: it fails when one batch stops moving, or when output keeps moving
+/// without a checkpoint for twice the most a checkpoint ever waits for.
+async fn flood_until_checkpoint(h: &Harness, channel: u32, host: &HostTerminal, minimum: u64) {
     let mut status = host.subscribe();
-    tokio::time::timeout(
-        Duration::from_secs(40),
-        status.wait_for(|status| {
-            status
-                .checkpoint
-                .is_some_and(|checkpoint| checkpoint.offset >= minimum)
-        }),
-    )
-    .await
-    .unwrap_or_else(|_| {
-        let status = host.status();
-        panic!(
-            "host liveness {:?}, position {:?}, checkpoint {:?}; never checkpointed {minimum}",
-            status.liveness, status.position, status.checkpoint
+    while host
+        .status()
+        .checkpoint
+        .is_none_or(|checkpoint| checkpoint.offset < minimum)
+    {
+        let position = host.status().position.offset;
+        assert!(
+            position < minimum + DEFAULT_JOURNAL_CAP / 2,
+            "processed output up to {position} without a checkpoint at or past {minimum}: {:?}",
+            host.status().checkpoint
+        );
+        h.client.send_keys(channel, b"m".to_vec()).await;
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            status.wait_for(|status| status.position.offset >= position + FLOOD_BATCH),
         )
-    })
-    .expect("host runtime stays alive while producing checkpoints");
+        .await
+        .unwrap_or_else(|_| {
+            let status = host.status();
+            panic!(
+                "a batch of output stopped moving: host liveness {:?}, started at {position}, \
+                 now at {:?}, checkpoint {:?}",
+                status.liveness, status.position, status.checkpoint
+            )
+        })
+        .expect("host runtime stays alive while processing output");
+    }
 }
 
 /// A busy terminal must keep its host and supervisor memory bounded with a
@@ -34,12 +56,21 @@ async fn wait_for_checkpoint(host: &HostTerminal, minimum: u64) {
 /// journal's worth of new output and an accepted checkpoint. The extra
 /// output lets the emulator and host reuse storage before the baseline.
 ///
-/// The fixture's progress file and the runtime's journal position show
-/// actual output while the viewer is paused. Both exact process identities
-/// are sampled under nextest's all-slot reservation.
+/// The supervisor's position in the journal shows that output really passed
+/// through both processes while the viewer was paused. That position also
+/// paces the output, so the amount measured is the same on any machine. Both
+/// exact process identities are sampled under nextest's all-slot reservation.
 #[farhelm_testtrace::test]
 async fn memory_stays_flat_while_a_viewer_is_stalled() {
-    let h = harness().await;
+    // A viewer paused for a minute is normally detached (R-X59H1), and a slow
+    // machine needs longer than that to process this much output. Keep the
+    // stall for the whole measurement. Longer than nextest lets a test run,
+    // so it is never what ends this one. Other tests cover the detach.
+    let h = harness_with_timeouts(SupervisorTimeouts {
+        stall_detach: Duration::from_secs(600),
+        ..SupervisorTimeouts::default()
+    })
+    .await;
     let work = farhelm_teststate::tempdir().expect("working directory");
     let session = h
         .client
@@ -76,29 +107,18 @@ async fn memory_stays_flat_while_a_viewer_is_stalled() {
     );
 
     let journal_target = host.status().position.offset + DEFAULT_JOURNAL_CAP;
-    h.client.send_keys(channel, b"m".to_vec()).await;
-    wait_for_file(&work.path().join("flood-memory-started"), 20).await;
-    let progress = work.path().join("flood-memory-progress");
-    wait_for_file(&progress, 20).await;
-    wait_for_checkpoint(&host, journal_target).await;
+    flood_until_checkpoint(&h, channel, &host, journal_target).await;
     assert!(matches!(host.liveness(), Liveness::Running { .. }));
 
-    let records = || -> u64 {
-        std::fs::read_to_string(&progress)
-            .expect("read producer progress")
-            .parse()
-            .expect("progress contains a record count")
-    };
     let sampling_started = std::time::Instant::now();
     let sample = |index| {
-        let records = records();
         let status = host.status();
         let offset = status.position.offset;
         let host_rss = host_memory.bytes().expect("terminal host RSS");
         let supervisor_rss = own_memory.bytes().expect("supervisor RSS");
         let record = serde_json::json!({
             "sample": index, "elapsed_ms": sampling_started.elapsed().as_millis(),
-            "records": records, "journal_offset": offset,
+            "journal_offset": offset,
             "checkpoint_offset": status.checkpoint.map(|checkpoint| checkpoint.offset),
             "host_pid": host_memory.pid, "host_start_ticks": host_memory.start_time_ticks,
             "supervisor_pid": own_memory.pid, "supervisor_start_ticks": own_memory.start_time_ticks,
@@ -107,26 +127,23 @@ async fn memory_stays_flat_while_a_viewer_is_stalled() {
         });
         tracing::info!(sample = %record, "stalled viewer RSS sample");
         eprintln!("RSS_SAMPLE {record}");
-        (records, offset, host_rss, supervisor_rss)
+        (offset, host_rss, supervisor_rss)
     };
-    let (initial_records, initial_offset, host_baseline, supervisor_baseline) = sample(0);
+    let (initial_offset, host_baseline, supervisor_baseline) = sample(0);
     let (mut host_peak, mut supervisor_peak) = (host_baseline, supervisor_baseline);
     let mut sample_offset = initial_offset;
     for index in 1..=6 {
-        // Require two more MiB of output per sample so a slow scheduler
-        // cannot turn several observations into the same working set.
-        wait_for_checkpoint(&host, sample_offset + 2 * 1024 * 1024).await;
-        let (_, offset, host_rss, supervisor_rss) = sample(index);
+        // At least two more MiB per sample, so that no two samples observe
+        // the same working set.
+        flood_until_checkpoint(&h, channel, &host, sample_offset + 2 * 1024 * 1024).await;
+        let (offset, host_rss, supervisor_rss) = sample(index);
         sample_offset = offset;
         host_peak = host_peak.max(host_rss);
         supervisor_peak = supervisor_peak.max(supervisor_rss);
     }
-    let final_records = records();
-    let final_offset = host.status().position.offset;
     assert!(
-        final_records > initial_records && final_offset >= initial_offset + 8 * 1024 * 1024,
-        "not enough output during sampling: producer {initial_records} to {final_records} records, \
-         runtime {initial_offset} to {final_offset} bytes"
+        sample_offset >= initial_offset + 8 * 1024 * 1024,
+        "not enough output during sampling: {initial_offset} to {sample_offset} bytes"
     );
     const GROWTH_LIMIT: u64 = 8 * 1024 * 1024;
     let host_growth = host_peak - host_baseline;
@@ -140,7 +157,7 @@ async fn memory_stays_flat_while_a_viewer_is_stalled() {
         "supervisor RSS grew by {supervisor_growth} bytes"
     );
 
-    // The client has not drained this stream since the producer started.
+    // The client has not drained this stream since it paused.
     // A held pause leaves no buffered output despite the journal's advance.
     assert!(
         tokio::time::timeout(Duration::from_millis(100), stream.recv())
@@ -154,11 +171,4 @@ async fn memory_stays_flat_while_a_viewer_is_stalled() {
         matches!(resumed, Ok(Some(TermEvent::Data(bytes))) if !bytes.is_empty()),
         "the same viewer must receive output again after resuming"
     );
-
-    // The producer's out-of-band acknowledgement distinguishes our stop
-    // gate from its expiry without draining the remaining output backlog.
-    h.client.send_keys(channel, b"d".to_vec()).await;
-    let stopped = work.path().join("flood-memory-stopped");
-    wait_for_file(&stopped, 10).await;
-    assert_eq!(std::fs::read_to_string(stopped).unwrap(), "released");
 }
