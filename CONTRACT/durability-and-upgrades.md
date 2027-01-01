@@ -90,6 +90,8 @@ container and sandbox specifics are in the environments parts.
 - R-3YWFV: Supporting many historical data schemas and hardening every upgrade or downgrade path are not current design
   goals; revisit as the project matures.
 - R-FZ8NX: Compatibility of persisted data is decided per feature, separately from protocol compatibility.
+- R-DEZFA: A change to a record stored in a database that older builds can't read, or would misread, bumps that
+  database's schema version, even when it also bumps the protocol (disposable caches excepted, detail).
 - R-7J8AC: Deciding compatibility per feature is no blanket permission for destructive migrations or ordinary runtime
   data loss.
 - R-W79B6: During feature design, agents must alert the maintainer to potential loss of data or state before proceeding;
@@ -449,6 +451,23 @@ enforced_by: review
 
 Whether a build can use data an earlier build persisted is a separate question from protocol compatibility (R-HECB1),
 decided per feature. The upgrade floor governs which installed versions the update mechanics support (R-JPMV3).
+
+enforced_by: review
+
+### R-DEZFA: Stored records version with their database
+
+Some database columns hold JSON, often in the protocol's own types. The schema version is the only version those records
+have. Bump the schema of every database that stores the type when a change could make an older build fail on a record or
+misread it: a new tagged variant, a new field on a strictly decoded type, a new required field, or a new meaning for an
+existing value. This applies even if no table changes, and a protocol bump for the same change does not replace it
+(R-GHG95). A new optional field that an older build can ignore harmlessly needs no bump.
+
+No bump is needed for a disposable cache: older builds skip an entry they can't read, and losing it costs the user
+nothing because it is fetched again. The cached session list is one (R-W8FW7).
+
+Why: an older build refuses a protocol it doesn't know, but that doesn't stop it from opening a database whose schema
+number it does know. It would then fail on the record, and one unreadable notice fails the whole notice list. Refusing
+the database at startup is clearer.
 
 enforced_by: review
 
