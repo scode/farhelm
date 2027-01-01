@@ -221,7 +221,7 @@ Sizes are guesses from reading the code, and less reliable further down. The tot
 | # | Milestone                     | Visible to users                    | Risk        | PRs    |
 | - | ----------------------------- | ----------------------------------- | ----------- | ------ |
 | 1 | Pin down today's Restart      | nothing                             | low         | 1      |
-| 2 | Share Restart's second half   | nothing                             | medium-high | 1 or 2 |
+| 2 | Share Restart's second half   | nothing                             | medium-high | 2      |
 | 3 | Share Restart's first half    | nothing                             | high        | 2      |
 | 4 | Record when each agent began  | nothing                             | medium-high | 2 or 3 |
 | 5 | Build the new Replace, unused | nothing                             | medium      | 2      |
@@ -235,7 +235,8 @@ version can still require updating hosts, or rule out going back to an older rel
    match each step to the test that covers it. Record the comparison in a section of this brief, saying which
    differences are needed and which look accidental. Add tests for the gaps somebody could notice in the code that 2 and
    3 move. Record bugs, but don't fix them or write tests that lock them in. Many failure tests exist already, so start
-   from those. Afterwards: do the differences still support merging, and should any be fixed first?
+   from those. Afterwards: do the differences still support merging, and should any be fixed first? "After milestone 1"
+   has the answer.
 2. **Share Restart's second half,** from recording the new launch to publishing it and ending the old host, or undoing
    it. This is the main test of the whole idea. Afterwards: if the shared code is full of "if chat" and "if terminal",
    stop merging and rethink 3.
@@ -256,6 +257,21 @@ version can still require updating hosts, or rule out going back to an older rel
    Undelivered text has to be reachable when a chat replaced a chat, also when nobody had the session open. This plan
    carries the release note for the whole effort. Afterwards: should the TODO about closing the main agent tab be taken
    up? It names Replace deleting the session as an obstacle.
+
+### After milestone 1
+
+The comparison under "Findings" supports going on, and nothing has to be fixed first as long as today's outcomes are
+kept. That is the planner's reading of the findings and the report from 2027-01-01. The maintainer hasn't reviewed the
+report yet.
+
+- **Milestone 2 is two PRs,** first recording the launch and dealing with a failed start, then confirming, publishing
+  and replying. Each kind of agent keeps its own way to start, clean up and end a host, and its own evidence of what is
+  left. The shared code decides from that evidence whether an undo is safe.
+- **How a chat's old host is ended stays as it is.** The findings show code and rule disagreeing there (R-5S878). The
+  shared code calls each kind's own step and changes neither. Replace will end old hosts the same way, so settle it
+  before milestone 6.
+- **Milestone 3 is less certain than it looks.** Its two PRs are a guess. A chat closes its input before the stop, and a
+  terminal can still learn which conversation to resume while it stops. Estimate it again after milestone 2.
 
 ### Why this order
 
@@ -646,8 +662,8 @@ against a general abstraction over how hosts live and die.
 
 This effort goes further because Replace now needs the same sequence, a reason that effort didn't have. Its finding
 still holds. The shared code has to show that difference as a distinct outcome, and the tests from that effort have to
-keep passing unchanged. If milestone 2 can't manage that, the earlier conclusion was right, and this effort should stop
-or change course.
+keep passing with the same setup and the same facts asserted, even if a helper or type they use changes shape. If
+milestone 2 can't manage that, the earlier conclusion was right, and this effort should stop or change course.
 
 ## Open questions
 
@@ -656,6 +672,10 @@ or change course.
 - Restart refuses some sessions whose state is unknown, such as one whose agent's host can't be used (R-6EKEX). Today
   Replace asks and can then go ahead. With confirmations skipped it will no longer ask, so how does somebody replace
   such a session, short of deleting it? (6.)
+- A chat's Restart reconnects to its old host to end it, also when it already knows the process. R-5S878 allows that
+  only in narrower cases. Should the code or the rule change? (Before 6.)
+- After a failed start, should a chat show "stopped by user" as a terminal does? See "Differences to revisit". (Any
+  time.)
 - With session confirmations on, bulk Replace leaves out sessions whose agent may still be running (R-HEN3Y), because a
   failed removal would leave two sessions. It no longer could. Should it include them? (6.)
 - Can the switch be made in fewer, larger steps, or does one of the callers need its own PR? (6.)
