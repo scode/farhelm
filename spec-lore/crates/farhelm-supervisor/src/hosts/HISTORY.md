@@ -12,6 +12,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Agent hosts
 
+- 2027-01-01 (R-9K9QQ, R-KQHJK) A chat session can have terminal launch records even on a supervisor that skipped
+  terminal discovery. Looking up one such socket still requires the directory check. Either Restart can have to sweep
+  the other kind of host's child. A second connection could take over a different process, so keep the one used for the
+  pin until shutdown. Source is plan `tell-agents-apart`.
+
 - 2026-12-08 (R-9Q4QD, R-YQ6Q2, R-M3TA9, R-ZRHFN, R-R8SFF, R-R41GB): agent hosts got their own socket directory,
   `<state dir>/agents`, held to the rules of `hosts`, and `stop-terminal-hosts` kept its name and command line while it
   began stopping the hosts in both directories, which made exit 0 stronger as R-Y439T allows. Callers now run it when

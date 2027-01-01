@@ -236,9 +236,9 @@ struct ReclaimRecord {
     socket: PathBuf,
 }
 
-/// What the terminals on the session map hold, as the reclaim must leave it.
+/// What the supervisor holds, including terminals in the middle of Restart.
 pub(super) struct Held {
-    /// The socket file names of every terminal on the map: agent terminals
+    /// The socket file names of every held terminal: agent terminals
     /// and tabs, runtimes and placeholders alike. Never contacted.
     pub(super) sockets: HashSet<OsString>,
     /// The tab ids each session on the map holds in its cell, by session:
@@ -606,16 +606,20 @@ impl Supervisor {
         })
     }
 
-    /// The sockets and tabs the terminals on the session map hold (module
-    /// docs, "What is known, and what is an orphan"), with the host tabs of
-    /// every session a Restart has taken off the map for its window
-    /// ([`Supervisor::restarting_tabs`]). Before the bind no Restart can run,
-    /// so that map is empty at the reclaim; it is read anyway, so that a tab
-    /// a Restart holds can never look like an unknown one.
+    /// Identify every terminal a new connection would take over (R-K6QFQ).
+    /// At startup only the session map holds terminals. A chat Restart can
+    /// also race a terminal Restart. Include its tabs while off the map
+    /// and its old main socket even after the new one appears on the map.
     pub(super) async fn held_terminals(&self) -> Held {
         let sessions = self.sessions.lock().await;
         let mut held = Held {
-            sockets: HashSet::new(),
+            sockets: self
+                .restarting_rows
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .values()
+                .filter_map(|row| row.old_socket.clone())
+                .collect(),
             tabs: HashMap::new(),
         };
         // `sessions` before `restarting_tabs`, the struct's lock order.

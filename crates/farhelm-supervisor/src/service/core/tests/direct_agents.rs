@@ -9787,7 +9787,7 @@ fn the_continues_none_refusal_names_the_kept_conversation() {
 /// process's pid under a start identity it never had), as a launch's record
 /// reads once its host is up. Returns the record's path.
 #[cfg(target_os = "linux")]
-fn write_agent_launch_record(
+pub(super) fn write_agent_launch_record(
     state: &StateDir,
     id: &str,
     generation: i64,
@@ -9802,7 +9802,7 @@ fn write_agent_launch_record(
 
 /// [`write_agent_launch_record`] with `starter` as the launch's first stage.
 #[cfg(target_os = "linux")]
-fn write_agent_launch_record_from(
+pub(super) fn write_agent_launch_record_from(
     state: &StateDir,
     id: &str,
     generation: i64,
@@ -9948,7 +9948,7 @@ pub(super) fn create_claim(key: &str) -> crate::store::IntentClaim {
 /// Set the agent socket directory under `state` to `mode`, which the
 /// socket folder check refuses unless it is 0700 (R-9Q4QD).
 #[cfg(target_os = "linux")]
-fn set_agents_mode(state: &StateDir, mode: u32) {
+pub(super) fn set_agents_mode(state: &StateDir, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(
         crate::hosts::agents_dir(state.path()),
@@ -11682,8 +11682,11 @@ async fn live_failed_run(
 /// Start a real tab before reload so that the supervisor can either
 /// adopt it or find it already frozen. The child carries the shell's
 /// markers, the only sweep evidence available in the second case.
+/// A test that restarts the agent needs a UUID for the tab. The sweep
+/// ignores malformed tab markers, so a shell with just the session
+/// marker would be swept as a legacy agent.
 #[cfg(target_os = "linux")]
-async fn recorded_shell(
+pub(super) async fn recorded_shell(
     state: &StateDir,
     id: &str,
     tab_id: &str,
@@ -16571,7 +16574,7 @@ pub(super) fn running_first_stage() -> (KillOnDrop, crate::hosts::HostProcess) {
 /// An agent socket path in `state` that nothing serves, in a socket folder
 /// that passes its check.
 #[cfg(target_os = "linux")]
-fn unserved_agent_socket(state: &StateDir) -> PathBuf {
+pub(super) fn unserved_agent_socket(state: &StateDir) -> PathBuf {
     crate::hosts::ensure_agents_dir(state.path()).expect("the agent socket folder");
     crate::hosts::HostName::random()
         .unwrap()
@@ -16977,6 +16980,776 @@ async fn a_later_chat_of_another_agent_blocks_restart_but_not_confirmed_delete()
         served.abort();
     }
 }
+
+// ---- Chat sessions with terminal launches --------------------------------------
+
+/// The session's current kind says nothing about the records a restore
+/// left behind. Give each terminal launch the record its starter writes.
+#[cfg(target_os = "linux")]
+fn write_terminal_launch_record(
+    state: &StateDir,
+    id: &str,
+    generation: i64,
+    socket: &Path,
+    starter: crate::hosts::HostProcess,
+) -> PathBuf {
+    let record = super::super::host_launch::LaunchHostRecord {
+        socket: crate::hosts::HostName::parse(socket.file_name().unwrap().to_str().unwrap())
+            .unwrap(),
+        starter,
+    };
+    let artifacts = LaunchArtifacts::for_launch(state.path(), id, generation);
+    std::fs::create_dir_all(artifacts.host().parent().unwrap()).unwrap();
+    std::fs::write(artifacts.host(), record.encode()).unwrap();
+    artifacts.host().to_owned()
+}
+
+/// A chat-only database skips the terminal scan. The launch record
+/// must still keep both reloads from opening the old conversation, and
+/// only consent to stop the agent may take down either host.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_later_terminal_blocks_chat_restart_but_not_confirmed_delete() {
+    use super::host_terminals::{
+        AgentTerminal, assert_shows_unread_launch, ended_starter, store_row,
+    };
+    use crate::direct_agent::runtime::tests::{agent_host_ended, agent_host_in, agent_host_info};
+
+    for exited in [false, true] {
+        let state = StateDir::new();
+        let own = agent_host_in(state.path(), "s1", 0, SH_AGENT, launch(None)).await;
+        let later = AgentTerminal::start(&state, 1, "other", exited).await;
+        let current = write_agent_launch_record(&state, "s1", 0, &own);
+        let record = write_terminal_launch_record(&state, "s1", 1, &later.socket, ended_starter());
+        let mut row = confirmed_direct_row("s1", &own);
+        row.captured_conversation = Some("s1".into());
+        let stored = store_row(&state, row).await;
+        let sup = restarted_supervisor(&state).await;
+        let check = async || {
+            let entry = sup.sessions.lock().await["s1"].clone();
+            let shown = crate::service::status::entry_info(&entry);
+            assert!(entry.direct.is_none() && entry.terminal.is_none());
+            assert_eq!(shown.status, SessionStatus::Unknown);
+            assert!(shown.unknown_authoritative);
+            assert_eq!(sup.store.session("s1").await.unwrap().unwrap(), stored);
+            later.assert_running(true);
+            let info = agent_host_info(&own).await;
+            assert!(info.child_exit.is_none());
+            assert_eq!(info.input_accepted, 0);
+            assert!(current.exists() && record.exists());
+        };
+        check().await;
+        let served = serve_until_answering(&sup).await;
+        check().await;
+        assert_shows_unread_launch(&sup, &stored, "later terminal", "Another agent").await;
+        let error = sup
+            .restart_session("s1", true, None, None)
+            .await
+            .unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains("Another agent"), "{message}");
+        assert_eq!(
+            message.contains("may still be running"),
+            !exited,
+            "{message}"
+        );
+        check().await;
+        let reply = delete_reply(&sup, "s1", farhelm_proto::DeleteGuard::NoTabs).await;
+        assert!(
+            matches!(reply, ControlMsg::SessionDeleted { .. }),
+            "{reply:?}"
+        );
+        assert!(agent_host_ended(&own).await);
+        later.assert_running(false);
+        served.abort();
+    }
+}
+
+/// Undo keeps the launch number. The terminal record at that number
+/// must neither hide a chat at the saved address nor supply an address
+/// of its own. A live terminal blocks Restart in both cases. After it
+/// goes away, either Restart or Delete must work on the first attempt.
+/// A gone launch *after* the row also leaves the chat usable, but its
+/// number is taken. The new host has to start after it.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_chat_can_outlive_a_terminal_record_at_its_own_generation() {
+    use super::host_terminals::{AgentTerminal, ended_starter, store_row};
+    use crate::direct_agent::runtime::tests::{agent_host_ended, agent_host_in};
+    use farhelm_proto::DeleteGuard;
+
+    for addressed in [false, true] {
+        for (generation, live, restart) in [
+            (1, true, false),
+            (1, false, false),
+            (1, false, true),
+            (2, false, true),
+        ] {
+            let state = StateDir::new();
+            let id = uuid::Uuid::new_v4().to_string();
+            let mut row = direct_row(&id, 1);
+            row.captured_conversation = Some("s1".into());
+            let own = if addressed {
+                let socket = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(None)).await;
+                write_agent_launch_record(&state, &id, 0, &socket);
+                row.terminal_address = socket.file_name().unwrap().to_str().unwrap().into();
+                row.outcome = LastOutcome::Running;
+                Some(socket)
+            } else {
+                None
+            };
+            let terminal = if live {
+                Some(AgentTerminal::for_session(&state, &id, generation, "other", false).await)
+            } else {
+                None
+            };
+            let gone = crate::hosts::HostName::random()
+                .unwrap()
+                .socket_in(&crate::hosts::ensure_hosts_dir(state.path()).unwrap());
+            let socket = terminal.as_ref().map_or(&gone, |t| &t.socket);
+            let record =
+                write_terminal_launch_record(&state, &id, generation, socket, ended_starter());
+            let stored = store_row(&state, row).await;
+            let programs = RestartPrograms::running(&state, &resuming_agent());
+            let (sup, ops) = restarting_supervisor(&state, programs, FaultHooks::default()).await;
+            assert!(record.exists());
+            assert_eq!(sup.store.session(&id).await.unwrap().unwrap().generation, 1);
+            if let Some(own) = &own {
+                let runtime = published_runtime(&sup, &id).await;
+                assert_eq!(runtime.socket(), own.as_path());
+                until_caught_up(&runtime, "the saved chat").await;
+            } else if live {
+                let entry = sup.sessions.lock().await[&id].clone();
+                assert!(entry.direct.is_none() && entry.terminal.is_none());
+                let shown = crate::service::status::entry_info(&entry);
+                assert_eq!(shown.status, SessionStatus::Unknown);
+                assert!(shown.unknown_authoritative);
+                assert_eq!(sup.store.session(&id).await.unwrap().unwrap(), stored);
+                let denied = delete_reply(&sup, &id, DeleteGuard::AgentEnded).await;
+                assert!(matches!(denied, ControlMsg::Error { .. }), "{denied:?}");
+            }
+            if let Some(t) = &terminal {
+                t.assert_running(true);
+                let refused = sup
+                    .restart_session(&id, true, None, None)
+                    .await
+                    .unwrap_err();
+                assert!(
+                    format!("{refused:#}").contains("Another agent"),
+                    "{refused:#}"
+                );
+                assert!(!any_kill(&ops));
+                t.assert_running(true);
+                assert!(record.exists());
+            }
+            if restart {
+                sup.restart_session(&id, true, None, None).await.unwrap();
+                assert_eq!(
+                    sup.store.session(&id).await.unwrap().unwrap().generation,
+                    generation + 1
+                );
+                assert_resumed(&sup, &id, "s1").await;
+            } else {
+                let deleted = delete_reply(&sup, &id, DeleteGuard::NoTabs).await;
+                assert!(
+                    matches!(deleted, ControlMsg::SessionDeleted { .. }),
+                    "{deleted:?}"
+                );
+                if let Some(t) = terminal {
+                    t.assert_running(false);
+                }
+            }
+            assert!(!record.exists());
+            if let Some(own) = own {
+                assert!(agent_host_ended(&own).await);
+            }
+        }
+    }
+}
+
+/// A failed chat with no address may have no failed run the app can
+/// identify. Once the terminal at the same generation is gone, the
+/// listing must let the app delete the session as an ended agent.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_gone_terminal_leaves_a_failed_chat_deletable_as_ended() {
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut row = direct_row(&id, 1);
+    row.launch_scoped = false;
+    row.outcome = LastOutcome::Error {
+        detail: "the launch failed".into(),
+    };
+    plant_row(&state, row, None).await;
+    let gone = crate::hosts::HostName::random()
+        .unwrap()
+        .socket_in(&crate::hosts::ensure_hosts_dir(state.path()).unwrap());
+    let record = write_terminal_launch_record(
+        &state,
+        &id,
+        1,
+        &gone,
+        super::host_terminals::ended_starter(),
+    );
+    assert!(record.exists() && !gone.exists());
+    let sup = restarted_supervisor(&state).await;
+    let entry = sup.sessions.lock().await[&id].clone();
+    let shown = crate::service::status::entry_info(&entry);
+    assert!(
+        matches!(
+            shown.status,
+            SessionStatus::Error {
+                agent_ended: true,
+                ..
+            }
+        ),
+        "{shown:?}"
+    );
+    let reply = delete_reply(&sup, &id, farhelm_proto::DeleteGuard::for_session(&shown)).await;
+    assert!(
+        matches!(reply, ControlMsg::SessionDeleted { .. }),
+        "{reply:?}"
+    );
+    assert!(!record.exists());
+}
+
+/// A terminal whose connection count can distinguish leaving a socket
+/// alone from briefly displacing the runtime and letting it reconnect.
+#[cfg(target_os = "linux")]
+fn terminal_probe(
+    state: &StateDir,
+    id: &str,
+    role: crate::hosts::HostRole,
+) -> crate::hosts::terminal::test_host::TestHost {
+    use crate::hosts::{
+        HostName, HostTag, ensure_hosts_dir, terminal::test_host::start_test_host_at,
+    };
+    let tag = HostTag {
+        session_id: id.into(),
+        created_ns: 1,
+        role,
+    };
+    let socket = HostName::random()
+        .unwrap()
+        .socket_in(&ensure_hosts_dir(state.path()).unwrap());
+    start_test_host_at(&socket, tag.encode().unwrap(), false)
+}
+
+/// Startup has to exclude the terminals it just adopted as well as
+/// those already on the map when serve reloads. A terminal record
+/// under the chat's name must not cost a different session its
+/// connection in either pass.
+/// The same holds for a tab, including one in the chat itself.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_chat_record_cannot_displace_an_adopted_terminal_or_tab() {
+    use super::host_terminals::{ended_starter, host_row};
+    use crate::hosts::HostRole;
+
+    for tab in [false, true] {
+        let state = StateDir::new();
+        let mut row = direct_row("s1", 0);
+        row.launch_scoped = false;
+        row.captured_conversation = Some("s1".into());
+        plant_row(&state, row, None).await;
+        let host = if tab {
+            terminal_probe(
+                &state,
+                "s1",
+                HostRole::Tab {
+                    number: None,
+                    tab_id: "t1".into(),
+                    scoped: false,
+                },
+            )
+        } else {
+            terminal_probe(
+                &state,
+                "other",
+                HostRole::Agent {
+                    generation: 0,
+                    agent_instance: None,
+                },
+            )
+        };
+        if !tab {
+            plant_row(&state, host_row("other", host.socket()), None).await;
+        }
+        let record = write_terminal_launch_record(&state, "s1", 1, host.socket(), ended_starter());
+        if tab {
+            // Tabs are adopted after the chat lookup in the constructor.
+            // Give that pass just the tab's record. It is the second
+            // lookup that could steal an already held socket.
+            let path = crate::launch::tab_host_record_path(state.path(), "s1", "t1");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::rename(&record, path).unwrap();
+        }
+        let before = host.connections();
+        let sup = restarted_supervisor(&state).await;
+        if tab {
+            write_terminal_launch_record(&state, "s1", 1, host.socket(), ended_starter());
+        }
+        let still_connected = async || {
+            let held = if tab {
+                sup.tab_host_for_test("s1", "t1").await.unwrap()
+            } else {
+                sup.sessions.lock().await["other"].terminal.clone().unwrap()
+            };
+            assert_eq!(held.socket(), host.socket());
+            assert_eq!(held.live_root().unwrap().unwrap().pid, host.child_pid());
+            assert_eq!(
+                host.connections(),
+                before + 1,
+                "only the adoption connected"
+            );
+            assert!(record.exists());
+        };
+        still_connected().await;
+        let served = serve_until_answering(&sup).await;
+        still_connected().await;
+        let error = sup
+            .restart_session("s1", true, None, None)
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("the recorded terminal is still in use"),
+            "{error:#}"
+        );
+        still_connected().await;
+        served.abort();
+        host.close().await;
+    }
+}
+
+/// A chat record naming another session's earlier terminal must leave
+/// the scan's connection intact until reload can decide whether to end
+/// that host. Counting connections catches even a brief takeover.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_chat_record_cannot_displace_an_earlier_terminal_kept_by_the_scan() {
+    use super::host_terminals::{ended_starter, host_row};
+    use crate::hosts::HostRole;
+
+    let state = StateDir::new();
+    let setup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let mut chat = direct_row("chat", 0);
+    chat.launch_scoped = false;
+    setup.store.insert_session(chat, None).await.unwrap();
+    let host = terminal_probe(
+        &state,
+        "other",
+        HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
+    );
+    // Leave the earlier terminal without its own record, so reload
+    // cannot adopt it. An unconfirmed new launch keeps it from being
+    // shut down, so the test host never needs a signal fallback.
+    let mut row = host_row("other", host.socket());
+    row.generation = 1;
+    row.terminal_address.clear();
+    row.outcome = LastOutcome::Launching;
+    setup.store.insert_session(row, None).await.unwrap();
+    drop(setup);
+    let starter = ended_starter();
+    assert_eq!(starter.is_running(), Ok(false));
+    let record = write_terminal_launch_record(&state, "chat", 0, host.socket(), starter);
+    assert!(record.exists() && host.socket().exists());
+    let before = host.connections();
+
+    let sup = restarted_supervisor(&state).await;
+    {
+        let sessions = sup.sessions.lock().await;
+        assert!(sessions["other"].terminal.is_none());
+        assert!(sessions["chat"].run.recovery.unreadable());
+    }
+    assert_eq!(host.connections(), before + 1, "only the scan connected");
+    host.close().await;
+}
+
+/// The old terminal still owns its socket while Restart has the entry
+/// off the map. A chat's stray record mustn't take that connection.
+/// Force the new host's start to fail so that undo has to republish
+/// the original terminal.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn chat_restart_spares_the_terminal_another_restart_keeps_for_undo() {
+    use super::host_terminals::{ended_starter, host_row, wait_for};
+    use crate::hosts::{HostRole, Liveness};
+    use tokio::sync::Notify;
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let host = terminal_probe(
+        &state,
+        &id,
+        HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
+    );
+    let mut terminal = host_row(&id, host.socket());
+    terminal.captured_conversation = Some("s1".into());
+    terminal.launch = SessionLaunch::Legacy {
+        invocation: "agent".into(),
+        agent_kind: AgentKind::Claude,
+        resume_template: Some(vec!["agent".into(), "{conversation}".into()]),
+    };
+    let mut chat = direct_row("chat", 1);
+    chat.captured_conversation = Some("s1".into());
+    chat.launch_scoped = false;
+    plant_row(&state, chat, None).await;
+    plant_row(&state, terminal, None).await;
+
+    let reached = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let mut seams = scopeless_seams();
+    let (program, starts) = refusable_host_program(&state);
+    starts.refuse();
+    seams.host_program = Some(program);
+    seams.faults.restart_window_gate = Some(Arc::new({
+        let (reached, release) = (reached.clone(), release.clone());
+        move || {
+            let (reached, release) = (reached.clone(), release.clone());
+            Box::pin(async move {
+                reached.notify_one();
+                release.notified().await;
+            })
+        }
+    }));
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        dummy_exe(),
+        SupervisorTimeouts::default(),
+        seams,
+    )
+    .await
+    .unwrap();
+    let original = sup.agent_host_for_test(&id).await.unwrap();
+    assert_eq!(original.socket(), host.socket());
+    host.exit(0);
+    wait_for(&original, "the terminal agent's exit", |held| {
+        matches!(held.liveness(), Liveness::Exited { .. })
+    })
+    .await;
+    let record = write_terminal_launch_record(&state, "chat", 0, host.socket(), ended_starter());
+    let connections = host.connections();
+    assert_eq!(connections, 1);
+
+    let restart = sup.restart_session(&id, true, None, None);
+    tokio::pin!(restart);
+    tokio::time::timeout(WAIT, async {
+        tokio::select! {
+            () = reached.notified() => {}
+            done = &mut restart => panic!("Restart ended before taking the terminal off the map: {done:?}"),
+        }
+    }).await.expect("the terminal Restart reaches its window");
+    assert!(!sup.sessions.lock().await.contains_key(&id));
+    let refused = tokio::time::timeout(WAIT, sup.restart_session("chat", true, None, None))
+        .await
+        .expect("the chat Restart runs while the terminal Restart waits")
+        .unwrap_err();
+    assert_eq!(
+        host.connections(),
+        connections,
+        "even checking the tag would take the terminal over"
+    );
+    assert!(
+        format!("{refused:#}").contains("the recorded terminal is still in use"),
+        "{refused:#}"
+    );
+    assert!(record.exists());
+    release.notify_one();
+    tokio::time::timeout(WAIT, restart)
+        .await
+        .expect("the terminal Restart finishes")
+        .expect_err("the replacement host refused to start");
+    assert_eq!(sup.agent_host_for_test(&id).await.unwrap(), original);
+    assert_eq!(host.connections(), connections);
+    host.close().await;
+}
+
+/// The terminal stand-in acknowledges Shutdown but keeps listening
+/// in the test process. Its command line doesn't name the socket, so
+/// the verified signal can't end it either. A chat Restart must keep
+/// the record and refuse even after sweeping the agent successfully.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn chat_restart_keeps_a_terminal_record_until_the_host_ends() {
+    use super::host_terminals::ended_starter;
+    use crate::hosts::{HostProcess, HostRole};
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut chat = direct_row(&id, 1);
+    chat.captured_conversation = Some("s1".into());
+    plant_row(&state, chat, None).await;
+    let host = terminal_probe(
+        &state,
+        &id,
+        HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
+    );
+    let record = write_terminal_launch_record(&state, &id, 0, host.socket(), ended_starter());
+    let programs = RestartPrograms::running(&state, &resuming_agent());
+    let (sup, _) = restarting_supervisor(&state, programs, FaultHooks::default()).await;
+    let child = HostProcess::current(host.child_pid()).unwrap();
+    assert!(!host.shutdown_seen() && record.exists());
+    let refused = sup
+        .restart_session(&id, true, None, None)
+        .await
+        .unwrap_err();
+    assert!(host.shutdown_seen(), "{refused:#}");
+    assert_eq!(child.is_running(), Ok(false));
+    assert!(
+        format!("{refused:#}").contains("couldn't confirm"),
+        "{refused:#}"
+    );
+    assert!(record.exists());
+    assert_eq!(sup.store.session(&id).await.unwrap().unwrap().generation, 1);
+    host.close().await;
+    sup.restart_session(&id, true, None, None).await.unwrap();
+    assert!(!record.exists());
+    assert_resumed(&sup, &id, "s1").await;
+}
+
+/// Merely checking the folder on connect is too late. Settling the
+/// first record can signal the starter before the connection attempt.
+/// Include a second record with a finished starter so that the live
+/// starter can't by itself explain why startup skipped both sockets.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_refused_terminal_directory_blocks_chat_restart_and_delete() {
+    use super::host_terminals::{ended_starter, store_row};
+    use crate::hosts::{HostProcess, HostRole};
+    use std::os::unix::fs::PermissionsExt;
+
+    let state = StateDir::new();
+    let mut row = confirmed_direct_row("s1", &unserved_agent_socket(&state));
+    row.captured_conversation = Some("s1".into());
+    let stored = store_row(&state, row).await;
+    let (_child, starter) = running_first_stage();
+    let first = terminal_probe(
+        &state,
+        "s1",
+        HostRole::Agent {
+            generation: 1,
+            agent_instance: None,
+        },
+    );
+    let later = terminal_probe(
+        &state,
+        "s1",
+        HostRole::Agent {
+            generation: 2,
+            agent_instance: None,
+        },
+    );
+    let records = [
+        write_terminal_launch_record(&state, "s1", 1, first.socket(), starter),
+        write_terminal_launch_record(&state, "s1", 2, later.socket(), ended_starter()),
+    ];
+    let children = [&first, &later].map(|h| HostProcess::current(h.child_pid()).unwrap());
+    let folder = crate::hosts::hosts_dir(state.path());
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(crate::hosts::existing_hosts_dir(state.path()).is_err());
+    let untouched = || {
+        assert_eq!(starter.is_running(), Ok(true));
+        for child in children {
+            assert_eq!(child.is_running(), Ok(true));
+        }
+        assert_eq!((first.connections(), later.connections()), (0, 0));
+        assert!(records.iter().all(|r| r.exists()));
+    };
+    untouched();
+    let sup = restarted_supervisor(&state).await;
+    let entry = sup.sessions.lock().await["s1"].clone();
+    assert!(entry.direct.is_none());
+    let shown = crate::service::status::entry_info(&entry);
+    assert_eq!(shown.status, SessionStatus::Unknown);
+    assert!(shown.unknown_authoritative);
+    untouched();
+    let error = sup
+        .restart_session("s1", true, None, None)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("0700"), "{error:#}");
+    untouched();
+    let reply = delete_reply(&sup, "s1", farhelm_proto::DeleteGuard::Unconditional).await;
+    assert!(matches!(reply, ControlMsg::Error { .. }), "{reply:?}");
+    assert_eq!(sup.store.session("s1").await.unwrap().unwrap(), stored);
+    untouched();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    first.close().await;
+    later.close().await;
+}
+
+/// Restart and Delete must name the truncated terminal record the user
+/// needs to investigate. Discarding it could leave its agent running.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_damaged_terminal_record_blocks_chat_restart_and_delete() {
+    let state = StateDir::new();
+    let stored = stored_direct_session(&state, launch(None), Some("s1")).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until_caught_up(&runtime, "the current chat").await;
+    let launch = LaunchArtifacts::for_launch(state.path(), &stored.id, 0);
+    std::fs::create_dir_all(launch.host().parent().unwrap()).unwrap();
+    let damaged = "farhelm launch host 1\nsocket abcd2345\n";
+    std::fs::write(launch.host(), damaged).unwrap();
+    let watch = LinkWatch::start(&runtime);
+    let error = stored
+        .sup
+        .restart_session(&stored.id, true, None, None)
+        .await
+        .unwrap_err();
+    let refused = error.downcast_ref::<RequestError>().unwrap();
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(
+        refused.message.contains("still running"),
+        "{}",
+        refused.message
+    );
+    super::host_terminals::assert_delete_advice(&refused.message, true);
+    let deleted = delete_reply(
+        &stored.sup,
+        &stored.id,
+        farhelm_proto::DeleteGuard::Unconditional,
+    )
+    .await;
+    let ControlMsg::Error {
+        kind: ErrorKind::DeleteNeedsForce,
+        message,
+        ..
+    } = deleted
+    else {
+        panic!("expected a refusal naming the damaged record: {deleted:?}");
+    };
+    for reason in [&refused.message, &message] {
+        assert!(reason.contains(launch.host().to_str().unwrap()), "{reason}");
+    }
+    assert_eq!(std::fs::read_to_string(launch.host()).unwrap(), damaged);
+    assert!(!any_kill(&stored.scope_ops));
+    watch
+        .assert_stayed_connected("the current chat keeps its connection")
+        .await;
+    runtime.close();
+    stored
+        .sup
+        .end_agent_host(runtime.socket(), &stored.id)
+        .await
+        .unwrap();
+}
+
+/// Checking one launch gives no permission to end it yet. A different
+/// launch at the next socket or a host that can't report its tag must
+/// leave both agents running and neither scope signalled.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn chat_restart_checks_all_terminal_hosts_before_retiring_any() {
+    use super::host_terminals::{AgentTerminal, ended_starter};
+    for frozen in [false, true] {
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut row = direct_row(&id, 3);
+        row.captured_conversation = Some("s1".into());
+        plant_row(&state, row, None).await;
+        let first = AgentTerminal::for_session(&state, &id, 0, "previous", false).await;
+        let next =
+            AgentTerminal::for_session(&state, &id, if frozen { 1 } else { 2 }, "other", false)
+                .await;
+        let records = [
+            write_terminal_launch_record(&state, &id, 0, &first.socket, ended_starter()),
+            write_terminal_launch_record(&state, &id, 1, &next.socket, ended_starter()),
+        ];
+        let programs = RestartPrograms::running(&state, &resuming_agent());
+        let (sup, ops) = restarting_supervisor(&state, programs, FaultHooks::default()).await;
+        first.assert_running(true);
+        next.assert_running(true);
+        let _held = if frozen {
+            Some(HeldStopped::stop(next.host.pid).await)
+        } else {
+            None
+        };
+        let error = sup
+            .restart_session(&id, true, None, None)
+            .await
+            .unwrap_err();
+        let reason = if frozen {
+            "may still be running"
+        } else {
+            "another process from this session"
+        };
+        assert!(format!("{error:#}").contains(reason), "{error:#}");
+        assert!(!any_kill(&ops));
+        first.assert_running(true);
+        next.assert_running(true);
+        assert!(records.iter().all(|r| r.exists()));
+        assert_eq!(sup.store.session(&id).await.unwrap().unwrap().generation, 3);
+    }
+}
+
+/// A terminal launch can leave work in its scope even after its host
+/// disappears. Sweep both scopes and stop the running agent and its
+/// host, without interrupting the shell tab sharing the same session.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn chat_restart_retires_earlier_terminals_and_spares_tabs() {
+    use super::host_terminals::{AgentTerminal, ended_starter};
+    use crate::scope::{ScopeOp, unit_name};
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut row = direct_row(&id, 2);
+    row.captured_conversation = Some("s1".into());
+    plant_row(&state, row, None).await;
+    let old = AgentTerminal::for_session(&state, &id, 0, "previous", false).await;
+    let gone = crate::hosts::HostName::random()
+        .unwrap()
+        .socket_in(&crate::hosts::hosts_dir(state.path()));
+    let records = [
+        write_terminal_launch_record(&state, &id, 0, &old.socket, ended_starter()),
+        write_terminal_launch_record(&state, &id, 1, &gone, ended_starter()),
+    ];
+    let tab_id = uuid::Uuid::new_v4().to_string();
+    let (tab, shell) = recorded_shell(&state, &id, &tab_id).await;
+    let tab_record = crate::launch::tab_host_record_path(state.path(), &id, &tab_id);
+    let programs = RestartPrograms::running(&state, &resuming_agent());
+    let (sup, ops) = restarting_supervisor(&state, programs, FaultHooks::default()).await;
+    let connected = async || {
+        let held = sup.tab_host_for_test(&id, &tab_id).await.unwrap();
+        assert_eq!(held.adopted_process(), Some(tab));
+        assert_eq!(held.live_root().unwrap().unwrap().pid, shell.pid);
+        assert_eq!(shell.is_running(), Ok(true));
+        assert!(tab_record.exists());
+    };
+    connected().await;
+    old.assert_running(true);
+    assert!(records.iter().all(|r| r.exists()));
+    ops.lock().unwrap().clear();
+    sup.restart_session(&id, true, None, None).await.unwrap();
+    for generation in [0, 1] {
+        let expected = unit_name(&id, generation).unwrap();
+        let seen = ops.lock().unwrap();
+        assert!(
+            seen.iter()
+                .any(|op| matches!(op, ScopeOp::Kill { unit, .. } if unit == &expected)),
+            "{expected}: {seen:?}"
+        );
+    }
+    old.assert_running(false);
+    assert!(records.iter().all(|r| !r.exists()));
+    connected().await;
+    assert_resumed(&sup, &id, "s1").await;
+    sup.close_tab(&id, &tab_id).await.unwrap();
+}
+
+// ---- Which of several chat hosts the supervisor can adopt ----------------------
 
 /// The newest answering chat decides in either order. A live host for
 /// another agent below it must not hide the matching host or keep the
@@ -17519,8 +18292,8 @@ async fn an_unreadable_later_direct_launch_is_unknown_whatever_the_backup_says()
 }
 
 /// Of the launches later than the row's, the newest one that is not gone
-/// decides what a chat session is, and a record of the other kind decides
-/// nothing.
+/// decides what a chat session is. A gone terminal launch counts as
+/// gone just like a chat launch.
 ///
 /// Why: as for a terminal session
 /// (`the_newest_later_terminal_launch_that_is_not_gone_decides`): a gone host
@@ -17530,20 +18303,18 @@ async fn an_unreadable_later_direct_launch_is_unknown_whatever_the_backup_says()
 /// launch the row can be moved to.
 ///
 /// Specified: a row at launch 0, running at a live host's address, and a
-/// running host of launch 1 with its record, except in the last two cases.
-/// With launch 2's record naming a socket nothing serves, the session's
-/// runtime drives launch 1's host and the row is at launch 1. With launch 2's
-/// first stage still running, the session has no runtime, the row is as it
+/// running host of launch 1 with its record, except when both are gone.
+/// With launch 2's chat or terminal record naming an empty socket, the session's
+/// runtime drives launch 1's host and the row is at launch 1. With either
+/// kind's first stage still running, the session has no runtime, the row is as it
 /// was and launch 1's host still answers. With launch 1's and launch 2's
-/// records both naming sockets nothing serves, or launch 1's record in the
-/// terminal format, the runtime drives launch 0's host and the row is as it
-/// was.
+/// records both naming sockets nothing serves, the runtime drives launch
+/// 0's host and the row is as it was.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn the_newest_later_direct_launch_that_is_not_gone_decides() {
     use super::host_terminals::store_row;
     use crate::direct_agent::runtime::tests::{agent_host_answers, agent_host_in};
-    use crate::service::core::host_launch::LaunchHostRecord;
 
     #[derive(Debug, Clone, Copy, PartialEq)]
     enum Later {
@@ -17551,6 +18322,7 @@ async fn the_newest_later_direct_launch_that_is_not_gone_decides() {
         NewestStarting,
         AllGone,
         OtherKind,
+        TerminalStarting,
     }
     let (_first_stage, starter) = running_first_stage();
     for later in [
@@ -17558,6 +18330,7 @@ async fn the_newest_later_direct_launch_that_is_not_gone_decides() {
         Later::NewestStarting,
         Later::AllGone,
         Later::OtherKind,
+        Later::TerminalStarting,
     ] {
         let state = StateDir::new();
         let id = uuid::Uuid::new_v4().to_string();
@@ -17589,16 +18362,20 @@ async fn the_newest_later_direct_launch_that_is_not_gone_decides() {
                     );
                 }
             }
-            Later::OtherKind => {
-                let record = LaunchHostRecord {
-                    socket: crate::hosts::HostName::random().unwrap(),
-                    starter: crate::hosts::HostProcess {
-                        pid: std::process::id(),
-                        start: 0,
-                    },
+            Later::OtherKind | Later::TerminalStarting => {
+                write_agent_launch_record(&state, &id, 1, &first);
+                // The folder passes and nothing serves this socket yet.
+                // Only the starter can distinguish gone from still starting.
+                let dir = crate::hosts::ensure_hosts_dir(state.path()).unwrap();
+                let socket = crate::hosts::HostName::random().unwrap().socket_in(&dir);
+                assert!(!socket.exists());
+                let stage = if later == Later::TerminalStarting {
+                    assert_eq!(starter.is_running(), Ok(true));
+                    starter
+                } else {
+                    super::host_terminals::ended_starter()
                 };
-                let artifacts = LaunchArtifacts::for_launch(state.path(), &id, 1);
-                std::fs::write(artifacts.host(), record.encode()).unwrap();
+                write_terminal_launch_record(&state, &id, 2, &socket, stage);
             }
         }
         let before = store_row(&state, confirmed_direct_row(&id, &own)).await;
@@ -17607,17 +18384,18 @@ async fn the_newest_later_direct_launch_that_is_not_gone_decides() {
         let driven = sup.sessions.lock().await[&id].direct.clone();
         let row = sup.store.session(&id).await.unwrap().unwrap();
         match later {
-            Later::NewestGone => {
+            Later::NewestGone | Later::OtherKind => {
                 let runtime = driven.as_ref().expect("a runtime");
                 assert_eq!(runtime.socket().file_name(), first.file_name());
                 assert_eq!(row.generation, 1);
                 assert_confirmed_at(&sup, &id, &first).await;
             }
-            Later::NewestStarting => {
+            Later::NewestStarting | Later::TerminalStarting => {
                 assert!(driven.is_none());
                 assert_eq!(row, before);
+                assert_eq!(starter.is_running(), Ok(true));
             }
-            Later::AllGone | Later::OtherKind => {
+            Later::AllGone => {
                 let runtime = driven.as_ref().expect("a runtime");
                 assert_eq!(runtime.socket().file_name(), own.file_name(), "{later:?}");
                 assert_eq!(row, before, "{later:?}");

@@ -5,6 +5,10 @@ cited rule; nothing here is a current rule.
 
 ## Recovering a chat
 
+- 2027-01-01 (R-BQ832) A chat Restart used to treat a terminal launch record as damage. It can be a replaced agent's.
+  Restart requires an answer from a surviving host and an exact launch match, since Delete's checks alone would allow
+  ending a silent host or a tab. Source is plan `tell-agents-apart`.
+
 - 2027-01-01 (R-KMFRF, R-1PMHJ, R-BQ832) The 2026-12-24 decisions to recognize a later launch and keep the old
   conversation after a failed Restart both assume one agent per session. A host of a replaced agent could otherwise
   supply its transcript, unsent messages or the conversation ID that refuses a Restart. The agent ID now limits recovery

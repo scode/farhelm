@@ -27,7 +27,7 @@
 //! The header is the only thing that tells a reader which socket directory
 //! the recorded name is in, so a reader that knows only the terminal
 //! format refuses the record instead of looking for the socket among the
-//! terminal hosts (R-M9NRD, R-CKFZJ). Delete and the orphan reclaim read
+//! terminal hosts (R-M9NRD, R-CKFZJ). Restart, Delete and the orphan reclaim read
 //! both formats.
 //!
 //! The record is also how a launch whose row never got its address is found
@@ -104,6 +104,7 @@ use crate::hosts::{
 };
 use crate::launch::LaunchArtifacts;
 use crate::recipe_credentials::{CODEX_ENDPOINT_TOKEN_ENV, RecipeCredentials};
+use crate::service::session_hosts::{SessionRecord, read_session_record};
 use crate::store::LastOutcome;
 use crate::store::RelaunchClaim;
 
@@ -281,8 +282,8 @@ pub(super) enum RecordedLaunchHost {
     /// and launch generation. Only [`Self::for_agent`] also checks whose
     /// conversation the host holds.
     Matched(RecordedHost, HostRole),
-    /// Anything that cannot be settled: an unreadable record or one in the
-    /// terminal format, a socket a runtime holds, a socket directory the
+    /// Anything that cannot be settled: an unreadable record, a terminal
+    /// that could still be running, a socket a runtime holds, a socket directory the
     /// check refuses or cannot read (R-9K9QQ), a first stage that cannot be
     /// confirmed ended, a host that does not answer usefully, or one whose
     /// tag names another session or launch. Never absence.
@@ -304,11 +305,20 @@ impl RecordedLaunchHost {
     }
 }
 
+/// A reload can check terminal records only before new tab runtimes
+/// take their sockets. By the time it looks up its own chat, it has
+/// already ruled out a terminal at that generation. A keyed retry must
+/// never fence a terminal record as a chat start.
+enum Lookup<'a> {
+    Reload(Option<&'a super::host_handover::TerminalProbes>),
+    Retry,
+}
+
 /// Follow session `session_id`'s launch record for launch `generation` to
 /// the agent host it names, as a retried create does (R-FHJE0): the record,
 /// then its first stage, then whatever serves the recorded socket.
 ///
-/// With `end_starter`, a first stage that still runs is fenced as a retried
+/// With `Lookup::Retry`, a first stage that still runs is fenced as a retried
 /// create fences it: waited for, then ended with the verified signal.
 /// Without it, nothing is waited for or signalled, and a first stage that
 /// still runs (or cannot be looked up) is unresolved: the reload passes
@@ -332,14 +342,14 @@ impl RecordedLaunchHost {
 /// ([`AgentLaunchRecord::socket_in`]), so a refused or unreadable directory
 /// is unresolved too, never gone. The connection made to read the tag is
 /// closed before this returns, which leaves the host as it was.
-pub(super) async fn find_recorded_launch_host(
+async fn find_recorded_launch_host(
     state_dir: &Path,
     boot_tag: Option<&str>,
     session_id: &str,
     generation: i64,
     faults: &super::FaultHooks,
     held: &std::collections::HashSet<HostName>,
-    end_starter: bool,
+    lookup: Lookup<'_>,
 ) -> RecordedLaunchHost {
     let artifacts = LaunchArtifacts::for_launch(state_dir, session_id, generation);
     let artifacts = match artifacts.resolve_host(boot_tag).await {
@@ -347,20 +357,38 @@ pub(super) async fn find_recorded_launch_host(
         Err(error) => return RecordedLaunchHost::Unresolved(error.into()),
     };
     let path = artifacts.host();
-    let record = match read_agent_launch_record(path).await {
-        Ok(Some(record)) => record,
-        // A file that is there but not an agent record (a terminal host's,
-        // under an `agent_host` row) names no socket this module can read;
-        // one whose existence cannot be told may be anything.
-        Ok(None) if tokio::fs::try_exists(path).await.unwrap_or(true) => {
-            return RecordedLaunchHost::Unresolved(anyhow::anyhow!(
-                "the launch record {} is not an agent launch record",
-                path.display()
-            ));
+    let record = if let Lookup::Reload(terminals) = lookup {
+        match read_session_record(path).await {
+            Ok(Some(SessionRecord::Agent(record))) => record,
+            Ok(Some(SessionRecord::Terminal(record))) => {
+                if let Some(terminals) = terminals
+                    && terminals.gone(state_dir, &record).await
+                {
+                    return RecordedLaunchHost::Gone;
+                }
+                return RecordedLaunchHost::Unresolved(anyhow::anyhow!(
+                    "a terminal agent's host may still run"
+                ));
+            }
+            Ok(None) => return RecordedLaunchHost::NoRecord,
+            Err(error) => return RecordedLaunchHost::Unresolved(error),
         }
-        Ok(None) => return RecordedLaunchHost::NoRecord,
-        Err(error) => return RecordedLaunchHost::Unresolved(error),
+    } else {
+        // A retry can report this error to the caller. Keep its diagnostic
+        // for every other header, even a damaged terminal record.
+        match read_agent_launch_record(path).await {
+            Ok(Some(record)) => record,
+            Ok(None) if tokio::fs::try_exists(path).await.unwrap_or(true) => {
+                return RecordedLaunchHost::Unresolved(anyhow::anyhow!(
+                    "the launch record {} is not an agent launch record",
+                    path.display()
+                ));
+            }
+            Ok(None) => return RecordedLaunchHost::NoRecord,
+            Err(error) => return RecordedLaunchHost::Unresolved(error),
+        }
     };
+    let end_starter = matches!(lookup, Lookup::Retry);
     let name = record.socket.clone();
     let (socket, info) =
         match look_up_agent_record(state_dir, path, &record, faults, held, end_starter).await {
@@ -646,19 +674,17 @@ fn starter_unconfirmed(path: &Path, record: &AgentLaunchRecord, why: &str) -> an
 /// over from a supervisor that does.
 pub(super) async fn reloaded_launch_host(
     state_dir: &Path,
-    boot_tag: Option<&str>,
+    later: &LaterLaunches<'_>,
     row: &crate::store::StoredSession,
-    faults: &super::FaultHooks,
-    held: &std::collections::HashSet<HostName>,
 ) -> Option<RecordedHost> {
     match find_recorded_launch_host(
         state_dir,
-        boot_tag,
+        later.boot_tag,
         &row.id,
         row.generation,
-        faults,
-        held,
-        false,
+        later.faults,
+        later.held_agents,
+        Lookup::Reload(None),
     )
     .await
     .for_agent(row.agent_instance.as_deref())
@@ -694,37 +720,20 @@ pub(super) async fn reloaded_launch_host(
 async fn later_direct_launch(
     state_dir: &Path,
     later: &LaterLaunches<'_>,
-    faults: &super::FaultHooks,
-    held: &std::collections::HashSet<HostName>,
     row: &crate::store::StoredSession,
 ) -> LaterLaunch<(i64, RecordedHost), anyhow::Error> {
     let Some(recorded) = later.recorded.of(&row.id) else {
         return LaterLaunch::Unreadable(anyhow::anyhow!("the launch records could not be listed"));
     };
     for &generation in recorded.iter().take_while(|g| **g > row.generation) {
-        let artifacts = LaunchArtifacts::for_launch(state_dir, &row.id, generation);
-        let artifacts = match artifacts.resolve_host(later.boot_tag).await {
-            Ok(found) => found,
-            Err(error) => return LaterLaunch::Unreadable(error.into()),
-        };
-        // A record that reads as the terminal format is a terminal host's.
-        if matches!(
-            super::host_launch::read_launch_record(artifacts.host()).await,
-            Ok(Some(_))
-        ) {
-            warn!(session = %row.id, generation,
-                "a later launch of a directly integrated agent's session is recorded as a \
-                 terminal agent's; leaving the session as its record has it");
-            return LaterLaunch::None;
-        }
         match find_recorded_launch_host(
             state_dir,
             later.boot_tag,
             &row.id,
             generation,
-            faults,
-            held,
-            false,
+            later.faults,
+            later.held_agents,
+            Lookup::Reload(Some(&later.terminals)),
         )
         .await
         .for_agent(row.agent_instance.as_deref())
@@ -743,6 +752,9 @@ async fn later_direct_launch(
 pub(super) enum LaterDirect {
     FolderUnreadable,
     Unchanged,
+    /// A failed change of agent left a terminal record at the row's own
+    /// generation. Its starter and host are gone. There's no chat to find.
+    GoneTerminal,
     Adopted(RecordedHost),
     Unreadable,
 }
@@ -785,19 +797,41 @@ async fn live_at_address(
 pub(super) async fn bring_up_to_date(
     state_dir: &Path,
     later: &LaterLaunches<'_>,
-    faults: &super::FaultHooks,
-    held: &std::collections::HashSet<HostName>,
     row: &mut crate::store::StoredSession,
 ) -> LaterDirect {
     if later.recorded.of(&row.id).is_none() {
-        if live_at_address(state_dir, held, row).await {
+        if live_at_address(state_dir, later.held_agents, row).await {
             return LaterDirect::Unchanged;
         }
         stand_for_later_launch(row);
         return LaterDirect::FolderUnreadable;
     }
-    let why = match later_direct_launch(state_dir, later, faults, held, row).await {
-        LaterLaunch::None => return LaterDirect::Unchanged,
+    let why = match later_direct_launch(state_dir, later, row).await {
+        LaterLaunch::None => {
+            // A failed change can leave the previous agent's Error (even
+            // one with proof that the chat never started) beside a terminal
+            // record. Check before the caller trusts that proof or hands
+            // any more terminal sockets over to tab runtimes.
+            if row.terminal_address.is_empty()
+                && later
+                    .recorded
+                    .of(&row.id)
+                    .is_some_and(|records| records.contains(&row.generation))
+                && let Ok(artifacts) =
+                    LaunchArtifacts::for_launch(state_dir, &row.id, row.generation)
+                        .resolve_host(later.boot_tag)
+                        .await
+                && let Ok(Some(SessionRecord::Terminal(record))) =
+                    read_session_record(artifacts.host()).await
+            {
+                if later.terminals.gone(state_dir, &record).await {
+                    return LaterDirect::GoneTerminal;
+                }
+                stand_for_later_launch(row);
+                return LaterDirect::Unreadable;
+            }
+            return LaterDirect::Unchanged;
+        }
         LaterLaunch::Found((generation, host)) => {
             if later.move_row(row, generation).await {
                 return LaterDirect::Adopted(host);
@@ -829,19 +863,17 @@ pub(super) async fn bring_up_to_date(
 /// the state directory.
 pub(super) async fn reloaded_error_has_no_host(
     state_dir: &Path,
-    boot_tag: Option<&str>,
+    later: &LaterLaunches<'_>,
     row: &crate::store::StoredSession,
-    faults: &super::FaultHooks,
-    held: &std::collections::HashSet<HostName>,
 ) -> bool {
     match find_recorded_launch_host(
         state_dir,
-        boot_tag,
+        later.boot_tag,
         &row.id,
         row.generation,
-        faults,
-        held,
-        false,
+        later.faults,
+        later.held_agents,
+        Lookup::Reload(None),
     )
     .await
     {
@@ -1569,11 +1601,11 @@ pub(crate) struct EarlierLaunches {
     /// (`settled`), the row's own launch included.
     pub(crate) running: Option<i64>,
     /// The children of the settled launches' hosts that still run, each
-    /// pinned over its host's kept connection (`hosts`): roots for the
+    /// pinned over its host's kept connection (`hosts` or `terminals`): roots for the
     /// Restart's sweep, which a child that ignored its host's hangup is
     /// reaped from with what it started (R-KQHJK, R-SB991).
     pub(crate) roots: Vec<ProcessRoot>,
-    /// The settled launches' hosts that still answered, each with the
+    /// The settled launches' chat hosts that still answered, each with the
     /// connection its tag was checked and its child pinned on, still
     /// running: the Restart sweeps first and only then shuts each down over
     /// that connection ([`Supervisor::end_earlier_agent_hosts`]), as Delete
@@ -1582,6 +1614,9 @@ pub(crate) struct EarlierLaunches {
     /// host and record as it was, for the next Restart or Delete to pin
     /// again; dropping these connections leaves the hosts running.
     pub(crate) hosts: Vec<EarlierHost>,
+    /// Keep verified terminals through the same sweep. There is no chat
+    /// transcript to read from them, even if the agent IDs happen to match.
+    terminals: Vec<(i64, crate::service::session_hosts::RecordedHost)>,
     /// The settled host whose transcript this Restart carries, once
     /// [`Supervisor::read_newest_settled_host`] took it out of `hosts`. Its
     /// launch stays in `settled` and its child in `roots`, so its agent is
@@ -1591,9 +1626,9 @@ pub(crate) struct EarlierLaunches {
     pub(crate) carried: Option<CarriedHost>,
 }
 
-/// One of [`EarlierLaunches::hosts`]: a settled launch's agent host, tagged
-/// for exactly that launch of the session, and the connection that tag was
-/// read on, which owns the host until it is shut down over it or dropped.
+/// A chat host tagged for exactly the launch Restart is settling.
+/// Either kind of Restart can find one. Keep the connection its tag was
+/// read on until shutdown or refusal.
 ///
 /// Nothing else may connect to the host while this is held: an agent host
 /// serves one client, and a newcomer takes it over (`take_over`), which
@@ -1610,6 +1645,14 @@ pub(crate) struct EarlierHost {
     /// connection: how far its output stands, and whether its agent exited,
     /// for a Restart that reads its run.
     info: agent_host::protocol::Info,
+}
+
+/// Only a chat Restart can recognize a launch of the current agent in
+/// a chat host. A terminal Restart passes `None` even when both agents
+/// lack an ID. Its held terminal says nothing about a chat's liveness.
+pub(super) struct RestartingChat<'a> {
+    instance: Option<&'a str>,
+    has_runtime: bool,
 }
 
 /// [`EarlierLaunches::carried`]: what ending that host later needs, kept
@@ -2837,7 +2880,7 @@ impl Supervisor {
             0,
             &self.seams.faults,
             &held,
-            true,
+            Lookup::Retry,
         )
         .await
         {
@@ -2950,7 +2993,7 @@ impl Supervisor {
             row.generation,
             &self.seams.faults,
             &held,
-            true,
+            Lookup::Retry,
         )
         .await
         .for_agent(row.agent_instance.as_deref())
@@ -3187,12 +3230,10 @@ impl Supervisor {
         }
     }
 
-    /// Settle every agent host session `id`'s launch records name except the
-    /// running launch's, for a Restart, before it stops anything: each is
-    /// checked by [`Self::check_recorded_agent_host`], and one that still
-    /// answers has its child pinned over the checked connection, which is
-    /// kept ([`EarlierLaunches::hosts`]). No agent host is ended here: the caller
-    /// sweeps with every root while the hosts still run, then ends them
+    /// Settle every launch but the runtime's before stopping anything.
+    /// A recorded terminal always belongs to another agent. Both kinds
+    /// have their running children pinned over the checked connections.
+    /// The caller sweeps while the hosts still run, then ends them
     /// ([`Self::end_earlier_agent_hosts`]), which also removes the settled
     /// records. Returns the settled launches, their hosts and roots, and the
     /// running launch's generation.
@@ -3233,10 +3274,169 @@ impl Supervisor {
         agent_instance: Option<&str>,
         running: Option<&Path>,
     ) -> anyhow::Result<EarlierLaunches> {
-        // The connection errors already name the process. Only a runtime
-        // holding the current launch rules out that launch as the cause.
+        let files = self.launch_files_of(id).await?;
+        let mut earlier = EarlierLaunches {
+            highest: files.highest,
+            ..Default::default()
+        };
+        let records = super::host_restart::restart_records(files.records, None).await;
+        if records
+            .iter()
+            .any(|(_, _, record)| matches!(record, Ok(SessionRecord::Terminal(_))))
+        {
+            crate::hosts::existing_hosts_dir(&std::path::absolute(&self.state_dir)?)?;
+        }
+        for (generation, path, record) in records {
+            let record = record.map_err(|error| {
+                warn!(record = %path.display(), %error, "unreadable agent launch record");
+                super::RequestError::new(
+                    super::ErrorKind::Conflict,
+                    format!(
+                        "Nothing was restarted. {}",
+                        crate::service::session_hosts::damaged_record_message(&path, true)
+                    ),
+                )
+            })?;
+            match record {
+                SessionRecord::Terminal(record) => {
+                    self.settle_terminal_for_chat(
+                        id,
+                        row_generation,
+                        generation,
+                        &record,
+                        &mut earlier,
+                    )
+                    .await?;
+                }
+                SessionRecord::Agent(record) => {
+                    // Only a name comparison, so the unchecked path: the running
+                    // launch is exempt from settling whatever shape the socket
+                    // directory is in, and every launch that is settled has the
+                    // directory checked there, before its host is contacted. Only
+                    // the host the runtime holds is exempt, never a record by its
+                    // generation: with no runtime the row's own launch is settled
+                    // here like every other.
+                    let socket = agent_socket_path(&self.state_dir, &record.socket)?;
+                    if running.is_some_and(|running| running.file_name() == socket.file_name()) {
+                        earlier.running = Some(generation);
+                        continue;
+                    }
+                    let (host, root) = self
+                        .settle_chat_launch(
+                            id,
+                            row_generation,
+                            generation,
+                            &path,
+                            &record,
+                            Some(RestartingChat {
+                                instance: agent_instance,
+                                has_runtime: running.is_some(),
+                            }),
+                        )
+                        .await?;
+                    earlier.hosts.extend(host);
+                    earlier.roots.extend(root);
+                }
+            }
+            earlier.settled.push((
+                generation,
+                LaunchArtifacts::for_launch(&self.state_dir, id, generation).with_host(path),
+            ));
+        }
+        Ok(earlier)
+    }
+
+    /// Only an exact agent tag permits ending a terminal left by an
+    /// earlier launch. Reuse Delete's shutdown path only after Restart's
+    /// stricter checks (R-RZ3CE, R-JTD92, R-9QPBX).
+    /// The caller checks the terminal directory before any starter fence.
+    async fn settle_terminal_for_chat(
+        &self,
+        id: &str,
+        row_generation: i64,
+        generation: i64,
+        record: &super::host_launch::LaunchHostRecord,
+        earlier: &mut EarlierLaunches,
+    ) -> anyhow::Result<()> {
+        use super::AtRecordedSocket;
+        use crate::service::session_hosts::RecordedHost;
+
+        let socket = self.recorded_socket(record)?;
+        let held = self.held_terminals().await;
+        if socket
+            .file_name()
+            .is_some_and(|name| held.sockets.contains(name))
+        {
+            anyhow::bail!("the recorded terminal is still in use");
+        }
+        let (mut connection, info) = match self
+            .settle_launch_record(record, &socket)
+            .await
+            .map_err(anyhow::Error::msg)?
+        {
+            AtRecordedSocket::Gone => {
+                self.remove_ended_socket(&socket).await;
+                return Ok(());
+            }
+            AtRecordedSocket::Answered { connection, info } => (connection, info),
+            AtRecordedSocket::NoAnswer(error) => return Err(error.into()),
+            AtRecordedSocket::NoInfo { error, .. } => return Err(error.into()),
+        };
+        let tag = match HostTag::decode(&info.tag) {
+            Ok(tag) if tag.session_id == id => tag,
+            other => anyhow::bail!(recorded_agent_mismatch(&other, id)),
+        };
+        if !matches!(tag.role, HostRole::Agent { generation: found, .. } if found == generation) {
+            return Err(SessionHostUnsettled(
+                "another process from this session answered instead".to_string(),
+            )
+            .into());
+        }
+        if generation >= row_generation {
+            return Err(super::RequestError::new(
+                super::ErrorKind::Conflict,
+                super::other_agent_restart_refusal(info.child_exit.is_some()),
+            )
+            .into());
+        }
+        let (child, info) = pin_child(&mut *connection).await?;
+        match child {
+            Child::Running(root) => earlier.roots.push(root),
+            Child::Reaped => {}
+            Child::Unpinned => {
+                anyhow::bail!(
+                    "process {} is still running and couldn't be checked",
+                    info.child_pid
+                )
+            }
+        }
+        earlier.terminals.push((
+            generation,
+            RecordedHost::Ours {
+                socket,
+                connection,
+                tag,
+                info,
+            },
+        ));
+        Ok(())
+    }
+
+    /// Both kinds of Restart settle a chat host over the same connection.
+    /// A restored row can predate a replacement that nobody agreed to
+    /// stop. Check that before pinning, even for a host reporting exit.
+    pub(super) async fn settle_chat_launch(
+        &self,
+        id: &str,
+        row_generation: i64,
+        generation: i64,
+        path: &Path,
+        record: &AgentLaunchRecord,
+        chat: Option<RestartingChat<'_>>,
+    ) -> anyhow::Result<(Option<EarlierHost>, Option<ProcessRoot>)> {
+        let socket = agent_socket_path(&self.state_dir, &record.socket)?;
         let connection_refusal = |why: &str| {
-            let status = if running.is_some() {
+            let status = if chat.as_ref().is_some_and(|chat| chat.has_runtime) {
                 "That process belongs to an earlier run and may still be running"
             } else {
                 "That process may still be running"
@@ -3246,124 +3446,68 @@ impl Supervisor {
                 format!("{why}. {status}, so nothing was restarted. Try again."),
             ))
         };
-        let files = self.launch_files_of(id).await?;
-        let mut earlier = EarlierLaunches {
-            highest: files.highest,
-            ..Default::default()
-        };
-        for path in files.records {
-            // Tab records name tab hosts, whose shells are not the agent's.
-            let generation = match path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .and_then(crate::launch::parse_launch_file_name)
-            {
-                Some((_, crate::launch::LaunchFileOf::Launch(generation))) => generation,
-                Some((_, crate::launch::LaunchFileOf::Tab(_))) | None => continue,
-            };
-            let damaged = || {
-                super::RequestError::new(
-                    super::ErrorKind::Conflict,
-                    format!(
-                        "Nothing was restarted. {}",
-                        crate::service::session_hosts::damaged_record_message(&path, true)
-                    ),
-                )
-            };
-            let Some(record) = read_agent_launch_record(&path).await.map_err(|error| {
-                warn!(record = %path.display(), %error, "unreadable agent launch record");
-                damaged()
-            })?
-            else {
-                // Gone since the listing: that launch's host was settled
-                // and its record removed. A file still there is one this
-                // build does not read as an agent record (a newer
-                // Farhelm's header, or a damaged one), so the host it names
-                // cannot be accounted for, and the Restart is refused as for
-                // any other host that may still run (R-RZ3CE).
-                if tokio::fs::try_exists(&path).await.unwrap_or(true) {
-                    return Err(damaged().into());
+        let settled = match self
+            .check_recorded_agent_host(id, generation, path, record)
+            .await
+            .map_err(|error| {
+                // Keep Restart's explanation of an unreachable chat out
+                // of the rollback path, which needs launch diagnostics.
+                match error.downcast::<AgentUnreachable>() {
+                    Ok(AgentUnreachable(error)) => {
+                        connection_refusal(conversation_connect_error(&socket, error))
+                    }
+                    Err(other) => other,
                 }
-                continue;
-            };
-            // Only a name comparison, so the unchecked path: the running
-            // launch is exempt from settling whatever shape the socket
-            // directory is in, and every launch that is settled has the
-            // directory checked there, before its host is contacted. Only
-            // the host the runtime holds is exempt, never a record by its
-            // generation: with no runtime the row's own launch is settled
-            // here like every other.
-            let socket = agent_socket_path(&self.state_dir, &record.socket)?;
-            if running.is_some_and(|running| running.file_name() == socket.file_name()) {
-                earlier.running = Some(generation);
-                continue;
-            }
-            match self
-                .check_recorded_agent_host(id, generation, &path, &record)
-                .await
-                .map_err(|error| {
-                    // Only Restart is looking for the conversation here.
-                    // A failed start's rollback checks a process that may
-                    // never have opened one. Keep its launch diagnostics.
-                    match error.downcast::<AgentUnreachable>() {
-                        Ok(AgentUnreachable(error)) => {
-                            connection_refusal(conversation_connect_error(&socket, error))
-                        }
-                        Err(other) => other,
-                    }
-                })? {
-                CheckedLaunchHost::Gone => {}
-                CheckedLaunchHost::Ours {
-                    socket,
-                    mut connection,
-                    role,
-                    exited,
-                } => {
-                    // Replacing an earlier agent already required stopping it.
-                    // A restored database can instead leave us facing its
-                    // successor, which the user never agreed to stop (R-6BT3F).
-                    let same_agent = role.is_agent_instance(agent_instance);
-                    if !same_agent && generation >= row_generation {
-                        return Err(super::RequestError::new(
-                            super::ErrorKind::Conflict,
-                            super::other_agent_restart_refusal(exited),
+            })? {
+            CheckedLaunchHost::Gone => (None, None),
+            CheckedLaunchHost::Ours {
+                socket,
+                mut connection,
+                role,
+                exited,
+            } => {
+                let same_agent = chat
+                    .as_ref()
+                    .is_some_and(|chat| role.is_agent_instance(chat.instance));
+                if !same_agent && generation >= row_generation {
+                    return Err(super::RequestError::new(
+                        super::ErrorKind::Conflict,
+                        super::other_agent_restart_refusal(exited),
+                    )
+                    .into());
+                }
+                // The connection started no stream and sent no input,
+                // so no record can come before an `Info` reply.
+                let (child, info) = pin_child(&mut *connection)
+                    .await
+                    .map_err(|error| connection_refusal(conversation_read_error(&socket, error)))?;
+                let root = match child {
+                    Child::Running(root) => Some(root),
+                    Child::Reaped => None,
+                    Child::Unpinned => {
+                        warn!(record = %path.display(), pid = info.child_pid, "unreadable agent child");
+                        anyhow::bail!(
+                            "Farhelm could not check the agent (process {}), so its process \
+                             tree could not be confirmed ended",
+                            info.child_pid
                         )
-                        .into());
                     }
-                    // The connection started no stream and sent no input,
-                    // so no record can come before an `Info` reply.
-                    let (child, info) = pin_child(&mut *connection).await.map_err(|error| {
-                        connection_refusal(conversation_read_error(&socket, error))
-                    })?;
-                    match child {
-                        Child::Running(root) => earlier.roots.push(root),
-                        Child::Reaped => {}
-                        Child::Unpinned => {
-                            warn!(record = %path.display(), pid = info.child_pid, "unreadable agent child");
-                            anyhow::bail!(
-                                "Farhelm could not check the agent (process {}), so its process \
-                                 tree could not be confirmed ended",
-                                info.child_pid
-                            )
-                        }
-                    }
-                    earlier.hosts.push(EarlierHost {
+                };
+                (
+                    Some(EarlierHost {
                         same_agent,
                         generation,
                         socket,
                         connection: *connection,
                         info,
-                    });
-                }
+                    }),
+                    root,
+                )
             }
-            info!(session = %id, generation, socket = %socket.display(),
+        };
+        info!(session = %id, generation, socket = %socket.display(),
                 "checked a recorded launch's agent host before a restart");
-            earlier.settled.push((
-                generation,
-                LaunchArtifacts::for_launch(&self.state_dir, id, generation).with_host(path),
-            ));
-        }
-        Ok(earlier)
+        Ok(settled)
     }
 
     /// The transcript and consent reading from the newest host of the
@@ -3686,6 +3830,19 @@ impl Supervisor {
         reaped.map(drop)
     }
 
+    /// A chat host can exit after the sweep but before acknowledging
+    /// shutdown. Both Restarts can retire its record once absence is
+    /// confirmed. Otherwise leave the record for another attempt.
+    pub(super) async fn end_settled_chat_host(&self, host: EarlierHost) -> Result<(), String> {
+        match self
+            .shut_down_agent_host(&host.socket, host.connection)
+            .await
+        {
+            Err(_) if self.agent_host_confirmed_gone(&host.socket).await => Ok(()),
+            result => result,
+        }
+    }
+
     /// End the settled launches' hosts a Restart kept running through its
     /// sweep ([`EarlierLaunches::hosts`]), each over the connection its tag
     /// was checked on, and remove the settled records whose launch has
@@ -3709,13 +3866,14 @@ impl Supervisor {
     ) -> anyhow::Result<()> {
         let mut unended: Vec<(i64, String)> = Vec::new();
         for host in std::mem::take(&mut earlier.hosts) {
-            match self
-                .shut_down_agent_host(&host.socket, host.connection)
-                .await
-            {
-                Ok(()) => {}
-                Err(_) if self.agent_host_confirmed_gone(&host.socket).await => {}
-                Err(why) => unended.push((host.generation, why)),
+            let generation = host.generation;
+            if let Err(why) = self.end_settled_chat_host(host).await {
+                unended.push((generation, why));
+            }
+        }
+        for (generation, host) in std::mem::take(&mut earlier.terminals) {
+            if let Err(why) = host.end(self).await {
+                unended.push((generation, why));
             }
         }
         // A host that was read but held nothing to carry goes now too. Its
@@ -4826,40 +4984,15 @@ impl Supervisor {
     /// runtime's own connection (R-K6QFQ). A refusal may have fenced
     /// starters, but leaves hosts, records and the viewer in place.
     async fn settle_chat_hosts(&self, entry: &SessionEntry) -> anyhow::Result<EarlierLaunches> {
-        use super::{ErrorKind, RequestError};
         let id = &entry.info.id;
-        match self
-            .settle_earlier_agent_hosts(
-                id,
-                entry.generation,
-                entry.agent_instance.as_deref(),
-                entry.direct.as_ref().map(DirectAgentHandle::socket),
-            )
-            .await
-        {
-            Ok(earlier) => Ok(earlier),
-            Err(error) => {
-                warn!(session = %id, error = %format!("{error:#}"),
-                    "a recorded agent host of a session being restarted may still run");
-                // Connection and record failures already explain the risk and any recovery.
-                if error.is::<RequestError>() {
-                    return Err(error);
-                }
-                let whose = settled_process(entry);
-                let message = if error.downcast_ref::<SessionHostUnsettled>().is_some() {
-                    format!(
-                        "Nothing was restarted because {whose} of this session may still be running \
-                         ({error:#}). Try again. {DELETE_LOSS} If this persists, you can try deleting the session."
-                    )
-                } else {
-                    format!(
-                        "Nothing was restarted because {whose} recorded for this session may still \
-                         be running ({error:#}). Try again."
-                    )
-                };
-                Err(RequestError::new(ErrorKind::Conflict, message).into())
-            }
-        }
+        self.settle_earlier_agent_hosts(
+            id,
+            entry.generation,
+            entry.agent_instance.as_deref(),
+            entry.direct.as_ref().map(DirectAgentHandle::socket),
+        )
+        .await
+        .map_err(|error| chat_settlement_refusal(entry, error))
     }
 
     /// Recover a run that no runtime caught up with, or refuse if its
@@ -5007,6 +5140,30 @@ impl Supervisor {
         }
         Ok(may_have_run)
     }
+}
+
+/// Both Restarts can find a chat record. Keep specific refusals intact,
+/// and name Delete only when it could end a host Restart has to spare.
+pub(super) fn chat_settlement_refusal(entry: &SessionEntry, error: anyhow::Error) -> anyhow::Error {
+    use super::{ErrorKind, RequestError};
+    warn!(session = %entry.info.id, error = %format!("{error:#}"),
+        "a recorded agent host of a session being restarted may still run");
+    if error.is::<RequestError>() {
+        return error;
+    }
+    let whose = settled_process(entry);
+    let message = if error.is::<SessionHostUnsettled>() {
+        format!(
+            "Nothing was restarted because {whose} of this session may still be running \
+             ({error:#}). Try again. {DELETE_LOSS} If this persists, you can try deleting the session."
+        )
+    } else {
+        format!(
+            "Nothing was restarted because {whose} recorded for this session may still \
+             be running ({error:#}). Try again."
+        )
+    };
+    RequestError::new(ErrorKind::Conflict, message).into()
 }
 
 /// Without a runtime even the row's own launch is settled, so a

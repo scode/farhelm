@@ -100,9 +100,9 @@
 //!   `terminal_address` as it claims the new generation, before its replacement
 //!   host has a launch record. A supervisor that dies in between leaves a row
 //!   whose own generation has no host, no `terminal_address` and no record, and
-//!   the previous host, which still holds the session's history. Only then
-//!   (never when the row's generation has a record, readable or not, or a host)
-//!   the host of the newest earlier generation that has a launch record is the
+//!   the previous host, which still holds the session's history. A record
+//!   of a chat whose starter and host are gone counts as no terminal record
+//!   here too. In either case the newest earlier recorded host is the
 //!   row's terminal, when the scan read it at the record's socket. A record
 //!   whose host the scan found gone is passed over for the next older one.
 //!   An unreadable host or another agent's host ends the search (R-HQJ57), and
@@ -128,9 +128,10 @@
 //!   read. It is left as it is, never treated as gone, and the session holds
 //!   a handle that answers as unavailable (`HostTerminal::unavailable`), so
 //!   it lists as unknown, the verbs refuse, and no observation records
-//!   anything for it. A session never holds no terminal for this: no
-//!   terminal reads as gone.
-//! - **Absent**: no host of the row's launch runs. Only provable from the
+//!   anything for it. A chat alone has no terminal to keep unavailable.
+//! - **Absent**: no terminal. For a session standing for a chat alone,
+//!   `LaunchRecovery::Unreadable` says the agent may still run (see
+//!   "Launches later than the row's"). Otherwise absence follows from the
 //!   socket the row names (nothing serves it, or the file is missing: a
 //!   socket name is drawn fresh for each launch, so another host cannot be
 //!   there) or from there never having been a host start that got its spec
@@ -184,6 +185,14 @@
 //!   one would end it as superseded with whatever the user did in it since.
 //!   The same goes for a failed move and for another agent's host, even
 //!   after that agent exits (R-6BT3F).
+//!
+//! A record of the other kind always belongs to another agent. Ask only
+//! whether its starter and host are gone. If a chat could still be running,
+//! its record is what leads Delete back to it. Leave the session without
+//! a terminal unless the scan also found a terminal claiming that launch.
+//! Then keep the socket in an unavailable handle for Delete and mark the
+//! conflict (`LaunchRecovery::Mixed`). Even an exit at that socket cannot
+//! prove the chat ended.
 //!
 //! An incomplete launch listing leaves that same uncertainty, except
 //! where the old agent still runs (R-6EKEX). Directory recovery retries
@@ -289,9 +298,9 @@ use std::time::Duration;
 use tokio::task::JoinSet;
 use tracing::{debug, info, warn};
 
-use super::Supervisor;
-use super::direct_agents::is_agent_launch_record;
-use super::host_launch::{read_launch_record, remove_ended_socket_file};
+use super::direct_agents::{AgentLaunchRecord, AtAgentRecord, look_up_agent_record};
+use super::host_launch::{LaunchHostRecord, remove_ended_socket_file};
+use super::{LaunchRecovery, Supervisor};
 use crate::hosts::terminal::RECONNECT_WINDOW;
 use crate::hosts::{
     AdoptError, Adoption, CheckpointOutcome, HostRegistry, HostRole, HostTag, HostTerminal,
@@ -299,6 +308,7 @@ use crate::hosts::{
     WhyUnavailable,
 };
 use crate::launch::LaunchArtifacts;
+use crate::service::session_hosts::{SessionRecord, read_session_record};
 use crate::store::{LastOutcome, SessionStore, StoredSession, TerminalKind, Transition};
 
 // ---- Stopping ------------------------------------------------------------------------
@@ -639,7 +649,7 @@ pub(super) enum RowHost {
     /// at, or, when not even that is known (a launch record that cannot be
     /// read), for the socket directory itself.
     Unavailable(HostTerminal),
-    /// No host of the row's launch runs.
+    /// No terminal. Where recovery withholds the row, a chat may still run.
     Absent,
 }
 
@@ -696,7 +706,7 @@ pub(super) struct AttributedHosts {
     pub(super) earlier: EarlierAgentHosts,
     /// The sessions whose row stands, in memory, for a later launch that
     /// could not be read ([`stand_for_later_launch`]); their [`RowHost`] is
-    /// that launch's placeholder.
+    /// that launch's placeholder or absent for a chat.
     pub(super) recovery: HashMap<String, super::LaunchRecovery>,
 }
 
@@ -801,7 +811,7 @@ pub(super) async fn attribute_host_rows(
     }
 
     if !owns_state_dir {
-        let named = named_sockets(state_dir, later.boot_tag, &pending).await;
+        let named = named_sockets(state_dir, later.boot_tag, &pending, None).await;
         for row in pending {
             let why = "this supervisor does not hold its state directory, so it leaves the \
                        terminal hosts there to the one that does";
@@ -872,15 +882,28 @@ pub(super) async fn attribute_host_rows(
             state_dir, &hosts_dir, &mut scan, &gone, &options, later, row,
         )
         .await;
-        if let Some(host) = host {
-            if matches!(host, RowHost::Unavailable(_)) {
-                recovery.insert(row.id.clone(), super::LaunchRecovery::Unreadable);
+        if let Some((host, state)) = host {
+            if state.unreadable() {
+                recovery.insert(row.id.clone(), state);
             }
             found.insert(row.id.clone(), host);
         }
     }
     pending.retain(|row| !found.contains_key(&row.id));
-    let named = named_sockets(state_dir, later.boot_tag, &pending).await;
+    let named = named_sockets(state_dir, later.boot_tag, &pending, Some(later)).await;
+    // Undoing a failed change of agent keeps the launch number. Without
+    // an address its record may be the only evidence of a chat. Even a
+    // failed terminal scan cannot turn that into a terminal placeholder.
+    pending.retain_mut(|row| {
+        if !matches!(named[&row.id], NamedSocket::ChatMayRun) {
+            return true;
+        }
+        let (host, state) = chat_may_run(&scan, &hosts_dir, &row.id, row.generation);
+        stand_for_later_launch(row);
+        recovery.insert(row.id.clone(), state);
+        found.insert(row.id.clone(), host);
+        false
+    });
     let mut registry = match scanned {
         Ok(registry) => registry,
         Err(why) => {
@@ -918,8 +941,8 @@ pub(super) async fn attribute_host_rows(
                 Some(name) => Ok(Some(name)),
                 // Nothing of the row's own generation ever started (no host
                 // carries its tag, its `terminal_address` is empty and it has
-                // no launch record): a Restart claimed the generation and died
-                // before its replacement got a record (module docs).
+                // no terminal record). A chat whose host and starter are
+                // gone leaves us in the same position (module docs).
                 None if matches!(named[&row.id], NamedSocket::NoHostStarted) => {
                     Ok(newest_recorded_earlier(&registry, state_dir, later, row).await)
                 }
@@ -1139,6 +1162,37 @@ pub(super) fn other_agent_placeholder(
     )
 }
 
+/// A chat record cannot name a terminal's socket. If a restore left
+/// both hosts claiming one launch, keep the terminal's only address for
+/// Delete without letting it stand in for the chat. A duplicate terminal
+/// claim still leaves no single socket we can use.
+fn chat_may_run(
+    scan: &Scan<'_>,
+    hosts_dir: &Path,
+    id: &str,
+    generation: i64,
+) -> (RowHost, LaunchRecovery) {
+    let Scan::Done(registry) = scan else {
+        return (RowHost::Absent, LaunchRecovery::Unreadable);
+    };
+    let terminal = match registry.agent(id, generation) {
+        Ok(None) => return (RowHost::Absent, LaunchRecovery::Unreadable),
+        Ok(Some(host)) => HostTerminal::unavailable(
+            &host.socket,
+            Unavailability::Unidentified(
+                "the terminal and a record for another agent in this session both match the same run".into(),
+            ),
+            host.peer(),
+        ),
+        Err(duplicate) => HostTerminal::unavailable(
+            hosts_dir,
+            Unavailability::Unidentified(duplicate.to_string()),
+            None,
+        ),
+    };
+    (RowHost::Unavailable(terminal), LaunchRecovery::Mixed)
+}
+
 /// Without the launch directory an exit may belong to a stale backup.
 /// Accept only positive evidence of life, both in the scan and after
 /// adoption. Even that does not suffice if a newer host answered.
@@ -1200,9 +1254,11 @@ async fn later_launch(
     gone: &GoneHosts,
     options: &HostTerminalOptions,
     row: &StoredSession,
-) -> LaterLaunch<(i64, HostTerminal), HostTerminal> {
+) -> LaterLaunch<(i64, HostTerminal), (RowHost, LaunchRecovery)> {
+    let unavailable_terminal =
+        |host| LaterLaunch::Unreadable((RowHost::Unavailable(host), LaunchRecovery::Unreadable));
     let unidentified = |why: String| {
-        LaterLaunch::Unreadable(HostTerminal::unavailable(
+        unavailable_terminal(HostTerminal::unavailable(
             hosts_dir,
             Unavailability::Unidentified(why),
             None,
@@ -1226,11 +1282,33 @@ async fn later_launch(
         );
     }
     for generation in later.into_iter().rev().take_while(|g| *g > row.generation) {
+        // A terminal tag can recover a launch even when the record was
+        // lost or damaged. The one exception is positive evidence of a
+        // chat that may still run under the same number.
+        let record = match LaunchArtifacts::for_launch(state_dir, &row.id, generation)
+            .resolve_host(launches.boot_tag)
+            .await
+        {
+            Ok(artifacts) => match read_session_record(artifacts.host()).await {
+                Ok(Some(SessionRecord::Agent(chat))) => {
+                    if !launches.chat_gone(state_dir, artifacts.host(), &chat).await {
+                        return LaterLaunch::Unreadable(chat_may_run(
+                            scan, hosts_dir, &row.id, generation,
+                        ));
+                    }
+                    Ok(None)
+                }
+                Ok(Some(SessionRecord::Terminal(record))) => Ok(Some(record)),
+                Ok(None) => Ok(None),
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(error.into()),
+        };
         if let Scan::Done(registry) = scan {
             let expected = row.agent_instance.as_deref();
             let live = match registry.agent(&row.id, generation) {
                 Ok(Some(host)) if !host.tag.role.is_agent_instance(expected) => {
-                    return LaterLaunch::Unreadable(other_agent_host(host));
+                    return unavailable_terminal(other_agent_host(host));
                 }
                 Ok(host) => host.map(|host| host.name.clone()),
                 Err(duplicate) => return unidentified(duplicate.to_string()),
@@ -1249,25 +1327,14 @@ async fn later_launch(
                         continue;
                     }
                     Err(AdoptError::Unavailable { reason, peer }) => {
-                        return LaterLaunch::Unreadable(HostTerminal::unavailable(
+                        return unavailable_terminal(HostTerminal::unavailable(
                             &socket, reason, peer,
                         ));
                     }
                 }
             }
         }
-        let artifacts = LaunchArtifacts::for_launch(state_dir, &row.id, generation);
-        let artifacts = match artifacts.resolve_host(launches.boot_tag).await {
-            Ok(found) => found,
-            Err(error) => return unidentified(error.to_string()),
-        };
-        if is_agent_launch_record(artifacts.host()).await {
-            warn!(session = %row.id, generation,
-                "a later launch of a terminal agent's session is recorded as a directly \
-                 integrated agent's; leaving the session as its record has it");
-            return LaterLaunch::None;
-        }
-        let record = match read_launch_record(artifacts.host()).await {
+        let record = match record {
             Ok(Some(record)) => record,
             Ok(None) => continue,
             Err(error) => return unidentified(format!("{error:#}")),
@@ -1283,12 +1350,12 @@ async fn later_launch(
         };
         match at_socket {
             RowHost::Adopted(host) | RowHost::Unavailable(host) | RowHost::OtherAgent(host) => {
-                return LaterLaunch::Unreadable(host);
+                return unavailable_terminal(host);
             }
             RowHost::Absent => {}
         }
         if record.starter.is_running() != Ok(false) {
-            return LaterLaunch::Unreadable(HostTerminal::unavailable(
+            return unavailable_terminal(HostTerminal::unavailable(
                 &hosts_dir.join(record.socket.to_string()),
                 Unavailability::NotScanned(crate::hosts::registry::ScanFailure::Other(
                     "the process that starts its host has not ended yet".into(),
@@ -1303,7 +1370,7 @@ async fn later_launch(
 /// Bring `row`, a terminal agent's, up to its session's newest later launch
 /// ([`later_launch`]) before its host is looked for. Returns that launch's
 /// host, which is then the session's: adopted, with the row moved to the launch,
-/// or the placeholder of one that could not be read, adopted or recorded, with
+/// or a placeholder (absent for a chat alone) if it could not be used, with
 /// the row standing for it in memory only. `None` when there is no later launch,
 /// and the row is still to be matched to a host.
 async fn bring_up_to_date(
@@ -1314,36 +1381,136 @@ async fn bring_up_to_date(
     options: &HostTerminalOptions,
     later: &LaterLaunches<'_>,
     row: &mut StoredSession,
-) -> Option<RowHost> {
+) -> Option<(RowHost, LaunchRecovery)> {
     let found = later_launch(state_dir, hosts_dir, scan, later, gone, options, row).await;
     let unread = match found {
         LaterLaunch::None => return None,
         LaterLaunch::Found((generation, host)) => {
             if later.move_row(row, generation).await {
-                return Some(RowHost::Adopted(host));
+                return Some((RowHost::Adopted(host), LaunchRecovery::Ordinary));
             }
             // Its connection ends and the host runs on, for the next start.
             host.abort();
-            HostTerminal::unavailable(
+            let unread = HostTerminal::unavailable(
                 host.socket(),
                 Unavailability::Unidentified(format!(
                     "it belongs to launch {generation}, which could not be recorded"
                 )),
                 None,
-            )
+            );
+            (RowHost::Unavailable(unread), LaunchRecovery::Unreadable)
         }
-        LaterLaunch::Unreadable(host) => host,
+        LaterLaunch::Unreadable(unread) => unread,
     };
-    warn!(session = %row.id, generation = row.generation, socket = %unread.socket().display(),
-        "the session was restarted after its record was written, and the later launch's terminal \
-         host cannot be used; leaving the session unknown and its record as it is");
+    if let RowHost::Unavailable(host) = &unread.0 {
+        warn!(session = %row.id, generation = row.generation, socket = %host.socket().display(),
+            "the session was restarted after its record was written, and the later launch's terminal \
+             host cannot be used; leaving the session unknown and its record as it is");
+    } else {
+        warn!(session = %row.id, "a later chat may still run, leaving the session unknown");
+    }
     stand_for_later_launch(row);
-    Some(RowHost::Unavailable(unread))
+    Some(unread)
+}
+
+/// What a chat's reload needs to check one recorded terminal socket.
+/// There may be no terminal rows at all, in which case the regular scan
+/// never ran. A second connection would displace an existing runtime.
+pub(super) struct TerminalProbes {
+    held: HashSet<OsString>,
+    gone: GoneHosts,
+    deadlines: crate::hosts::ClientDeadlines,
+    no_spawns: Option<Arc<tokio::sync::RwLock<()>>>,
+}
+
+impl TerminalProbes {
+    /// Keep the exclusions even for sessions outside a directory retry.
+    pub(super) fn new(discovery: &HostDiscovery) -> Self {
+        let tabs = discovery.tabs.values().flatten().map(|tab| &tab.host);
+        let held = discovery
+            .adopted
+            .values()
+            .map(|(_, host)| host)
+            .chain(tabs)
+            .filter_map(|host| host.socket().file_name().map(OsString::from))
+            .collect();
+        Self {
+            held,
+            gone: discovery.gone.clone(),
+            deadlines: discovery.options.deadlines,
+            no_spawns: discovery.no_spawns.clone(),
+        }
+    }
+
+    /// A wrong chat record can name any terminal socket. Protect both
+    /// the terminals just assigned to rows and the earlier hosts whose
+    /// scan connections we keep for shutdown after the commit (R-SC37A).
+    pub(super) fn exclude(&mut self, rows: &HashMap<String, RowHost>, earlier: &EarlierAgentHosts) {
+        self.held
+            .extend(earlier.0.iter().map(|host| host.name.clone()));
+        for row in rows.values() {
+            if let RowHost::Adopted(host) | RowHost::Unavailable(host) | RowHost::OtherAgent(host) =
+                row
+                && let Some(name) = host.socket().file_name()
+            {
+                self.held.insert(name.to_owned());
+            }
+        }
+    }
+
+    /// The starter must already be gone when we check for a host. Otherwise
+    /// an empty socket could just mean the starter has yet to bind it.
+    pub(super) async fn gone(&self, state_dir: &Path, record: &LaunchHostRecord) -> bool {
+        let name = OsString::from(record.socket.to_string());
+        if self.held.contains(&name) || record.starter.is_running() != Ok(false) {
+            return false;
+        }
+        if self
+            .gone
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&name)
+        {
+            return true;
+        }
+        let _no_spawns = match &self.no_spawns {
+            Some(lock) => Some(lock.write().await),
+            None => None,
+        };
+        let scan = ScanOptions {
+            deadlines: self.deadlines,
+            skip: HashSet::new(),
+            only: Some(HashSet::from([name.clone()])),
+        };
+        let Ok(registry) = HostRegistry::scan(state_dir, &scan).await else {
+            return false;
+        };
+        if matches!(registry.by_name(&name), Some(NamedHost::Gone(_))) {
+            self.gone
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(name);
+        }
+        matches!(
+            by_named_socket(
+                &registry,
+                &absolute_hosts_dir(state_dir),
+                &NamedSocket::Name(record.socket.to_string()),
+                &self.gone,
+            ),
+            RowHost::Absent
+        )
+    }
 }
 
 /// What it takes to move rows to their sessions' later launches, the same for
 /// every row of one reload and for both kinds of agent.
 pub(super) struct LaterLaunches<'a> {
+    /// A record can name another session's socket. Never take an existing
+    /// runtime's connection away, even to check the host's identity.
+    pub(super) held_agents: &'a HashSet<crate::hosts::HostName>,
+    pub(super) faults: &'a super::FaultHooks,
+    pub(super) terminals: TerminalProbes,
     /// The same boot that startup used to clear stale records.
     pub(super) boot_tag: Option<&'a str>,
     /// The launches the state directory still has records of.
@@ -1364,6 +1531,24 @@ pub(super) struct LaterLaunches<'a> {
 }
 
 impl LaterLaunches<'_> {
+    /// A terminal session cannot use a chat's history. The only result
+    /// that lets us pass it over is proof of absence. In particular, an
+    /// answering host's tag and the exit of its child don't matter here.
+    async fn chat_gone(&self, state_dir: &Path, path: &Path, record: &AgentLaunchRecord) -> bool {
+        matches!(
+            look_up_agent_record(
+                state_dir,
+                path,
+                record,
+                self.faults,
+                self.held_agents,
+                false
+            )
+            .await,
+            AtAgentRecord::Gone { .. }
+        )
+    }
+
     /// Move `row` to its session's later launch `generation`, whose live host
     /// this reload found, in the store and then in memory
     /// ([`SessionStore::adopt_later_launch`]). Says whether it did. A row that
@@ -1454,7 +1639,8 @@ fn earlier_at_address(registry: &HostRegistry, row: &StoredSession) -> Option<Os
 /// Chosen by the launch records, newest generation first, not by the hosts
 /// the scan could read. A record whose host the scan found gone (its socket
 /// file left by a host that ended) is passed over for the next older one:
-/// that host has no history to keep and nothing to supersede. Any other
+/// that host has no history to keep and nothing to supersede. Skip a chat
+/// only once its own socket and starter give the same assurance. Any other
 /// record that does not name a readable host of its launch ends the search
 /// with nothing adopted: a host the scan could not read (busy, stopped), a
 /// socket it did not see (whose first stage may still bind it), a host with
@@ -1478,7 +1664,15 @@ async fn newest_recorded_earlier(
             .resolve_host(launches.boot_tag)
             .await
             .ok()?;
-        let recorded = read_launch_record(record.host()).await.ok()??;
+        let recorded = match read_session_record(record.host()).await.ok()?? {
+            SessionRecord::Terminal(record) => record,
+            SessionRecord::Agent(chat) => {
+                if launches.chat_gone(state_dir, record.host(), &chat).await {
+                    continue;
+                }
+                return None;
+            }
+        };
         let name = OsString::from(recorded.socket.to_string());
         match registry.by_name(&name) {
             Some(NamedHost::Live(host))
@@ -1635,8 +1829,8 @@ pub(super) async fn end_superseded_hosts(
                         continue;
                     }
                 };
-                match read_launch_record(record.host()).await {
-                    Ok(Some(recorded))
+                match read_session_record(record.host()).await {
+                    Ok(Some(SessionRecord::Terminal(recorded)))
                         if Some(recorded.socket.to_string().as_str())
                             == socket.file_name().and_then(|name| name.to_str()) =>
                     {
@@ -1683,7 +1877,7 @@ pub(super) async fn host_may_remain(
     row: &StoredSession,
     gone: &GoneHosts,
 ) -> bool {
-    match named_socket(state_dir, boot_tag, row).await {
+    match named_socket(state_dir, boot_tag, row, None).await {
         NamedSocket::Name(name) => {
             if gone
                 .lock()
@@ -1696,7 +1890,9 @@ pub(super) async fn host_may_remain(
             !matches!(std::fs::symlink_metadata(&socket),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound)
         }
-        NamedSocket::NoHostStarted => false,
+        // The owning reload already checked a chat record and protects
+        // the checkout via recovery if it couldn't prove the chat gone.
+        NamedSocket::NoHostStarted | NamedSocket::ChatMayRun => false,
         NamedSocket::Unknown(_) => true,
     }
 }
@@ -1724,9 +1920,10 @@ fn still_driven(host: &HostTerminal) -> bool {
 pub(super) enum NamedSocket {
     /// A socket name: the row's `terminal_address`, or its launch record's.
     Name(String),
-    /// The launch was never confirmed and has no launch record, so no host
-    /// start ever got as far as being given its spec: there is no host.
+    /// No terminal start got its spec. The record may be a gone chat's.
     NoHostStarted,
+    /// Another agent's record, with no proof that its chat host is gone.
+    ChatMayRun,
     /// The launch record could not be read, so the socket is not known.
     Unknown(String),
 }
@@ -1736,21 +1933,28 @@ async fn named_sockets(
     state_dir: &Path,
     boot_tag: Option<&str>,
     rows: &[&mut StoredSession],
+    probes: Option<&LaterLaunches<'_>>,
 ) -> HashMap<String, NamedSocket> {
     let mut named = HashMap::new();
     for row in rows {
-        named.insert(row.id.clone(), named_socket(state_dir, boot_tag, row).await);
+        named.insert(
+            row.id.clone(),
+            named_socket(state_dir, boot_tag, row, probes).await,
+        );
     }
     named
 }
 
 /// What `row` names as its host's socket (module docs). Reports of a session
 /// published without a terminal are tied to their launch by it as well
-/// (`Supervisor::host_agent_anchor`).
+/// (`Supervisor::host_agent_anchor`). Only the owning reload can follow a
+/// chat's record. Other callers must never take a chat's socket for the
+/// terminal's, even when the socket names happen to be identical.
 pub(super) async fn named_socket(
     state_dir: &Path,
     boot_tag: Option<&str>,
     row: &StoredSession,
+    probes: Option<&LaterLaunches<'_>>,
 ) -> NamedSocket {
     if !row.terminal_address.is_empty() {
         return NamedSocket::Name(row.terminal_address.clone());
@@ -1760,8 +1964,16 @@ pub(super) async fn named_socket(
         Ok(found) => found,
         Err(error) => return NamedSocket::Unknown(error.to_string()),
     };
-    match read_launch_record(record.host()).await {
-        Ok(Some(record)) => NamedSocket::Name(record.socket.to_string()),
+    match read_session_record(record.host()).await {
+        Ok(Some(SessionRecord::Terminal(record))) => NamedSocket::Name(record.socket.to_string()),
+        Ok(Some(SessionRecord::Agent(chat))) => {
+            if let Some(probes) = probes
+                && probes.chat_gone(state_dir, record.host(), &chat).await
+            {
+                return NamedSocket::NoHostStarted;
+            }
+            NamedSocket::ChatMayRun
+        }
         Ok(None) => NamedSocket::NoHostStarted,
         Err(error) => NamedSocket::Unknown(format!("{error:#}")),
     }
@@ -1777,7 +1989,7 @@ fn by_named_socket(
 ) -> RowHost {
     let name = match named {
         NamedSocket::Name(name) => name,
-        NamedSocket::NoHostStarted => return RowHost::Absent,
+        NamedSocket::NoHostStarted | NamedSocket::ChatMayRun => return RowHost::Absent,
         NamedSocket::Unknown(why) => {
             warn!(why = %why,
                 "the launch record of a session's unconfirmed terminal host start cannot be \
@@ -1834,7 +2046,7 @@ fn by_named_socket(
 fn unavailable(hosts_dir: &Path, named: &NamedSocket, reason: Unavailability) -> RowHost {
     let (socket, reason) = match named {
         NamedSocket::Name(name) => (hosts_dir.join(name), reason),
-        NamedSocket::NoHostStarted => return RowHost::Absent,
+        NamedSocket::NoHostStarted | NamedSocket::ChatMayRun => return RowHost::Absent,
         NamedSocket::Unknown(why) => (
             hosts_dir.to_path_buf(),
             Unavailability::Unidentified(why.clone()),

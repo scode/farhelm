@@ -526,6 +526,40 @@ fn record_directory_message(path: &std::path::Path) -> String {
     )
 }
 
+/// The launch's own format determines which directory its socket is in
+/// (R-M9NRD). A single session can have records in both formats.
+#[derive(Debug)]
+pub(super) enum SessionRecord {
+    Terminal(LaunchHostRecord),
+    Agent(AgentLaunchRecord),
+}
+
+/// Decode the same bytes whose header chose the format. Only a missing
+/// file gives `None`. Neither a missing file nor a read or decode error
+/// tells us whether the launch left a host running.
+pub(super) async fn read_session_record(
+    path: &std::path::Path,
+) -> anyhow::Result<Option<SessionRecord>> {
+    let text = match tokio::fs::read_to_string(path).await {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("reading the launch record {}", path.display()));
+        }
+    };
+    let record = if AgentLaunchRecord::is_agent_record(&text) {
+        AgentLaunchRecord::decode(&text)
+            .map(SessionRecord::Agent)
+            .map_err(|why| anyhow::anyhow!("the agent launch record {}: {why}", path.display()))?
+    } else {
+        LaunchHostRecord::decode(&text)
+            .map(SessionRecord::Terminal)
+            .map_err(|why| anyhow::anyhow!("the launch host record {}: {why}", path.display()))?
+    };
+    Ok(Some(record))
+}
+
 /// A complete listing is required even for force-delete. Only individual
 /// files we cannot read or decode may be skipped (R-M9NRD).
 #[derive(Default)]
@@ -576,29 +610,19 @@ impl Supervisor {
                     continue;
                 }
             }
-            // Decode the same bytes we checked the header on. A read
-            // failure tells us nothing about the kind of host.
-            let error = match tokio::fs::read_to_string(&path).await {
-                Ok(text) if AgentLaunchRecord::is_agent_record(&text) => {
-                    match AgentLaunchRecord::decode(&text) {
-                        Ok(record) => {
-                            records.agents.push((path, record));
-                            continue;
-                        }
-                        Err(why) => why,
-                    }
+            // Delete saw this file in the listing. Losing it before we
+            // could read it leaves the same uncertainty as a bad record.
+            match read_session_record(&path)
+                .await
+                .and_then(|record| record.context("launch record disappeared"))
+            {
+                Ok(SessionRecord::Agent(record)) => records.agents.push((path, record)),
+                Ok(SessionRecord::Terminal(record)) => records.terminals.push((path, record)),
+                Err(error) => {
+                    warn!(record = %path.display(), error = %format!("{error:#}"), "unreadable launch record");
+                    records.damaged.push(path);
                 }
-                Ok(text) => match LaunchHostRecord::decode(&text) {
-                    Ok(record) => {
-                        records.terminals.push((path, record));
-                        continue;
-                    }
-                    Err(why) => why,
-                },
-                Err(error) => error.to_string(),
-            };
-            warn!(record = %path.display(), %error, "unreadable launch record");
-            records.damaged.push(path);
+            }
         }
         Ok(records)
     }

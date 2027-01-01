@@ -423,13 +423,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Code cleanup
 
-- **Tell a session's agents apart.** Once Replace keeps the session, a session can have had several agents. After a
-  crash, or after an older database is restored, Farhelm must not bring back the conversation of an agent that was
-  replaced. Give each agent that replaces another an ID, and recover only launches that belong to the current one. Make
-  Restart and recovery cope with leftovers of the other kind, a terminal agent's in a chat session or the reverse.
-  Nothing users see changes yet. This is milestone 4 of keeping the session and its terminal tabs when its agent is
-  replaced. Effort: `efforts/replace-agent-in-place.md`. Plan: `plans/queue/tell-agents-apart.md`.
-
 ### Turning rules into structure
 
 A 2026-10-19 assessment of about 530 recent product fixes found that most were an agent missing a rule, written as prose

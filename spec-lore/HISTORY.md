@@ -23,6 +23,9 @@ where a later entry describes one of those decisions at more length, it repeats 
 - 2027-01-01 (R-A2A3P, R-CR7XB, R-4MQ7F, R-Y0HXW, R-C34JG) The backup's status cannot speak for another agent. Dropping
   it keeps Delete and Replace asking under the existing rules. Restart can refuse even where Stop points to it, and a
   refusal cannot offer an unsaved conversation from another agent. These follow from R-6BT3F.
+- 2027-01-01 (R-6BT3F) The decision covers switches between terminal and directly integrated agents in either direction.
+  Plan `tell-agents-apart` kept the existing discovery limits. Restoring the launch files with the database can erase
+  the only record leading to a newer host of the other kind.
 
 ## Missed credential deliveries before closing Settings
 

@@ -100,7 +100,7 @@ use super::launch_artifacts::{
 use super::session_hosts::{UnreadTabs, Untold};
 use super::sweep::{
     CleanupAction, Reaped, ScopeUnits, StopFailure, SweepTarget, TabReapAnchor, cleanup_failure,
-    launch_scope_unit, reap_process_tree, stop_live_agent,
+    launch_scope_unit, reap_process_tree, stop_live_agent_in_scopes,
 };
 use super::teardown::{GuardedDelete, can_defer_main_probe};
 use super::terminals::{
@@ -5257,7 +5257,7 @@ pub(super) fn other_agent_restart_refusal(exited: bool) -> &'static str {
     }
 }
 
-/// What startup learned beyond the restored row. Both unreadable cases
+/// What startup learned beyond the restored row. The unreadable cases
 /// withhold the row's outcome. Only a missing folder listing gets a
 /// directory retry (R-WQRM7).
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -5271,6 +5271,10 @@ pub(crate) enum LaunchRecovery {
     /// later belongs to another agent (R-6EKEX). Neither a missing handle
     /// nor the stored outcome establishes that the agent has ended.
     Unreadable,
+    /// A terminal tag and a chat record claim the same generation. Keep
+    /// the terminal socket for Delete, but even a confirmed exit there
+    /// says nothing about the chat.
+    Mixed,
     /// A verified later chat invalidates the backup's status until its
     /// first core, a gone host or a permanent refusal. A reconnect keeps
     /// the core. A new runtime takes over the wait only if still pending.
@@ -5280,7 +5284,10 @@ pub(crate) enum LaunchRecovery {
 impl LaunchRecovery {
     /// A placeholder for an unread host cannot prove that a launch ended.
     pub(crate) fn unreadable(self) -> bool {
-        matches!(self, Self::Unreadable | Self::FolderUnreadable)
+        matches!(
+            self,
+            Self::Unreadable | Self::Mixed | Self::FolderUnreadable
+        )
     }
 
     /// The runtime keeps its core across reconnects. Once it has restored
@@ -5842,13 +5849,14 @@ pub struct Supervisor {
     /// the title and tabs before removing the entry, and retain the latch
     /// so a late permission reading survives the next listing.
     ///
-    /// Only ever read or written while [`Self::sessions`] is locked, so a
-    /// listing sees each restarting session exactly once: in this map or in
-    /// `sessions`, never in neither and never in both.
+    /// Read and written under [`Self::sessions`]. A listing uses this row
+    /// only while the session is missing from that map. After publication
+    /// the row still protects the previous terminal's socket until
+    /// Restart shuts down or aborts its runtime (R-K6QFQ).
     pub(crate) restarting_rows: std::sync::Mutex<HashMap<String, super::listing::RestartRow>>,
     /// The host tab cells of every session a Restart has taken off the
-    /// session map, by session id, for as long as it is off it: the same
-    /// window as [`Self::restarting_rows`], and written beside it.
+    /// session map, by session id, only while the session is off it.
+    /// Publication brings the tabs back with the new entry.
     ///
     /// An orderly stop gathers the host terminals it checkpoints and closes
     /// from the session map (`host_handover`, "Stopping"), and a session's
@@ -8148,7 +8156,10 @@ impl Supervisor {
             .collect();
         // The launch directory can be newer than a restored database.
         // Use one listing for both kinds of agent before trusting any row.
-        let later_launches = host_handover::LaterLaunches {
+        let mut later_launches = host_handover::LaterLaunches {
+            held_agents: &held_agent_sockets,
+            faults: &seams.faults,
+            terminals: host_handover::TerminalProbes::new(&hosts),
             boot_tag,
             recorded: recorded_launches,
             store,
@@ -8160,7 +8171,9 @@ impl Supervisor {
             earlier: earlier_hosts,
             mut recovery,
         } = host_handover::attribute_host_rows(state_dir, hosts, &later_launches, &mut rows).await;
+        later_launches.terminals.exclude(&row_hosts, &earlier_hosts);
         let mut verified = HashMap::new();
+        let mut gone_terminals = HashSet::new();
         if owns_state_dir {
             for row in &mut rows {
                 let kept = held_direct
@@ -8175,15 +8188,7 @@ impl Supervisor {
                     }
                     continue;
                 }
-                match direct_agents::bring_up_to_date(
-                    state_dir,
-                    &later_launches,
-                    &seams.faults,
-                    &held_agent_sockets,
-                    row,
-                )
-                .await
-                {
+                match direct_agents::bring_up_to_date(state_dir, &later_launches, row).await {
                     direct_agents::LaterDirect::Unchanged => {
                         // The launch lookup guards recorded sockets. Guard the
                         // stored address too before handing it to a runtime,
@@ -8197,6 +8202,9 @@ impl Supervisor {
                     }
                     direct_agents::LaterDirect::FolderUnreadable => {
                         recovery.insert(row.id.clone(), LaunchRecovery::FolderUnreadable);
+                    }
+                    direct_agents::LaterDirect::GoneTerminal => {
+                        gone_terminals.insert(row.id.clone());
                     }
                     direct_agents::LaterDirect::Adopted(host) => {
                         recovery.insert(row.id.clone(), LaunchRecovery::AwaitingFirstState);
@@ -8244,11 +8252,12 @@ impl Supervisor {
         let mut found_hostless: HashSet<String> = HashSet::new();
         for row in &rows {
             // A host row's host that may run and cannot be read (the docs'
-            // "Host rows"): it keeps its recorded terminal (so later passes
+            // "Host rows"): it keeps its terminal if it has one (so later passes
             // classify it the same way instead of reading a terminal-less
             // entry as exited), no failure or exit is inferred from it, and
             // nothing durable at all is recorded for it, sentinel included.
             // Its handle, when there is one, rides in `unattributed`.
+            // A possible chat has only its recovery state and no terminal.
             let mut unattributed: Option<FoundTerminal> = None;
             let mut unreadable_host = false;
             // The terminal lookup, computed ONCE and reused by every
@@ -8294,7 +8303,15 @@ impl Supervisor {
                         unattributed = Some(FoundTerminal::host(host, &status));
                         None
                     }
-                    RowHost::Absent => None,
+                    RowHost::Absent => {
+                        // A chat of another agent has no terminal placeholder.
+                        // Withhold every inference about the older terminal,
+                        // including its sentinel and checkout preparation.
+                        unreadable_host = recovery
+                            .get(&row.id)
+                            .is_some_and(|state| state.unreadable());
+                        None
+                    }
                 },
             };
 
@@ -8323,14 +8340,13 @@ impl Supervisor {
                     && !row.failed_before_host
                     && !row.launch_boot_ended
                     && owns_state_dir
-                    && direct_agents::reloaded_error_has_no_host(
-                        state_dir,
-                        boot_tag,
-                        row,
-                        &seams.faults,
-                        &held_agent_sockets,
-                    )
-                    .await
+                    && (gone_terminals.contains(&row.id)
+                        || direct_agents::reloaded_error_has_no_host(
+                            state_dir,
+                            &later_launches,
+                            row,
+                        )
+                        .await)
                 {
                     found_hostless.insert(row.id.clone());
                 }
@@ -8367,16 +8383,10 @@ impl Supervisor {
                 } else if owns_state_dir
                     && !kept
                     && !recovery.contains_key(&row.id)
+                    && !gone_terminals.contains(&row.id)
                     && direct_agents::awaits_confirmation(row)
                 {
-                    direct_agents::reloaded_launch_host(
-                        state_dir,
-                        boot_tag,
-                        row,
-                        &seams.faults,
-                        &held_agent_sockets,
-                    )
-                    .await
+                    direct_agents::reloaded_launch_host(state_dir, &later_launches, row).await
                 } else {
                     None
                 };
@@ -8731,9 +8741,8 @@ impl Supervisor {
             let outcome = committed.get(&row.id).cloned().unwrap_or(row.outcome);
             let recovery = recovery.remove(&row.id).unwrap_or_default();
             let reached_a_host = if recovery.unreadable() {
-                // The row stands for a later launch that cannot be read, so
-                // its terminal is a placeholder that may be there only because
-                // the launch directory could not be listed. A later launch's
+                // A placeholder or a missing terminal says nothing about
+                // whether the original launch succeeded. A later launch's
                 // record is what counts: only a session whose create succeeded
                 // can be restarted.
                 recorded_launches
@@ -9100,7 +9109,8 @@ impl Supervisor {
         let _scan = self.host_scan.write().await;
         // A host may have started while the lock was pending. Collect the
         // exclusion set only now, including sessions we couldn't claim.
-        // A Restart can hide an old terminal from both maps.
+        // Wait through old-host cleanup too. The previous terminal's
+        // runtime can still own its socket after the new entry appears.
         let mut discovery = HostDiscovery {
             owns_state_dir: true,
             options: Self::host_reload_options(&self.seams, &self.host_liveness),
@@ -9942,6 +9952,9 @@ impl Supervisor {
                     super::status::TerminalEvidence::Absent => false,
                     super::status::TerminalEvidence::Unattributed => true,
                 },
+                // A chat may still be using the checkout even if the
+                // terminal named in a restored database is gone.
+                None if entry.run.recovery.unreadable() => true,
                 // Error rows can retain a recorded terminal even when reload
                 // supplies none. Read that provenance rather than
                 // interpreting an empty in-memory terminal as abandonment.
@@ -15056,10 +15069,20 @@ impl Supervisor {
             kept_identity,
         } = agent;
         let outstanding = self.settle_outstanding_launches(entry).await?;
+        let mut units = ScopeUnits::recorded(entry.scope.clone());
+        units.extend_derived(
+            outstanding
+                .chat_launches
+                .iter()
+                .filter_map(|(generation, _, _)| crate::scope::unit_name(session_id, *generation)),
+        );
+        units.normalize();
         refuse_unconsented_stop(alive, stop_if_running, entry)?;
         if alive {
             let roots = root.into_iter().chain(outstanding.roots);
-            if let Err(failure) = stop_live_agent(self, session_id, entry, roots).await {
+            if let Err(failure) =
+                stop_live_agent_in_scopes(self, session_id, entry, roots, units).await
+            {
                 match failure {
                     // Only the outcome write failed. The tree is gone and
                     // the new generation will replace the outcome anyway.
@@ -15079,10 +15102,10 @@ impl Supervisor {
             }
         } else {
             // No live terminal doesn't rule out a surviving child or jobs in
-            // the old scope. As in stop_live_agent, spare the tabs (R-9QPBX).
+            // the old scope. As in stop_live_agent_in_scopes, spare the tabs (R-9QPBX).
             let reaped = reap_process_tree(
                 &self.seams.scopes,
-                ScopeUnits::recorded(entry.scope.clone()),
+                units,
                 root.into_iter()
                     .chain(kept_identity)
                     .chain(outstanding.roots),
@@ -15097,6 +15120,17 @@ impl Supervisor {
             })?;
         }
         host_restart::retire_gone_launch_records(outstanding.gone_current_records).await;
+        // Keep the record on failure so Delete can find the swept host
+        // (R-SC37A, R-RZ3CE).
+        for (generation, path, host) in outstanding.chat_launches {
+            if let Some(host) = host
+                && let Err(why) = self.end_settled_chat_host(host).await
+            {
+                warn!(session = %session_id, generation, %why, "leaving the swept chat host and its record for Delete");
+                continue;
+            }
+            host_restart::retire_gone_launch_records([path]).await;
+        }
         Ok((outstanding.highest, outstanding.kept_later))
     }
 
@@ -15337,8 +15371,8 @@ impl Supervisor {
             notifications: Vec::new(),
         };
         {
-            // The held row is dropped in the same lock scope the entry comes
-            // back in (see `host_restart::TerminalRestart::prepare`).
+            // The held tab cells are dropped in the same lock scope the entry
+            // comes back in (see `host_restart::TerminalRestart::prepare`).
             let mut sessions = self.sessions.lock().await;
             // A new host runtime is published only before an orderly stop
             // gathers the host terminals it closes, as a create's is
@@ -15382,10 +15416,8 @@ impl Supervisor {
                 .expect("activity mutex poisoned")
                 .restart_settling = true;
             sessions.insert(entry.info.id.clone(), published);
-            self.restarting_rows
-                .lock()
-                .expect("restarting-rows mutex poisoned")
-                .remove(&entry.info.id);
+            // The held row still names the previous terminal until
+            // TerminalRestart::end_old. Listings prefer this new entry.
             self.restarting_tabs
                 .lock()
                 .expect("restarting-tabs mutex poisoned")
@@ -15674,10 +15706,12 @@ impl Supervisor {
     /// runtime holds like a leftover background job (R-9BG71, R-QNMRT).
     /// A live agent at a startup placeholder's socket still needs
     /// consent if it has no launch record or the placeholder stands
-    /// for an unconfirmed launch after a restore. If settlement first
-    /// reveals another agent claiming this launch, withdraw the saved
-    /// outcome even on refusal so the next prompt uses the new evidence.
-    /// An agent's check before creating a replacement stays read-only.
+    /// for an unconfirmed launch after a restore. If a chat also claims
+    /// that launch, require consent even after the terminal child exits.
+    /// If settlement first reveals another agent claiming this launch,
+    /// withdraw the saved outcome even on refusal so the next prompt
+    /// uses the new evidence. An agent's check before creating a
+    /// replacement stays read-only.
     ///
     /// While the session's runtime drives its host, judge it by the
     /// runtime's status, never by a second connection (R-K6QFQ).
@@ -15787,7 +15821,12 @@ impl Supervisor {
                 None,
             )
         };
-        if require_ended && terminal_less_launch_may_be_live(entry) {
+        // The terminal in a mixed launch is only a way back to that
+        // socket. Its child may have exited while the chat still runs.
+        if require_ended
+            && (terminal_less_launch_may_be_live(entry)
+                || entry.run.recovery == LaunchRecovery::Mixed)
+        {
             // Fencing a first stage may itself abort this launch. Read
             // only the files and directories until the user consents.
             let records = self.delete_records(&entry.info.id).await?;
@@ -18922,18 +18961,20 @@ impl Supervisor {
         if let Some(host) = &entry.terminal {
             return host.anchor().ok_or_else(not_yet);
         }
-        match host_handover::named_socket(&self.state_dir, self.boot_tag(), row).await {
+        match host_handover::named_socket(&self.state_dir, self.boot_tag(), row, None).await {
             host_handover::NamedSocket::Name(name) => crate::procs::anchor_below_host(
                 &ancestry.links,
                 ancestry.ended.as_deref(),
                 std::ffi::OsStr::new(&name),
             )
             .map_err(|reason| RequestError::new(ErrorKind::Conflict, reason)),
-            host_handover::NamedSocket::NoHostStarted => Err(RequestError::new(
-                ErrorKind::Conflict,
-                "the session has no terminal, and its current launch recorded no terminal host \
-                 to tie the report to",
-            )),
+            host_handover::NamedSocket::NoHostStarted | host_handover::NamedSocket::ChatMayRun => {
+                Err(RequestError::new(
+                    ErrorKind::Conflict,
+                    "the session has no terminal, and its current launch recorded no terminal host \
+                     to tie the report to",
+                ))
+            }
             host_handover::NamedSocket::Unknown(why) => Err(RequestError::new(
                 ErrorKind::Internal,
                 format!(

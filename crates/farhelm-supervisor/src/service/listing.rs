@@ -64,6 +64,10 @@ fn order_and_cut<T>(mut items: Vec<T>, info: impl Fn(&T) -> &SessionInfo) -> (Ve
 pub(crate) struct RestartRow {
     pub(crate) info: SessionInfo,
     pub(crate) activity: Arc<std::sync::Mutex<super::ticker::ActivitySample>>,
+    /// The old terminal stays connected for a possible undo. Keep its
+    /// socket off limits to other Restarts through shutdown, even once
+    /// the published entry takes precedence over this row in listings.
+    pub(crate) old_socket: Option<std::ffi::OsString>,
 }
 
 /// One row of a listing before it is described: a session on the map, whose

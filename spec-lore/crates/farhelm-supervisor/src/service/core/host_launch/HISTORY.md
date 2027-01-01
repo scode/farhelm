@@ -16,6 +16,14 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2027-01-01 (R-HQJ57, R-XKDVE) An undone start can leave a chat record at a terminal row's generation. Once that launch
+  is gone the record cannot identify the terminal, so the earlier launch search applies. A surviving launch of either
+  kind still stops the search. Source is plan `tell-agents-apart`.
+- 2027-01-01 (R-RZ3CE, R-R68CG, R-SC37A) Startup still ends only superseded terminal hosts in terminal sessions. A
+  terminal Restart has to end chat hosts itself and sweep even a gone chat's scope, since processes can outlive the
+  host. Chat launches older than the held terminal stay outside that Restart's reach. Only Delete cleans them up. Source
+  is plan `tell-agents-apart`.
+
 - 2027-01-01 (R-HQJ57, R-RZ3CE, R-KTME5, R-E956A) A host can belong to the session and still have the wrong history for
   Restart. A replaced agent's earlier host is left for cleanup, but another agent's host at or above the row's
   generation can still have work nobody agreed to stop. This limits the recovery decisions of 2026-12-24 to launches of

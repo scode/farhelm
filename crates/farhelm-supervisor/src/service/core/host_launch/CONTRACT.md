@@ -150,10 +150,11 @@ create is unwound, and how the next start converges after a crash are in this mo
 
 - R-VYRDE: A Restart of an agent in a host, or of a host row whose session holds no terminal, never reuses the host: it
   starts a new one.
-- R-RZ3CE: After the consent check and before stopping anything, Restart settles the session's agent launch records
-  newer than its held host (a directly integrated agent's: every record but its runtime's host's); with no held host it
-  settles all of them, the current launch's included. A start that cannot be settled, or another agent's host that
-  answers at the row's generation or later, refuses Restart with nothing stopped (how in detail).
+- R-RZ3CE: After checking consent and before stopping anything, Restart settles agent records of both kinds newer than
+  its held terminal (a chat settles all but its runtime's host). Without a held host settle all, even the current
+  launch. Sweep settled chat scopes before ending those hosts and retiring their records (limits in detail). A start
+  that cannot be settled, or another agent's host that answers at the row's generation or later, refuses Restart with
+  nothing stopped (how in detail).
 - R-BB0YW: Beyond R-2AHS7, Restart repeats the consent check right before the stop, after that settle (recovered chats
   without a live runtime check once before conversation verification, detail). Work found at the check without consent
   prevents Restart. For Codex (Farhelm), also recheck the target and goal before closing input and again after stopping
@@ -543,19 +544,30 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_termi
 ### R-RZ3CE: Restart settles newer starts first
 
 Under the session's lifecycle claim, once the consent a working agent needs has been checked (so a refusal touches
-nothing) and before anything is stopped, Restart settles the session's agent launch records after the generation of the
-host its terminal holds (judged by the host's tag; every record when the terminal holds no host), as a retried create
-settles its own: the recorded first stage is waited for and then ended with the verified signal; a gone host's earlier
-launch record is removed; a program found running in a host the record names is rooted (at its pinned child) into the
-agent's stop. A start that cannot be settled refuses Restart with nothing stopped. So does another agent's host
-answering for the row's generation or a later one (R-6EKEX), even if its program has exited. Check this during
-settlement, since a host found at startup may have gone. Which records Restart leaves alone is R-R68CG and R-9QPBX.
+nothing) and before anything is stopped, a terminal Restart settles the session's agent launch records after the
+generation of the host its terminal holds (judged by the host's tag; every record when the terminal holds no host), as a
+retried create settles its own: the recorded first stage is waited for and then ended with the verified signal; a gone
+host's earlier terminal record is removed. Include the pinned child of a running program the record identifies in the
+agent's stop, except on refusal. A start that cannot be settled refuses Restart with nothing stopped. So does another
+agent's host answering for the row's generation or a later one (R-6EKEX), even if its program has exited. Check this
+during settlement, since a host found at startup may have gone. Which records Restart leaves alone is R-R68CG and
+R-9QPBX.
+
+The record decides which kind of host to check. For either Restart, a launch of the other kind belongs to another agent.
+Check that kind's socket directory before fencing any start (R-9K9QQ). Never take over a held connection (R-K6QFQ). For
+each launch of the other kind require a gone launch or a host tagged for this session, agent role and recorded
+generation. Finish settling before ending any host, even one whose program has exited.
+
+A terminal Restart sweeps the scope of every chat launch it settles, even one whose host is gone. Keep the records until
+the sweep is confirmed so another attempt can find those scopes. Then end each such host over the connection kept for
+the sweep (R-KQHJK) and remove the records. Startup never ends chat hosts (R-SC37A). If an end cannot be confirmed, log
+it and keep that record for Delete. The sweep already stopped the agent, so Restart can proceed.
 
 When a launch record cannot be read or decoded, the refusal names it and gives the recovery advice in R-M9NRD. Retrying
 alone cannot repair the record.
 
 A directly integrated agent's Restart leaves alone only the host its runtime holds, found by that host's socket rather
-than by a generation, and settles every other record of the session's agent, earlier ones included
+than by a generation, and settles every other agent launch record of either kind, earlier ones included
 (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). With no runtime it holds no host, so the current
 launch's own record is settled like the rest: a launch never confirmed that the reload or a retried create could not
 adopt (R-1PMHJ), whose first stage may still be starting an agent or whose host may run one. Nothing else reads that
@@ -571,6 +583,11 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_chat_of_another_agent_blocks_restart_but_not_confirmed_delete,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::terminal_restart_refuses_another_agent_found_during_settlement,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::terminal_restart_sweeps_a_gone_chats_scope_before_retiring_its_record,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::terminal_restart_keeps_a_swept_chats_record_until_its_host_ends,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::terminal_restart_ends_only_chats_newer_than_its_held_terminal,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::terminal_restart_refuses_a_chat_record_naming_another_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::chat_restart_checks_all_terminal_hosts_before_retiring_any,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_carries_the_newest_old_hosts_last_words_and_waiting_prompts,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_fences_an_earlier_restarts_held_start_first,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_without_consent_touches_no_program_of_a_working_host_agent,

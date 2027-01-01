@@ -44,9 +44,9 @@ container and sandbox specifics are in the environments parts.
   that agent and its real status, so Restart asks as usual. If something from a later Restart may still run but cannot
   be read, the session shows as unknown, not as ended. A directly integrated agent found this way shows as unknown until
   it reports its status (accepted second-restart gap in detail). Restored state alone proves neither current checks nor
-  live authority. Farhelm never takes over another agent of the same kind. If its host remains at a later launch or
-  alone claims the restored terminal launch (R-6EKEX), the session shows as unknown and Restart is refused. Delete and
-  Replace in the app still work (discovery and retry limits in detail).
+  live authority. Farhelm never takes over another agent. When it finds a later launch of another agent, the session
+  shows as unknown and Restart is refused while its host may remain. Delete and Replace in the app still work (conflicts
+  at the restored launch number, discovery and retry limits in detail).
 
 **After a reboot**
 
@@ -266,14 +266,17 @@ Until live identity and evidence are established, show no green shield and offer
 current-format continuity only for the same running process and conversation with an uninterrupted journal. Keep
 evidence of possible unrestricted access on a gap.
 
-The session's agent may have been replaced since the backup. If both agents run in terminals or both are directly
-integrated, Farhelm checks which agent it found, even at the launch number in the backup (R-6F34G). It considers later
-launches newest first, passing over one only once its host and starter are gone. If that search finds another agent, or
-if the only terminal host claiming the restored launch belongs to another agent (R-6EKEX), it leaves the restored record
-alone. The session shows as unknown and Restart refuses even if that agent has exited, because its host can outlive it.
-Delete and Replace in the app can still end that host with the usual consent (R-9BG71). If the host goes away, the
-session can stay unknown and Restart can keep refusing until the supervisor starts again. This takes a launch Farhelm
-can find. Restoring the launch files too can hide a newer directly integrated agent.
+The session's agent may have been replaced since the backup. Farhelm checks which agent it found (R-6F34G). A switch
+between a terminal and a directly integrated agent always means another agent. Farhelm considers later launches newest
+first, passing over one only once its host and starter are gone. If that search finds another agent, Farhelm leaves the
+restored record alone. The session shows as unknown and Restart refuses even if that agent has exited, because its host
+can outlive it. Delete and Replace in the app can still end that host with the usual consent (R-9BG71). If the host goes
+away, the session can stay unknown and Restart can keep refusing until the supervisor starts again.
+
+The same holds at the recorded launch number if the only terminal host claiming the session's terminal launch belongs to
+another agent, or if the session has no saved address and a record of the other kind still points to a host or starter
+that may remain (R-6EKEX). All this takes a launch Farhelm can find. Restoring the launch files too can hide a newer
+directly integrated agent, or a newer terminal agent in a session recorded as directly integrated.
 
 Farhelm drops the backup's status as soon as it finds a later launch of the session's own directly integrated agent and
 keeps trying to reach it without a supervisor restart (R-N0Z5E).
@@ -299,6 +302,8 @@ unknown until it can be read again.
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::another_terminal_agent_blocks_recovery_until_its_host_is_gone,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_chat_of_another_agent_blocks_restart_but_not_confirmed_delete,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_later_chat_keeps_a_terminal_session_unknown,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_terminal_blocks_chat_restart_but_not_confirmed_delete,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::launch_directory_recovery_moves_only_the_unknown_terminal,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::an_agent_restarted_after_the_restored_backup_is_found,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,

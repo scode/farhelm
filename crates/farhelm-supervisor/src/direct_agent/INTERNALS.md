@@ -51,14 +51,15 @@ reclaim do with agent hosts.
   transcript it would carry, even for a clear no accepted checkpoint holds. It also refuses a mismatch with the last
   conversation seen before the host went, even across attempts that have yet to open one, except for a clear lost with
   that host. Only ACP can keep the matching pair when a clear finishes later. Refuse a Codex or Claude Restart whose
-  capture changed (R-BPTZ2). Restart settles all other recorded agent hosts (and current launch when no runtime). Refuse
-  before stopping anything if another agent's host answers at the row's generation or later. Read only the current
-  agent's history and work. Without consent, refuse and reconnect if that reading shows work. Restart re-checks consent
-  and state as the old runtime closes (including confirmed background work while Waiting), sweeps pinned trees, starts a
-  fresh host carrying the prompt record and undelivered list, transcript (after an unconfirmed launch no runtime caught
-  up with, from that agent's newest settled host), evidence of an interrupted preferred load (R-A6JEC), conversation and
-  (on plain Restart) any persisted model/effort overrides, and ends the old host while keeping shell tabs (Restart with
-  clears the overrides, refusal and unwind matrix in detail).
+  capture changed (R-BPTZ2). Restart settles all other recorded agent launches of either kind (and current launch when
+  no runtime). Refuse before stopping anything if another agent's host answers at the row's generation or later. Read
+  only the current agent's history and work. Without consent, refuse and reconnect if that reading shows work. Include
+  each settled terminal launch's scope in the sweep even if its host is gone. End any such host only after a confirmed
+  sweep. Restart re-checks consent and state as the old runtime closes (including confirmed background work while
+  Waiting), sweeps pinned trees, starts a fresh host carrying the prompt record and undelivered list, transcript (after
+  an unconfirmed launch no runtime caught up with, from that agent's newest settled host), evidence of an interrupted
+  preferred load (R-A6JEC), conversation and (on plain Restart) any persisted model/effort overrides, and ends the old
+  host while keeping shell tabs (Restart with clears the overrides, refusal and unwind matrix in detail).
 - R-BYFGV: Stop blocks new input except queue-only stops (R-HCKBW) atomically with its liveness and work check. Release
   the block on refusal or failure before the reap completes. Once reaped, keep it until the exit is observed. Stop
   sweeps the pinned child tree and keeps the runtime and host open for the final transcript. Delete preflights all
@@ -421,15 +422,20 @@ If Restart fails, the old run still has its original queue and record. When a fa
 never adopted the replacement, keep the previous prompt record and list as a fallback if no host supplies them. Never
 send those prompts to the replacement. Replace and Delete discard both the record and the list with the session.
 
-Before the old agent is stopped, every other agent host the session's launch records name (a failed earlier Restart's,
-R-SQ6T4, or after an ambiguous one the previous run's) is settled as Delete settles it: its start fenced and, if it
-carries that launch's tag, its child pinned over the connection its tag was read on, which is kept. The settle runs
-before the old runtime is closed, so the runtime still takes input and its viewers stay attached meanwhile; it never
-connects to the host the runtime holds, which a connection would take over
-(`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-K6QFQ). Settling ends no agent host: a host with any other tag,
-one that does not answer usefully, or one that says its child runs while the child cannot be read refuses the Restart,
-saying to try again, with every host, record, runtime and viewer as it was. For those failures the refusal names Delete
-only if that host carries this session's tag for another launch or a tab, which Delete ends and the settle leaves alone.
+Before the old agent is stopped, settle the session's terminal launches too (R-RZ3CE). Fence each start, accept only a
+gone host or the recorded agent launch, and pin its running child over the verified connection. Sweep the launch's scope
+even for a gone host. End the terminal host over that connection only after a confirmed sweep. An unconfirmed end
+refuses Restart just as for a settled chat host that holds no transcript (below). No tab qualifies.
+
+Every other chat host the session's launch records name (a failed earlier Restart's, R-SQ6T4, or after an ambiguous one
+the previous run's) is settled as Delete settles it: its start fenced and, if it carries that launch's tag, its child
+pinned over the connection its tag was read on, which is kept. The settle runs before the old runtime is closed, so the
+runtime still takes input and its viewers stay attached meanwhile; it never connects to the host the runtime holds,
+which a connection would take over (`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-K6QFQ). Settling ends no agent
+host: a host with any other tag, one that does not answer usefully, or one that says its child runs while the child
+cannot be read refuses the Restart, saying to try again, with every host, record, runtime and viewer as it was. For
+those failures the refusal names Delete only if that host carries this session's tag for another launch or a tab, which
+Delete ends and the settle leaves alone.
 
 Even a tag matching the session and generation can name another agent (R-6F34G). At the row's generation or later, such
 a host answering during settlement refuses Restart with nothing stopped (R-RZ3CE). Say that another agent was started in
@@ -552,6 +558,10 @@ adopting the working host (R-K6QFQ).
 
 enforced_by: test:runtime/tests.rs::a_host_read_keeps_an_interrupted_load_even_after_exit,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_carries_only_its_own_agents_history,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::chat_restart_checks_all_terminal_hosts_before_retiring_any,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::chat_restart_retires_earlier_terminals_and_spares_tabs,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::chat_restart_keeps_a_terminal_record_until_the_host_ends,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_damaged_terminal_record_blocks_chat_restart_and_delete,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_chat_of_another_agent_blocks_restart_but_not_confirmed_delete,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_reopens_the_old_host_when_its_scope_wont_empty,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_leaves_an_unconfirmed_old_host_for_the_next_restart,

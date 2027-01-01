@@ -100,9 +100,9 @@ part; each harness's own status reading is in its harness part.
   journal, including the evidence of background work.
 - R-A2A3P: A session with no cached status stays unclassified during the post-restart gap (known gap). One whose last
   known status is no longer reliable (the supervisor refused its agent's host for good, cannot read a later host or the
-  launch folder, found another agent's later launch or its host alone claiming the recorded terminal launch (R-6EKEX),
-  or found a later launch of the session's own directly integrated agent awaiting its first state) also shows none, and
-  its Delete and Replace in the app always ask (blocked, Error and restart cases in detail).
+  launch folder, found another agent's later launch or a conflict at the recorded launch (cases in R-6EKEX), or found a
+  later launch of the session's own directly integrated agent awaiting its first state) also shows none, and its Delete
+  and Replace in the app always ask (blocked, Error and restart cases in detail).
 - R-CYAAA: Unclassified status alone triggers no stop question on Restart, even though the terminal may be live. A
   recovered chat found working then needs consent (R-2AHS7). A Codex (Farhelm) goal can still require confirmation.
 
@@ -567,9 +567,9 @@ in the app ask even with session confirmations skipped (R-CR7XB). A refused sess
 and follows the ordinary Delete and Replace rules. After a supervisor restart, a refused session counts as merely
 waiting for its status until the new supervisor refuses its host again. The same holds for a session whose later launch
 has a host the supervisor cannot read (R-6EKEX): it shows no status unless it is blocked, and its Delete and Replace in
-the app ask. The same holds when the supervisor finds another agent's later launch or only that agent's terminal host
-claiming the recorded launch (R-6BT3F), and for a later launch of the session's own directly integrated agent until it
-reports its status (R-N0Z5E).
+the app ask. The same holds when the supervisor finds another agent's later launch or a conflict at the recorded launch
+(cases in R-6BT3F), and for a later launch of the session's own directly integrated agent until it reports its status
+(R-N0Z5E).
 
 The same holds while an unreadable launch folder leaves an ended or unanswered session unknown, until it can be read
 again (R-6EKEX).

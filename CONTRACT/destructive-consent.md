@@ -343,17 +343,16 @@ the click (R-9BG71).
 Exceptions: an environment session's Delete (R-KZ5JW); any session Delete (single or bulk) while a target has an open
 terminal tab (R-PAD9D, the sessions-delete part); any session Delete (single or bulk) while a target's last known status
 is no longer reliable (R-A2A3P) because the supervisor refused its agent's host for good (R-N0Z5E), cannot read a later
-launch's host or the launch folder, found another agent's later launch or its host alone claiming the recorded terminal
-launch (R-6EKEX), or found a later launch of the session's own directly integrated agent awaiting its first state
-(R-N0Z5E); a Replace, single or bulk, of a session whose last status is unreliable for any of those reasons, or that
-would close an open terminal tab or strand a retained draft or recovery text (R-WP6AH), including after the agent ended;
-the Mac's `Cmd+W` right after a shown terminal tab went and revealed the main tab (R-X3S14); the close-tab shortcut
-(`Cmd+W` on macOS, `Ctrl+Shift+W` on Linux) as the very next input after a shown shell tab disappeared on its own and
-revealed another shell tab (R-453WA); the override warnings after a refused Delete (R-SBZ3E) and the questions of
-R-HXPNJ. Closes after a close through this window's shortcut or close button, and clicks on a tab's close button, stay
-unasked. Count unsent text and recovery text as defined in R-WP6AH. Attachments alone do not count (R-80P3Q). For single
-and bulk Stop and suspend the switch skips only the Stop questions about a working agent, a live shell or open tabs
-(R-94YRK).
+launch's host or the launch folder, found another agent's later launch or a conflict at the recorded launch (cases in
+R-6EKEX), or found a later launch of the session's own directly integrated agent awaiting its first state (R-N0Z5E); a
+Replace, single or bulk, of a session whose last status is unreliable for any of those reasons, or that would close an
+open terminal tab or strand a retained draft or recovery text (R-WP6AH), including after the agent ended; the Mac's
+`Cmd+W` right after a shown terminal tab went and revealed the main tab (R-X3S14); the close-tab shortcut (`Cmd+W` on
+macOS, `Ctrl+Shift+W` on Linux) as the very next input after a shown shell tab disappeared on its own and revealed
+another shell tab (R-453WA); the override warnings after a refused Delete (R-SBZ3E) and the questions of R-HXPNJ. Closes
+after a close through this window's shortcut or close button, and clicks on a tab's close button, stay unasked. Count
+unsent text and recovery text as defined in R-WP6AH. Attachments alone do not count (R-80P3Q). For single and bulk Stop
+and suspend the switch skips only the Stop questions about a working agent, a live shell or open tabs (R-94YRK).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_header_and_shortcut_never_skip_a_delete_warning,

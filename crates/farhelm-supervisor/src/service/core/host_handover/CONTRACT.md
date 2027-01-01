@@ -50,8 +50,8 @@ orphaned hosts may and may not end.
 **Hosts that cannot be used**
 
 - R-6EKEX: Unusable hosts aren't gone. Record nothing durable. Show unknown for unsettled sessions, unadoptable later
-  launches and another terminal agent at the row's generation (R-PJ6RK). Refuse operations except as in R-BQ832 and
-  R-NNGTQ. No-tabs Delete rechecks the main startup placeholder's socket.
+  launches and conflicts at the row's generation (detail). No terminal for a chat alone (conflicts, R-PJ6RK). Refuse
+  operations except per R-BQ832 and R-NNGTQ. No-tabs Delete rechecks the main startup placeholder's socket.
 - R-06A3M: Reload adopts usable live hosts tagged for the recorded session and tab. An unreadable record, wrong tag or
   unusable host that may run leaves a listed placeholder. Close refuses if it cannot verify the host from the record or
   confirm cleanup, with advice by cause (R-KW9AD, R-7KBNE, R-W9PAV; empty sockets and limits on Delete and Restart in
@@ -103,18 +103,19 @@ test:crates/farhelm/tests/e2e/host_restarts.rs::an_exit_while_no_supervisor_was_
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_request_survives_a_restart_whose_replay_has_not_reached_the_exit,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_request_over_a_live_host_child_is_cleared_by_reload
 
-### R-6EKEX: Unusable hosts get an unavailable handle
+### R-6EKEX: Unusable hosts
 
 No answer, busy, protocol mismatch, wrong or unreadable tag, unpinnable child, failed scan or unreadable record leaves
 the host alone. Ignore even a later sentinel. See R-NNGTQ and R-DMQQK for Delete.
 
 Both reloads (R-T4JF9) show authoritative unknown (R-PR742) for a later launch still starting or resisting reading,
-adoption or a row move. This includes another agent of the same kind while its host remains, even after exit. The same
-holds at the row's generation for the wrong agent in R-PJ6RK. Only in memory the row is launching without address or
-proof of absence. Direct agents get no runtime. Restart refuses another agent's answering host at that generation or
-later (R-RZ3CE) and carries readable transcripts only from the current agent. Refusal or definitive undo (R-C0AHZ) keeps
-this treatment except that refusal for work reconnects the agent (R-BQ832). After keeping a later host, undo leaves the
-row launching without address so startup finds it below the new number (R-KZ016).
+adoption or a row move, including another agent's host even after exit. At the row's generation this covers R-PJ6RK's
+wrong terminal agent and, without an address, a launch of the other kind unless gone. Only in memory the row is
+launching without address or proof of absence. No chat runtime. No terminal for a chat alone. Keep a conflicting
+terminal for Delete (R-PJ6RK). Restart refuses another agent's answering host at that generation or later (R-RZ3CE) and
+carries readable transcripts only from the current agent. Refusal or definitive undo (R-C0AHZ) keeps this treatment
+except that refusal for work reconnects the agent (R-BQ832). Undo keeps a later host discoverable below the new number
+by leaving the row launching without address (R-KZ016).
 
 An incomplete listing acts like an unreadable later launch unless a non-Error row's own agent still runs. Restart stops
 it before replacement. Terminal agents also require a scan finding no newer live host of any agent. Recovery (R-WQRM7)

@@ -2823,6 +2823,24 @@ impl StopFailure {
     }
 }
 
+/// Stop targets the agent whose scope the session records. Only Restart
+/// settles outstanding launches and can bring more scopes to the reap.
+pub(crate) async fn stop_live_agent(
+    sup: &Supervisor,
+    session_id: &str,
+    entry: &SessionEntry,
+    roots: impl IntoIterator<Item = (u32, u64)>,
+) -> Result<(), StopFailure> {
+    stop_live_agent_in_scopes(
+        sup,
+        session_id,
+        entry,
+        roots,
+        ScopeUnits::recorded(entry.scope.clone()),
+    )
+    .await
+}
+
 /// Stop an agent this caller has just observed ALIVE: the durable intent,
 /// the process-tree sweep, and the outcome — PLAN_M3.md item 4's stop
 /// lifecycle, shared by `StopSession` and by item 9's restart.
@@ -2854,11 +2872,16 @@ impl StopFailure {
 /// (`Supervisor::settle_outstanding_launches`). They are passed in rather
 /// than re-derived here so the sweep validates the exact processes the
 /// liveness decision authorized.
-pub(crate) async fn stop_live_agent(
+///
+/// Restart may also have found jobs from a launch whose host is gone.
+/// Reap those scopes in the same stop, so StopCompleted still means
+/// the whole sweep succeeded.
+pub(super) async fn stop_live_agent_in_scopes(
     sup: &Supervisor,
     session_id: &str,
     entry: &SessionEntry,
     roots: impl IntoIterator<Item = (u32, u64)>,
+    units: ScopeUnits,
 ) -> Result<(), StopFailure> {
     super::core::require_active_launch(&entry.info.launch)
         .map_err(|error| StopFailure::Sweep(error.into()))?;
@@ -2870,7 +2893,7 @@ pub(crate) async fn stop_live_agent(
     // their own close paths, so their live roots remain available to sweep.
     let reaped = reap_process_tree(
         &sup.seams.scopes,
-        ScopeUnits::recorded(entry.scope.clone()).with_main_launch(&entry.info.launch),
+        units.with_main_launch(&entry.info.launch),
         roots,
         session_id,
         &SweepTarget::AgentOnly,

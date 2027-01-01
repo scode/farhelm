@@ -5,6 +5,15 @@ removing a cited rule; nothing here is a current rule.
 
 ## Hosts that cannot be used
 
+- 2027-01-01 (R-S1W5K) Publishing a replacement can precede shutdown of the old terminal runtime. A chat Restart
+  following a damaged record during that interval could take over the old connection. Keep its socket on the held
+  Restart row through shutdown. Source is plan `tell-agents-apart`.
+
+- 2027-01-01 (R-PJ6RK, R-6EKEX, R-T57RJ) A later chat record used to leave a terminal row alone. That could hide a
+  running chat and release its checkout. An undone start can leave that record even at the row's generation. The record
+  lets confirmed Delete find the chat. Only a terminal found at the same generation needs a placeholder, since the chat
+  record cannot lead Delete to it. Source is plan `tell-agents-apart`.
+
 - 2027-01-01 (R-6EKEX, R-PJ6RK, R-X4F82) The maintainer's decision of 2026-12-31 limits adoption after a restore to the
   same agent (R-6BT3F). Restoring the launch files as well can even leave another agent claiming the row's own
   generation without a record. Keeping its socket lets Delete find it without trusting its history. See plan

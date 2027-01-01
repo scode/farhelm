@@ -88,6 +88,7 @@ use crate::agent_kind::{IntegrationSnapshot, LaunchPhase};
 use crate::hosts::HostTerminal;
 use crate::launch::LaunchArtifacts;
 use crate::service::launch_artifacts::retire_superseded_profiles;
+use crate::service::session_hosts::{SessionRecord, read_session_record};
 use crate::service::sweep::{
     ScopeUnits, SweepTarget, reap_process_tree_with_podman_deadline, reap_recorded_scope,
 };
@@ -166,6 +167,40 @@ pub(super) struct SettledAgentLaunches {
     pub(super) kept_later: bool,
     pub(super) roots: Vec<(u32, u64)>,
     pub(super) gone_current_records: Vec<PathBuf>,
+    /// A chat's record is the only way back to its scope and host.
+    /// Keep it through the sweep even when the host has gone.
+    pub(super) chat_launches: Vec<(i64, PathBuf, Option<super::direct_agents::EarlierHost>)>,
+}
+
+/// Read the records Restart will settle before fencing any starter. Both
+/// Restarts need to know if the other kind's socket directory has to pass
+/// inspection first. Keep read errors in order so a damaged record still
+/// gives the caller's usual refusal when its turn comes.
+///
+/// A terminal skips launches up through its held host's generation, so
+/// even a damaged record from one of those launches cannot block Restart.
+/// A chat passes no cutoff and excludes its runtime's socket by name.
+pub(super) async fn restart_records(
+    paths: Vec<PathBuf>,
+    held_generation: Option<i64>,
+) -> Vec<(i64, PathBuf, anyhow::Result<SessionRecord>)> {
+    let mut records = Vec::new();
+    for path in paths {
+        let Some((_, crate::launch::LaunchFileOf::Launch(generation))) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(crate::launch::parse_launch_file_name)
+        else {
+            continue; // Tab records never participate in Restart.
+        };
+        if held_generation.is_some_and(|held| generation <= held) {
+            continue;
+        }
+        if let Some(record) = read_session_record(&path).await.transpose() {
+            records.push((generation, path, record));
+        }
+    }
+    records
 }
 
 /// Retire a settled gone host's launch record once its remaining cleanup is confirmed.
@@ -323,8 +358,8 @@ impl Restart for TerminalRestart<'_> {
         // The lifecycle claim queues Stop and Delete. Removing the entry
         // also prevents attachments during teardown. Swap in a held row
         // under the same lock so clients never deselect a missing session
-        // or mistake teardown for an exit. Publication, restoration and
-        // deletion each retire the row atomically and send the list hint.
+        // or mistake teardown for an exit. Publication hides this row,
+        // but the old terminal still needs its socket until end_old.
         {
             let mut sessions = sup.sessions.lock().await;
             let mut held = sup
@@ -354,6 +389,11 @@ impl Restart for TerminalRestart<'_> {
                     crate::service::listing::RestartRow {
                         info: held,
                         activity: Arc::clone(&entry.run.activity),
+                        old_socket: entry
+                            .terminal
+                            .as_ref()
+                            .and_then(|host| host.socket().file_name())
+                            .map(ToOwned::to_owned),
                     },
                 );
             // The session's host tabs keep running across the Restart, so
@@ -804,18 +844,29 @@ impl Restart for TerminalRestart<'_> {
         confirmed: bool,
     ) -> anyhow::Result<()> {
         let id = &self.entry.info.id;
-        let replacing = self.entry.terminal.as_ref();
-        if confirmed
-            && let Err(crash) = sup.host_restart_fault(HostRestartStage::BeforeOldHostEnded)
-        {
-            if let Some(old) = replacing {
+        let result = if confirmed {
+            sup.host_restart_fault(HostRestartStage::BeforeOldHostEnded)
+        } else {
+            Ok(())
+        };
+        if let Some(old) = &self.entry.terminal {
+            if result.is_err() {
                 old.abort();
+            } else {
+                sup.end_superseded_host(id, old).await;
             }
-            return Err(crash);
         }
-        if let Some(old) = replacing {
-            sup.end_superseded_host(id, old).await;
+        // A concurrent chat Restart can encounter a damaged record naming
+        // this socket. Only release it once the old runtime has given it up,
+        // including on the simulated crash path.
+        {
+            let _sessions = sup.sessions.lock().await;
+            sup.restarting_rows
+                .lock()
+                .expect("restarting-rows mutex poisoned")
+                .remove(id);
         }
+        result?;
         retire_superseded_profiles(&sup.state_dir, id, claim.generation).await;
         Ok(())
     }
@@ -931,7 +982,9 @@ impl Supervisor {
     /// its recorded first stage still holds the whole spec, its socket not
     /// yet bound, and nothing the restart's sweep can reach carries a marker
     /// or a scope yet. Released after the next launch started, it would start
-    /// a second agent on the same conversation. So each record is settled as a
+    /// a second agent on the same conversation. A chat record goes through
+    /// [`Self::settle_chat_launch`] and its scope joins the sweep even
+    /// when its host has gone. Each terminal record is settled as a
     /// retried create settles its own ([`Supervisor::settle_launch_record`]):
     /// its first stage is waited for and then ended with the verified signal,
     /// and a second stage forked before that is waited out. Then:
@@ -977,28 +1030,16 @@ impl Supervisor {
             highest: files.highest,
             ..Default::default()
         };
-        for path in files.records {
-            // Only the agent's launches after the held host's. An earlier one
-            // belongs to a host a confirmed later launch replaced, whose
-            // program the Restart that replaced it stopped, and which is ended
-            // at a later start or by Delete: settling it here would refuse
-            // every Restart for as long as such a host stays wedged. A tab's
-            // record names a tab host, which runs no agent and which the
-            // agent's Restart leaves as it is (`host_tabs`).
-            let generation = match path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .and_then(crate::launch::parse_launch_file_name)
-            {
-                Some((_, crate::launch::LaunchFileOf::Tab(_))) => continue,
-                Some((_, crate::launch::LaunchFileOf::Launch(generation))) => Some(generation),
-                None => None,
-            };
-            if let (Some(held), Some(generation)) = (held_generation, generation)
-                && generation <= held
-            {
-                continue;
-            }
+        let records = restart_records(files.records, held_generation).await;
+        if records
+            .iter()
+            .any(|(_, _, record)| matches!(record, Ok(SessionRecord::Agent(_))))
+        {
+            crate::hosts::existing_agents_dir(&std::path::absolute(&self.state_dir)?).map_err(
+                |error| super::direct_agents::chat_settlement_refusal(entry, error.into()),
+            )?;
+        }
+        for (generation, path, record) in records {
             let refused = |why: String| {
                 anyhow::Error::new(RequestError::new(
                     ErrorKind::Conflict,
@@ -1009,9 +1050,28 @@ impl Supervisor {
                     ),
                 ))
             };
-            let record = match super::read_launch_record(&path).await {
-                Ok(Some(record)) => record,
-                Ok(None) => continue,
+            let record = match record {
+                Ok(SessionRecord::Terminal(record)) => record,
+                Ok(SessionRecord::Agent(record)) => {
+                    let (host, root) = self
+                        .settle_chat_launch(
+                            session_id,
+                            entry.generation,
+                            generation,
+                            &path,
+                            &record,
+                            None,
+                        )
+                        .await
+                        .map_err(|error| {
+                            super::direct_agents::chat_settlement_refusal(entry, error)
+                        })?;
+                    settled
+                        .roots
+                        .extend(root.map(|root| (root.pid, root.start)));
+                    settled.chat_launches.push((generation, path, host));
+                    continue;
+                }
                 Err(error) => {
                     warn!(record = %path.display(), %error, "unreadable terminal launch record");
                     return Err(RequestError::new(
@@ -1035,7 +1095,7 @@ impl Supervisor {
             {
                 super::AtRecordedSocket::Gone => {
                     self.remove_ended_socket(&socket).await;
-                    if generation == Some(entry.generation) {
+                    if generation == entry.generation {
                         settled.gone_current_records.push(path);
                     } else {
                         retire_gone_launch_records([path]).await;
@@ -1141,14 +1201,12 @@ impl Supervisor {
         }
     }
 
-    /// Remove every launch record of `session_id` that names the socket at
-    /// `socket`: once that host is confirmed ended, nothing is left for a
-    /// record of it to fence. Every generation's record is read, since the
-    /// one naming a host need not be the session's current generation's (a
-    /// restart that failed definitively keeps the earlier host as the
-    /// session's terminal under the new generation). Best effort: a record
-    /// that cannot be read or removed is only logged, and its socket, which
-    /// no host serves now, settles as gone at Delete.
+    /// Retire the records of the terminal host confirmed ended at `socket`.
+    /// Check every generation of `session_id`. A definitively failed Restart
+    /// leaves the earlier host as the session's terminal under the new
+    /// generation. An agent host with the same socket name lives in a
+    /// different directory. Leave its record alone. Read and removal
+    /// failures are only logged.
     pub(super) async fn remove_records_naming(&self, session_id: &str, socket: &Path) {
         let records = match self.launch_records_of(session_id).await {
             Ok(records) => records,
@@ -1160,8 +1218,10 @@ impl Supervisor {
         };
         let name = socket.file_name().and_then(|name| name.to_str());
         for path in records {
-            match super::read_launch_record(&path).await {
-                Ok(Some(record)) if Some(record.socket.to_string().as_str()) == name => {
+            match read_session_record(&path).await {
+                Ok(Some(SessionRecord::Terminal(record)))
+                    if Some(record.socket.to_string().as_str()) == name =>
+                {
                     if let Err(error) = tokio::fs::remove_file(&path).await
                         && error.kind() != std::io::ErrorKind::NotFound
                     {

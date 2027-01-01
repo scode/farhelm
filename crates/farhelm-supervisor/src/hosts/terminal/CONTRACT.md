@@ -95,7 +95,9 @@ socket directories, client tags, discovery and `stop-terminal-hosts` live in the
 - R-KQHJK: Stop, tab Close, Restart, Delete and the rollback of a create or a Restart whose host started take their kill
   root from the host's child (a terminal host's, or a directly integrated agent's agent host's) as pinned at adoption or
   over a recorded host's verified connection, re-checked against the process table, also when only that child still
-  runs; a host never read to pin it gives no root (R-JTD92). See the detail on an unread child for when a failed create
+  runs. A host never read to pin it gives no root (R-JTD92). For a chat host settled by either Restart or a terminal
+  host settled by chat Restart, keep that connection through the sweep for shutdown afterwards. Drop a transcript
+  reader's connection after the read, keeping the pin. See the detail on an unread child for when a failed create
   signals a verified agent host and when a failed Restart leaves it running or cannot confirm cleanup.
 - R-EXVER: The host carries no session marker and is outside the launch's scope, so Stop leaves the host running and
   showing the final screen.
@@ -386,14 +388,19 @@ against the process table, whether the agent runs or only that child outlived it
 the runtime holds (R-K6QFQ). A runtime reopened on its host after a Restart that did not complete or a failed Delete
 keeps the closed runtime's pin until it adopts the host again, so a host that died meanwhile still leaves a root. It
 keeps the closed runtime's adopted host process as well (R-FYA95). A runtime started on a failed Restart's new host
-keeps the child that Restart pinned until it adopts that host. The recorded agent hosts no runtime holds have their
-children pinned the same way over a connection whose tag reads as this session's: Delete's over the one its preflight
-verified, right after the check; Restart's, for the launches it settles (every one but the runtime's, so with no runtime
-the current launch's too), over the one its tag was read on, kept while the sweep runs and the host is shut down over
-afterwards, except that the connection a host's transcript was read over is dropped after the read, the pin still
-rooting the sweep (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832); and a failed Restart's new host
-over the one it is then ended over. A runtime that has never adopted its host (still connecting, or unable to read it)
-and carries no earlier pin gives no root, and so does a host that stopped answering before its child was read.
+keeps the child that Restart pinned until it adopts that host. A runtime that has never adopted its host (still
+connecting, or unable to read it) and carries no earlier pin gives no root, and so does a host that stopped answering
+before its child was read.
+
+For recorded agent hosts no runtime holds, pin the child over the connection whose tag reads as this session's. Delete
+pins right after its preflight verifies the connection. A failed Restart pins the new host's child over the connection
+it then ends the host over.
+
+A directly integrated agent's Restart settles every recorded agent launch but its runtime's, including the current
+launch when there is no runtime. A terminal Restart settles the launches in R-RZ3CE. For each agent host they settle,
+keep the verified connection through the sweep and shut down the host over it afterwards. The exception is a transcript
+read. Drop that connection after the read, keeping the pin as a sweep root (R-BQ832). A recorded terminal host that a
+directly integrated agent's Restart settles is pinned the same way and ended over that connection after the sweep.
 
 The rollback of a create that failed after its host started roots its sweep at the pinned child in the same way. An
 agent host's runtime may still be connecting then: the rollback waits for it to adopt the host, as long as one
@@ -452,6 +459,8 @@ test:crates/farhelm/tests/e2e/host_terminals.rs::restart_reaps_a_child_that_outl
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_guards_roots_and_ends_a_host_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_reaps_a_direct_agents_unmarked_tree_from_its_pinned_child,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_reaps_the_unmarked_trees_of_the_current_and_earlier_runs,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::chat_restart_retires_earlier_terminals_and_spares_tabs,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::terminal_restart_ends_only_chats_newer_than_its_held_terminal,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_reaps_the_unmarked_trees_of_the_runtimes_and_recorded_hosts,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_carried_pin_roots_a_runtime_whose_host_is_gone_until_the_identity_changes,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_whose_running_child_cannot_be_pinned_is_not_adopted,
