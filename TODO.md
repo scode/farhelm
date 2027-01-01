@@ -423,6 +423,12 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Code cleanup
 
+- **Replace an agent inside its session.** Build the new Replace in the supervisor, next to Restart and from the same
+  parts: the session and its terminal tabs stay, the old agent is stopped, and a different one starts, also from a
+  terminal to a chat or back. If the new agent can't start, put the old one's record back. Only tests use it at first,
+  so nothing users see changes yet. This is milestone 5 of keeping the session and its terminal tabs when its agent is
+  replaced. Effort: `efforts/replace-agent-in-place.md`. Plan: `plans/queue/replace-agent-in-supervisor.md`.
+
 ### Turning rules into structure
 
 A 2026-10-19 assessment of about 530 recent product fixes found that most were an agent missing a rule, written as prose

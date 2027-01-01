@@ -178,14 +178,14 @@ gets a random ID, and a session's first agent has none. The ID is kept in three 
 
 Restart keeps the ID. Replace makes a new one, and undoing a definitely failed start puts the old one back.
 Conversations and history are recovered only from launches whose own stored ID **equals** the session's. Comparing
-launch numbers isn't enough: a failed Replace keeps its launch number, so its leftovers would count as the old agent's.
-All other launches are found only to clean them up.
+launch numbers isn't enough: two launches can have the same number after a restored backup, and a failed launch's
+leftovers must never count as the old agent's. All other launches are found only to clean them up.
 
 ### Details that are easy to get wrong
 
-These came from reviews of the design and of this brief. Two were confirmed in the code on 2026-12-31: each Restart
-treats the other kind's leftover launch record as damaged, and `superseded` (`core/host_handover.rs`) only considers
-terminal launches. The rest are reviewers' findings to check while planning.
+These came from reviews of the design and of this brief, and are findings to check while planning. Two were confirmed in
+the code on 2026-12-31. Each Restart treated the other kind's leftover launch record as damaged, which milestone 4 has
+changed. `superseded` (`core/host_handover.rs`) only considers terminal launches, which is still so.
 
 - **Switching between terminal and chat** is allowed by Replace with and never by Restart, so leftover processes and
   crash recovery have only ever met one kind per session. Both have to go by a launch's own record, not by what the
@@ -197,8 +197,9 @@ terminal launches. The rest are reviewers' findings to check while planning.
   lock. A Replace the user starts also ends the old agent's wait for a new environment, which holds the same lock. One
   that an agent asked for doesn't (`finish_replacement` in `crates/farhelm-helm/src/sessions.rs`). Holding the lock
   doesn't cover every card: one asking to open a link takes no lock (R-RNE2D) and outlives the command that asked
-  (R-HFCDH). Today the old agent's waiting cards are refused in an agent's Replace too. Decide what happens to them when
-  the session stays. (Before 5.)
+  (R-HFCDH). Today the old agent's waiting cards are refused in an agent's Replace too. Keep that when the session
+  stays. How is milestone 6's to settle: the helm isn't told when the old agent is stopped, and refusing everything from
+  the session once the Replace has succeeded would also refuse the new agent's requests.
 - **Two agents can ask to replace each other.** An agent's Replace tries the other session's lock without waiting and
   refuses if it is held (R-3GFG3). Keep that, and don't deny the other's approvals first: that would refuse the one
   request that could still go ahead. Crossing requests must never hang. That one of them succeeds isn't promised.
@@ -217,7 +218,8 @@ terminal launches. The rest are reviewers' findings to check while planning.
 - **Terminal tabs share the session's credential** with the agent, so it can't just be rotated on Replace.
 - **Retry keys last as long as the session** (R-J2SY6, R-76B1T). Today Replace frees the key that created the old
   session. Once the session is kept, that key stays reserved. The new agent also shares the old one's own keys, so
-  reusing one with a matching request returns the old agent's child. Account for both when planning 5.
+  reusing one with a matching request returns the old agent's child. The helm forms the agent's keys from the session's
+  ID, so 6 adds the agent's ID to them there. 5 changes neither.
 - **Bulk Replace's extra checks** stay. It refuses a session that turns out to be resumable, or whose conversation
   couldn't be checked.
 - **A repeated request** can be refused when it names the launch number the user saw and that number has moved on.
@@ -250,7 +252,7 @@ Sizes are guesses from reading the code, and less reliable further down. The tot
 | 2 | Share Restart's second half   | nothing                             | medium-high | 2      |
 | 3 | Split Restart's first half    | nothing                             | medium-high | 1 or 2 |
 | 4 | Tell a session's agents apart | nothing                             | medium-high | 2 or 3 |
-| 5 | Build the new Replace, unused | nothing                             | medium      | 2      |
+| 5 | Build the new Replace, unused | nothing                             | medium-high | 3      |
 | 6 | Switch over, delete the old   | everything under "What was decided" | medium-high | 4 or 5 |
 
 "Nothing" means no intended change. Fixes for bugs found on the way are the exception. Each is decided on its own, and a
@@ -374,6 +376,67 @@ The reviews of that plan also found six things that milestone 5 has to get right
   start that definitely failed, and a record that couldn't be removed. If the session also has no address, startup reads
   that record as the session's own. The host is gone, so nothing says whose it was, and the earlier terminal isn't
   found. The next Restart settles it.
+
+### After milestone 4
+
+[#7597](https://github.com/scode/farhelm/pull/7597/changes), [#7601](https://github.com/scode/farhelm/pull/7601/changes)
+and [#7603](https://github.com/scode/farhelm/pull/7603/changes) landed on 2027-01-01. Restart still recovers from a
+crash and from a restored backup as before: the existing tests for it pass on Linux. Everything about a second agent in
+a session was tested with made-up rows, tags and records only. Nobody has run it on a Mac yet, where chats with Claude
+(Farhelm) go through this code too. Reading the result brought up these points for what comes next:
+
+- **Two agents can claim the same launch number.** After a restored backup that can be a terminal and a chat at once.
+  Farhelm shows the session as unknown, and the terminal's exit says nothing about the chat. Milestone 5 has to stop
+  both.
+- **Another agent that has exited still blocks Restart,** as long as its terminal host is there. If that host goes away,
+  a terminal's Restart can stay unavailable until the supervisor starts again. A chat's doesn't.
+- **Restart's refusal says that Replace removes the session** and its history (`other_agent_restart_refusal`). That
+  becomes wrong with milestone 6.
+- **The list entry of a restarting terminal is held longer,** until its old host has ended, because it also keeps others
+  from connecting to the old terminal. Milestone 5's split has to keep that when a chat follows a terminal.
+- **Going back to an older supervisor** needs a copy of its state from before the update, because the database has a new
+  version.
+
+### While planning milestone 5
+
+It was planned on 2027-01-01, before milestone 4 had landed, and checked against it afterwards. These are the planner's
+choices.
+
+- **It is three PRs, not two,** because Replace has to get along with sessions that Farhelm lost track of, which needs
+  the part of Delete that ends such an agent's host.
+- **Undoing a Replace moves the session one launch number further.** That answers three of the six points above at once:
+  a late report, a failure file and a leftover record of the failed agent then belong to an older launch and can't count
+  as the old agent's. Nothing has to be removed first. One rare case is accepted: if a later host was kept and the
+  failed launch's record can't be removed either, the old terminal isn't shown again after the supervisor restarts. The
+  session still works.
+- **A session that was unknown goes back to unknown** after a failed start. It can be replaced again. The next start of
+  the supervisor judges it by its record.
+- **An agent's Replace settles leftovers only after its own refusals,** so a refusal there still changes nothing. Checks
+  that come later can refuse after an unfinished launch's starting process was ended, as in Restart.
+- **It no longer matters to an agent's Replace that a tab is still starting,** since the tab stays.
+- **An agent can't replace a session where another agent's host answers** at the session's launch number or a later one.
+  Only the app can. Where two terminals claim the same launch number, nobody can, since Farhelm knows only one of them
+  for sure. Delete treats that case as before.
+- **Undelivered messages are lost if a chat is replaced by a terminal and the start is unclear.** "What was decided"
+  says to keep them until the new agent is known to have started, because a failed start can bring the old chat back.
+  After an unclear start it can't come back, and a terminal has no place to show them. The maintainer had said of this
+  switch that it's fine to throw such messages away.
+- **From chat to chat they can be lost too,** if the supervisor stops after the launch was recorded and before a new
+  host holds them, or later if none does. That goes for messages the old host had saved as well. The maintainer accepted
+  this on 2027-01-01. Keeping them would take a new place in the database.
+- **The notification is stored together with the new launch,** and not right after it, so that a crash can't lose the
+  ID. It is also stored when the new agent was asked to open the same conversation.
+- **A replaced Codex chat can't be opened again from Farhelm,** only its ID is known, because Farhelm opens a Codex
+  conversation as a chat only while a session has it as its own (R-KA324). Today's Replace has the same effect.
+- **A chat that failed in a way Farhelm can't identify is still refused from the app,** as today (R-9BG71). Milestone 6
+  decides whether the question for a session that Farhelm can't judge covers it. An agent with `--stop-if-running` can
+  still replace it, as today.
+- **The rule on ending a chat's old host changes here** (R-5S878) and not in 6.
+
+Milestone 6 gets this to do from it: refuse a request of the old agent that was queued behind the Replace (the
+credential stays the same, so the check after the wait has to compare the agent ID), deny the old agent's approvals
+before sending the request, refuse its waiting cards, tell viewers the right thing, turn the function's separate
+outcomes into replies, and mark the old conversation's notification as the place to find its ID.
 
 ### Why this order
 
@@ -803,7 +866,6 @@ milestone 2 can't manage that, the earlier conclusion was right, and this effort
 
 ## Open questions
 
-- What does Restart offer after a failed Replace of a session whose state was unknown? (5.)
 - Is it easy to make Restart ask, instead of refuse, when it can't tell whether the agent is still running? (6.)
 - With session confirmations on, bulk Replace leaves out sessions whose agent may still be running (R-HEN3Y), because a
   failed removal would leave two sessions. It no longer could. Should it include them? (6.)
