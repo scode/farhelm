@@ -1,12 +1,19 @@
 ---
 title: Claude
-description: Running Claude Code in Farhelm — sign-in, models, permissions, folder trust, Restart, and quirks.
+description: Running Claude Code in Farhelm — sign-in, models, permissions, folder trust, Restart, and experimental Claude (Farhelm).
 sidebar:
   order: 10
 ---
 
-Claude Code is one of Farhelm's first-class agents. Farhelm tracks whether it is running, waiting on you, or idle,
-captures its conversation for **Restart**, and tells it how to use `farhelm agent` automatically.
+Farhelm runs Claude Code (`claude`) in two ways:
+
+- **Claude Code**: runs `claude` inside a normal session terminal. It is one of Farhelm's first-class agents — Farhelm
+  tracks whether it is running, waiting on you, or idle, captures its conversation for **Restart**, and tells it how to
+  use `farhelm agent` automatically. Use this for everyday work.
+- **[Claude (Farhelm)](#claude-farhelm)** (experimental): runs your installed Claude Code through Anthropic's official
+  Claude Agent SDK and draws a local transcript and prompt editor inside Farhelm instead of Claude's terminal UI.
+
+Everything below up to [Claude (Farhelm)](#claude-farhelm) applies to standard terminal Claude Code.
 
 ## Installing and signing in
 
@@ -48,16 +55,20 @@ enter a conversation ID to
 
 On your Mac, remote SSH hosts, and standalone Tensorlake sandboxes added with **Add host**, Claude asks whether you
 trust a folder the first time it opens there. While that question is on screen and Farhelm's trust switch is off,
-Farhelm shows a hint above the terminal pointing to **Settings** → **Agents** → **Claude Code**. See
+Farhelm shows a hint above the terminal pointing to **Settings** → **Agents** → **Claude Code** (which holds both
+**Allow Claude (Farhelm)** and **Answer Claude's "trust this folder?"**). See
 [Folder trust](/docs/using/start-a-session/#folder-trust) for how trust behaves across hosts and sandboxes.
 
-The **Answer Claude's "trust this folder?"** switch is off by default for two reasons:
+The **Answer Claude's "trust this folder?"** switch governs both terminal Claude Code and experimental **Claude
+(Farhelm)**, and is off by default for two reasons:
 
 1. Granting trust lets the repository's Claude hooks and commands run, just as answering Yes yourself does.
-2. Claude has no per-launch CLI flag for folder trust, so Farhelm edits Claude's settings file (normally
-   `~/.claude.json` on the session's host, which also holds sign-in and per-folder state). Farhelm replaces the file
-   atomically and changes only that folder's trust key, and it never adds trust for your home folder or any folder above
-   it (including `/`), since Claude inherits trust into subfolders.
+2. For terminal Claude Code, Claude has no per-launch CLI flag for folder trust, so Farhelm edits Claude's settings file
+   (normally `~/.claude.json` on the session's host, which also holds sign-in and per-folder state). Farhelm replaces
+   the file atomically and changes only that folder's trust key, and it never adds trust for your home folder or any
+   folder above it (including `/`), since Claude inherits trust into subfolders. (**Claude (Farhelm)** never edits
+   `~/.claude.json`, but requires this switch to be on for every start and **Restart** and refuses your home folder and
+   its parents even if Claude already trusts them.)
 
 :::caution
 
@@ -102,6 +113,93 @@ session's bell naming the dropped conversation ID (with a **Copy** button) and h
 - **Status detection:** Claude Code has a dedicated screen reader in Farhelm, so busy indicators, the prompt at rest,
   and approval or question prompts update status in the [session list](/docs/using/session-list/) directly. Unrecognized
   screens fall back to checking whether terminal output is still changing.
+
+## Claude (Farhelm)
+
+:::caution[Experimental]
+
+Claude (Farhelm) is early and not recommended for everyday work yet. Behavior and layout may change or break between
+releases. Use standard **Claude Code** above for daily driving.
+
+:::
+
+Claude (Farhelm) runs your installed Claude Code through Anthropic's official Claude Agent SDK instead of running
+Claude's terminal UI. Farhelm draws the session itself as a local, terminal-styled transcript with a prompt editor at
+the bottom, sharing the same layout, folded work groups, character/word/line text selection, links, attachments, and
+keyboard shortcuts as [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) (see
+[Work in a session](/docs/using/work-in-a-session/#antigravity-farhelm-sessions)). No context usage gauge is shown on
+the prompt strip.
+
+Here is what works differently from standard terminal Claude Code:
+
+- **Linux x86-64 SSH hosts only**: Claude (Farhelm) runs only on remote Linux x86-64 SSH hosts. It is not available on
+  your Mac, on non-x86-64 hosts, in [Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/) (neither sandbox sessions
+  nor standalone sandboxes added with **Add host**), or in [container sessions](/docs/agents/containerized-sessions/).
+- **Host prerequisites and setup guide**: Before creating or restarting a session, Farhelm checks that the session host
+  has **Node.js 20 or later** (with `npm` and write access to npm's global folder), **Claude Code 2.1.354 or later**
+  (`claude`, signed in on that host), and **Claude Agent SDK 0.3.354 or later** installed globally
+  (`npm install -g @anthropic-ai/claude-agent-sdk`). In the session launcher, **Set up Claude on the session host**
+  expands copyable commands without losing your draft so you can install missing prerequisites and retry. Unlike Codex
+  (Farhelm), Claude (Farhelm) uses a Farhelm-configured Claude API endpoint on an SSH host (leaving host configuration
+  alone when set to **None**).
+- **Opt-in consent and potential charges**: Claude (Farhelm) starts off per helm under **Settings → Agents → Claude Code
+  → Allow Claude (Farhelm)** (also linked from **Settings → Agents → Claude (Farhelm)**). Turning it on — in Settings,
+  on first interactive launch, or on an interactive **Restart** after turning it off — opens **Enable Claude
+  (Farhelm)?** explaining that Farhelm runs Claude Code through the Agent SDK using the host's account settings, that
+  usage charges may apply even if you already use Claude Code in a terminal, and linking to
+  [Anthropic's compliance guidance](https://code.claude.com/docs/en/legal-and-compliance). Turning it off blocks new
+  starts and restarts (including agent requests and bulk operations) while leaving running sessions alone. Consent stays
+  local to your helm and is never exported in configuration transfer or enabled by templates, agent approvals, **Skip
+  session confirmations**, or folder trust.
+- **Folder trust required on every start**: Because Claude (Farhelm) cannot show Claude's interactive folder-trust
+  prompt, **Settings → Agents → Claude Code → Answer Claude's "trust this folder?"** must be on for every start,
+  **Restart**, **Replace**, and agent-requested launch. Project hooks, commands, and servers may run without asking.
+  Farhelm never edits `~/.claude.json` for Claude (Farhelm), pins the resolved folder through approval and launch, and
+  refuses your home folder and any folder above it (including `/`) even if Claude already trusts that folder.
+- **Queueing while busy and no voice dictation**: Prompts sent while a turn is running wait in the host-side queue and
+  go out in order once the current turn finishes (Claude (Farhelm) does not steer an active turn). Voice dictation is
+  not available for Claude (Farhelm) — Farhelm refuses before opening the microphone and will not send a kept recording
+  to a Claude (Farhelm) session.
+- **Inline approvals, question forms, and subagents**: In **Guarded** mode, Farhelm asks inline (**Allow once** or
+  **Deny**) for supported built-in tools (file reads and edits, searches, notebook edits, web search/fetch, and Bash
+  commands without sandbox or domain exceptions), including from subagents. Requests from MCP servers, unsupported
+  tools, commands requesting sandbox exceptions, and credential-looking prompts are declined with a notice, and built-in
+  tools that change permissions or folders or schedule remote work (such as plan mode, worktrees, and scheduled or
+  remote triggers) are excluded at launch. Structured blocking questions open as submit-only forms (no **Decline** or
+  **Cancel question**). Live subagents pin in up to three rows above the activity line with reported progress, and a
+  waiting subagent marks the session **Waiting** without blocking main prompts. Interrupting a turn with `Esc` or
+  `Ctrl+C` can stop background agents while leaving running commands going — use **Stop** to end the session.
+- **Launch-only settings and `/clear`**: Model, effort, and permissions cannot be changed mid-session — use **Restart
+  with…** instead. `/model`, `/effort`, and `/permission` are omitted from the `/` menu (typing `/model` or `/effort`
+  keeps your draft and points to **Restart with…** without sending anything), and typing a bare `/` leaves `/clear`
+  unselected so `Enter` alone cannot accidentally clear the conversation. `Esc` cannot cancel an in-progress `/clear`
+  and explains how to stop the session instead.
+- **Restart, hooks, and no Open by ID**: Conversation tracking and **Restart** work natively through the Agent SDK with
+  no terminal hooks; Farhelm appends its `farhelm agent` pointer (and blocked-agent instruction when enabled) to Claude
+  Code's system prompt preset on start and resume (kept across `/clear`). **Restart** and **Restart with…** become
+  available only after Claude confirms a prompt on the conversation (not at startup, and after `/clear` only once the
+  new conversation has a confirmed prompt), and warn that Claude may continue work and incur charges. Opening an
+  existing conversation by ID (`--conversation` or **Conversation ID** in the launcher or **Restart with…**) is not
+  supported.
+
+### Start a Claude (Farhelm) session
+
+In the [session launcher](/docs/using/start-a-session/), pick **Claude (Farhelm)** (marked with an **Experimental**
+badge). Typing a Claude model or family name such as `opus` or `sonnet` without picking an agent still selects standard
+**Claude Code**, so select **Claude (Farhelm)** explicitly when you want it.
+
+Claude (Farhelm) shares standard Claude Code's model catalog and effort levels (`low`, `medium`, `high`, `xhigh`,
+`max`), passed through the Agent SDK. Permission modes are **Guarded** (default — requires Claude's `auto` mode,
+verified at launch, resume, and `/clear`, and fails closed if auto mode cannot be confirmed or is lost mid-session) and
+**YOLO** (unrestricted access). There is no **Custom** permission-flags mode, though
+[agent wrappers](/docs/agents/agent-wrappers/) are supported (keep stdout clean and expose `node`, `npm`, and `claude`
+outside the project folder without interactive prompts).
+
+Initial prompts become the session's first turn through the SDK. From the CLI (`farhelm agent create` or
+`farhelm spawn`), pass `--agent claude-direct`. Claude (Farhelm) runs only as an agent launch, not as a custom
+**Command** launch.
+
+---
 
 Next: see [Agents](/docs/agents/), [Start a session](/docs/using/start-a-session/),
 [Stop, restart, and resume](/docs/using/stop-restart-resume/), or [Settings](/docs/using/settings/).

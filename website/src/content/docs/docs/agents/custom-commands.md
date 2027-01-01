@@ -48,8 +48,8 @@ Picking an **Agent type** tells Farhelm which agent your command launches. You c
 [Goose](/docs/agents/goose/), [Pi](/docs/agents/pi/), [OMP](/docs/agents/omp/), [Grok Build 2.x](/docs/agents/grok/),
 [Antigravity](/docs/agents/antigravity/), or [OpenCode](/docs/agents/opencode/)) or a
 [custom agent](/docs/agents/custom-agents/). Bash, Zsh,
-[Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm), and **Codex (Farhelm)** cannot be declared on
-the **Command** tab.
+[Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm), **Claude (Farhelm)**, and **Codex (Farhelm)**
+cannot be declared on the **Command** tab.
 
 When you declare an **Agent type**:
 

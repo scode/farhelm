@@ -85,9 +85,9 @@ These shortcuts work in a session's agent terminal and in shell tabs beside it. 
 
 `Cmd+-` and `Cmd+=` without `Shift` are not interface zoom shortcuts — Farhelm does not zoom the rest of its interface and passes them through to the terminal. While a terminal has focus, `Tab`, `Escape`, `Enter`, `Ctrl+C`, and other `Ctrl` keys go straight to the running agent or shell.
 
-## Antigravity (Farhelm) and Codex (Farhelm)
+## Antigravity (Farhelm), Claude (Farhelm), and Codex (Farhelm)
 
-In an [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) or **Codex (Farhelm)** session, Farhelm draws the transcript and prompt editor itself instead of a terminal (shell tabs beside it still use the terminal shortcuts above).
+In an [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm), [Claude (Farhelm)](/docs/agents/claude/#claude-farhelm), or [Codex (Farhelm)](/docs/agents/codex/#codex-farhelm) session, Farhelm draws the transcript and prompt editor itself instead of a terminal (shell tabs beside it still use the terminal shortcuts above).
 
 | Shortcut | Action |
 | --- | --- |
@@ -95,9 +95,9 @@ In an [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) or 
 | `Ctrl+Enter` | In **Codex (Farhelm)**, queue a prompt for the next turn while a turn is running |
 | `Shift+Enter` | Insert a new line in the prompt editor |
 | `Up` / `Down` | Walk prompt history (from the first or last line), move through the open `/` menu, or select a permission option once focus is in the permission bar |
-| `/` | At the start of a single-line prompt, open the slash-command menu (`/model`, `/effort`, `/permission`, `/clear`, and agent commands); `Tab` completes, `Enter` runs, `Escape` closes |
+| `/` | At the start of a single-line prompt, open the slash-command menu (`/model`, `/effort`, `/permission`, `/clear`, and agent commands; in **Claude (Farhelm)**, only `/clear` and agent commands appear, and bare `/` leaves `/clear` unselected); `Tab` completes, `Enter` runs, `Escape` closes |
 | `Tab` | Move focus from the prompt editor (or a question form) to a waiting permission request (press `Space` on the focused button, `y`/`a`/`n`/`1`–`9`, or `Up`/`Down` then `Enter`) or to the **Model**, **Effort**, and **Permissions** controls on the prompt strip (`Left`/`Right` between settings, `Enter` to open the menu, `Up`/`Down` to pick, `Escape` to return without disturbing your draft) |
-| `Escape` | Close the `/` menu, return from focused permission answers without acting, or (even with a draft in the editor) step through putting away an open question form, pulling back the newest waiting prompt, stopping the running turn, refusing a permission request between turns, or cancelling a pending setting change or `/clear` |
+| `Escape` | Close the `/` menu, return from focused permission answers without acting, or (even with a draft in the editor) step through putting away an open question form, pulling back the newest waiting prompt, stopping the running turn, refusing a permission request between turns, or cancelling a pending setting change or `/clear` (where supported) |
 | `Ctrl+C` | Clear the current draft (keeping it in prompt history), or stop the running turn when the prompt editor is empty and no question form is waiting |
 | `Option+1` – `Option+9` | Answer a waiting permission prompt by option number straight from the prompt editor, after a brief safety delay |
 | `Cmd+Shift+V` | Upload clipboard text, files, or images and attach them to the next prompt |
@@ -107,7 +107,7 @@ While any Farhelm [approval dialog](/docs/using/approve-agent-requests/) is wait
 
 ## Editing text
 
-Standard editing keys (`Cmd+X`, `Cmd+C`, `Cmd+V`, `Cmd+A`, `Cmd+Z`, `Cmd+Shift+Z`) work in every text field in Farhelm — including the session launcher, quick switcher, Rename dialog, Settings, and the Antigravity (Farhelm) and Codex (Farhelm) prompt editors. Every text field also supports Emacs-style `Ctrl` editing keys:
+Standard editing keys (`Cmd+X`, `Cmd+C`, `Cmd+V`, `Cmd+A`, `Cmd+Z`, `Cmd+Shift+Z`) work in every text field in Farhelm — including the session launcher, quick switcher, Rename dialog, Settings, and the Antigravity (Farhelm), Claude (Farhelm), and Codex (Farhelm) prompt editors. Every text field also supports Emacs-style `Ctrl` editing keys:
 
 | Shortcut | Action |
 | --- | --- |

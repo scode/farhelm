@@ -37,11 +37,12 @@ Controls how session actions, quick launches, and terminal frames behave:
   click. Even with this on, Farhelm still asks before deleting or replacing a session with open terminal tabs or a lost
   status, replacing a chat session with an unsent draft or recovery copy, deleting a stuck session it cannot verify,
   deleting any [sandbox session](/docs/using/tensorlake-sandboxes/) or
-  [container session](/docs/agents/containerized-sessions/), resuming a **Codex (Farhelm)** session with an active or
-  unknown goal, or acting on `Cmd+W` immediately after a shown terminal tab closes on its own. For **Suspend** and
-  **Stop and suspend**, this switch skips Stop warnings about busy agents, live shells, and open tabs, while host
-  activity and mixed-selection warnings still ask. YOLO launches, host actions, trash, and configuration imports follow
-  their own confirmation rules. See [Stop, restart, and resume](/docs/using/stop-restart-resume/#stop-or-delete).
+  [container session](/docs/agents/containerized-sessions/), restarting a **Claude (Farhelm)** session while **Allow
+  Claude (Farhelm)** is off, resuming a **Codex (Farhelm)** session with an active or unknown goal, or acting on `Cmd+W`
+  immediately after a shown terminal tab closes on its own. For **Suspend** and **Stop and suspend**, this switch skips
+  Stop warnings about busy agents, live shells, and open tabs, while host activity and mixed-selection warnings still
+  ask. YOLO launches, host actions, trash, and configuration imports follow their own confirmation rules. See
+  [Stop, restart, and resume](/docs/using/stop-restart-resume/#stop-or-delete).
 - **Name sessions on quick launch** (on by default): Prompts you to name a quick-launched session while its agent
   starts. Press `Enter` to keep the default name. See [Quick launch](/docs/using/launch-templates/#quick-launch).
 - **Color terminal frames by host** (off by default): Tints the thin frame around each session's terminal to match its
@@ -84,8 +85,10 @@ to the agent as a WAV attachment without external transcription):
 ### Notifications
 
 - **Sounds**: Four switches, each with a play button to preview the sound — **Session waiting**, **Approval request**,
-  **Turn finished** (off by default), and **SSH sign-in**. The other three start on. The session currently open in an
-  active window stays quiet. See
+  **Turn finished** (off by default), and **SSH sign-in**. The other three start on. **Session waiting** detects prompts
+  automatically in Claude Code, **Claude (Farhelm)**, Codex, **Codex (Farhelm)**, Muse Code, and **Antigravity
+  (Farhelm)** (plus folder-trust prompts in terminal Antigravity) and also chimes when any agent reports itself blocked.
+  The session currently open in an active window stays quiet. See
   [Sounds when an agent needs you](/docs/using/session-list/#sounds-when-an-agent-needs-you).
 - **Check for announcements** (on by default): Checks for Farhelm announcements at startup and every 12 hours.
 - **Blocked agents**: Turn on **Ask agents to notify when blocked** to instruct supported agents to run
@@ -93,14 +96,14 @@ to the agent as a WAV attachment without external transcription):
   conversation not to notify always overrides this instruction.
 - **ntfy alerts**: Optional push alerts when a session waits for you or when an agent reports itself blocked. Turn on
   **Enable ntfy alerts**, choose which alerts to send (**Agent is waiting for an answer** covers questions, blocking
-  forms, and approvals in Claude Code, Codex, **Codex (Farhelm)**, Muse Code, and Antigravity (Farhelm) plus
-  folder-trust prompts in Antigravity, while **Agent is blocked** starts off and handles blocked reports from any
-  agent), and configure the server URL (`https://ntfy.sh` by default), topic, optional access token, priority, **Grace
-  period** (default 10 seconds), and optional **Quiet hours** (in your helm machine's local time). Click **Save**, then
-  use **Send test** to verify the saved configuration even while alerts are turned off — connection errors and server
-  rejections appear inline. **Send test** confirms only that the ntfy server accepted the alert (make sure your ntfy app
-  is subscribed to the same topic to receive it), and Settings warns if **Agent is blocked** is on while **Ask agents to
-  notify when blocked** above is off. See [ntfy alerts](/docs/using/session-list/#ntfy-alerts).
+  forms, and approvals in Claude Code, **Claude (Farhelm)**, Codex, **Codex (Farhelm)**, Muse Code, and Antigravity
+  (Farhelm) plus folder-trust prompts in Antigravity, while **Agent is blocked** starts off and handles blocked reports
+  from any agent), and configure the server URL (`https://ntfy.sh` by default), topic, optional access token, priority,
+  **Grace period** (default 10 seconds), and optional **Quiet hours** (in your helm machine's local time). Click
+  **Save**, then use **Send test** to verify the saved configuration even while alerts are turned off — connection
+  errors and server rejections appear inline. **Send test** confirms only that the ntfy server accepted the alert (make
+  sure your ntfy app is subscribed to the saved topic to receive it), and Settings warns if **Agent is blocked** is on
+  while **Ask agents to notify when blocked** above is off. See [ntfy alerts](/docs/using/session-list/#ntfy-alerts).
 
 ### Credentials
 
@@ -110,8 +113,9 @@ same key shown under **Tensorlake**).
 
 Saved secrets are stored unencrypted on disk and are write-only once saved — Settings never displays a secret back,
 deleting a saved credential always asks to confirm, and you cannot delete one while a recipe or SSH host still
-references it. Saving a replacement **Tensorlake API key** checks which recorded sandboxes and snapshots the new key can
-see and asks before saving if any stay unconfirmed. See
+references it. If saving a credential fails to deliver to one or more hosts, Settings keeps a delivery warning pinned
+above the list with details and retry guidance at the top of the page. Saving a replacement **Tensorlake API key**
+checks which recorded sandboxes and snapshots the new key can see and asks before saving if any stay unconfirmed. See
 [Save named credentials](/docs/using/tensorlake-sandboxes/#save-named-credentials) and
 [The security model](/docs/how-it-works/security-model/).
 
@@ -123,7 +127,8 @@ Move your Farhelm configuration to another machine without re-entering hosts, te
 and preamble), remote SSH hosts, launch templates, checkout settings, custom agents, recipes, alert settings, and recent
 GitHub repositories. It leaves out this machine's identity, running sessions, remote session organization (groups, pins,
 mutes, and read marks), launch and folder history, kept voice recordings, notices and announcements, your pinned
-microphone choice, and per-app settings such as automatic updates and window layout.
+microphone choice, your **Allow Claude (Farhelm)** and remote tunnel consent choices, and per-app settings such as
+automatic updates and window layout.
 
 Two opt-in checkboxes reset to unchecked every time Settings opens:
 
@@ -246,18 +251,24 @@ asking** (off by default), and inspect or delete unowned sandboxes under **Sandb
 Every built-in agent has its own page here (shells like Bash and Zsh do not). Agents with no configurable options still
 have a page saying so.
 
-- **Folder trust**: [Claude](/docs/agents/claude/), [Codex](/docs/agents/codex/) (**Trust folders automatically in
-  Codex**), [Muse](/docs/agents/muse/), [Pi](/docs/agents/pi/), and [Antigravity](/docs/agents/antigravity/) each have
-  an off-by-default switch to trust folders (or, for Pi, project settings and extensions) automatically when starting
-  agent sessions on your Mac, SSH hosts, and standalone Tensorlake sandboxes added with **Add host**, plus (except Pi) a
-  switch to show or hide the trust hint above the terminal. Sandbox sessions and container sessions trust their folders
-  automatically regardless of these switches. See [Folder trust](/docs/using/start-a-session/#folder-trust).
+- **Folder trust**: [Claude](/docs/agents/claude/) (**Answer Claude's "trust this folder?"**, alongside **Allow Claude
+  (Farhelm)**), [Codex](/docs/agents/codex/) (**Trust folders automatically in Codex**), [Muse](/docs/agents/muse/),
+  [Pi](/docs/agents/pi/), and [Antigravity](/docs/agents/antigravity/) each have an off-by-default switch to trust
+  folders (or, for Pi, project settings and extensions) automatically when starting agent sessions on your Mac, SSH
+  hosts, and standalone Tensorlake sandboxes added with **Add host**, plus (except Pi) a switch to show or hide the
+  trust hint above the terminal. Sandbox sessions and container sessions trust their folders automatically regardless of
+  these switches. See [Folder trust](/docs/using/start-a-session/#folder-trust).
 - **Conversation tracking**: [Grok](/docs/agents/grok/) and [Antigravity](/docs/agents/antigravity/) have an opt-in
   switch (**Set up conversation tracking hooks on all hosts at launch**) to install persistent conversation hooks in the
   agent's configuration across all hosts so **Restart** can resume conversations, plus **Show conversation tracking
   reminders** for the setup prompt and hint.
 - **[Antigravity (Farhelm)](/docs/using/work-in-a-session/#antigravity-farhelm-sessions)**: Explains that the
   experimental protocol integration needs no conversation-tracking hook or folder-trust setup.
+- **[Claude (Farhelm)](/docs/agents/claude/#claude-farhelm)**: Explains that the experimental Agent SDK integration runs
+  on Linux x86-64 SSH hosts with Claude Code, Node.js, and the global Claude Agent SDK installed (no
+  conversation-tracking hook needed), and links via **Allow Claude (Farhelm)** and **Open Claude folder trust** to those
+  two required switches under **Claude Code** (turning on **Allow Claude (Farhelm)** asks you to confirm potential usage
+  charges; turning it off leaves running sessions alone).
 - **[Codex (Farhelm)](/docs/agents/codex/#codex-farhelm)**: Explains that the experimental protocol integration uses
   your existing Codex sign-in on the session host, links via **Open Codex folder trust** to the shared **Trust folders
   automatically in Codex** switch under **Codex**, and warns that Codex (Farhelm) can still save trust for a new project

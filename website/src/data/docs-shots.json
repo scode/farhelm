@@ -1,9 +1,9 @@
 {
   "_comment": "Written by scripts/publish-docs-shots.sh; never edit by hand. See docs/docs-shots/SPEC.md.",
   "base": "https://raw.githubusercontent.com/scode/farhelm",
-  "captured_at": "2026-12-30T10:30:44Z",
-  "captured_from": "34876c215313b06a51a4b73bcb7304268d5145fb",
-  "commit": "1fe09184164490dbabdec624d0873a65e41bcf20",
+  "captured_at": "2026-12-31T14:38:26Z",
+  "captured_from": "0df0f425d5d9d6c78defff60b4922e98ea390bf2",
+  "commit": "702b2627f02a61eefab2e555f3983cf5a4858ecb",
   "shots": {
     "add-a-remote-host/add-button": {
       "height": 678,
@@ -34,7 +34,7 @@
       "width": 752
     },
     "launch-templates/applied": {
-      "height": 1182,
+      "height": 1246,
       "width": 1982
     },
     "launch-templates/apply": {
@@ -498,11 +498,11 @@
       "width": 1496
     },
     "session-list/row-menu": {
-      "height": 1349,
+      "height": 1350,
       "width": 1866
     },
     "session-list/statuses": {
-      "height": 959,
+      "height": 863,
       "width": 1368
     },
     "session-list/trash-button": {
@@ -526,7 +526,7 @@
       "width": 1634
     },
     "start-a-session/harness-and-model": {
-      "height": 942,
+      "height": 974,
       "width": 2126
     },
     "start-a-session/host-menu": {
