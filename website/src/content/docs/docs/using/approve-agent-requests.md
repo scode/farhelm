@@ -8,8 +8,8 @@ sidebar:
 An agent running inside a Farhelm session can work with your Farhelm setup using the `$farhelm` skill in conversation or
 by running `farhelm agent` and `farhelm spawn` commands in its shell. It can inspect your hosts, sessions, agents, and
 templates, mark itself blocked with a reason (`farhelm agent notify`), or ask Farhelm to take action: start, clone,
-rename, stop, restart, or delete sessions; create, edit, or delete [launch templates](/docs/using/launch-templates/);
-add, edit, or remove hosts; and open links in your browser.
+rename, stop, restart, replace, or delete sessions; create, edit, or delete
+[launch templates](/docs/using/launch-templates/); add, edit, or remove hosts; and open links in your browser.
 
 Read-only commands and `farhelm agent notify` (which marks the session blocked and can trigger an
 [ntfy alert](/docs/using/session-list/#ntfy-alerts)) run right away without interrupting you. Asking an agent
@@ -41,8 +41,9 @@ sandbox or container — session title, and session ID), the action, and what it
 [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout), agent or command (showing both the
 current display name and registration ID separately for custom agents), permissions and
 [folder trust](/docs/using/start-a-session/#folder-trust) chips, any initial prompt, or the full launch template being
-written. Values the agent supplied — titles, paths, commands, prompts, URLs — are shown as labelled data rather than
-woven into Farhelm's own sentences, so an agent cannot disguise its input as Farhelm's wording.
+written (for a session replacement, the dialog shows both the session being removed and the new session being started).
+Values the agent supplied — titles, paths, commands, prompts, URLs — are shown as labelled data rather than woven into
+Farhelm's own sentences, so an agent cannot disguise its input as Farhelm's wording.
 
 While a request waits:
 
@@ -56,8 +57,8 @@ While a request waits:
   (Farhelm)**, and **Codex (Farhelm)** sessions are held back (`Answer the approval above first`) until all waiting
   approval dialogs are answered. The asking session also cannot queue a second change until its current one is answered.
   Link requests do not block other session commands.
-- A session cannot delete itself through the agent CLI (it can stop itself, and restarting itself warns that its own CLI
-  reply may be cut off).
+- A session cannot delete or replace itself through the agent CLI (it can stop itself, and restarting itself warns that
+  its own CLI reply may be cut off).
 - When an agent asks to **Stop** a session, the approval dialog shows the session's live status and how many terminal
   tabs would close, pausing the answers briefly whenever either changes, and pins a live summary directly above the
   answer buttons stating whether Stop will close all open tabs or refuse if any tab is open. If you approve while the
@@ -98,8 +99,8 @@ A host's YOLO setting applies to agents too, and is stricter than launching inte
 
 On any host where **Start YOLO sessions without asking** is off (see
 [Confirm a YOLO launch](/docs/using/start-a-session/#confirm-a-yolo-launch) and
-[Host settings](/docs/using/manage-hosts/#host-settings)), Farhelm refuses an agent's create, spawn, or clone outright —
-without showing an approval dialog — if the launch is:
+[Host settings](/docs/using/manage-hosts/#host-settings)), Farhelm refuses an agent's create, spawn, clone, or replace
+outright — without showing an approval dialog — if the launch is:
 
 - a YOLO session (agents have no flag to override this), or
 - a [custom command](/docs/agents/custom-commands/) launch, because Farhelm cannot check what an arbitrary command line
@@ -118,11 +119,31 @@ refused.
 
 [Agent wrappers](/docs/agents/agent-wrappers/) have one extra safeguard on hosts that ask before YOLO launches. A
 wrapper prefix coming from a launch template you configured counts as yours and follows the host's normal approval
-rules. A wrapper prefix the agent supplied itself — or inherited from another session via clone or `--inherit-agent` —
-always opens a direct **Allow** or **Deny** approval dialog showing the complete command, even when the host runs
-commands without asking. Any agent template edit that leaves a wrapper prefix in a template also requires a direct
-**Allow** or **Deny**. On a host where **Start YOLO sessions without asking** is on, that extra wrapper gate does not
-apply.
+rules. A wrapper prefix the agent supplied itself — or inherited from another session via clone, replace, or
+`--inherit-agent` — always opens a direct **Allow** or **Deny** approval dialog showing the complete command, even when
+the host runs commands without asking. Any agent template edit that leaves a wrapper prefix in a template also requires
+a direct **Allow** or **Deny**. On a host where **Start YOLO sessions without asking** is on, that extra wrapper gate
+does not apply.
+
+### Replacing a session
+
+An agent can use `farhelm agent replace` to start a fresh session in another session's folder and
+[managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout), then delete the old session. As with
+**Replace** in the UI (see [Replace and clone](/docs/using/stop-restart-resume/#replace-and-clone)), the old session's
+saved output is lost and you can no longer use **Restart** on it to resume that conversation.
+
+- **Copying vs. changing the launch:** Without launch flags or a template, `farhelm agent replace` copies the old
+  session's launch and applies the host's current [folder trust](/docs/using/start-a-session/#folder-trust) setting.
+  With launch flags or a [launch template](/docs/using/launch-templates/), it builds a new launch instead — leaving out
+  permissions uses the new agent's default rather than keeping the old session's mode, and a template can match the
+  session's folder through `~` or a symlink on that host.
+- **Inspecting saved settings first:** Agents can run `farhelm agent sessions --json` to read a session's saved model,
+  effort, and permissions before replacing it (changes made inside the running session do not appear in that list).
+- **Approvals and lost replies:** Each replacement opens an approval dialog showing both the session being removed and
+  the replacement being started, unless standing permissions on the asking host cover it (YOLO, custom-command, and
+  wrapper rules above still apply, and a session cannot replace itself). If a reply is lost mid-replacement, the agent
+  checks `farhelm agent sessions` rather than retrying — treating the replacement as finished only if the old session is
+  gone and the replacement is listed, and stopping to tell you otherwise.
 
 ## Host changes
 
@@ -184,8 +205,8 @@ From inside a sandbox or container session:
 
 - `farhelm agent hosts` and `farhelm agent sessions` show only that sandbox or container and the sessions inside it.
 - `farhelm spawn` and `farhelm agent create` start sessions only inside that same sandbox or container, and session
-  actions (rename, stop, restart, delete) work only on sessions there. Deleting another session inside the same sandbox
-  or container removes only that session and keeps the sandbox or container running.
+  actions (rename, stop, restart, replace, delete) work only on sessions there. Deleting or replacing another session
+  inside the same sandbox or container removes only that session and keeps the sandbox or container running.
 - Cloning sessions, listing or editing launch templates, managing hosts, and launching new sandboxes or containers are
   all refused.
 - `farhelm agent open-url` keeps working under that sandbox or container's own link permissions, and
@@ -195,8 +216,8 @@ Within its own sandbox or container, the normal approval rules apply using that 
 (which start with YOLO launches allowed without asking, and acting commands asking for approval).
 
 The boundary works in the other direction too: agents on your Mac or other remote hosts cannot start new sessions inside
-an existing sandbox or container, and they cannot delete a sandbox or container session — only you can delete one from
-the UI.
+an existing sandbox or container, and they cannot delete or replace a sandbox or container session — only you can delete
+or replace one from the UI.
 
 ## New sandboxes and containers
 

@@ -112,12 +112,14 @@ Holds named **GitHub tokens** and **API endpoint tokens** that you attach to env
 same key shown under **Tensorlake**).
 
 Saved secrets are stored unencrypted on disk and are write-only once saved — Settings never displays a secret back,
-deleting a saved credential always asks to confirm, and you cannot delete one while a recipe or SSH host still
-references it. If saving a credential fails to deliver to one or more hosts, Settings keeps a delivery warning pinned
-above the list with details and retry guidance at the top of the page. Saving a replacement **Tensorlake API key**
-checks which recorded sandboxes and snapshots the new key can see and asks before saving if any stay unconfirmed. See
-[Save named credentials](/docs/using/tensorlake-sandboxes/#save-named-credentials) and
-[The security model](/docs/how-it-works/security-model/).
+replacing a credential requires entering a new token, deleting a saved credential always asks to confirm, and you cannot
+delete one while a recipe or SSH host still references it. If saving a credential fails to deliver to one or more hosts,
+Settings names the credential in a delivery warning pinned above the list with details and retry guidance, keeps the
+warning visible across unrelated edits (while preventing overlapping saves while a save is running), marks
+**Credentials** in the sidebar until you view it, and shows missed deliveries before Settings closes. Saving a
+replacement **Tensorlake API key** checks which recorded sandboxes and snapshots the new key can see and asks before
+saving if any stay unconfirmed. See [Save named credentials](/docs/using/tensorlake-sandboxes/#save-named-credentials)
+and [The security model](/docs/how-it-works/security-model/).
 
 ### Export & import
 

@@ -142,7 +142,8 @@ Codex (Farhelm) runs `codex --no-daemon app-server --listen stdio://` and speaks
 instead of running Codex's terminal UI. Farhelm draws the session itself as a local, terminal-styled transcript with a
 prompt editor at the bottom, sharing the same layout, indented work groups, prompt strip (leading with **Codex** before
 interactive **Model**, **Effort**, and **Permissions** pickers, plus a `Context XX%` gauge with exact token counts on
-hover from the last model call, which can lag the conversation), links, attachments, and keyboard shortcuts as
+hover from the last model call — or a `Context ~XX%` estimate after manual `/compact` on Codex 0.180.0 or later — which
+can lag the conversation), links, attachments, and keyboard shortcuts as
 [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) (see
 [Work in a session](/docs/using/work-in-a-session/#antigravity-farhelm-sessions)).
 
@@ -156,25 +157,32 @@ Here is what works differently from standard terminal Codex:
   profile file, Codex (Farhelm) skips the pre-launch `CODEX_HOME` check and never writes a profile file. It still runs
   with `--no-daemon`, and its instructions are appended to Codex's developer instructions over the protocol (when
   readable cleanly; written into Codex's thread history on disk).
-- **Steering vs. queueing**: While a turn is running, pressing `Enter` steers the active turn immediately, while
-  clicking **Queue** or pressing `Ctrl+Enter` queues your message to send after the current turn finishes. Queued
-  messages live in the host-side queue, survive disconnects and Farhelm restarts, show when they are waiting for your
-  answer to a permission request or for a stopped turn to finish, and can be pulled back with `Esc` (showing pending
-  progress if take-back takes more than a second).
-- **Mid-session `/model`, `/effort`, and `/permission`**: Pick **Model** or **Effort** from the prompt strip or type
-  `/model` or `/effort`. Choices apply on the next new turn (not on a steer) and show directly on the prompt strip right
-  away — with `Next turn` while another turn is running, `Checking` once sent while Codex confirms them (during which
-  `/clear` waits), and `Unconfirmed` if verification fails or another turn overtakes it. Plain **Restart** keeps
-  `/model` and `/effort` choices only once a turn has confirmed them. For changing access mid-session with
-  **Permissions** or `/permission`, see [Switching permissions mid-session](#switching-permissions-mid-session) below.
+- **Steering vs. queueing**: While a turn is running, pressing `Enter` steers the active turn, while clicking **Queue**
+  or pressing `Ctrl+Enter` queues your message to send after the current turn finishes. A message sent during a turn
+  stays dim at the end of the conversation with a quiet wait line (such as `Waiting for the current step · 12s`) until
+  Codex actually adds it — counting toward the limit of 16 waiting prompts until then; if the turn ends first, Farhelm
+  warns that Codex may not have received it and keeps it in `Up` prompt history. Queued messages live in the host-side
+  queue, survive disconnects and Farhelm restarts, show what they are waiting for (such as a permission answer or a
+  stopped turn), and can be pulled back with `Esc` (showing pending progress if take-back takes more than a second).
+- **Mid-session `/model`, `/effort`, `/permission`, and `/compact`**: Pick **Model** or **Effort** from the prompt strip
+  or type `/model` or `/effort`. Choices apply on the next new turn (not on a steer) and show directly on the prompt
+  strip right away — with `Next turn` while another turn is running, `Checking` once sent while Codex confirms them
+  (during which `/clear` waits), and `Unconfirmed` if verification fails or another turn overtakes it. Plain **Restart**
+  keeps `/model` and `/effort` choices only once a turn has confirmed them. While idle with nothing pending, `/compact`
+  summarizes the conversation to free context while keeping your draft editable (refusing sends, steering, and **Queue**
+  until compaction finishes; compaction itself can use tokens, and context estimates after compaction require Codex
+  0.180.0 or later). For changing access mid-session with **Permissions** or `/permission`, see
+  [Switching permissions mid-session](#switching-permissions-mid-session) below.
 - **Permissions and question forms**: Codex (Farhelm) asks inline for single-turn file edits (showing the patch) and
   network or file access requests, and supports structured question forms (which always require reviewing your answers
   before **Submit**; **Decline** and **Cancel question** are not offered). Command-execution approvals and MCP input
   requests are refused.
 - **Linked subagents and background work**: When Codex spawns linked subagents, up to three rows pin above the activity
-  line without mixing their chat history into the main transcript. A subagent's permission request marks the session
-  **Waiting** without blocking you from prompting the main agent. Confirmed background work and subagents keep the
-  session **Running** after a turn ends (and can outlive a `/clear`, with a warning in the new conversation).
+  line without mixing their chat history into the main transcript, showing the task name Codex gave them (such as
+  `ui/review`) when available. Hover a subagent row to see its full name and what it was asked to do (hidden while a
+  permission request or question form waits). A subagent's permission request marks the session **Waiting** without
+  blocking you from prompting the main agent. Confirmed background work and subagents keep the session **Running** after
+  a turn ends (and can outlive a `/clear`, with a warning in the new conversation).
 - **Restart, Open by ID, and active-goal confirmation**: **Restart**, **Restart with…**, and opening by **Conversation
   ID** accept only a root conversation saved by Codex (Farhelm) on that host in the same folder (not terminal Codex
   conversations or subagent threads, and not in a new sandbox or container). Before stopping or resuming, Farhelm checks

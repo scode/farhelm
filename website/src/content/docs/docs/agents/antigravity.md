@@ -180,18 +180,19 @@ Here is what works differently from standard Antigravity:
   restores the session's launch permissions). Any unrecognized `/command` is sent as a normal prompt.
 - **Mid-turn prompts and host-side prompt queue**: Press `Enter` to send a prompt (`Shift+Enter` adds a new line). If
   you send a prompt while Antigravity is mid-turn, Farhelm hands it straight to Antigravity and marks the open turn as
-  overtaken — any commands the agent left running keep going in place, and cancelling with `Esc` or `Ctrl+C` ends them
-  too. While a blocking question form is waiting, `Enter` keeps your draft and asks you to answer the question first,
-  and `Ctrl+C` does not stop the turn (**Stop turn** stops it immediately). While a live permission change is in flight,
-  new prompts are refused before queueing (keeping your draft and attachments intact) until it finishes. Prompts sent
-  while the agent is still starting, stopping a turn, or waiting on a permission question wait in a queue on the
-  session's host (showing when they are waiting for your answer to a permission request or for a stopped turn to finish,
-  and showing pending progress if taking one back takes more than a second), surviving session switches, app restarts,
-  disconnects, and Farhelm restarts on the host. Pressing `Esc` works even with a draft or attachments in the editor
-  (keeping your draft intact) and steps through putting away an open question form, taking back the newest queued
-  prompt, stopping the open turn, refusing a permission request between turns, or cancelling an unanswered setting
-  change or `/clear` (pressing `Esc` or `Ctrl+C` while disconnected explains that it did not stop the agent and will not
-  retry on reconnect).
+  overtaken (showing `Sent, can't confirm pickup` without a timer under the message because Antigravity does not report
+  when it reads one) — any commands the agent left running keep going in place, and cancelling with `Esc` or `Ctrl+C`
+  ends them too. While a blocking question form is waiting, `Enter` keeps your draft and asks you to answer the question
+  first, and `Ctrl+C` does not stop the turn (**Stop turn** stops it immediately). While a live permission change is in
+  flight, new prompts are refused before queueing (keeping your draft and attachments intact) until it finishes. Prompts
+  sent while the agent is still starting, stopping a turn, or waiting on a permission question wait in a queue on the
+  session's host (showing a dim wait line underneath with what they are waiting for and for how long, and showing
+  pending progress if taking one back takes more than a second), surviving session switches, app restarts, disconnects,
+  and Farhelm restarts on the host. Pressing `Esc` works even with a draft or attachments in the editor (keeping your
+  draft intact) and steps through putting away an open question form, taking back the newest queued prompt, stopping the
+  open turn, refusing a permission request between turns, or cancelling an unanswered setting change or `/clear`
+  (pressing `Esc` or `Ctrl+C` while disconnected explains that it did not stop the agent and will not retry on
+  reconnect).
 - **Shell tabs alongside it**: Additional tabs you open in the session are regular shell terminals in the same folder,
   independent of the Antigravity (Farhelm) transcript.
 
