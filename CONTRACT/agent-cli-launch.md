@@ -94,9 +94,11 @@ and agent-cli-approvals parts; the GUI launcher's own rules are the launcher par
   whole new launch as `agent create` does and keeps none of the old launch. Otherwise it copies the stored launch,
   changing only workspace trust (destination policy). See detail for refusals before approval involving retired
   sessions, uncopyable launches, unsupported first messages or changed folders, and for older sessions without a
-  recorded directory. Host, folder and checkout stay. A template may repeat the folder and, outside a session-owned
-  sandbox or container, the host. One that names another, or any repository or recipe, is refused, because those ask for
-  a new checkout or environment. The title stays unless `--title` or a template sets it.
+  recorded directory. Host, folder and checkout stay. Check the session folder and every template folder, even one
+  overridden later, under one host read deadline. A nonempty literal match ignoring trailing slashes needs no extra
+  lookup. Otherwise the host must resolve the same verified folder. Keep the host's reason if resolution fails. Outside
+  a session-owned sandbox or container a template may repeat the host. Refuse another host, an empty, different or
+  unresolvable folder, or any repository or recipe. The title stays unless `--title` or a template sets it.
 - R-P3M2C: `agent clone` refuses a source from before launch kinds or one that selected or declared Cursor or old Grok
   (`grok`), with a remedy. Otherwise it copies the selected source's stored launch, changing only workspace trust
   (destination policy). Name the source explicitly, and the destination host too for an ordinary source. For an
@@ -447,13 +449,23 @@ that the copied launch can't take is refused before the card (R-83CE3, R-26DT9).
 stored launch can't be reused (from before launch kinds, Cursor or old Grok) is refused before any card, pointing at the
 launch flags; a retired containerized session is refused either way. A copied wrapper prefix counts as the agent's own
 (R-H87KX). A folder that no longer resolves to the old session's recorded directory is refused before the card
-(R-FEC0R). A session with no recorded directory uses what its folder resolves to now. A template's folder is compared as
-written, ignoring trailing slashes (R-JCMPE).
+(R-FEC0R). A session with no recorded directory uses what its folder resolves to now.
+
+Check every template's folder, even when a later template sets one. Refuse an empty path. A literal match ignoring
+trailing slashes needs no extra lookup. Otherwise the target host must resolve the path to the session's verified
+canonical folder, expanding `~` and following symlinks (R-A9P49, R-FEC0R). All folder checks share one host read
+deadline. If the host can't resolve a folder, keep its reason in the refusal. The desktop app's Replace with… and
+Restart with… forms still compare paths literally (R-JCMPE).
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_requires_launch_flags_for_an_uncopyable_source,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_refuses_unsupported_prompts_before_approval,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_checks_templates_against_the_source,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_accepts_template_aliases,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_checks_every_template_folder,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_preserves_template_folder_errors,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_folder_checks_share_one_deadline,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_template_transport_failures_are_read_only,
 test:crates/farhelm-helm/src/agent_requests.rs::replace_permissions_match_the_card_and_stored_launch,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_checks_the_saved_directory_before_approval, review
 

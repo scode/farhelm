@@ -3,7 +3,7 @@ summary = "The helm's top of the agent relay: every verb an agent may ask, confi
 depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/status","crates/farhelm/src/agent"]
 implements = ["agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","destructive-consent","sessions-delete","sessions-restart","environments-sandbox-sessions","hosts-connection","templates","templates-quick-launch","open-url-and-tunnels","session-creation","session-identity","launcher-flow","launch-agent-options","notifications-alerts","session-status-row","direct-agents","harness-codex","harness-cursor","harness-grok","environments-containers"]
-implements_rules = ["R-EY4Z6","R-7S8S4","R-MNKMN","R-XR5J9","R-ZKT83","R-06X43","R-W070H","R-PHXYW","R-W9SPS","R-VMD4Q","R-83Q6H","R-5ET5A","R-8885F","R-FZD2N","R-QK6P5","R-JCMPE","R-WJ1HG","R-YXP5M","R-8TTK1"]
+implements_rules = ["R-EY4Z6","R-7S8S4","R-MNKMN","R-XR5J9","R-ZKT83","R-06X43","R-W070H","R-PHXYW","R-W9SPS","R-VMD4Q","R-83Q6H","R-5ET5A","R-8885F","R-FZD2N","R-QK6P5","R-V1P6N","R-WJ1HG","R-YXP5M","R-8TTK1"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/agent_launch.rs"

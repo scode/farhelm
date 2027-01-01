@@ -88,14 +88,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Resolve differently spelled template folders on the host in `farhelm agent replace`.** Follow-up from
-  `agent-replace` (#7558, #7560, #7563): when a template passed to `farhelm agent replace` names a folder spelled
-  differently from the session's `cwd` (such as `~/src/proj` or a symlink path), ask the target host whether it resolves
-  to the session's verified canonical folder and accept it when it matches, while continuing to refuse genuinely
-  different or unresolvable folders; also fix the refusal wording so it does not advise passing custom permission flags
-  as CLI flags, and leave the desktop app's **Replace with…** and **Restart with…** dialogs unchanged. From plan
-  `agent-replace`. Plan: `plans/queue/agent-replace-template-folders.md`.
-
 ## Near term
 
 - **Reassess how the opt-in local Claude Podman integration test runs.** `scripts/claude-host-proof/run.py --driver`

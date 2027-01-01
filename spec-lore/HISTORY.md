@@ -48,6 +48,10 @@ The maintainer confirmed these choices in plan `agent-replace`.
   agent, so it can check or delete the original instead of starting a third session. When both remain or may remain,
   tell the user too, by name in the notices bell. Even a timely reply can go unheard.
 
+- 2027-01-01 (R-NSDWM) In the follow-up to `agent-replace`, the maintainer chose to accept a template's `~` or symlink
+  spelling when the session host confirms it names the same folder. The CLI can ask the host before approval. The
+  desktop forms keep their literal comparison.
+
 retired: R-RAFEN
 
 ## Claude (Farhelm) in the home folder

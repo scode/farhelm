@@ -3378,7 +3378,7 @@ async fn resolve_replacement(
                 prompt: edits.prompt.clone(),
                 ..Default::default()
             };
-    let (launch, agent_wrapper_supplied, title, prompt) = if copy {
+    let (launch, agent_wrapper_supplied, title, prompt, folders) = if copy {
         let launch = crate::sessions::mode_from_source(
             shown,
             "run farhelm agent replace with launch flags such as --agent and --permissions, or with --template",
@@ -3389,10 +3389,10 @@ async fn resolve_replacement(
         let wrapped = launch
             .agent_selection()
             .is_some_and(|s| s.wrapper_prefix.is_some());
-        (launch, wrapped, edits.name, edits.prompt)
+        (launch, wrapped, edits.name, edits.prompt, Vec::new())
     } else {
         let stored = state.store.launch_templates().await?;
-        check_replacement_destination(claim, &shown.cwd, &stored, names, &edits)?;
+        let folders = check_replacement_destination(claim, &shown.cwd, &stored, names, &edits)?;
         edits.destination = Some(TemplateDestination::Folder(shown.cwd.clone()));
         let resolved = crate::agent_launch::resolve(
             &stored,
@@ -3408,6 +3408,7 @@ async fn resolve_replacement(
             resolved.agent_wrapper_supplied,
             resolved.title,
             resolved.prompt,
+            folders,
         )
     };
     // Trust normalization can erase a mismatch between a copied command
@@ -3428,12 +3429,9 @@ async fn resolve_replacement(
     .await?;
     // Even a shell needs this check. A replacement in another checkout
     // would make the card's explanation of what happens to the old one false.
-    let cwd =
-        crate::sessions::within_host_read_bound(client.canonical_launch_directory(&shown.cwd))
-            .await
-            .context(ReadOnlyPhase(
-                "checking the replacement folder for approval",
-            ))?;
+    // Stacking templates mustn't multiply the wait for the host (R-87DJZ).
+    let deadline = tokio::time::Instant::now() + crate::sessions::HOST_REPLY_BOUND;
+    let cwd = replacement_folder(client, deadline, &shown.cwd, None).await?;
     if shown
         .canonical_cwd
         .as_ref()
@@ -3443,6 +3441,16 @@ async fn resolve_replacement(
             ErrorKind::Conflict,
             "The session's folder now points somewhere else. Nothing was started. Restore the original folder before replacing the session.".into(),
         ).into());
+    }
+    // Keep the verified session path even if a template alias changes
+    // while the approval card waits (R-FEC0R).
+    for (name, path) in folders {
+        if replacement_folder(client, deadline, &path, Some(&name)).await? != cwd {
+            return Err(replacement_template_refusal(
+                &name,
+                "names a different folder",
+            ));
+        }
     }
     Ok(crate::sessions::AgentReplacement {
         launch,
@@ -3458,16 +3466,67 @@ async fn resolve_replacement(
     })
 }
 
-/// Check every named template against the source before the normal fold
-/// can overwrite a forbidden placement. Use the same catalog snapshot for
-/// both checks and composition, even across concurrent template edits.
+/// Resolve each spelling on the session's host (R-A9P49). Both reads
+/// precede approval, but only a template path can disqualify a template.
+async fn replacement_folder(
+    client: &crate::SupervisorClient,
+    deadline: tokio::time::Instant,
+    path: &str,
+    template: Option<&str>,
+) -> anyhow::Result<String> {
+    use crate::{ErrorOrigin, SupervisorError};
+    crate::sessions::within_host_read_bound_until(deadline, client.canonical_launch_directory(path))
+        .await
+        .map_err(|error| {
+            let Some(cause) = crate::find_cause::<SupervisorError>(&error) else {
+                return error;
+            };
+            match (cause.origin(), cause.kind(), template) {
+                // R-R73TB: the launcher's HTTP 504 here ends a read. Nothing
+                // was started, so the agent can retry safely (R-8K281).
+                (ErrorOrigin::Helm, ErrorKind::Timeout, _) => {
+                    SupervisorError::helm(ErrorKind::Unavailable, cause.message().into()).into()
+                }
+                // R-R73TB: a missing or invalid folder rules out this template.
+                // A busy host or internal failure says nothing about its suitability.
+                (
+                    ErrorOrigin::SupervisorReply,
+                    ErrorKind::InvalidRequest | ErrorKind::NotFound,
+                    Some(name),
+                ) => crate::sessions::invalid_request(format!(
+                    "template {name:?} — {}",
+                    cause.message()
+                )),
+                _ => error,
+            }
+        })
+        .context(ReadOnlyPhase(if template.is_some() {
+            "checking the template folder for replacement"
+        } else {
+            "checking the replacement folder for approval"
+        }))
+}
+
+/// Dropping the template can also drop the only way to request its permissions.
+/// With no launch flags either, Replace copies the old launch (R-NSDWM). An
+/// agent told only to omit the template could restart the old agent with its
+/// old permissions and delete the session it was asked to change.
+fn replacement_template_refusal(name: &str, reason: &str) -> anyhow::Error {
+    crate::sessions::invalid_request(format!(
+        "Template {name:?} {reason}. farhelm agent replace keeps the existing host and folder. Use a template without a host, folder, repository or recipe. If you don't need custom permission flags, you can drop this --template flag and pass the settings you want as launch flags. Without a template or launch flags, farhelm agent replace copies the old launch, including its permissions."
+    ))
+}
+
+/// Check every template before the normal fold can overwrite a forbidden
+/// placement. Return the folders that need a host check (R-NSDWM) from
+/// the same catalog snapshot used to compose the launch.
 fn check_replacement_destination(
     claim: &crate::manager::SessionClaim,
     cwd: &str,
     stored: &[farhelm_proto::launcher::LaunchTemplate],
     names: &[String],
     edits: &farhelm_proto::launcher::TemplateFields,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<(String, String)>> {
     use farhelm_proto::launcher::{TemplateDestination, TemplateFields};
     let places =
         |fields: &TemplateFields| fields.host.is_some() || fields.launch_target().is_some();
@@ -3482,29 +3541,48 @@ fn check_replacement_destination(
             "farhelm agent replace takes no destination flags.".into(),
         ));
     }
+    let mut folders = Vec::new();
     for template in selected {
         let fields = &template.fields;
-        let moved = match &fields.destination {
-            Some(TemplateDestination::Folder(path)) => {
-                path.trim_end_matches('/') != cwd.trim_end_matches('/')
-            }
-            Some(TemplateDestination::Github(_)) => true,
-            None => false,
-        };
-        if moved
-            || fields.launch_target().is_some()
-            || fields
-                .host
-                .as_ref()
-                .is_some_and(|host| Some(host) != claim.identity.as_ref())
+        if fields.launch_target().is_some() {
+            return Err(replacement_template_refusal(
+                &template.name,
+                "selects a sandbox or container recipe",
+            ));
+        }
+        if fields
+            .host
+            .as_ref()
+            .is_some_and(|host| Some(host) != claim.identity.as_ref())
         {
-            return Err(crate::sessions::invalid_request(format!(
-                "Template {:?} names another host or folder, or spells this session's folder differently from farhelm agent sessions. Omit this --template flag and give its other choices as launch flags. farhelm agent replace keeps the existing host and folder and cannot request a new managed checkout, sandbox or container.",
-                template.name
-            )));
+            return Err(replacement_template_refusal(
+                &template.name,
+                "names a different or unavailable host",
+            ));
+        }
+        match &fields.destination {
+            Some(TemplateDestination::Github(_)) => {
+                return Err(replacement_template_refusal(
+                    &template.name,
+                    "requests a new managed checkout for its repository",
+                ));
+            }
+            Some(TemplateDestination::Folder(path)) => {
+                // Trimming slashes also turns the root folder into "".
+                if path.is_empty() {
+                    return Err(replacement_template_refusal(
+                        &template.name,
+                        "has an empty folder path",
+                    ));
+                }
+                if path.trim_end_matches('/') != cwd.trim_end_matches('/') {
+                    folders.push((template.name.clone(), path.clone()));
+                }
+            }
+            None => {}
         }
     }
-    Ok(())
+    Ok(folders)
 }
 
 /// Bind an approved deletion to one target snapshot. The supervisor checks
@@ -10094,9 +10172,12 @@ mod tests {
         }
     }
 
-    /// The listed folder is an alias. Return the path it points to today
-    /// without letting the helm enumerate its contents as part of approval.
-    async fn answer_replacement_folder(peer: &mut crate::rest_harness::FakeSupervisor, path: &str) {
+    /// Approval needs the host's resolution of the exact spelling it was
+    /// given. No check should enumerate the directory's contents.
+    async fn replacement_folder_request(
+        peer: &mut crate::rest_harness::FakeSupervisor,
+        expected: &str,
+    ) -> u64 {
         use farhelm_proto::ControlMsg;
         let request = crate::rest_harness::within_reply_bound(peer.recv()).await;
         let ControlMsg::BrowseDirectory {
@@ -10107,8 +10188,29 @@ mod tests {
         else {
             panic!("expected a folder check, got {request:?}");
         };
-        assert_eq!(cwd, "/alias");
-        peer.send(&ControlMsg::DirectoryListing {
+        assert_eq!(cwd, expected);
+        req_id
+    }
+
+    /// Model the target host resolving an alias, independent of the test
+    /// machine's filesystem and HOME.
+    async fn answer_replacement_folder(
+        peer: &mut crate::rest_harness::FakeSupervisor,
+        expected: &str,
+        path: &str,
+    ) {
+        let req_id = replacement_folder_request(peer, expected).await;
+        send_replacement_folder(peer, req_id, path).await;
+    }
+
+    /// Keep receipt and reply separable so the deadline test can charge
+    /// time to the source check before any template check starts.
+    async fn send_replacement_folder(
+        peer: &mut crate::rest_harness::FakeSupervisor,
+        req_id: u64,
+        path: &str,
+    ) {
+        peer.send(&farhelm_proto::ControlMsg::DirectoryListing {
             req_id,
             cwd: path.into(),
             parent: Some("/".into()),
@@ -10182,7 +10284,7 @@ mod tests {
             let origin = origin_of(&h, local);
             let verb = replace(full_id(&h, local, "source"), edits);
             let mut task = tokio::spawn(async move { handler.handle(origin, "asker", verb).await });
-            answer_replacement_folder(&mut peer, "/bound").await;
+            answer_replacement_folder(&mut peer, "/alias", "/bound").await;
             let card = await_card_or_outcome(&h, &mut task).await;
             let ApprovalAction::Replace {
                 target,
@@ -10329,7 +10431,7 @@ mod tests {
                     let verb = replace(full_id(&h, local, "source"), edits.clone());
                     let mut task =
                         tokio::spawn(async move { handler.handle(origin, "asker", verb).await });
-                    answer_replacement_folder(&mut peer, "/changed").await;
+                    answer_replacement_folder(&mut peer, "/alias", "/changed").await;
                     if !recorded {
                         let card = await_card_or_outcome(&h, &mut task).await;
                         assert!(matches!(card.action, ApprovalAction::Replace {
@@ -10410,7 +10512,7 @@ mod tests {
                 request: replace(id.clone(), Default::default()),
             })
             .await;
-        answer_replacement_folder(&mut target, "/bound").await;
+        answer_replacement_folder(&mut target, "/alias", "/bound").await;
         let card = poll_until(
             || async { h.state.approvals.list().into_iter().next() },
             || format!("no Replace card for {id}"),
@@ -10586,10 +10688,8 @@ mod tests {
 
     /// A later matching template must not hide a request for a different
     /// installation, folder, checkout or environment earlier in the fold.
-    /// Paths are compared as written (R-JCMPE), so `~/alias` is refused even
-    /// if it is the source's folder. The refusal must allow for that, and say
-    /// how to keep the template's other choices. Omitting it alone would copy
-    /// the old launch.
+    /// Only a different spelling needs a host lookup. In particular,
+    /// stripping slashes must never turn an empty folder into root.
     #[farhelm_testtrace::test]
     fn agent_replace_checks_templates_against_the_source() {
         use farhelm_proto::launcher::{LaunchTemplate, TemplateDestination, TemplateFields};
@@ -10623,38 +10723,322 @@ mod tests {
                 &TemplateFields::default(),
             )
         };
-        check(TemplateFields::default()).unwrap();
-        for other in [
-            TemplateFields {
-                host: Some("other".into()),
-                ..Default::default()
-            },
-            TemplateFields {
-                destination: Some(TemplateDestination::Folder("/other".into())),
-                ..Default::default()
-            },
-            TemplateFields {
-                destination: Some(TemplateDestination::Folder("~/alias".into())),
-                ..Default::default()
-            },
-            TemplateFields {
-                destination: Some(TemplateDestination::Github("acme/repo".into())),
-                ..Default::default()
-            },
-            TemplateFields {
-                recipe: Some("new".into()),
-                ..Default::default()
-            },
+        assert!(check(TemplateFields::default()).unwrap().is_empty());
+        let folder = |path: &str| TemplateFields {
+            destination: Some(TemplateDestination::Folder(path.into())),
+            ..Default::default()
+        };
+        assert_eq!(
+            check(folder("~/alias")).unwrap(),
+            [("first".to_string(), "~/alias".to_string())]
+        );
+        let empty = LaunchTemplate {
+            name: "empty".into(),
+            fields: folder(""),
+        };
+        let error = check_replacement_destination(
+            &claim,
+            "/",
+            &[empty],
+            &["empty".into()],
+            &Default::default(),
+        )
+        .unwrap_err();
+        assert_eq!(crate::error_kind(&error), ErrorKind::InvalidRequest);
+        assert!(
+            error.to_string().contains("has an empty folder path"),
+            "{error}"
+        );
+        for (other, reason) in [
+            (
+                TemplateFields {
+                    host: Some("other".into()),
+                    ..Default::default()
+                },
+                "names a different or unavailable host",
+            ),
+            (
+                TemplateFields {
+                    destination: Some(TemplateDestination::Github("acme/repo".into())),
+                    ..Default::default()
+                },
+                "requests a new managed checkout for its repository",
+            ),
+            (
+                TemplateFields {
+                    recipe: Some("new".into()),
+                    ..Default::default()
+                },
+                "selects a sandbox or container recipe",
+            ),
         ] {
             let error = check(other).unwrap_err();
             assert_eq!(crate::error_kind(&error), ErrorKind::InvalidRequest);
-            for expected in [
-                "first",
-                "or spells this session's folder differently",
-                "give its other choices as launch flags",
-            ] {
-                assert!(error.to_string().contains(expected), "{error}");
+            assert!(error.to_string().contains("first"), "{error}");
+            assert!(error.to_string().contains(reason), "{error}");
+        }
+    }
+
+    /// The first template carries choices that can't be spelled as flags.
+    /// A second template can overwrite its folder during the normal fold,
+    /// but Replace still has to verify both against the source.
+    async fn replacing_with_templates() -> (
+        Harness,
+        crate::rest_harness::FakeSupervisor,
+        tokio::task::JoinHandle<AgentOutcome>,
+    ) {
+        use crate::rest_harness::FakeSupervisor;
+        use farhelm_proto::{
+            LaunchHarness, LaunchPermission,
+            launcher::{LauncherKind, TemplateDestination, TemplateFields},
+        };
+        let source = SessionInfo {
+            cwd: "/alias".into(),
+            canonical_cwd: Some("/bound".into()),
+            ..scripted_shell("source", "bash", SessionStatus::Running)
+        };
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let ((h, local), peer) = tokio::join!(
+            spliced_local_fleet(client, vec![session("asker", 1), source]),
+            FakeSupervisor::accept(peer)
+        );
+        h.store
+            .set_commands_without_asking(local, false)
+            .await
+            .unwrap();
+        put_template(
+            &h,
+            "home-profile",
+            TemplateFields {
+                kind: Some(LauncherKind::Agent),
+                agent: Some(LaunchHarness::Claude),
+                permissions: Some(Some(LaunchPermission::Custom)),
+                permission_flags: Some(vec!["--review".into()]),
+                destination: Some(TemplateDestination::Folder("~/project".into())),
+                ..Default::default()
+            },
+        )
+        .await;
+        put_template(
+            &h,
+            "linked-project",
+            TemplateFields {
+                destination: Some(TemplateDestination::Folder("/symlink".into())),
+                ..Default::default()
+            },
+        )
+        .await;
+        let verb = AgentVerb::Replace {
+            session_id: Some(full_id(&h, local, "source")),
+            stop_if_running: true,
+            templates: vec!["home-profile".into(), "linked-project".into()],
+            edits: Default::default(),
+        };
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let origin = origin_of(&h, local);
+        let task = tokio::spawn(async move { handler.handle(origin, "asker", verb).await });
+        (h, peer, task)
+    }
+
+    /// A home-relative path and a symlink can both name the source. Only
+    /// the verified directory belongs on the card, alongside the custom
+    /// permission flags the agent had to use a template to request.
+    #[farhelm_testtrace::test]
+    async fn agent_replace_accepts_template_aliases() {
+        let (h, mut peer, mut task) = replacing_with_templates().await;
+        let _gui = h.manager.ui_seat().hold();
+        answer_replacement_folder(&mut peer, "/alias", "/bound").await;
+        answer_replacement_folder(&mut peer, "~/project", "/bound").await;
+        answer_replacement_folder(&mut peer, "/symlink", "/bound").await;
+        let card = await_card_or_outcome(&h, &mut task).await;
+        let ApprovalAction::Replace { cwd, launch, .. } = card.action else {
+            panic!("expected a Replace card");
+        };
+        assert_eq!(cwd, "/bound");
+        let selection = launch.agent_selection().unwrap();
+        assert_eq!(
+            selection.permissions,
+            Some(farhelm_proto::LaunchPermission::Custom)
+        );
+        assert_eq!(selection.permission_flags.as_ref().unwrap(), &["--review"]);
+        assert_eq!(
+            answer_card(&h, "deny").await,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            refused(crate::rest_harness::within_reply_bound(task).await.unwrap()).0,
+            ErrorKind::Unauthorized
+        );
+    }
+
+    /// A matching first template doesn't excuse a different second folder.
+    /// Resolve the source first so drift takes precedence over either one.
+    /// The refusal must warn that dropping the template alone copies the old
+    /// launch, or its advice could lead to the wrong replacement.
+    #[farhelm_testtrace::test]
+    async fn agent_replace_checks_every_template_folder() {
+        for drift in [true, false] {
+            let (h, mut peer, task) = replacing_with_templates().await;
+            answer_replacement_folder(
+                &mut peer,
+                "/alias",
+                if drift { "/changed" } else { "/bound" },
+            )
+            .await;
+            if !drift {
+                answer_replacement_folder(&mut peer, "~/project", "/bound").await;
+                answer_replacement_folder(&mut peer, "/symlink", "/elsewhere").await;
             }
+            let (kind, message) =
+                refused(crate::rest_harness::within_reply_bound(task).await.unwrap());
+            if drift {
+                assert_eq!(kind, ErrorKind::Conflict, "{message}");
+            } else {
+                assert_eq!(kind, ErrorKind::InvalidRequest, "{message}");
+                assert!(
+                    message.contains("linked-project")
+                        && message.contains("names a different folder")
+                        && message.contains("custom permission flags")
+                        && message.contains("copies the old launch"),
+                    "{message}"
+                );
+                assert!(
+                    !message.contains("give its other choices as launch flags"),
+                    "{message}"
+                );
+            }
+            assert!(h.state.approvals.list().is_empty());
+        }
+    }
+
+    /// A bad folder needs a named template and the host's reason. Busy
+    /// and broken hosts must keep their own failure classes so the agent
+    /// doesn't try to fix a perfectly usable template.
+    #[farhelm_testtrace::test]
+    async fn agent_replace_preserves_template_folder_errors() {
+        use ErrorKind::{Internal, InvalidRequest, NotFound, Unavailable};
+        for (sent, reason, expected) in [
+            (InvalidRequest, "HOME is unset", InvalidRequest),
+            (NotFound, "project directory is missing", InvalidRequest),
+            (Unavailable, "host busy, try again", Unavailable),
+            (Internal, "directory browse timed out", Internal),
+        ] {
+            let (h, mut peer, task) = replacing_with_templates().await;
+            answer_replacement_folder(&mut peer, "/alias", "/bound").await;
+            let req_id = replacement_folder_request(&mut peer, "~/project").await;
+            peer.send(&farhelm_proto::ControlMsg::Error {
+                req_id,
+                kind: sent,
+                message: reason.into(),
+                create_unaccepted: false,
+                lasting_refusal: false,
+            })
+            .await;
+            let (kind, message) =
+                refused(crate::rest_harness::within_reply_bound(task).await.unwrap());
+            assert_eq!(kind, expected, "{message}");
+            assert!(message.contains(reason), "{message}");
+            if expected == InvalidRequest {
+                assert!(message.contains("home-profile"), "{message}");
+            }
+            assert!(h.state.approvals.list().is_empty());
+        }
+    }
+
+    /// Each successful lookup spends part of the same budget. Restarting
+    /// the timer for either template would miss the original deadline.
+    /// Nothing has been dispatched that could make a retry unsafe.
+    #[farhelm_testtrace::test]
+    async fn agent_replace_folder_checks_share_one_deadline() {
+        use crate::sessions::HOST_REPLY_BOUND;
+        for stalled in ["/alias", "~/project", "/symlink"] {
+            let (_h, mut peer, task) = replacing_with_templates().await;
+            let mut req_id = replacement_folder_request(&mut peer, "/alias").await;
+            tokio::time::pause();
+            let start = tokio::time::Instant::now();
+            for (current, next) in [("/alias", "~/project"), ("~/project", "/symlink")] {
+                if stalled == current {
+                    break;
+                }
+                tokio::time::advance(HOST_REPLY_BOUND / 4).await;
+                send_replacement_folder(&mut peer, req_id, "/bound").await;
+                req_id = replacement_folder_request(&mut peer, next).await;
+            }
+            let outcome = tokio::time::timeout_at(
+                start + HOST_REPLY_BOUND + std::time::Duration::from_secs(1),
+                task,
+            )
+            .await
+            .expect("one shared folder deadline")
+            .unwrap();
+            tokio::time::resume();
+            let (kind, message) = refused(outcome);
+            assert_eq!(kind, ErrorKind::Unavailable, "{stalled}: {message}");
+            assert!(
+                message.contains("the host did not answer within 20 seconds"),
+                "{message}"
+            );
+            assert!(
+                !message.contains(farhelm_proto::AGENT_MUTATION_UNKNOWN_REMEDY),
+                "{message}"
+            );
+        }
+    }
+
+    /// Losing a template lookup is retryable. A wrong or invalid answer
+    /// is a protocol fault, still with no mutation to check for.
+    #[farhelm_testtrace::test]
+    async fn agent_replace_template_transport_failures_are_read_only() {
+        use crate::SupervisorTransportError as Lost;
+        for expected in [ErrorKind::Unavailable, ErrorKind::Internal] {
+            let (h, mut peer, task) = replacing_with_templates().await;
+            answer_replacement_folder(&mut peer, "/alias", "/bound").await;
+            let req_id = replacement_folder_request(&mut peer, "~/project").await;
+            if expected == ErrorKind::Unavailable {
+                // Dropping the scripted peer alone leaves the splice alive.
+                let local = local_id(&h.store).await;
+                h.manager.status(local).unwrap().client.unwrap().retire();
+            } else {
+                peer.send(&farhelm_proto::ControlMsg::SessionRenamed {
+                    req_id,
+                    session: session("source", 2),
+                })
+                .await;
+            }
+            let (kind, message) =
+                refused(crate::rest_harness::within_reply_bound(task).await.unwrap());
+            assert_eq!(kind, expected, "{message}");
+            assert!(
+                message.contains("checking the template folder"),
+                "{message}"
+            );
+            assert!(
+                !message.contains(farhelm_proto::AGENT_MUTATION_UNKNOWN_REMEDY),
+                "{message}"
+            );
+        }
+        // The peer can't force a failed enqueue, and the directory client
+        // currently accepts every DirectoryListing payload.
+        for (failure, expected) in [
+            (Lost::NotSent, ErrorKind::Unavailable),
+            (
+                Lost::SentInvalidReply {
+                    request: "BrowseDirectory",
+                    reply: "DirectoryListing",
+                    problem: "invalid folder",
+                },
+                ErrorKind::Internal,
+            ),
+        ] {
+            let error = anyhow::Error::new(failure).context(ReadOnlyPhase(
+                "checking the template folder for replacement",
+            ));
+            let (kind, message) = refused(outcome_of(Err(error), true));
+            assert_eq!(kind, expected, "{message}");
+            assert!(
+                !message.contains(farhelm_proto::AGENT_MUTATION_UNKNOWN_REMEDY),
+                "{message}"
+            );
         }
     }
 

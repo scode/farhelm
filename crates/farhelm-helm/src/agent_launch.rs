@@ -18,8 +18,9 @@
 //! Which host the session lands on is decided by the caller
 //! (`agent_requests::create_for_agent`), because it is the one that knows
 //! whether this is a spawn and how a `--host` name resolves; this module
-//! reports only the host identity a template named. Replace checks each
-//! template against its source before the fold can overwrite a destination.
+//! reports only the host identity a template named. Replace reads each
+//! template's own destination before the fold can overwrite it, and checks
+//! it against the source.
 
 use farhelm_proto::custom_agents::CustomAgent;
 use farhelm_proto::launcher::{
