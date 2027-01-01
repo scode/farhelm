@@ -76,3 +76,52 @@ the token.
 Gemini 4 Neon at high effort suggested one wording change. I shortened the notice to “Credential saved. See Credentials
 for hosts with delivery warnings.” I verified that correction locally against the reviewed rules. No behavior or rule
 changed.
+
+### Landing
+
+This landed together with [#7569](https://github.com/scode/farhelm/pull/7569/changes), which explains **Retry** in Host
+settings and the host's menu, and with the plan that lets an agent replace another session
+([#7558](https://github.com/scode/farhelm/pull/7558/changes),
+[#7560](https://github.com/scode/farhelm/pull/7560/changes),
+[#7563](https://github.com/scode/farhelm/pull/7563/changes)). The report suggests reassessing the user experience effort
+once the host guidance is done. It is now, so that reassessment can happen whenever you like.
+
+The two credential plans agree on what to do. Settings keeps what happened during your save, and Host settings follows
+the host. After a successful **Retry**, Host settings drops its warning while an open Settings window still shows the
+report.
+
+The two old Claude Code screenshots that the report left for later are up to date. The previous landing refreshed them
+for the home folder wording, and the agent replace plan changed them again, for its new folder trust help.
+
+The rebase needed no decisions. An independent reader checked the rebased change against the specs and went through the
+orders in which a save, a failure, Search and closing can happen. Settings can't refuse to close for ever. I know of one
+rare way left to miss the report, described below. The review before delivery covered the whole change, so one reader
+was enough this time.
+
+The reader noticed that this plan also fixes an item in the review queue: a failed custom agent save hiding the hosts
+that missed a credential. I removed that item in #7568 so nobody plans it again. I changed none of this plan's code
+during the landing.
+
+One leftover: if you press **Close** and then Escape so quickly that Settings hasn't been redrawn in between, it can
+close before the report appears. The host still has its amber dot and its warning in **Hosts** afterwards. The reader
+comparing the three plans found this by reading the code, and nobody has seen it happen. The review queue already has
+the same problem for a failed save (`trailing-fresh-escape-close-dismiss-settings.md`). Both need the same fix, a change
+to when Settings counts something as seen, so I left them to be decided together.
+
+These checks cover all three plans together, on Linux x86-64 with four test slots and no retries.
+
+- All 17,579 tests of the workspace except the desktop wrapper passed (run `8b720672-0a62-49c2-a3ee-adb67955cf8f`). That
+  was just before the last corrections, which changed only comments, spec text, review queue items that the credential
+  plans fix and the ten screenshot references. One case skipped itself, because it needs zsh and the test machine has
+  none.
+- The screenshot comparison first failed on exactly the ten Settings pictures that the agent replace plan changed (run
+  `ab9082d6-aefb-4518-9998-6573c667641d`). After the update, all 920 pictures match (run
+  `1c3743a7-38a0-446f-9cab-54e46e379470`).
+- Clippy passes on the combined code for every crate, the desktop wrapper included, with warnings as errors.
+
+`cargo fmt --check`, the test delay check, the changelog format check, `python3 -B scripts/spec-for check`,
+`python3 -B scripts/todo-picker.py check`, `python3 scripts/check-agents-md.py` and `dprint check` on the changed
+Markdown all passed.
+
+I skipped sessions with real agents, which need your go-ahead. I didn't repeat the user-facing text review. The landing
+changed no wording in the app, only what agents read from the command line in the agent replace plan.
