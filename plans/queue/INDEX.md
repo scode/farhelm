@@ -4,4 +4,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [complete] `compact-estimate-followups.md` — accept Codex >= 0.180.0 post-compaction estimates and add real-Claude `/compact` Podman driver check
 - [in-flight e79d61] `agent-replace-template-folders.md` — resolve differently spelled template folders on the host in `farhelm agent replace`
-- [pending] `tell-agents-apart.md` — Give each agent that replaces another in a session an ID of its own, and recover only what belongs to the current agent, so that a session can later keep its ID and tabs when its agent is replaced.
+- [in-flight afbf00] `tell-agents-apart.md` — Give each agent that replaces another in a session an ID of its own, and recover only what belongs to the current agent, so that a session can later keep its ID and tabs when its agent is replaced.
