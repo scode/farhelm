@@ -1690,6 +1690,52 @@ fn a_long_host_name_leaves_its_phase_on_screen() {
     });
 }
 
+/// Scrolling down in Restart with… or Replace with… can move the top host field
+/// out of view while a sandbox or container goes to sleep. Pin the same
+/// `Host: Suspended` / `Host: Stopped` label beside the footer button that New
+/// and Clone show beside Launch so a sleeping host stays visible before a click
+/// wakes it.
+#[test]
+fn restart_and_replace_pin_the_sleeping_phase_in_the_footer() {
+    super::view_tests::with_real_text_system(|cx| {
+        for (route, restart) in [
+            ("/api/sessions/a/restart", true),
+            ("/api/sessions/a/replace", false),
+        ] {
+            for (kind, sleeping, words) in [
+                ("tensorlake", suspended_at(100), "Suspended"),
+                ("podman", stopped_container(None).state, "Stopped"),
+            ] {
+                let mut app = cx.new_app();
+                let (mut helm, cx, mut host) =
+                    source_launcher(&mut app, kind, route, |window, cx| {
+                        if restart {
+                            super::entry::open_restart_with("a", window, cx)
+                        } else {
+                            super::entry::open_replace_with("a", window, cx)
+                        }
+                    });
+                assert_eq!(
+                    name_of(cx, "launcher-wake-phase"),
+                    None,
+                    "{route} {kind}: connected host shows no wake label"
+                );
+                host.state = sleeping;
+                publish_host(&mut helm, cx, &host);
+                assert_eq!(
+                    name_of(cx, "launcher-wake-phase").as_deref(),
+                    Some(format!("Host: {words}").as_str()),
+                    "{route} {kind}"
+                );
+                assert!(
+                    super::view_tests::paints_words_whole(cx, "launcher-wake-phase", words),
+                    "{route} {kind}: footer wake label must paint whole"
+                );
+            }
+        }
+    });
+}
+
 /// The launch must send Resume alone, hide the form, and keep the destination held while it waits.
 fn press(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> FakeCommand {
     click(cx, "launcher-launch");
