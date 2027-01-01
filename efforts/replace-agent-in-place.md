@@ -166,19 +166,20 @@ Restart with should keep the history. The distinction decides what is inherited:
 A new agent's state is built from empty. Don't copy the old agent's state and clear fields: each field added later would
 leak into the next agent until somebody noticed.
 
-**When the agent began.** With the session's ID kept, something has to separate the old agent's launches from the new
-one's, or recovery after a crash could bring back the old agent's conversation. Farhelm numbers a session's launches
-already. It would also store the number of the launch at which the current agent began, in three places:
+**Telling the agents apart.** With the session's ID kept, something has to separate the old agent's launches from the
+new one's, or recovery after a crash could bring back the old agent's conversation. So each agent that replaces another
+gets a random ID, and a session's first agent has none. The ID is kept in three places:
 
-- the database, where existing sessions get one that covers all their earlier launches;
-- each launch's record on disk, where a record in the old format counts as having that same number;
+- the database, where existing sessions have none;
+- each host's tag, where one in the old format counts as having none (until milestone 4 was planned, this was to be the
+  launch's record on disk, see "After milestone 3");
 - session listings, so that the app can tell a replacement from a restart, even with the same type of agent, and drop
   the old agent's view while keeping the draft, the tabs and the selection.
 
-Restart keeps the number. Replace sets it to the launch it opens, and undoing a definitely failed start puts the old one
-back. Conversations and history are recovered only from launches whose own stored number **equals** the session's.
-Comparing launch numbers isn't enough: a failed Replace keeps its launch number, so its leftovers would count as the old
-agent's. All other launches are found only to clean them up.
+Restart keeps the ID. Replace makes a new one, and undoing a definitely failed start puts the old one back.
+Conversations and history are recovered only from launches whose own stored ID **equals** the session's. Comparing
+launch numbers isn't enough: a failed Replace keeps its launch number, so its leftovers would count as the old agent's.
+All other launches are found only to clean them up.
 
 ### Details that are easy to get wrong
 
@@ -208,8 +209,11 @@ terminal launches. The rest are reviewers' findings to check while planning.
 - **The agent type of a session can change.** Code and rules rely on every launch of a session having the same type
   (R-VE4WN). The session list that agents read names the agent of a disputed session on that basis (R-Y95TV).
 - **A restored older database** can meet a running agent that is newer than anything it knows. A later launch of the
-  same agent is still adopted, as today. If that launch's agent began after the restored launch number, don't adopt it.
-  The session shows as unknown, Restart is refused, and Replace and Delete still work. This changes R-6BT3F.
+  same agent is still adopted, as today. If that launch is another agent's, don't adopt it. The session shows as
+  unknown, Restart is refused, and Replace and Delete still work. This changes R-6BT3F. It covers what Farhelm finds: if
+  the launch files were restored too, a newer chat can go unnoticed, and so can a newer terminal agent in a session that
+  is a chat in the backup. It lasts until the newer agent's host is gone. In a terminal that host stays after the agent
+  has exited, so only Delete or Replace gets such a session going again.
 - **Terminal tabs share the session's credential** with the agent, so it can't just be rotated on Replace.
 - **Retry keys last as long as the session** (R-J2SY6, R-76B1T). Today Replace frees the key that created the old
   session. Once the session is kept, that key stays reserved. The new agent also shares the old one's own keys, so
@@ -245,7 +249,7 @@ Sizes are guesses from reading the code, and less reliable further down. The tot
 | 1 | Pin down today's Restart      | nothing                             | low         | 1      |
 | 2 | Share Restart's second half   | nothing                             | medium-high | 2      |
 | 3 | Split Restart's first half    | nothing                             | medium-high | 1 or 2 |
-| 4 | Record when each agent began  | nothing                             | medium-high | 2 or 3 |
+| 4 | Tell a session's agents apart | nothing                             | medium-high | 2 or 3 |
 | 5 | Build the new Replace, unused | nothing                             | medium      | 2      |
 | 6 | Switch over, delete the old   | everything under "What was decided" | medium-high | 4 or 5 |
 
@@ -270,7 +274,7 @@ version can still require updating hosts, or rule out going back to an older rel
    reading history and comparing conversations. Until 2027-01-01 this milestone was to merge the two first halves.
    "After milestone 2" says why they don't fit, and Replace only needs the separation. Afterwards: has Restart held up
    in real use? Leave it a few days before starting 4.
-4. **Record when each agent began,** with existing sessions and old records handled, and make cleanup and recovery work
+4. **Tell a session's agents apart,** with existing sessions and old records handled, and make cleanup and recovery work
    across terminal and chat. Restart uses this at once. No session can have had two agents yet, so those cases are
    tested with made-up records and only become possible in 6. Afterwards: does Restart still recover from a crash and a
    restored backup as before?
@@ -322,6 +326,54 @@ kept. That was the planner's reading on 2027-01-01. See also "Review of pin-down
 - **Restart of a stuck chat can lose what is on screen.** The transcript is read from the old host, and today Restart
   refuses if it can't be (R-BQ832). The conversation itself can still be resumed. A question before such a Restart has
   to say so.
+
+### After milestone 3
+
+[#7581](https://github.com/scode/farhelm/pull/7581/changes) and
+[#7583](https://github.com/scode/farhelm/pull/7583/changes) separated stopping the old agent from Restart's own
+questions, in each kind. Planning milestone 4 on 2027-01-01 changed five things in the design above. They are the
+planner's choices.
+
+- **Agents are told apart by a random ID.** The design used the number of the launch at which each began. A review found
+  that two agents can get the same one: an older database is restored together with its launch files while the newer
+  agent's terminal host keeps running, and the next Replace uses that launch number again. Farhelm could then show the
+  wrong agent's history and end the right one's host.
+- **The launch's own copy of the ID goes in its host's tag, not in its record on disk.** Milestone 4 uses the ID only
+  where a host answers (the last point below has a case that doesn't), both kinds of host carry a tag, and the tag's
+  format already expects new versions. A terminal host that is found without its record is still told apart. The launch
+  records keep their formats.
+- **Listings get the ID in milestone 6,** when something reads it. `farhelm agent sessions` will show it too, which
+  settles what "Agents replacing sessions" left for milestone 4. Without it an agent can't tell after a lost reply
+  whether its Replace went through.
+- **Milestone 5 makes the IDs,** and puts the old one back when a start definitely failed. Its first step is to decide
+  what the session goes back to if it was unknown before. Presumably to unknown, where Restart is refused as it was.
+- **Startup doesn't end a replaced terminal's host once the session has a chat.** It ends such hosts today only while
+  the session still has a terminal agent. Extending that needs the maintainer's approval (R-7NVTN), and a failed end is
+  rare. The session's next Restart or Delete ends it.
+
+The reviews of that plan also found six things that milestone 5 has to get right, read in the code and not tried:
+
+- **Put the old agent's ID back only together with the old run.** If the undo can't be saved, Restart today brings back
+  the old terminal or chat in memory anyway, and after an unclear start a chat can still offer the old one's prompts.
+  That is right for the same agent and wrong for a new one. After a failed undo or an unclear start the session stays
+  with the new agent, and text the user must not lose is kept apart from that agent's history.
+- **A late report must not reach the old agent.** An agent reports its conversation through a file, and with no terminal
+  the report is matched by the socket in the launch record. A failed start can be undone even if its record couldn't be
+  removed. The failed agent's report could then overwrite the old agent's conversation. Make sure that a record of an
+  undone start can't vouch for a report.
+- **An agent's Replace refuses a session whose launch was never confirmed** (R-0RPAD), which includes one that stands
+  for a later agent. The app's goes ahead. Keep the two apart. A confirmed session can show as unknown too, when the
+  connection to its host was lost, and there an agent's Replace works today.
+- **The old agent must not get the new one's launch failure.** A failed start can leave a file that says why, and an
+  undo keeps it. The next start of the supervisor matches it by session and launch number alone, so the old agent could
+  show the new one's error. Remove it before the old run is put back.
+- **A failed Replace's leftover terminal host can block recovery.** If it is still alive and the session's own newer
+  launch left nothing to go by, startup takes no older host and leaves both alone. A start counts as definitely failed
+  only once its host is gone, so this should be rare.
+- **A failed Replace's leftover record can hide the earlier terminal.** This takes a terminal replaced by a terminal, a
+  start that definitely failed, and a record that couldn't be removed. If the session also has no address, startup reads
+  that record as the session's own. The host is gone, so nothing says whose it was, and the earlier terminal isn't
+  found. The next Restart settles it.
 
 ### Why this order
 
@@ -386,9 +438,9 @@ Milestone 6 moves `farhelm agent replace` too. That affects:
   started, the agent may delete the old ID if it's still listed. That ID will now be the new agent's, with the user's
   tabs. Decide before 6 how both are refused, or ask the maintainer for an exception (`SHARED/running-sessions.md`,
   R-ZZXEG). Test an agent that follows the old text. `farhelm agent sessions` shows no launch number or time today, so a
-  row can look the same before and after. Decide in 4 whether it also shows the number at which the current agent began,
-  or how else an agent can tell. The new wording has to say what to check instead, never suggest another Replace or a
-  Delete after an unknown outcome, and stop an agent that is working through several sessions.
+  row can look the same before and after. Decide in 4 whether it also shows which agent is the current one, or how else
+  an agent can tell. The new wording has to say what to check instead, never suggest another Replace or a Delete after
+  an unknown outcome, and stop an agent that is working through several sessions.
 - **The ID it prints.** It prints only the new session's full ID on stdout (R-6CH56), and a line naming the old and the
   new ID on stderr (R-YAQJ3). Keep printing the resulting session's ID, which is then the one the agent passed in, and
   decide what the other line says.
@@ -739,7 +791,7 @@ milestone 2 can't manage that, the earlier conclusion was right, and this effort
 
 ## Open questions
 
-- What does Restart offer after a failed Replace of a session whose state was unknown? (4 or 5.)
+- What does Restart offer after a failed Replace of a session whose state was unknown? (5.)
 - Is it easy to make Restart ask, instead of refuse, when it can't tell whether the agent is still running? (6.)
 - With session confirmations on, bulk Replace leaves out sessions whose agent may still be running (R-HEN3Y), because a
   failed removal would leave two sessions. It no longer could. Should it include them? (6.)
