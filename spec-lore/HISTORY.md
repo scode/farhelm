@@ -7,6 +7,13 @@ removing a cited rule; nothing here is a current rule.
 The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
 where a later entry describes one of those decisions at more length, it repeats the date.
 
+## Stored records and the schema version
+
+- 2027-01-01 (R-DEZFA) The maintainer chose to bump the database version whenever an older build couldn't read a stored
+  record. The protocol already had such a rule for the same types, but nothing said it for the databases that keep them.
+  A scan of the 40 release tags up to v0.49.0-rc.8 found no case among the protocol's types where it had been missed.
+  The accepted cost is that going back a version is blocked somewhat more often.
+
 ## Missed credential deliveries before closing Settings
 
 - 2027-01-01 (R-JTP60, R-NS0X3, R-MBG7X) The maintainer chose to keep track of whether the overview showed the report.

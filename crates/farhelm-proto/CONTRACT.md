@@ -413,7 +413,7 @@ rides on the wire in session lists, creates and restarts, and `LaunchRequest`, w
 payloads such as `SpawnPlacement`, `TemplateShortcutEdit`, `TemplateFieldClear` and `TemplateFields`. `SessionInfo`
 itself decodes tolerantly, but its `launch` is a `SessionLaunch`, so a new launch field reaching an older helm of the
 same version would fail the whole session list it rides in. A new tagged variant or a required field is not additive on
-any type.
+any type. Where a database also stores the type, its schema version has a rule of its own (R-DEZFA).
 
 Why: a new tagged variant, or an unknown field on a strict type, is what an older decoder refuses outright instead of
 ignoring, whereas a harmless defaulted field on a tolerant type stays compatible with peers on the same version. Do not
