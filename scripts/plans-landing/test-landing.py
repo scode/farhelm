@@ -929,7 +929,7 @@ class Notes(unittest.TestCase):
 
 class ReviewPage(unittest.TestCase):
     choices = {
-        "blank": "Keep the current <scope>.",
+        "leave-as-is": "Keep the current <scope>.",
         "continue": "Draft <next> for approval.",
         "reconsider": "Discuss which experiment to run first.",
         "pause": "Defer the study until resumed.",
@@ -949,7 +949,7 @@ class ReviewPage(unittest.TestCase):
             effort_summaries={
                 "settled": {"status": "Already <queued>"},
                 "open": {"recommendation": "Try the next experiment.",
-                         "choices": {"continue": self.choices["continue"], "blank": self.choices["blank"]}},
+                         "choices": {"continue": self.choices["continue"], "leave-as-is": self.choices["leave-as-is"]}},
             },
             council={"effort:open": {"unavailable": "seat failed"}},
         )
@@ -957,19 +957,23 @@ class ReviewPage(unittest.TestCase):
         self.assertIn("Already &lt;queued&gt;", page)
         self.assertEqual(re.findall(r'data-pick="([^"]+)"', page), ["a", "b", "effort:open"])
         self.assertEqual(page.count("<h3>What next for "), 1)
-        self.assertEqual(self._picker_choices(page, "effort:open"), [("continue", "Continue")])
+        self.assertEqual(
+            self._picker_choices(page, "effort:open"),
+            [("leave-as-is", "Leave as is"), ("continue", "Continue")],
+        )
+        self.assertIn("<strong>Leave as is</strong><span>Keep the current &lt;scope&gt;.</span>", page)
         self.assertIn("<strong>Continue</strong><span>Draft &lt;next&gt; for approval.</span>", page)
-        self.assertIn("<strong>Leave blank</strong> — Keep the current &lt;scope&gt;.", page)
 
     def test_unexplained_effort_actions_are_refused(self):
         """A missing explanation must never produce a generic button or silently drop a proposal."""
-        for choices in (None, {}, {"blank": "Wait"}, {"continue": "Plan it"},
-                        {"blank": "Wait", "other": "Plan it"}, {"blank": "Wait", "continue": " "}):
+        for choices in (None, {}, {"leave-as-is": "Wait"}, {"continue": "Plan it"},
+                        {"blank": "Wait", "continue": "Plan it"},
+                        {"leave-as-is": "Wait", "other": "Plan it"}, {"leave-as-is": "Wait", "continue": " "}):
             with self.subTest(choices=choices), self.assertRaisesRegex(landing.Refusal, "choices"):
                 landing._validate_effort_summaries({"e": "E"}, {"e": {"recommendation": "Plan", "choices": choices}})
         with self.assertRaisesRegex(landing.Refusal, "require a continue choice"):
             landing._validate_effort_summaries({"e": "E"}, {"e": {
-                "recommendation": "Pause", "choices": {"blank": "Wait", "pause": "Pause work"},
+                "recommendation": "Pause", "choices": {"leave-as-is": "Wait", "pause": "Pause work"},
                 "proposed_todos": ["New work"],
             }})
 
@@ -1095,7 +1099,7 @@ class ReviewPage(unittest.TestCase):
             self.assertLess(page.index('data-pick="one"'), page.index("<h3>What next for "))
             self.assertLess(page.index("<h3>What next for "), page.index('data-pick="effort:bigger"'))
             self.assertLess(page.index('data-pick="effort:bigger"'), page.index('<h2 id="plan-two">two</h2>'))
-            for choice in ("continue", "reconsider", "pause", "finish"):
+            for choice in ("leave-as-is", "continue", "reconsider", "pause", "finish"):
                 self.assertEqual(page.count(f'data-value="{choice}"'), 1)
 
             # Only linked reports need a durable record before the batch helper can delete them.
@@ -1388,7 +1392,7 @@ class ReviewPage(unittest.TestCase):
             )
             self.assertEqual(
                 [v for v, _ in self._picker_choices(page, "effort:big")],
-                ["continue", "reconsider", "pause", "finish"],
+                ["leave-as-is", "continue", "reconsider", "pause", "finish"],
             )
             self.assertEqual(page.count('data-value="approve"'), 3)
             for text in ("The &lt;gap&gt;", "Leave &lt;it&gt;.", "Rare &amp; mild.", "&lt;said&gt;",

@@ -137,15 +137,18 @@ maintainer's answer would change what happens next. Apply the same test to the p
   rating. Otherwise supply a `recommendation`, optional `status`, and `choices` as described in
   `scripts/plans-landing/README.md`. Size new work to the confidence horizon and group related follow-ups. Name concrete
   new TODOs in `proposed_todos`.
-- Offer only meaningful alternatives. Write the consequence inside each button and explain leaving it blank beside them.
-  Name the change, what you’ll do on submission, what waits for separate approval and what existing work is unaffected.
-  For Reconsider name the question to discuss and what waits. For Pause or Finish name the outstanding work to settle
-  and what happens afterwards. No effort choice approves a report, authorizes landing a new plan or implicitly stops
-  queued work. Never describe already scheduled work as a result of clicking Continue.
+- Offer only meaningful alternatives, always including an explicit **Leave as is** button first (`leave-as-is`) so the
+  maintainer never feels forced into a choice with side effects. Write the consequence inside each button (leaving the
+  picker unselected has the same no-side-effect behavior as **Leave as is**). Name the change, what you’ll do on
+  submission, what waits for separate approval and what existing work is unaffected. For Reconsider name the question to
+  discuss and what waits. For Pause or Finish name the outstanding work to settle and what changes afterwards (setting
+  `Status: paused` only takes the effort out of the default todo planning flow's open/reassessment list until resumed;
+  it does not pause or cancel queued plans). No effort choice approves a report, authorizes landing a new plan or
+  implicitly stops queued work. Never describe already scheduled work as a result of clicking Continue.
 
 Have the cold reader explain why each effort question is still open after the plan choices, and how each option differs
-from leaving it blank. Move misplaced questions back to their plans and remove redundant ones. If a clarification
-changes where a question belongs, preserve earlier answers. Never require another approval for a report already decided.
+from **Leave as is**. Move misplaced questions back to their plans and remove redundant ones. If a clarification changes
+where a question belongs, preserve earlier answers. Never require another approval for a report already decided.
 
 Write the body fragment as `page.html` in the private page directory above.
 `scripts/plans-landing/landing.py review-page` builds it from your summaries, written as JSON
@@ -354,16 +357,17 @@ approval (including batch approval), follow-up, brief changes and successor capt
 plan and effort answers then, including unchanged earlier picks and withdrawals. The maintainer may have reached only
 some pickers when sending a partial answer.
 
+- **Leave as is** (or leaving `effort:<effort-slug>` unselected with no settled effort decision) leaves the effort open
+  with no side effects — no status change, no discussion, and no new TODOs or plans — leaving any already-queued or
+  captured work untouched (and leaving an effort with nothing in flight open for reassessment later).
 - **Continue** means plan the named new work once for the effort. Settle any unclear scope first.
 - **Reconsider** means revisit the approach with the maintainer. Record the new direction or outstanding questions.
   Leave the effort open with no new TODOs unless the maintainer also settles and requests them (and settle any
   already-linked TODOs or queued plans that no longer fit).
 - **Pause** and **Finish** set the brief's status to `paused` or `finished` once any remaining linked TODOs are settled
   and every plan in the effort (including any plan held back with a question or sent for follow-up) is ended through
-  review or abandonment. Retain the findings either way.
-- **Approval alone** (leaving `effort:<effort-slug>` blank with no settled effort decision) leaves the effort open (for
-  reassessment if nothing else is in flight, or with its remaining queued/captured work untouched), without adding new
-  TODOs.
+  review or abandonment. Retain the findings either way. Setting `Status: paused` removes the effort from the default
+  todo planning flow's open/reassessment list until resumed (`Status: open`); it does not pause or cancel queued plans.
 
 Apply "Handling follow-ups in this session" to corrections too. If the maintainer explicitly sends the same plan back,
 keep its effort link and don't duplicate the correction as a successor TODO. If a prior review already recorded a pause

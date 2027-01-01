@@ -145,14 +145,14 @@ From a plain git clone of your own (never an executor's or the monitor's checkou
   slug to one of two entries. Use `{"status": "Text selection is already queued."}` when there's nothing to decide. The
   effort heading, link and plan approvals remain. Only a new decision about the broader effort gets a picker. For that,
   pass `{recommendation, choices, status?, proposed_todos?}`. Give the source of the proposal and what it changes beyond
-  the individual plans in `recommendation`. In `choices`, explain `blank` and at least one applicable action from
+  the individual plans in `recommendation`. In `choices`, explain `leave-as-is` (rendered first as a clickable **Leave
+  as is** button, matching leaving the picker unselected with no side effects) and at least one applicable action from
   `continue`, `reconsider`, `pause` and `finish`. For example,
-  `{"blank":"Leave both experiments unscheduled.","continue":"Draft a plan for the memory experiment for your approval.","reconsider":"Discuss which experiment to run first. Neither starts yet."}`.
-  Each explanation appears inside its button except `blank`, which appears beside them. Omit irrelevant actions. Supply
-  `proposed_todos` only for work requested by Continue. The page looks up each brief via
-  `python3 -B scripts/todo-picker.py efforts --review <slug>...`, groups plans by effort in oldest-first order and puts
-  any shared question after the group's reports. `--council` maps each plan with leftovers and each open
-  `effort:<effort-slug>` question to the product council's opinion,
+  `{"leave-as-is":"Leave the effort open with both experiments unscheduled.","continue":"Draft a plan for the memory experiment for your approval.","reconsider":"Discuss which experiment to run first. Neither starts yet."}`.
+  Each explanation appears inside its button. Omit irrelevant actions. Supply `proposed_todos` only for work requested
+  by Continue. The page looks up each brief via `python3 -B scripts/todo-picker.py efforts --review <slug>...`, groups
+  plans by effort in oldest-first order and puts any shared question after the group's reports. `--council` maps each
+  plan with leftovers and each open `effort:<effort-slug>` question to the product council's opinion,
   `{record, items: [{about, outcome, opinion}], why, differed}`, or to `{unavailable: <reason>}`. `record` is the
   decision record's path in the clone, from which the page copies the members' answers, and `outcome` is `confident`,
   `tentative` or `deadlocked`. The texts are shown as written, so use no Markdown. Plans with an available opinion (not
