@@ -15410,7 +15410,7 @@ impl Supervisor {
     ///
     /// A direct agent's Restart takes it in the same hold of the lock as
     /// its last consent check closes the runtime
-    /// (`Supervisor::restart_direct_session`), so that a refusal leaves the
+    /// (`Supervisor::close_chat`), so that a refusal leaves the
     /// viewer attached and a close is followed by "session restarted", not
     /// by the closed stream's "attach again".
     fn take_restart_viewer(

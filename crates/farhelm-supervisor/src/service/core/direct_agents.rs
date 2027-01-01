@@ -1045,6 +1045,27 @@ pub(super) fn direct_restart_may_stop(
     }
 }
 
+/// Check liveness and stop consent from one sample. At decision time
+/// use the status already read for conversation selection, before any
+/// starts are fenced. At close use the reading that refused the close
+/// to explain why (R-BB0YW). Return whether we saw a running agent,
+/// even if it exits before the sweep.
+fn check_chat_stop(
+    old: Option<(&DirectStatus, &Path)>,
+    stop_if_running: bool,
+) -> Result<bool, super::RequestError> {
+    let running = direct_restart_may_stop(old)?;
+    if let Some((status, _)) = old {
+        super::refuse_unconsented_stop_reading(
+            running,
+            stop_if_running,
+            &status.session_status(),
+            status.has_background_work(),
+        )?;
+    }
+    Ok(running)
+}
+
 /// Where Restart learned of the conversation. A retry gives capture
 /// time to catch up while the runtime's host still answers, even after
 /// the agent itself has exited.
@@ -1296,30 +1317,34 @@ pub(super) fn restart_may_close(reading: &ClosingReading, stop_if_running: bool)
     }
 }
 
-/// The refusal for a run [`restart_may_close`] kept, from the same
-/// `reading` and the runtime's `socket`: the decision-time wording of each
-/// cause, so a user meets the same message whichever check caught it. The
-/// refusal for a working agent asks for the consent a fresh Restart can
-/// carry (`CONTRACT/sessions-restart.md`, R-2AHS7: the next attempt asks).
+/// Claude can accept Clear while Restart checks the launch or settles
+/// hosts. Even with consent to stop, don't resume across that switch
+/// (R-S249S). An unconfirmed root vetoes the close even if the published
+/// status still names the selected conversation. A missing ID alone
+/// doesn't contradict the selection.
+pub(super) fn claude_can_resume_at_close(reading: &ClosingReading, conversation: &str) -> bool {
+    !reading.unconfirmed
+        && reading
+            .status
+            .core
+            .as_ref()
+            .and_then(|c| c.conversation.as_deref())
+            .is_none_or(|id| id == conversation)
+}
+
+/// Explain a refused close from the reading that refused it, after
+/// releasing the locks. Liveness and consent take precedence over the
+/// caller's extra condition, just as they do at close (R-2AHS7).
 pub(super) fn restart_close_refusal(
     reading: &ClosingReading,
     socket: &Path,
     stop_if_running: bool,
 ) -> super::RequestError {
-    let running = match direct_restart_may_stop(Some((&reading.status, socket))) {
-        Ok(running) => running,
-        Err(refusal) => return refusal,
-    };
-    match super::refuse_unconsented_stop_reading(
-        running,
-        stop_if_running,
-        &reading.status.session_status(),
-        reading.status.has_background_work(),
-    ) {
+    match check_chat_stop(Some((&reading.status, socket)), stop_if_running) {
         Err(refusal) => refusal,
         // Clear can invalidate the selected conversation while the
         // agent is still idle and the host is still connected.
-        Ok(()) => super::RequestError::new(
+        Ok(_) => super::RequestError::new(
             super::ErrorKind::Conflict,
             "this session's agent changed while it was being restarted, so nothing was \
              restarted; try again",
@@ -4361,24 +4386,18 @@ impl Supervisor {
     /// target in place of a missing capture. A named start's
     /// argv is the launch's own start command (`validate_named_start`
     /// requires it), so the agent runs that either way; the conversation
-    /// reaches it only over its protocol. Refusals come before anything
-    /// stops: among them a runtime that cannot tell whether its agent runs
-    /// ([`direct_restart_may_stop`]) and an agent host the session's
-    /// launch records name, other than the
-    /// one the runtime holds, that may still run
-    /// ([`Self::settle_earlier_agent_hosts`]; with no runtime, the row's own
-    /// launch's included). After an unconfirmed launch with nothing following
-    /// it, the transcript comes from the newest of those hosts instead of a
-    /// runtime ([`Self::read_newest_settled_host`]), and one that cannot be
-    /// read refuses the Restart too. The settle runs while the old runtime
-    /// still takes input and its viewer stays attached, so the last of these
-    /// refusals is made where the old runtime closes, under the lock its input
-    /// takes ([`restart_may_close`]): an agent that started working during the
-    /// settle, or a runtime that lost
-    /// its link (a reconnect catching up with its host's tail included),
-    /// refuses the Restart then, with the runtime and its viewer left as they
-    /// were (R-2AHS7, R-BB0YW). Shell
-    /// tabs are left as they are.
+    /// reaches it only over its protocol.
+    ///
+    /// The caller holds the lifecycle claim throughout. Check the live run
+    /// before settling other hosts, then check any recovered run before
+    /// probing the conversation (R-BQ832). The viewer stays attached until
+    /// [`Self::close_chat`] accepts the final stop check. Copy the closed
+    /// run's history before [`Self::stop_closed_chat`] sweeps the agent.
+    /// Shell tabs stay open throughout. On failure after close and before
+    /// the generation claim, reopen the previous runtime for viewing, even if
+    /// the agent has stopped (R-BQ832), unless the supervisor is stopping
+    /// (R-4TAK1). In particular, a Codex goal can change right up to exit and
+    /// prevent the new launch (R-BB0YW).
     ///
     /// The reply describes the published entry as a listing would, read once
     /// the old host was dealt with: its open shell tabs, the new run's status,
@@ -4481,19 +4500,12 @@ impl Supervisor {
                 .expect("NotCaptured always has a reason");
             return Err(RequestError::new(ErrorKind::Conflict, format!("{reason}.")).into());
         };
-        let was_running = direct_restart_may_stop(
+        let was_running = check_chat_stop(
             old_status
                 .as_ref()
                 .zip(old.as_ref().map(DirectAgentHandle::socket)),
+            stop_if_running,
         )?;
-        if let Some(status) = &old_status {
-            super::refuse_unconsented_stop_reading(
-                was_running,
-                stop_if_running,
-                &status.session_status(),
-                status.has_background_work(),
-            )?;
-        }
         self.check_restart_scope(&id, entry.generation).await?;
         super::ensure_cwd_usable(&entry.info.cwd).await?;
         let launch_cwd =
@@ -4572,80 +4584,12 @@ impl Supervisor {
             .into());
         }
 
-        // Every other agent host the session's launch records name (an
-        // earlier Restart's that failed, R-SQ6T4; with no runtime, the row's
-        // own launch too, R-RZ3CE) is settled first, while the old runtime
-        // still runs and its viewers stay attached: its start fenced, its
-        // tag checked and its child pinned, over a connection kept until the
-        // host is ended after the sweep, as Delete ends them all. Nothing
-        // else would ever end it while the session lives, and an agent left
-        // in it, or started by a first stage still holding its spec, would
-        // resume the conversation beside the new one. Only the host the
-        // runtime holds is exempt: that is the run whose transcript this
-        // Restart carries, and it is ended once the new host is published.
-        // The settle never connects to that host (R-K6QFQ), so it can run
-        // before the runtime is closed.
-        // Settling ends no agent host, so a host that may still run, or whose
-        // running child cannot be read, refuses the Restart with every host,
-        // record, runtime and viewer as it was. A damaged record
-        // already has advice of its own. Retrying may help with a host
-        // that hasn't answered yet or a start not yet confirmed ended.
-        // With no runtime, the host refusing may be the row's own launch's
-        // rather than an earlier one's. Don't call it an earlier launch then.
-        let whose = if old.is_some() {
-            "an earlier agent process"
-        } else {
-            "an agent process"
-        };
-        let mut earlier = match self
-            .settle_earlier_agent_hosts(&id, old.as_ref().map(DirectAgentHandle::socket))
-            .await
-        {
-            Ok(earlier) => earlier,
-            Err(error) => {
-                warn!(session = %id, error = %format!("{error:#}"),
-                    "a recorded agent host of a session being restarted may still run");
-                // Connection and record failures already explain the risk and any recovery.
-                if error.is::<RequestError>() {
-                    return Err(error);
-                }
-                let message = if error.downcast_ref::<SessionHostUnsettled>().is_some() {
-                    format!(
-                        "Nothing was restarted because {whose} of this session may still be running \
-                         ({error:#}). Try again. {DELETE_LOSS} If this persists, you can try deleting the session."
-                    )
-                } else {
-                    format!(
-                        "Nothing was restarted because {whose} recorded for this session may still \
-                         be running ({error:#}). Try again."
-                    )
-                };
-                return Err(RequestError::new(ErrorKind::Conflict, message).into());
-            }
-        };
-
-        // With no run of its own to carry, a session left by a failed Restart
-        // gets its transcript from the host that failure left running.
-        // Even a clear it hasn't checkpointed owns that transcript.
-        // Name both conversations when the user can choose either (R-BQ832).
-        let decided = match self
-            .read_newest_settled_host(entry, old.as_ref(), &mut earlier)
-            .await?
-        {
-            Some((_, reading)) if !restart_may_close(&reading, stop_if_running) => {
-                // Check before comparing conversations. A working agent
-                // may have changed conversations since the backup, and
-                // the user needs to see that run before deciding its fate.
-                let host = earlier
-                    .carried
-                    .take()
-                    .expect("a successful read kept its host");
-                let refusal = restart_close_refusal(&reading, &host.socket, stop_if_running);
-                drop(earlier);
-                self.reconnect_working_chat(entry, host).await;
-                return Err(refusal.into());
-            }
-            Some((run, _)) => restart_carry(
+        let earlier = self.settle_chat_hosts(entry).await?;
+        let (mut earlier, recovered) = self.recover_chat(entry, earlier, stop_if_running).await?;
+        // Even a clear the recovered host hasn't checkpointed owns
+        // that transcript. Compare it only once stop consent is settled.
+        let decided = match recovered {
+            Some(run) => restart_carry(
                 Some(run),
                 named_given,
                 &conversation,
@@ -4707,53 +4651,11 @@ impl Supervisor {
         };
         let resume_claim = self.claim_resume(&resume).await?;
 
-        // The last check before anything stops (R-2AHS7, R-BB0YW): the
-        // decision-time one above came before the directory, store and
-        // settle awaits, which can take seconds while the agent's input is
-        // not held, so a prompt sent meanwhile, or one a `/clear` held until
-        // its last reply arrived, may have set the agent working. The check
-        // is made where the old run stops taking input: `close_if` reads the
-        // run and closes it in one hold of its lock, which input takes too,
-        // so nothing can start working between the reading and the close.
-        // It also refuses a runtime that lost its host or reconnected while
-        // the settle ran, and one whose `/clear` began holding prompts then
-        // (R-BQ832), with the same refusals as the first check. A refused
-        // Restart leaves the runtime open and its viewers attached, with the
-        // settled hosts and their records as they were; only a fresh
-        // attempt, with the consent the refusal asks for, goes further.
-        //
-        // The viewer is taken in that same hold of the attachments lock:
-        // closing ends its stream, and a natural detach with that stream's
-        // "attach again" must not overtake "session restarted". A Restart
-        // that fails from here on reopens the previous runtime, and its
-        // viewers attach to that. The runtime closes before the agent is
-        // stopped, so the observer never reads the stop as the session's
-        // exit; the listing shows the session as unknown until the new
-        // generation is published.
-        let viewer = {
-            let mut attachments = self.attachments.lock().await;
-            if let Some(old) = &old
-                && let Err(reading) = old.close_if(|reading| {
-                    // Claude can accept Clear during the preflight or
-                    // settle. Never carry the earlier decision across
-                    // that switch, even with permission to stop.
-                    restart_may_close(reading, stop_if_running)
-                        && (!claude
-                            || (!reading.unconfirmed
-                                && reading
-                                    .status
-                                    .core
-                                    .as_ref()
-                                    .and_then(|c| c.conversation.as_deref())
-                                    .is_none_or(|id| id == conversation)))
-                })
-            {
-                drop(attachments);
-                return Err(restart_close_refusal(&reading, old.socket(), stop_if_running).into());
-            }
-            Self::take_restart_viewer(&mut attachments, &id)
-        };
-        Self::tell_restart_viewer(&id, viewer).await;
+        self.close_chat(entry, stop_if_running, |reading| {
+            !claude || claude_can_resume_at_close(reading, &conversation)
+        })
+        .await?;
+
         // The transcript and any interrupted load can fall back to the
         // decision. A host read without a runtime already includes the
         // closed run's missing prompts. No one could take new input there.
@@ -4763,87 +4665,9 @@ impl Supervisor {
             }
             Some(_) | None => decided,
         };
-        // The running agent's root, read once the runtime is closed, after
-        // the earlier hosts were settled; a refusal here reopens the
-        // previous runtime and leaves those hosts and their records for the
-        // next Restart or Delete, as a refused sweep does. Closing only
-        // marks the runtime closed: an adoption already in flight may still
-        // write its pin afterwards, which is harmless, since an agent host
-        // has one child for life and a later pin can only name that same
-        // child or none. It is also why a first pin cannot be missed here:
-        // the checks before the close (`direct_restart_may_stop`, and
-        // `restart_may_close` at the close itself) refuse a runtime that has
-        // not adopted its host, unless its agent is known to have exited
-        // (whose child then pins as reaped). A change to those checks must
-        // keep this, or a pin written after this read would leave the
-        // agent's tree without its root.
-        //
-        // With no runtime, a session a failed create kept may still remember
-        // the agent process that create could not confirm gone
-        // (`RunCells::leftover_child`).
-        let running = match &old {
-            Some(old) => old.pinned_child_root(),
-            None => entry.run.leftover_child_root(),
-        };
-        let running = match running {
-            Ok(root) => root,
-            Err(why) => {
-                self.reopen_previous_runtime(entry, None).await;
-                if old.is_none() {
-                    // A kept failed session: there may never have been an
-                    // agent host to speak of.
-                    return Err(anyhow::anyhow!(
-                        "Nothing was restarted. Farhelm {why}. Try again."
-                    ));
-                }
-                return Err(anyhow::anyhow!(
-                    "Nothing was restarted. Farhelm couldn't check whether the agent is still \
-                     running ({why}), so it can't confirm that all the agent's processes stopped. \
-                     Try again."
-                ));
-            }
-        };
-        // A restored session may have no runtime but still have a live
-        // child in a recovered host. Remember that before teardown drains
-        // the hosts. Its goal can change until the sweep stops it.
-        let could_change_goal = was_running || running.is_some() || !earlier.roots.is_empty();
-        // Until a generation is claimed, a failure leaves the previous run as
-        // it was, so its host is read again (`reopen_previous_runtime`).
-        //
-        // The old agent's whole tree goes first, as a terminal Restart's
-        // does: two agents resuming one conversation at once is the
-        // "alongside" R-6EZDQ forbids. Its host stays, showing the end of
-        // the transcript, until the new one is published. The settled hosts
-        // still run during this sweep, so a refused sweep leaves them, and
-        // their children's identities, for the next attempt to pin again.
-        if let Err(error) = self
-            .sweep_before_direct_restart(entry, &earlier, running)
-            .await
-        {
-            self.reopen_previous_runtime(entry, None).await;
-            return Err(anyhow::Error::msg(super::cleanup_failure(
-                &error,
-                super::CleanupAction::Restart,
-            )));
-        }
-        // Only now are the settled hosts ended, each over its kept
-        // connection. One whose end is not confirmed may still run (its
-        // child, though, was reaped by the sweep above), so the Restart is
-        // refused with that host's record kept, for the next Restart or
-        // Delete to settle. The old agent is already stopped by then, which
-        // the refusal says. Delete is not named: it would end this host by
-        // the same shutdown and fail alike.
-        if let Err(error) = self.end_earlier_agent_hosts(&id, &mut earlier).await {
-            self.reopen_previous_runtime(entry, None).await;
-            return Err(RequestError::new(
-                ErrorKind::Conflict,
-                format!(
-                    "Farhelm stopped the agent's processes but couldn't confirm that {whose} \
-                     recorded for this session ended ({error:#}). Nothing was restarted. Try again."
-                ),
-            )
-            .into());
-        }
+        let may_have_run = self
+            .stop_closed_chat(entry, &mut earlier, was_running)
+            .await?;
 
         // `check_restart_scope` has found a usable manager, so this does not
         // fail; if it did, the session would keep its previous run.
@@ -4856,7 +4680,7 @@ impl Supervisor {
         };
         // The old agent could change the goal right up to its exit. Refuse
         // to start a replacement on consent for the previous goal.
-        if could_change_goal
+        if may_have_run
             && resume_claim.is_some()
             && let Err(error) = self.verify_resume(&resume).await
         {
@@ -4900,6 +4724,198 @@ impl Supervisor {
         // Keep resume_claim in this frame through publication. Another
         // session must not claim the same thread while the runtime changes.
         relaunch::run(self, entry, opening, restart, input).await
+    }
+
+    /// Fence the session's other agent starts and pin their children
+    /// while the chat still accepts input (R-RZ3CE). Never take over the
+    /// runtime's own connection (R-K6QFQ). A refusal may have fenced
+    /// starters, but leaves hosts, records and the viewer in place.
+    async fn settle_chat_hosts(&self, entry: &SessionEntry) -> anyhow::Result<EarlierLaunches> {
+        use super::{ErrorKind, RequestError};
+        let id = &entry.info.id;
+        match self
+            .settle_earlier_agent_hosts(id, entry.direct.as_ref().map(DirectAgentHandle::socket))
+            .await
+        {
+            Ok(earlier) => Ok(earlier),
+            Err(error) => {
+                warn!(session = %id, error = %format!("{error:#}"),
+                    "a recorded agent host of a session being restarted may still run");
+                // Connection and record failures already explain the risk and any recovery.
+                if error.is::<RequestError>() {
+                    return Err(error);
+                }
+                let whose = settled_process(entry);
+                let message = if error.downcast_ref::<SessionHostUnsettled>().is_some() {
+                    format!(
+                        "Nothing was restarted because {whose} of this session may still be running \
+                         ({error:#}). Try again. {DELETE_LOSS} If this persists, you can try deleting the session."
+                    )
+                } else {
+                    format!(
+                        "Nothing was restarted because {whose} recorded for this session may still \
+                         be running ({error:#}). Try again."
+                    )
+                };
+                Err(RequestError::new(ErrorKind::Conflict, message).into())
+            }
+        }
+    }
+
+    /// Recover a run that no runtime caught up with, or refuse if its
+    /// transcript can't be read (R-KZ016). Check work before the caller
+    /// compares conversations. A working agent may have switched since a
+    /// backup, and the user needs to see that run to decide whether to
+    /// stop it. On a failed stop check release the other connections
+    /// before trying to reconnect it. Otherwise keep the pins through the sweep.
+    /// There is no live input here, so this one reading stands (R-BB0YW).
+    async fn recover_chat(
+        &self,
+        entry: &SessionEntry,
+        mut earlier: EarlierLaunches,
+        stop_if_running: bool,
+    ) -> anyhow::Result<(EarlierLaunches, Option<CarriedRun>)> {
+        match self
+            .read_newest_settled_host(entry, entry.direct.as_ref(), &mut earlier)
+            .await?
+        {
+            Some((_, reading)) if !restart_may_close(&reading, stop_if_running) => {
+                let host = earlier
+                    .carried
+                    .take()
+                    .expect("a successful read kept its host");
+                let refusal = restart_close_refusal(&reading, &host.socket, stop_if_running);
+                drop(earlier);
+                self.reconnect_working_chat(entry, host).await;
+                Err(refusal.into())
+            }
+            Some((run, _)) => Ok((earlier, Some(run))),
+            None => Ok((earlier, None)),
+        }
+    }
+
+    /// Recheck liveness and work under the runtime's input lock. A
+    /// prompt accepted while settling hosts can start work after the
+    /// first check (R-BB0YW). The caller can veto the close from that
+    /// same reading. Either refusal leaves input and the viewer alone.
+    /// Both the attachments lock and the runtime's state lock are held
+    /// while `allow` runs. Decide quickly from the supplied reading and
+    /// values already in hand, without taking locks or doing I/O.
+    ///
+    /// Take the viewer under the attachments lock that spans the close
+    /// so the closing stream's own detach can't beat "session restarted"
+    /// (R-J75PP). After this the viewer must reattach even on failure.
+    /// Closing before the sweep keeps the observer from reporting the
+    /// stop as the session's exit. Without a settled outcome the closed
+    /// runtime reads Unknown (R-N0Z5E).
+    async fn close_chat(
+        &self,
+        entry: &SessionEntry,
+        stop_if_running: bool,
+        allow: impl FnOnce(&ClosingReading) -> bool,
+    ) -> anyhow::Result<()> {
+        let id = &entry.info.id;
+        let viewer = {
+            let mut attachments = self.attachments.lock().await;
+            if let Some(old) = &entry.direct
+                && let Err(reading) = old.close_if(|reading| {
+                    restart_may_close(reading, stop_if_running) && allow(reading)
+                })
+            {
+                drop(attachments);
+                return Err(restart_close_refusal(&reading, old.socket(), stop_if_running).into());
+            }
+            Self::take_restart_viewer(&mut attachments, id)
+        };
+        Self::tell_restart_viewer(id, viewer).await;
+        Ok(())
+    }
+
+    /// Sweep the closed chat's processes before ending any spare host
+    /// (R-KQHJK, R-BQ832). Keep the host supplying history until publication
+    /// and leave the highest launch number for the generation claim.
+    /// Return whether an agent may have been running before the sweep.
+    ///
+    /// On failure reopen the previous runtime, if there was one (R-BQ832),
+    /// unless the supervisor is stopping (R-4TAK1). An unreadable child or
+    /// unconfirmed sweep leaves the settled hosts for another attempt.
+    /// A host that won't end after the sweep keeps its record too, but
+    /// by then the agent's processes have stopped. Delete would try the
+    /// same shutdown, so don't suggest it as a remedy.
+    async fn stop_closed_chat(
+        &self,
+        entry: &SessionEntry,
+        earlier: &mut EarlierLaunches,
+        was_running: bool,
+    ) -> anyhow::Result<bool> {
+        use super::{ErrorKind, RequestError};
+        // An adoption already in flight can still write a pin after
+        // close. Under R-FNSZQ a later pin can only name the same
+        // child or show it reaped. Missing the first pin would leave
+        // the sweep without its root.
+        // Both `direct_restart_may_stop` and `restart_may_close` must
+        // keep refusing a runtime before first adoption unless the agent
+        // is known to have exited.
+        // Even without a runtime, a failed create can leave its
+        // child's pin on the entry.
+        let running = match &entry.direct {
+            Some(old) => old.pinned_child_root(),
+            None => entry.run.leftover_child_root(),
+        };
+        let running = match running {
+            Ok(root) => root,
+            Err(why) => {
+                self.reopen_previous_runtime(entry, None).await;
+                if entry.direct.is_none() {
+                    // A kept failed session: there may never have been an
+                    // agent host to speak of.
+                    return Err(anyhow::anyhow!(
+                        "Nothing was restarted. Farhelm {why}. Try again."
+                    ));
+                }
+                return Err(anyhow::anyhow!(
+                    "Nothing was restarted. Farhelm couldn't check whether the agent is still \
+                     running ({why}), so it can't confirm that all the agent's processes stopped. \
+                     Try again."
+                ));
+            }
+        };
+        // Count a restored launch's child even without a runtime.
+        // The teardown below drains the settled hosts.
+        let may_have_run = was_running || running.is_some() || !earlier.roots.is_empty();
+        if let Err(error) = self
+            .sweep_before_direct_restart(entry, earlier, running)
+            .await
+        {
+            self.reopen_previous_runtime(entry, None).await;
+            return Err(anyhow::Error::msg(super::cleanup_failure(
+                &error,
+                super::CleanupAction::Restart,
+            )));
+        }
+        if let Err(error) = self.end_earlier_agent_hosts(&entry.info.id, earlier).await {
+            self.reopen_previous_runtime(entry, None).await;
+            let whose = settled_process(entry);
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                format!(
+                    "Farhelm stopped the agent's processes but couldn't confirm that {whose} \
+                     recorded for this session ended ({error:#}). Nothing was restarted. Try again."
+                ),
+            )
+            .into());
+        }
+        Ok(may_have_run)
+    }
+}
+
+/// Without a runtime even the row's own launch is settled, so a
+/// refusal can't say the process belongs to an earlier launch.
+fn settled_process(entry: &SessionEntry) -> &'static str {
+    if entry.direct.is_some() {
+        "an earlier agent process"
+    } else {
+        "an agent process"
     }
 }
 

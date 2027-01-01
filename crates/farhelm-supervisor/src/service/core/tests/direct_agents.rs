@@ -8333,6 +8333,52 @@ fn restart_rechecks_background_work_at_close() {
     }
 }
 
+/// A Clear can race Restart after Claude's conversation was chosen.
+/// Consent to stop work can't authorize resuming the old conversation,
+/// even while the status still names it during a pending withdrawal.
+/// A host that went away without leaving a reading has no new ID to
+/// contradict the saved one. Restart can still resume that conversation.
+#[farhelm_testtrace::test]
+fn claude_restart_rechecks_the_conversation_at_close() {
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::runtime::{ClosingReading, Link};
+    use crate::service::core::direct_agents::claude_can_resume_at_close;
+
+    let reading = |id: &str, unconfirmed| {
+        let mut core = idle_core_status();
+        core.conversation = Some(id.to_string());
+        ClosingReading {
+            status: DirectStatus {
+                link: Link::Connected,
+                core: Some(core),
+                refused_before: false,
+            },
+            unconfirmed,
+        }
+    };
+    assert!(claude_can_resume_at_close(
+        &reading("selected", false),
+        "selected"
+    ));
+    assert!(!claude_can_resume_at_close(
+        &reading("changed", false),
+        "selected"
+    ));
+    assert!(!claude_can_resume_at_close(
+        &reading("selected", true),
+        "selected"
+    ));
+    let gone = ClosingReading {
+        status: DirectStatus {
+            link: Link::Gone,
+            core: None,
+            refused_before: false,
+        },
+        unconfirmed: false,
+    };
+    assert!(claude_can_resume_at_close(&gone, "selected"));
+}
+
 /// A newer checkpoint can leave Restart unable to identify the run it
 /// showed. When the host names another run, the refusal at close must
 /// explain how to delete an Error row whose run check won't pass.

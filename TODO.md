@@ -416,14 +416,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Code cleanup
 
-- **Separate Restart's own questions from stopping the old agent.** Before Restart records a new launch, it asks whether
-  the conversation can be resumed, deals with processes that earlier launches left, stops the old agent and collects its
-  history. Those are mixed together, in one sequence for an agent in a terminal and another for an agent shown as a
-  chat. Only the first is about Restart. Separate it in each, so that Replace can later stop an agent with the same
-  code. Change nothing users see, and don't merge the two sequences. This is milestone 3 of keeping the session and its
-  terminal tabs when its agent is replaced. Effort: `efforts/replace-agent-in-place.md`. Plan:
-  `plans/queue/split-restart-first-half.md`.
-
 ### Turning rules into structure
 
 A 2026-10-19 assessment of about 530 recent product fixes found that most were an agent missing a rule, written as prose

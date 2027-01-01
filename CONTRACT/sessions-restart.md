@@ -788,6 +788,7 @@ enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::an_unhooked_claude_
 test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::adopt_during_setup_and_during_prompt,
 test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::clear_refusal_restores_the_confirmed_target,
 test:crates/farhelm-supervisor/src/direct_agent/claude/mod.rs::late_clear_never_releases_waiters,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::claude_restart_rechecks_the_conversation_at_close,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::isolated_claude_driver,
 test:crates/farhelm/tests/e2e/structured_launches.rs::a_stored_direct_agent_session_without_a_conversation_refuses_a_plain_restart,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests/codex.rs::format_eleven_codex_adopts_an_unfinished_opening,
