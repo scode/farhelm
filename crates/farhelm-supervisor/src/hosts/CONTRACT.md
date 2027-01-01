@@ -36,6 +36,11 @@ tag = "permanent"
 reason = "client tag v2 golden for a numbered tab without a scope"
 
 [[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/host-tag/v3/agent.hex"
+tag = "permanent"
+reason = "client tag v3 golden for an agent with an ID"
+
+[[owns]]
 path = "crates/farhelm/tests/terminal_host_client.rs"
 tag = "permanent"
 reason = "process-level test of this module through the real farhelm binary; stays in the CLI crate's tests"
@@ -100,9 +105,10 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
 
 **The client tag**
 
-- R-30NDZ: A host's client tag records the session, the role (agent with launch generation, or tab with tab id,
-  own-scope flag and optional stable number) and the spawn time in nanoseconds. Only tabs with a nonzero number use
-  version 2. Agents and unnumbered tabs use version 1.
+- R-30NDZ: A host's client tag records the session, the role (agent with launch generation and, unless it is the
+  session's first, its agent ID, or tab with tab id, own-scope flag and optional stable number) and the spawn time in
+  nanoseconds. Only tabs with a nonzero number use version 2, and only agents with an ID use version 3. All others use
+  version 1.
 - R-263MH: The client tag encoding is permanent: magic `FHTG` plus a version, a shipped version never changes (new
   fields take a new version), and every version keeps golden fixtures.
 - R-NFG8B: A supervisor that cannot read a host's tag keeps the host and shows it unavailable, never reclaiming it as an
@@ -254,14 +260,20 @@ test:spawn.rs::an_unfinished_start_whose_socket_stays_may_remain
 
 ### R-30NDZ: What the tag records
 
-The client tag records the session, the role (agent with its launch generation, or tab with its tab id, whether it runs
-in its own scope and, from version 2, its stable number) and the spawn time in nanoseconds, which orders a session's
-tabs without new persistence. A version 1 tab tag carries no number. Agents, and tabs without a number, are still
-written as version 1, so that an older build can read them. Version 2 is only for a numbered tab, and its number is
-never zero. The layout is in `crates/farhelm-supervisor/src/hosts/tag.rs`.
+The client tag records the session, the role and the spawn time in nanoseconds, which orders a session's tabs without
+new persistence. For a tab it records the tab id, whether it runs in its own scope and, from version 2, its stable
+number. For an agent it records the launch generation and, from version 3, the ID of an agent that replaced another one
+in its session.
+
+A session's first agent has no ID. It and tabs without a number are still written as version 1, so that an older build
+can read them. A version 1 agent tag reads as having no ID and a version 1 tab tag carries no number. Version 2 is only
+for a numbered tab, and its number is never zero. Version 3 is only for an agent, and always has an ID. The layout is in
+`crates/farhelm-supervisor/src/hosts/tag.rs`.
 
 enforced_by: test:tag.rs::version_one_tags_match_the_golden_fixtures, test:tag.rs::v2_golden_fixtures,
-test:tag.rs::foreign_and_malformed_tags_are_unreadable, test:tag.rs::the_creation_stamp_is_nanoseconds_since_the_epoch
+test:tag.rs::v3_golden_fixtures, test:tag.rs::foreign_and_malformed_tags_are_unreadable,
+test:tag.rs::the_largest_tag_fits_and_bad_ids_are_refused,
+test:tag.rs::the_creation_stamp_is_nanoseconds_since_the_epoch
 
 ### R-263MH: The tag encoding is permanent
 
@@ -271,7 +283,7 @@ new version), and every version keeps golden fixtures in `crates/farhelm-supervi
 Why: a host keeps its tag across every update.
 
 enforced_by: test:tag.rs::version_one_tags_match_the_golden_fixtures, test:tag.rs::v2_golden_fixtures,
-test:tag.rs::an_unknown_version_is_unreadable
+test:tag.rs::v3_golden_fixtures, test:tag.rs::an_unknown_version_is_unreadable
 
 ### R-NFG8B: An unreadable tag keeps its host
 

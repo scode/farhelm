@@ -481,22 +481,28 @@ async fn a_socket_directory_with_wrong_permissions_fails_the_scan() {
 /// Spec: with stand-ins `a` and `b` both tagged as generation 5 of a
 /// session and `c` as generation 6, the lookup of generation 5 gives
 /// `DuplicateAgents` naming `a` and `b` in that order, and the lookup of
-/// generation 6 gives `c`.
+/// generation 6 gives `c`. Generation 7 repeats the conflict with
+/// distinct agent IDs. Neither host may disappear from the lookup.
 #[farhelm_testtrace::test]
 async fn two_hosts_claiming_one_agent_launch_are_an_error() {
     let mut dir = Dir::new();
-    let tag = |generation| {
+    let tag = |generation, agent_instance| {
         HostTag {
             session_id: "s1".into(),
             created_ns: 1,
-            role: HostRole::Agent { generation },
+            role: HostRole::Agent {
+                generation,
+                agent_instance,
+            },
         }
         .encode()
         .unwrap()
     };
-    dir.stand_in("b", Answer::Host(info_with(2, tag(5))));
-    dir.stand_in("a", Answer::Host(info_with(1, tag(5))));
-    dir.stand_in("c", Answer::Host(info_with(3, tag(6))));
+    dir.stand_in("b", Answer::Host(info_with(2, tag(5, None))));
+    dir.stand_in("a", Answer::Host(info_with(1, tag(5, None))));
+    dir.stand_in("c", Answer::Host(info_with(3, tag(6, None))));
+    dir.stand_in("d", Answer::Host(info_with(4, tag(7, Some("x".into())))));
+    dir.stand_in("e", Answer::Host(info_with(5, tag(7, Some("y".into())))));
     let registry = HostRegistry::scan(dir.state.path(), &options())
         .await
         .unwrap();
@@ -514,6 +520,14 @@ async fn two_hosts_claiming_one_agent_launch_are_an_error() {
             .unwrap()
             .map(|host| host.info.host_pid),
         Some(3)
+    );
+    assert_eq!(
+        registry.agent("s1", 7).unwrap_err(),
+        DuplicateAgents {
+            session_id: "s1".into(),
+            generation: 7,
+            names: vec!["d".into(), "e".into()],
+        }
     );
 }
 
@@ -553,7 +567,10 @@ async fn tabs_come_in_creation_order_and_duplicate_ids_are_flagged() {
     let agent = HostTag {
         session_id: "s1".into(),
         created_ns: 0,
-        role: HostRole::Agent { generation: 1 },
+        role: HostRole::Agent {
+            generation: 1,
+            agent_instance: None,
+        },
     };
     dir.stand_in("agent", Answer::Host(info_with(5, agent.encode().unwrap())));
     let registry = HostRegistry::scan(dir.state.path(), &options())

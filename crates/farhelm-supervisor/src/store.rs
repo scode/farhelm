@@ -957,7 +957,8 @@ impl PriorRun {
 /// address, the current generation, the captured conversation, the current
 /// launch's scope selection, ownership provenance, boot-finality proof and
 /// terminal kind, persistent hook setup, hook diagnostic, handoff expectation,
-/// direct-agent choices, the no-host proof and the tracking skip reason in that order.
+/// direct-agent choices, the no-host proof, the tracking skip reason and
+/// the agent's ID in that order.
 ///
 /// Named only because the tuple is wide enough that clippy (rightly) asks
 /// for it; it has exactly one producer and one consumer, both inside that
@@ -976,6 +977,7 @@ type RelaunchBasisColumns = (
     i64,
     Option<String>,
     bool,
+    Option<String>,
     Option<String>,
 );
 
@@ -1011,6 +1013,9 @@ type LaunchTakeoverColumns = (
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelaunchClaim {
     pub generation: i64,
+    /// Tag the new host with the agent ID read in the transaction that
+    /// opened this generation. Restart keeps the same agent (R-6F34G).
+    pub agent_instance: Option<String>,
     /// Keep the rollback state out of the inline size of every
     /// [`RelaunchDecision`], including refusals.
     pub prior: Box<PriorRun>,
@@ -1375,6 +1380,9 @@ impl TerminalKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredSession {
     pub id: String,
+    /// Identifies the current agent across launches. The first agent has
+    /// no ID, however many times it has restarted (R-6F34G).
+    pub agent_instance: Option<String>,
     pub title: String,
     /// Seconds since the Unix epoch when this row was inserted (`now_unix`,
     /// called once by the caller so the exact instant matches what
@@ -1846,6 +1854,8 @@ pub(crate) enum NotificationAdmission {
 ///   no reliable source for those IDs (R-1WTF6).
 /// - 47: keep the reason the launch skipped tracking. Earlier launches
 ///   have no such record, even if the host currently disables tracking.
+/// - 48: keep the current agent's ID across launches (R-6F34G). Every
+///   existing session still has its first agent, so all start at NULL.
 ///
 /// `may_migrate` is the caller's assertion that it holds this state
 /// directory's exclusivity (see `service::StateDirOwnership`). Upgrading a
@@ -1913,7 +1923,8 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                  direct_config_overrides TEXT,
                  failed_before_host INTEGER NOT NULL DEFAULT 0
                      CHECK (failed_before_host IN (0, 1)),
-                 tracking_skip TEXT
+                 tracking_skip TEXT,
+                 agent_instance TEXT
              ) STRICT;
 
              CREATE TABLE supervisor_meta (
@@ -1987,7 +1998,7 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                  generation INTEGER NOT NULL,
                  PRIMARY KEY (session_id, generation)
              ) STRICT;
-             PRAGMA user_version = 47;
+             PRAGMA user_version = 48;
              COMMIT;",
         )
         .context("creating schema")?;
@@ -2926,6 +2937,24 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
             .context("migrating schema from version 46 to 47")?;
         version = 47;
     }
+    if version == 47 {
+        let tx = conn.unchecked_transaction()?;
+        // As at step 47, a fixture can have the column already if it
+        // rewound only the version stamp.
+        let present: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'agent_instance')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !present {
+            tx.execute_batch("ALTER TABLE sessions ADD COLUMN agent_instance TEXT;")
+                .context("adding the session's current agent ID")?;
+        }
+        tx.pragma_update(None, "user_version", 48)?;
+        tx.commit()
+            .context("migrating schema from version 47 to 48")?;
+        version = 48;
+    }
     if version == SCHEMA_VERSION {
         return Ok(());
     }
@@ -3504,9 +3533,9 @@ fn insert_session_row(
           last_activity_at, last_work_started_at, conversation_source, session_launch, \
           capture_ownership_version, omp_reporter_asset, omp_launch_program, launch_hooked, launch_boot_ended, \
           terminal_kind, persistent_hook_setup, setup_persistent_hooks_on_create, handoff_marker_expected, \
-          failed_before_host, tracking_skip) \
+          failed_before_host, tracking_skip, agent_instance) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-                 ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
+                 ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
         rusqlite::params![
             row.id,
             row.title,
@@ -3538,6 +3567,7 @@ fn insert_session_row(
             row.handoff_marker_expected,
             row.failed_before_host,
             row.tracking_skip.as_ref().map(serde_json::to_string).transpose()?,
+            row.agent_instance,
         ],
     )
     .context("inserting session row")?;
@@ -3618,7 +3648,7 @@ const SESSION_COLUMNS: &str = "id, title, cwd, terminal_address, \
                                session_launch, \
                                capture_ownership_version, omp_reporter_asset, omp_launch_program, launch_hooked, launch_boot_ended, \
                                terminal_kind, persistent_hook_setup, setup_persistent_hooks_on_create, handoff_marker_expected, \
-                               failed_before_host, tracking_skip";
+                               failed_before_host, tracking_skip, agent_instance";
 
 /// The raw columns of one session row, before the fallible decoding that
 /// cannot happen inside a rusqlite row mapper (whose error type is
@@ -3648,6 +3678,7 @@ fn read_session_columns(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionColumn
     Ok((
         StoredSession {
             id: r.get(0)?,
+            agent_instance: r.get(29)?,
             title: r.get(1)?,
             cwd: r.get(2)?,
             launch: farhelm_proto::SessionLaunch::plain_command(""),
@@ -5367,7 +5398,7 @@ impl SessionStore {
                             "SELECT outcome_state, exit_code, annotation, error_detail, \
                      terminal_address, generation, captured_conversation, launch_scoped, \
                      capture_ownership_version, launch_boot_ended, terminal_kind, persistent_hook_setup, launch_hooked, \
-                     handoff_marker_expected, direct_config_overrides, failed_before_host, tracking_skip \
+                     handoff_marker_expected, direct_config_overrides, failed_before_host, tracking_skip, agent_instance \
                      FROM sessions WHERE id = ?1",
                             rusqlite::params![id],
                             |r| {
@@ -5386,6 +5417,7 @@ impl SessionStore {
                                     r.get(14)?,
                                     r.get(15)?,
                                     r.get(16)?,
+                                    r.get(17)?,
                                 ))
                             },
                         )
@@ -5406,6 +5438,7 @@ impl SessionStore {
                         direct_config_overrides,
                         failed_before_host,
                         tracking_skip,
+                        agent_instance,
                     )) = current
                     else {
                         return Ok(RelaunchDecision::Gone);
@@ -5496,6 +5529,7 @@ impl SessionStore {
                     tx.commit().context("committing the launch generation")?;
                     Ok(RelaunchDecision::Claimed(RelaunchClaim {
                         generation,
+                        agent_instance,
                         prior: Box::new(prior),
                         direct_config_overrides,
                         scoped: scope_available,
@@ -8854,6 +8888,7 @@ mod tests {
                     outcome: LastOutcome::Running,
                     canonical_cwd: None,
                     captured_conversation: None,
+                    agent_instance: None,
                     generation: 0,
                     launch_scoped: scoped,
                 },
@@ -12708,6 +12743,77 @@ mod tests {
         }
     }
 
+    /// Schema 47 could restart an agent any number of times without ever
+    /// replacing it. Even a later generation must still match a host that
+    /// predates agent IDs.
+    #[farhelm_testtrace::test]
+    async fn schema_48_keeps_a_restarted_session_on_its_first_agent() {
+        let (dir, store) = fresh_store().await;
+        let path = dir.path().join("supervisor.db");
+        let mut row = launching_row("old");
+        row.generation = 3;
+        store.insert_session(row, None).await.unwrap();
+        let before = store.session("old").await.unwrap().unwrap();
+        assert_eq!(before.generation, 3);
+        assert_eq!(before.agent_instance, None);
+        drop(store);
+        let fresh_columns = columns_of(&path);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE sessions DROP COLUMN agent_instance;
+                 PRAGMA user_version = 47;",
+            )
+            .unwrap();
+        assert!(
+            !column_names(&path, "sessions")
+                .iter()
+                .any(|name| name == "agent_instance")
+        );
+        let migrated = SessionStore::open(&path, true).await.unwrap();
+        assert_eq!(columns_of(&path), fresh_columns);
+        assert_eq!(migrated.load_all().await.unwrap(), vec![before]);
+    }
+
+    /// A new generation changes the launch, but the host still has to
+    /// identify the same agent. Seed a nonempty ID so clearing it on
+    /// Restart, undo or recovery would be visible.
+    #[farhelm_testtrace::test]
+    async fn the_agent_id_survives_restart_undo_and_adoption() {
+        let (_dir, store) = fresh_store().await;
+        let id = "restarted";
+        let mut row = launching_row(id);
+        row.generation = 3;
+        row.agent_instance = Some("second".into());
+        store.insert_session(row, None).await.unwrap();
+        let read = async || store.session(id).await.unwrap().unwrap();
+        assert_eq!(read().await.agent_instance.as_deref(), Some("second"));
+        let claim = claimed(
+            store
+                .begin_relaunch(id, uncaptured_basis(), false)
+                .await
+                .unwrap(),
+        );
+        assert_eq!(claim.generation, 4);
+        assert_eq!(claim.agent_instance.as_deref(), Some("second"));
+        assert_eq!(read().await.agent_instance, claim.agent_instance);
+        assert!(
+            store
+                .abort_relaunch(id, claim.generation, &claim.prior)
+                .await
+                .unwrap()
+        );
+        assert_eq!(read().await.agent_instance, claim.agent_instance);
+        let moved = store
+            .adopt_later_launch(id, 4, 6, false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(moved.generation, 6);
+        assert_eq!(moved.agent_instance, claim.agent_instance);
+        assert_eq!(read().await, moved);
+    }
+
     /// A hook belongs to one launch, even when Restart preserves its identity.
     /// New generations clear the flag atomically, and late writes from the old
     /// spawn must not re-arm it or replace a new skip. Undo must recover
@@ -13155,6 +13261,7 @@ mod tests {
                     outcome: LastOutcome::Launching,
                     canonical_cwd: None,
                     captured_conversation: None,
+                    agent_instance: None,
                     generation: 0,
                     launch_scoped: false,
                 },
@@ -13220,6 +13327,7 @@ mod tests {
                     outcome: LastOutcome::Launching,
                     canonical_cwd: None,
                     captured_conversation: None,
+                    agent_instance: None,
                     generation: 0,
                     launch_scoped: false,
                 },
@@ -13864,6 +13972,7 @@ mod tests {
                     outcome: LastOutcome::Running,
                     canonical_cwd: None,
                     captured_conversation: None,
+                    agent_instance: None,
                     generation: 0,
                     launch_scoped: false,
                 },
@@ -13947,6 +14056,7 @@ mod tests {
                     outcome: LastOutcome::Running,
                     canonical_cwd: Some("/tmp/work".to_string()),
                     captured_conversation: Some("conversation-7".to_string()),
+                    agent_instance: None,
                     generation: 0,
                     launch_scoped: false,
                 },
@@ -14099,6 +14209,7 @@ mod tests {
                         },
                         canonical_cwd: None,
                         captured_conversation: None,
+                        agent_instance: None,
                         generation: 0,
                         launch_scoped: false,
                     },
@@ -15314,6 +15425,7 @@ mod tests {
                     outcome: LastOutcome::Running,
                     canonical_cwd: None,
                     captured_conversation: None,
+                    agent_instance: None,
                     generation: 0,
                     launch_scoped: false,
                 },
@@ -15393,6 +15505,7 @@ mod tests {
             terminal_kind: TerminalKind::Host,
             outcome: LastOutcome::Launching,
             captured_conversation: None,
+            agent_instance: None,
             generation: 0,
             launch_scoped: false,
         }
@@ -17479,6 +17592,7 @@ mod tests {
                     outcome: LastOutcome::Launching,
                     canonical_cwd: Some("/tmp/work".to_string()),
                     captured_conversation: None,
+                    agent_instance: None,
                     generation: 0,
                     launch_scoped: false,
                 },
@@ -18063,6 +18177,7 @@ mod tests {
                     outcome: LastOutcome::Running,
                     canonical_cwd: None,
                     captured_conversation: None,
+                    agent_instance: None,
                     generation: 0,
                     launch_scoped: false,
                 },
@@ -19645,6 +19760,7 @@ mod tests {
             outcome: LastOutcome::Launching,
             canonical_cwd: None,
             captured_conversation: None,
+            agent_instance: None,
             generation: 0,
             launch_scoped: false,
         };

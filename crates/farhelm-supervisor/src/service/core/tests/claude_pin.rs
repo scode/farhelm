@@ -86,6 +86,7 @@ async fn seed_pin_session(sup: &Arc<Supervisor>, id: &str, case: PinCase) {
         canonical_cwd: None,
         captured_conversation: Some("historical-claude".into()),
         generation: 0,
+        agent_instance: None,
         launch_scoped: false,
         conversation_source: None,
         capture_ownership_version: 0,

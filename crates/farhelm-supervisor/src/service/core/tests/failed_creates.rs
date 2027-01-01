@@ -976,11 +976,14 @@ async fn roll_back_unread_host(agent_adoption_gate: Option<BoundaryGate>, reason
     let tag = HostTag {
         session_id: id.clone(),
         created_ns: crate::hosts::tag::creation_stamp(),
-        role: HostRole::Agent { generation: 0 },
+        role: HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
     };
     let host = StandInAgentHost::unpinnable(&socket, tag.encode().unwrap());
     let launched = LaunchedHost::Direct(DirectHost {
-        handle: sup.start_direct_runtime(&id, 0, AgentKind::AntigravityAcp, &socket),
+        handle: sup.start_direct_runtime(&id, 0, None, AgentKind::AntigravityAcp, &socket),
         name,
         socket,
     });
@@ -1366,7 +1369,10 @@ impl LostStart {
             let tag = crate::hosts::tag::HostTag {
                 session_id: row.id.clone(),
                 created_ns: crate::hosts::tag::creation_stamp(),
-                role: crate::hosts::tag::HostRole::Agent { generation: 0 },
+                role: crate::hosts::tag::HostRole::Agent {
+                    generation: 0,
+                    agent_instance: None,
+                },
             };
             let (tag, agent) = (tag.encode().unwrap(), process.id());
             let host = match self.reading {
@@ -1669,6 +1675,7 @@ signal.pause()
         created_ns: crate::hosts::tag::creation_stamp(),
         role: HostRole::Agent {
             generation: row.generation,
+            agent_instance: None,
         },
     };
     // Neither pid in the wire sample identifies the peer. That authority

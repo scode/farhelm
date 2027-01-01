@@ -1391,6 +1391,7 @@ async fn with_stored_launch(sup: &Supervisor, id: &str, launch: SessionLaunch) {
         snapshot,
         canonical_cwd: entry.canonical_cwd.clone(),
         generation: entry.generation,
+        agent_instance: entry.agent_instance.clone(),
         scope: entry.scope.clone(),
     });
     sessions.insert(id.to_string(), replaced);

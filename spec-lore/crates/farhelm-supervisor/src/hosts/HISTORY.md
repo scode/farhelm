@@ -110,3 +110,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-26 (R-30NDZ, R-263MH): a tab's host already keeps its tag across supervisor restarts. The maintainer chose to
   keep the tab's number there too. A supervisor that only reads version 1 shows numbered tabs as unavailable but leaves
   them running. Agents still write version 1. Source is the approval of `shell-tab-numbers-guard-and-wording`.
+
+## Agent IDs
+
+- 2027-01-01 (R-30NDZ, R-263MH) A later launch than the one in a restored database can belong to a replacement agent.
+  The generation alone cannot tell the two agents apart. Version 3 puts the replacement's ID in the host's tag, so it
+  stays with the running agent even if the launch record is lost. The session's first agent still writes version 1.
+  Source is the design in plan `tell-agents-apart`.

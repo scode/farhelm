@@ -5701,6 +5701,7 @@ mod tests {
             .store
             .insert_session(
                 crate::store::StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -6081,6 +6082,7 @@ mod tests {
         sup.store
             .insert_session(
                 crate::store::StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -6182,6 +6184,7 @@ mod tests {
         sup.store
             .insert_session(
                 crate::store::StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -6334,6 +6337,7 @@ mod tests {
         sup.store
             .insert_session(
                 crate::store::StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -9877,6 +9881,7 @@ mod tests {
             .store
             .insert_session(
                 crate::store::StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -11777,6 +11782,7 @@ mod tests {
                 },
                 canonical_cwd: None,
                 generation: 0,
+                agent_instance: None,
                 scope: None,
             }),
         );
@@ -11988,6 +11994,7 @@ mod tests {
             },
             canonical_cwd: None,
             generation: 0,
+            agent_instance: None,
             scope: None,
         })
     }

@@ -181,7 +181,10 @@ async fn start(spec: &AgentScreen) -> anyhow::Result<HostTerminal> {
     let tag = HostTag {
         session_id: uuid::Uuid::new_v4().to_string(),
         created_ns: crate::hosts::tag::creation_stamp(),
-        role: HostRole::Agent { generation: 0 },
+        role: HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
     };
     let spawned = spawn_host(
         &own_host_program(&spec.farhelm_exe),

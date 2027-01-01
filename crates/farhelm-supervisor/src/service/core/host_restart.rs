@@ -315,6 +315,7 @@ impl Restart for TerminalRestart<'_> {
                 snapshot: entry.snapshot.clone(),
                 canonical_cwd: entry.canonical_cwd.clone(),
                 generation: entry.generation,
+                agent_instance: entry.agent_instance.clone(),
                 scope: entry.scope.clone(),
             });
         }
@@ -432,6 +433,7 @@ impl Restart for TerminalRestart<'_> {
                 &id,
                 &session_token,
                 generation,
+                claim.agent_instance.as_deref(),
                 argv,
                 // The phase picks a command launch's shell source to match
                 // `argv`: its resume command text, or its start command text
@@ -962,7 +964,7 @@ impl Supervisor {
             Some(host) => (
                 host.socket().file_name().map(ToOwned::to_owned),
                 match host.tag().map(|tag| &tag.role) {
-                    Some(crate::hosts::HostRole::Agent { generation }) => Some(*generation),
+                    Some(crate::hosts::HostRole::Agent { generation, .. }) => Some(*generation),
                     Some(crate::hosts::HostRole::Tab { .. }) | None => None,
                 },
             ),
@@ -1042,7 +1044,7 @@ impl Supervisor {
                     info,
                 } => match crate::hosts::HostTag::decode(&info.tag) {
                     Ok(tag) if tag.session_id == session_id => {
-                        if let crate::hosts::HostRole::Agent { generation } = tag.role {
+                        if let crate::hosts::HostRole::Agent { generation, .. } = tag.role {
                             settled.kept_later |= generation > entry.generation;
                         }
                         let (child, info) = crate::hosts::terminal::pin_child(&mut *connection)
@@ -1458,8 +1460,7 @@ impl Supervisor {
                             }) => match crate::hosts::HostTag::decode(&info.tag) {
                                 Ok(tag)
                                     if tag.session_id == id
-                                        && tag.role
-                                            == (crate::hosts::HostRole::Agent { generation }) =>
+                                        && matches!(tag.role, crate::hosts::HostRole::Agent { generation: found, .. } if found == generation) =>
                                 {
                                     Some((socket, connection))
                                 }
@@ -1754,7 +1755,10 @@ mod tests {
                 let tag = HostTag {
                     session_id: id.clone(),
                     created_ns: hosts::tag::creation_stamp(),
-                    role: HostRole::Agent { generation: 2 },
+                    role: HostRole::Agent {
+                        generation: 2,
+                        agent_instance: None,
+                    },
                 };
                 move || {
                     late.then(|| {
@@ -2166,7 +2170,10 @@ mod tests {
         let tag = HostTag {
             session_id: id.clone(),
             created_ns: crate::hosts::tag::creation_stamp(),
-            role: HostRole::Agent { generation },
+            role: HostRole::Agent {
+                generation,
+                agent_instance: None,
+            },
         };
         let replacement =
             StandInAgentHost::unpinnable(&agents.join(name.to_string()), tag.encode().unwrap());
@@ -2728,7 +2735,10 @@ mod tests {
         let tag = HostTag {
             session_id: id.clone(),
             created_ns: crate::hosts::tag::creation_stamp(),
-            role: HostRole::Agent { generation: 1 },
+            role: HostRole::Agent {
+                generation: 1,
+                agent_instance: None,
+            },
         }
         .encode()
         .unwrap();
@@ -2798,7 +2808,10 @@ mod tests {
         let tag = HostTag {
             session_id: id.clone(),
             created_ns: crate::hosts::tag::creation_stamp(),
-            role: HostRole::Agent { generation: 1 },
+            role: HostRole::Agent {
+                generation: 1,
+                agent_instance: None,
+            },
         };
         let host = start_test_host_at(&socket, tag.encode().unwrap(), false);
         host.kill_child();
@@ -2836,7 +2849,10 @@ mod tests {
             let tag = HostTag {
                 session_id: id.clone(),
                 created_ns: crate::hosts::tag::creation_stamp(),
-                role: HostRole::Agent { generation: 1 },
+                role: HostRole::Agent {
+                    generation: 1,
+                    agent_instance: None,
+                },
             };
             let host = start_test_host(TestHostSpec {
                 socket: Some(socket.clone()),
@@ -3284,7 +3300,10 @@ mod tests {
                 crate::hosts::HostTag {
                     session_id,
                     created_ns: 1,
-                    role: crate::hosts::HostRole::Agent { generation },
+                    role: crate::hosts::HostRole::Agent {
+                        generation,
+                        agent_instance: None,
+                    },
                 }
                 .encode()
                 .unwrap()
@@ -3298,11 +3317,23 @@ mod tests {
                 (Mismatch::Unreadable, Err(_)) => {}
                 (Mismatch::OtherGeneration, Ok(decoded)) => {
                     assert_eq!(decoded.session_id, id);
-                    assert_ne!(decoded.role, crate::hosts::HostRole::Agent { generation });
+                    assert_eq!(
+                        decoded.role,
+                        crate::hosts::HostRole::Agent {
+                            generation: generation + 1,
+                            agent_instance: None
+                        }
+                    );
                 }
                 (Mismatch::OtherSession, Ok(decoded)) => {
                     assert_ne!(decoded.session_id, id);
-                    assert_eq!(decoded.role, crate::hosts::HostRole::Agent { generation });
+                    assert_eq!(
+                        decoded.role,
+                        crate::hosts::HostRole::Agent {
+                            generation,
+                            agent_instance: None
+                        }
+                    );
                 }
                 (mismatch, decoded) => panic!("fixture: {mismatch:?} decoded as {decoded:?}"),
             }
@@ -3482,7 +3513,10 @@ mod tests {
         let tag = crate::hosts::HostTag {
             session_id: id.to_string(),
             created_ns: crate::hosts::tag::creation_stamp(),
-            role: crate::hosts::HostRole::Agent { generation },
+            role: crate::hosts::HostRole::Agent {
+                generation,
+                agent_instance: None,
+            },
         };
         let spawned = crate::hosts::spawn_host(
             &crate::hosts::test_program::unit_test_host_program(),
@@ -3528,7 +3562,13 @@ mod tests {
             .expect("the replacement reports itself");
         let tag = crate::hosts::HostTag::decode(&info.tag).expect("a readable tag");
         assert_eq!(tag.session_id, id);
-        assert_eq!(tag.role, crate::hosts::HostRole::Agent { generation });
+        assert_eq!(
+            tag.role,
+            crate::hosts::HostRole::Agent {
+                generation,
+                agent_instance: None
+            }
+        );
         connection.peer().expect("the host's process is known")
     }
 
@@ -3573,6 +3613,7 @@ mod tests {
         sup.store
             .insert_session(
                 crate::store::StoredSession {
+                    agent_instance: None,
                     id: id.to_string(),
                     title: id.to_string(),
                     created_at: 1,

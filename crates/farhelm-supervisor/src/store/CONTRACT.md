@@ -73,6 +73,8 @@ parts. The rules for changing the store itself are in this module's `INTERNALS.m
 
 **Session launches**
 
+- R-6F34G: Schema 48 stores the ID of the session's current agent, none for its first. A launch is that agent's only if
+  its host's tag carries the same ID or both have none (R-30NDZ).
 - R-HSF8C: For a `host` or `agent_host` row the address is that host's socket name, and an empty address means "launch
   not confirmed" for every kind, except on a row schema 42 rewrote from `tmux`, where it means no recorded terminal
   (R-4XKDA).
@@ -303,6 +305,19 @@ Schema 46 adds the nullable TEXT columns `dropped_conversation_id` and `podman_c
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_46_keeps_older_notifications_text_only,
 test:crates/farhelm-supervisor/src/store.rs::notification_ids_follow_the_warning_across_refresh_and_reopen
+
+### R-6F34G: The current agent across launches
+
+Schema 48 stores the ID of the session's current agent in `sessions.agent_instance` (nullable TEXT). NULL means the
+session's first agent. Create stores NULL, and existing rows get NULL since no earlier release could change a session's
+agent. Restart, its undo and moving the row to a later launch keep the value.
+
+A launch is the current agent's only if its host's tag (R-30NDZ) carries the same ID, or none where the session has
+none. The launch at which an agent began can't stand in for the ID. Once an older database and its launch files are
+restored, two agents can begin at the same generation.
+
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_48_keeps_a_restarted_session_on_its_first_agent,
+test:crates/farhelm-supervisor/src/store.rs::the_agent_id_survives_restart_undo_and_adoption, review
 
 ### R-HSF8C: An empty address means not confirmed
 

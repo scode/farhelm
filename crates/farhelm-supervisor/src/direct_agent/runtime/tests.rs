@@ -12544,7 +12544,10 @@ async fn host_with_journal(script: &str, checkpoint: Vec<u8>, journal_cap: u64) 
     let tag = HostTag {
         session_id: "session-1".to_string(),
         created_ns: crate::hosts::tag::creation_stamp(),
-        role: HostRole::Agent { generation: 1 },
+        role: HostRole::Agent {
+            generation: 1,
+            agent_instance: None,
+        },
     };
     let spawned = spawn_agent_host(
         &crate::hosts::test_program::unit_test_host_program(),
@@ -12648,7 +12651,10 @@ pub(crate) async fn agent_host_in(
     let tag = HostTag {
         session_id: session_id.to_string(),
         created_ns: crate::hosts::tag::creation_stamp(),
-        role: HostRole::Agent { generation },
+        role: HostRole::Agent {
+            generation,
+            agent_instance: None,
+        },
     };
     let tag = tag.encode().expect("a tag");
     agent_host_tagged_with(state_dir, tag, script, checkpoint).await
@@ -14086,7 +14092,10 @@ async fn a_connection_that_lasted_brings_the_reconnect_delay_back_to_its_start()
     let tag = HostTag {
         session_id: "session-1".to_string(),
         created_ns: crate::hosts::tag::creation_stamp(),
-        role: HostRole::Agent { generation: 1 },
+        role: HostRole::Agent {
+            generation: 1,
+            agent_instance: None,
+        },
     };
     let handle = DirectAgentHandle::start(RuntimeConfig {
         socket,
@@ -16467,7 +16476,10 @@ pub(crate) fn config_at(socket: std::path::PathBuf, known: KnownRun) -> RuntimeC
         tag: HostTag {
             session_id: "session-1".to_string(),
             created_ns: crate::hosts::tag::creation_stamp(),
-            role: HostRole::Agent { generation: 1 },
+            role: HostRole::Agent {
+                generation: 1,
+                agent_instance: None,
+            },
         },
         kind: AgentKind::AntigravityAcp,
         deadlines: ClientDeadlines::default(),

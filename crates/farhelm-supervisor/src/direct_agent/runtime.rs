@@ -5007,9 +5007,11 @@ pub(crate) struct RuntimeConfig {
     pub(crate) adoption_gate: Option<crate::service::BoundaryGate>,
     /// The agent host's socket.
     pub(crate) socket: PathBuf,
-    /// The tag the host must carry: its session, and the row's launch
-    /// generation or an earlier one ([`tag_is_adoptable`]). A host with
-    /// another is not this session's, and is left alone.
+    /// Expected session, launch generation and optional agent ID from the
+    /// session row. Adoption checks session and generation (allowing an
+    /// earlier generation after a failed Restart, [`tag_is_adoptable`]).
+    /// It leaves a mismatched host alone. The ID is carried but doesn't
+    /// yet affect that decision.
     pub(crate) tag: HostTag,
     /// The session's agent kind, which picks the driver.
     pub(crate) kind: farhelm_proto::AgentKind,
@@ -6829,9 +6831,14 @@ fn tag_is_adoptable(found: &HostTag, wanted: &HostTag) -> bool {
         return false;
     }
     match (&found.role, &wanted.role) {
-        (HostRole::Agent { generation: found }, HostRole::Agent { generation: wanted }) => {
-            found <= wanted
-        }
+        (
+            HostRole::Agent {
+                generation: found, ..
+            },
+            HostRole::Agent {
+                generation: wanted, ..
+            },
+        ) => found <= wanted,
         (HostRole::Agent { .. } | HostRole::Tab { .. }, _) => false,
     }
 }

@@ -1394,6 +1394,7 @@ mod tests {
             snapshot: entry.snapshot.clone(),
             canonical_cwd: entry.canonical_cwd.clone(),
             generation: entry.generation,
+            agent_instance: entry.agent_instance.clone(),
             scope: entry.scope.clone(),
         }
     }

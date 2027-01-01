@@ -96,7 +96,10 @@ async fn a_scan_of_real_hosts_finds_them_by_their_tags() {
         HostTag {
             session_id: SESSION.into(),
             created_ns: 1,
-            role: HostRole::Agent { generation: 3 },
+            role: HostRole::Agent {
+                generation: 3,
+                agent_instance: None,
+            },
         },
     )
     .await;
@@ -116,7 +119,10 @@ async fn a_scan_of_real_hosts_finds_them_by_their_tags() {
         HostTag {
             session_id: "another session".into(),
             created_ns: 1,
-            role: HostRole::Agent { generation: 1 },
+            role: HostRole::Agent {
+                generation: 1,
+                agent_instance: None,
+            },
         },
     )
     .await;
@@ -126,7 +132,10 @@ async fn a_scan_of_real_hosts_finds_them_by_their_tags() {
         HostTag {
             session_id: "killed session".into(),
             created_ns: 1,
-            role: HostRole::Agent { generation: 1 },
+            role: HostRole::Agent {
+                generation: 1,
+                agent_instance: None,
+            },
         },
     )
     .await;
@@ -280,7 +289,10 @@ async fn an_agent_host_is_never_seen_by_the_terminal_host_registry() {
         HostTag {
             session_id: SESSION.into(),
             created_ns: 1,
-            role: HostRole::Agent { generation: 1 },
+            role: HostRole::Agent {
+                generation: 1,
+                agent_instance: None,
+            },
         },
     )
     .await;

@@ -504,7 +504,7 @@ impl GridStream {
         // A failed Restart can leave the old terminal in place. The host's
         // tag identifies the run whose screen we're sending (R-M37BD).
         let agent_generation = match self.host.tag().map(|tag| &tag.role) {
-            Some(HostRole::Agent { generation }) => Some(*generation),
+            Some(HostRole::Agent { generation, .. }) => Some(*generation),
             Some(HostRole::Tab { .. }) | None => None,
         };
         self.send(GridOutput::Hello {

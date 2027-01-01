@@ -616,7 +616,8 @@ impl HostRegistry {
     ///
     /// `Ok(None)` when no live host claims it, which proves nothing about
     /// unavailable hosts ([`Self::is_complete`]). Several claiming it is an
-    /// error the caller resolves.
+    /// error even if they name different agents. The caller checks the
+    /// agent ID only once it has a unique claim (R-SS40A).
     pub fn agent(
         &self,
         session_id: &str,
@@ -625,7 +626,12 @@ impl HostRegistry {
         let claims: Vec<&LiveHost> = self
             .of_session(session_id)
             .into_iter()
-            .filter(|host| host.tag.role == HostRole::Agent { generation })
+            .filter(|host| {
+                matches!(
+                    host.tag.role,
+                    HostRole::Agent { generation: claimed, .. } if claimed == generation
+                )
+            })
             .collect();
         match claims.as_slice() {
             [] => Ok(None),

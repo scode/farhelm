@@ -143,6 +143,7 @@ pub(crate) fn host_row(id: &str, socket: &Path) -> StoredSession {
         canonical_cwd: None,
         captured_conversation: None,
         generation: 0,
+        agent_instance: None,
         launch_scoped: false,
     }
 }
@@ -2950,7 +2951,10 @@ fn agent_tag_at(session_id: &str, generation: i64) -> Vec<u8> {
     crate::hosts::HostTag {
         session_id: session_id.to_string(),
         created_ns: 1,
-        role: crate::hosts::HostRole::Agent { generation },
+        role: crate::hosts::HostRole::Agent {
+            generation,
+            agent_instance: None,
+        },
     }
     .encode()
     .expect("encode the tag")
@@ -3679,6 +3683,7 @@ fn with_terminal(entry: &SessionEntry, terminal: Option<HostTerminal>) -> Sessio
         snapshot: entry.snapshot.clone(),
         canonical_cwd: entry.canonical_cwd.clone(),
         generation: entry.generation,
+        agent_instance: entry.agent_instance.clone(),
         scope: entry.scope.clone(),
     }
 }
@@ -3815,7 +3820,10 @@ fn discoverable_host(state: &StateDir, id: &str, spec: TestHostSpec) -> (TestHos
     let tag = crate::hosts::HostTag {
         session_id: id.to_string(),
         created_ns: crate::hosts::tag::creation_stamp(),
-        role: crate::hosts::HostRole::Agent { generation: 0 },
+        role: crate::hosts::HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
     }
     .encode()
     .expect("a tag");
@@ -8564,6 +8572,7 @@ async fn host_session_with(
                 snapshot: entry.snapshot.clone(),
                 canonical_cwd: entry.canonical_cwd.clone(),
                 generation: entry.generation,
+                agent_instance: entry.agent_instance.clone(),
                 scope: entry.scope.clone(),
             }),
         );
@@ -8914,7 +8923,10 @@ async fn host_agent_with_an_earlier_start(
         crate::hosts::HostTag {
             session_id: id.clone(),
             created_ns: 1,
-            role: crate::hosts::HostRole::Agent { generation },
+            role: crate::hosts::HostRole::Agent {
+                generation,
+                agent_instance: None,
+            },
         }
         .encode()
         .expect("a tag")
@@ -8953,6 +8965,7 @@ async fn host_agent_with_an_earlier_start(
             snapshot: entry.snapshot.clone(),
             canonical_cwd: entry.canonical_cwd.clone(),
             generation: entry.generation,
+            agent_instance: entry.agent_instance.clone(),
             scope: entry.scope.clone(),
         });
         {
@@ -9406,6 +9419,154 @@ fn make_resumable(row: &mut StoredSession) {
         *agent_kind = AgentKind::Claude;
         *resume_template = Some(vec!["agent".into(), "{conversation}".into()]);
     }
+}
+
+/// A real terminal host with no supervisor connected. Keep both process
+/// identities so a refusal that killed the child but kept the host fails too.
+/// A second connection to check would take the host away from a reload.
+#[cfg(target_os = "linux")]
+struct AgentTerminal {
+    socket: PathBuf,
+    host: crate::hosts::HostProcess,
+    child: Option<crate::hosts::ProcessRoot>,
+}
+
+#[cfg(target_os = "linux")]
+impl AgentTerminal {
+    /// Make the state a restored database can meet. No production operation
+    /// changes agents yet, so give the host its ID directly. The caller
+    /// decides whether the launch record survived the restore too.
+    async fn start(state: &StateDir, generation: i64, agent: &str, exited: bool) -> Self {
+        use crate::hosts;
+        let tag = hosts::HostTag {
+            session_id: "s1".into(),
+            created_ns: 1,
+            role: hosts::HostRole::Agent {
+                generation,
+                agent_instance: Some(agent.into()),
+            },
+        };
+        let child = hosts::ChildSpec {
+            argv: if exited {
+                vec!["/bin/true".into()]
+            } else {
+                vec!["/bin/sleep".into(), "600".into()]
+            },
+            cwd: state.path().into(),
+            env: Vec::new(),
+            size: terminal_host::protocol::Size { cols: 80, rows: 24 },
+            journal_cap: hosts::DEFAULT_JOURNAL_CAP,
+            initial_snapshot: None,
+        };
+        let socket = hosts::spawn_host(
+            &hosts::test_program::unit_test_host_program(),
+            state.path(),
+            child,
+            &tag,
+        )
+        .await
+        .unwrap()
+        .socket;
+        let terminal = HostTerminal::adopt(&socket, hosts::Adoption::Recovered, Default::default())
+            .await
+            .unwrap();
+        assert_eq!(terminal.tag(), Some(&tag));
+        let host = terminal.adopted_process().unwrap();
+        let child = if exited {
+            wait_for_host_exit(&terminal, "the later agent").await;
+            None
+        } else {
+            Some(terminal.live_root().unwrap().expect("live agent"))
+        };
+        terminal.abort();
+        wait_until_ended(&terminal).await;
+        let started = Self {
+            socket,
+            host,
+            child,
+        };
+        started.assert_running(true);
+        started
+    }
+
+    /// Only a host that originally reported a running child owes a child
+    /// liveness check. An exited agent's host still owns its history.
+    fn assert_running(&self, running: bool) {
+        assert_eq!(self.host.is_running(), Ok(running), "{:?}", self.socket);
+        if let Some(child) = self.child {
+            assert_eq!(child.recheck().unwrap().is_some(), running, "{child:?}");
+        }
+    }
+}
+
+/// Losing the later host leaves the backup's outcome in force. Its record
+/// still consumes a launch number. Neither a failed Restart nor retrying
+/// it can change which agent the session and the next host belong to.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn terminal_restart_keeps_the_agent_across_undo() {
+    let state = StateDir::new();
+    let mut row = host_row("s1", &socket_in_state(&state));
+    make_resumable(&mut row);
+    row.agent_instance = Some("saved".into());
+    row.generation = 1;
+    row.outcome = LastOutcome::Exited {
+        exit_code: Some(7),
+        annotation: None,
+    };
+    let stored = store_row(&state, row).await;
+    let later = AgentTerminal::start(&state, 2, "other", true).await;
+    record_s1_at(&state, 2, &later.socket, ended_starter());
+    let terminal = adopt_exited_launch_host(&later.socket, "the later host").await;
+    assert!(terminal.shutdown().await.unwrap().ended);
+    later.assert_running(false);
+    let mut seams = scopeless_seams();
+    let collision = obstruct_next_spec(&mut seams);
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        long_lived_launcher(&state),
+        SupervisorTimeouts::default(),
+        seams,
+    )
+    .await
+    .unwrap();
+    let entry = sup.sessions.lock().await["s1"].clone();
+    let info = crate::service::status::entry_info(&entry);
+    assert_eq!(info.status, SessionStatus::Exited { exit_code: Some(7) });
+    assert_eq!(sup.store.session("s1").await.unwrap(), Some(stored.clone()));
+    *collision.lock().unwrap() = Some(crate::launch::spec_path_for_launch(state.path(), "s1", 3));
+    let error = sup
+        .restart_session("s1", true, None, None)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("publishing this restart's launch spec"),
+        "{error:#}"
+    );
+    let restored = sup.store.session("s1").await.unwrap().unwrap();
+    assert_eq!(restored.generation, 3);
+    assert_eq!(restored.outcome, stored.outcome);
+    assert_eq!(restored.agent_instance, stored.agent_instance);
+    assert_eq!(
+        sup.sessions.lock().await["s1"].agent_instance,
+        stored.agent_instance
+    );
+
+    sup.restart_session("s1", true, None, None).await.unwrap();
+    let restarted = sup.store.session("s1").await.unwrap().unwrap();
+    assert_eq!(restarted.generation, 4);
+    assert_eq!(restarted.agent_instance, stored.agent_instance);
+    let entry = sup.sessions.lock().await["s1"].clone();
+    assert_eq!(entry.agent_instance, stored.agent_instance);
+    let terminal = entry.terminal.as_ref().unwrap();
+    assert_eq!(terminal.recorded_address(), restarted.terminal_address);
+    assert_eq!(
+        terminal.tag().unwrap().role,
+        crate::hosts::HostRole::Agent {
+            generation: 4,
+            agent_instance: Some("saved".into())
+        }
+    );
 }
 
 /// A terminal session restarted after its database's backup was taken, whose
@@ -10825,7 +10986,10 @@ async fn a_superseded_host_ends_even_when_launch_records_cannot_be_listed() {
     let tag = hosts::HostTag {
         session_id: "s1".into(),
         created_ns: 1,
-        role: hosts::HostRole::Agent { generation: 0 },
+        role: hosts::HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
     };
     hosts::start_host(
         &hosts::test_program::unit_test_host_program(),

@@ -3867,7 +3867,10 @@ async fn start_tagged_agent_host(state: &Path, session_id: &str) -> PathBuf {
     let tag = farhelm_supervisor::hosts::HostTag {
         session_id: session_id.to_string(),
         created_ns: farhelm_supervisor::hosts::tag::creation_stamp(),
-        role: farhelm_supervisor::hosts::HostRole::Agent { generation: 0 },
+        role: farhelm_supervisor::hosts::HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
     };
     farhelm_supervisor::hosts::spawn_agent_host(
         Path::new(farhelm_bin()),
@@ -3977,7 +3980,10 @@ async fn an_upgrade_keeps_untagged_hosts_missing_from_a_restored_database() {
     let terminal_orphan = crate::host_reclaim::start_tagged_host(
         state,
         &uuid::Uuid::new_v4().to_string(),
-        farhelm_supervisor::hosts::HostRole::Agent { generation: 0 },
+        farhelm_supervisor::hosts::HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
     )
     .await;
     let agent_orphan = start_tagged_agent_host(state, &uuid::Uuid::new_v4().to_string()).await;

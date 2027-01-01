@@ -131,7 +131,10 @@ async fn uninstall_stop_ends_a_live_terminal_host() {
         &farhelm_supervisor::hosts::HostTag {
             session_id: "0f8e2b9c-4c1d-4e7a-9a53-7d2f61c0b8e4".into(),
             created_ns: farhelm_supervisor::hosts::tag::creation_stamp(),
-            role: farhelm_supervisor::hosts::HostRole::Agent { generation: 1 },
+            role: farhelm_supervisor::hosts::HostRole::Agent {
+                generation: 1,
+                agent_instance: None,
+            },
         },
     )
     .await

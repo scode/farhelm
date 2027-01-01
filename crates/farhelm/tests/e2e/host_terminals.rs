@@ -105,8 +105,16 @@ async fn start_host(h: &Harness, session_id: &str, role: HostRole, script: &str)
 /// Start a host running `script`, tagged as `session_id`'s agent, and make
 /// it the session's agent terminal.
 async fn install_host(h: &Harness, session_id: &str, script: &str) -> Installed {
-    let Started { socket, pid } =
-        start_host(h, session_id, HostRole::Agent { generation: 0 }, script).await;
+    let Started { socket, pid } = start_host(
+        h,
+        session_id,
+        HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
+        script,
+    )
+    .await;
     let host = h
         .sup
         .install_host_agent_for_test(session_id, &socket)
@@ -965,7 +973,10 @@ async fn delete_ends_another_generations_recorded_host_and_no_other_sessions() {
     let leftover = start_host(
         &h,
         &session.id,
-        HostRole::Agent { generation: 3 },
+        HostRole::Agent {
+            generation: 3,
+            agent_instance: None,
+        },
         &hangup_immune_tree_script(work.path()),
     )
     .await;
@@ -975,7 +986,10 @@ async fn delete_ends_another_generations_recorded_host_and_no_other_sessions() {
     let other = start_host(
         &h,
         &other_session,
-        HostRole::Agent { generation: 0 },
+        HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
         "sleep 1000",
     )
     .await;
@@ -1026,7 +1040,10 @@ async fn a_stopped_recorded_host_is_guarded_and_then_signalled() {
     let leftover = start_host(
         &h,
         &session.id,
-        HostRole::Agent { generation: 2 },
+        HostRole::Agent {
+            generation: 2,
+            agent_instance: None,
+        },
         "sleep 1000",
     )
     .await;
@@ -1111,7 +1128,10 @@ async fn delete_after_socket_replacement(guard: farhelm_proto::DeleteGuard) {
     let replacement = start_host(
         &h,
         &other_session,
-        HostRole::Agent { generation: 0 },
+        HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
         "sleep 1000",
     )
     .await;

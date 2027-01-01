@@ -2331,6 +2331,7 @@ mod tests {
                 snapshot: entry.snapshot.clone(),
                 canonical_cwd: entry.canonical_cwd.clone(),
                 generation: entry.generation,
+                agent_instance: entry.agent_instance.clone(),
                 scope: entry.scope.clone(),
             };
             assert!(
@@ -2480,7 +2481,10 @@ mod tests {
         let tag = crate::hosts::HostTag {
             session_id: id.to_string(),
             created_ns: crate::hosts::tag::creation_stamp(),
-            role: crate::hosts::HostRole::Agent { generation: 0 },
+            role: crate::hosts::HostRole::Agent {
+                generation: 0,
+                agent_instance: None,
+            },
         };
         let spawned = crate::hosts::spawn_host(
             &crate::hosts::test_program::unit_test_host_program(),
@@ -2578,6 +2582,7 @@ mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -2638,6 +2643,7 @@ mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -2893,6 +2899,7 @@ mod tests {
             snapshot: entry.snapshot.clone(),
             canonical_cwd: entry.canonical_cwd.clone(),
             generation: entry.generation,
+            agent_instance: entry.agent_instance.clone(),
             scope: entry.scope.clone(),
         })
     }
@@ -5515,6 +5522,7 @@ mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,

@@ -54,7 +54,10 @@ fn agent_tag() -> HostTag {
     HostTag {
         session_id: "0f8e2b9c-4c1d-4e7a-9a53-7d2f61c0b8e4".into(),
         created_ns: farhelm_supervisor::hosts::tag::creation_stamp(),
-        role: HostRole::Agent { generation: 3 },
+        role: HostRole::Agent {
+            generation: 3,
+            agent_instance: None,
+        },
     }
 }
 
@@ -290,7 +293,13 @@ async fn a_client_takes_over_and_knows_its_host() {
     assert_eq!(info.child_exit, None);
     assert_eq!(info.initial_size, Size { cols: 80, rows: 24 });
     let tag = HostTag::decode(&info.tag).expect("the tag the spawn gave");
-    assert_eq!(tag.role, HostRole::Agent { generation: 3 });
+    assert_eq!(
+        tag.role,
+        HostRole::Agent {
+            generation: 3,
+            agent_instance: None
+        }
+    );
     first.start_read(Position::default()).await.unwrap();
 
     let mut second = host.connect().await;

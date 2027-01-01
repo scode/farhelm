@@ -2516,6 +2516,7 @@ mod tests {
                     canonical_cwd: canonical.map(|path| path.display().to_string()),
                     captured_conversation: None,
                     generation: 0,
+                    agent_instance: None,
                     launch_scoped: false,
                     launch_hooked: false,
                     handoff_marker_expected: false,

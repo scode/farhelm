@@ -982,7 +982,7 @@ pub(super) async fn attribute_host_rows(
                 &host.tag.role,
                 generations.get(host.tag.session_id.as_str()),
             ) {
-                (HostRole::Agent { generation }, Some(current)) => generation < current,
+                (HostRole::Agent { generation, .. }, Some(current)) => generation < current,
                 (HostRole::Agent { .. } | HostRole::Tab { .. }, _) => false,
             }
         })
@@ -1117,7 +1117,7 @@ async fn live_without_records(
     if matches!(row.outcome, LastOutcome::Error { .. })
         || registry.live().iter().any(|h| {
             h.tag.session_id == row.id
-                && matches!(h.tag.role, HostRole::Agent{generation} if generation>row.generation)
+                && matches!(h.tag.role, HostRole::Agent { generation, .. } if generation > row.generation)
         })
     {
         return None;
@@ -1181,7 +1181,7 @@ async fn later_launch(
                 .live()
                 .iter()
                 .filter_map(|host| match host.tag.role {
-                    HostRole::Agent { generation } if host.tag.session_id == row.id => {
+                    HostRole::Agent { generation, .. } if host.tag.session_id == row.id => {
                         Some(generation)
                     }
                     HostRole::Agent { .. } | HostRole::Tab { .. } => None,
@@ -1435,7 +1435,7 @@ async fn newest_recorded_earlier(
         match registry.by_name(&name) {
             Some(NamedHost::Live(host))
                 if host.tag.session_id == row.id
-                    && host.tag.role == (HostRole::Agent { generation }) =>
+                    && matches!(host.tag.role, HostRole::Agent { generation: found, .. } if found == generation) =>
             {
                 return Some(name);
             }
@@ -1451,7 +1451,9 @@ async fn newest_recorded_earlier(
 fn earlier_agent_of(tag: &HostTag, session_id: &str, generation: i64) -> bool {
     tag.session_id == session_id
         && match tag.role {
-            HostRole::Agent { generation: tagged } => tagged < generation,
+            HostRole::Agent {
+                generation: tagged, ..
+            } => tagged < generation,
             HostRole::Tab { .. } => false,
         }
 }
@@ -1517,7 +1519,7 @@ pub(super) async fn end_superseded_hosts(
         if !superseded(&host.tag, &host.name, row.as_ref()) {
             continue;
         }
-        let HostRole::Agent { generation } = host.tag.role else {
+        let HostRole::Agent { generation, .. } = host.tag.role else {
             continue;
         };
         let session_id = host.tag.session_id.clone();
@@ -2260,6 +2262,7 @@ impl Supervisor {
                     snapshot: current.snapshot.clone(),
                     canonical_cwd: current.canonical_cwd.clone(),
                     generation: current.generation,
+                    agent_instance: current.agent_instance.clone(),
                     scope: current.scope.clone(),
                 });
                 sessions.insert(id.to_string(), Arc::clone(&replacement));
@@ -2342,7 +2345,10 @@ mod tests {
         HostTag {
             session_id: session.to_string(),
             created_ns: 1,
-            role: HostRole::Agent { generation },
+            role: HostRole::Agent {
+                generation,
+                agent_instance: None,
+            },
         }
     }
 

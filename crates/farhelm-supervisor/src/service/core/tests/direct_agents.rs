@@ -2736,6 +2736,7 @@ async fn codex_direct_refuses_a_managed_endpoint_before_stopping() {
                 "new",
                 "credential",
                 0,
+                None,
                 launch.start_argv().unwrap(),
                 ShellSource::of(launch, crate::agent_kind::LaunchPhase::Start),
                 &entry.snapshot,
@@ -2837,6 +2838,7 @@ pub(super) fn direct_row(id: &str, generation: i64) -> crate::store::StoredSessi
         outcome: LastOutcome::Launching,
         captured_conversation: None,
         generation,
+        agent_instance: None,
         launch_scoped: true,
         launch_boot_ended: false,
         failed_before_host: false,
@@ -2960,7 +2962,8 @@ async fn a_codex_opening_waits_for_withdrawal_even_after_adoption() {
     row.conversation_source = Some("hook".into());
     sup.store.insert_session(row, None).await.unwrap();
     let locks = &sup.capture_locks;
-    let start = || sup.start_direct_runtime(id, 1, AgentKind::CodexDirect, &host.config.socket);
+    let start =
+        || sup.start_direct_runtime(id, 1, None, AgentKind::CodexDirect, &host.config.socket);
     let first = start();
     let holder = locks.claim(id).await;
     let before = locks.claims_for_test(id);
@@ -5127,7 +5130,10 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
         .encode()
         .expect("a tag")
     };
-    let agent = |generation| HostRole::Agent { generation };
+    let agent = |generation| HostRole::Agent {
+        generation,
+        agent_instance: None,
+    };
     let wanted = HostTag {
         session_id: session.to_string(),
         created_ns: 2,
@@ -6712,7 +6718,10 @@ async fn check_failed_start_with_a_running_agent(outcome: NewHost) {
     let tag = HostTag {
         session_id: stored.id.clone(),
         created_ns: crate::hosts::tag::creation_stamp(),
-        role: crate::hosts::HostRole::Agent { generation: 2 },
+        role: crate::hosts::HostRole::Agent {
+            generation: 2,
+            agent_instance: None,
+        },
     }
     .encode()
     .expect("a tag");
@@ -9994,7 +10003,15 @@ async fn a_reload_adopts_an_unconfirmed_launch_without_repeating_its_prompt() {
     let socket = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(Some("hello"))).await;
     // The crashed supervisor's runtime: it sends the first prompt and sees
     // it answered, then goes away without the row ever being confirmed.
-    let first = start_reloaded_runtime(&id, 0, AgentKind::AntigravityAcp, &socket, None, false);
+    let first = start_reloaded_runtime(
+        &id,
+        0,
+        None,
+        AgentKind::AntigravityAcp,
+        &socket,
+        None,
+        false,
+    );
     until_caught_up(&first, "the first prompt's answer").await;
     let answered = first.carried_run().transcript;
     assert_eq!(prompts_in(&answered), 1, "premise: {answered:?}");
@@ -10898,7 +10915,8 @@ async fn latched_unconfirmed_host(state: &StateDir, id: &str, working: bool) -> 
         FLIP_AGENT.to_string()
     };
     let socket = agent_host_in(state.path(), id, 0, &script, launch(Some("flip"))).await;
-    let first = start_reloaded_runtime(id, 0, AgentKind::AntigravityAcp, &socket, None, false);
+    let first =
+        start_reloaded_runtime(id, 0, None, AgentKind::AntigravityAcp, &socket, None, false);
     until(&first, "the flip's turn to end, latched", |status| {
         status.session_status() == SessionStatus::Idle
             && status.core.as_ref().is_some_and(|core| core.yolo_latched)
@@ -11989,7 +12007,10 @@ async fn delete_checks_only_the_socket_directories_it_needs() {
     let tag = HostTag {
         session_id: "s1".into(),
         created_ns: 1,
-        role: HostRole::Agent { generation: 0 },
+        role: HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
     }
     .encode()
     .unwrap();
@@ -13000,7 +13021,10 @@ async fn a_failed_runs_delete_names_the_host_no_delete_ends() {
         HostTag {
             session_id: session_id.to_string(),
             created_ns: crate::hosts::tag::creation_stamp(),
-            role: HostRole::Agent { generation: 1 },
+            role: HostRole::Agent {
+                generation: 1,
+                agent_instance: None,
+            },
         }
         .encode()
         .expect("a tag")
@@ -15860,7 +15884,10 @@ async fn an_old_host_that_hangs_up_refuses_the_restart_for_now() {
     let tag = HostTag {
         session_id: id.clone(),
         created_ns: crate::hosts::tag::creation_stamp(),
-        role: HostRole::Agent { generation: 1 },
+        role: HostRole::Agent {
+            generation: 1,
+            agent_instance: None,
+        },
     }
     .encode()
     .expect("a tag");
@@ -15987,7 +16014,10 @@ async fn a_restart_that_cannot_check_an_old_process_offers_only_retry() {
     let tag = HostTag {
         session_id: left.id.clone(),
         created_ns: crate::hosts::tag::creation_stamp(),
-        role: HostRole::Agent { generation: 1 },
+        role: HostRole::Agent {
+            generation: 1,
+            agent_instance: None,
+        },
     }
     .encode()
     .unwrap();
@@ -16548,6 +16578,134 @@ fn confirmed_direct_row(id: &str, socket: &Path) -> crate::store::StoredSession 
     row
 }
 
+/// A real agent host for a session that has already changed agents. No
+/// production path creates such a session yet. Check what the host reports
+/// before a runtime takes the socket (asking again would displace it).
+#[cfg(target_os = "linux")]
+async fn chat_host_for_agent(
+    state: &StateDir,
+    id: &str,
+    generation: i64,
+    instance: &str,
+    script: &str,
+    checkpoint: Vec<u8>,
+) -> PathBuf {
+    use crate::direct_agent::runtime::tests::{agent_host_info, agent_host_tagged_with};
+    use crate::hosts::tag::{HostRole, HostTag, creation_stamp};
+    let tag = HostTag {
+        session_id: id.into(),
+        created_ns: creation_stamp(),
+        role: HostRole::Agent {
+            generation,
+            agent_instance: Some(instance.into()),
+        },
+    };
+    let socket =
+        agent_host_tagged_with(state.path(), tag.encode().unwrap(), script, checkpoint).await;
+    assert_eq!(
+        HostTag::decode(&agent_host_info(&socket).await.tag).unwrap(),
+        tag
+    );
+    socket
+}
+
+/// A gone replacement cannot block the restored agent. Fail its first
+/// Restart after claiming the next generation so the old tag has to work
+/// under a higher one, then check the tag the successful retry wrote.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_chat_restart_keeps_the_agent_instance_through_undo() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::{agent_host_ended, agent_host_info};
+    use crate::hosts::tag::{HostRole, HostTag};
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let own = chat_host_for_agent(&state, &id, 1, "current", SH_AGENT, launch(None)).await;
+    let later = chat_host_for_agent(&state, &id, 2, "other", SH_AGENT, launch(None)).await;
+    write_agent_launch_record(&state, &id, 1, &own);
+    let later_record = write_agent_launch_record(&state, &id, 2, &later);
+    let mut row = confirmed_direct_row(&id, &own);
+    row.generation = 1;
+    row.agent_instance = Some("current".into());
+    row.captured_conversation = Some("s1".into());
+    {
+        let sup = restarted_supervisor(&state).await;
+        sup.end_agent_host(&later, &id).await.unwrap();
+        sup.store.insert_session(row, None).await.unwrap();
+    }
+    assert!(agent_host_ended(&later).await && later_record.exists());
+    let broken = state.path().join("broken");
+    let programs = breakable_programs(&state, &broken);
+    let (sup, _) = restarting_supervisor(&state, programs, FaultHooks::default()).await;
+    let initial = published_runtime(&sup, &id).await;
+    assert_eq!(initial.socket(), own);
+    until_caught_up(&initial, "the restored agent").await;
+    assert_eq!(sup.store.session(&id).await.unwrap().unwrap().generation, 1);
+
+    std::fs::write(&broken, "").unwrap();
+    let failure = sup
+        .restart_session(&id, true, None, None)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{failure:#}").contains("starting the session's agent process"),
+        "{failure:#}"
+    );
+    let undone = sup.store.session(&id).await.unwrap().unwrap();
+    assert_eq!(undone.generation, 3);
+    assert_eq!(undone.agent_instance.as_deref(), Some("current"));
+    assert_eq!(
+        sup.sessions.lock().await[&id].agent_instance,
+        undone.agent_instance
+    );
+    assert_eq!(
+        undone.terminal_address,
+        own.file_name().unwrap().to_str().unwrap()
+    );
+    let reopened = published_runtime(&sup, &id).await;
+    assert_eq!(reopened.socket(), own);
+    until(
+        &reopened,
+        "the previous host to report its child's exit",
+        |status| {
+            status.link == Link::Connected
+                && status.core.as_ref().is_some_and(|core| core.exit.is_some())
+        },
+    )
+    .await;
+
+    std::fs::remove_file(&broken).unwrap();
+    sup.restart_session(&id, true, None, None)
+        .await
+        .expect("retry");
+    let next = published_runtime(&sup, &id).await;
+    until_caught_up(&next, "the new chat").await;
+    let row = sup.store.session(&id).await.unwrap().unwrap();
+    assert_eq!(row.generation, 4);
+    assert_eq!(row.agent_instance, undone.agent_instance);
+    assert_eq!(
+        sup.sessions.lock().await[&id].agent_instance,
+        row.agent_instance
+    );
+    assert!(agent_host_ended(&own).await);
+    next.close();
+    until(&next, "the runtime to release the host", |status| {
+        matches!(status.link, Link::Closed { .. })
+    })
+    .await;
+    let tag = HostTag::decode(&agent_host_info(next.socket()).await.tag).unwrap();
+    assert_eq!(tag.session_id, id);
+    assert_eq!(
+        tag.role,
+        HostRole::Agent {
+            generation: row.generation,
+            agent_instance: row.agent_instance
+        }
+    );
+    sup.end_agent_host(next.socket(), &id).await.unwrap();
+}
+
 /// A later host can go quiet between verification and the first state. Its launch
 /// already invalidates the backup's Exited, even through the second reload. Only
 /// the runtime should have to reconnect (R-N0Z5E).
@@ -16963,7 +17121,15 @@ async fn a_reload_finds_a_direct_agent_restarted_after_the_backup() {
         let state = StateDir::new();
         row.captured_conversation = Some("s1".into());
         let socket = agent_host_in(state.path(), &id, 1, SH_AGENT, launch(Some("hello"))).await;
-        let first = start_reloaded_runtime(&id, 1, AgentKind::AntigravityAcp, &socket, None, false);
+        let first = start_reloaded_runtime(
+            &id,
+            1,
+            None,
+            AgentKind::AntigravityAcp,
+            &socket,
+            None,
+            false,
+        );
         until_caught_up(&first, "the first prompt's answer").await;
         let answered = first.carried_run().transcript;
         assert_eq!(prompts_in(&answered), 1, "premise: {answered:?}");

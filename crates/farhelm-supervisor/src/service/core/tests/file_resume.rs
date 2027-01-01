@@ -282,6 +282,7 @@ async fn pi_report_before_publication_and_missing_file_refresh_the_offer() {
                 canonical_cwd: None,
                 captured_conversation: None,
                 generation: 0,
+                agent_instance: None,
                 launch_scoped: false,
                 conversation_source: None,
                 capture_ownership_version: 0,

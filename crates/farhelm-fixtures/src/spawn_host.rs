@@ -52,7 +52,10 @@ pub fn run(farhelm: &Path, state_dir: &Path) -> Result<()> {
         let tag = HostTag {
             session_id: FIXTURE_SESSION_ID.into(),
             created_ns: farhelm_supervisor::hosts::tag::creation_stamp(),
-            role: HostRole::Agent { generation: 1 },
+            role: HostRole::Agent {
+                generation: 1,
+                agent_instance: None,
+            },
         };
         let spawned = spawn_host(farhelm, state_dir, child, &tag)
             .await

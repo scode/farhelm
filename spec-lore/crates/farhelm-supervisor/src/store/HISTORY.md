@@ -156,3 +156,9 @@ retired: R-BB46B
 - 2026-12-27 (R-ZRWZT) A metadata-only read can confirm a switch even when Codex sends no settings update. Ordering that
   reply by its own output offset preserves the replay guard without changing schema 43. See plan
   `codex-model-confirm-and-notices`.
+
+## The agent across launches
+
+- 2027-01-01 (R-6F34G): schema 48 gives the session's current agent a separate ID. Restoring an older database and
+  launch files can reuse a launch number while a host from after the backup still runs. Every existing session has its
+  first agent, so NULL matches what its host already carries. Source: plan `tell-agents-apart`.

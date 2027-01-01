@@ -52,6 +52,7 @@ async fn prepare_grok(
                 conversation_source: captured.map(|_| "hook".into()),
                 capture_ownership_version: i64::from(captured.is_some()),
                 generation: 0,
+                agent_instance: None,
                 launch_scoped: false,
                 omp_reporter_asset: None,
                 omp_launch_program: None,

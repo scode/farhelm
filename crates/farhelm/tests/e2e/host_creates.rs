@@ -2807,7 +2807,10 @@ async fn delete_ends_an_encoding_runtimes_host_by_its_process_after_a_rename() {
         &farhelm_supervisor::hosts::HostTag {
             session_id: other_session.clone(),
             created_ns: farhelm_supervisor::hosts::tag::creation_stamp(),
-            role: farhelm_supervisor::hosts::HostRole::Agent { generation: 0 },
+            role: farhelm_supervisor::hosts::HostRole::Agent {
+                generation: 0,
+                agent_instance: None,
+            },
         },
     )
     .await

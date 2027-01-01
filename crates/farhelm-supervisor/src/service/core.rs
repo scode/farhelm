@@ -3920,6 +3920,7 @@ fn renamed_entry(entry: &SessionEntry, title: String) -> Arc<SessionEntry> {
         snapshot: entry.snapshot.clone(),
         canonical_cwd: entry.canonical_cwd.clone(),
         generation: entry.generation,
+        agent_instance: entry.agent_instance.clone(),
         scope: entry.scope.clone(),
     })
 }
@@ -4114,6 +4115,7 @@ fn relaunched_entry_with(
         snapshot,
         canonical_cwd: entry.canonical_cwd.clone(),
         generation,
+        agent_instance: entry.agent_instance.clone(),
         scope,
     })
 }
@@ -5128,6 +5130,11 @@ pub(crate) struct SessionEntry {
     /// writes the value wants. Decide which of the two kinds a new field
     /// is before copying either pattern.
     pub(crate) generation: i64,
+    /// Restart advances the generation but keeps this ID, even when the new
+    /// launch fails and the previous host has to be reopened. The first
+    /// agent of a session has no ID, including on hosts started before
+    /// the tag could carry one.
+    pub(crate) agent_instance: Option<String>,
     /// The cgroup scope THIS generation launched into
     /// (`store::StoredSession::launch_scope`), or `None` for a launch that
     /// selected the portable sweep alone.
@@ -8805,6 +8812,7 @@ impl Supervisor {
                                 Ok(socket) => Some(direct_agents::start_reloaded_runtime(
                                     &row.id,
                                     row.generation,
+                                    row.agent_instance.as_deref(),
                                     snapshot.kind,
                                     &socket,
                                     Some(binding()),
@@ -8821,6 +8829,7 @@ impl Supervisor {
                             direct_agents::start_reloaded_runtime(
                                 &row.id,
                                 row.generation,
+                                row.agent_instance.as_deref(),
                                 snapshot.kind,
                                 &socket,
                                 Some(binding()),
@@ -8953,6 +8962,7 @@ impl Supervisor {
                     snapshot,
                     canonical_cwd: row.canonical_cwd,
                     generation: row.generation,
+                    agent_instance: row.agent_instance,
                     // The SELECTION comes straight back out of the row
                     // rather than from this supervisor's own probe: the
                     // launch that made it may have run under a DIFFERENT
@@ -12633,6 +12643,8 @@ impl Supervisor {
     /// row left there without a matching entry hides the only handle that
     /// can stop or delete an agent which may already be running. Every
     /// create exit that retains such a row publishes through this helper.
+    /// `record` supplies the launch number and agent ID even if the store
+    /// can no longer be read.
     ///
     /// `terminal` is present only when the failed path already holds the
     /// host it started (its confirmation failed after the start). No
@@ -12654,10 +12666,11 @@ impl Supervisor {
         snapshot: &IntegrationSnapshot,
         canonical_cwd: Option<&str>,
         outcome: LastOutcome,
-        generation: i64,
+        record: &StoredSession,
         scope: Option<String>,
         leftover_child: Option<crate::hosts::ProcessRoot>,
     ) {
+        let generation = record.generation;
         // This failed create cannot confirm its launch, so both memory and
         // reload keep its hook diagnostic unarmed. Clearing only memory would
         // change that policy the next time the supervisor opened the row.
@@ -12725,6 +12738,7 @@ impl Supervisor {
                 snapshot: snapshot.clone(),
                 canonical_cwd: canonical_cwd.map(str::to_string),
                 generation,
+                agent_instance: record.agent_instance.clone(),
                 scope,
             }),
         );
@@ -13026,6 +13040,7 @@ impl Supervisor {
             // the same initial kind and template it would have had if
             // the first attempt had not crashed.
             let row = StoredSession {
+                agent_instance: None,
                 tracking_skip: None,
                 persistent_hook_setup: Default::default(),
                 setup_persistent_hooks_on_create: setup_persistent_hooks,
@@ -13168,6 +13183,7 @@ impl Supervisor {
                 _ => None,
             };
             let mut row = StoredSession {
+                agent_instance: None,
                 tracking_skip: None,
                 persistent_hook_setup: Default::default(),
                 setup_persistent_hooks_on_create: setup_persistent_hooks,
@@ -13522,6 +13538,11 @@ impl Supervisor {
             self.simulate_crash(CreateStage::AfterPreparationPublication)?;
         }
         let launch_scope = launch_scope_unit(&id, generation, scoped);
+        // A keyed retry can take over a committed row. Tag the host from
+        // that same row so publication and recovery agree about the agent.
+        let record = retained_snapshot
+            .as_ref()
+            .expect("every create snapshots its durable insert");
         let args_mode = FarhelmArgsMode::of(
             &launch,
             if named {
@@ -13627,7 +13648,7 @@ impl Supervisor {
                 &snapshot,
                 canonical_cwd.as_deref(),
                 LastOutcome::Launching,
-                generation,
+                record,
                 launch_scope.clone(),
                 None,
             )
@@ -13664,6 +13685,7 @@ impl Supervisor {
                 &id,
                 &session_token,
                 generation,
+                record.agent_instance.as_deref(),
                 argv,
                 shell_source,
                 &snapshot,
@@ -13692,6 +13714,7 @@ impl Supervisor {
                     &id,
                     &session_token,
                     generation,
+                    record.agent_instance.as_deref(),
                     argv,
                     shell_source,
                     &snapshot,
@@ -13799,9 +13822,7 @@ impl Supervisor {
                                 "writing the launch spec; the managed checkout itself was allocated \
                          and is kept for inspection and deletion",
                             ),
-                            retained_snapshot
-                                .as_ref()
-                                .expect("the allocator follows the durable session insert"),
+                            record,
                         )
                         .await);
                 }
@@ -13812,7 +13833,7 @@ impl Supervisor {
                         &info,
                         &snapshot,
                         canonical_cwd.as_deref(),
-                        generation,
+                        record,
                         launch_scope.clone(),
                     )
                     .await);
@@ -13872,14 +13893,7 @@ impl Supervisor {
                                 );
                             }
                             return Err(self
-                                .retain_unconfirmed_create(
-                                    reserved,
-                                    error,
-                                    retained_snapshot
-                                        .as_ref()
-                                        .expect("every create snapshots its durable insert"),
-                                    pinned,
-                                )
+                                .retain_unconfirmed_create(reserved, error, record, pinned)
                                 .await);
                         }
                         // No consumer remains for this absent attempt's
@@ -13898,7 +13912,7 @@ impl Supervisor {
                             return Err(self.retain_create_refusal(reserved, error.context(
                                 "the session's terminal host did not start; the managed checkout \
                                  itself was allocated and is kept for inspection and deletion",
-                            ), retained_snapshot.as_ref().expect("the allocator follows the durable session insert")).await);
+                            ), record).await);
                         }
                         error = self
                             .abandon_launching_record(
@@ -13907,7 +13921,7 @@ impl Supervisor {
                                 &info,
                                 &snapshot,
                                 canonical_cwd.as_deref(),
-                                generation,
+                                record,
                                 launch_scope.clone(),
                             )
                             .await;
@@ -13943,7 +13957,7 @@ impl Supervisor {
                             &snapshot,
                             canonical_cwd.as_deref(),
                             LastOutcome::Launching,
-                            generation,
+                            record,
                             launch_scope.clone(),
                             leftover,
                         )
@@ -14145,9 +14159,6 @@ impl Supervisor {
                          checkout itself was allocated and is kept for inspection and deletion",
                     );
                 }
-                let fallback = retained_snapshot
-                    .as_ref()
-                    .expect("every create snapshots its durable insert");
                 if swept.is_err() {
                     // The host is gone but something it started may not be,
                     // possibly the agent itself, which can outlive its host.
@@ -14155,10 +14166,10 @@ impl Supervisor {
                     // delete it by, so the session is kept as a failed one,
                     // checkout or not (R-A2RY0).
                     result = self
-                        .retain_unconfirmed_create(reserved, result, fallback, child)
+                        .retain_unconfirmed_create(reserved, result, record, child)
                         .await;
                 } else if kept_checkout {
-                    result = self.retain_create_refusal(reserved, result, fallback).await;
+                    result = self.retain_create_refusal(reserved, result, record).await;
                 } else {
                     result = self
                         .abandon_launching_record(
@@ -14167,7 +14178,7 @@ impl Supervisor {
                             &info,
                             &snapshot,
                             canonical_cwd.as_deref(),
-                            generation,
+                            record,
                             launch_scope.clone(),
                         )
                         .await;
@@ -14179,7 +14190,7 @@ impl Supervisor {
                     &snapshot,
                     canonical_cwd.as_deref(),
                     LastOutcome::Launching,
-                    generation,
+                    record,
                     launch_scope.clone(),
                     None,
                 )
@@ -14261,6 +14272,7 @@ impl Supervisor {
                 // takes over only a row still at generation zero (a restarted
                 // one returns `RetryClaim::Launched` instead).
                 generation,
+                agent_instance: record.agent_instance.clone(),
                 // Derived from the same selection the launching row
                 // committed above, not from a fresh probe: the entry must
                 // describe the launch that happened.
@@ -17495,7 +17507,7 @@ impl Supervisor {
         info: &SessionInfo,
         snapshot: &IntegrationSnapshot,
         canonical_cwd: Option<&str>,
-        generation: i64,
+        record: &StoredSession,
         scope: Option<String>,
     ) -> anyhow::Error {
         let settlement = reserved.settlement(ReservationOutcome::Failed {
@@ -17513,7 +17525,7 @@ impl Supervisor {
                     snapshot,
                     canonical_cwd,
                     LastOutcome::Launching,
-                    generation,
+                    record,
                     scope,
                     None,
                 )
@@ -17927,6 +17939,7 @@ impl Supervisor {
                 snapshot,
                 canonical_cwd: row.canonical_cwd.clone(),
                 generation: row.generation,
+                agent_instance: row.agent_instance.clone(),
                 scope: launch_scope_unit(&row.id, row.generation, row.launch_scoped),
             }),
         );
@@ -18621,6 +18634,7 @@ impl Supervisor {
                     snapshot: entry.snapshot.clone(),
                     canonical_cwd: entry.canonical_cwd.clone(),
                     generation: entry.generation,
+                    agent_instance: entry.agent_instance.clone(),
                     scope: entry.scope.clone(),
                 }),
             );
@@ -18683,6 +18697,7 @@ impl Supervisor {
                 snapshot: entry.snapshot.clone(),
                 canonical_cwd: entry.canonical_cwd.clone(),
                 generation: entry.generation,
+                agent_instance: entry.agent_instance.clone(),
                 scope: entry.scope.clone(),
             }),
         );
@@ -20279,6 +20294,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -21699,6 +21715,7 @@ pub(crate) mod tests {
             sup.store
                 .insert_session(
                     crate::store::StoredSession {
+                        agent_instance: None,
                         tracking_skip: None,
                         persistent_hook_setup: Default::default(),
                         setup_persistent_hooks_on_create: false,
@@ -21901,6 +21918,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 crate::store::StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -22003,6 +22021,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 crate::store::StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -23019,6 +23038,7 @@ pub(crate) mod tests {
             },
             canonical_cwd: None,
             generation: 0,
+            agent_instance: None,
             scope: None,
         }
     }
@@ -23036,6 +23056,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -23706,7 +23727,10 @@ pub(crate) mod tests {
         let tag = crate::hosts::HostTag {
             session_id: "s1".to_string(),
             created_ns: crate::hosts::tag::creation_stamp(),
-            role: crate::hosts::HostRole::Agent { generation: 0 },
+            role: crate::hosts::HostRole::Agent {
+                generation: 0,
+                agent_instance: None,
+            },
         };
         let spawned = crate::hosts::spawn_host(
             &crate::hosts::test_program::unit_test_host_program(),
@@ -24995,6 +25019,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -25124,6 +25149,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -25195,6 +25221,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -25756,6 +25783,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -25818,6 +25846,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -25977,6 +26006,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -27069,6 +27099,7 @@ pub(crate) mod tests {
             sup.store
                 .insert_session(
                     StoredSession {
+                        agent_instance: None,
                         tracking_skip: None,
                         persistent_hook_setup: Default::default(),
                         setup_persistent_hooks_on_create: false,
@@ -27175,6 +27206,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -27580,7 +27612,10 @@ await new Promise(() => {});
             let tag = crate::hosts::HostTag {
                 session_id: id.to_string(),
                 created_ns: crate::hosts::tag::creation_stamp(),
-                role: crate::hosts::HostRole::Agent { generation: 0 },
+                role: crate::hosts::HostRole::Agent {
+                    generation: 0,
+                    agent_instance: None,
+                },
             };
             let spawned = crate::hosts::spawn_host(
                 &crate::hosts::test_program::unit_test_host_program(),
@@ -27858,6 +27893,7 @@ await new Promise(() => {});
                 .store
                 .insert_session(
                     StoredSession {
+                        agent_instance: None,
                         tracking_skip: None,
                         persistent_hook_setup: Default::default(),
                         setup_persistent_hooks_on_create: false,
@@ -29373,6 +29409,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -29430,6 +29467,7 @@ exit 1
                 &id,
                 "test-spawn-credential",
                 0,
+                None,
                 vec!["omp".to_string()],
                 None,
                 &snapshot,
@@ -29595,6 +29633,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -29694,6 +29733,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -29760,6 +29800,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -29869,6 +29910,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -29973,6 +30015,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -30527,6 +30570,7 @@ exit 1
         store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -31890,6 +31934,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -32200,6 +32245,7 @@ exit 1
             .await
             .unwrap();
         let row = StoredSession {
+            agent_instance: None,
             tracking_skip: None,
             persistent_hook_setup: Default::default(),
             setup_persistent_hooks_on_create: false,
@@ -33006,6 +33052,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -33637,6 +33684,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -33729,6 +33777,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -34415,6 +34464,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -34516,6 +34566,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -34827,6 +34878,7 @@ exit 1
             sup.store
                 .insert_session(
                     StoredSession {
+                        agent_instance: None,
                         tracking_skip: None,
                         persistent_hook_setup: Default::default(),
                         setup_persistent_hooks_on_create: false,
@@ -34986,6 +35038,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -35144,6 +35197,7 @@ exit 1
             .store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -35248,6 +35302,7 @@ exit 1
             .expect("supervisor");
         let cwd = state.path().to_string_lossy().to_string();
         let stranded = StoredSession {
+            agent_instance: None,
             tracking_skip: None,
             persistent_hook_setup: Default::default(),
             setup_persistent_hooks_on_create: false,
@@ -35404,6 +35459,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -35703,6 +35759,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
@@ -42706,7 +42763,13 @@ kill -9 "$$"
         let tag = host.tag().expect("premise: the host's tag was read");
         assert_eq!(
             (tag.session_id.as_str(), &tag.role),
-            (id, &crate::hosts::HostRole::Agent { generation }),
+            (
+                id,
+                &crate::hosts::HostRole::Agent {
+                    generation,
+                    agent_instance: None
+                }
+            ),
             "premise: the accepted host is the session's own"
         );
         host
@@ -42818,6 +42881,7 @@ kill -9 "$$"
                 snapshot: entry.snapshot.clone(),
                 canonical_cwd: entry.canonical_cwd.clone(),
                 generation: entry.generation,
+                agent_instance: entry.agent_instance.clone(),
                 scope: entry.scope.clone(),
             })
         };

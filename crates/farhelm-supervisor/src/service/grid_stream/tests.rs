@@ -315,8 +315,20 @@ async fn hello_names_the_attached_agents_generation_and_omits_it_for_tabs() {
         number: None,
     };
     for (role, expected) in [
-        (HostRole::Agent { generation: 0 }, Some(0)),
-        (HostRole::Agent { generation: 7 }, Some(7)),
+        (
+            HostRole::Agent {
+                generation: 0,
+                agent_instance: None,
+            },
+            Some(0),
+        ),
+        (
+            HostRole::Agent {
+                generation: 7,
+                agent_instance: None,
+            },
+            Some(7),
+        ),
         (tab, None),
     ] {
         let tag = crate::hosts::HostTag {

@@ -17,10 +17,9 @@
 //!   which reach the child through this environment and the launch spec,
 //!   are never on the host: Stop's marker sweep never finds it, and a
 //!   process that lives for weeks keeps no credential readable by others.
-//! - **Which launch a host belongs to**: its tag, which names the session and
-//!   the launch generation, and, until the launch is confirmed (which records
-//!   the socket's name in the row's `terminal_address`, the plan's D-14), the
-//!   launch record below.
+//! - **Which launch a host belongs to**. Its tag names the session, launch
+//!   generation and optional agent ID. Until confirmation records the socket
+//!   in `terminal_address`, the launch record below names the socket.
 //! - **The launch record** ([`LaunchHostRecord`]): before the host's first
 //!   stage is given the spec it starts the host from, the launch's
 //!   artifacts record which socket the host will bind and which process the
@@ -604,7 +603,7 @@ impl Supervisor {
     }
 
     /// Start one launch's agent in a new terminal host, tagged with its
-    /// session and launch generation, and adopt the host.
+    /// session, launch generation and optional agent ID, and adopt the host.
     ///
     /// The host's child runs the launch's composed command
     /// ([`Self::prepare_launch`]), in `cwd`, at `cols` x `rows` (clamped
@@ -636,6 +635,7 @@ impl Supervisor {
         id: &str,
         session_token: &str,
         generation: i64,
+        agent_instance: Option<&str>,
         argv: Vec<String>,
         shell_source: Option<ShellSource<'_>>,
         snapshot: &IntegrationSnapshot,
@@ -735,7 +735,10 @@ impl Supervisor {
         let tag = HostTag {
             session_id: id.to_string(),
             created_ns: crate::hosts::tag::creation_stamp(),
-            role: HostRole::Agent { generation },
+            role: HostRole::Agent {
+                generation,
+                agent_instance: agent_instance.map(str::to_owned),
+            },
         };
         // Every failure from here to the end of the start says nothing
         // started: the first stage is killed (by dropping it) before it is
@@ -1187,7 +1190,7 @@ impl Supervisor {
         match HostTag::decode(&info.tag) {
             Ok(tag)
                 if tag.session_id == session_id
-                    && tag.role == (HostRole::Agent { generation: 0 }) =>
+                    && matches!(tag.role, HostRole::Agent { generation: 0, .. }) =>
             {
                 LaunchEvidence::Present
             }

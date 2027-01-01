@@ -2,9 +2,9 @@
 //! a later supervisor can tell what the host is for.
 //!
 //! A host returns its tag verbatim in `Info` and attaches no meaning to it
-//! (`crates/terminal-host/SPEC.md`, "Terms"). Everything Farhelm needs to
-//! adopt a host after a restart is therefore here: which session it belongs to, and
-//! whether it runs that session's agent (and for which launch generation) or
+//! (`crates/terminal-host/SPEC.md`, "Terms", and R-02TNB). The tag tells
+//! the supervisor which session the host belongs to and whether it runs
+//! that session's agent (which agent and which launch generation) or
 //! one of its terminal tabs (which one, whether it runs in a scope of its
 //! own, its number if known, and when it was created, for ordering tabs).
 //!
@@ -33,11 +33,12 @@
 //! | Bytes | Field        | Meaning                                                 |
 //! | ----- | ------------ | ------------------------------------------------------- |
 //! | 4     | magic        | `FHTG`                                                  |
-//! | 2     | version      | 1 or 2                                                  |
-//! | 1     | role         | 1 agent (version 1 only), 2 tab                         |
+//! | 2     | version      | 1, 2 or 3                                               |
+//! | 1     | role         | 1 agent (versions 1 and 3), 2 tab (versions 1 and 2)    |
 //! | 8     | `created_ns` | spawn time, nanoseconds since the Unix epoch            |
 //! | 2 + n | session id   | u16 length, then 1 to [`MAX_ID_LEN`] bytes of UTF-8     |
-//! |       | agent:       | `generation`, i64: the launch generation                |
+//! | 8     | agent        | `generation`, i64: the launch generation                |
+//! | 2 + n | version 3    | agent id, encoded like the session id                   |
 //! |       | tab:         | tab id (u16 length + 1 to [`MAX_ID_LEN`] bytes of UTF-8), |
 //! |       |              | then `scoped`, u8 0 or 1: the tab runs in its own scope |
 //! | 4     | version 2    | tab number, a nonzero u32 (absent in version 1)        |
@@ -50,10 +51,10 @@ use std::num::NonZeroU32;
 /// The first four bytes of every Farhelm tag, in every version.
 pub const TAG_MAGIC: [u8; 4] = *b"FHTG";
 
-/// The highest tag version this build reads. Only numbered tabs need it.
-pub const TAG_VERSION: u16 = 2;
+/// The highest tag version this build reads. Only agents with an ID need it.
+pub const TAG_VERSION: u16 = 3;
 
-/// Longest session or tab id a tag holds, in bytes. Farhelm's ids are UUIDs
+/// Longest session, agent or tab id a tag holds, in bytes. Farhelm's ids are UUIDs
 /// (36 bytes); the bound leaves room for any id a store could hold while
 /// keeping the largest tag far inside the host's `MAX_TAG`.
 pub const MAX_ID_LEN: usize = 256;
@@ -70,17 +71,22 @@ pub struct HostTag {
     /// This stamp orders tabs independently of their numbers (R-SS40A).
     /// See R-BWNEN for how the opener chooses it.
     pub created_ns: u64,
-    /// The agent's terminal, or one of the session's tabs.
+    /// The session's agent or one of its terminal tabs.
     pub role: HostRole,
 }
 
-/// Which of a session's terminals a host runs.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Which part of a session the host keeps alive across supervisor restarts.
+#[derive(Clone, PartialEq, Eq)]
 pub enum HostRole {
-    /// The session's agent, for one launch generation: binding the host to
-    /// the generation is what tells a restart's new host from the one it
-    /// replaced.
-    Agent { generation: i64 },
+    /// One launch of an agent, in a terminal or on pipes.
+    Agent {
+        /// Restart changes the generation but keeps the agent.
+        generation: i64,
+        /// The session's first agent has no ID, including on hosts that
+        /// predate version 3. A replacement keeps its ID across restarts
+        /// so the supervisor can check it against a restored database.
+        agent_instance: Option<String>,
+    },
     /// A terminal tab. `scoped` says whether the tab's program runs in the
     /// tab's own systemd scope, which closing the tab must then stop; a tab
     /// has no stored row to record that anywhere else.
@@ -91,6 +97,36 @@ pub enum HostRole {
         /// has none, even if the app happens to show a number now.
         number: Option<NonZeroU32>,
     },
+}
+
+/// Create and Delete include the tag in errors about a socket serving
+/// another terminal. Keep those diagnostics unchanged for old tag shapes.
+impl fmt::Debug for HostRole {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Agent {
+                generation,
+                agent_instance,
+            } => {
+                let mut agent = f.debug_struct("Agent");
+                agent.field("generation", generation);
+                if let Some(id) = agent_instance {
+                    agent.field("agent_instance", id);
+                }
+                agent.finish()
+            }
+            Self::Tab {
+                tab_id,
+                scoped,
+                number,
+            } => f
+                .debug_struct("Tab")
+                .field("tab_id", tab_id)
+                .field("scoped", scoped)
+                .field("number", number)
+                .finish(),
+        }
+    }
 }
 
 /// A tag this build will not write: an id is empty or longer than
@@ -144,13 +180,20 @@ pub fn creation_stamp() -> u64 {
 }
 
 impl HostTag {
-    /// Only numbered tabs need version 2. Keeping agents and unnumbered
-    /// tabs on version 1 lets an older supervisor still adopt them.
+    /// Write the oldest version that holds every field. Older supervisors
+    /// can still adopt a session's first agent and unnumbered tabs.
     pub fn encode(&self) -> Result<Vec<u8>, TagError> {
         let mut out = Vec::with_capacity(64);
         out.extend_from_slice(&TAG_MAGIC);
         let (version, role) = match self.role {
-            HostRole::Agent { .. } => (1u16, ROLE_AGENT),
+            HostRole::Agent {
+                agent_instance: None,
+                ..
+            } => (1u16, ROLE_AGENT),
+            HostRole::Agent {
+                agent_instance: Some(_),
+                ..
+            } => (3, ROLE_AGENT),
             HostRole::Tab { number: None, .. } => (1, ROLE_TAB),
             HostRole::Tab {
                 number: Some(_), ..
@@ -161,7 +204,15 @@ impl HostTag {
         out.extend_from_slice(&self.created_ns.to_be_bytes());
         put_id(&mut out, "session id", &self.session_id)?;
         match &self.role {
-            HostRole::Agent { generation } => out.extend_from_slice(&generation.to_be_bytes()),
+            HostRole::Agent {
+                generation,
+                agent_instance,
+            } => {
+                out.extend_from_slice(&generation.to_be_bytes());
+                if let Some(id) = agent_instance {
+                    put_id(&mut out, "agent id", id)?;
+                }
+            }
             HostRole::Tab {
                 tab_id,
                 scoped,
@@ -189,6 +240,7 @@ impl HostTag {
         match version {
             1 => decode_v1(reader).map_err(UnreadableTag::Malformed),
             2 => decode_v2(reader).map_err(UnreadableTag::Malformed),
+            3 => decode_v3(reader).map_err(UnreadableTag::Malformed),
             other => Err(UnreadableTag::UnknownVersion(other)),
         }
     }
@@ -214,6 +266,7 @@ fn decode_v1(mut r: Reader<'_>) -> Result<HostTag, &'static str> {
     let role = match role {
         ROLE_AGENT => HostRole::Agent {
             generation: i64::from_be_bytes(r.take(8)?.try_into().expect("eight bytes")),
+            agent_instance: None,
         },
         ROLE_TAB => HostRole::Tab {
             number: None,
@@ -246,6 +299,29 @@ fn decode_v2(r: Reader<'_>) -> Result<HostTag, &'static str> {
     };
     *number = Some(NonZeroU32::new(u32::from_be_bytes(*bytes)).ok_or("zero tab number")?);
     Ok(tag)
+}
+
+/// Version 3 appends a variable-length agent ID to a version 1 agent.
+/// Read it from the front. A missing ID would turn a replacement into
+/// the session's first agent, so even a complete v1 body is too short.
+fn decode_v3(mut r: Reader<'_>) -> Result<HostTag, &'static str> {
+    if r.u8()? != ROLE_AGENT {
+        return Err("version 3 requires an agent");
+    }
+    let created_ns = r.u64()?;
+    let session_id = r.id()?;
+    let role = HostRole::Agent {
+        generation: i64::from_be_bytes(r.take(8)?.try_into().expect("eight bytes")),
+        agent_instance: Some(r.id()?),
+    };
+    if !r.rest.is_empty() {
+        return Err("trailing bytes");
+    }
+    Ok(HostTag {
+        session_id,
+        created_ns,
+        role,
+    })
 }
 
 /// Reads a tag's fields front to back. Every read fails, rather than guess,
@@ -302,7 +378,10 @@ mod tests {
                 HostTag {
                     session_id: "0f8e2b9c-4c1d-4e7a-9a53-7d2f61c0b8e4".into(),
                     created_ns: 0x1867_5309_abcd_ef01,
-                    role: HostRole::Agent { generation: 7 },
+                    role: HostRole::Agent {
+                        generation: 7,
+                        agent_instance: None,
+                    },
                 },
             ),
             (
@@ -310,7 +389,10 @@ mod tests {
                 HostTag {
                     session_id: "s".into(),
                     created_ns: 0,
-                    role: HostRole::Agent { generation: -2 },
+                    role: HostRole::Agent {
+                        generation: -2,
+                        agent_instance: None,
+                    },
                 },
             ),
             (
@@ -355,6 +437,22 @@ mod tests {
         vec![("tab-scoped", tab(true)), ("tab-unscoped", tab(false))]
     }
 
+    /// Use a multibyte ID to pin the length in bytes and the same signed
+    /// generation as version 1's negative-generation fixture.
+    fn v3_fixtures() -> Vec<(&'static str, HostTag)> {
+        vec![(
+            "agent",
+            HostTag {
+                session_id: "s".into(),
+                created_ns: 0,
+                role: HostRole::Agent {
+                    generation: -2,
+                    agent_instance: Some("aβ".into()),
+                },
+            },
+        )]
+    }
+
     /// Bytes as the fixture files hold them: 16 per line, in hex, the
     /// terminal host's golden fixture format.
     fn hex(bytes: &[u8]) -> String {
@@ -387,6 +485,38 @@ mod tests {
     #[test]
     fn v2_golden_fixtures() {
         check_fixtures(2, v2_fixtures());
+    }
+
+    /// A later supervisor must still recognize a replacement's host from
+    /// these exact bytes even if the database came from an older backup.
+    #[test]
+    fn v3_golden_fixtures() {
+        check_fixtures(3, v3_fixtures());
+    }
+
+    /// Restart quotes the decoder's reason, and Create and Delete quote
+    /// the role when another terminal answers. Adding the agent ID must
+    /// leave those replies alone for version 1 and 2 hosts.
+    #[test]
+    fn earlier_tags_keep_their_diagnostics() {
+        let agent = &v1_fixtures()[0].1;
+        assert_eq!(format!("{:?}", agent.role), "Agent { generation: 7 }");
+        let tab = &v2_fixtures()[0].1;
+        assert_eq!(
+            format!("{:?}", tab.role),
+            r#"Tab { tab_id: "t", scoped: true, number: Some(305419896) }"#
+        );
+        let mut bytes = agent.encode().unwrap();
+        bytes[6] = 3;
+        assert_eq!(
+            HostTag::decode(&bytes),
+            Err(UnreadableTag::Malformed("unknown role"))
+        );
+        let bytes = tab.encode().unwrap();
+        assert_eq!(
+            HostTag::decode(&bytes[..7]),
+            Err(UnreadableTag::Malformed("no tab number"))
+        );
     }
 
     /// Compare both directions independently and catch a fixture that
@@ -429,7 +559,7 @@ mod tests {
     #[ignore = "writes tests/fixtures/host-tag; run by hand only when adding fixtures"]
     fn write_golden_fixtures() {
         use std::io::Write as _;
-        for (version, fixtures) in [(1, v1_fixtures()), (2, v2_fixtures())] {
+        for (version, fixtures) in [(1, v1_fixtures()), (2, v2_fixtures()), (3, v3_fixtures())] {
             std::fs::create_dir_all(golden_dir(version)).unwrap();
             for (name, tag) in fixtures {
                 let path = golden_dir(version).join(format!("{name}.hex"));
@@ -474,10 +604,11 @@ mod tests {
     /// Why: a lenient decoder would hand a supervisor a session id it never
     /// wrote, and an unreadable host is kept and shown, never guessed at.
     /// Spec: an empty tag, a foreign one and one with only part of the magic
-    /// are `NotFarhelm`. Either version cut short at every length, with a
+    /// are `NotFarhelm`. Any version cut short at every length, with a
     /// byte appended, with an unknown role, with a scope flag of 2, with a
     /// zero-length or over-long id, or with an id that is not UTF-8 is
     /// `Malformed`. Version 2 also rejects agents and a zero tab number.
+    /// Version 3 rejects tabs and requires a valid agent ID.
     #[test]
     fn foreign_and_malformed_tags_are_unreadable() {
         for foreign in [&b""[..], b"test tag", b"FHT", b"fhtg\x00\x01"] {
@@ -485,7 +616,11 @@ mod tests {
         }
         let malformed =
             |bytes: &[u8]| matches!(HostTag::decode(bytes), Err(UnreadableTag::Malformed(_)));
-        for (_, tag) in v1_fixtures().into_iter().chain(v2_fixtures()) {
+        for (_, tag) in v1_fixtures()
+            .into_iter()
+            .chain(v2_fixtures())
+            .chain(v3_fixtures())
+        {
             let bytes = tag.encode().unwrap();
             for cut in TAG_MAGIC.len()..bytes.len() {
                 assert!(malformed(&bytes[..cut]), "{tag:?} cut at {cut}");
@@ -523,16 +658,32 @@ mod tests {
         let mut zero = v2_fixtures()[0].1.encode().unwrap();
         zero.last_chunk_mut::<4>().unwrap().fill(0);
         assert!(malformed(&zero), "zero tab number");
+
+        let mut tab = v1_fixtures()[2].1.encode().unwrap();
+        tab[4..6].copy_from_slice(&3u16.to_be_bytes());
+        assert!(malformed(&tab), "version 3 tab");
+        tab.extend_from_slice(&[0, 1, b'a']);
+        assert!(malformed(&tab), "version 3 tab with an agent id");
+
+        // Supply the entire declared ID even in the overlong case.
+        // Otherwise a reader with no length bound would reject it too.
+        let mut prefix = v1_fixtures()[0].1.encode().unwrap();
+        prefix[4..6].copy_from_slice(&3u16.to_be_bytes());
+        for id in [vec![], vec![0xff], vec![b'a'; MAX_ID_LEN + 1]] {
+            let mut bytes = prefix.clone();
+            bytes.extend_from_slice(&u16::try_from(id.len()).unwrap().to_be_bytes());
+            bytes.extend_from_slice(&id);
+            assert!(malformed(&bytes), "agent id {id:?}");
+        }
     }
 
     /// The largest tag this build writes fits the host's `MAX_TAG`, and ids
     /// outside 1 to [`MAX_ID_LEN`] bytes are refused before any host starts.
     ///
     /// Why: a host refuses a longer tag at start, so a tag that could exceed
-    /// it would fail some spawns depending on the ids. Spec: a tab tag with
-    /// both ids at [`MAX_ID_LEN`] round-trips and is at most `MAX_TAG` bytes;
-    /// an empty session id and an over-long tab id each give a [`TagError`]
-    /// naming the field.
+    /// it would fail some spawns depending on the ids. The largest tab
+    /// and agent tags must round-trip. An invalid ID must give a
+    /// [`TagError`] naming the field.
     #[test]
     fn the_largest_tag_fits_and_bad_ids_are_refused() {
         let largest = HostTag {
@@ -552,10 +703,36 @@ mod tests {
         );
         assert_eq!(HostTag::decode(&bytes), Ok(largest));
 
+        let agent = |len| HostTag {
+            session_id: "s".repeat(MAX_ID_LEN),
+            created_ns: u64::MAX,
+            role: HostRole::Agent {
+                generation: i64::MAX,
+                agent_instance: Some("a".repeat(len)),
+            },
+        };
+        let largest_agent = agent(MAX_ID_LEN);
+        let bytes = largest_agent.encode().unwrap();
+        assert!(bytes.len() <= terminal_host::protocol::MAX_TAG);
+        assert!(bytes.len() <= agent_host::protocol::MAX_TAG);
+        assert_eq!(HostTag::decode(&bytes), Ok(largest_agent));
+        for len in [0, MAX_ID_LEN + 1] {
+            assert_eq!(
+                agent(len).encode(),
+                Err(TagError {
+                    field: "agent id",
+                    len
+                })
+            );
+        }
+
         let empty = HostTag {
             session_id: String::new(),
             created_ns: 0,
-            role: HostRole::Agent { generation: 0 },
+            role: HostRole::Agent {
+                generation: 0,
+                agent_instance: None,
+            },
         };
         assert_eq!(
             empty.encode(),

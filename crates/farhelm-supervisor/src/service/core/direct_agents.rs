@@ -365,7 +365,10 @@ pub(super) async fn find_recorded_launch_host(
             }
         };
     match HostTag::decode(&info.tag) {
-        Ok(tag) if tag.session_id == session_id && tag.role == (HostRole::Agent { generation }) => {
+        Ok(tag)
+            if tag.session_id == session_id
+                && matches!(tag.role, HostRole::Agent { generation: found, .. } if found == generation) =>
+        {
             if let Some(verified) = faults.agent_record_verified() {
                 verified();
             }
@@ -753,6 +756,7 @@ async fn live_at_address(
         created_ns: 0,
         role: HostRole::Agent {
             generation: row.generation,
+            agent_instance: row.agent_instance.clone(),
         },
     };
     info.child_exit.is_none()
@@ -1715,6 +1719,7 @@ fn listed_status(status: &DirectStatus) -> impl PartialEq + use<> {
 pub(super) fn start_reloaded_runtime(
     id: &str,
     generation: i64,
+    agent_instance: Option<&str>,
     kind: AgentKind,
     socket: &Path,
     capture: Option<crate::service::DirectCapture>,
@@ -1726,7 +1731,7 @@ pub(super) fn start_reloaded_runtime(
             ..KnownRun::default()
         },
         capture,
-        ..runtime_config(id, generation, kind, socket, true)
+        ..runtime_config(id, generation, agent_instance, kind, socket, true)
     })
 }
 
@@ -1736,9 +1741,13 @@ pub(super) fn start_reloaded_runtime(
 /// startup reload's runtimes ([`start_reloaded_runtime`]), and a keyed
 /// create retry's recovery of an unconfirmed launch whose host no runtime of
 /// this supervisor has driven ([`Supervisor::recover_unconfirmed_direct_launch`]).
+///
+/// The expected agent ID comes from the session, including on a reconnect.
+/// A host cannot supply the identity under which it should be adopted.
 fn runtime_config(
     id: &str,
     generation: i64,
+    agent_instance: Option<&str>,
     kind: AgentKind,
     socket: &Path,
     after_supervisor_start: bool,
@@ -1750,7 +1759,10 @@ fn runtime_config(
             session_id: id.to_string(),
             // Not compared: the runtime checks the session and role.
             created_ns: 0,
-            role: HostRole::Agent { generation },
+            role: HostRole::Agent {
+                generation,
+                agent_instance: agent_instance.map(str::to_owned),
+            },
         },
         kind,
         deadlines: ClientDeadlines::default(),
@@ -2238,7 +2250,7 @@ impl Supervisor {
     }
 
     /// Start one launch's direct agent in a new agent host, tagged with its
-    /// session and launch generation, and start its runtime.
+    /// session, launch generation and optional agent ID, and start its runtime.
     ///
     /// The launch is prepared exactly as a terminal agent's
     /// (`Self::prepare_launch`: the spec, the login shell, the hold step, the
@@ -2268,6 +2280,7 @@ impl Supervisor {
         id: &str,
         session_token: &str,
         generation: i64,
+        agent_instance: Option<&str>,
         argv: Vec<String>,
         shell_source: Option<ShellSource<'_>>,
         snapshot: &IntegrationSnapshot,
@@ -2385,7 +2398,10 @@ impl Supervisor {
         let tag = HostTag {
             session_id: id.to_string(),
             created_ns: crate::hosts::tag::creation_stamp(),
-            role: HostRole::Agent { generation },
+            role: HostRole::Agent {
+                generation,
+                agent_instance: agent_instance.map(str::to_owned),
+            },
         };
         let not_started = |artifacts, error: anyhow::Error| HostSpawnFailure::Host {
             artifacts,
@@ -2467,7 +2483,13 @@ impl Supervisor {
                 });
             }
         };
-        let handle = self.start_direct_runtime(id, generation, snapshot.kind, &spawned.socket);
+        let handle = self.start_direct_runtime(
+            id,
+            generation,
+            agent_instance,
+            snapshot.kind,
+            &spawned.socket,
+        );
         // In the versioned layout the window starts with the hold step, as a
         // terminal agent's does, and an orderly stop waits for it the same way.
         self.track_pending_direct_hold(
@@ -2503,6 +2525,7 @@ impl Supervisor {
         id: &str,
         session_token: &str,
         generation: i64,
+        agent_instance: Option<&str>,
         argv: Vec<String>,
         shell_source: Option<ShellSource<'_>>,
         snapshot: &IntegrationSnapshot,
@@ -2521,6 +2544,7 @@ impl Supervisor {
                 id,
                 session_token,
                 generation,
+                agent_instance,
                 argv,
                 shell_source,
                 snapshot,
@@ -2602,10 +2626,19 @@ impl Supervisor {
         &self,
         id: &str,
         generation: i64,
+        agent_instance: Option<&str>,
         kind: AgentKind,
         socket: &Path,
     ) -> DirectAgentHandle {
-        self.start_direct_runtime_as(id, generation, kind, socket, false, KnownRun::default())
+        self.start_direct_runtime_as(
+            id,
+            generation,
+            agent_instance,
+            kind,
+            socket,
+            false,
+            KnownRun::default(),
+        )
     }
 
     /// [`Self::start_direct_runtime`] with the YOLO latch's rule chosen by
@@ -2617,10 +2650,12 @@ impl Supervisor {
     /// by this process is a reconnect. `known` is what is already known of
     /// the run on this host ([`KnownRun`] says which runtimes have any);
     /// a fresh runtime may have only the previous prompts for Restart.
+    #[allow(clippy::too_many_arguments)]
     fn start_direct_runtime_as(
         &self,
         id: &str,
         generation: i64,
+        agent_instance: Option<&str>,
         kind: AgentKind,
         socket: &Path,
         after_supervisor_start: bool,
@@ -2639,7 +2674,14 @@ impl Supervisor {
             #[cfg(any(test, feature = "test-seams"))]
             adoption_gate: self.seams.faults.agent_adoption_gate().cloned(),
             known,
-            ..runtime_config(id, generation, kind, socket, after_supervisor_start)
+            ..runtime_config(
+                id,
+                generation,
+                agent_instance,
+                kind,
+                socket,
+                after_supervisor_start,
+            )
         });
         if let Some(name) = socket_name(socket) {
             self.agent_hosts_driven_here
@@ -3000,6 +3042,7 @@ impl Supervisor {
         let handle = self.start_direct_runtime_as(
             session_id,
             generation,
+            row.agent_instance.as_deref(),
             entry.snapshot.kind,
             &host.socket,
             after_supervisor_start,
@@ -3490,7 +3533,8 @@ impl Supervisor {
         // there would fail for Delete too, and its error stays unmarked.
         match HostTag::decode(&info.tag) {
             Ok(tag)
-                if tag.session_id == session_id && tag.role == (HostRole::Agent { generation }) =>
+                if tag.session_id == session_id
+                    && matches!(tag.role, HostRole::Agent { generation: found, .. } if found == generation) =>
             {
                 Ok(CheckedLaunchHost::Ours {
                     socket,
@@ -5014,6 +5058,7 @@ impl Restart for DirectRestart<'_> {
                 id,
                 &session_token,
                 generation,
+                claim.agent_instance.as_deref(),
                 argv,
                 ShellSource::of(launch, crate::agent_kind::LaunchPhase::Start),
                 &integration,
@@ -5482,6 +5527,7 @@ impl Supervisor {
                 self.start_direct_runtime_as(
                     id,
                     generation,
+                    entry.agent_instance.as_deref(),
                     entry.snapshot.kind,
                     old.socket(),
                     false,
@@ -5585,7 +5631,15 @@ impl Supervisor {
         let mut sessions = self.sessions.lock().await;
         let direct = socket.filter(|_| !self.hosts_stopping()).map(|socket| {
             let kind = launch.agent_kind();
-            self.start_direct_runtime_as(id, generation, kind, socket, false, known)
+            self.start_direct_runtime_as(
+                id,
+                generation,
+                entry.agent_instance.as_deref(),
+                kind,
+                socket,
+                false,
+                known,
+            )
         });
         let published = super::relaunched_entry_with(
             entry,
@@ -5914,7 +5968,10 @@ mod failed_restart_tests {
                     let tag = HostTag {
                         session_id: id.clone(),
                         created_ns: hosts::tag::creation_stamp(),
-                        role: HostRole::Agent { generation: 2 },
+                        role: HostRole::Agent {
+                            generation: 2,
+                            agent_instance: None,
+                        },
                     };
                     move || {
                         late.then(|| {
@@ -5973,7 +6030,13 @@ mod failed_restart_tests {
                         .unwrap();
                 let tag = HostTag::decode(&info.tag).unwrap();
                 assert_eq!(tag.session_id, id);
-                assert_eq!(tag.role, HostRole::Agent { generation: 2 });
+                assert_eq!(
+                    tag.role,
+                    HostRole::Agent {
+                        generation: 2,
+                        agent_instance: None
+                    }
+                );
                 sup.shut_down_agent_host(&socket, connection).await.unwrap();
             } else {
                 result.expect("nothing started");

@@ -82,7 +82,10 @@ fn agent_tag() -> HostTag {
     HostTag {
         session_id: "0f8e2b9c-4c1d-4e7a-9a53-7d2f61c0b8e4".into(),
         created_ns: farhelm_supervisor::hosts::tag::creation_stamp(),
-        role: HostRole::Agent { generation: 3 },
+        role: HostRole::Agent {
+            generation: 3,
+            agent_instance: None,
+        },
     }
 }
 

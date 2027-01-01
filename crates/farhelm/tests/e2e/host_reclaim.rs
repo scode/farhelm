@@ -392,8 +392,15 @@ async fn a_missing_database_then_a_new_session_leaves_the_old_hosts() {
         "premise: the new database does not know the old session"
     );
 
-    let control =
-        start_tagged_host(state, &unknown_session(), HostRole::Agent { generation: 0 }).await;
+    let control = start_tagged_host(
+        state,
+        &unknown_session(),
+        HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
+    )
+    .await;
     let control_pid = host_process(&control).expect("the readable orphan runs");
 
     let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
@@ -461,8 +468,15 @@ async fn unrecorded_orphans_are_ended_and_a_stale_socket_removed_at_start() {
     };
     drop(kept_host);
     retire(state, sup, client).await;
-    let agent =
-        start_tagged_host(state, &unknown_session(), HostRole::Agent { generation: 0 }).await;
+    let agent = start_tagged_host(
+        state,
+        &unknown_session(),
+        HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
+    )
+    .await;
     let tab = start_tagged_host(
         state,
         &unknown_session(),
@@ -483,8 +497,15 @@ async fn unrecorded_orphans_are_ended_and_a_stale_socket_removed_at_start() {
         },
     )
     .await;
-    let stale =
-        start_tagged_host(state, &unknown_session(), HostRole::Agent { generation: 0 }).await;
+    let stale = start_tagged_host(
+        state,
+        &unknown_session(),
+        HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
+    )
+    .await;
     let agent_pid = host_process(&agent).expect("the agent host runs");
     let tab_pid = host_process(&tab).expect("the tab host runs");
     let unrecorded_pid = host_process(&unrecorded_tab).expect("the unrecorded tab host runs");
@@ -551,7 +572,10 @@ async fn hosts_this_build_cannot_read_are_never_reclaimed() {
     let unknown = start_host_running(
         state,
         &unknown_session(),
-        HostRole::Agent { generation: 0 },
+        HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
         "exec sleep 1000",
         not_a_snapshot(),
     )
@@ -569,8 +593,15 @@ async fn hosts_this_build_cannot_read_are_never_reclaimed() {
     )
     .await;
     let foreign = start_raw_tagged_host(state, b"not a farhelm tag").await;
-    let control =
-        start_tagged_host(state, &unknown_session(), HostRole::Agent { generation: 0 }).await;
+    let control = start_tagged_host(
+        state,
+        &unknown_session(),
+        HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
+    )
+    .await;
     let control_pid = host_process(&control).expect("the readable orphan runs");
     let hosts: Vec<(&str, u32, &PathBuf)> = [
         (
@@ -642,7 +673,15 @@ async fn a_symlinked_socket_directory_is_never_reclaimed_through() {
     );
     let other = farhelm_teststate::tempdir().expect("another state directory");
     let session = unknown_session();
-    let socket = start_tagged_host(other.path(), &session, HostRole::Agent { generation: 0 }).await;
+    let socket = start_tagged_host(
+        other.path(),
+        &session,
+        HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
+    )
+    .await;
     let pid = host_process(&socket).expect("the other directory's host runs");
     // SAFETY: ending a host this test started, found by its socket.
     assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
@@ -681,8 +720,15 @@ async fn a_reclaim_whose_discovery_runs_out_of_time_ends_nothing() {
     let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
     let kept = keeper(&client, stack.work.path()).await;
     retire(state, sup, client).await;
-    let socket =
-        start_tagged_host(state, &unknown_session(), HostRole::Agent { generation: 0 }).await;
+    let socket = start_tagged_host(
+        state,
+        &unknown_session(),
+        HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
+    )
+    .await;
     let pid = host_process(&socket).expect("the orphan runs");
 
     let held = FaultHooks {
@@ -737,8 +783,15 @@ async fn a_reclaim_whose_discovery_runs_out_of_time_ends_nothing() {
 async fn nothing_is_reclaimed_for_a_missing_or_empty_database() {
     let stack = Stack::new().await;
     let state = stack.state.path();
-    let socket =
-        start_tagged_host(state, &unknown_session(), HostRole::Agent { generation: 0 }).await;
+    let socket = start_tagged_host(
+        state,
+        &unknown_session(),
+        HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
+    )
+    .await;
     let pid = host_process(&socket).expect("the host runs");
     assert!(
         !state.join("supervisor.db").exists(),
@@ -938,14 +991,36 @@ async fn hosts_of_known_sessions_and_unreadable_hosts_are_left_at_start() {
         Vec::<String>::new(),
         "premise: no host record is left"
     );
-    let unadopted = start_tagged_host(state, &kept.id, HostRole::Agent { generation: 7 }).await;
+    let unadopted = start_tagged_host(
+        state,
+        &kept.id,
+        HostRole::Agent {
+            generation: 7,
+            agent_instance: None,
+        },
+    )
+    .await;
     let unadopted_pid = host_process(&unadopted).expect("the unadopted host runs");
-    let unreadable =
-        start_tagged_host(state, &unknown_session(), HostRole::Agent { generation: 0 }).await;
+    let unreadable = start_tagged_host(
+        state,
+        &unknown_session(),
+        HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
+    )
+    .await;
     let unreadable_pid = host_process(&unreadable).expect("the unreadable host runs");
     let stopped = Stopped::stop(unreadable_pid);
-    let control =
-        start_tagged_host(state, &unknown_session(), HostRole::Agent { generation: 0 }).await;
+    let control = start_tagged_host(
+        state,
+        &unknown_session(),
+        HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
+    )
+    .await;
     let control_pid = host_process(&control).expect("the readable orphan runs");
     assert!(
         store_of(state)
@@ -1243,8 +1318,15 @@ async fn a_launch_directory_not_listed_whole_reclaims_nothing() {
         .collect();
     retire(state, sup, client).await;
     forget_session(state, &missing.id).await;
-    let orphan =
-        start_tagged_host(state, &unknown_session(), HostRole::Agent { generation: 0 }).await;
+    let orphan = start_tagged_host(
+        state,
+        &unknown_session(),
+        HostRole::Agent {
+            generation: 0,
+            agent_instance: None,
+        },
+    )
+    .await;
     let orphan_pid = host_process(&orphan).expect("the unrecorded orphan runs");
     let survives = |start: &str| {
         for ((socket, record), pid) in hosts.iter().zip(&pids) {

@@ -656,6 +656,7 @@ async fn a_session_whose_id_cannot_name_a_scope_starts_nothing() {
             snapshot: entry.snapshot.clone(),
             canonical_cwd: entry.canonical_cwd.clone(),
             generation: entry.generation,
+            agent_instance: entry.agent_instance.clone(),
             scope: None,
         };
         sessions.insert("s1".to_owned(), Arc::new(borrowed));
