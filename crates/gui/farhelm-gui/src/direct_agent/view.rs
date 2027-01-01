@@ -1049,13 +1049,13 @@ pub(crate) const SETTING_UNCONFIRMED_TEXT: &str = "The setting change may not ha
 /// would refuse this one too ([`DirectAgentView::queue_would_refuse`]). A new draft stays in the editor.
 /// A prompt held for a clear comes back with this explanation beside its note.
 pub(crate) const QUEUE_FULL_TEXT: &str =
-    "Too many prompts are queued. Wait for some to finish and try again.";
+    "Too many prompts are waiting. Try again when the agent picks some up.";
 
 /// A prompt refused because the prompts the supervisor holds and this one would take more than
 /// [`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`], so it would refuse it too. One escape-heavy prompt can do that alone, and
 /// a prompt the agent takes at once never waits, hence the advice.
 pub(crate) const QUEUE_TOO_LARGE_TEXT: &str =
-    "Queued prompts exceed the size limit. Try again once the current turn finishes.";
+    "This exceeds the size limit for waiting prompts. Try again when the agent is idle.";
 
 /// Only a message known never to have been sent can go back into the editor automatically.
 pub(crate) const UNSENT_TEXT: &str = "This prompt wasn't sent. It's back in the editor.";
