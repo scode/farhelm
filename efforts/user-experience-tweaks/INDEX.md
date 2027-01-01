@@ -81,10 +81,6 @@
   host where the agent is not signed in or not installed ends in a failed session with the agent's raw error; nothing
   says to sign in or install it there, or that Replace is then the way on.
 
-- [`transcript-selects-whole-lines-only.md`](transcript-selects-whole-lines-only.md) — In a directly integrated agent's
-  conversation a drag always selects and copies whole lines, so one command, address, path or table cell inside a
-  paragraph cannot be copied by itself.
-
 - [`transcript-drag-does-not-scroll.md`](transcript-drag-does-not-scroll.md) — Dragging a selection past the edge of an
   agent's conversation does not scroll it, and there is no copy control for a reply, so a long answer copies only the
   part that was on screen.
@@ -97,9 +93,9 @@
   approval, as bare changed lines with no line number or surrounding line, so the user can't see which part of the file
   it changes.
 
-- [`ran-command-has-no-clean-copy.md`](ran-command-has-no-clean-copy.md) — Copying the row of a command the agent ran
-  gives `run cargo test 84 lines · failed 0:12`, and opening the row never shows the bare command, so rerunning it means
-  editing the paste.
+- [`ran-command-has-no-clean-copy.md`](ran-command-has-no-clean-copy.md) — Dragging over a folded command now copies
+  just the command text without `run ` or status/time, but selecting or triple-clicking the whole row still includes
+  `run `, opening the row still omits the bare first line, and there is no one-click Copy command action.
 
 - [`own-answer-row-names-question-other.md`](own-answer-row-names-question-other.md) — When the user answers an
   Antigravity question in their own words, the line kept in the conversation names the question `Other`, so later nobody
