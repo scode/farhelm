@@ -6,4 +6,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `agent-replace.md` — Let an agent replace another session with a fresh one in the same folder and checkout.
 - [pending] `agent-session-launch-settings.md` — Show agents each session's model, effort and permissions. (after `agent-replace.md`)
 - [in-flight 6d3091] `host-credential-retry-guidance.md` — Show standing credential warnings in Host settings, add connected-only Retry advice in Hosts and Host settings, and clarify Retry's menu wording.
-- [in-flight d906cc] `unseen-credential-delivery-report.md` — Track unseen credential delivery warnings in Settings, mark Credentials and Search, and reveal Credentials once before closing.
+- [complete] `unseen-credential-delivery-report.md` — Track unseen credential delivery warnings in Settings, mark Credentials and Search, and reveal Credentials once before closing.
