@@ -358,22 +358,24 @@ The `acp_mid_turn_prompt` category uses two Antigravity (Farhelm) YOLO sessions 
 background command survives the second prompt and that cancelling the new turn stops it.
 
 Run `python3 -B scripts/run-harness-drift.py --category all` on Linux as part of this explicitly requested flow, before
-the sweep. That selects every drift category, including `model_selection`, `acp_base`, `codex_direct`, `browser_opener`
-and `credential_delivery`. The latter two run in private homes with no login or vendor turns (`browser_opener` checks
-Codex and Claude Code login URLs; `credential_delivery` checks custom-endpoint auth headers against a local HTTP
-server). The bare command runs only the terminal agents' `base` cases. Antigravity (Farhelm) checks the handshake, a
-real turn and Restart. Codex (Farhelm) checks trust before thread creation, steering and recall across Restart in two
-turns. The direct and terminal integrations share one update per CLI (`agy` or `codex`). The runner upgrades each CLI to
-its vendor's latest release before running the cases (`docs/harness-drift-tests.md`, "Upgrading the agents first"). The
-`base`, `wrapper_prefix` and `declared_command` cases each spend two turns per tracked terminal agent to check Restart.
-Record PASSED, COULD NOT RUN and FAILED separately with the version each ran against and the recorder run IDs, and
-report any UPGRADE FAILED line. Grok cases require Grok Build 2.x. If the version probe can't confirm that, they report
-COULD NOT RUN without a recorder run ID. Leave the channel alone. Missing credentials leave coverage unknown for that
-agent; never sign in to get past them, and never write an agent's real hook files (the cases set hooks up in a private
-copy of its configuration). A FAILED case is handled like any other failure under the ground rules: fixed when the fix
-is straightforward, otherwise recorded in `TODO.md` with its evidence (it is drift in a vendor's CLI, not a flake), and
-either way it does not hold back the sweep or the release gate. Keep going through the rest of this flow and preserve
-the evidence for any failures.
+the sweep. That selects every drift category, including `model_selection`, `acp_base`, `claude_direct`, `codex_direct`,
+`browser_opener` and `credential_delivery`. The latter two run in private homes with no login or vendor turns
+(`browser_opener` checks Codex and Claude Code login URLs; `credential_delivery` checks custom-endpoint auth headers
+against a local HTTP server). The bare command runs only the terminal agents' `base` cases. Antigravity (Farhelm) checks
+the handshake, a real turn and Restart. Codex (Farhelm) checks trust before thread creation, steering and recall across
+Restart in two turns. Claude (Farhelm) checks through a private helm that Start and Restart are refused while folder
+trust is off, and recall across Restart once it is on, in two turns. It reports COULD NOT RUN without a global install
+of the Claude Agent SDK; don't install one to get past that. The direct and terminal integrations share one update per
+CLI (`agy`, `claude` or `codex`). The runner upgrades each CLI to its vendor's latest release before running the cases
+(`docs/harness-drift-tests.md`, "Upgrading the agents first"). The `base`, `wrapper_prefix` and `declared_command` cases
+each spend two turns per tracked terminal agent to check Restart. Record PASSED, COULD NOT RUN and FAILED separately
+with the version each ran against and the recorder run IDs, and report any UPGRADE FAILED line. Grok cases require Grok
+Build 2.x. If the version probe can't confirm that, they report COULD NOT RUN without a recorder run ID. Leave the
+channel alone. Missing credentials leave coverage unknown for that agent; never sign in to get past them, and never
+write an agent's real hook files (the cases set hooks up in a private copy of its configuration). A FAILED case is
+handled like any other failure under the ground rules: fixed when the fix is straightforward, otherwise recorded in
+`TODO.md` with its evidence (it is drift in a vendor's CLI, not a flake), and either way it does not hold back the sweep
+or the release gate. Keep going through the rest of this flow and preserve the evidence for any failures.
 
 ## 3. Deflake sweep
 
