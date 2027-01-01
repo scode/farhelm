@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`transcript-text-selection`](reports/transcript-text-selection.report.md) landed 2026-12-31 in #7512: Select and copy text precisely in direct-agent replies and Markdown tables.
 - [`rename-keeps-session-warnings`](reports/rename-keeps-session-warnings.report.md) landed 2026-12-31 in #7503: Keep lost status and permission warnings through Rename.
 - [`cancelled-composition-and-literal-prompts`](reports/cancelled-composition-and-literal-prompts.report.md) landed 2026-12-31 in #7513: Keep returned and recalled messages literal after cancelling composition.
 - [`launcher-search-and-lists-polish`](reports/launcher-search-and-lists-polish.report.md) landed 2026-12-31 in #7515, #7516, #7517: Reopen focused Folder and Repository lists on click (and Repository on Up/Down), preserve launcher search and dropdown state across app switches, improve search empty reasons, recent-setup/agent/host matching, sandbox recipe hover sizes, and Host picker wrapping, and fix the managed-checkout guide's repository suggestions description.
