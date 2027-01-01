@@ -659,7 +659,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   host reads Exited); Stop while starting, `agent_ended`, and R-BDDCN precedence in detail). A pending permission or
   blocking form takes precedence over Running. Report confirmed background work separately even while Waiting (accepted
   Codex and Claude child-permission gap in detail), and incomplete coverage separately again. After a failed start send
-  only Codex and Claude refusals, targeted containment interrupts and the interrupt on a Claude mode conflict (detail).
+  only ACP permission cancellations, form cancellations and unsupported-request errors (R-FW5K0, R-GB1W8), Codex and
+  Claude refusals, targeted containment interrupts and the interrupt on a Claude mode conflict (detail).
 - R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
 - R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting stderr, unless the run already failed;
   stderr closing is not. When a ready agent with no Error exits with a nonzero code or a signal, and not because the
@@ -942,8 +943,9 @@ once the runtime is closed (`Link::Closed`), and once the runtime refused the ho
 witnessed, since a closed or refused runtime cannot speak for the host (R-1PMHJ). It is what lets the app and the helm
 treat a stopped failed agent as ended while the session keeps showing its Error.
 
-A late reply cannot revive a failed start. Send no further input except refusals of Codex and Claude requests, targeted
-containment interrupts and the interrupt on a Claude mode conflict (R-A6JEC, R-3CZP5, R-650Q4).
+A late reply cannot revive a failed start. Send no further input except ACP permission cancellations, form cancellations
+(R-FW5K0), unsupported-request protocol errors (R-GB1W8), refusals of Codex and Claude requests, targeted containment
+interrupts and the interrupt on a Claude mode conflict (R-A6JEC, R-3CZP5, R-650Q4).
 
 A conversation clear (R-BWGME) is no startup. The clear itself leaves the root idle. Background work still counts. The
 agent's stderr meanwhile is not shown as checkout notices (R-8SQ2T). An ACP clear whose new conversation cannot be
