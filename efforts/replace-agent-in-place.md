@@ -777,6 +777,18 @@ is known to have changed. It was tested with stand-in agents on Linux only, so r
 Approved 2027-01-01. The bugs it kept on purpose stay in `review_feedback_queue/`. Milestone 3 is narrower than its
 report recommends, as described under "Milestones".
 
+## Review of split-restart-first-half
+
+[#7581](https://github.com/scode/farhelm/pull/7581/changes), [#7583](https://github.com/scode/farhelm/pull/7583/changes)
+
+Stopping the old agent no longer depends on what runs next, for a terminal or a chat, so Replace can use those steps.
+Nothing users see is known to have changed. Two rare failures after the old agent has stopped have no test of a whole
+Restart: an error while looking up its child processes, and a Codex goal that changes at that moment.
+
+Approved 2027-01-01. Both questions it raised are answered under "What was decided": Replace refuses over a changed
+checkout when Restart would, and goes ahead when the old chat's history can't be read. Milestone 4 was started without
+waiting for a few days of use. The bugs in Restart that it lists stay separate work. The effort goes on.
+
 ## Earlier work that points the other way
 
 The finished effort `efforts/failed-restart-cleanup.md` shared one decision between the two Restarts and stopped there.
