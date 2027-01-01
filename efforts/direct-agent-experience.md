@@ -4496,3 +4496,28 @@ auto-scrolling for User experience tweaks prioritization. Following the council'
 bookkeeping cleanup removing the resolved whole-line-selection note and narrowing the command-copying note in
 `efforts/user-experience-tweaks/`. The effort stays open with Conversation history Milestone 1 unscheduled for now and
 existing queued plans untouched.
+
+## Review of codex-child-names
+
+[#7550](https://github.com/scode/farhelm/pull/7550/changes)
+
+Codex (Farhelm) subagent rows above the prompt now show the parent agent's task name (dropping `/root/` and keeping
+nested paths) instead of random Codex nicknames, and hovering any Codex or Claude subagent row reveals its full name and
+assignment while hiding whenever a permission card or question waits.
+
+Approved 2027-01-01. Leave the effort open as is (`Leave as is`), with nothing new scheduled yet.
+
+## Review of prompt-pickup-status
+
+[#7553](https://github.com/scode/farhelm/pull/7553/changes),
+[#7561](https://github.com/scode/farhelm/pull/7561/changes), [#7562](https://github.com/scode/farhelm/pull/7562/changes)
+
+Messages sent to a busy or slow-starting agent now show quiet waiting status lines under the message
+(`Waiting for the current step`, `Waiting for the turn to end`, `Not picked up yet` with `Waiting for Claude` replacing
+the 1-minute warning, and `Sent, can't confirm pickup` for Antigravity), interrupting Codex before pickup warns and
+returns text to Up-arrow recall, and a Claude hook refusal displays its reason inline under the prompt.
+
+Approved 2027-01-01. Following the council's confident recommendation, make a small direct fix replacing "queued" with
+"waiting" in both waiting-limit refusal messages (count and size limits) so neither contradicts non-retractable Codex
+mid-turn messages, and leave the rare Codex lost-output goal overlap as landed. The effort stays open as is
+(`Leave as is`), with nothing new scheduled yet.

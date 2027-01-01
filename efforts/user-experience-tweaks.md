@@ -703,3 +703,23 @@ present-tense refusal wording as landed. Following the council's confident recom
 removing the duplicate-only filter after Uninstall SSH sign-in so changed-identity, incompatible-version, other-owner,
 and unverified-identity states show their existing specific guidance (keeping the Retry-first message when Uninstall's
 own check spots a mismatch while Hosts still shows connected). The effort stays open as is under the same decision.
+
+## Review of host-credential-retry-guidance
+
+[#7569](https://github.com/scode/farhelm/pull/7569/changes)
+
+Host settings -> Credentials now displays standing `Credentials not delivered` warnings, connected hosts advise choosing
+Retry from the host's menu in both Hosts and Host settings -> Credentials, and the Retry menu item explains that it
+reconnects and retries credential delivery.
+
+Approved 2027-01-01. The effort stays open with no new batch scheduled.
+
+## Review of unseen-credential-delivery-report
+
+[#7568](https://github.com/scode/farhelm/pull/7568/changes)
+
+Settings now marks Credentials with an amber `!` (and shows a compact pointer during Search without interrupting typing)
+whenever a credential delivery warning has not been seen yet, and reveals Credentials once before closing Settings.
+
+Approved 2027-01-01. Following the council's confident recommendation, leave the split-second Close-then-Escape timing
+edge case for triage alongside the existing failed-save report. The effort stays open with no new batch scheduled.
