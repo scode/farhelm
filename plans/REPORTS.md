@@ -3,3 +3,4 @@
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
 - [`compact-estimate-followups`](reports/compact-estimate-followups.report.md) landed 2027-01-01 in #7590, #7591: accept Codex >= 0.180.0 post-compaction estimates and add real-Claude `/compact` Podman driver check
+- [`agent-replace-template-folders`](reports/agent-replace-template-folders.report.md) landed 2027-01-01 in #7593: resolve differently spelled template folders on the host in `farhelm agent replace`
