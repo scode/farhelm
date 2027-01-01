@@ -159,13 +159,17 @@ jobs:
           compression-level: 0
 
   linux_tests:
-    # The 16 GB runner killed rustc in two independent cold workspace builds.
-    # Bound concurrent compilers without changing nextest slots or release builds.
+    # A cold build of the workspace's tests does not reliably fit in 16 GB. The
+    # 16 GB runner killed rustc in two independent builds, and did it again after
+    # Cargo was limited to three compilers, so this job needs the 32 GB size. The
+    # limit stays: memory use grows with the code, and more compilers at once
+    # would spend the headroom. It changes neither nextest slots nor release
+    # builds. `efforts/compile-memory.md` has the measurements and the lasting fix.
     env:
       CARGO_BUILD_JOBS: "3"
       CARGO_INCREMENTAL: "0"
     needs: preflight
-    runs-on: boat-large
+    runs-on: boat-xlarge
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
