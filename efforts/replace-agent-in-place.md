@@ -48,11 +48,13 @@ thing attached to a session would still need moving, and because Replace would s
 
 ## What was decided
 
-Settled with the maintainer on 2026-12-31:
+Settled with the maintainer on 2026-12-31, except where another date is given:
 
 - **The session stays.** Its ID, open tabs, group, pin, mute, attachments, tunnels and unsent draft survive every kind
-  of Replace. Host and folder don't change either, as today. The one exception is the draft when a chat becomes a
-  terminal agent, which has no prompt box: it is dropped.
+  of Replace. Host and folder don't change either, as today. The one exception is a chat that becomes a terminal agent,
+  which has no prompt box. Its draft is dropped, and so are messages that were sent and never delivered, or possibly not
+  delivered (2027-01-01). Keep both until the new agent is known to have started, because a failed start can bring the
+  old chat back.
 - **Stop first, then start.** If the new agent can't start, the old one is already stopped. When the start definitely
   failed, Farhelm puts the session's record back to what it was, so the old conversation can be restarted if it could be
   before. Today the old agent keeps running when the new one can't start. Running both at once was turned down: two
@@ -62,12 +64,17 @@ Settled with the maintainer on 2026-12-31:
   the old conversation's ID when Farhelm knows it.
 - **Replace still asks first when the agent is idle,** unless session confirmations are skipped, because it ends the
   current conversation.
+- **With session confirmations skipped, Replace asks only what Restart would** (2027-01-01). Today it still asks when
+  tabs would close, a draft would be lost or the last status is unreliable (R-CR7XB, R-4B1FS). Restart asks about none
+  of those. It goes ahead on the click, and gives consent to stop work only when the session shows the agent working.
+  The supervisor checks again and refuses if it finds work nobody agreed to stop (R-ZHVGQ, R-2AHS7). The questions that
+  are never skipped stay, such as the one about a Codex goal (R-HXPNJ).
 - **One milestone is planned at a time,** and the effort is reassessed after each. See "Planning and order".
 
 Two more came out of the design review. The maintainer saw the first in the design but was asked about neither:
 
-- Messages sent to the old agent but never delivered, or possibly not delivered, stay recoverable, and are never sent to
-  the new agent by themselves.
+- When a chat is replaced by another chat, messages sent to the old agent but never delivered, or possibly not
+  delivered, stay recoverable. They are never sent to the new agent by themselves.
 - Putting the record back is not promised when the supervisor dies in the middle of a swap, or when Farhelm can't tell
   whether the new agent started. The session then stays with the new agent. So the notification with the old
   conversation's ID is saved as soon as the new launch is recorded, before it starts. Terminal Restart already does this
@@ -241,14 +248,14 @@ version can still require updating hosts, or rule out going back to an older rel
    tested with made-up records and only become possible in 6. Afterwards: does Restart still recover from a crash and a
    restored backup as before?
 5. **Build the new Replace in the supervisor,** called only by tests: saved and edited settings, a named conversation,
-   first message, title, bulk checks, the agent's form and all four terminal and chat combinations. It must save the old
-   agent's undelivered text before dropping anything. Afterwards: does every combination hold up with real agents, as
-   far as can be checked before the switch?
+   first message, title, bulk checks, the agent's form and all four terminal and chat combinations. When a chat replaces
+   a chat, it must save the old agent's undelivered text before dropping anything. Afterwards: does every combination
+   hold up with real agents, as far as can be checked before the switch?
 6. **Switch over.** Move the app's Replace, Replace with and bulk Replace, and `farhelm agent replace`, to the new
    operation, and delete the old one. The checks on new settings that run in the helm today stay shared with Create.
-   Undelivered text has to be reachable, also after a chat became a terminal agent and when nobody had the session open.
-   This plan carries the release note for the whole effort. Afterwards: should the TODO about closing the main agent tab
-   be taken up? It names Replace deleting the session as an obstacle.
+   Undelivered text has to be reachable when a chat replaced a chat, also when nobody had the session open. This plan
+   carries the release note for the whole effort. Afterwards: should the TODO about closing the main agent tab be taken
+   up? It names Replace deleting the session as an obstacle.
 
 ### Why this order
 
@@ -374,11 +381,9 @@ or change course.
 
 - Does the shared second half stay readable with both kinds of agent in it? (Milestone 2.)
 - What does Restart offer after a failed Replace of a session whose state was unknown? (4 or 5.)
-- When Replace with turns a chat into a terminal agent there is no prompt box. The draft is dropped (see "What was
-  decided"), but where do messages that were sent and never delivered go? Ask the maintainer. (Before 5.)
-- With session confirmations skipped, Replace still asks when tabs would close, a draft would be lost or the last status
-  is unreliable. Tabs no longer close, and a draft is only lost when a chat becomes a terminal agent. Should that, or
-  the third, still ask? (6.)
+- Restart refuses some sessions whose state is unknown, such as one whose agent's host can't be used (R-6EKEX). Today
+  Replace asks and can then go ahead. With confirmations skipped it will no longer ask, so how does somebody replace
+  such a session, short of deleting it? (6.)
 - With session confirmations on, bulk Replace leaves out sessions whose agent may still be running (R-HEN3Y), because a
   failed removal would leave two sessions. It no longer could. Should it include them? (6.)
 - Can the switch be made in fewer, larger steps, or does one of the callers need its own PR? (6.)
