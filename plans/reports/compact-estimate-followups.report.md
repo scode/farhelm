@@ -54,3 +54,35 @@ Opus reviewed both PRs at high effort. The first review led to a stronger check 
 clearer changelog wording. The second led to checking for a nonzero estimate, printing recent events on failure and
 clarifying the Clear helper. The whole-stack spec review was clean at `4ffce5a6`. Skipped wording review because no
 in-app text changed.
+
+### Landing
+
+This was the only plan in this landing. While it was being built, main gained only the plan for the next step of keeping
+a session when its agent is replaced ([#7592](https://github.com/scode/farhelm/pull/7592/changes)), with its notes and
+TODO entry. None of that touches Compact or the context meter, and nothing conflicted.
+
+I had the whole plan reviewed again after the rebase. One fresh reviewer checked it against the specs and another looked
+for conflicts with main. I also read the full change myself. We found no bug and no conflict.
+
+Both reviewers noticed that the spec disagreed with itself. The detailed rule now says that the estimate needs Codex
+0.180.0 or later, but the summary above it still didn't mention a version. An earlier review had already queued that as
+a finding. Its example said that Codex 0.181.0 must show no estimate, which your decision reversed. I added the version
+to the summary and removed the finding from the queue ([#7590](https://github.com/scode/farhelm/pull/7590/changes)). I
+also listed the Claude test under the rule it now checks ([#7591](https://github.com/scode/farhelm/pull/7591/changes)).
+These are text fixes that follow from what you approved, so I checked them myself without another review.
+
+One small effect the report doesn't mention: a chat already running on Codex 0.180.1 or later when Farhelm moves to this
+version still gets no estimate after Compact. Farhelm judged the version when that Codex started. The meter stays blank
+until the next reply brings an ordinary reading, as it does today. After Clear or Restart the estimates work. I left it
+alone because the meter is blank rather than wrong, it happens only once, and only builds from main that already had
+Compact are affected. No release or release candidate has it yet.
+
+Checks for the landing:
+
+- Formatting, whitespace, changelog, TODO, test delay, instruction and spec checks pass on the final version. The spec
+  check gives the same 378 warnings as before. The type check of the Claude test's local provider passes too. I ran it
+  before the text fixes, which don't touch that file.
+- I reused the report's test runs, the 108 Codex compaction and checkpoint tests and the offline Claude test. The code
+  they ran is the same as in the delivered PRs, the rebase left the plan's changes exactly as delivered, and main gained
+  no code. My own fixes changed only spec and queue text.
+- I ran no further tests for the same reason.
