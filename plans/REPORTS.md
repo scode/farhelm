@@ -2,5 +2,4 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`context-after-compact`](reports/context-after-compact.report.md) landed 2027-01-01 in #7537, #7538, #7541: Show fresh context after manual compaction in direct Claude Code and Codex sessions.
 - [`agent-replace`](reports/agent-replace.report.md) landed 2027-01-01 in #7558, #7560, #7563: Let an agent replace another session with a fresh one in the same folder and checkout.
