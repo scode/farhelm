@@ -278,14 +278,30 @@ pub(super) enum RecordedLaunchHost {
     /// socket (R-02JKD).
     Gone,
     /// A host at the recorded socket whose tag names exactly this session
-    /// and launch generation.
-    Matched(RecordedHost),
+    /// and launch generation. Only [`Self::for_agent`] also checks whose
+    /// conversation the host holds.
+    Matched(RecordedHost, HostRole),
     /// Anything that cannot be settled: an unreadable record or one in the
     /// terminal format, a socket a runtime holds, a socket directory the
     /// check refuses or cannot read (R-9K9QQ), a first stage that cannot be
     /// confirmed ended, a host that does not answer usefully, or one whose
     /// tag names another session or launch. Never absence.
     Unresolved(anyhow::Error),
+}
+
+impl RecordedLaunchHost {
+    /// Check before confirming an address or moving a restored row (R-1PMHJ).
+    /// A different agent still has a live host, so it rules out an older
+    /// launch. A Create retry looking only for evidence of launch zero and
+    /// an Error row checking for absence don't need this restriction.
+    fn for_agent(self, expected: Option<&str>) -> Self {
+        match self {
+            Self::Matched(_, role) if !role.is_agent_instance(expected) => {
+                Self::Unresolved(anyhow::anyhow!("another agent of this session answered"))
+            }
+            other => other,
+        }
+    }
 }
 
 /// Follow session `session_id`'s launch record for launch `generation` to
@@ -306,9 +322,8 @@ pub(super) enum RecordedLaunchHost {
 /// ([`Supervisor::recover_unconfirmed_direct_launch`], R-1PMHJ, R-HQJ57), and
 /// the reload's look past a restored row for a later launch
 /// ([`later_direct_launch`]).
-/// The tag must name `generation` itself: a host of another launch of the
-/// same session is never taken for this one, since its run is not the one
-/// the row describes.
+/// The tag must name `generation` itself. Before using the host for recovery
+/// also check the row's agent with [`RecordedLaunchHost::for_agent`].
 ///
 /// `held` names the sockets runtimes already drive. Such a socket is never
 /// connected to, since a connection would take the host over from its
@@ -372,7 +387,7 @@ pub(super) async fn find_recorded_launch_host(
             if let Some(verified) = faults.agent_record_verified() {
                 verified();
             }
-            RecordedLaunchHost::Matched(RecordedHost { name, socket })
+            RecordedLaunchHost::Matched(RecordedHost { name, socket }, tag.role)
         }
         tag => {
             warn!(record = %path.display(), socket = %socket.display(), ?tag, "unexpected agent tag");
@@ -614,7 +629,7 @@ fn starter_unconfirmed(path: &Path, record: &AgentLaunchRecord, why: &str) -> an
 
 /// The reload's recovery of `row`'s launch when it awaits confirmation
 /// ([`awaits_confirmation`]): the host its launch record names when that
-/// host carries exactly this launch's tag, for the reload to confirm and
+/// host names this agent and this exact launch, for the reload to confirm and
 /// adopt (R-1PMHJ, R-HQJ57), else `None`, which leaves the row as it is.
 ///
 /// Only the row's own generation is looked at. A later host was already verified by
@@ -646,8 +661,9 @@ pub(super) async fn reloaded_launch_host(
         false,
     )
     .await
+    .for_agent(row.agent_instance.as_deref())
     {
-        RecordedLaunchHost::Matched(host) => {
+        RecordedLaunchHost::Matched(host, _) => {
             info!(session = %row.id, generation = row.generation, socket = %host.socket.display(),
                 "found an unconfirmed direct agent launch's host by its launch record");
             Some(host)
@@ -711,9 +727,10 @@ async fn later_direct_launch(
             false,
         )
         .await
+        .for_agent(row.agent_instance.as_deref())
         {
             RecordedLaunchHost::NoRecord | RecordedLaunchHost::Gone => {}
-            RecordedLaunchHost::Matched(host) => return LaterLaunch::Found((generation, host)),
+            RecordedLaunchHost::Matched(host, _) => return LaterLaunch::Found((generation, host)),
             RecordedLaunchHost::Unresolved(error) => return LaterLaunch::Unreadable(error),
         }
     }
@@ -829,7 +846,7 @@ pub(super) async fn reloaded_error_has_no_host(
     .await
     {
         RecordedLaunchHost::NoRecord | RecordedLaunchHost::Gone => true,
-        RecordedLaunchHost::Matched(host) => {
+        RecordedLaunchHost::Matched(host, _) => {
             warn!(session = %row.id, generation = row.generation, socket = %host.socket.display(),
                 "a failed direct agent launch's host still runs; not treating its agent as ended");
             false
@@ -1583,6 +1600,9 @@ pub(crate) struct EarlierLaunches {
 /// closes this connection and makes the shutdown over it fail, leaving the
 /// host running and the Restart refused.
 pub(crate) struct EarlierHost {
+    /// Every settled host participates in cleanup. Only this agent's own
+    /// launches can supply history or make Restart ask about work (R-BQ832).
+    same_agent: bool,
     generation: i64,
     socket: PathBuf,
     connection: AgentConnection,
@@ -1625,6 +1645,10 @@ enum CheckedLaunchHost {
     Ours {
         socket: PathBuf,
         connection: Box<AgentConnection>,
+        /// Only Restart needs to distinguish agents of the same session.
+        /// Keep the identity and exit evidence from the verified connection.
+        role: HostRole,
+        exited: bool,
     },
 }
 
@@ -2820,7 +2844,7 @@ impl Supervisor {
             RecordedLaunchHost::NoRecord | RecordedLaunchHost::Gone => {
                 super::LaunchEvidence::Absent
             }
-            RecordedLaunchHost::Matched(_) => super::LaunchEvidence::Present,
+            RecordedLaunchHost::Matched(..) => super::LaunchEvidence::Present,
             RecordedLaunchHost::Unresolved(error) => super::LaunchEvidence::Unresolved(
                 error.context("the interrupted launch's agent process cannot be accounted for"),
             ),
@@ -2845,8 +2869,8 @@ impl Supervisor {
     /// ([`awaits_confirmation`]) and this supervisor holds no runtime for
     /// it, for a keyed create retry that found the launch happened
     /// (R-JBGB5): the host its current launch record names is confirmed in
-    /// the row and published with a runtime, once its tag names exactly that
-    /// launch (R-1PMHJ, R-HQJ57).
+    /// the row and published with a runtime, once its tag names the session's
+    /// current agent and exactly that launch (R-1PMHJ, R-HQJ57).
     ///
     /// This is how a launch whose confirmation failed while this supervisor
     /// ran (a create that could neither record its host nor end it, which
@@ -2929,8 +2953,9 @@ impl Supervisor {
             true,
         )
         .await
+        .for_agent(row.agent_instance.as_deref())
         {
-            RecordedLaunchHost::Matched(host) => host,
+            RecordedLaunchHost::Matched(host, _) => host,
             RecordedLaunchHost::NoRecord | RecordedLaunchHost::Gone => {
                 info!(session = %session_id, generation = row.generation,
                     "a retried create found no running host for its unconfirmed launch");
@@ -3172,6 +3197,10 @@ impl Supervisor {
     /// records. Returns the settled launches, their hosts and roots, and the
     /// running launch's generation.
     ///
+    /// Another agent's host at or above `row_generation` refuses the
+    /// Restart even if its child exited. An older one participates only
+    /// in cleanup. Neither can supply the chat's history (R-BQ832).
+    ///
     /// The running launch is the one whose recorded socket is `running`, the
     /// host the runtime the Restart replaces reads, and it is the only launch
     /// exempt (R-RZ3CE: only a host the runtime holds). That host's tag may
@@ -3200,6 +3229,8 @@ impl Supervisor {
     pub(super) async fn settle_earlier_agent_hosts(
         &self,
         id: &str,
+        row_generation: i64,
+        agent_instance: Option<&str>,
         running: Option<&Path>,
     ) -> anyhow::Result<EarlierLaunches> {
         // The connection errors already name the process. Only a runtime
@@ -3285,7 +3316,20 @@ impl Supervisor {
                 CheckedLaunchHost::Ours {
                     socket,
                     mut connection,
+                    role,
+                    exited,
                 } => {
+                    // Replacing an earlier agent already required stopping it.
+                    // A restored database can instead leave us facing its
+                    // successor, which the user never agreed to stop (R-6BT3F).
+                    let same_agent = role.is_agent_instance(agent_instance);
+                    if !same_agent && generation >= row_generation {
+                        return Err(super::RequestError::new(
+                            super::ErrorKind::Conflict,
+                            super::other_agent_restart_refusal(exited),
+                        )
+                        .into());
+                    }
                     // The connection started no stream and sent no input,
                     // so no record can come before an `Info` reply.
                     let (child, info) = pin_child(&mut *connection).await.map_err(|error| {
@@ -3304,6 +3348,7 @@ impl Supervisor {
                         }
                     }
                     earlier.hosts.push(EarlierHost {
+                        same_agent,
                         generation,
                         socket,
                         connection: *connection,
@@ -3321,8 +3366,8 @@ impl Supervisor {
         Ok(earlier)
     }
 
-    /// The transcript and consent reading from the newest agent host
-    /// Restart found for `entry`, or `None` when the transcript is not to
+    /// The transcript and consent reading from the newest host of the
+    /// agent in `entry`, or `None` when the transcript is not to
     /// be had from one (R-BQ832). `old` is the runtime the Restart replaces.
     ///
     /// A Restart that failed without its cleanup being confirmed leaves the
@@ -3362,7 +3407,9 @@ impl Supervisor {
         if old.is_some_and(DirectAgentHandle::followed_a_run) {
             return Ok(None);
         }
-        let Some(newest) = (0..earlier.hosts.len()).max_by_key(|at| earlier.hosts[*at].generation)
+        let Some(newest) = (0..earlier.hosts.len())
+            .filter(|at| earlier.hosts[*at].same_agent)
+            .max_by_key(|at| earlier.hosts[*at].generation)
         else {
             return Ok(None);
         };
@@ -3382,6 +3429,7 @@ impl Supervisor {
             socket,
             connection,
             info,
+            ..
         } = earlier.hosts.swap_remove(newest);
         let process = connection.peer();
         // An earlier generation was swept before its replacement could be
@@ -3473,7 +3521,9 @@ impl Supervisor {
     }
 
     /// Fence the starter and return the connection verified for this
-    /// exact launch. Restart sweeps before shutdown and startup can
+    /// exact launch. The startup retry of a deleted session has no agent
+    /// ID to compare. Restart checks the returned role before using the
+    /// host. Restart sweeps before shutdown and startup can
     /// shut down immediately. Both must use that connection because
     /// a different host can take the address. Never displace a runtime
     /// already using it. Only absence permits removing the socket file.
@@ -3539,6 +3589,8 @@ impl Supervisor {
                 Ok(CheckedLaunchHost::Ours {
                     socket,
                     connection: Box::new(connection),
+                    role: tag.role,
+                    exited: info.child_exit.is_some(),
                 })
             }
             Ok(tag) if tag.session_id == session_id => {
@@ -3738,7 +3790,9 @@ impl Supervisor {
             .await?
         {
             CheckedLaunchHost::Gone => {}
-            CheckedLaunchHost::Ours { socket, connection } => self
+            CheckedLaunchHost::Ours {
+                socket, connection, ..
+            } => self
                 .shut_down_agent_host(&socket, *connection)
                 .await
                 .map_err(anyhow::Error::msg)?,
@@ -4775,7 +4829,12 @@ impl Supervisor {
         use super::{ErrorKind, RequestError};
         let id = &entry.info.id;
         match self
-            .settle_earlier_agent_hosts(id, entry.direct.as_ref().map(DirectAgentHandle::socket))
+            .settle_earlier_agent_hosts(
+                id,
+                entry.generation,
+                entry.agent_instance.as_deref(),
+                entry.direct.as_ref().map(DirectAgentHandle::socket),
+            )
             .await
         {
             Ok(earlier) => Ok(earlier),

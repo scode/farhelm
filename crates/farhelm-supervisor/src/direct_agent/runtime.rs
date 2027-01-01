@@ -4265,6 +4265,9 @@ pub(crate) enum Stopped {
     /// end it, but attaching would show the wrong conversation.
     Tab,
     LaterLaunch,
+    /// This can be the requested generation itself after restoring a
+    /// backup. The generation tells us nothing about which agent it ran.
+    OtherAgent,
     /// This session's agent could not restore or save the conversation.
     /// Delete can still end the process in each case.
     MissingCheckpoint,
@@ -4316,6 +4319,7 @@ impl Stopped {
             Self::OtherSession => "This agent belongs to another session.",
             Self::Tab => "Farhelm found a terminal tab for this session instead of the agent.",
             Self::LaterLaunch => "Farhelm found a later run of this agent.",
+            Self::OtherAgent => "Farhelm found another agent in this session.",
             Self::MissingCheckpoint => "Farhelm found no saved conversation for this session here.",
             Self::SaveFailed => "Farhelm couldn't save this session's conversation.",
             Self::Unusable => "Farhelm can't restore this session's conversation.",
@@ -4332,6 +4336,7 @@ impl Stopped {
             | Self::DamagedCheckpoint
             | Self::Tab
             | Self::LaterLaunch
+            | Self::OtherAgent
             | Self::MissingCheckpoint
             | Self::SaveFailed
             | Self::Unusable => true,
@@ -5008,10 +5013,9 @@ pub(crate) struct RuntimeConfig {
     /// The agent host's socket.
     pub(crate) socket: PathBuf,
     /// Expected session, launch generation and optional agent ID from the
-    /// session row. Adoption checks session and generation (allowing an
-    /// earlier generation after a failed Restart, [`tag_is_adoptable`]).
-    /// It leaves a mismatched host alone. The ID is carried but doesn't
-    /// yet affect that decision.
+    /// session row. Only the same agent can supply a conversation, even
+    /// from an earlier generation after a failed Restart ([`tag_is_adoptable`]).
+    /// A host that fails this check is left alone.
     pub(crate) tag: HostTag,
     /// The session's agent kind, which picks the driver.
     pub(crate) kind: farhelm_proto::AgentKind,
@@ -6817,8 +6821,8 @@ fn publish_status(shared: &Shared, adopted: bool) {
 }
 
 /// Whether a host tagged `found` may be adopted by a runtime configured for
-/// `wanted`: the same session's agent, at the wanted launch generation or an
-/// earlier one.
+/// `wanted`. Both tags must name the same session and agent (R-KMFRF).
+/// A generation alone can't identify an agent after a backup is restored.
 ///
 /// An earlier generation is the session's own host after a Restart that
 /// failed definitively: the store has moved the row to the generation that
@@ -6832,13 +6836,12 @@ fn tag_is_adoptable(found: &HostTag, wanted: &HostTag) -> bool {
     }
     match (&found.role, &wanted.role) {
         (
+            HostRole::Agent { generation, .. },
             HostRole::Agent {
-                generation: found, ..
+                generation: latest,
+                agent_instance,
             },
-            HostRole::Agent {
-                generation: wanted, ..
-            },
-        ) => found <= wanted,
+        ) => generation <= latest && found.role.is_agent_instance(agent_instance.as_deref()),
         (HostRole::Agent { .. } | HostRole::Tab { .. }, _) => false,
     }
 }
@@ -6917,10 +6920,9 @@ pub(crate) fn agent_tag_problem(error: &UnreadableTag) -> String {
 /// as the reason it reports and the cause's [`Stopped`], or `None` when it
 /// adopts the host ([`tag_is_adoptable`]).
 ///
-/// The cause follows what the user can do about the host. A tag of this
-/// session that is not adoptable (a tab, a later launch) still proves ownership:
-/// Delete ends it. Only a tag version above [`TAG_VERSION`] is a newer
-/// Farhelm's; version 0 was never written by any build, so it is as
+/// Keep same-session refusals distinct for `Stopped::delete_ends_host`
+/// (R-FYA95). Only a tag version above [`TAG_VERSION`] is a newer
+/// Farhelm's. Version 0 was never written by any build, so it is as
 /// untrusted as a tag that is not Farhelm's, a malformed one, or another
 /// session's. Keep these causes distinct for the viewer.
 pub(crate) fn tag_refusal(tag: &[u8], wanted: &HostTag) -> Option<(String, Stopped)> {
@@ -6930,12 +6932,20 @@ pub(crate) fn tag_refusal(tag: &[u8], wanted: &HostTag) -> Option<(String, Stopp
             "it belongs to another session".to_string(),
             Stopped::OtherSession,
         )),
-        Ok(found) => Some(match found.role {
-            HostRole::Tab { .. } => (
+        Ok(found) => Some(match (&found.role, &wanted.role) {
+            (HostRole::Tab { .. }, _) => (
                 "it belongs to one of this session's tabs".into(),
                 Stopped::Tab,
             ),
-            HostRole::Agent { .. } => (
+            (role, HostRole::Agent { agent_instance, .. })
+                if !role.is_agent_instance(agent_instance.as_deref()) =>
+            {
+                (
+                    "it belongs to another agent in this session".into(),
+                    Stopped::OtherAgent,
+                )
+            }
+            (HostRole::Agent { .. }, _) => (
                 "it belongs to a later launch of this session".into(),
                 Stopped::LaterLaunch,
             ),

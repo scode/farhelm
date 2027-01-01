@@ -16,6 +16,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2027-01-01 (R-HQJ57, R-RZ3CE, R-KTME5, R-E956A) A host can belong to the session and still have the wrong history for
+  Restart. A replaced agent's earlier host is left for cleanup, but another agent's host at or above the row's
+  generation can still have work nobody agreed to stop. This limits the recovery decisions of 2026-12-24 to launches of
+  the same agent. See R-6BT3F and plan `tell-agents-apart`.
+
 - 2026-12-28 (R-7FHN1) The maintainer accepted the risk that cleanup ends a live adopted tab after external socket
   removal. Removing private state is unsupported and does not warrant extending the placeholder check. See triage
   outcome `trailing-automatic-cleanup-end-live-adopted.md`.

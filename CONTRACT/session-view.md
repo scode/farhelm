@@ -151,8 +151,8 @@ filters in the session-list part, and the terminal's own behavior in the termina
   without the feedback invitation, and refusals also its reason for an ended Grok Build 2.x session. Refusals also give
   a terminal agent's pointer to Restart with… (R-1DHJ0), except for a custom agent (detail). For a direct agent,
   refusals name the kept conversation (R-A6JEC) or a recordable unsaved one last seen before its agent host went (even
-  across pending or failed starts) or read from an earlier launch's agent host, beside any saved one (R-BQ832, detail).
-  Claude (Farhelm) omits both IDs and suggests a new session when retrying cannot help.
+  across pending or failed starts) or read from a host of the same agent's earlier or unconfirmed launch, beside any
+  saved one (R-BQ832, detail). Claude (Farhelm) omits both IDs and suggests a new session when retrying cannot help.
 - R-CTR2H: An unavailable plain Restart does not hide an independently available Restart with; the menu stays available
   to inspect reasons.
 - R-GG433: Replace has its own anchored danger confirmation with neutral cancellation.
@@ -726,10 +726,11 @@ accept a named conversation. When the session kept a conversation its current ru
 that conversation (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). When an unnamed Restart refuses over the last
 conversation seen before an agent host went, it names that conversation beside the saved one, if any, for Restart with….
 This includes a previous run's conversation when a later opening is pending or failed (R-BPTZ2 has the exception for a
-clear). With a saved conversation, it does the same for a different, unsaved one read from the agent host of an earlier
-or unconfirmed launch. The refusal omits any unsaved ID Farhelm cannot record. With a saved conversation, it says that
-the other cannot be recorded and names the saved one (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`,
-R-BQ832). The agent instructions keep the agent's timing: they say what normally happens, before any session exists.
+clear). With a saved conversation, it does the same for a different, unsaved one read from the host of an earlier or
+unconfirmed launch of the same agent. The refusal omits any unsaved ID Farhelm cannot record. With a saved conversation,
+it says that the other cannot be recorded and names the saved one
+(`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). The agent instructions keep the agent's timing:
+they say what normally happens, before any session exists.
 
 Why: the same offer can stand for a run that has not reported yet and for one whose agent can continue no conversation,
 where the timing never comes true.

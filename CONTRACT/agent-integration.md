@@ -238,8 +238,9 @@ For dictation and for an uploaded file's path the desktop app uses the status th
 blocked mark (R-3N5WK). After a supervisor restart the helm keeps the last known status, if it has one, while the
 supervisor doesn't know the status yet (R-PR742). A cached idle status therefore allows automatic Enter. If the
 supervisor refuses an agent's host for good, cannot read a later launch's host, cannot read the launch folder and does
-not find the session's agent running (R-6EKEX), or found a later launch of a directly integrated agent awaiting its
-first state (R-N0Z5E), the helm drops the last known status instead.
+not find the session's agent running, finds another agent's later launch or its host alone claiming the recorded
+terminal launch (R-6EKEX), or finds a later launch of the session's own directly integrated agent awaiting its first
+state (R-N0Z5E), the helm drops the last known status instead.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_upload_shows_its_path_instead_of_typing_it_to_a_waiting_agent,

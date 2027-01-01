@@ -99,6 +99,19 @@ pub enum HostRole {
     },
 }
 
+impl HostRole {
+    /// Does this launch belong to the agent whose history we want?
+    /// A missing ID means the session's first agent, never a wildcard.
+    /// Callers still check the session and which generations they can use.
+    /// Cleanup can cover several agents of a session and skips this check.
+    pub(crate) fn is_agent_instance(&self, expected: Option<&str>) -> bool {
+        match self {
+            Self::Agent { agent_instance, .. } => agent_instance.as_deref() == expected,
+            Self::Tab { .. } => false,
+        }
+    }
+}
+
 /// Create and Delete include the tag in errors about a socket serving
 /// another terminal. Keep those diagnostics unchanged for old tag shapes.
 impl fmt::Debug for HostRole {

@@ -152,8 +152,8 @@ create is unwound, and how the next start converges after a crash are in this mo
   starts a new one.
 - R-RZ3CE: After the consent check and before stopping anything, Restart settles the session's agent launch records
   newer than its held host (a directly integrated agent's: every record but its runtime's host's); with no held host it
-  settles all of them, the current launch's included. A start that cannot be settled refuses the Restart with nothing
-  stopped (how in detail).
+  settles all of them, the current launch's included. A start that cannot be settled, or another agent's host that
+  answers at the row's generation or later, refuses Restart with nothing stopped (how in detail).
 - R-BB0YW: Beyond R-2AHS7, Restart repeats the consent check right before the stop, after that settle (recovered chats
   without a live runtime check once before conversation verification, detail). Work found at the check without consent
   prevents Restart. For Codex (Farhelm), also recheck the target and goal before closing input and again after stopping
@@ -162,7 +162,7 @@ create is unwound, and how the next start converges after a crash are in this mo
   a seed missing for another reason starts the new terminal empty.
 - R-KTME5: Beyond R-8Y3CF, only a running runtime gives a terminal's seed: a terminal session whose host ended while the
   supervisor ran, or with no old runtime, restarts with an empty terminal. A directly integrated agent's transcript can
-  also come, after an unconfirmed launch no runtime caught up with, from the newest recorded host still running
+  also come, after an unconfirmed launch no runtime caught up with, from that agent's newest recorded host still running
   (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). Its prompt record, undelivered list and the ID
   of any interrupted preferred load survive the loss of its host while the supervisor still holds them.
 - R-J75PP: A viewer of the old host is detached before the relaunch ("session restarted"; a Restart refused before then
@@ -547,8 +547,9 @@ nothing) and before anything is stopped, Restart settles the session's agent lau
 host its terminal holds (judged by the host's tag; every record when the terminal holds no host), as a retried create
 settles its own: the recorded first stage is waited for and then ended with the verified signal; a gone host's earlier
 launch record is removed; a program found running in a host the record names is rooted (at its pinned child) into the
-agent's stop; and a start that cannot be settled refuses the Restart with nothing stopped. Which records Restart leaves
-alone is R-R68CG and R-9QPBX.
+agent's stop. A start that cannot be settled refuses Restart with nothing stopped. So does another agent's host
+answering for the row's generation or a later one (R-6EKEX), even if its program has exited. Check this during
+settlement, since a host found at startup may have gone. Which records Restart leaves alone is R-R68CG and R-9QPBX.
 
 When a launch record cannot be read or decoded, the refusal names it and gives the recovery advice in R-M9NRD. Retrying
 alone cannot repair the record.
@@ -558,7 +559,7 @@ than by a generation, and settles every other record of the session's agent, ear
 (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). With no runtime it holds no host, so the current
 launch's own record is settled like the rest: a launch never confirmed that the reload or a retried create could not
 adopt (R-1PMHJ), whose first stage may still be starting an agent or whose host may run one. Nothing else reads that
-host, so Restart reads the transcript it would carry from the newest settled host before ending it
+host, so Restart reads the transcript it would carry from the current agent's newest settled host before ending it
 (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
 
 Why: a host start that outlived the request or supervisor that made it still holds the whole spec in its first stage and
@@ -568,6 +569,8 @@ nothing would end it until Delete.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_chat_of_another_agent_blocks_restart_but_not_confirmed_delete,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::terminal_restart_refuses_another_agent_found_during_settlement,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_carries_the_newest_old_hosts_last_words_and_waiting_prompts,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_fences_an_earlier_restarts_held_start_first,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_without_consent_touches_no_program_of_a_working_host_agent,
@@ -635,18 +638,19 @@ need a second encode path for a rare case.
 A directly integrated agent's Restart carries a transcript from a runtime that has adopted its host, or, when its launch
 was never confirmed (or its session stands for a later launch the start could not read,
 `crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`, R-6EKEX) and no runtime of the running
-supervisor ever caught up with that launch's host, from the newest recorded host still running, which it reads before
-ending it (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). With neither, the new agent host starts
-with no carried transcript and no separator. It still carries the prompt record and undelivered list a runtime here kept
-when the host went, with a warning for each undelivered or possibly undelivered prompt, including those settled before
-the host went (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR). It also carries the ID of the
-conversation whose preferred load was interrupted, so the next Restart can try resume first (R-A6JEC). Keep that
+supervisor ever caught up with that launch's host, from that agent's newest recorded host still running, which it reads
+before ending it (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). With neither, the new agent host
+starts with no carried transcript and no separator. It still carries the prompt record and undelivered list a runtime
+here kept when the host went, with a warning for each undelivered or possibly undelivered prompt, including those
+settled before the host went (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR). It also carries the ID
+of the conversation whose preferred load was interrupted, so the next Restart can try resume first (R-A6JEC). Keep that
 information across failed Restarts even if there is no runtime left or the replacement never answers. Once the host is
 gone, a supervisor restart or reboot loses it. Prompts held only by a host that is gone and that this supervisor never
 adopted (after a reboot, say) go with that host, unnamed.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_after_the_host_is_gone,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_carries_only_its_own_agents_history,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_when_the_replacement_stops_answering,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::only_an_unconfirmed_launch_nothing_followed_reads_an_older_host,

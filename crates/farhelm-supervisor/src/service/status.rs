@@ -147,10 +147,9 @@ fn terminal_evidence(terminal: Option<&HostTerminal>) -> TerminalEvidence {
 /// the observer record the launch's sentinel as an Error with no address,
 /// and the next reload would then never look for the host again (R-1PMHJ).
 ///
-/// An entry that stands for a later launch the reload could not read
-/// ([`super::core::RunCells::recovery`]) concludes nothing either, whatever its
-/// handle says: the row describes an earlier launch, so even that host's end is not
-/// something to record there.
+/// An entry that stands for a later launch or another agent's host
+/// ([`super::core::RunCells::recovery`]) concludes nothing either, whatever
+/// its handle says. That host's exit would describe the wrong run.
 pub(super) fn entry_evidence(entry: &SessionEntry) -> TerminalEvidence {
     let direct = entry.direct.as_ref().map(DirectAgentHandle::status);
     entry_evidence_with_direct(entry, direct.as_ref())
@@ -223,8 +222,9 @@ pub(crate) fn direct_evidence(status: &crate::direct_agent::DirectStatus) -> Ter
 ///
 /// ## Classification precedence (PLAN_M3.md items 2 and 3)
 ///
-/// The session's durable last-known outcome supplements terminal evidence
-/// when the terminal vanishes or has incomplete exit information.
+/// These rules apply only when the record can speak for the session.
+/// If recovery has to withhold it, even a recorded error or exit can
+/// describe a different agent. Report authoritative `Unknown` instead.
 ///
 /// 1. A recorded **error** — the launch shim's exec-failure sentinel —
 ///    outranks every inference, because "the agent never started" is a
@@ -307,6 +307,12 @@ fn session_status(
     entry: &SessionEntry,
     direct: Option<&DirectStatus>,
 ) -> (SessionStatus, Option<String>) {
+    // A retry can identify another agent after reload kept a settled
+    // outcome. The outcome still describes the recorded run, but it says
+    // nothing about the host that answered (R-6EKEX).
+    if entry.run.recovery.unreadable() {
+        return (SessionStatus::Unknown, None);
+    }
     // The guard is held across the whole match rather than cloned out of:
     // this function is synchronous (no await can intervene) and every arm
     // only reads, so the clone would have bought nothing but an allocation
@@ -857,6 +863,10 @@ fn project_entry(
         .expect("launch-error mutex poisoned")
         .clone();
     let launch_error = launch_error.filter(|error| {
+        // A cached failure is about the same run as the withheld outcome.
+        if entry.run.recovery.unreadable() {
+            return false;
+        }
         // An observer can publish its cache after Stop has already committed.
         // Recheck the outcome on the read side instead of relying on cache
         // cleanup or on the observer's earlier eligibility decision. The

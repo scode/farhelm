@@ -196,10 +196,11 @@ supervisor use the protocol; they live here because both ends must agree on them
 - R-0QZ1T: `last_work_started_at` orders work bursts; absent is zero, zero falls back to `created_at * 1000`, never to
   `last_activity_at`.
 - R-8F034: SessionInfo distinguishes an authoritative unknown status (from a permanently refused host, an unreadable
-  later host or launch folder (R-6EKEX), or a later launch of a directly integrated agent awaiting its first state
-  (R-N0Z5E), whose Unknown must replace any cached status, R-PR742) from a provisional unknown; the field defaults to
-  provisional when absent so older cached rows decode (R-W8FW7), and the hello refuses older protocol versions because a
-  peer ignoring it retains stale Exited (R-BHMV9, R-62WE3).
+  later host or launch folder, another agent's later launch or its host alone claiming the recorded terminal launch
+  (R-6EKEX), or a later launch of the session's own directly integrated agent awaiting its first state (R-N0Z5E), whose
+  Unknown must replace any cached status, R-PR742) from a provisional unknown; the field defaults to provisional when
+  absent so older cached rows decode (R-W8FW7), and the hello refuses older protocol versions because a peer ignoring it
+  retains stale Exited (R-BHMV9, R-62WE3).
 - R-SCEC9: `SessionInfo` carries confirmed background work and incomplete child observations separately (Codex and
   Claude child-wait gap in detail). Waiting can coexist with either. Stop clears both flags. Both default to false and
   are omitted when false.
@@ -806,6 +807,7 @@ decode as provisional with no schema change.
 
 enforced_by:
 test:crates/farhelm-proto/src/lib.rs::an_authoritative_unknown_is_marked_and_an_unmarked_one_is_provisional,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::another_terminal_agent_blocks_recovery_until_its_host_is_gone,
 test:crates/farhelm-supervisor/src/service/status.rs::a_host_refused_for_good_lists_as_an_authoritative_unknown,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_later_terminal_launch_is_unknown_whatever_the_backup_says
 

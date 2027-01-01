@@ -5173,6 +5173,16 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
             ),
         ),
         ("a later launch of this session", tag(session, agent(3))),
+        (
+            "another agent of this session",
+            tag(
+                session,
+                HostRole::Agent {
+                    generation: 2,
+                    agent_instance: Some("replacement".into()),
+                },
+            ),
+        ),
     ] {
         let (reason, stopped) =
             tag_refusal(&bytes, &wanted).unwrap_or_else(|| panic!("{what} is refused"));
@@ -5258,6 +5268,7 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
             Stopped::DamagedCheckpoint => "can't read this session's saved conversation",
             Stopped::Tab => "terminal tab",
             Stopped::LaterLaunch => "later run",
+            Stopped::OtherAgent => "another agent",
             Stopped::MissingCheckpoint => "no saved conversation for this session here",
             Stopped::SaveFailed => "couldn't save",
             Stopped::Unusable => "can't restore",
@@ -16609,6 +16620,107 @@ async fn chat_host_for_agent(
     socket
 }
 
+/// A restored row can have the right session, generation and even address
+/// for the wrong chat. Neither a runtime at that address nor recovery by
+/// record (including a retried create's second look) may read that chat.
+/// Delete still owns the host and can end it with consent.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_chat_cannot_adopt_another_agent_at_its_own_generation() {
+    use crate::direct_agent::runtime::tests::{agent_host_ended, agent_host_in, agent_host_info};
+    use crate::direct_agent::runtime::{Link, Stopped};
+    use crate::service::status::entry_info;
+    use farhelm_proto::DeleteGuard;
+
+    for confirmed in [false, true] {
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let socket = agent_host_in(state.path(), &id, 1, SH_AGENT, launch(Some("private"))).await;
+        write_agent_launch_record(&state, &id, 1, &socket);
+        let mut row = direct_row(&id, 1);
+        row.agent_instance = Some("current".into());
+        row.captured_conversation = Some("s1".into());
+        row.launch_scoped = false;
+        if confirmed {
+            row.terminal_address = socket.file_name().unwrap().to_str().unwrap().into();
+            row.outcome = LastOutcome::Running;
+        }
+        plant_row(&state, row, None).await;
+        let before = agent_host_info(&socket).await;
+        assert!(before.child_exit.is_none());
+        assert_eq!(before.input_accepted, 0);
+        let sup = restarted_supervisor(&state).await;
+        if confirmed {
+            let runtime = published_runtime(&sup, &id).await;
+            until(&runtime, "refusal of another agent's host", |status| {
+                matches!(
+                    status.link,
+                    Link::Unavailable {
+                        stopped: Some(Stopped::OtherAgent),
+                        ..
+                    }
+                )
+            })
+            .await;
+            assert!(Stopped::OtherAgent.delete_ends_host());
+            assert!(!runtime.followed_a_run());
+            let shown = entry_info(&sup.sessions.lock().await[&id]);
+            assert_eq!(shown.status, SessionStatus::Unknown);
+            assert!(shown.unknown_authoritative);
+        } else {
+            assert_unadopted(&sup, &id).await;
+            sup.recover_unconfirmed_direct_launch(&id).await;
+            assert_unadopted(&sup, &id).await;
+        }
+        let error = sup
+            .restart_session(&id, true, None, None)
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}")
+                .to_lowercase()
+                .contains("another agent"),
+            "{error:#}"
+        );
+        let after = agent_host_info(&socket).await;
+        assert!(after.child_exit.is_none());
+        assert_eq!(after.input_accepted, 0, "the runtime sent no input");
+        let reply = delete_reply(&sup, &id, DeleteGuard::NoTabs).await;
+        assert!(
+            matches!(reply, ControlMsg::SessionDeleted { .. }),
+            "{reply:?}"
+        );
+        assert!(agent_host_ended(&socket).await);
+    }
+}
+
+/// Without the launch directory a running child at the saved socket
+/// normally suffices for recovery. Another agent's live child must not
+/// satisfy that exception, even at the exact generation in the row.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn an_unlisted_chat_at_the_saved_address_must_be_the_same_agent() {
+    use super::host_terminals::hide_launch_folder;
+    use crate::direct_agent::runtime::tests::agent_host_info;
+    let state = StateDir::new();
+    let sup = restarted_supervisor(&state).await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = chat_host_for_agent(&state, &id, 1, "other", SH_AGENT, launch(None)).await;
+    let mut row = confirmed_direct_row(&id, &socket);
+    row.generation = 1;
+    row.agent_instance = Some("current".into());
+    sup.store.insert_session(row, None).await.unwrap();
+    write_agent_launch_record(&state, &id, 1, &socket);
+    assert!(agent_host_info(&socket).await.child_exit.is_none());
+    let repair = hide_launch_folder(&state, &sup).await;
+    let entry = sup.sessions.lock().await[&id].clone();
+    assert!(entry.direct.is_none());
+    assert!(crate::service::status::entry_info(&entry).unknown_authoritative);
+    repair();
+    assert!(agent_host_info(&socket).await.child_exit.is_none());
+    sup.end_agent_host(&socket, &id).await.unwrap();
+}
+
 /// A gone replacement cannot block the restored agent. Fail its first
 /// Restart after claiming the next generation so the old tag has to work
 /// under a higher one, then check the tag the successful retry wrote.
@@ -16704,6 +16816,197 @@ async fn a_chat_restart_keeps_the_agent_instance_through_undo() {
         }
     );
     sup.end_agent_host(next.socket(), &id).await.unwrap();
+}
+
+/// A newer leftover can even have the same conversation ID. Recover
+/// only the older matching agent's words and waiting prompt. Without
+/// a match, the other agent's open turn must neither supply history
+/// nor withhold Restart for lack of consent to stop work.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_chat_restart_carries_only_its_own_agents_history() {
+    use crate::direct_agent::runtime::tests::{
+        agent_host_ended, agent_host_in, last_words_agent, run_checkpoint, turn_checkpoint,
+        until_agent_host_has_output,
+    };
+    for matching in [true, false] {
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let other = chat_host_for_agent(
+            &state,
+            &id,
+            1,
+            "other",
+            &last_words_agent("other reply"),
+            turn_checkpoint("other question", matching.then_some("other waiting")),
+        )
+        .await;
+        until_agent_host_has_output(&other).await;
+        let left = FailedRestart::around(&state, id, other, "s1").await;
+        let own = if matching {
+            let socket = agent_host_in(
+                state.path(),
+                &left.id,
+                0,
+                &last_words_agent("own reply"),
+                run_checkpoint("own question", "own waiting"),
+            )
+            .await;
+            until_agent_host_has_output(&socket).await;
+            let record = write_agent_launch_record(&state, &left.id, 0, &socket);
+            Some((socket, record))
+        } else {
+            None
+        };
+        left.sup
+            .restart_session(&left.id, false, None, None)
+            .await
+            .expect("restart without consent to stop work");
+        let transcript = left.restarted().await;
+        let named = undelivered(&transcript);
+        if let Some((socket, record)) = own {
+            let above = above_the_separator(&transcript);
+            assert_eq!(said(above), "own reply", "{transcript:?}");
+            assert_eq!(prompts_in(above), 1);
+            assert!(
+                named.len() == 1 && named[0].contains("own waiting"),
+                "{named:?}"
+            );
+            assert!(agent_host_ended(&socket).await && !record.exists());
+        } else {
+            assert_eq!(prompts_in(&transcript), 0);
+            assert!(
+                said(&transcript).is_empty() && named.is_empty(),
+                "{transcript:?}"
+            );
+            assert!(!transcript.contains(&separator()), "{transcript:?}");
+        }
+    }
+}
+
+/// Restoring the database can leave both agents' hosts answering. Even
+/// a newer run of the original agent (launch 1) must stay untouched when
+/// the newest host (launch 2) belongs to its replacement. An exit still
+/// leaves that host answering and holding its agent's history.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_later_chat_of_another_agent_blocks_restart_but_not_confirmed_delete() {
+    use super::host_terminals::{assert_shows_unread_launch, store_row};
+    use crate::direct_agent::runtime::tests::{
+        agent_host_ended, agent_host_in, agent_host_info, until_host_info,
+    };
+    use crate::service::status::entry_info;
+    use farhelm_proto::DeleteGuard;
+
+    for exited in [false, true] {
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let own = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(None)).await;
+        let first = agent_host_in(state.path(), &id, 1, SH_AGENT, launch(None)).await;
+        let script = if exited { "exit 0" } else { SH_AGENT };
+        let newest = chat_host_for_agent(&state, &id, 2, "other", script, launch(None)).await;
+        if exited {
+            until_host_info(&newest, "the replacement to exit", |info| {
+                info.child_exit.is_some()
+            })
+            .await;
+        }
+        let records = [
+            write_agent_launch_record(&state, &id, 0, &own),
+            write_agent_launch_record(&state, &id, 1, &first),
+            write_agent_launch_record(&state, &id, 2, &newest),
+        ];
+        let mut row = confirmed_direct_row(&id, &own);
+        row.captured_conversation = Some("s1".into());
+        let stored = store_row(&state, row).await;
+        let untouched = async || {
+            for socket in [&own, &first, &newest] {
+                let info = agent_host_info(socket).await;
+                assert_eq!(
+                    info.child_exit.is_some(),
+                    exited && socket == &newest,
+                    "{socket:?}"
+                );
+                assert_eq!(info.input_accepted, 0, "no runtime spoke to {socket:?}");
+            }
+            assert!(records.iter().all(|record| record.exists()));
+        };
+        untouched().await;
+        let sup = restarted_supervisor(&state).await;
+        let check_reload = async || {
+            let entry = sup.sessions.lock().await[&id].clone();
+            assert!(entry.direct.is_none());
+            let shown = entry_info(&entry);
+            assert_eq!(shown.status, SessionStatus::Unknown);
+            assert!(shown.unknown_authoritative);
+            assert_eq!(sup.store.session(&id).await.unwrap().unwrap(), stored);
+        };
+        check_reload().await;
+        let served = serve_until_answering(&sup).await;
+        check_reload().await;
+        assert_shows_unread_launch(&sup, &stored, "another chat", "Another agent").await;
+        // Explicit consent to stop work still covers only the agent shown.
+        let refusal = sup
+            .restart_session(&id, true, None, None)
+            .await
+            .unwrap_err();
+        let message = format!("{refusal:#}");
+        assert!(
+            message.contains("Nothing was restarted.")
+                && message.contains("Replace")
+                && message.contains("Delete"),
+            "{message}"
+        );
+        assert_eq!(
+            message.contains("may still be running"),
+            !exited,
+            "{message}"
+        );
+        assert!(!message.to_lowercase().contains("try again"), "{message}");
+        check_reload().await;
+        untouched().await;
+
+        let reply = delete_reply(&sup, &id, DeleteGuard::NoTabs).await;
+        assert!(
+            matches!(reply, ControlMsg::SessionDeleted { .. }),
+            "{reply:?}"
+        );
+        for socket in [&own, &first, &newest] {
+            assert!(agent_host_ended(socket).await, "{socket:?}");
+        }
+        served.abort();
+    }
+}
+
+/// The newest answering chat decides in either order. A live host for
+/// another agent below it must not hide the matching host or keep the
+/// row at its backup generation.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn the_latest_matching_chat_wins_over_another_agents_earlier_launch() {
+    use crate::direct_agent::runtime::tests::agent_host_info;
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let other = chat_host_for_agent(&state, &id, 2, "other", SH_AGENT, launch(None)).await;
+    let own = chat_host_for_agent(&state, &id, 3, "current", SH_AGENT, launch(None)).await;
+    write_agent_launch_record(&state, &id, 2, &other);
+    write_agent_launch_record(&state, &id, 3, &own);
+    let mut row = direct_row(&id, 1);
+    row.agent_instance = Some("current".into());
+    plant_row(&state, row, None).await;
+    assert!(agent_host_info(&other).await.child_exit.is_none());
+    let sup = restarted_supervisor(&state).await;
+    let runtime = published_runtime(&sup, &id).await;
+    assert_eq!(runtime.socket(), own);
+    until_caught_up(&runtime, "the latest matching chat").await;
+    assert_confirmed_at(&sup, &id, &own).await;
+    let row = sup.store.session(&id).await.unwrap().unwrap();
+    assert_eq!(row.generation, 3);
+    assert_eq!(row.agent_instance.as_deref(), Some("current"));
+    assert!(agent_host_info(&other).await.child_exit.is_none());
+    runtime.close();
+    sup.end_agent_host(&own, &id).await.unwrap();
+    sup.end_agent_host(&other, &id).await.unwrap();
 }
 
 /// A later host can go quiet between verification and the first state. Its launch

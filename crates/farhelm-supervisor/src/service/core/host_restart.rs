@@ -939,7 +939,9 @@ impl Supervisor {
     /// - nothing at its socket: the record (and a socket file a killed host
     ///   left) is removed, except for the current generation's record, which
     ///   the caller retires only after confirming its process sweep;
-    /// - a host tagged for this session: its program, when it runs, is pinned
+    /// - another agent of this session at the current generation or later
+    ///   refuses Restart before the sweep (R-RZ3CE), even after exit.
+    /// - otherwise, a host tagged for this session: its program, when it runs, is pinned
     ///   over the connection as a sweep root; the host is left as it was
     ///   (an earlier generation's host is ended at a later start as
     ///   superseded, or by Delete through its record);
@@ -1045,6 +1047,18 @@ impl Supervisor {
                 } => match crate::hosts::HostTag::decode(&info.tag) {
                     Ok(tag) if tag.session_id == session_id => {
                         if let crate::hosts::HostRole::Agent { generation, .. } = tag.role {
+                            // The agent we show may have been replaced since the
+                            // backup. Only earlier agents were already stopped
+                            // with consent. Check the host even if its child exited.
+                            if generation >= entry.generation
+                                && !tag.role.is_agent_instance(entry.agent_instance.as_deref())
+                            {
+                                return Err(RequestError::new(
+                                    ErrorKind::Conflict,
+                                    super::other_agent_restart_refusal(info.child_exit.is_some()),
+                                )
+                                .into());
+                            }
                             settled.kept_later |= generation > entry.generation;
                         }
                         let (child, info) = crate::hosts::terminal::pin_child(&mut *connection)
@@ -2485,7 +2499,7 @@ mod tests {
         );
 
         let mut earlier = sup
-            .settle_earlier_agent_hosts(&id, Some(running))
+            .settle_earlier_agent_hosts(&id, 1, None, Some(running))
             .await
             .expect("the failed launch's host is this session's");
         assert_eq!(

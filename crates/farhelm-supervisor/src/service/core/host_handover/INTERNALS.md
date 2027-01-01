@@ -34,13 +34,13 @@ contract; how Restart replaces a host is `crates/farhelm-supervisor/src/service/
   database; an unreadable database refuses before any host is contacted.
 - R-5ZC3K: The reload scan takes over the hosts it reaches, so a supervisor without its state directory's claim scans
   nothing.
-- R-PJ6RK: Reload first looks at a row's later launches, newest first and passing over gone hosts (only a restored older
-  database leaves any): a live host with that launch's tag that it can adopt moves the row to it; one that cannot be
-  read or adopted ends the search, and the row is neither moved nor matched to an older host (R-6EKEX). Every other host
-  row is then matched to a host by tag, else by the socket the row names (its `terminal_address`, or its own
-  generation's launch record, never an earlier one's).
-- R-X4F82: A host at the row's `terminal_address` tagged for the same session's agent at an earlier generation is the
-  row's own.
+- R-PJ6RK: Reload checks later terminal launches newest first, skipping gone hosts. Move the row only to an adoptable
+  host tagged for that launch and the row's current agent (R-6F34G). Otherwise stop there without taking an older host
+  (R-6EKEX). With none left, match by tag, else by the row's address or its own generation's record. Every adoption
+  requires the same agent. Keep a placeholder at another agent's socket even at the row's generation (detail). A later
+  chat record still leaves a terminal row alone.
+- R-X4F82: An earlier host at the row's `terminal_address` is the row's own only when tagged for that session and its
+  current agent (R-6F34G).
 - R-PQ01D: A host found at reload is adopted as recovered (snapshot restored, tail replayed under the replay policy); an
   unconfirmed launch found by tag is confirmed with its socket name.
 - R-HR1TV: A host row's host is absent only when no live host carries its tag and its named socket is unserved or
@@ -59,8 +59,8 @@ contract; how Restart replaces a host is `crates/farhelm-supervisor/src/service/
 - R-V5YFE: The ticker forwards a passing unavailability notice to the re-adoption task at once, and a Restart's
   republication wakes retries parked while the session was off the map.
 - R-S1W5K: One host's re-adoption try takes the lifecycle claim without waiting, re-checks the handle and generation,
-  looks only at the handle's socket, and never installs after an orderly stop began. Directory recovery keeps the same
-  fences over many sessions (detail).
+  looks only at the handle's socket, and never installs after an orderly stop began. Another agent claiming this launch
+  makes it unconfirmed in memory. Directory recovery keeps the same fences over many sessions (detail).
 - R-HVSQB: Do not retry adoption for a reason that rules out another attempt in this supervisor, including another
   protocol version, snapshot format or tag, an unreadable launch record or a replacement process. A failed try's new
   reason can stop retries. Keep rechecking a known socket whose directory could not be scanned, even when fixing the
@@ -188,8 +188,10 @@ review
 
 ### R-PJ6RK: Matching host rows to hosts
 
-Reload scans the socket directory (discovery). The tag names the session and launch generation. The launch record is
-used for a launch never confirmed.
+Reload scans the socket directory (discovery). Look up a launch by session and generation alone (R-SS40A). Adopting the
+host, including on retry, also requires the same agent ID in the tag and row, or none in either (R-6F34G). If the only
+host claiming the row's generation names another agent, keep a placeholder at its socket and take no earlier host.
+Without a launch record this can be the only way Delete will find it.
 
 A row moved to a later launch is left as a Restart leaves it before its confirmation, so the reload confirms it like any
 unconfirmed launch. Its terminal host is adopted before the row is moved, because a moved row hides from later starts
@@ -197,12 +199,16 @@ that the launch was a later one. If the newest later launch that is not gone can
 moved, and no older host is taken for it, even when an older later launch or the row's own launch is live (R-6EKEX). The
 same goes for a move that cannot be stored. Re-adoption of one host does not move a row, so such a host is adopted only
 by the next supervisor start, even if it becomes readable earlier (accepted, R-XJFA6). Recovery of an unreadable launch
-directory does move rows (R-WQRM7). A later launch that ran the other kind of agent leaves the row as it is.
+directory does move rows (R-WQRM7). Pass over another terminal agent's later launch only once its host is gone and its
+starter has ended. A later launch that ran the other kind of agent leaves the row as it is.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_restarts.rs::an_unconfirmed_host_launch_is_found_by_its_tag,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::an_agent_restarted_after_the_restored_backup_is_found,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restored_backups_own_live_host_gives_way_to_the_newer_one,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::the_newest_later_terminal_launch_that_is_not_gone_decides,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::the_newest_surviving_terminal_decides_whose_agent_runs,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::another_terminal_agent_blocks_recovery_until_its_host_is_gone,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_never_takes_another_agents_terminal,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_later_terminal_launch_that_cannot_be_recorded_is_found_at_the_next_start,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_later_launch_of_the_other_kind_leaves_a_terminal_session_as_it_is,
 review
@@ -210,10 +216,13 @@ review
 ### R-X4F82: An earlier generation at the row's address
 
 Why: only a confirmation writes `terminal_address`, a Restart empties it, and a Restart that failed definitively puts
-back the `terminal_address` of the host that stays the session's terminal.
+back the `terminal_address` of the host that stays the session's terminal. Its generation can lag the row's, but the tag
+must still identify the same agent (R-30NDZ, R-6F34G).
 
 enforced_by:
-test:crates/farhelm-supervisor/src/service/core/host_handover.rs::an_earlier_agent_of_the_same_session_is_the_rows_own_at_its_address
+test:crates/farhelm-supervisor/src/service/core/host_handover.rs::an_earlier_agent_of_the_same_session_is_a_cleanup_candidate,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::reload_rejects_another_agent_at_the_saved_terminal_address,
+review
 
 ### R-PQ01D: Hosts found at reload are adopted
 
@@ -293,7 +302,11 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readopt
 A busy session is tried later. The try checks that the entry still holds that very handle for the same launch generation
 and that no orderly stop has begun. The socket's tag must name the session's launch or, as at startup, an earlier one of
 its agent's. The outcome is swapped in under the session map after checking again, keeping the entry's run and session
-cells. A launch or stop request is then confirmed as reload would for a child the host reports alive. A runtime the try
+cells with one exception. If another agent claims the row's generation, use a fresh `Launching` cell as on reload
+(R-6EKEX). An observer of the old entry must not restore an exit that could let Delete stop that agent without consent.
+Leave the stored row alone.
+
+An adopted host confirms a launch or stop request as reload would for a child the host reports alive. A runtime the try
 made but does not install is stopped, leaving the host as it was. An orderly stop sets a flag under the session map as
 it gathers the host terminals it closes, after which no try installs a runtime.
 
@@ -309,6 +322,7 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::launch_
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::unread_tabs_preserve_opens_and_closes_across_busy_retries,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::launch_directory_recovery_moves_only_the_unknown_terminal,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_readoption_that_loses_its_fence_installs_nothing,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_and_delete_check_the_recorded_placeholders_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_of_a_midlife_runtime_cannot_install_after_a_stop,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_keeps_a_new_runtime_that_became_unavailable_before_install
 

@@ -20,9 +20,9 @@ reclaim do with agent hosts.
   and decoder details in supervisor logs without conversation contents. Before suggesting Delete, explain that it
   removes the session and its Farhelm history. Never assume the agent has another copy. Deleting the whole sandbox or
   container removes its files too.
-- R-KMFRF: Adoption asks `Info`, refuses checkpoint sequence 0 or an unpinnable running child (R-KQHJK), then reads from
-  the checkpoint offset with the checkpoint record first (failed-run tag identification and deferred-output re-reads in
-  detail).
+- R-KMFRF: Adoption requires an `Info` tag naming this session's current agent at the row's generation or earlier
+  (R-6F34G). Refuse checkpoint sequence 0 or an unpinnable running child (R-KQHJK), then read from the checkpoint offset
+  with the checkpoint record first (failed-run identification and deferred-output re-reads in detail).
 - R-QNCX4: Checkpoint on state change after 2 s or a quarter journal of output, immediately after user input, an
   addition to the undelivered list, a named cleared conversation or a change in root confirmation, and in state order;
   encode/decode on the blocking pool.
@@ -44,20 +44,21 @@ reclaim do with agent hosts.
 
 - R-1PMHJ: Only the state-directory owner contacts or adopts an `agent_host` run (using the confirmed socket, a launch
   record under R-HQJ57 when the launch is unconfirmed or a later one is recorded, or the host a refused Restart read
-  under R-BQ832) without repeating input; permanent refusal cannot establish liveness for Stop, Restart, or ended-agent
-  Delete (detail).
+  under R-BQ832) without repeating input. Confirm a recorded socket only for a tag matching the launch and current
+  agent. Permanent refusal cannot establish liveness for Stop, Restart, or ended-agent Delete (detail).
 - R-BQ832: Restart (and Restart with) refuses unsafe runs. A Codex resume requires verified capture and a matching goal
   decision. An unnamed Restart refuses an unconfirmed Codex or Claude root or a mismatch with the conversation whose
   transcript it would carry, even for a clear no accepted checkpoint holds. It also refuses a mismatch with the last
   conversation seen before the host went, even across attempts that have yet to open one, except for a clear lost with
   that host. Only ACP can keep the matching pair when a clear finishes later. Refuse a Codex or Claude Restart whose
-  capture changed (R-BPTZ2). Restart settles all other recorded agent hosts (and current launch when no runtime),
-  refuses without consent and reconnects if it reads a working agent there, re-checks consent and state as the old
-  runtime closes (including confirmed background work while Waiting), sweeps pinned trees, starts a fresh host carrying
-  the prompt record and undelivered list, transcript (after an unconfirmed launch no runtime caught up with, the newest
-  settled host's), evidence of an interrupted preferred load (R-A6JEC), conversation and (on plain Restart) any
-  persisted model/effort overrides, and ends the old host while keeping shell tabs (Restart with clears the overrides,
-  refusal and unwind matrix in detail).
+  capture changed (R-BPTZ2). Restart settles all other recorded agent hosts (and current launch when no runtime). Refuse
+  before stopping anything if another agent's host answers at the row's generation or later. Read only the current
+  agent's history and work. Without consent, refuse and reconnect if that reading shows work. Restart re-checks consent
+  and state as the old runtime closes (including confirmed background work while Waiting), sweeps pinned trees, starts a
+  fresh host carrying the prompt record and undelivered list, transcript (after an unconfirmed launch no runtime caught
+  up with, from that agent's newest settled host), evidence of an interrupted preferred load (R-A6JEC), conversation and
+  (on plain Restart) any persisted model/effort overrides, and ends the old host while keeping shell tabs (Restart with
+  clears the overrides, refusal and unwind matrix in detail).
 - R-BYFGV: Stop blocks new input except queue-only stops (R-HCKBW) atomically with its liveness and work check. Release
   the block on refusal or failure before the reap completes. Once reaped, keep it until the exit is observed. Stop
   sweeps the pinned child tree and keeps the runtime and host open for the final transcript. Delete preflights all
@@ -130,11 +131,11 @@ review
 ### R-KMFRF: Adoption
 
 Every agent host is started with an initial checkpoint, so a fresh start and a re-adoption take the same path, and a
-host with no checkpoint is one this supervisor did not start. The host's tag must name this session's agent at the row's
-launch generation or an earlier one: after a Restart that failed definitively, the row keeps the generation it claimed
-while its address names the previous host (R-BQ832), as terminal rows adopt such a host. When that undo could not be
-saved, the row has no address, and the running supervisor's runtime reads the previous host all the same (R-BQ832). The
-runtime does not rely on the host answering two `Info`s around a `Read`.
+host with no checkpoint is one this supervisor did not start. The host's tag must name this session's current agent
+(R-6F34G) at the row's launch generation or an earlier one. After a Restart that failed definitively, the row keeps the
+generation it claimed while its address names the previous host (R-BQ832), as terminal rows adopt such a host. When that
+undo could not be saved, the row has no address, and the running supervisor's runtime reads the previous host all the
+same (R-BQ832). The runtime does not rely on the host answering two `Info`s around a `Read`.
 
 Before the `Read`, the runtime pins the host's child: it reads the child's process between two `Info`s that both say the
 child runs, and holds that identity as the root Stop, Restart and Delete sweep from
@@ -159,6 +160,7 @@ the socket directory is checked first (R-9K9QQ), a refusal ending the connection
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_whose_undo_cannot_be_saved_leaves_the_session_usable,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_cannot_adopt_another_agent_at_its_own_generation,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_close_after_the_run_was_dropped_still_compares_the_run_it_showed,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_flooding_agent_is_read_again_once_it_reads_its_input,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_run_starts_its_protocol_and_serves_viewers,
@@ -273,27 +275,30 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::unreadable_
 The row's `terminal_kind` (`agent_host`, R-GYJQN) is what tells the reload to look for an agent host rather than a
 terminal host, and the confirmed socket identifies the run. If the address is empty, reload and a keyed retry use the
 session's recorded launch evidence under R-HQJ57: the record of the row's own launch generation, while that launch is
-still awaiting confirmation. Before that, reload brings a row that an older database left behind up to its newest
-verified later launch and adopts that launch's host from the check that verified it (R-HQJ57). The socket the record
-names passes the socket folder check (R-9K9QQ), and its host's tag must name the session and that launch generation
-before the socket is confirmed in the row and a runtime adopts the host; the adopted runtime resumes from the host's
-checkpoint (R-650Q4), so it retries only input the host never accepted. A Restart refused because it found the agent
-working adopts that host the same way (R-BQ832). While the launch directory cannot be listed in full, reload asks a
-confirmed row's socket once, under the same folder, tag and checkpoint checks, and starts a runtime only if the host
-reports its agent still running (R-6EKEX). Once the directory can be listed, recovery finds hosts as a reload does
-(R-WQRM7). Never choose a stale run on uncertain evidence, scan agent hosts for a session or repeat its prompt. A
-supervisor that does not own the state directory (a handoff candidate) starts no runtime and contacts no host, since a
-connection would take the host over from the owner's. The evidence maps the runtime's view onto the ordinary liveness
-answers: an exit the agent reported while the runtime is not closed and has not refused its host for good is the agent
-dead with its host owned, a host nothing serves is absence, a connected runtime with state is the agent live, and
-anything else (connecting, unreadable, permanently refused, closed) is unattributed, which concludes nothing. A directly
-integrated agent with no runtime is unattributed too, unless there is proof that no host is left (R-CF6Z6), so observing
-a launch that recovery has not resolved never records its launch failure as an Error with no address, whose host no
-reload would adopt. Accepted gap: a launch still awaiting confirmation stays unattributed even when the reload finds no
-launch record or finds the host gone, so it lists as Unknown, without its launch failure, until something else settles
-it (a reboot, a keyed retry, Restart or Delete). A reload also follows the launch record of an Error with no address and
-no such proof, only to learn whether a host is left: it adopts nothing, signals nothing and changes no row. A retried
-create reads the same evidence through the launch record (R-M9NRD).
+still awaiting confirmation. Before that, reload checks later launches left by an older database, newest first. It moves
+the row to the first one still present only if verified as the current agent's and adopts the host from that same check
+(R-HQJ57). The socket the record names passes the socket folder check (R-9K9QQ), and its host's tag must name the
+session, current agent and that launch generation before the socket is confirmed in the row and a runtime adopts the
+host. The adopted runtime resumes from the host's checkpoint (R-650Q4), so it retries only input the host never
+accepted. A Restart refused because it found the agent working adopts that host the same way (R-BQ832).
+
+While the launch directory cannot be listed in full, reload asks a confirmed row's socket once, under the same folder,
+tag and checkpoint checks, and starts a runtime only if the host reports its agent still running (R-6EKEX). Once the
+directory can be listed, recovery finds hosts as a reload does (R-WQRM7). Never choose a stale run on uncertain
+evidence, scan agent hosts for a session or repeat its prompt. A supervisor that does not own the state directory (a
+handoff candidate) starts no runtime and contacts no host, since a connection would take the host over from the owner's.
+
+The evidence maps the runtime's view onto the ordinary liveness answers: an exit the agent reported while the runtime is
+not closed and has not refused its host for good is the agent dead with its host owned, a host nothing serves is
+absence, a connected runtime with state is the agent live, and anything else (connecting, unreadable, permanently
+refused, closed) is unattributed, which concludes nothing. A directly integrated agent with no runtime is unattributed
+too, unless there is proof that no host is left (R-CF6Z6), so observing a launch that recovery has not resolved never
+records its launch failure as an Error with no address, whose host no reload would adopt. Accepted gap: a launch still
+awaiting confirmation stays unattributed even when the reload finds no launch record or finds the host gone, so it lists
+as Unknown, without its launch failure, until something else settles it (a reboot, a keyed retry, Restart or Delete). A
+reload also follows the launch record of an Error with no address and no such proof, only to learn whether a host is
+left: it adopts nothing, signals nothing and changes no row. A retried create reads the same evidence through the launch
+record (R-M9NRD).
 
 The observer keeps a witnessed exit and its code across a reconnect. That exit still settles the launch's hold wait
 (R-PZH2F) even after permanent refusal. After a permanent refusal, however, the exit says nothing about the host now
@@ -303,6 +308,9 @@ than letting the exit satisfy its ended-agent guard (R-JGQCF).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::launch_directory_recovery_keeps_a_live_chat_and_finds_a_later_one,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unlisted_chat_at_the_saved_address_must_be_the_same_agent,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_chat_of_another_agent_blocks_restart_but_not_confirmed_delete,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_cannot_adopt_another_agent_at_its_own_generation,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_working_chat_requires_consent_before_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread,
@@ -420,27 +428,36 @@ before the old runtime is closed, so the runtime still takes input and its viewe
 connects to the host the runtime holds, which a connection would take over
 (`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-K6QFQ). Settling ends no agent host: a host with any other tag,
 one that does not answer usefully, or one that says its child runs while the child cannot be read refuses the Restart,
-saying to try again, with every host, record, runtime and viewer as it was. When a host blocks the Restart, the refusal
-names Delete only if that host carries this session's tag for another launch or a tab, which Delete ends and the settle
-leaves alone. A launch record that cannot be read refuses the Restart too, naming the record and the way out as R-M9NRD
-says, never "try again". The running launch is the one whose recorded socket the replaced runtime reads, since its
-generation need not be the row's, and it is the only launch left out. With no runtime, no launch is: the current
-launch's own record is settled too (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-RZ3CE),
-since a launch never confirmed that the reload or a retried create could not adopt (R-1PMHJ) may still be starting its
-agent, or run one in a host nothing reads, which would resume the conversation beside the new one. Such a Restart checks
-the status of the agent in the host it reads for the transcript. An agent whose status stays unknown is stopped unasked
+saying to try again, with every host, record, runtime and viewer as it was. For those failures the refusal names Delete
+only if that host carries this session's tag for another launch or a tab, which Delete ends and the settle leaves alone.
+
+Even a tag matching the session and generation can name another agent (R-6F34G). At the row's generation or later, such
+a host answering during settlement refuses Restart with nothing stopped (R-RZ3CE). Say that another agent was started in
+this session after the one shown, that nothing restarted and that the user can choose Replace in the app or Delete
+(R-0PMVC). Say the agent may still run only if its host hasn't reported an exit. Suggest retrying only when waiting can
+help. Earlier hosts of other agents are settled, swept and ended as usual. Never read their conversations, prompts,
+transcripts or work status. The replacement already had consent to stop that agent and stopped it before recording the
+next one.
+
+A launch record that cannot be read refuses the Restart too, naming the record and the way out as R-M9NRD says, never
+"try again". The running launch is the one whose recorded socket the replaced runtime reads, since its generation need
+not be the row's, and it is the only launch left out. With no runtime, no launch is: the current launch's own record is
+settled too (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-RZ3CE), since a launch never
+confirmed that the reload or a retried create could not adopt (R-1PMHJ) may still be starting its agent, or run one in a
+host nothing reads, which would resume the conversation beside the new one. Such a Restart checks the status of the
+agent in the host it reads for the transcript. An agent whose status stays unknown is stopped unasked
 (`CONTRACT/sessions-restart.md`, R-ZHVGQ). Its refusals never describe the process in the way as an earlier run's, since
 it may be the current launch's.
 
 When the row's launch was never confirmed (it has no address, `crates/farhelm-supervisor/src/store/CONTRACT.md`,
 R-HSF8C, whatever outcome a later Stop recorded, or its session stands for a later launch the start could not read,
 `crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`, R-6EKEX), there is no runtime, or neither it nor
-the closed one it was reopened for ever caught up with its host, and another recorded host is settled, Restart reads the
-newest such host's checkpoint and the output after it over the kept connection, before anything stops. It sends the host
-no input, stores no checkpoint, and drops the connection after reading. If the agent is working without consent to stop
-it, Restart refuses before comparing conversations or stopping anything (R-2AHS7). It reconnects that host, moving the
-row first for a later launch and confirming the address for either launch. A failed move leaves it alone for the next
-attempt.
+the closed one it was reopened for ever caught up with its host, and another recorded host of the current agent is
+settled, Restart reads the newest such host's checkpoint and the output after it over the kept connection, before
+anything stops. It sends the host no input, stores no checkpoint, and drops the connection after reading. If the agent
+is working without consent to stop it, Restart refuses before comparing conversations or stopping anything (R-2AHS7). It
+reconnects that host, moving the row first for a later launch and confirming the address for either launch. A failed
+move leaves it alone for the next attempt.
 
 Accepted gap: with no live runtime to accept client input during conversation verification (including a Codex probe),
 Restart relies on that one reading of the settled host. It does not check the host again before sweeping (R-BB0YW).
@@ -534,6 +551,8 @@ A refusal before the old runtime closes leaves its viewers attached (R-J75PP). D
 adopting the working host (R-K6QFQ).
 
 enforced_by: test:runtime/tests.rs::a_host_read_keeps_an_interrupted_load_even_after_exit,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_carries_only_its_own_agents_history,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_chat_of_another_agent_blocks_restart_but_not_confirmed_delete,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_reopens_the_old_host_when_its_scope_wont_empty,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_leaves_an_unconfirmed_old_host_for_the_next_restart,
 test:runtime/tests.rs::a_second_restart_resumes_after_an_interrupted_load,

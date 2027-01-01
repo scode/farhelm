@@ -20,6 +20,8 @@ nothing here is a current rule.
 
 ## The session cache
 
+- 2027-01-01 (R-PR742) An authoritative unknown can now mean the supervisor found another agent (R-6BT3F). Keeping the
+  backup's cached exit would hide work that Delete could stop.
 - undated (R-0QZ1T, R-TA3J8): `last_work_started_at` was added within protocol version 20 under the additive rule, with
   no version bump; source: I0335.3
 - undated (R-2WM17, R-DGZFS): recording create and restart replies' `unknown` verbatim once answered a successful

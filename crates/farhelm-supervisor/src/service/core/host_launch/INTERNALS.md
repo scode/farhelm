@@ -44,7 +44,7 @@ CONTRACT.
 - R-9QPBX: Restart never settles a tab's launch record, and its sweep spares tab-marked processes.
 - R-E956A: Terminal Restart encodes scrollback after stop once caught up and the exit record is processed (or at 5 s) on
   the blocking pool (R-817Q5, R-KTME5); direct agents copy their runtime's transcript before stopping with no wait, or
-  read the newest settled host's within a time limit (R-BQ832).
+  read it within a time limit from the same agent's newest settled host (R-BQ832).
 - R-PDDWJ: Beyond R-TK73X, the new launch starts in a new host through the create's start, at the previous size, seeded
   (when there is a seed) with the old history fitted to `MAX_SNAPSHOT` by dropping the oldest.
 - R-5S878: Once the new launch is published, Restart ends the old host and, once its end is confirmed, removes its
@@ -71,10 +71,10 @@ CONTRACT.
 
 **Converging after a crash in a Restart**
 
-- R-HQJ57: Terminal-host startups converge from both generations' launch records (taking newest earlier only if current
-  has none, skipping only gone hosts); unconfirmed direct-agent reload/retry recovers only a verified current-launch
-  match (R-1PMHJ; detail). Reload first moves a direct agent's row to its newest later launch that is not gone, if that
-  launch's recorded host is verified by its tag.
+- R-HQJ57: With no host, address or current record, take the newest earlier recorded terminal only for the same agent.
+  Direct-agent reload first moves the row to the newest later recorded launch only for a verified host of that agent.
+  Both searches skip only gone launches. Unconfirmed direct-agent reload or retry recovers only a verified
+  current-launch match (R-1PMHJ).
 - R-H2XE3: After a crash once the new host started, reload finds the new host by its tag and confirms it, and the old
   host is superseded.
 - R-SC37A: Every reload, after committing, ends each unclaimed live agent terminal host whose host row has a confirmed
@@ -283,11 +283,12 @@ once its runtime has caught up with the host's journal and processed the exit re
 and after at most five seconds otherwise, when the history is what had been processed (which is logged). It is encoded
 on the blocking pool by the old runtime's own task, which keeps the emulator whatever becomes of the request. A directly
 integrated agent's Restart instead copies its runtime's transcript before the stop and waits for nothing (R-KTME5).
-After an unconfirmed launch no runtime caught up with, it reads the newest settled host's before the stop, within a time
-limit (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
+After an unconfirmed launch no runtime caught up with, it reads the transcript from the newest settled host of that
+agent before the stop, within a time limit (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_that_hangs_or_hangs_up_is_not_read_now,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_carries_only_its_own_agents_history,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_old_host_that_hangs_up_refuses_the_restart_for_now,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::the_seed_can_hold_what_the_old_program_printed_as_it_stopped,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_seed_holds_the_history_and_gives_the_emulator_back,
@@ -387,34 +388,37 @@ enforced_by: review
 A crash in a Restart leaves both generations' launch records, from which the next start converges with no other state.
 Before the replacement had a launch record (the generation was claimed, or a failed replacement was cleaned up before
 the previous record was restored), the row's own generation has no host, no `terminal_address` and no record. Then, and
-only then, the host of the newest earlier generation that has an agent launch record is taken as the row's terminal,
-when the scan read it at the record's socket. A record whose host the scan found gone is passed over for the next older
-one (a dead host has nothing to keep or supersede). Any other record whose host was not read there leaves the row with
-no terminal, and the next start tries again, so an older host with older history is never taken while the newer one is
-merely unreadable. R-6EKEX covers a launch directory that cannot be listed in full. The taken host's socket is recorded
-in `terminal_address` (the row lists the previous run's exit), so the next Restart seeds from it and ends it.
+only then, look for the newest earlier recorded terminal, passing over records whose hosts the scan found gone. Take the
+first remaining host only if the scan read it at the recorded socket and its tag identifies that launch of the current
+agent (R-6F34G). An unreadable host or another agent's host ends the search with no terminal. Taking an older one
+instead could cause reload to end the one it skipped (R-SC37A). R-6EKEX covers a launch directory that cannot be listed
+in full. The taken host's socket is recorded in `terminal_address` (the row lists the previous run's exit), so the next
+Restart seeds from it and ends it.
 
 Only a restored older database leaves a row with later launches (a terminal agent's: R-PJ6RK). For an `agent_host` row,
-reload reads their records newest first. A gone host is passed over; a host whose tag names its launch moves the row to
-that launch, and reload confirms the launch and adopts that host from the same check, without asking the socket again;
-one that cannot be settled ends the search, starts no runtime for the row and records nothing (R-6EKEX). A retry never
-moves the row, and adopts nothing for it while a later launch may still run. A later launch's record only tells it that
-the session was started again (R-JBGB5).
+reload reads their records newest first, skipping a gone host once its starter has ended. A host whose tag names that
+launch of the current agent moves the row to it. Reload confirms the launch and adopts that host from the same check,
+without asking the socket again. A launch that cannot be settled or another chat agent's surviving host ends the search,
+starts no runtime for the row and records nothing (R-6EKEX). A retry never moves the row, and adopts nothing for it
+while a later launch may still run. A later launch's record only tells it that the session was started again (R-JBGB5).
 
 An `agent_host` row gets no earlier-generation fallback. For a launching `agent_host` row without an address, reload and
-a keyed retry use the current launch's record to recover and confirm a host whose tag matches the session and launch
-generation (R-1PMHJ). Neither substitutes an older run nor repeats its input. An inconclusive check (an unsafe or
-unreadable socket folder, a host that cannot be read, a first stage not confirmed ended, or the session's lifecycle
-claim held by another operation, which a retry only tries and never waits for) leaves recovery unresolved: the row keeps
-no address, and the next start or retry looks again. A verified host's runtime starts even when its confirmation is not
-written; the row then stays launching with no address until the next start confirms it. A retry whose confirmation finds
-the launch already ended (an exit or launch error recorded meanwhile) records the verified address but starts no
-runtime: the session's Delete or Restart settles that host, and the next start adopts it at that address. A confirmed
-address restored after a definitive failure keeps its existing meaning. Other recorded hosts remain for the session's
-next Restart, which settles them first (R-BQ832), or its Delete (R-BYFGV).
+a keyed retry use the current launch's record to recover and confirm a host whose tag matches the session, current agent
+and launch generation (R-1PMHJ). Neither substitutes an older run nor repeats its input. An inconclusive check (an
+unsafe or unreadable socket folder, a host that cannot be read, a first stage not confirmed ended, or the session's
+lifecycle claim held by another operation, which a retry only tries and never waits for) leaves recovery unresolved: the
+row keeps no address, and the next start or retry looks again. A verified host's runtime starts even when its
+confirmation is not written; the row then stays launching with no address until the next start confirms it. A retry
+whose confirmation finds the launch already ended (an exit or launch error recorded meanwhile) records the verified
+address but starts no runtime: the session's Delete or Restart settles that host, and the next start adopts it at that
+address. A confirmed address restored after a definitive failure keeps its existing meaning. Other recorded hosts remain
+for the session's next Restart, which settles them first (R-BQ832), or its Delete (R-BYFGV).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::earlier_terminal_recovery_stops_at_another_agents_host,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_chat_of_another_agent_blocks_restart_but_not_confirmed_delete,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_latest_matching_chat_wins_over_another_agents_earlier_launch,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_crash_right_after_the_generation_claim_keeps_the_old_terminal,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_crash_after_a_failed_replacement_was_cleaned_up_keeps_the_old_terminal,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::the_claim_window_fallback_takes_only_the_newest_recorded_host,

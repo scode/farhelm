@@ -416,7 +416,8 @@ test:crates/farhelm/tests/e2e/terminal_tabs.rs::restarting_the_agent_leaves_a_ta
 Examples: a create that was interrupted; a create whose host reported an error while its agent may still start; a
 Restart that failed without knowing whether its agent started. The refusal applies to the GUI and every other client,
 and changes nothing, open terminal tabs included. It says so and names Delete, which settles such a launch, and Restart,
-which settles it too where Restart is offered.
+which settles it too where offered, except that Restart refuses while another agent's host may remain in the session
+(R-6BT3F).
 
 A create that failed with no terminal or agent host left and kept its session (R-A2RY0, R-T6ZVQ) is settled as failed,
 not unconfirmed: Stop treats its agent as ended and sweeps for what it left.

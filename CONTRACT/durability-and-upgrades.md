@@ -44,7 +44,9 @@ container and sandbox specifics are in the environments parts.
   that agent and its real status, so Restart asks as usual. If something from a later Restart may still run but cannot
   be read, the session shows as unknown, not as ended. A directly integrated agent found this way shows as unknown until
   it reports its status (accepted second-restart gap in detail). Restored state alone proves neither current checks nor
-  live authority.
+  live authority. Farhelm never takes over another agent of the same kind. If its host remains at a later launch or
+  alone claims the restored terminal launch (R-6EKEX), the session shows as unknown and Restart is refused. Delete and
+  Replace in the app still work (discovery and retry limits in detail).
 
 **After a reboot**
 
@@ -264,27 +266,39 @@ Until live identity and evidence are established, show no green shield and offer
 current-format continuity only for the same running process and conversation with an uninterrupted journal. Keep
 evidence of possible unrestricted access on a gap.
 
-Farhelm drops the backup's status as soon as it finds a later launch of a directly integrated agent and keeps trying to
-reach it without a supervisor restart (R-N0Z5E).
+The session's agent may have been replaced since the backup. If both agents run in terminals or both are directly
+integrated, Farhelm checks which agent it found, even at the launch number in the backup (R-6F34G). It considers later
+launches newest first, passing over one only once its host and starter are gone. If that search finds another agent, or
+if the only terminal host claiming the restored launch belongs to another agent (R-6EKEX), it leaves the restored record
+alone. The session shows as unknown and Restart refuses even if that agent has exited, because its host can outlive it.
+Delete and Replace in the app can still end that host with the usual consent (R-9BG71). If the host goes away, the
+session can stay unknown and Restart can keep refusing until the supervisor starts again. This takes a launch Farhelm
+can find. Restoring the launch files too can hide a newer directly integrated agent.
+
+Farhelm drops the backup's status as soon as it finds a later launch of the session's own directly integrated agent and
+keeps trying to reach it without a supervisor restart (R-N0Z5E).
 
 Accepted gap: if the supervisor restarts again before that chat reports its first status, the session returns to
 ordinary provisional waiting for status until the host reports or is confirmed gone (R-A2A3P, R-N0Z5E).
 
-The session keeps the backup's launch settings, so the settings and permission mark shown may not be those of the
-running agent (R-B7Q33). It keeps the backup's conversation until the running agent reports a newer one, so a Restart
-before that may resume the older conversation. An OMP agent's reports are refused until its next Restart, with a
-notification, because the backup lacks the launch facts they are checked against (R-KZNCQ, R-KX083), and a launch found
-this way gets no silent-hook warning (R-AX2Y8). A direct agent's model and effort come from the running agent; if it has
-none saved, the backup's launch settings apply (R-ZRWZT). The newer values were lost with the newer database (R-K25S1).
+When Farhelm takes over a later launch of the same agent, the session keeps the backup's launch settings, so the
+settings and permission mark shown may not be those of the running agent (R-B7Q33). It keeps the backup's conversation
+until the running agent reports a newer one, so a Restart before that may resume the older conversation. An OMP agent's
+reports are refused until its next Restart, with a notification, because the backup lacks the launch facts they are
+checked against (R-KZNCQ, R-KX083), and a launch found this way gets no silent-hook warning (R-AX2Y8). A direct agent's
+model and effort come from the running agent; if it has none saved, the backup's launch settings apply (R-ZRWZT). The
+newer values were lost with the newer database (R-K25S1).
 
-If the later agent's host is gone, the session is judged from the backup's record as at any start: one recorded as ended
-stays so (R-CZ0W6), and one recorded as running shows as exited or, after a reboot, as interrupted (R-RATX7). Sessions
-the backup does not list stay unlisted (R-QGMNC).
+If no later launch remains at startup, Farhelm checks the backup's record as at any start. Subject to the host checks
+above, a session recorded as ended stays so (R-CZ0W6), and one recorded as running shows as exited or, after a reboot,
+as interrupted (R-RATX7). Sessions the backup does not list stay unlisted (R-QGMNC).
 
 While the launch folder cannot be read, agents that Farhelm reaches and that still run keep working. Other sessions are
 unknown until it can be read again.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::another_terminal_agent_blocks_recovery_until_its_host_is_gone,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_chat_of_another_agent_blocks_restart_but_not_confirmed_delete,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::launch_directory_recovery_moves_only_the_unknown_terminal,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::an_agent_restarted_after_the_restored_backup_is_found,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,

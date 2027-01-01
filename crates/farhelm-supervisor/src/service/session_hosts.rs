@@ -603,6 +603,21 @@ impl Supervisor {
         Ok(records)
     }
 
+    /// Teardown without a guard needs only the checked connections.
+    /// Delete's guard also needs what the main host told us on refusal.
+    pub(crate) async fn session_hosts(
+        &self,
+        session_id: &str,
+        agent: Option<&HostTerminal>,
+        direct: Option<&DirectAgentHandle>,
+        tabs: Vec<HostTab>,
+        budget: Duration,
+        mode: super::core::DeleteMode,
+    ) -> anyhow::Result<SessionHosts> {
+        self.check_session_hosts(session_id, agent, direct, tabs, budget, mode, &mut None)
+            .await
+    }
+
     /// Settle every launch record of `session_id` whose socket no runtime
     /// here holds (module docs, "Which hosts"): neither `agent`'s, when the
     /// session's agent terminal is a host runtime, nor one of `tabs`, the
@@ -624,7 +639,13 @@ impl Supervisor {
     /// fenced, a socket serving another terminal's host, or one that does
     /// not answer and whose process is not known. A refused socket
     /// directory or an unreadable direct-agent tag also refuses.
-    pub(crate) async fn session_hosts(
+    ///
+    /// A successful answer from the main startup placeholder can disprove
+    /// the saved exit even when another record blocks teardown. Return that
+    /// evidence separately so the caller can withdraw the exit without
+    /// changing which error it reports.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn check_session_hosts(
         &self,
         session_id: &str,
         agent: Option<&HostTerminal>,
@@ -632,7 +653,9 @@ impl Supervisor {
         tabs: Vec<HostTab>,
         budget: Duration,
         mode: super::core::DeleteMode,
+        observed: &mut Option<PlaceholderAgent>,
     ) -> anyhow::Result<SessionHosts> {
+        *observed = None;
         let deadline = tokio::time::Instant::now() + budget;
         // A startup placeholder (`HostTerminal::is_startup_placeholder`)
         // holds no connection and adopted no process: its socket is settled
@@ -804,6 +827,15 @@ impl Supervisor {
             join_until(settlings, deadline),
             join_until(agent_settlings, deadline)
         );
+        // Both recorded and tag-only replies are here. Keep the main
+        // answer before the first error or timeout in either set can
+        // discard it. Leave the connections in place for teardown.
+        if let Some(main) = placeholder {
+            *observed = settled
+                .iter()
+                .flatten()
+                .find_map(|answer| PlaceholderAgent::at(main, answer.as_ref().ok()?));
+        }
         let mut agent_hosts = Vec::new();
         for ((path, _), settled) in agent_records.iter().zip(agent_settled) {
             match settled {
@@ -1262,25 +1294,47 @@ async fn settle_by_tag(
     }
 }
 
+/// Evidence from the checked connection to the main startup placeholder.
+/// Keep the answer even on refusal. On success the connection itself
+/// stays in SessionHosts through teardown.
+pub(super) struct PlaceholderAgent {
+    pub(super) role: HostRole,
+    pub(super) running: bool,
+    pub(super) peer: Option<HostProcess>,
+}
+
+impl PlaceholderAgent {
+    /// The agent and whether its child still runs at the main startup
+    /// placeholder's socket. Settlement can be the first time that host
+    /// answers. Even an exited child can disprove the restored row's
+    /// identity. A live host elsewhere is still a leftover run (R-QNMRT).
+    fn at(main: &HostTerminal, host: &RecordedHost) -> Option<Self> {
+        match host {
+            RecordedHost::Ours {
+                socket,
+                tag,
+                info,
+                connection,
+            } if socket.file_name() == main.socket().file_name()
+                && matches!(tag.role, HostRole::Agent { .. }) =>
+            {
+                Some(Self {
+                    role: tag.role.clone(),
+                    running: info.child_exit.is_none(),
+                    peer: connection.peer(),
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
 impl SessionHosts {
     /// A main terminal settled by tag alone can reveal an agent the
     /// warning didn't cover. A record normally makes this a leftover
     /// run (R-QNMRT), except for an unconfirmed launch (R-9BG71).
     pub(crate) fn unrecorded_main_running(&self) -> bool {
         self.unrecorded_main_running
-    }
-
-    /// An unconfirmed launch can have a named placeholder after a database
-    /// restore (R-6EKEX). Use the reply from that socket alone. Another
-    /// generation's live host elsewhere is still a leftover run.
-    pub(super) fn placeholder_agent_running(&self, main: &HostTerminal) -> bool {
-        main.is_startup_placeholder()
-            && self.hosts.iter().any(|host| {
-                matches!(host, RecordedHost::Ours { socket, tag, info, .. }
-                if socket.file_name() == main.socket().file_name()
-                    && matches!(tag.role, HostRole::Agent { .. })
-                    && info.child_exit.is_none())
-            })
     }
 
     /// An unavailable runtime with no process identity may have lost

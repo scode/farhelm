@@ -22,6 +22,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 
 ## Protocol changelog
 
+- 2027-01-01 (R-8F034) Finding another agent where the restored database expects its own invalidates the cached status
+  just as an unreadable later host does (R-6BT3F). The authoritative unknown flag already says this to every compatible
+  helm.
 - 2026-12-31 (R-MG4R6, R-6A50T, R-77XBE, R-BHMV9) Protocol 133 distinguishes manual Compact from a prompt and from
   Clear. Older peers cannot decode the request, Stop target or refusal. A viewer ignoring the new metadata could also
   offer to send during compaction or show an estimate as an ordinary report. The operation and reading travel together

@@ -5,6 +5,11 @@ removing a cited rule; nothing here is a current rule.
 
 ## Hosts that cannot be used
 
+- 2027-01-01 (R-6EKEX, R-PJ6RK, R-X4F82) The maintainer's decision of 2026-12-31 limits adoption after a restore to the
+  same agent (R-6BT3F). Restoring the launch files as well can even leave another agent claiming the row's own
+  generation without a record. Keeping its socket lets Delete find it without trusting its history. See plan
+  `tell-agents-apart`.
+
 - 2026-12-26 (R-06A3M) In planning `durable-launch-records-and-force-delete`, the maintainer approved explaining how to
   delete the session when Close cannot read a tab's record. The 2026-12-24 advice that Delete would fail too assumed
   there was no override. Close itself still requires proof of the tab's identity.

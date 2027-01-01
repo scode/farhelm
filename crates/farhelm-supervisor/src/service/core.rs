@@ -5243,6 +5243,20 @@ impl SessionEntry {
     }
 }
 
+/// Restart has no consent to end another agent's current or later launch.
+/// Even a host that reports an exit can still hold that agent's only history.
+pub(super) fn other_agent_restart_refusal(exited: bool) -> &'static str {
+    if exited {
+        "Another agent started in this session after the one shown and has exited. \
+         Nothing was restarted. Replace and Delete both remove the session and its Farhelm history, \
+         and the agent may not have a copy of its own. You can use Replace in the app or Delete."
+    } else {
+        "Another agent started in this session after the one shown and may still be running. \
+         Nothing was restarted. Replace and Delete both remove the session and its Farhelm history, \
+         and the agent may not have a copy of its own. You can use Replace in the app or Delete."
+    }
+}
+
 /// What startup learned beyond the restored row. Both unreadable cases
 /// withhold the row's outcome. Only a missing folder listing gets a
 /// directory retry (R-WQRM7).
@@ -5253,9 +5267,9 @@ pub(crate) enum LaunchRecovery {
     #[default]
     /// The row and runtime can be interpreted as at any ordinary restart.
     Ordinary,
-    /// The row describes an older launch. Neither a missing handle nor
-    /// that older host's exit says the later agent ended. Never substitute
-    /// the row's own host for the later one we could not read.
+    /// A later launch is unreadable, or a host at this generation or
+    /// later belongs to another agent (R-6EKEX). Neither a missing handle
+    /// nor the stored outcome establishes that the agent has ended.
     Unreadable,
     /// A verified later chat invalidates the backup's status until its
     /// first core, a gone host or a permanent refusal. A reconnect keeps
@@ -5374,7 +5388,12 @@ pub(crate) struct RunCells {
     /// every hold is a read or a store of one small value, which is also
     /// why a blocking mutex is safe here inside async code.
     ///
-    /// The mirror is only ever assigned the outcome the store reports as
+    /// An unconfirmed launch after a restore starts with its own
+    /// `Launching` cell, even if the conflict first comes to light on
+    /// re-adoption or Delete. The stored outcome can describe another agent and
+    /// must not authorize stopping this one (R-6EKEX, R-9BG71).
+    ///
+    /// On a write the mirror is assigned only the outcome the store reports as
     /// COMMITTED (`Supervisor::record`, `SessionStore::transition`), never
     /// the value a caller intended to write: transitions are arbitrated
     /// inside the transaction, so a refusal or a merge with a concurrent
@@ -5762,7 +5781,9 @@ pub(crate) fn notification_cell()
 ///   `sessions`: directory recovery holds it under all its claims through
 ///   both scans, adoptions and installs. Single-host re-adoption waits
 ///   for that pass, taking it under its own session's claim (taken
-///   without waiting), only around swapping its outcome into `sessions`;
+///   without waiting), only around swapping its outcome into `sessions`.
+///   Delete uses the same swap under its claim if settlement identifies
+///   another agent before re-adoption does.
 ///   `serve`'s reload takes it, with no claim, from collecting the
 ///   terminals it keeps through host adoption until its map replaces the
 ///   old one. This keeps reload from overwriting a concurrent re-adoption.
@@ -6437,14 +6458,9 @@ pub struct Supervisor {
 /// is chiefly an ambiguous create: the host's start reported an error, but
 /// the agent may run anyway, and nothing recorded a terminal to probe.
 /// Deleting that row unasked could kill the agent and its unsaved work, so
-/// delete treats it as alive. Stop refuses it outright, whoever asks, and
-/// stops nothing, the session's open tabs included: with no terminal to
-/// probe, Stop cannot tell what is running, and Delete (or Restart, where it
-/// is offered) settles the launch instead. A Restart that failed without
-/// knowing whether its agent started leaves the same state and is refused the
-/// same way. Restart used to demand consent for it too; it
-/// no longer does, because the row reads unknown and an unknown-status agent
-/// restarts without asking (R-ZHVGQ).
+/// delete treats it as alive. Without a terminal to probe, Stop can't tell
+/// what's running (R-Y0HXW). Use the same test after an ambiguous Restart.
+/// See R-6BT3F and R-ZHVGQ for Restart's separate checks.
 ///
 /// Every other terminal-less row has no known live agent. The common way to
 /// lose a terminal is a reboot or a host that died under a restarted
@@ -7646,9 +7662,9 @@ impl Supervisor {
     /// row, each row is brought up to its session's newest later launch that
     /// is not gone (`host_handover`'s "Launches later than the row's", for
     /// both kinds of agent). A row moved to a live one is a launch awaiting
-    /// confirmation like any other below. One whose later launch cannot be
-    /// read is changed in this pass's copy only and records nothing; its entry
-    /// says so ([`RunCells::recovery`]).
+    /// confirmation like any other below. If the later host cannot be read
+    /// or belongs to another agent, only the in-memory copy changes
+    /// ([`RunCells::recovery`], R-6EKEX).
     ///
     /// ## Host rows
     ///
@@ -7672,8 +7688,9 @@ impl Supervisor {
     /// crash or a failed confirmation between its host's start and the
     /// row's write) is looked up through its own generation's launch record
     /// (`direct_agents::reloaded_launch_host`): a host there whose tag names
-    /// exactly that launch is confirmed with this pass's other transitions
-    /// and adopted, and its reservation counts as launched. The runtime
+    /// the current agent and exactly that launch is confirmed with this
+    /// pass's other transitions and adopted. Its reservation counts as
+    /// launched. The runtime
     /// starts on the verified host even when that confirmation is not
     /// written (a pass that may not write commits nothing, and a failed
     /// commit is only logged): the row then stays `Launching` with no
@@ -8271,7 +8288,7 @@ impl Supervisor {
                             }
                         }
                     }
-                    RowHost::Unavailable(host) => {
+                    RowHost::Unavailable(host) | RowHost::OtherAgent(host) => {
                         unreadable_host = true;
                         let status = host.status();
                         unattributed = Some(FoundTerminal::host(host, &status));
@@ -15657,7 +15674,10 @@ impl Supervisor {
     /// runtime holds like a leftover background job (R-9BG71, R-QNMRT).
     /// A live agent at a startup placeholder's socket still needs
     /// consent if it has no launch record or the placeholder stands
-    /// for an unconfirmed launch after a restore.
+    /// for an unconfirmed launch after a restore. If settlement first
+    /// reveals another agent claiming this launch, withdraw the saved
+    /// outcome even on refusal so the next prompt uses the new evidence.
+    /// An agent's check before creating a replacement stays read-only.
     ///
     /// While the session's runtime drives its host, judge it by the
     /// runtime's status, never by a second connection (R-K6QFQ).
@@ -15689,16 +15709,18 @@ impl Supervisor {
     ) -> anyhow::Result<(Option<String>, Option<GuardedDelete>)> {
         use farhelm_proto::DeleteGuard;
         let program = entry.program_name();
+        let unconfirmed = || {
+            RequestError::new(
+                ErrorKind::Conflict,
+                "Farhelm never confirmed the original session's launch. It may still be starting.",
+            )
+        };
         // Reload can leave a placeholder even for an unconfirmed launch.
         // Check the outcome regardless of the terminal or stop consent.
         if mode == DeleteMode::AgentReplace
             && *entry.run.outcome.lock().expect("outcome mutex poisoned") == LastOutcome::Launching
         {
-            return Err(RequestError::new(
-                ErrorKind::Conflict,
-                "Farhelm never confirmed the original session's launch. It may still be starting.",
-            )
-            .into());
+            return Err(unconfirmed().into());
         }
         // A direct agent's host that its runtime found is not the session's
         // is one no Delete ends, guarded or not: refuse while everything is
@@ -15842,37 +15864,64 @@ impl Supervisor {
                 }
             }
         }
-        let mut hosts = self
-            .session_hosts(
+        let mut placeholder = None;
+        let checked = self
+            .check_session_hosts(
                 &entry.info.id,
                 entry.terminal.as_ref(),
                 entry.direct.as_ref(),
                 host_tabs::host_tabs_of(&entry.session.host_tabs),
                 self.timeouts.delete_host_end,
                 mode,
+                &mut placeholder,
             )
-            .await
-            .map_err(|error| {
-                // Keep a confirmed live starter distinct from a failed probe.
-                if mode == DeleteMode::AgentReplace && error.is::<RequestError>() {
-                    error
-                } else {
-                    error.context("checking this session's recorded processes")
-                }
-            })?;
-        // Reload can find a newer launch but fail to move the restored
-        // row to it. The placeholder then stands for an unconfirmed
-        // launch. An old app's ended-agent guard still covers it (R-9BG71).
+            .await;
+        // A Busy host may answer here before re-adoption gets another
+        // try. Another agent claiming this launch invalidates even a
+        // saved exit. Replace must refuse before creation even when the
+        // child has exited. If settlement succeeds, Delete needs stop
+        // consent only while the child runs (R-9BG71).
+        let other_agent = placeholder.as_ref().filter(|agent| {
+            matches!(&agent.role, crate::hosts::HostRole::Agent { generation, .. } if *generation == entry.generation)
+                && !agent.role.is_agent_instance(entry.agent_instance.as_deref())
+        });
+        // Withdraw the saved exit even when another host refused or
+        // timed out. Keep any stronger recovery state and its retry
+        // obligations. This request still uses its original guard,
+        // entry and checked connections through teardown.
+        if mode != DeleteMode::AgentReplace
+            && entry.run.recovery == LaunchRecovery::Ordinary
+            && let Some(agent) = other_agent
+            && let Some(main) = entry.terminal.as_ref()
+        {
+            let host = host_handover::other_agent_placeholder(main.socket(), agent.peer);
+            self.install_readopted(
+                &entry.info.id,
+                entry.generation,
+                main,
+                host_handover::RowHost::OtherAgent(host),
+            )
+            .await;
+        }
+        let mut hosts = checked.map_err(|error| {
+            // Keep a confirmed live starter distinct from a failed probe.
+            if mode == DeleteMode::AgentReplace && error.is::<RequestError>() {
+                error
+            } else {
+                error.context("checking this session's recorded processes")
+            }
+        })?;
+        if mode == DeleteMode::AgentReplace && other_agent.is_some() {
+            return Err(unconfirmed().into());
+        }
         if require_ended
             && (hosts.unrecorded_main_running()
-                || entry
-                    .terminal
-                    .as_ref()
-                    .is_some_and(|main| hosts.placeholder_agent_running(main))
-                    && matches!(
-                        *entry.run.outcome.lock().expect("outcome mutex poisoned"),
-                        LastOutcome::Launching
-                    ))
+                || placeholder.as_ref().is_some_and(|agent| agent.running)
+                    && (other_agent.is_some()
+                        || matches!(
+                            *entry.run.outcome.lock().expect("outcome mutex poisoned"),
+                            LastOutcome::Launching
+                        )))
         {
             return Ok((
                 Some(format!("this session's {program} is still running")),

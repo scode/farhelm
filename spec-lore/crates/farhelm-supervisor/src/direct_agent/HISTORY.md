@@ -3,6 +3,13 @@
 Format changes and reconciliations behind the rules of the direct-agent runtime. Read before changing or removing a
 cited rule; nothing here is a current rule.
 
+## Recovering a chat
+
+- 2027-01-01 (R-KMFRF, R-1PMHJ, R-BQ832) The 2026-12-24 decisions to recognize a later launch and keep the old
+  conversation after a failed Restart both assume one agent per session. A host of a replaced agent could otherwise
+  supply its transcript, unsent messages or the conversation ID that refuses a Restart. The agent ID now limits recovery
+  even when the generation matches. See R-6BT3F and plan `tell-agents-apart`.
+
 ## Claude in the home folder
 
 - 2026-12-31 (R-A6JEC) The maintainer dropped the exclusion of home and its ancestors recorded on 2026-12-29 (see the

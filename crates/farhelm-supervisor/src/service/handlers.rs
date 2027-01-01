@@ -926,9 +926,8 @@ async fn wait_for_mutation_reply(
 /// confirmed start behind it. It does not claim there is nothing to stop (an agent may be starting with no terminal
 /// to reach it), and it says the session's open terminal tabs were left alone too, since an ordinary Stop closes them
 /// and this one returns before touching anything. It names what settles such a launch, so the user is not left
-/// retrying a Stop that can never succeed. Restart can settle it too, but is offered only when a
-/// conversation was captured (never for a create interrupted before its agent ran, or for Bash or Zsh), so the
-/// message names it conditionally rather than promise an action the session may not have.
+/// retrying a Stop that can never succeed. Suggest Restart conditionally (R-3XDE5, R-Y0HXW).
+/// Even an available Restart can refuse here (R-6BT3F).
 const UNCONFIRMED_LAUNCH_STOP_REFUSAL: &str = "This session's latest launch was never confirmed. \
     Farhelm can't tell what's running, so nothing was stopped, including open terminal tabs. \
     The program may still be starting or running. Try Restart if available. Delete removes the session and its Farhelm history. \
@@ -997,12 +996,11 @@ async fn handle_stop_session(
         // terminal to probe, Stop cannot tell what it would be stopping. It
         // refuses for every caller, guarded or not, rather than record an
         // exit it never observed and report success: Delete settles the
-        // launch record and fences or ends whatever the launch left, and
-        // Restart, where it is offered, settles it before relaunching
-        // (R-Y0HXW). Nothing is recorded or closed
-        // here (the session's open tabs included, which an ordinary Stop
-        // would close), so the launching state and its record stay for
-        // those to settle.
+        // launch record and fences or ends whatever the launch left.
+        // Restart, where offered, can settle it too, but refuses while
+        // another agent's host may remain in the session (R-Y0HXW). Leave
+        // the launch record and the open tabs alone, even though an
+        // ordinary Stop would close those tabs.
         if terminal_less_launch_may_be_live(&entry) {
             reply_error(
                 &tx,

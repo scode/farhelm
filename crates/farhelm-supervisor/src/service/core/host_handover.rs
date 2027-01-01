@@ -74,22 +74,24 @@
 //! Before that, a row can be behind its session: an older `supervisor.db` put
 //! back from a backup names the launch the session had then, while a later
 //! Restart's agent still runs. So each row is first brought up to its newest
-//! later launch, when that launch has a host ("Launches later than the row's"
-//! below), and everything after works on the row as it then stands.
+//! later launch when its host belongs to the same agent (R-PJ6RK).
+//! All three ways of finding a host below require the agent ID on the tag
+//! to match the row's (R-30NDZ), including two absent IDs for the first agent.
 //!
 //! What identifies a row's host, in order:
 //!
 //! - **The tag.** A live host whose tag names the row's session and launch
 //!   generation is the row's, whatever its socket is called. This is how a
 //!   launch that never reached its confirmation (an empty `terminal_address`)
-//!   is found again.
+//!   is found again. Another agent at that generation blocks any fallback.
+//!   Keep its socket for Delete even if the launch record was lost.
 //! - **The socket the row names**: its `terminal_address` once the launch was
 //!   confirmed, else the socket the launch record of the row's own generation
 //!   names (R-RDTSP, `host_launch`'s "The launch
 //!   record"), never an earlier generation's record. What is there when no live
 //!   host carries the row's tag decides between "unavailable" and "absent". One
 //!   host there is the row's although its tag names an earlier generation: an
-//!   agent host of the same session at the socket the row's `terminal_address`
+//!   earlier host of the current agent at the socket the row's `terminal_address`
 //!   names. Only a confirmation writes `terminal_address`, and a Restart
 //!   empties it as it opens a generation, so a `terminal_address` naming such a
 //!   host is one a Restart that failed definitively put back with the previous
@@ -102,8 +104,8 @@
 //!   (never when the row's generation has a record, readable or not, or a host)
 //!   the host of the newest earlier generation that has a launch record is the
 //!   row's terminal, when the scan read it at the record's socket. A record
-//!   whose host the scan found gone is passed over for the next older one; any
-//!   other record whose host was not read there leaves the row with none, and
+//!   whose host the scan found gone is passed over for the next older one.
+//!   An unreadable host or another agent's host ends the search (R-HQJ57), and
 //!   the next start tries again ([`newest_recorded_earlier`]; a launch directory
 //!   that cannot be listed in full is decided before this, under "Launches later
 //!   than the row's" below). Reconciliation records the
@@ -162,7 +164,7 @@
 //! `direct_agents::later_direct_launch` for directly integrated ones, by record
 //! alone), and the first whose host is not gone decides:
 //!
-//! - **A live host with that launch's tag** moves the row to the launch
+//! - **A live host with that launch's tag and the same agent ID** moves the row to the launch
 //!   ([`LaterLaunches::move_row`]), into the state a Restart leaves behind between
 //!   opening a generation and its confirmation. The reload then confirms it,
 //!   and an older host of the session that still runs is superseded (below),
@@ -180,7 +182,8 @@
 //!   session list as an authoritative unknown. An older later launch, or the
 //!   row's own, is not adopted in its place: a start that could read the newer
 //!   one would end it as superseded with whatever the user did in it since.
-//!   A row whose move cannot be stored is treated the same.
+//!   The same goes for a failed move and for another agent's host, even
+//!   after that agent exits (R-6BT3F).
 //!
 //! An incomplete launch listing leaves that same uncertainty, except
 //! where the old agent still runs (R-6EKEX). Directory recovery retries
@@ -208,7 +211,8 @@
 //! confirms it, and then the old host is superseded. Until a row's later
 //! launch is confirmed, its earlier host is kept (a definitive failure may
 //! still make it the session's terminal, and an unconfirmed launch may have
-//! started nothing).
+//! started nothing). This is cleanup (R-SC37A), so it covers earlier
+//! launches of any agent of the session.
 //!
 //! It is ended over the scan's own connection (`Shutdown`, then the
 //! verified signal to the connection's peer), never by connecting to its
@@ -246,15 +250,16 @@
 //! 3. looks at the one socket the handle names, and nothing else: a scan
 //!    restricted to that name, which a launch drew for itself, so no host
 //!    another runtime of this supervisor holds or is starting can be taken
-//!    over; a host whose tag names the session's launch (or, as at startup, an
+//!    over; a host whose tag names the session's agent and launch (or, as at startup, an
 //!    earlier launch of its agent: the socket is the one the row's
 //!    `terminal_address` names) is adopted as recovered, and anything else is
 //!    classified as at startup;
 //! 4. under [`Supervisor::host_adoption`] and the session map, checks the
 //!    entry and the stop again and swaps the outcome in (a runtime, a new
 //!    placeholder, or no terminal for a host that has ended), keeping the
-//!    entry's run and session cells; a runtime it made that is not
-//!    installed is stopped, leaving its host as it was.
+//!    entry's run and session cells except for the outcome when another
+//!    agent claims this launch (R-S1W5K). It stops a runtime it made
+//!    but couldn't install, leaving its host as it was.
 //!    For an agent, a missing socket leaves the prior unavailable handle
 //!    in place while its pinned host or child may still run.
 //!    A tab keeps its id and learns its creation stamp, number and scope
@@ -626,6 +631,9 @@ pub(super) enum RowHost {
     /// A runtime drives the row's host: adopted now, or kept from an
     /// earlier reload of the same supervisor.
     Adopted(HostTerminal),
+    /// Re-adoption or Delete identified another agent at this generation.
+    /// The socket stays unavailable, but the row's status has lost its authority.
+    OtherAgent(HostTerminal),
     /// A host of the row's launch may run and cannot be used, and this is a
     /// handle that answers as unavailable: for the socket the row's host is
     /// at, or, when not even that is known (a launch record that cannot be
@@ -700,7 +708,7 @@ pub(super) struct AttributedHosts {
 /// This is where a supervisor learns a host's session, and the only place:
 /// the scan here reads every host's tag (at startup, of every host in the
 /// directory not skipped), and each adoption pairs a host with its row's
-/// session (agent role, that generation), for reloads and re-adoption alike.
+/// session and agent (R-PJ6RK), for reloads and re-adoption alike.
 /// A caller that keeps track of which hosts belong to which session records
 /// it from the returned map (module docs for how a host is matched).
 ///
@@ -895,7 +903,16 @@ pub(super) async fn attribute_host_rows(
         // The row's host: the one its tag names for the row's generation, else
         // an earlier generation's at the socket the row's `terminal_address`
         // names (module docs).
+        let expected = row.agent_instance.as_deref();
         let claimed = match registry.agent(&row.id, row.generation) {
+            Ok(Some(host)) if !host.tag.role.is_agent_instance(expected) => {
+                // A restore can lose the record as well. Keep the socket
+                // the scan found so a confirmed Delete can still reach it.
+                stand_for_later_launch(row);
+                recovery.insert(row.id.clone(), super::LaunchRecovery::Unreadable);
+                found.insert(row.id.clone(), RowHost::Unavailable(other_agent_host(host)));
+                continue;
+            }
             Ok(Some(host)) => Ok(Some(host.name.clone())),
             Ok(None) => match earlier_at_address(&registry, row) {
                 Some(name) => Ok(Some(name)),
@@ -1103,6 +1120,25 @@ enum Scan<'a> {
     Failed(&'a crate::hosts::registry::ScanFailure),
 }
 
+/// A scan and Delete's checked connection can each be the first to
+/// identify another agent. Both leave the same unavailable terminal.
+fn other_agent_host(host: &LiveHost) -> HostTerminal {
+    other_agent_placeholder(&host.socket, host.peer())
+}
+
+/// Another agent's history must stay out of this session. A placeholder
+/// gives Delete the address to verify afresh without driving the terminal.
+pub(super) fn other_agent_placeholder(
+    socket: &Path,
+    peer: Option<crate::hosts::HostProcess>,
+) -> HostTerminal {
+    HostTerminal::unavailable(
+        socket,
+        Unavailability::Unidentified("it belongs to another agent in this session".into()),
+        peer,
+    )
+}
+
 /// Without the launch directory an exit may belong to a stale backup.
 /// Accept only positive evidence of life, both in the scan and after
 /// adoption. Even that does not suffice if a newer host answered.
@@ -1122,11 +1158,12 @@ async fn live_without_records(
     {
         return None;
     }
-    let name = registry
-        .agent(&row.id, row.generation)
-        .ok()?
-        .map(|h| h.name.clone())
-        .or_else(|| earlier_at_address(registry, row))?;
+    let expected = row.agent_instance.as_deref();
+    let name = match registry.agent(&row.id, row.generation).ok()? {
+        Some(host) if host.tag.role.is_agent_instance(expected) => host.name.clone(),
+        Some(_) => return None,
+        None => earlier_at_address(registry, row)?,
+    };
     let host = registry.take(&name)?;
     if host.info.child_exit.is_some() {
         return None;
@@ -1190,7 +1227,11 @@ async fn later_launch(
     }
     for generation in later.into_iter().rev().take_while(|g| *g > row.generation) {
         if let Scan::Done(registry) = scan {
+            let expected = row.agent_instance.as_deref();
             let live = match registry.agent(&row.id, generation) {
+                Ok(Some(host)) if !host.tag.role.is_agent_instance(expected) => {
+                    return LaterLaunch::Unreadable(other_agent_host(host));
+                }
                 Ok(host) => host.map(|host| host.name.clone()),
                 Err(duplicate) => return unidentified(duplicate.to_string()),
             };
@@ -1241,7 +1282,7 @@ async fn later_launch(
             ),
         };
         match at_socket {
-            RowHost::Adopted(host) | RowHost::Unavailable(host) => {
+            RowHost::Adopted(host) | RowHost::Unavailable(host) | RowHost::OtherAgent(host) => {
                 return LaterLaunch::Unreadable(host);
             }
             RowHost::Absent => {}
@@ -1358,9 +1399,9 @@ impl LaterLaunches<'_> {
     }
 }
 
-/// Make `row`, in memory only, stand for a later launch of its session that may
-/// run and cannot be read: launching, with no address, and without the marks
-/// that say no host is left.
+/// Withhold the row's outcome in memory when a launch may run but cannot
+/// be adopted (R-6EKEX). Another agent can even have the same launch number
+/// after a restore. Leave the database alone for the next start.
 ///
 /// What the row records is about an earlier launch, so an exit, a failure or a
 /// reboot in it says nothing about the agent that may be running. A launching
@@ -1392,8 +1433,12 @@ fn earlier_at_address(registry: &HostRegistry, row: &StoredSession) -> Option<Os
     if row.terminal_address.is_empty() {
         return None;
     }
+    let expected = row.agent_instance.as_deref();
     match registry.by_name(std::ffi::OsStr::new(&row.terminal_address)) {
-        Some(NamedHost::Live(host)) if earlier_agent_of(&host.tag, &row.id, row.generation) => {
+        Some(NamedHost::Live(host))
+            if earlier_agent_of(&host.tag, &row.id, row.generation)
+                && host.tag.role.is_agent_instance(expected) =>
+        {
             Some(host.name.clone())
         }
         Some(NamedHost::Live(_) | NamedHost::Unavailable(_) | NamedHost::Gone(_)) | None => None,
@@ -1417,7 +1462,9 @@ fn earlier_at_address(registry: &HostRegistry, row: &StoredSession) -> Option<Os
 /// there would leave a newer one that a later start, reading it, would end
 /// as superseded with the newer history; the next start tries again. `None`
 /// too when the records cannot be listed in full, since a listing cut short
-/// may have missed the newest record.
+/// may have missed the newest record. Even a complete listing can lack
+/// another agent's record after a restore. Its live tag alone is enough
+/// to rule out a candidate at the same or an older generation.
 async fn newest_recorded_earlier(
     registry: &HostRegistry,
     state_dir: &Path,
@@ -1425,6 +1472,7 @@ async fn newest_recorded_earlier(
     row: &StoredSession,
 ) -> Option<OsString> {
     let earlier = launches.recorded.of(&row.id)?.iter().copied();
+    let expected = row.agent_instance.as_deref();
     for generation in earlier.filter(|generation| *generation < row.generation) {
         let record = LaunchArtifacts::for_launch(state_dir, &row.id, generation)
             .resolve_host(launches.boot_tag)
@@ -1435,8 +1483,20 @@ async fn newest_recorded_earlier(
         match registry.by_name(&name) {
             Some(NamedHost::Live(host))
                 if host.tag.session_id == row.id
+                    && host.tag.role.is_agent_instance(expected)
                     && matches!(host.tag.role, HostRole::Agent { generation: found, .. } if found == generation) =>
             {
+                // Confirming this socket would let the same reload end
+                // every intervening host as superseded. Don't do that to
+                // another agent just because its record was lost.
+                if registry.live().iter().any(|other| {
+                    other.tag.session_id == row.id
+                        && matches!(other.tag.role, HostRole::Agent { generation: found, .. }
+                            if generation <= found && found < row.generation)
+                        && !other.tag.role.is_agent_instance(expected)
+                }) {
+                    return None;
+                }
                 return Some(name);
             }
             Some(NamedHost::Gone(_)) => {}
@@ -1446,8 +1506,8 @@ async fn newest_recorded_earlier(
     None
 }
 
-/// Whether `tag` names session `session_id`'s agent at a launch generation
-/// before `generation`.
+/// Any earlier agent launch of this session counts for cleanup. Adoption
+/// additionally checks the agent ID, even at the recorded address (R-X4F82).
 fn earlier_agent_of(tag: &HostTag, session_id: &str, generation: i64) -> bool {
     tag.session_id == session_id
         && match tag.role {
@@ -2088,29 +2148,39 @@ impl Supervisor {
             debug!(session = %id, "a session's lifecycle is busy; retrying its terminal host later");
             return false;
         };
-        if !self.holds_retried(id, generation, old).await {
+        let Some(entry) = self.retried_entry(id, generation, old).await else {
             return false;
-        }
-        let outcome = self.probe_placeholder(id, generation, old).await;
+        };
+        let outcome = self
+            .probe_placeholder(id, generation, entry.agent_instance.as_deref(), old)
+            .await;
         let recovered = matches!(&outcome, RowHost::Adopted(_));
         self.install_readopted(id, generation, old, outcome).await && recovered
     }
 
-    /// Whether session `id`'s entry still holds `old` for `generation`, and
-    /// no stop has begun.
-    async fn holds_retried(&self, id: &str, generation: i64, old: &HostTerminal) -> bool {
+    /// Take the expected agent from the same entry that still holds
+    /// `old` for `generation`. Once a stop has begun, skip the probe.
+    async fn retried_entry(
+        &self,
+        id: &str,
+        generation: i64,
+        old: &HostTerminal,
+    ) -> Option<Arc<super::SessionEntry>> {
         let sessions = self.sessions.lock().await;
-        !self.hosts_stopping()
-            && sessions.get(id).is_some_and(|entry| {
-                entry.generation == generation
+        sessions
+            .get(id)
+            .filter(|entry| {
+                !self.hosts_stopping()
+                    && entry.generation == generation
                     && matches!(&entry.terminal, Some(host) if host == old)
             })
+            .cloned()
     }
 
     /// What is at the one socket unavailable handle `old` names now, for session
     /// `id`'s launch `generation`: its host adopted as recovered when its
-    /// tag names that launch or an earlier one of the session's agent, as
-    /// at startup; a fresh placeholder when it
+    /// tag names that agent at this launch or an earlier one, as
+    /// at startup. Return a fresh placeholder when it
     /// still cannot be used; absent when nothing is there. Contacts only
     /// that socket, which a launch drew for itself, so no other runtime's
     /// host is ever taken over.
@@ -2118,6 +2188,7 @@ impl Supervisor {
         &self,
         id: &str,
         generation: i64,
+        agent_instance: Option<&str>,
         old: &HostTerminal,
     ) -> RowHost {
         let socket = old.socket();
@@ -2153,8 +2224,12 @@ impl Supervisor {
         // row's own, as at startup (module docs, "What identifies a row's
         // host").
         let earlier_here = matches!(registry.by_name(&name),
-            Some(NamedHost::Live(host)) if earlier_agent_of(&host.tag, id, generation));
+            Some(NamedHost::Live(host)) if earlier_agent_of(&host.tag, id, generation)
+                && host.tag.role.is_agent_instance(agent_instance));
         let ours = match registry.agent(id, generation) {
+            Ok(Some(host)) if !host.tag.role.is_agent_instance(agent_instance) => {
+                return RowHost::OtherAgent(other_agent_host(host));
+            }
             Ok(found) => Ok(found.is_some() || earlier_here),
             Err(duplicate) => Err(duplicate),
         };
@@ -2191,13 +2266,19 @@ impl Supervisor {
     /// holds `old` for `generation` and no stop has begun; otherwise a
     /// runtime the retry made is stopped, leaving its host as it was. Says
     /// whether it installed the outcome. The entry keeps its run and session
-    /// cells. An adopted host whose child the host reports running also
+    /// cells except for the outcome when another agent claims this launch
+    /// (R-S1W5K). An adopted host whose child the host reports running also
     /// confirms a launch the row has not confirmed (or a stop whose kill
     /// never landed), as a reload would; one whose child the host reaped
     /// leaves that to the observer, once the exit record is replayed.
     ///
+    /// Delete also installs `OtherAgent` when it learns the identity
+    /// first. It already holds the lifecycle claim and the checked
+    /// connection. Only the next request uses the replacement entry.
+    ///
     /// Owes connected helms a hint when the session's listed terminal comes
-    /// back or is found gone (R-MQYER). A retry that leaves the terminal as
+    /// back, is found gone or turns out to belong to another agent at
+    /// this generation (R-MQYER). A retry that leaves the terminal as
     /// unreadable as it was owes none: it changes nothing a list shows, and
     /// retries go on for as long as the host stays away. A host that already
     /// reaped its child reads as running until its exit record is replayed,
@@ -2241,7 +2322,7 @@ impl Supervisor {
                             .readopted(host.adopted_size());
                         Some(host.clone())
                     }
-                    RowHost::Unavailable(host) => {
+                    RowHost::Unavailable(host) | RowHost::OtherAgent(host) => {
                         // A failed reconnect disproves neither pinned process.
                         let host = match host.liveness() {
                             Liveness::Unavailable { reason, peer } => {
@@ -2253,11 +2334,24 @@ impl Supervisor {
                     }
                     RowHost::Absent => keep_old.then(|| old.clone()),
                 };
+                let mut run = current.run.clone();
+                let was_unreadable = run.recovery.unreadable();
+                if matches!(&outcome, RowHost::OtherAgent(_)) {
+                    // A busy host could not disprove the row's status.
+                    // Now its tag can. Match stand_for_later_launch in
+                    // memory only. An observer of the previous entry
+                    // must not put its saved exit back into this one.
+                    run.outcome = Arc::new(std::sync::Mutex::new(LastOutcome::Launching));
+                    run.tracking_skip = None;
+                    run.failed_before_host = false;
+                    run.launch_boot_ended = false;
+                    run.recovery = super::LaunchRecovery::Unreadable;
+                }
                 let replacement = Arc::new(super::SessionEntry {
                     info: current.info.clone(),
                     terminal,
                     direct: None,
-                    run: current.run.clone(),
+                    run,
                     session: current.session.clone(),
                     snapshot: current.snapshot.clone(),
                     canonical_cwd: current.canonical_cwd.clone(),
@@ -2266,10 +2360,10 @@ impl Supervisor {
                     scope: current.scope.clone(),
                 });
                 sessions.insert(id.to_string(), Arc::clone(&replacement));
-                replacement
+                (replacement, was_unreadable)
             })
         };
-        let Some(replacement) = installed else {
+        let Some((replacement, was_unreadable)) = installed else {
             if let RowHost::Adopted(host) = &outcome {
                 host.abort();
             }
@@ -2311,7 +2405,8 @@ impl Supervisor {
                     "a session's unavailable terminal host turned out to have ended");
                 self.hint_sessions_changed();
             }
-            RowHost::Unavailable(_) | RowHost::Absent => {}
+            RowHost::OtherAgent(_) if !was_unreadable => self.hint_sessions_changed(),
+            RowHost::Unavailable(_) | RowHost::OtherAgent(_) | RowHost::Absent => {}
         }
         true
     }
@@ -2430,17 +2525,12 @@ mod tests {
         assert!(!superseded(&tag, old, None));
     }
 
-    /// Only an agent host of the same session at an earlier generation counts
-    /// as the row's own at the socket its `terminal_address` names.
-    ///
-    /// Why: the row's `terminal_address` is what lets a reload keep a session's
-    /// terminal after a restart that failed definitively; a host of another
-    /// session, a tab, or a later generation there is not the row's and must
-    /// stay unavailable rather than be adopted. Spec: for `s1` at generation 2,
-    /// `s1`'s agent at generations 0 and 1 counts, at 2 and 3 it does not, nor
-    /// does `s2`'s agent at 0 or `s1`'s tab.
+    /// Cleanup can consider only earlier agent launches of this session.
+    /// Counting a tab, another session's host or the current or a later
+    /// launch could end a host that the session never superseded. Adopting
+    /// an earlier host at the row's address also requires the agent ID.
     #[test]
-    fn an_earlier_agent_of_the_same_session_is_the_rows_own_at_its_address() {
+    fn an_earlier_agent_of_the_same_session_is_a_cleanup_candidate() {
         assert!(earlier_agent_of(&agent_tag("s1", 0), "s1", 2));
         assert!(earlier_agent_of(&agent_tag("s1", 1), "s1", 2));
         assert!(!earlier_agent_of(&agent_tag("s1", 2), "s1", 2));

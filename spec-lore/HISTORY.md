@@ -14,6 +14,16 @@ where a later entry describes one of those decisions at more length, it repeats 
   A scan of the 40 release tags up to v0.49.0-rc.8 found no case among the protocol's types where it had been missed.
   The accepted cost is that going back a version is blocked somewhat more often.
 
+## Restoring a session whose agent changed
+
+- 2026-12-31 (R-6BT3F) The maintainer limited the 2026-12-24 decision to later launches of the same agent. If the
+  supervisor finds a later launch of another agent, the restored session shows as unknown and Restart refuses while that
+  host remains. Delete and Replace in the app still work. Otherwise Farhelm could resume a conversation the user had
+  already replaced. Source is the decision recorded in plan `tell-agents-apart`.
+- 2027-01-01 (R-A2A3P, R-CR7XB, R-4MQ7F, R-Y0HXW, R-C34JG) The backup's status cannot speak for another agent. Dropping
+  it keeps Delete and Replace asking under the existing rules. Restart can refuse even where Stop points to it, and a
+  refusal cannot offer an unsaved conversation from another agent. These follow from R-6BT3F.
+
 ## Missed credential deliveries before closing Settings
 
 - 2027-01-01 (R-JTP60, R-NS0X3, R-MBG7X) The maintainer chose to keep track of whether the overview showed the report.

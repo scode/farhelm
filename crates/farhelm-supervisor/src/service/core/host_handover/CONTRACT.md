@@ -49,9 +49,9 @@ orphaned hosts may and may not end.
 
 **Hosts that cannot be used**
 
-- R-6EKEX: A host that may run but cannot be used is never treated as gone. Its unavailable handle records nothing
-  durable, lists an unsettled session (or any session, when the host is of a later launch than the row's) as unknown and
-  makes verbs refuse. A no-tabs Delete checks a main startup placeholder's socket afresh (Delete rules in R-NNGTQ).
+- R-6EKEX: Unusable hosts aren't gone. Record nothing durable. Show unknown for unsettled sessions, unadoptable later
+  launches and another terminal agent at the row's generation (R-PJ6RK). Refuse operations except as in R-BQ832 and
+  R-NNGTQ. No-tabs Delete rechecks the main startup placeholder's socket.
 - R-06A3M: Reload adopts usable live hosts tagged for the recorded session and tab. An unreadable record, wrong tag or
   unusable host that may run leaves a listed placeholder. Close refuses if it cannot verify the host from the record or
   confirm cleanup, with advice by cause (R-KW9AD, R-7KBNE, R-W9PAV; empty sockets and limits on Delete and Restart in
@@ -105,25 +105,24 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_
 
 ### R-6EKEX: Unusable hosts get an unavailable handle
 
-No answer, busy, protocol mismatch, unreadable or wrong-launch tag, unpinnable child, failed scan or unreadable record
-leaves the host alone. Its handle proves no absence and records nothing, even a later sentinel.
+No answer, busy, protocol mismatch, wrong or unreadable tag, unpinnable child, failed scan or unreadable record leaves
+the host alone. Ignore even a later sentinel. See R-NNGTQ and R-DMQQK for Delete.
 
-For a later launch still starting or resisting reading, adoption or a row move, both reloads (R-T4JF9) show
-authoritative unknown (R-PR742). Only in memory the row is launching without address or proof of absence. Direct agents
-get no runtime. Restart carries readable transcripts. Refusal or definitive undo (R-C0AHZ) keeps this treatment except
-that a refusal for work reconnects the agent (R-BQ832). After keeping a later host, undo leaves the row launching
-without address so startup finds it below the new number (R-KZ016).
-
-Unconditional Delete can end the host (R-NNGTQ). No-tabs Delete can end an unreadable main terminal by its adopted
-process pin, even after failed re-adoption. Without a pin it checks the startup placeholder's socket again (R-DMQQK). A
-live tab or unreadable host refuses.
+Both reloads (R-T4JF9) show authoritative unknown (R-PR742) for a later launch still starting or resisting reading,
+adoption or a row move. This includes another agent of the same kind while its host remains, even after exit. The same
+holds at the row's generation for the wrong agent in R-PJ6RK. Only in memory the row is launching without address or
+proof of absence. Direct agents get no runtime. Restart refuses another agent's answering host at that generation or
+later (R-RZ3CE) and carries readable transcripts only from the current agent. Refusal or definitive undo (R-C0AHZ) keeps
+this treatment except that refusal for work reconnects the agent (R-BQ832). After keeping a later host, undo leaves the
+row launching without address so startup finds it below the new number (R-KZ016).
 
 An incomplete listing acts like an unreadable later launch unless a non-Error row's own agent still runs. Restart stops
-it before replacement. Terminal agents also require a scan finding no newer live host. Recovery (R-WQRM7) skips kept
-agents. Their exits are recorded but list as unknown until tabs are known (R-06A3M).
+it before replacement. Terminal agents also require a scan finding no newer live host of any agent. Recovery (R-WQRM7)
+skips kept agents. Their exits are recorded but list as unknown until tabs are known (R-06A3M).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::unlisted_launch_records_defer_the_stored_outcome,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::unlisted_launches_do_not_hide_a_newer_terminal_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_working_chat_requires_consent_before_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_host_records_nothing_and_its_verbs_refuse,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_later_terminal_launch_is_unknown_whatever_the_backup_says,
