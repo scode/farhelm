@@ -13,6 +13,13 @@ where a later entry describes one of those decisions at more length, it repeats 
   Switching sections during delivery or having a later custom agent save fail could otherwise leave no reason for Close
   to stop. The refused draft takes precedence until resolved. From plan `unseen-credential-delivery-report`.
 
+## Launch settings in the agent's session list
+
+- 2026-12-31 (R-51PNZ, R-FK4GN, R-TFNEP) In the planning answers for `agent-session-launch-settings`, the maintainer
+  accepted making launch settings readable wherever the session is listed, including the model, effort and custom agent
+  ID as typed. An agent asked to replace a session can now keep the permissions the user didn't mention. This supersedes
+  the blanket advice in `agent-replace` to ask which permissions to use.
+
 ## Replacing another session from the agent CLI
 
 The maintainer confirmed these choices in plan `agent-replace`.

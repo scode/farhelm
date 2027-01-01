@@ -56,7 +56,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 - 2026-12-31 (R-7XYR0, R-RMDS0): In the planning answers for `agent-session-launch-settings`, the maintainer approved
   changing `custom` to `open_code`, `bash`, `zsh` and `cursor` for those launches within JSON schema version 8. The
-  manual never taught agents to expect the old label for them.
+  manual never taught agents to expect the old label for them. The same answers kept the optional `launch` object within
+  version 8. Older builds can omit it even for a session with a recorded selection.
 
 ## Hyphen-leading values
 

@@ -6163,15 +6163,11 @@ async fn session_listing(
             asking_host,
             asking_session,
         );
-        // The ENCODED size, because that is what has to fit in a frame;
-        // a struct's in-memory footprint says nothing about it. The
-        // expect is a statement, not a hope: `AgentSession` is strings,
-        // integers and booleans, which serde_json serializes infallibly,
-        // so a failure here is a serializer defect — and it must be LOUD,
-        // not laundered into a plausible-looking `truncated: true` that
-        // hides the fault behind ordinary wording.
+        // Charge the full encoded row, including launch settings, against
+        // the frame budget. Even the nested fields are plain JSON values.
+        // Reporting truncation on serialization failure would hide a bug.
         let encoded = serde_json::to_vec(&row)
-            .expect("an AgentSession is plain strings and numbers; serialization cannot fail")
+            .expect("all AgentSession fields have infallible JSON encodings")
             .len();
         if spent + encoded > AGENT_REPLY_BYTE_BUDGET {
             truncated = true;
@@ -6208,6 +6204,39 @@ fn agent_host(view: &crate::hosts::HostView, asking: HostId) -> AgentHost {
     }
 }
 
+/// Project the saved agent or shell choice under the row's agent label.
+/// Commands may declare an agent but have no selection to report.
+/// A stale row still has a last known launch. A disputed row has competing
+/// ones and we can't tell the caller which settings it would be copying.
+///
+/// Session listings cross hosts. Pick fields explicitly so neither the
+/// composed command nor words from wrappers and permission flags get out.
+fn listed_launch(
+    info: &farhelm_proto::SessionInfo,
+    agent: &str,
+) -> Option<farhelm_proto::AgentSessionLaunch> {
+    if matches!(info.launch_order, farhelm_proto::LaunchOrder::Disputed(_)) {
+        return None;
+    }
+    let selection = info.launch.agent_selection()?;
+    Some(farhelm_proto::AgentSessionLaunch {
+        agent: agent.to_owned(),
+        custom_agent: selection.custom_agent.clone(),
+        model: selection.model.clone(),
+        effort: selection
+            .effort
+            .as_ref()
+            .map(|value| value.as_cli_arg().to_owned()),
+        // Reporting the conservative classification (R-Q190K) would
+        // imply the user explicitly chose YOLO.
+        permissions: selection
+            .permissions
+            .filter(|mode| selection.harness.offers_permission(*mode))
+            .map(|mode| mode.wire_word().to_owned()),
+        wrapper: selection.wrapper_prefix.is_some(),
+    })
+}
+
 /// Project one merged session row down to what an agent is told about it.
 ///
 /// Pure, for [`agent_host`]'s reason. The substitutions it makes — the
@@ -6234,6 +6263,7 @@ fn agent_session(
     asking_host: HostId,
     asking_session: &str,
 ) -> AgentSession {
+    let agent = agent_label(&row.info);
     AgentSession {
         id: SessionRef::new(&row.entry_uuid, &row.info.id)
             .expect("projection requires an admitted ID and a validated entry UUID")
@@ -6242,7 +6272,8 @@ fn agent_session(
         host: host_name,
         title: row.info.title.clone(),
         cwd: row.info.cwd.clone(),
-        agent: agent_label(&row.info),
+        launch: listed_launch(&row.info, &agent),
+        agent,
         status: status_word(&row.info.status).to_string(),
         current: row.host == asking_host && row.info.id == asking_session,
         restart_offer: row.info.restart_offer,
@@ -7490,6 +7521,187 @@ mod tests {
                 assert_eq!(row.agent, label, "{id}");
                 assert_eq!(row.restart_offer, offer, "{id}");
             }
+        }
+    }
+
+    /// A session credential can read this entire reply. Even when the
+    /// caller needs to know about a wrapper or custom flags to preserve
+    /// them on Replace, their words and both command lines must stay out.
+    #[farhelm_testtrace::test]
+    async fn session_listing_withholds_commands_wrappers_and_permission_flags() {
+        use farhelm_proto::{AgentKind, SessionLaunch};
+        use serde_json::json;
+
+        let agent = serde_json::from_value(json!({
+            "kind": "agent",
+            "selection": {
+                "harness": "claude", "model": "saved-model", "effort": "high",
+                "permissions": "custom", "permission_flags": ["--flag-secret"],
+                "wrapper_prefix": ["wrapper-secret"]
+            },
+            "start": ["wrapper-secret", "claude", "--flag-secret", "{farhelm_args}"],
+            "resume": ["wrapper-secret", "claude", "--flag-secret", "--resume", "{conversation}", "{farhelm_args}"]
+        })).unwrap();
+        let command = SessionLaunch::plain_command("KEY=command-secret tool");
+        let legacy = SessionLaunch::Legacy {
+            invocation: "claude".into(),
+            agent_kind: AgentKind::Claude,
+            resume_template: Some(vec!["resume-secret".into(), "{conversation}".into()]),
+        };
+        let h = crate::rest_harness::helm_listing(vec![
+            saved_session("agent", agent),
+            saved_session("command", command),
+            saved_session("legacy", legacy),
+        ])
+        .await;
+        let local = local_id(&h.store).await;
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let sessions = agent_sessions(&handler, origin_of(&h, local), "agent").await;
+        assert_eq!(sessions.len(), 3);
+        assert_eq!(sessions.iter().filter(|row| row.current).count(), 1);
+        let encoded = serde_json::to_string(&sessions).unwrap();
+        assert!(!encoded.contains("-secret"), "{encoded}");
+        for row in sessions {
+            if row.current {
+                assert_eq!(
+                    json!(row.launch),
+                    json!({
+                        "agent": "claude", "model": "saved-model", "effort": "high",
+                        "permissions": "custom", "wrapper": true
+                    })
+                );
+            } else {
+                assert!(json!(row).get("launch").is_none());
+            }
+        }
+    }
+
+    /// The CLI's Replace parser tests start with the enum spellings. Check
+    /// the other half here so a change to the listing can't silently break
+    /// an agent that passes a listed word back as a launch flag. Custom
+    /// permissions use the same word even though the CLI refuses that flag.
+    #[farhelm_testtrace::test]
+    fn listed_launch_uses_the_launch_flag_vocabulary() {
+        use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchPermission, SessionLaunch};
+        use serde_json::json;
+
+        // Test the projection independently of today's compiler. Retired
+        // types can appear in a listing even though they can't launch.
+        let listed = |selection| {
+            let launch = SessionLaunch::Agent {
+                selection,
+                start: vec!["saved-program".into(), "{farhelm_args}".into()],
+                resume: None,
+                custom_reporting: None,
+            };
+            let row = session_row(saved_session("source", launch), "builder");
+            projected(&row, 1, "asker").launch.unwrap()
+        };
+        for &harness in LaunchHarness::ALL {
+            assert_eq!(json!(listed(selection(harness)).agent), json!(harness));
+            for mode in LaunchPermission::ALL {
+                if harness.offers_permission(mode) {
+                    let mut saved = selection(harness);
+                    saved.permissions = Some(mode);
+                    assert_eq!(
+                        listed(saved).permissions.as_deref(),
+                        Some(mode.wire_word()),
+                        "{harness:?}"
+                    );
+                }
+            }
+        }
+        for effort in LaunchEffort::ALL {
+            let mut saved = selection(LaunchHarness::Custom);
+            saved.custom_agent = Some("review".into());
+            saved.effort = Some(effort.into());
+            assert_eq!(listed(saved).effort.as_deref(), Some(effort.as_cli_arg()));
+        }
+    }
+
+    /// A custom ID that now names a built-in must still identify a custom
+    /// launch. A shell needs only its own word.
+    #[farhelm_testtrace::test]
+    fn listed_launch_distinguishes_custom_agents_and_shells() {
+        use serde_json::json;
+        let custom = serde_json::from_value(json!({
+            "kind": "agent",
+            "selection": {
+                "harness": "custom", "custom_agent": "bash", "model": "v2",
+                "effort": "extra", "permissions": "yolo"
+            },
+            "start": ["review", "{farhelm_args}"]
+        }))
+        .unwrap();
+        let custom = session_row(saved_session("custom", custom), "builder");
+        let shell = session_row(
+            scripted_shell("shell", "bash", SessionStatus::Running),
+            "builder",
+        );
+        assert_eq!(
+            json!(projected(&custom, 1, "shell").launch),
+            json!({
+                "agent": "custom", "custom_agent": "bash", "model": "v2",
+                "effort": "extra", "permissions": "yolo"
+            })
+        );
+        assert_eq!(
+            json!(projected(&shell, 1, "shell").launch),
+            json!({"agent": "bash"})
+        );
+    }
+
+    /// An agent copying an old launch needs to ask about permissions
+    /// when the record cannot justify a mode. Neither today's default
+    /// nor the conservative YOLO classification is a recorded choice.
+    #[farhelm_testtrace::test]
+    fn listed_launch_keeps_missing_and_unsupported_permissions_absent() {
+        use serde_json::json;
+        for mode in [None, Some(farhelm_proto::LaunchPermission::Chat)] {
+            let mut saved = selection(farhelm_proto::LaunchHarness::Claude);
+            saved.permissions = mode;
+            let launch = crate::launches::test_agent_launch(saved);
+            let row = session_row(saved_session("old", launch), "builder");
+            assert_eq!(
+                json!(projected(&row, 1, "old").launch),
+                json!({"agent": "claude"})
+            );
+        }
+    }
+
+    /// A disputed launch can still have a saved selection. Withhold it
+    /// until a later launch settles the disagreement, then keep the new
+    /// settings even if the host goes offline.
+    #[farhelm_testtrace::test]
+    fn listed_launch_waits_for_confirmation_after_a_dispute() {
+        use farhelm_proto::LaunchOrder::{Disputed, Known};
+        use serde_json::json;
+        let saved = |model: &str| {
+            let mut saved = selection(farhelm_proto::LaunchHarness::Claude);
+            saved.model = Some(model.into());
+            saved.permissions = Some(farhelm_proto::LaunchPermission::Guarded);
+            saved_session("s", crate::launches::test_agent_launch(saved))
+        };
+        let mut previous = saved("before");
+        previous.launch_order = Known(1);
+        let mut row = session_row(saved("other"), "builder");
+        row.info.launch_order = Known(1);
+        crate::session_cache::unordered_permissions(&previous, &mut row.info, false, true);
+        assert_eq!(row.info.launch_order, Disputed(Some(1)));
+        assert!(json!(projected(&row, 1, "s")).get("launch").is_none());
+
+        let mut confirmed = saved("after");
+        confirmed.launch_order = Known(2);
+        crate::session_cache::unordered_permissions(&row.info, &mut confirmed, false, true);
+        row.info = confirmed;
+        for stale in [false, true] {
+            row.stale = stale;
+            assert_eq!(
+                json!(projected(&row, 1, "s").launch),
+                json!({
+                    "agent": "claude", "model": "after", "permissions": "guarded"
+                })
+            );
         }
     }
 
@@ -21228,8 +21440,9 @@ mod tests {
     /// refusal must happen before any card or any supervisor contact elsewhere.
     ///
     /// Spec: host and session listings show only the environment, under its exact resource name so it can be passed
-    /// back as `--host`, while agent discovery includes the helm's custom choices. Spawn, create with no host and
-    /// create naming the environment create there. Delete of a sibling is session-only (the row survives); every other
+    /// back as `--host`. Only those sessions' launch settings are visible, even though agent discovery includes
+    /// the helm's custom choices. Spawn, create with no host and create naming the environment create there.
+    /// Delete of a sibling is session-only (the row survives). Every other
     /// host, template, clone and host verb is refused with the one scope sentence, and the stored templates stay as
     /// they were.
     #[farhelm_testtrace::test]
@@ -21257,11 +21470,21 @@ mod tests {
             );
             let (client_side, peer) = tokio::io::duplex(64 * 1024);
             let seen = spawn_environment_responder(peer);
+            h.fleet.edit(local, |script| {
+                script
+                    .sessions
+                    .push(scripted_shell("outside", "zsh", SessionStatus::Running));
+            });
+            h.manager.refresh_now(local);
+            h.await_refreshed_as(local, "identity-local", 2).await;
             let owned = owned_environment(
                 &h,
                 provider,
                 client_side,
-                vec![session("asker", 50), session("sibling", 51)],
+                vec![
+                    session("asker", 50),
+                    scripted_shell("sibling", "bash", SessionStatus::Running),
+                ],
             )
             .await;
             let _gui = h.manager.ui_seat().hold();
@@ -21269,6 +21492,14 @@ mod tests {
             let origin = origin_of(&h, owned);
             let own_name = listed_name(&h, owned).await;
             let remote_name = listed_name(&h, remote).await;
+            let fleet = agent_sessions(&handler, origin_of(&h, local), "local-live").await;
+            assert!(
+                fleet.iter().any(|row| row
+                    .launch
+                    .as_ref()
+                    .is_some_and(|launch| launch.agent == "zsh")),
+                "premise: a launch outside the environment is listed"
+            );
             put_template(
                 &h,
                 "elsewhere",
@@ -21336,6 +21567,11 @@ mod tests {
                 listed, expected,
                 "{provider:?}: only this environment's sessions"
             );
+            let launches: Vec<_> = sessions
+                .iter()
+                .filter_map(|row| row.launch.as_ref().map(|launch| launch.agent.as_str()))
+                .collect();
+            assert_eq!(launches, ["bash"]);
 
             let local_before = h.fleet.host_requests(local);
             let remote_before = h.fleet.host_requests(remote);

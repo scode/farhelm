@@ -3,7 +3,7 @@ summary = "The helm's top of the agent relay: every verb an agent may ask, confi
 depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/status","crates/farhelm/src/agent"]
 implements = ["agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","destructive-consent","sessions-delete","sessions-restart","environments-sandbox-sessions","hosts-connection","templates","templates-quick-launch","open-url-and-tunnels","session-creation","session-identity","launcher-flow","launch-agent-options","notifications-alerts","session-status-row","direct-agents","harness-codex","harness-cursor","harness-grok","environments-containers"]
-implements_rules = ["R-EY4Z6","R-7S8S4","R-MNKMN","R-XR5J9","R-ZKT83","R-06X43","R-W070H","R-PHXYW","R-W9SPS","R-VMD4Q","R-83Q6H","R-5ET5A","R-8885F","R-FZD2N","R-QK6P5","R-JCMPE","R-WJ1HG"]
+implements_rules = ["R-EY4Z6","R-7S8S4","R-MNKMN","R-XR5J9","R-ZKT83","R-06X43","R-W070H","R-PHXYW","R-W9SPS","R-VMD4Q","R-83Q6H","R-5ET5A","R-8885F","R-FZD2N","R-QK6P5","R-JCMPE","R-WJ1HG","R-YXP5M","R-8TTK1"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/agent_launch.rs"
@@ -88,7 +88,9 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
   second cut in any listing path), with `truncated` set when either cuts.
 - R-Y95TV: The listing's per-session `agent` field is a closed-vocabulary label: the recorded launch type's word, or
   without one the integrated agent kind's word. It is `custom` for an undeclared command, any custom agent and a session
-  with neither. Nothing from the command line crosses to agents.
+  with neither. Keep the label but omit `launch` while the launch is disputed (R-86HKJ). The separate `launch` field
+  carries only the recorded agent type, custom agent ID, model, effort and permission word, and whether a wrapper is
+  set. No session row carries a command, the composed command line, wrapper words or custom permission flags.
 - R-BHDF1: A template catalog too big for one 8 MiB agent reply (about 130 max-size templates) is unsupported; agent
   template listing may fail (known gap).
 - R-V03Z5: The agents listing is the built-in types then the helm's catalog in ID order, without configured commands;
@@ -373,13 +375,20 @@ kind the supervisor recorded, and never text derived from the invocation. A disp
 since Restart with can't change the agent type (R-VE4WN). For Grok, only a recorded unified choice yields `grok-build`.
 Even the program's basename is not safe, since a leading `NAME=secret` assignment is the first word.
 
+`launch` comes from the stored selection, never from the composed command. Model, effort and custom agent ID are text
+the user typed, accepted under R-51PNZ. Leave `launch` out while the launch is disputed (R-86HKJ).
+
 Why: users put credentials in command lines, this listing is readable with any one attached session's credential, and
 its reader is a model that will quote what it read.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::session_labels_follow_the_recorded_agent_type,
 test:crates/farhelm-helm/src/agent_requests.rs::session_labels_never_come_from_the_command_line,
 test:crates/farhelm-helm/src/agent_requests.rs::disputed_launches_keep_their_agent_labels,
-test:crates/farhelm-helm/src/agent_requests.rs::grok_session_labels_and_offers_follow_the_recorded_launch
+test:crates/farhelm-helm/src/agent_requests.rs::grok_session_labels_and_offers_follow_the_recorded_launch,
+test:crates/farhelm-helm/src/agent_requests.rs::session_listing_withholds_commands_wrappers_and_permission_flags,
+test:crates/farhelm-helm/src/agent_requests.rs::listed_launch_distinguishes_custom_agents_and_shells,
+test:crates/farhelm-helm/src/agent_requests.rs::listed_launch_keeps_missing_and_unsupported_permissions_absent,
+test:crates/farhelm-helm/src/agent_requests.rs::listed_launch_waits_for_confirmation_after_a_dispute
 
 ### R-BHDF1: Template catalogs past one frame
 

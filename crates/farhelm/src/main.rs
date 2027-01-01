@@ -4791,12 +4791,16 @@ mod tests {
         }
     }
 
-    /// Replace may supply a whole launch or leave the saved launch alone.
-    /// Forward every permission create accepts, including an explicit reset,
-    /// but never accept a second destination or a way to replay the create.
+    /// Replace can keep the whole launch or take the words printed in a
+    /// session's saved launch, but never a new destination or retry key. Check
+    /// what reaches the helm, which decides whether the combination can
+    /// launch (including whether a type has retired). Custom permissions
+    /// are descriptive only. Their flags must come from a template.
     #[farhelm_testtrace::test]
     fn replace_keeps_the_target_and_launch_separate() {
-        use farhelm_proto::{AgentVerb, LaunchPermission};
+        use farhelm_proto::{
+            AgentVerb, LaunchEffort, LaunchEffortValue, LaunchHarness, LaunchPermission,
+        };
         let prefix = ["farhelm", "agent", "replace", "--session", "target"];
         let parse =
             |extra: &[&str]| Cli::try_parse_from(prefix.into_iter().chain(extra.iter().copied()));
@@ -4815,6 +4819,24 @@ mod tests {
                 edits: Default::default(),
             }
         );
+        for &harness in LaunchHarness::ALL {
+            let word = farhelm_proto::launcher::harness_word(harness);
+            let AgentVerb::Replace { edits, .. } = verb(&["--agent", &word]) else {
+                panic!("expected replace");
+            };
+            assert_eq!(edits.agent, Some(harness), "{word}");
+            assert_eq!(edits.custom_agent.flatten(), None, "{word}");
+        }
+        for effort in LaunchEffort::ALL
+            .map(LaunchEffortValue::Known)
+            .into_iter()
+            .chain([LaunchEffortValue::Custom("fast".into())])
+        {
+            let AgentVerb::Replace { edits, .. } = verb(&["--effort", effort.as_cli_arg()]) else {
+                panic!("expected replace");
+            };
+            assert_eq!(edits.effort, Some(Some(effort)));
+        }
         for permission in LaunchPermission::ALL {
             let args = ["--permissions", permission.wire_word()];
             if permission == LaunchPermission::Custom {
@@ -4827,9 +4849,20 @@ mod tests {
             };
             assert_eq!(edits.permissions, Some(Some(permission)));
         }
-        let AgentVerb::Replace { edits, .. } = verb(&["--permissions", "default"]) else {
+        // Even when a saved custom model or effort has this literal name,
+        // restating it on the command line would clear the choice.
+        let AgentVerb::Replace { edits, .. } = verb(&[
+            "--model",
+            "default",
+            "--effort",
+            "default",
+            "--permissions",
+            "default",
+        ]) else {
             panic!("expected replace");
         };
+        assert_eq!(edits.model, Some(None));
+        assert_eq!(edits.effort, Some(None));
         assert_eq!(edits.permissions, Some(None));
         for flag in [
             "--host",

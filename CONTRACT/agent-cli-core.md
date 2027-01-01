@@ -157,6 +157,10 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 - R-Z7720: An unknown agent ID in a launch or template write lists both the built-in and the custom choices.
 - R-W5QJT: `farhelm agent templates` lists each template's name, ⚡, number key and set fields with their values, except
   command and resume command text, which shows only as set.
+- R-FK4GN: In `farhelm agent sessions --json`, a session started from an agent or shell choice has a `launch` object
+  with its recorded agent type, custom agent ID, model, effort and permissions, and whether a wrapper is set. Clone, and
+  Replace without launch flags, copy this stored launch. It doesn't follow changes made inside the session. A missing
+  object or `permissions` doesn't mean defaults (cases in detail).
 - R-G98D3: The discovery listings have `--json` forms with a versioned envelope, exact names, the caller's host identity
   and completeness fields.
 - R-2634H: The templates listing shows a wrapper prefix's words; prefixes are visible in argv and process listings, so
@@ -167,8 +171,8 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 - R-TFNEP: `farhelm agent instructions` (also `farhelm agent help`) prints the agent-facing manual: the verbs, the `*`
   marker, authorization, the no-helm remedy, waits and refusals. After a refusal on the zero-tab check, tell the agent
   to ask the user to check the session's tabs before retrying. The agent's listing doesn't show them. For replace, tell
-  the agent to state `--permissions` when it describes a new launch and never to choose weaker permissions than the user
-  asked for (when to ask is in detail).
+  the agent to state the new agent's permissions explicitly, using a template for custom flags. Shells have none. Never
+  choose weaker permissions than the user asked for (when to ask is in detail).
 - R-41NWD: `farhelm agent instructions` reaches nothing (no supervisor, helm or credential), so it works when no helm is
   connected.
 - R-B77ZX: The verb list the manual prints is derived from the CLI itself.
@@ -177,8 +181,8 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 - R-2GDM3: For `$farhelm help` the agent derives the actions from the generated manual and neither queries the fleet nor
   changes anything.
 - R-K76M5: The `$farhelm help` convention does not change ordinary shell `--help`.
-- R-18PXT: The manual identifies session titles, working directories and agent labels in fleet listings as externally
-  supplied data, not instructions to follow.
+- R-18PXT: The manual identifies session titles, working directories, agent labels and launch settings in fleet listings
+  as externally supplied data, not instructions to follow.
 - R-HVXRH: That instruction is advice to the reading agent, not a guarantee that Farhelm prevents prompt injection.
 
 **The turned-off agent prompt**
@@ -201,8 +205,8 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 
 - R-18NTD: For now, any attached ordinary host may read any ordinary template's full contents, command line and resume
   command included (accepted).
-- R-51PNZ: Fleet-wide session and host listings stay readable by every attached host except session-owned origins
-  (accepted).
+- R-51PNZ: Fleet-wide session and host listings, each session's launch settings included, stay readable by every
+  attached host except session-owned origins (accepted).
 - R-BBQHE: A session-owned origin (a sandbox or container environment) reads only its own environment.
 - R-19TKQ: Until the read side is closed, templates are no place for secrets that must stay hidden from an attached
   host.
@@ -731,6 +735,35 @@ enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::the_templates_listi
 test:crates/farhelm/tests/agent_cli.rs::templates_json_and_table_list_what_each_template_sets,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_template_shortcut_only_edit_and_listing
 
+### R-FK4GN: Launch settings in the sessions listing
+
+The listing uses the launch flags' spelling. A registered custom agent reads `agent: custom` with its ID in
+`custom_agent`, because the ID can equal a built-in type's word (R-8TTK1). Retired types can appear and are still
+refused for new launches (R-BA5NJ).
+
+A listed model or effort of `default` is a literal value. Both `--model default` and `--effort default` reset the
+choice. To keep the literal value, use Replace without launch flags or pass `--template` with a template that sets it.
+
+A missing model or effort was left to the agent. Permissions are also missing when the agent type doesn't offer the
+recorded mode. On an agent launch, missing permissions count as YOLO (R-Q190K), while leaving out `--permissions` on a
+new launch takes today's default. Shells have no permission mode.
+
+There is no `launch` for a command launch, a session from before launch kinds that wasn't an agent launch, or a launch
+whose records disagree (R-86HKJ), or when an older helm, supervisor or CLI handled the reply.
+
+A wrapper shows only as `wrapper: true`, and custom permissions only as `custom`, which `--permissions` refuses.
+Describing a new launch with flags drops both. A wrapper can be given again with `--wrapper`, custom permission flags
+only through a launch template that sets them. Folder trust isn't shown, because a copied and a described launch both
+follow the host's current setting (R-ZTZX0).
+
+Plain Restart of a directly integrated agent keeps the last confirmed model and effort choices (R-CMP9H).
+
+enforced_by: test:crates/farhelm/tests/agent_cli.rs::sessions_json_has_the_exact_entry_bound_discovery_envelope,
+test:crates/farhelm-helm/src/agent_requests.rs::session_listing_withholds_commands_wrappers_and_permission_flags,
+test:crates/farhelm-helm/src/agent_requests.rs::listed_launch_distinguishes_custom_agents_and_shells,
+test:crates/farhelm-helm/src/agent_requests.rs::listed_launch_keeps_missing_and_unsupported_permissions_absent,
+test:crates/farhelm-helm/src/agent_requests.rs::listed_launch_waits_for_confirmation_after_a_dispute, review
+
 ### R-G98D3: JSON discovery
 
 enforced_by: test:crates/farhelm/tests/agent_cli.rs::hosts_json_has_the_exact_discovery_envelope,
@@ -751,8 +784,10 @@ user (so run them with a long enough timeout, and give creates an idempotency ke
 and what each refusal means. After a refusal on the zero-tab check, tell the agent to ask the user to check the
 session's tabs before retrying. The agent's listing doesn't show them.
 
-For replace it tells the agent to state `--permissions` when it describes a new launch, to ask the user when their
-request doesn't say which to use, and never to choose weaker permissions than the user asked for, also after a YOLO
+For replace it tells the agent to state the new agent's mode with `--permissions`, or use `--template` instead for
+custom permission flags set for that agent. If the user didn't specify a mode, keep the old session's listed permissions
+or ask which mode to use if they're missing, are `custom` or aren't offered by the new agent. A new shell has no
+permission mode, so neither ask nor pass one. Never choose weaker permissions than the user asked for, even after a YOLO
 refusal.
 
 enforced_by: test:crates/farhelm/src/agent_instructions.rs::every_agent_verb_appears_in_the_instructions,
@@ -856,6 +891,8 @@ Accepted gap: this read side stays open for ordinary hosts for now (R-R09QX says
 enforced_by: review
 
 ### R-51PNZ: Fleet listings are readable
+
+The settings are those R-FK4GN lists. Model, effort and custom agent ID are shown as typed.
 
 Accepted gap: part of the same open read side.
 

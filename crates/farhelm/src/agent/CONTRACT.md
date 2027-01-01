@@ -3,7 +3,7 @@ summary = "The CLI agents are taught: farhelm spawn and farhelm agent verbs, lis
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-supervisor","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm/src/hook"]
 wire_depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-supervisor/src/service"]
 implements = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","open-url-and-tunnels","agent-integration","session-identity","sessions-restart","templates-quick-launch","harness-cursor","harness-custom","harness-grok","session-creation","session-view","launch-agent-options","harness-codex","harness-antigravity"]
-implements_rules = ["R-X7A0R","R-06X43","R-V8RAK","R-GGHZ4","R-A9P49","R-RXWXY"]
+implements_rules = ["R-X7A0R","R-06X43","R-V8RAK","R-GGHZ4","R-A9P49","R-RXWXY","R-QHC43"]
 
 [[owns]]
 path = "crates/farhelm/src/agent_client.rs"
@@ -90,8 +90,9 @@ here add the command-line surface on top of them. Agents are taught this surface
   to stderr with a non-zero exit, as for spawn. For both table and JSON listings a broken stdout pipe ends successfully
   and quietly. Other stdout errors fail with a diagnostic. A cut table still gets its stderr warning.
 - R-RMDS0: Listing JSON uses schema version 8 with exact IDs, caller identity and completeness fields, writes the
-  characters a table spells out as JSON escapes, and omits invocation arguments, credentials, resume templates and
-  provider configuration.
+  characters a table spells out as JSON escapes, and omits command lines, credentials, resume templates and provider
+  configuration. A session row also omits custom permission flags and wrapper words. Its `launch` (R-FK4GN) is additive
+  within version 8.
 - R-P932B: In listing JSON, session IDs and `caller.session_id` are full entry-bound references, and host IDs and
   `caller_host_id` are canonical entry UUIDs.
 - R-4WHFW: Beyond R-W5QJT, the templates listing shows command and resume command only as `sets_command` and

@@ -442,6 +442,7 @@ async fn initial_prompt_create_relay_preserves_literal_message() {
             title: "child".into(),
             cwd: "/work".into(),
             agent: "codex".into(),
+            launch: None,
             status: String::new(),
             current: false,
             stale: false,

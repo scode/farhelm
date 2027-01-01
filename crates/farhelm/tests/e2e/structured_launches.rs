@@ -2434,6 +2434,7 @@ async fn explicit_spawn_inheritance_relays_the_parents_stored_launch() {
             title: "structured child".to_string(),
             cwd: cwd.clone(),
             agent: "codex".to_string(),
+            launch: None,
             status: String::new(),
             current: false,
             restart_offer: Default::default(),

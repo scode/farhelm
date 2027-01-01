@@ -777,6 +777,7 @@ mod tests {
             title: title.to_string(),
             cwd: "/w".to_string(),
             agent: "claude".to_string(),
+            launch: None,
             status: "running".to_string(),
             current: false,
             restart_offer: Default::default(),

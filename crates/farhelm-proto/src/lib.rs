@@ -3830,13 +3830,12 @@ pub struct AgentHost {
     pub tailscale: bool,
 }
 
-/// One session, as an agent sees it.
+/// The same session details go to agents in listings and mutation replies.
 ///
-/// The same narrowing rule [`AgentHost`] follows: what an agent can name,
-/// reason about, or act on later, and nothing else. Timestamps and tabs
-/// remain private; `restart_offer` is included because an agent
-/// must know whether a restart can resume, and why not, without learning a
-/// resume template, conversation locator, or launch command.
+/// An agent deciding whether to restart or replace a session can see the
+/// restart offer and recorded launch choices. Commands, resume templates,
+/// conversation locators, wrapper words and custom permission flags stay
+/// out of the row, as do timestamps and tabs.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentSession {
     /// Full entry-UUID-prefixed reference supplied by the helm. The typed
@@ -3891,6 +3890,12 @@ pub struct AgentSession {
     /// caller that needs the real command line has the helm's own APIs,
     /// which are not reached by a session credential.
     pub agent: String,
+    /// Saved launch choices can differ from the session's live settings.
+    /// Command, legacy and disputed launches omit this field. So does an
+    /// older helm, and an older supervisor or CLI drops it on decode.
+    /// Absence tells the caller nothing about the session's settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<AgentSessionLaunch>,
     /// The status word the UI shows (`running`, `waiting`, `idle`,
     /// `exited`, `interrupted`, `error`), or empty for a session nothing
     /// has classified yet — `SessionStatus::Unknown` is plumbing that must
@@ -3916,6 +3921,33 @@ pub struct AgentSession {
     /// same whether the helm watched a session go idle a second ago or
     /// cached that word before the host vanished overnight.
     pub stale: bool,
+}
+
+/// The part of a recorded agent or shell launch that other sessions can read.
+///
+/// `LaunchSelection` carries private arguments and rejects unknown fields.
+/// A relay must be able to pass on the words it knows even when a newer
+/// helm adds another setting.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AgentSessionLaunch {
+    /// Agent type in CLI spelling, including retired types and `custom`.
+    pub agent: String,
+    /// A custom agent's ID can itself be a built-in agent's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// Shells have none. On an agent, a missing or unsupported stored mode
+    /// is omitted (see R-Q190K for classification). `custom` says only
+    /// that flags were set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<String>,
+    /// True if the launch has a wrapper. Omit false on the wire and
+    /// never include the wrapper's words.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wrapper: bool,
 }
 
 /// Which vendor adapter produced a conversation report.
@@ -8961,6 +8993,7 @@ mod tests {
                 title: "fresh".into(),
                 cwd: "/srv/work".into(),
                 agent: "codex".into(),
+                launch: None,
                 status: "running".into(),
                 current: false,
                 restart_offer: Default::default(),
@@ -13177,6 +13210,7 @@ mod tests {
                         title: "auth".to_string(),
                         cwd: "/w".to_string(),
                         agent: "claude".to_string(),
+                        launch: None,
                         status: "running".to_string(),
                         current: true,
                         restart_offer: Default::default(),
@@ -13384,6 +13418,7 @@ mod tests {
                         title: "new title".to_string(),
                         cwd: "/w".to_string(),
                         agent: "claude".to_string(),
+                        launch: None,
                         status: "running".to_string(),
                         current: true,
                         restart_offer: Default::default(),
@@ -13589,6 +13624,7 @@ mod tests {
                         title: "a title".to_string(),
                         cwd: "/srv/work".to_string(),
                         agent: "Claude Code".to_string(),
+                        launch: None,
                         status: "running".to_string(),
                         current: false,
                         restart_offer: Default::default(),
@@ -13630,6 +13666,35 @@ mod tests {
                 },
             })
         );
+    }
+
+    /// Builds sharing a protocol version can relay a listing in either
+    /// direction. A missing launch must stay missing, and unknown fields
+    /// on the row or its launch must leave known settings intact. A shell
+    /// without a wrapper needs only its agent word.
+    #[farhelm_testtrace::test]
+    fn agent_session_launch_is_additive() {
+        let mut wire = serde_json::json!({
+            "reply": "sessions", "caller_host_id": "1", "truncated": false,
+            "sessions": [{
+                "id": "s1", "host_id": "1", "host": "builder", "title": "shell",
+                "cwd": "/work", "agent": "bash", "status": "running", "current": true,
+                "restart_offer": "not_captured", "stale": false
+            }]
+        });
+        let reply: AgentReply = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(reply).unwrap(), wire);
+
+        wire["sessions"][0]["launch"] = serde_json::json!({"agent": "bash"});
+        let reply: AgentReply = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(reply).unwrap(), wire);
+
+        wire["sessions"][0]["launch"]["wrapper"] = serde_json::json!(true);
+        let mut newer = wire.clone();
+        newer["sessions"][0]["future_field"] = serde_json::json!(true);
+        newer["sessions"][0]["launch"]["future_setting"] = serde_json::json!(42);
+        let reply: AgentReply = serde_json::from_value(newer).unwrap();
+        assert_eq!(serde_json::to_value(reply).unwrap(), wire);
     }
 
     /// Both listing replies round-trip with every field intact, including
@@ -13678,6 +13743,7 @@ mod tests {
                     title: "auth-followup".to_string(),
                     cwd: "/home/u/ws".to_string(),
                     agent: "claude".to_string(),
+                    launch: None,
                     status: "running".to_string(),
                     current: true,
                     restart_offer: Default::default(),
@@ -13720,6 +13786,7 @@ mod tests {
                     title: "renamed".to_string(),
                     cwd: "/home/u/ws".to_string(),
                     agent: "codex".to_string(),
+                    launch: None,
                     status: "idle".to_string(),
                     current: true,
                     restart_offer: Default::default(),
@@ -13738,6 +13805,7 @@ mod tests {
                     title: "resumed".to_string(),
                     cwd: "/home/u/ws".to_string(),
                     agent: "codex".to_string(),
+                    launch: None,
                     status: "running".to_string(),
                     current: true,
                     restart_offer: RestartOffer::Resume,
@@ -13757,6 +13825,7 @@ mod tests {
                     title: "fresh".to_string(),
                     cwd: "/srv/work".to_string(),
                     agent: "Claude Code".to_string(),
+                    launch: None,
                     status: String::new(),
                     current: false,
                     restart_offer: Default::default(),

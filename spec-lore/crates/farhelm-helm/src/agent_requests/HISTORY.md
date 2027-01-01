@@ -84,7 +84,9 @@ together with the dormant helm path (R-H5FSH, R-JPYRV, R-4WWN3, R-04TZ5, R-VH0PT
 
 - 2026-12-31 (R-Y95TV): In the planning answers for `agent-session-launch-settings`, the maintainer chose the recorded
   launch type for the agent label. The integration alone lost the distinction between OpenCode, Bash, Zsh and Cursor,
-  calling all four `custom`.
+  calling all four `custom`. The maintainer also approved listing saved launch settings separately. An agent describing
+  a new launch needs to know when it would drop a wrapper or custom permission flags. It can see that those are set
+  without seeing their words.
 
 retired: R-YMBBX
 

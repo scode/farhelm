@@ -369,8 +369,9 @@ fn hosts_json_has_the_exact_discovery_envelope() {
 /// authenticated request. Comparing the whole envelope catches a schema bump that
 /// only fixes hosts or templates, or accidentally reuses an unrelated row as caller.
 ///
-/// A title holding a direction override is printed as a JSON escape: whoever reads
-/// the terminal sees nothing reordered, and a program decodes the exact title (R-RMDS0).
+/// The saved launch is additive within version 8. Hidden characters in a
+/// nested value need the same escaping as the title, so a terminal reader
+/// sees them and a program still decodes the exact values (R-RMDS0).
 #[farhelm_testtrace::test]
 fn sessions_json_has_the_exact_entry_bound_discovery_envelope() {
     let temp = farhelm_teststate::tempdir().unwrap();
@@ -398,6 +399,14 @@ fn sessions_json_has_the_exact_entry_bound_discovery_envelope() {
                         title: "re\u{202e}view".to_string(),
                         cwd: "/w".to_string(),
                         agent: "codex".to_string(),
+                        launch: Some(farhelm_proto::AgentSessionLaunch {
+                            agent: "codex".into(),
+                            custom_agent: None,
+                            model: Some("m\u{200b}odel".into()),
+                            effort: Some("high".into()),
+                            permissions: Some("custom".into()),
+                            wrapper: true,
+                        }),
                         status: "idle".to_string(),
                         current: false,
                         restart_offer: farhelm_proto::RestartOffer::Resume,
@@ -414,6 +423,7 @@ fn sessions_json_has_the_exact_entry_bound_discovery_envelope() {
     assert!(output.stderr.is_empty());
     let printed = String::from_utf8_lossy(&output.stdout);
     assert!(printed.contains(r"re\u202eview"), "{printed:?}");
+    assert!(printed.contains(r"m\u200bodel"), "{printed:?}");
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&output.stdout).expect("JSON envelope"),
         serde_json::json!({
@@ -429,6 +439,13 @@ fn sessions_json_has_the_exact_entry_bound_discovery_envelope() {
                     "title": "re\u{202e}view",
                     "cwd": "/w",
                     "agent": "codex",
+                    "launch": {
+                        "agent": "codex",
+                        "model": "m\u{200b}odel",
+                        "effort": "high",
+                        "permissions": "custom",
+                        "wrapper": true
+                    },
                     "status": "idle",
                     "current": false,
                     "restart_offer": "resume",
@@ -483,6 +500,7 @@ fn sessions_table_keeps_full_selectors_and_the_callers_marker() {
                         title: "review".to_string(),
                         cwd: "/w".to_string(),
                         agent: "codex".to_string(),
+                        launch: None,
                         status: "idle".to_string(),
                         current,
                         restart_offer: farhelm_proto::RestartOffer::Resume,
@@ -582,6 +600,7 @@ async fn assert_restart_warning_at_dispatch(
                         title: "review".to_string(),
                         cwd: "/w".to_string(),
                         agent: "codex".to_string(),
+                        launch: None,
                         status: "running".to_string(),
                         current: warn,
                         restart_offer: farhelm_proto::RestartOffer::Resume,
@@ -810,7 +829,8 @@ fn templates_json_and_table_list_what_each_template_sets() {
 
 /// Spec: `farhelm agent sessions` sends the `Sessions` verb and renders the
 /// marked table, with staleness visible in the STATUS column and
-/// the non-secret restart capability in OFFER.
+/// the non-secret restart capability in OFFER. Launch settings stay in
+/// JSON even when the helm supplies them for a row in this table.
 ///
 /// The column ORDER is the contract being pinned. `farhelm agent` is a
 /// public, scriptable CLI whose output is read by humans and models with no
@@ -845,6 +865,14 @@ fn sessions_prints_the_marked_table_with_staleness() {
                             title: "auth".to_string(),
                             cwd: "/w/auth".to_string(),
                             agent: "claude".to_string(),
+                            launch: Some(farhelm_proto::AgentSessionLaunch {
+                                agent: "claude".into(),
+                                custom_agent: None,
+                                model: Some("table-must-omit".into()),
+                                effort: None,
+                                permissions: Some("guarded".into()),
+                                wrapper: false,
+                            }),
                             status: "running".to_string(),
                             current: true,
                             restart_offer: Default::default(),
@@ -857,6 +885,7 @@ fn sessions_prints_the_marked_table_with_staleness() {
                             title: "docs".to_string(),
                             cwd: "/w".to_string(),
                             agent: "codex".to_string(),
+                            launch: None,
                             status: "idle".to_string(),
                             current: false,
                             restart_offer: Default::default(),
@@ -869,6 +898,7 @@ fn sessions_prints_the_marked_table_with_staleness() {
                             title: "old".to_string(),
                             cwd: "/w".to_string(),
                             agent: "codex".to_string(),
+                            launch: None,
                             status: "exited".to_string(),
                             current: false,
                             restart_offer: Default::default(),
@@ -920,6 +950,7 @@ fn one_session(request: ControlMsg, truncated: bool) -> Option<ControlMsg> {
                     title: "auth".to_string(),
                     cwd: "/w".to_string(),
                     agent: "claude".to_string(),
+                    launch: None,
                     status: "running".to_string(),
                     current: true,
                     restart_offer: Default::default(),
@@ -1623,6 +1654,7 @@ fn rename_sends_the_title_and_named_target_and_prints_the_confirmation() {
                         title: "the helm's own title".to_string(),
                         cwd: "/w".to_string(),
                         agent: "claude".to_string(),
+                        launch: None,
                         status: "running".to_string(),
                         current: false,
                         restart_offer: Default::default(),
@@ -1779,6 +1811,7 @@ fn replace_reports_the_new_id_and_cleanup() {
                         title: "a\n\"b\"".into(),
                         cwd: "/work".into(),
                         agent: "claude".into(),
+                        launch: None,
                         status: String::new(),
                         current: false,
                         restart_offer: Default::default(),
@@ -1909,6 +1942,7 @@ fn a_rename_confirmation_escapes_and_delimits_both_of_its_fields() {
                         title: "line one\nsays \"hi\" \\ bye".to_string(),
                         cwd: "/w".to_string(),
                         agent: "claude".to_string(),
+                        launch: None,
                         status: "running".to_string(),
                         current: true,
                         restart_offer: Default::default(),
@@ -2058,6 +2092,7 @@ fn a_rename_title_starting_with_a_hyphen_is_not_misparsed_as_a_flag() {
                         title: "-not-a-flag".to_string(),
                         cwd: "/w".to_string(),
                         agent: "claude".to_string(),
+                        launch: None,
                         status: "running".to_string(),
                         current: true,
                         restart_offer: Default::default(),
@@ -2299,6 +2334,7 @@ fn create_sends_every_flag_and_prints_only_the_new_id_on_stdout() {
                         title: "over there".to_string(),
                         cwd: "/srv/work".to_string(),
                         agent: "Claude Code".to_string(),
+                        launch: None,
                         status: String::new(),
                         current: false,
                         restart_offer: Default::default(),
@@ -2869,6 +2905,7 @@ fn a_clone_sends_every_option_and_escapes_control_characters_in_its_confirmation
                         title: "forged\nrow".to_string(),
                         cwd: "/srv/\tproject".to_string(),
                         agent: "Claude".to_string(),
+                        launch: None,
                         status: String::new(),
                         current: false,
                         restart_offer: Default::default(),
@@ -3111,6 +3148,7 @@ fn hyphen_leading_create_values_are_not_misparsed_as_flags() {
                         title: "t".to_string(),
                         cwd: "/w".to_string(),
                         agent: "weird-program".to_string(),
+                        launch: None,
                         status: String::new(),
                         current: false,
                         restart_offer: Default::default(),
@@ -3177,6 +3215,7 @@ fn a_session_reply_to_a_creating_verb_is_refused() {
                         title: "t".to_string(),
                         cwd: "/w".to_string(),
                         agent: "claude".to_string(),
+                        launch: None,
                         status: "running".to_string(),
                         current: false,
                         restart_offer: Default::default(),
