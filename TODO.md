@@ -88,13 +88,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Show standing credential warnings in Host settings and add connected-only Retry guidance.** Show the host's standing
-  `Credentials not delivered` warning in Host settings → Credentials, tell users in both Hosts and Host settings →
-  Credentials (only while connected, so it never collides with failed-deletion Retry on sandboxes or containers) to
-  choose Retry from the host's menu to reconnect and retry delivery, and clarify Retry's menu wording without adding a
-  separate resend button. From plan `credential-save-and-close-guards`. Effort: `efforts/user-experience-tweaks.md`.
-  Plan: `plans/queue/host-credential-retry-guidance.md`.
-
 - **Surface unseen credential delivery reports before closing Settings.** Track whether a new credential delivery report
   has been seen on the Settings → Credentials overview, mark Credentials in the sidebar (with delivery-warning wording,
   not "save failed") and show a compact pointer during Settings Search without stealing focus, and reveal the overview

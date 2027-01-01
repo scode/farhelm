@@ -1,7 +1,9 @@
 ---
 kind: fixed
 ---
-Settings names the credential that didn't reach a host and keeps the warning visible across unrelated edits. Save requires a replacement token, and you can retry delivery from the host's menu in Hosts.
+Settings names the credential that didn't reach a host and keeps the warning visible across unrelated edits. Save requires a replacement token.
+
+Host settings → Credentials now shows delivery warnings too. When the host is connected, the warning and the host's menu in Hosts explain that **Retry** reconnects and tries sending the credentials again.
 
 While Settings saves changes, you can't start another save in the credential, recipe or custom agent editor. This prevents closing Settings from retrying a failed save or hiding a delivery warning.
 

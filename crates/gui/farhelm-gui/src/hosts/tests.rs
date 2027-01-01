@@ -601,7 +601,8 @@ fn label(nodes: &[DriverNode], id: &str) -> String {
     }
 }
 
-/// What a screen reader gets for each of `host`'s detail lines in a frame, in order: empty while its row is closed.
+/// The numbered details in reading order, empty while the row is closed.
+/// Separately keyed lines such as credential Retry advice aren't part of this sequence.
 pub(crate) fn details(nodes: &[DriverNode], host: i64) -> Vec<String> {
     (0..)
         .map_while(|n| node(nodes, &format!("host-detail-{host}-{n}")))

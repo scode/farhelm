@@ -8,8 +8,8 @@ You chose "API endpoint" for Claude Code and a GitHub token. When Farhelm cannot
 "the managed launch credentials", an "SSH timeout", or "Claude recipe credential cleanup is pending". You cannot tell
 which of your choices is affected, whether the fault is on the server or on your own machine, or what you should do.
 
-In one case the text gives the exact line of a broken settings file on the host but not that you have to repair it and
-reconnect. If you do repair it, the warning stays, and nothing says why.
+In one case the text gives the exact line of a broken settings file on the host but not that you have to repair it
+before you choose Retry.
 
 ## Details
 
@@ -26,18 +26,18 @@ Farhelm's own database on the user's machine.
 an earlier Farhelm wrote into `~/.claude/settings.json` or `~/.codex/config.toml` could not be removed, and that this
 agent's endpoint is withheld from new sessions until it is (R-5QXB1). "Pending" suggests waiting. When the file does not
 parse, the reason gives its line (`crates/farhelm-helm/src/provisioning/agent_endpoints.rs:135-150`) but not that the
-user must fix it and then choose Retry for the host. When the write fails, the reason is "could not install the agent
-settings" (`credential_delivery.rs:2463`) without the file's name. "Claude Code first-run setup is pending"
+user must fix it before choosing Retry. When the write fails, the reason is "could not install the agent settings"
+(`credential_delivery.rs:2463`) without the file's name. "Claude Code first-run setup is pending"
 (`credential_delivery.rs:1784`) has the same gaps.
 
 Fix: name the user's choices ("the Claude Code and Codex endpoints"), say "did not finish in time", say when the fault
-is on this machine, and for cleanup say what is withheld, which file to edit and that Retry sends again. For example:
-"The Claude Code endpoint was not delivered: ~/.claude/settings.json on this host has a JSON syntax error at line 2,
-column 17. Fix the file, then choose Retry for this host."
+is on this machine, and for cleanup say what is withheld and which file to edit. For example: "The Claude Code endpoint
+was not delivered: ~/.claude/settings.json on this host has a JSON syntax error at line 2, column 17. Fix the file, then
+choose Retry for this host."
 
 Confidence: confirmed from source. Suggested bucket: `other`. Possible cover: R-VRQS8 accepts that a failed cleanup can
-leave the old token in place; R-JP9V3 bounds the reasons. Neither accepts these words. Two related findings are recorded
-apart: no message says how to send credentials again, and hosts are marked undelivered when only an extra step failed.
+leave the old token in place; R-JP9V3 bounds the reasons. Neither accepts these words. A related finding is recorded
+apart: hosts are marked undelivered when only an extra step failed.
 
 This came from the whole-product user-experience review at the reviewed commit. It was read from source; nothing was
 run.

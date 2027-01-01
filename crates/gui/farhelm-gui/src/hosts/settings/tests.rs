@@ -2747,6 +2747,59 @@ fn save_credentials_waits_for_a_pushed_choice_to_be_shown(cx: &mut TestAppContex
     assert_eq!(body["claude"]["base_url"], "http://127.0.0.1:8080");
 }
 
+/// A save can time out before the host reports a different failure. Keep both
+/// reasons readable, but don't repeat an identical one or advise reconnecting
+/// a replacement host on the strength of the old installation's save.
+#[gpui::test]
+fn credential_warnings_follow_the_host_and_keep_the_save_result(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    let live = "host-credentials-warning";
+    let result = "host-credentials-undelivered";
+    let reason = "vault\u{202e} refused";
+    let mut host = build_box_with(HostCredentialsView::default(), true);
+    host.credential_warning = Some(reason.into());
+    push_build_box(&mut helm, |view| *view = host.clone(), cx);
+    let warning = node(&frame(cx), live).expect("standing warning before any save");
+    assert_eq!(warning.role, Some(gpui::Role::Status));
+    let words = label(cx, live).unwrap();
+    assert!(words.starts_with("Credentials not delivered: vault<U+202E> refused"));
+    assert!(words.contains("\nChoose Retry"));
+    make_chosen(cx);
+    let (id, _) = save_credentials(&mut helm, cx);
+    host.credentials = Some(chosen());
+    push_build_box(&mut helm, |view| *view = host.clone(), cx);
+    assert_eq!(host_work(cx), Some(Work::Save));
+    assert!(node(&frame(cx), live).is_none());
+    let delivery = HostCredentialDelivery::Failed(reason.into());
+    helm.reply(id, 200, Some(json!({ "host": host, "delivery": delivery })));
+    settle(cx);
+    assert!(label(cx, result).unwrap().contains("choose Retry"));
+    assert!(node(&frame(cx), live).is_none());
+
+    // Editing a URL hides the footer but preserves its result for Discard.
+    type_url(cx, false, "http://127.0.0.1:8081");
+    assert!(node(&frame(cx), result).is_none());
+    assert!(label(cx, live).unwrap().contains("vault<U+202E> refused"));
+    click(cx, "host-credentials-discard");
+    assert!(node(&frame(cx), live).is_none());
+    assert!(label(cx, result).unwrap().contains("vault<U+202E> refused"));
+
+    host.credential_warning = Some("another failure".into());
+    push_build_box(&mut helm, |view| *view = host.clone(), cx);
+    assert!(label(cx, live).unwrap().contains("another failure"));
+    assert!(label(cx, result).unwrap().contains("vault<U+202E> refused"));
+    host.state = build_box_with(chosen(), false).state;
+    push_build_box(&mut helm, |view| *view = host.clone(), cx);
+    for id in [live, result] {
+        assert!(!label(cx, id).unwrap().contains("Retry"));
+    }
+    host.state = crate::hosts::tests::connected_with("0.0.0-unreleased", "first", 1);
+    host.identity = Some("first".into());
+    push_build_box(&mut helm, |view| *view = host, cx);
+    assert!(node(&frame(cx), live).is_none());
+    assert!(!label(cx, result).unwrap().contains("Retry"));
+}
+
 /// A host may disconnect or reconnect between the delivery and the reply. Only confirmation for this save
 /// warrants "sent" (R-KRECB). Only a save made offline can promise delivery on connection. A connected host
 /// with or without a warning can't confirm an interrupted delivery.
@@ -2802,7 +2855,7 @@ fn a_done_save_says_whether_the_host_received_it(cx: &mut TestAppContext) {
             None,
             HostCredentialDelivery::Failed("the supervisor\u{202e} refused".into()),
             "host-credentials-undelivered",
-            "Credentials saved, but delivery couldn't be confirmed (the supervisor<U+202E> refused).",
+            "Credentials saved, but delivery couldn't be confirmed (the supervisor<U+202E> refused).\nIf Hosts in the main window shows “Credentials not delivered”, choose Retry from this host's menu to reconnect and try sending the credentials again.",
         ),
     ] {
         // Each pass starts from nothing chosen, so its choices differ from what is stored and Save has work to do.

@@ -8,7 +8,8 @@ You rotate tokens in the ordinary way: create a new one, choose it in the recipe
 allows because no recipe uses it any more. A sandbox that has stayed connected still holds the old choice. When you
 later replace any other token it uses, Farhelm says it "could not resolve the recipe's Claude endpoint credential" and
 marks the sandbox amber. The recipe is fine, the message does not name the missing token, and the token you just
-replaced was not delivered either. Reconnecting the sandbox fixes it, and nothing says so.
+replaced was not delivered either. Retry reconnects the sandbox and fixes it, but nothing says that the sandbox still
+uses the recipe's earlier choices.
 
 ## Details
 

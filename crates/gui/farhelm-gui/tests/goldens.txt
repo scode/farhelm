@@ -422,8 +422,8 @@ linux/host-update-running-hosts-panel--dark.png fe71352b901057821afa61f9d53ddfed
 linux/host-update-running-hosts-panel--light.png b31c335404996f77fea718a2730cb7eae36de4c5
 linux/hosts-panel--dark.png 318515cc366d7b53d393620f97c7b6c54c427134
 linux/hosts-panel--light.png ea8d3073490f3f4eef2e0da0caaaff6f9a8b0052
-linux/hosts-panel-credentials-not-delivered--dark.png 509505e242081cc3c759df040bfdd599f27a2b2d
-linux/hosts-panel-credentials-not-delivered--light.png 6b72d6a9716dd600724f120b7e2eeae7edae708a
+linux/hosts-panel-credentials-not-delivered--dark.png c703a59d3949ac8f152d9496538b21f8dd9f2c4e
+linux/hosts-panel-credentials-not-delivered--light.png 433c84cd01efbcbac4c50fbd07b7c608569a7ea2
 linux/hosts-panel-details--dark.png e0450f8c58a841e7dbc6696b1743b1ababc2c413
 linux/hosts-panel-details--light.png e5bc050fd0de2b4456647cd2e1f376a0f5b66eef
 linux/hosts-panel-host-unreachable--dark.png 638af3449a788435864fe4faa56352a906cf319b

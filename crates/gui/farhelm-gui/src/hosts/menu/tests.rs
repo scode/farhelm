@@ -935,6 +935,60 @@ fn an_open_menu_follows_its_row_and_closes_when_its_host_goes(cx: &mut TestAppCo
 
 // ---- The menu when its commands change -----------------------------------------------------------------------------
 
+/// Changing Retry's explanation can move other commands. A push alone must
+/// close the menu without sending anything. Reopen to check the new action.
+#[gpui::test]
+fn credential_retry_changes_close_the_menu(cx: &mut TestAppContext) {
+    let mut listed = reference_hosts();
+    let (mut helm, _, cx) = open_panel_in_column(cx, vec![hosts(&listed)]);
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    test_support::settle(cx);
+    assert!(matches!(listed[1].state, HostStateView::Connected { .. }));
+    for (online, warned) in [(true, true), (true, false), (true, true), (false, true)] {
+        click(cx, "host-menu-toggle-2");
+        assert!(node(&frame(cx), "host-menu-retry").is_some());
+        listed[1].credential_warning = warned.then(|| "vault refused".into());
+        if !online {
+            listed[1].state = connecting(1, None);
+        }
+        helm.push(hosts_changes(&listed));
+        test_support::settle(cx);
+        assert!(!any_open(cx));
+        assert!(helm.commands().is_empty());
+        click(cx, "host-menu-toggle-2");
+        let (line, help) = if online && warned {
+            (
+                "Reconnect and retry credential delivery",
+                "Reconnect to this host and try sending the credentials again",
+            )
+        } else {
+            ("Try the connection again", "Reconnect to this host now")
+        };
+        assert!(painted(&frame(cx)).contains(line));
+        assert_eq!(hover_help(cx, "host-menu-retry").as_deref(), Some(help));
+        keys(cx, "escape");
+    }
+}
+
+/// A delivery warning can outlive the connection. Retry on a failed deletion
+/// still destroys the sandbox, so both the line and tooltip must say so.
+#[gpui::test]
+fn a_credential_warning_never_relabels_deletion(cx: &mut TestAppContext) {
+    let mut view = crate::hosts::environment_tests::sandbox(HostStateView::Deleting {
+        failure: Some("quota".into()),
+    });
+    view.credential_warning = Some("vault refused".into());
+    let (_helm, _, cx) = open_panel_in_column(cx, vec![hosts(&[view])]);
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    test_support::settle(cx);
+    click(cx, "host-menu-toggle-4");
+    assert!(painted(&frame(cx)).contains("Finish the deletion"));
+    assert_eq!(
+        hover_help(cx, "host-menu-retry").as_deref(),
+        Some("Try deleting this host again")
+    );
+}
+
 /// The push that lists `listed`, whole, as the helm sends it when one of them changed.
 fn hosts_changes(listed: &[HostView]) -> CollectionChanges {
     let state = hosts(listed);

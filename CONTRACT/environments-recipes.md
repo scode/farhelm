@@ -61,7 +61,8 @@ Tensorlake hosts in the tensorlake-hosts part.
   file work, and a later failure does not undo an earlier success.
 - R-JP9V3: A failed credential delivery leaves the connection usable, turns the host's status and mark amber (a blocking
   red phase keeps its red, R-X5SGW) with a bounded, control-escaped, secret-free reason, and retries only on next
-  connection or replacement. See detail for required command diagnostics and settings parse locations.
+  connection or replacement. While connected, Hosts details and the host menu explain that **Retry** reconnects and
+  retries delivery. See detail for required command diagnostics and settings parse locations.
 - R-GS2BM: Saving a replacement commits first, waits at most 20 seconds for delivery, and reports
   `Saved <credential>, but couldn't deliver to <host>: <reason>` for failed or late hosts.
 - R-T5PPV: Ending a host's connected phase cancels its pending credential pushes before further transport work.
@@ -412,15 +413,22 @@ The reason shows in the host's details: non-secret preparation, check, and helpe
 control-escaped command stderr and exit status, and settings parse failures report the structural error kind and
 location without quoting file contents or secret values; steps that carry Farhelm-managed secret bytes never include
 those secret values. The next connection or credential replacement retries; there is no periodic retry, timer or
-separate retry worker. A host whose phase already waits for someone to act (a protocol skew, an identity or ownership
-refusal, a duplicate, a retired entry, a stopped environment, a failed delete) keeps that phase's red status and mark;
-the warning still shows in its details and hover words.
+separate retry worker. While the host is connected, Hosts details point to **Retry** in the host's menu without
+displacing the update advice for a **Too new** host (R-15A3P). Both the details and the menu explain that this
+reconnects and retries credential delivery. Other phases omit that advice and keep their own wording. In particular,
+**Retry** after a failed deletion still retries deletion (R-G9KB0, R-9JJ4R).
+
+A host whose phase already waits for someone to act (a protocol skew, an identity or ownership refusal, a duplicate, a
+retired entry, a stopped environment, a failed delete) keeps that phase's red status and mark; the warning still shows
+in its details and hover words.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::backend_failures_leave_saved_values_and_safe_warnings,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::credential_delivery_warning_does_not_abort_tensorlake_setup,
 test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::a_red_phase_stays_red_beside_undelivered_credentials,
-review
+test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::only_connected_hosts_suggest_retry_for_credentials,
+test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::credential_retry_changes_close_the_menu,
+test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::a_credential_warning_never_relabels_deletion, review
 
 ### R-GS2BM: Saving a replacement answers in bounded time
 

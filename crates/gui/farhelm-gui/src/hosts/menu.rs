@@ -46,7 +46,7 @@
 
 use std::rc::Rc;
 
-use farhelm_proto::ui_channel::HostView;
+use farhelm_proto::ui_channel::{HostStateView, HostView};
 use gpui::{
     AnyElement, App, AppContext as _, Context, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -423,7 +423,8 @@ pub(crate) struct HostMenu {
     /// Re-run uses the displayed operation and host. A keyboard redraw may have installed a later handler.
     rerun_frame: crate::prompt::ActionFrame<(HostView, Rerun, bool), bool>,
     /// Like the build in the header, the reason to install this version can change during a reconnect.
-    /// Keep the line stable so a reconnect alone doesn't close the menu (R-2805S). The offer stays live.
+    /// Keep Update's line stable so it doesn't close the menu on reconnect (R-2805S). Retry can still
+    /// change its description when credentials haven't arrived. The Update offer stays live.
     remote_update_description: &'static str,
     /// Update's focus handle, where the menu starts when it offers no Retry, or Retry waits for a session launch, and
     /// the live Update is its first command that can act. Also where it starts when nothing can act and this is the
@@ -612,6 +613,13 @@ impl Render for HostMenu {
             let deletes_again = super::remedies::deletes_again(&view.state);
             let (help, description) = if deletes_again {
                 ("Try deleting this host again", "Finish the deletion")
+            } else if view.credential_warning.is_some()
+                && matches!(view.state, HostStateView::Connected { .. })
+            {
+                (
+                    "Reconnect to this host and try sending the credentials again",
+                    "Reconnect and retry credential delivery",
+                )
             } else {
                 ("Reconnect to this host now", "Try the connection again")
             };

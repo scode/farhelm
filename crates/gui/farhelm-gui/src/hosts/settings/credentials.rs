@@ -38,6 +38,8 @@
 //! - **Unsaved choices are asked about.** With no save out, a dismissal while the drafts differ from the stored choices
 //!   the user changed them from ([`HostCredentialsSection::unsaved`]) makes the dialog ask whether to discard them
 //!   (R-DBKX9); the question is the dialog's, since only it can close itself.
+//! - **Live delivery warning.** The card follows the host even after a save. During a save, after an identity
+//!   change or when the footer already shows the same reason, leave it out (R-VJ0D4).
 //! - **What a save says.** The form's own check (an API endpoint needs a base URL; the shared selection check the helm
 //!   also runs) refuses before sending. A refusal keeps every draft with the helm's words in the footer above the
 //!   button (R-0GZCQ). Either reason lasts only while it still applies: the user's change to any choice takes it away,
@@ -55,7 +57,7 @@ use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::credentials::{CredentialKind, check_credential_selections};
 use farhelm_proto::recipes::EndpointView;
 use farhelm_proto::ui_channel::{
-    HostCredentialDelivery, HostCredentialsView, HostView, SaveHostCredentials,
+    HostCredentialDelivery, HostCredentialsView, HostStateView, HostView, SaveHostCredentials,
     SavedHostCredentials,
 };
 use gpui::{
@@ -898,6 +900,44 @@ impl HostCredentialsSection {
             .into_any_element()
     }
 
+    /// Only suggest reconnecting the host the user opened. A frozen form can still
+    /// show a save result for the previous installation (R-KRECB). The footer
+    /// qualifies its advice because delivery can finish after the reply (R-VGMBW).
+    fn retry_advice(&self, cx: &App, advice: &'static str) -> &'static str {
+        if !self.identity_changed
+            && self
+                .listed(cx)
+                .is_some_and(|view| matches!(view.state, HostStateView::Connected { .. }))
+        {
+            advice
+        } else {
+            ""
+        }
+    }
+
+    /// The footer describes one attempt. The live warning can cover other credentials
+    /// or a later attempt, so only suppress an exact duplicate while the footer shows it.
+    fn standing_warning(&self, cx: &App) -> Option<HostSentence> {
+        if self.saving || self.identity_changed {
+            return None;
+        }
+        let reason = self.listed(cx)?.credential_warning.as_deref()?;
+        if !self.touched()
+            && matches!(&self.saved, Some(Saved::Warning(saved)) if saved.raw() == reason)
+        {
+            return None;
+        }
+        Some(
+            HostSentence::new("host-credentials-warning-text")
+                .text("Credentials not delivered: ")
+                .host(&HostText::from_host(reason))
+                .text(self.retry_advice(
+                    cx,
+                    "\nChoose Retry from this host's menu in the main window's Hosts panel to reconnect and try sending the credentials again.",
+                )),
+        )
+    }
+
     /// What the last press of Save said, which the dialog pins in its footer's notices while this page is shown
     /// rather than at the end of a page the user may have scrolled away from. A save can commit before first contact
     /// records the identity, yet the push can beat the reply. Keep the result of that save separate from the
@@ -1006,7 +1046,11 @@ impl HostCredentialsSection {
                 let sentence = HostSentence::new("host-credentials-undelivered-text")
                     .text("Credentials saved, but delivery couldn't be confirmed (")
                     .host(reason)
-                    .text(").");
+                    .text(").")
+                    .text(self.retry_advice(
+                        cx,
+                        "\nIf Hosts in the main window shows “Credentials not delivered”, choose Retry from this host's menu to reconnect and try sending the credentials again.",
+                    ));
                 lines.push(
                     line(
                         "host-credentials-undelivered",
@@ -1050,7 +1094,7 @@ impl Render for HostCredentialsSection {
                     .role(Role::Note)
                     .aria_label(GITHUB_HELP),
             );
-        // The intro and the catalog's loading or Retry lines lead the card; each choice is a row of its own.
+        // The intro, any standing delivery warning and the catalog status lead the card; each choice is a row of its own.
         let words: SharedString = if self.identity_changed {
             INTRO.into()
         } else {
@@ -1067,6 +1111,17 @@ impl Render for HostCredentialsSection {
                     .role(Role::Note)
                     .aria_label(words),
             )
+            .children(self.standing_warning(cx).map(|sentence| {
+                div()
+                    .id("host-credentials-warning")
+                    .role(Role::Status)
+                    .aria_label(sentence.accessible_name())
+                    .w_full()
+                    .text_size(metrics::TEXT_SM)
+                    .line_height(px(super::HELP_LINE_HEIGHT))
+                    .text_color(theme::color(palette.warn_bright))
+                    .child(sentence)
+            }))
             .children(catalog);
         let rows = [intro.into_any_element(), github.into_any_element()]
             .into_iter()

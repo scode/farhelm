@@ -1,4 +1,4 @@
-# Host settings does not show that the host's tunnels or credentials failed, and its header stays green
+# Host settings does not show that the host's tunnels failed, and its header stays green
 
 Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 
@@ -24,9 +24,8 @@ The reason can be reached from the attention list, whose Details opens it in Hos
 while Hosts is open, and the save line does not mention it.
 
 A fix: use `host_tone` in the header, and show the current tunnel status and its reason on the Tunnels page, with the
-same words as `tunnel_lines`. Do the same for `credential_warning` on the Credentials page. The saved line can then drop
-"Check Hosts". Saving on a connected host reconnects it, so the status has to be the one of the new connection; while
-the host is reconnecting, show no old status.
+same words as `tunnel_lines`. The saved line can then drop "Check Hosts". Saving on a connected host reconnects it, so
+the status has to be the one of the new connection; while the host is reconnecting, show no old status.
 
 Confidence: confirmed from source. Suggested bucket: `other`, because the status exists a few clicks away.
 

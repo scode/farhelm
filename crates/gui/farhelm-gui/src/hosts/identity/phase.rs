@@ -315,7 +315,8 @@ pub(crate) enum Kind {
 
 /// An environment's details open with its name, recipe, container host and size. On both environment
 /// and ordinary SSH hosts, live tunnel health and one line per mapping precede any credential delivery
-/// warning. Then come the destination behind an alias, the evidence for the phase and the remedy where
+/// warning and, when connected, its Retry advice. Then come the destination behind an alias,
+/// the evidence for the phase and the remedy where
 /// waiting will not help. Hosts draws the local reopen instruction separately, ahead of the last connection error
 /// (R-PJQMQ). [`super::duplicate_holder`] supplies the current name and kind for a duplicate's advice.
 /// Show times in the viewer's time zone.
@@ -323,8 +324,8 @@ pub(crate) enum Kind {
 /// When `failure_shown`, Last connection error already covers the last failed attempt. Keep the current
 /// attempt and the local supervisor's plain explanation. Neither is part of the duplicated diagnostic.
 ///
-/// Each line is drawn under `host-detail-<host id>-<n>`, numbered from 0 in this order, which is how the panel's tests
-/// and the agent bridge find a row's lines.
+/// The panel's tests and the agent bridge find the original lines under `host-detail-<host id>-<n>`,
+/// numbered from 0. The credential remedy has its own host-keyed id outside that sequence.
 pub(crate) fn detail_lines<'a>(
     host: &HostView,
     holder: impl Fn(&str) -> Option<&'a HostView>,
@@ -341,12 +342,17 @@ pub(crate) fn detail_lines<'a>(
         lines
             .extend(tunnel_lines(view, |n| numbered(first + n)).map(|line| (Kind::Evidence, line)));
     }
+    let mut retry_at = None;
     // The helm's reason, which may quote the provider or the machine, so host text.
     if let Some(reason) = host.credential_warning.as_deref() {
         let line = numbered(lines.len())
             .text("Credentials not delivered: ")
             .host(&pushed(reason));
         lines.push((Kind::Evidence, line));
+        // A newer supervisor still needs its own update advice below (R-15A3P).
+        if matches!(host.state, HostStateView::Connected { .. }) {
+            retry_at = Some(lines.len());
+        }
     }
     // Only behind an alias: an unaliased host's name already is its destination.
     if let (Some(_), Some(destination)) = (&host.alias, &host.destination) {
@@ -374,6 +380,12 @@ pub(crate) fn detail_lines<'a>(
     lines.extend(phase.map(|line| (Kind::Evidence, line)));
     let last = remedy(numbered(lines.len()), host, &holder);
     lines.extend(last.map(|line| (Kind::Remedy, line)));
+    // Keep the numbered selectors contiguous even when Retry appears.
+    if let Some(at) = retry_at {
+        let advice = HostSentence::new(SharedString::from(format!("host-credential-retry-{id}")))
+            .text("Choose Retry from this host's menu to reconnect and try sending the credentials again.");
+        lines.insert(at, (Kind::Remedy, advice));
+    }
     lines
 }
 

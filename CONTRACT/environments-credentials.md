@@ -57,8 +57,9 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 
 - R-WTKZZ: Ordinary SSH hosts (not local or recipe-backed hosts) offer a Host settings Credentials section (GitHub token
   and Claude/Codex None or API endpoint) with explicit Save, 20 s supervisor push, private-state-only delivery, and
-  nonfatal warning surfacing, always in Host details (rail and attention list per R-B3HPR; detail). The same Codex
-  restriction applies as in recipes (R-4GJDX).
+  nonfatal delivery warnings in Host details and Host settings → Credentials (connected-only **Retry** advice, no
+  separate resend button, rail and attention list per R-B3HPR, exceptions in R-VJ0D4). The same Codex restriction
+  applies as in recipes (R-4GJDX).
 
 **Delivery to hosts**
 
@@ -284,12 +285,18 @@ optional named endpoint token, as a recipe's agents do (R-4GJDX, R-R7KJH). Its S
 dialog treats a save that is out, or unsaved choices, is R-0GZCQ's and R-DBKX9's. A connected host receives the change
 within 20 s over the supervisor protocol; a disconnected one at its next connection (R-CZ971). Delivery writes
 private-state files only (no `~/.claude.json` onboarding seed or vendor-config edits). A failed delivery is a warning
-beside a successful save, shown in Host details, on the rail avatar and as **Credentials not delivered** in the
-attention list unless a row that outranks it takes the host (R-B3HPR).
+beside a successful save, shown in Host details, in Host settings → Credentials (R-VJ0D4), on the rail avatar and as
+**Credentials not delivered** in the attention list unless a row that outranks it takes the host (R-B3HPR).
+
+Host settings shows the standing **Credentials not delivered** warning as escaped host text. While connected, Host
+details (R-JP9V3) and both the standing warning and a save's delivery warning in Host settings point to **Retry** in the
+host's menu in the main window's Hosts panel to reconnect and retry delivery. Host settings stops giving that advice if
+the installation identity changes. There is no separate resend button.
 
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/offers/tests.rs::each_kind_decides_its_own_offers,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::save_credentials_sends_the_selection_and_holds_the_dialog_while_out,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_done_save_says_whether_the_host_received_it,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::credential_warnings_follow_the_host_and_keep_the_save_result,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::untouched_choices_follow_pushes_and_touched_ones_stay,
 test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::an_ssh_hosts_top_level_credential_warning_is_said_and_turns_it_amber,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::an_ssh_hosts_undelivered_credentials_are_a_problem_row,

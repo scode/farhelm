@@ -63,8 +63,9 @@ these rules add to.
   the footer shows and politely announces **Waiting for the save to finish…**. Only a switch or icon choice remembers
   the close and continues it on success unless later input cancelled it (detail). Dismissal asks once about all unsaved
   sections including Connection (Escape exception and Discard guards in detail). Credentials and Tunnels follow pushes
-  only for untouched drafts and freeze saves on identity change. Distinguish saving from delivery or live status, and
-  warn about shared-host access (R-WTKZZ, R-35CEX).
+  only for untouched drafts and freeze saves on identity change. Distinguish saving from delivery or live status
+  (including the standing credential warning and connected-only Retry advice, exceptions in detail), and warn about
+  shared-host access (R-WTKZZ, R-35CEX).
 
 ## Rules
 
@@ -289,6 +290,11 @@ credentials save separately from its delivery result (R-KRECB). Say sent only on
 when an attempt fails and leave pending or unconfirmed delivery explicit regardless of the current connection state. A
 successful reply with an unreadable body confirms only the save.
 
+The Credentials page shows the host's current delivery warning separately from the footer's save result, escaped and
+available to assistive technology (R-07RYQ, R-R6TZG). Omit it during a save, after an installation identity change or
+while the untouched form's footer reports the exact same reason. Only while connected with the identity unchanged, both
+warnings point to **Retry** in the host's menu in the main window's Hosts panel.
+
 enforced_by: test:offers/tests.rs::each_kind_decides_its_own_offers,
 test:settings/tests.rs::credentials_follow_permissions_on_an_ssh_host_only,
 test:settings/tests.rs::saving_tunnels_holds_close_and_waits_for_a_launch,
@@ -312,6 +318,7 @@ test:settings/tests.rs::a_switch_pressed_under_the_question_takes_the_question_a
 test:settings/tests.rs::unsaved_credential_choices_ask_before_a_close_discards_them,
 test:settings/tests.rs::an_open_field_takes_escape_before_unsaved_choices_ask,
 test:settings/tests.rs::a_done_save_says_whether_the_host_received_it,
+test:settings/tests.rs::credential_warnings_follow_the_host_and_keep_the_save_result,
 test:settings/tests.rs::an_unreadable_save_reply_confirms_only_the_save,
 test:settings/tests.rs::untouched_choices_follow_pushes_and_touched_ones_stay,
 test:settings/tests.rs::a_credential_draft_cannot_follow_a_host_to_a_new_installation,

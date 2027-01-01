@@ -1636,10 +1636,6 @@ consequences.
   suggests http://127.0.0.1:8080 without saying it is opened from the remote host, so a proxy on the user's own computer
   cannot be reached.
 
-- [`undelivered-credentials-no-way-back.md`](undelivered-credentials-no-way-back.md) — When credentials fail to reach a
-  connected host, no message names the way to resend them, Save is unavailable, and the host's Credentials page shows
-  nothing wrong.
-
 - [`saved-secret-cannot-be-checked.md`](saved-secret-cannot-be-checked.md) — The credential, Tensorlake key and ntfy
   token fields show only dots with no Show button, so a wrong paste is noticed only when an agent fails; the SSH sign-in
   box has one.

@@ -1075,6 +1075,59 @@ fn credentials_not_delivered_are_said_and_turn_the_host_amber() {
     assert_eq!(tone(&undelivered.state), Tone::Pending);
 }
 
+/// A connected host can need both an update and another delivery. Keep both
+/// remedies, but never suggest reconnecting when Retry could delete the host.
+#[test]
+fn only_connected_hosts_suggest_retry_for_credentials() {
+    let mut view = sandbox(None);
+    view.credential_warning = Some("vault refused".into());
+    view.state = HostStateView::Connected {
+        identity: None,
+        build_version: "9.0.0".into(),
+        old_version: false,
+        newer_version: true,
+        refresh: RefreshView::Pending,
+    };
+    let lines = lines_for(&view);
+    assert!(lines[2].1.contains("Choose Retry"));
+    assert!(
+        lines
+            .last()
+            .unwrap()
+            .1
+            .contains("Update Farhelm on this machine")
+    );
+    for state in [
+        connecting(1, None),
+        HostStateView::Retired {
+            reason: "offline".into(),
+        },
+        HostStateView::Suspended {
+            observed_at: 1,
+            suspended_by_farhelm_at: None,
+            suspend_cause: farhelm_proto::SuspendCause::Unknown,
+            resume_failed: None,
+        },
+        HostStateView::Stopped { start_failed: None },
+        HostStateView::Deleting { failure: None },
+        HostStateView::Deleting {
+            failure: Some("quota".into()),
+        },
+    ] {
+        view.state = state;
+        let lines = lines_for(&view);
+        assert!(
+            lines
+                .iter()
+                .any(|(_, text)| text == "Credentials not delivered: vault refused")
+        );
+        assert!(
+            !lines.iter().any(|(_, text)| text.contains("try sending")),
+            "{lines:?}"
+        );
+    }
+}
+
 /// An SSH host has no environment. A failed delivery must still turn it amber
 /// and show the escaped reason, just as for a recipe's credentials.
 #[test]
