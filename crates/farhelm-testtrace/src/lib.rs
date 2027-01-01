@@ -998,6 +998,11 @@ pub fn run_async<R: TestOutcome>(
     runtime_config: RuntimeConfig,
     body: impl std::future::Future<Output = R>,
 ) -> R {
+    // An unoptimized build copies a future into the frame of every call that takes it by value, and there are about
+    // fifteen between here and the point where tokio would box it itself. A supervisor test that joins three real session
+    // creates has a 74 KiB body, so the copies alone took more than half of libtest's 2 MiB thread, and the code under
+    // test overflowed it.
+    let body = Box::pin(body);
     validate_runtime(runtime_config)
         .expect("the test attribute must generate a valid Tokio runtime configuration");
     let session = automatic_session(name, expected_panic, Some(runtime_config));
@@ -2800,6 +2805,52 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(*asynchronous.downcast::<usize>().unwrap(), 917);
+    }
+
+    /// The wrapper must leave a large test body most of its thread's stack.
+    ///
+    /// Why: supervisor tests call session operations directly, so their bodies hold very large futures. When the
+    /// wrapper moved such a body by value through each of its calls, the copies alone took over half of libtest's
+    /// 2 MiB thread, and an unrelated change in the supervisor could abort the test binary. Spec: starting from the call
+    /// to the wrapper, a body that keeps 64 KiB across an await is polled within a few times its own size of stack.
+    /// The limit allows for the copies made before the body reaches the heap and for the body's own frame. An optimized
+    /// build makes no such copies, so only an unoptimized one can fail this.
+    #[::core::prelude::v1::test]
+    fn a_large_async_body_is_not_copied_through_the_wrapper() {
+        const HELD: usize = 64 * 1024;
+        /// Where the caller's frame is, near enough to compare against a multiple of `HELD`.
+        #[inline(never)]
+        fn stack_position() -> usize {
+            let marker = 0u8;
+            std::hint::black_box(&raw const marker).addr()
+        }
+        let caller = stack_position();
+        for flavor in [RuntimeFlavor::CurrentThread, RuntimeFlavor::MultiThread] {
+            let body = async {
+                let held = std::hint::black_box([0u8; HELD]);
+                tokio::task::yield_now().await;
+                std::hint::black_box(&held);
+                let used = caller - stack_position();
+                assert!(
+                    used < 6 * HELD,
+                    "{flavor:?} polled the body {used} bytes below its caller"
+                );
+            };
+            assert!(
+                size_of_val(&body) >= HELD,
+                "the body does not hold the array across its await"
+            );
+            run_async(
+                "large-async-body",
+                ExpectedPanic::None,
+                RuntimeConfig {
+                    flavor,
+                    worker_threads: None,
+                    start_paused: false,
+                },
+                body,
+            );
+        }
     }
 
     /// Field truncation rejects the overflowing write without retaining an invalid UTF-8 prefix.
