@@ -41,24 +41,42 @@ for rev in vPREV BASE; do
   git show "$rev:crates/farhelm-helm/src/store.rs" | grep 'const SCHEMA_VERSION'
   git show "$rev:crates/farhelm-supervisor/src/store.rs" | grep 'const SCHEMA_VERSION'
   git show "$rev:crates/farhelm-proto/src/lib.rs" | grep -E 'PROTOCOL_VERSION: u32|SUPERVISOR_SCHEMA_VERSION: i64'
+  git show "$rev:crates/farhelm-supervisor/src/direct_agent/checkpoint.rs" | grep 'const FORMAT_V' | tail -n 1
 done
 ```
 
 The supervisor's number moved from its `store.rs` to `SUPERVISOR_SCHEMA_VERSION` in `crates/farhelm-proto/src/lib.rs`,
 so the helm can read it without linking the supervisor; a revision prints it from whichever of the two files holds it.
 
-The two schema versions are what actually block a downgrade. The helm and the supervisor each migrate their database
-forward when they open it, and each refuses to open a database whose version is newer than its own ("refusing to open it
-rather than risk misreading it"). So once a build with a higher number has run against a state directory, an older build
-cannot use that directory, and the half whose number moved cannot be downgraded in place. A protocol version change
-blocks nothing on its own, but builds on different protocol versions refuse to connect to each other, so a downgrade has
-to take the helm and every host it talks to back together, and hosts left on the other side sit at `needs update`. For a
-stable release this is the same protocol question step 1 of `releasing/.agents/stable.md`, "Cutting a stable release",
-already asks; answer it once and use it for both.
+The two schema versions are what stop an older build from starting on a newer build's state. The helm and the supervisor
+each migrate their database forward when they open it, and each refuses to open a database whose version is newer than
+its own ("refusing to open it rather than risk misreading it"). So once a build with a higher number has run against a
+state directory, an older build cannot use that directory, and the half whose number moved cannot be downgraded in
+place. A protocol version change blocks nothing on its own, but builds on different protocol versions refuse to connect
+to each other, so a downgrade has to take the helm and every host it talks to back together, and hosts left on the other
+side sit at `needs update`. For a stable release this is the same protocol question step 1 of
+`releasing/.agents/stable.md`, "Cutting a stable release", already asks; answer it once and use it for both.
 
-The constants do not cover every persisted format. Read the diff for anything else an older build would fail to read: a
-versioned state file whose version moved, a new variant in an enum that is stored rather than only sent over the wire, a
-renamed or relocated file. Say what was checked and what was not.
+The last number is the format of a running direct agent's saved state (Codex, Claude or Antigravity in the agent pane).
+The agent's background process holds that state, outside both databases, so it can move while the schema versions stay
+put, as it did between v0.49.0-rc.7 and v0.49.0-rc.8. An older build then starts normally and the agents keep running,
+but it can't open the sessions whose state the newer build saved until Farhelm is updated again.
+
+Other formats carry versions of their own: terminal snapshots, the programs that keep terminals and agents running and
+the tags that identify them, the Claude helper, and several state files. List every such constant that moved, or that a
+new format added:
+
+```
+git diff -U0 -G'const [A-Z0-9_]*(VERSION|FORMAT|MAGIC|RECORD_HEADER)[A-Z0-9_]*: ' vPREV BASE -- 'crates/*.rs' |
+  grep -E '^(\+\+\+ |[-+] *(pub(\([a-z: ]*\))? )?const [A-Z0-9_]*(VERSION|FORMAT|MAGIC|RECORD_HEADER)[A-Z0-9_]*: )'
+```
+
+For each one, read what the older build does with the newer version and report what the user would see.
+
+No constant covers the rest, so read the diff for it: a new variant in an enum that is stored rather than only sent over
+the wire, a new field on a stored type that refuses unknown fields, a renamed or relocated file. The JSON kept in
+database columns is the likely place, since much of it uses the protocol's own types and a protocol bump doesn't stop an
+older build from opening the database. Say what was checked and what was not.
 
 ## Risk review
 
