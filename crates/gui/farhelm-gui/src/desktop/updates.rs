@@ -24,6 +24,10 @@ use crate::update_readout::Readout;
 pub mod notes;
 
 /// What the desktop found at launch. A moved copy has no feed to follow and no commands to run.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one value per launch, taken apart as the window opens; boxing would only add an allocation"
+)]
 pub enum UpdateSource {
     Active(UpdaterHost),
     Moved(MovedApp),

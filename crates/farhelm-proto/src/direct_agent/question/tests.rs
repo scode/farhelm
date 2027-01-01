@@ -350,10 +350,10 @@ fn pending_questions_are_bounded_together() {
         unreachable!()
     };
     let fits = |pending_questions: Vec<QuestionRequest>| {
-        DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        DirectAgentOutput::Snapshot(Box::new(DirectAgentSnapshot {
             pending_questions,
-            ..base.clone()
-        })
+            ..*base.clone()
+        }))
         .encode()
         .is_ok()
     };

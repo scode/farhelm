@@ -4620,6 +4620,10 @@ struct StartedLaunch {
 
 /// Why a create's agent did not start, in the one shape `launch_reserved`
 /// rolls back from.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one value per failed start, handled at once and never stored; boxing would only add an allocation"
+)]
 enum FailedStart {
     /// Spec preparation failed before any host start.
     Spec(anyhow::Error),
