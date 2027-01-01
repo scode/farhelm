@@ -2083,6 +2083,119 @@ async fn duplicate_during_uninstall_sign_in_survives_the_recheck() {
     }
 }
 
+/// If a host enters another answering-but-unusable state while Uninstall waits
+/// for SSH sign-in (changed identity, unverified identity, or version skew),
+/// Uninstall must stop before removal and surface that state's specific
+/// guidance instead of falling through to generic "isn't connected" advice.
+#[farhelm_testtrace::test]
+async fn unusable_host_during_uninstall_sign_in_keeps_specific_guidance() {
+    let cases = [
+        (
+            "identity-mismatch",
+            HostState::IdentityMismatch {
+                recorded: "recorded-id".into(),
+                reported: "reported-id".into(),
+            },
+            "choose adopt in the host's menu",
+        ),
+        (
+            "identity-unverified",
+            HostState::IdentityUnverified {
+                recorded: "recorded-id".into(),
+            },
+            "doesn't say which Farhelm install it is",
+        ),
+        (
+            "version-skew",
+            HostState::VersionSkew {
+                peer_protocol: 1,
+                peer_build: "0.1.0".into(),
+                our_protocol: 2,
+                our_build: "0.9.0".into(),
+                remediation: String::new(),
+                known_manager: None,
+                identity_unexpected: false,
+            },
+            "Update the host first",
+        ),
+    ];
+
+    for (label, state, expected_phrase) in cases {
+        for offline in [false, true] {
+            let fixture = Fixture::new(offline, false).await;
+            let host = fixture.host;
+            let manager = &fixture.harness.manager;
+            if offline {
+                fixture.sessions.ready.store(false, Ordering::Relaxed);
+                assert!(manager.retry_now(host).await.unwrap());
+                fixture
+                    .harness
+                    .await_state(host, |s| matches!(s, HostState::SignInNeeded))
+                    .await;
+                *fixture.backend.repeat_probe.lock().unwrap() = None;
+                *fixture.backend.present.lock().unwrap() = Some(Vec::new());
+                *fixture.backend.unit_state.lock().unwrap() = "inactive".into();
+            } else {
+                fixture
+                    .backend
+                    .repeat_probe
+                    .lock()
+                    .unwrap()
+                    .as_mut()
+                    .unwrap()
+                    .dial_farhelm = fixture.root.path().join("lib/farhelm");
+            }
+            let master = fixture.root.path().join("setup-master");
+            std::fs::write(&master, "").unwrap();
+            let plan = fixture.service.plan_uninstall(host).await.unwrap();
+            std::fs::remove_file(master).unwrap();
+            fixture
+                .service
+                .start_uninstall(
+                    host,
+                    ProvisionRequest {
+                        probe_id: plan.probe_id,
+                    },
+                )
+                .await
+                .unwrap();
+            let question = fixture.question().await;
+            assert!(manager.hold_connection(host, state.clone()).await);
+            fixture
+                .reply(
+                    &question,
+                    serde_json::json!({"action":"send","answer":"fixture-code"}),
+                )
+                .await;
+            let view = wait_finished(&fixture.service, host).await;
+            assert_eq!(view.status, RunStatus::Failed, "{label} offline={offline}");
+            assert!(
+                view.steps
+                    .iter()
+                    .all(|step| step.status == StepStatus::Pending),
+                "{label} offline={offline}"
+            );
+            assert!(
+                view.duplicate_identity.is_none(),
+                "{label} offline={offline}"
+            );
+            let message = view.message.unwrap();
+            assert!(
+                message.contains(expected_phrase),
+                "{label} offline={offline}: {message}"
+            );
+            assert!(
+                !message.contains("while it isn't connected"),
+                "{label} offline={offline}: {message}"
+            );
+            assert!(
+                message.ends_with(crate::provisioning::uninstall_refusal::REMOVE_INSTEAD),
+                "{label} offline={offline}: {message}"
+            );
+        }
+    }
+}
+
 /// Planning may need a sign-in. A confirmed cleanup that loses its
 /// connection must keep the SSH error and the way out, without starting
 /// any removal step or offering a new sign-in in place of the error.
