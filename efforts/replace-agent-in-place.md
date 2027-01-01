@@ -68,7 +68,17 @@ Settled with the maintainer on 2026-12-31, except where another date is given:
   tabs would close, a draft would be lost or the last status is unreliable (R-CR7XB, R-4B1FS). Restart asks about none
   of those. It goes ahead on the click, and gives consent to stop work only when the session shows the agent working.
   The supervisor checks again and refuses if it finds work nobody agreed to stop (R-ZHVGQ, R-2AHS7). The questions that
-  are never skipped stay, such as the one about a Codex goal (R-HXPNJ).
+  are never skipped stay, such as the one about a Codex goal (R-HXPNJ). The next point is an exception.
+- **When Farhelm can't tell whether the old agent is still running, Replace asks first, also with confirmations
+  skipped** (2027-01-01). This is a session that shows as unknown, such as one whose agent's host can't be used
+  (R-6EKEX). On a yes, Replace makes sure the old agent is gone before it starts the new one. If it can't, it says so
+  and starts nothing. Restart refuses such a session today. If it's easy, change Restart to ask in the same way, so that
+  the two are consistent. Do both in milestone 6.
+- **A chat's Restart keeps ending its old host the way it does now, and the rule changes to match** (2027-01-01). It
+  reconnects to the old host also when it already knows the process, which R-5S878 doesn't allow. Change the rule before
+  Replace relies on it in milestone 6.
+- **After a failed start, a chat shows "stopped by user" as a terminal does** (2027-01-01). Low priority, and not tied
+  to a milestone. It changes what users see, so don't slip it into one that only moves code.
 - **One milestone is planned at a time,** and the effort is reassessed after each. See "Planning and order".
 
 Two more came out of the design review. The maintainer saw the first in the design but was asked about neither:
@@ -268,10 +278,35 @@ report yet.
   and replying. Each kind of agent keeps its own way to start, clean up and end a host, and its own evidence of what is
   left. The shared code decides from that evidence whether an undo is safe.
 - **How a chat's old host is ended stays as it is.** The findings show code and rule disagreeing there (R-5S878). The
-  shared code calls each kind's own step and changes neither. Replace will end old hosts the same way, so settle it
-  before milestone 6.
+  shared code calls each kind's own step and changes neither. The maintainer has since decided that the rule changes,
+  not the code. See "What was decided".
 - **Milestone 3 is less certain than it looks.** Its two PRs are a guess. A chat closes its input before the stop, and a
   terminal can still learn which conversation to resume while it stops. Estimate it again after milestone 2.
+
+### After milestone 2
+
+[#7575](https://github.com/scode/farhelm/pull/7575/changes) put both Restarts on one sequence, `run` in
+`core/relaunch.rs`. These points come from reading it on 2027-01-01 with the next milestones in mind. Nothing was run.
+
+- **It stays readable,** and it never asks which kind of agent it has. What is shared is the order of the steps and the
+  one decision whether to undo. Most of the code still belongs to one kind or the other, so the gain is that decision,
+  not less code.
+- **Each kind supplies both ends of the swap.** The `Restart` trait has one implementation per kind, which brings back
+  or ends the old agent and also starts and publishes the new one. That fits Restart, where both are the same kind. A
+  Replace from a chat to a terminal needs the old end from one and the new end from the other. Split the trait before or
+  in milestone 5, and count that in its size.
+- **The first halves differ more than the second halves did.** A chat compares conversations after dealing with leftover
+  hosts, because one of those can supply its own, and it checks the goal again after the stop. A terminal decides after
+  the stop whether Claude starts fresh. Restart's questions are mixed in with the stopping in both.
+- **Ending a chat's old host over a new connection looks safe.** The report on milestone 1 worried that another launch
+  of the same session could answer at the old address. Every host draws a random name for its socket (`HostName`), so
+  that practically can't happen.
+- **Asking doesn't get every stuck session going.** Farhelm can end a host that stopped answering if it still knows the
+  process. If it finds a chat's host that carries another session's tag, or one it can't read, even Delete refuses
+  (R-NNGTQ). Replace and Restart will have to refuse there too.
+- **Restart of a stuck chat can lose what is on screen.** The transcript is read from the old host, and today Restart
+  refuses if it can't be (R-BQ832). The conversation itself can still be resumed. A question before such a Restart has
+  to say so.
 
 ### Why this order
 
@@ -667,15 +702,8 @@ milestone 2 can't manage that, the earlier conclusion was right, and this effort
 
 ## Open questions
 
-- Does the shared second half stay readable with both kinds of agent in it? (Milestone 2.)
 - What does Restart offer after a failed Replace of a session whose state was unknown? (4 or 5.)
-- Restart refuses some sessions whose state is unknown, such as one whose agent's host can't be used (R-6EKEX). Today
-  Replace asks and can then go ahead. With confirmations skipped it will no longer ask, so how does somebody replace
-  such a session, short of deleting it? (6.)
-- A chat's Restart reconnects to its old host to end it, also when it already knows the process. R-5S878 allows that
-  only in narrower cases. Should the code or the rule change? (Before 6.)
-- After a failed start, should a chat show "stopped by user" as a terminal does? See "Differences to revisit". (Any
-  time.)
+- Is it easy to make Restart ask, instead of refuse, when it can't tell whether the agent is still running? (6.)
 - With session confirmations on, bulk Replace leaves out sessions whose agent may still be running (R-HEN3Y), because a
   failed removal would leave two sessions. It no longer could. Should it include them? (6.)
 - Can the switch be made in fewer, larger steps, or does one of the callers need its own PR? (6.)
