@@ -12,6 +12,8 @@
 //! - The pane's width, the text size and the display's scale: [`Room`].
 //! - The columns and the indentation of the table the row is in: [`Geometry::begin`].
 //! - How many characters the time beside the row has, since the text wraps beside it: [`Clocks`].
+//! - Whether a line under a prompt says what it waits for, and how many characters that line has: [`Clocks`] too, since
+//!   such a line comes and counts with time alone.
 //!
 //! Heights are whole numbers of the display's own pixels. GPUI rounds every length in a row before it lays the row out,
 //! so nothing is lost by that, also where the display's scale is a fraction. Adding them up is exact however many there
@@ -33,7 +35,7 @@
 //! that frame either. So the rows also have to fill the whole window, if each of them were a single line.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -44,6 +46,7 @@ use super::grid::Grid;
 use super::pan::TableId;
 use super::tally::{self, Stage};
 use super::transcript::{Block, Mark, Row, RowText, Timing};
+use super::waits::Wait;
 use crate::terminal::CellMetrics;
 
 // ---- Which row it is -----------------------------------------------------------------------------------------------
@@ -98,6 +101,8 @@ pub(super) struct Room {
 struct Shape {
     /// How many characters the time beside it has. None without one.
     clock: usize,
+    /// How many characters the wait line under it has. None without one.
+    wait: usize,
     /// It ends the band of a sent prompt, which leaves some room below its last line ([`ends_prompt`]).
     ends_prompt: bool,
 }
@@ -199,6 +204,7 @@ impl Geometry {
         let shapes = (0..rows.len())
             .map(|row| Shape {
                 clock: clocks.characters(row),
+                wait: clocks.wait_characters(row),
                 ends_prompt: ends_prompt(rows, row),
             })
             .collect();
@@ -239,8 +245,8 @@ impl Geometry {
     }
 
     /// Start a frame of `window` that draws the tables `grids` in the text size of `metrics`. The times beside the rows
-    /// `changed` have another number of characters in `clocks` than in the last one. Heights that no longer hold are
-    /// forgotten.
+    /// `changed`, or the wait lines under them, have another number of characters in `clocks` than in the last one.
+    /// Heights that no longer hold are forgotten.
     ///
     /// GPUI can lay out a view that it then doesn't place, which would leave that frame's ids behind.
     pub(super) fn begin(
@@ -263,6 +269,7 @@ impl Geometry {
         index.settled &= changed.is_empty();
         for &row in changed {
             index.shapes[row].clock = clocks.characters(row);
+            index.shapes[row].wait = clocks.wait_characters(row);
             index.heights[row] = None;
         }
         let was = std::mem::take(&mut index.tables);
@@ -696,7 +703,19 @@ pub(super) enum Cadence {
     Seconds,
 }
 
-/// The times beside a layout's rows, as far as the rows' heights and the clock that redraws them depend on them.
+/// What the times of a layout's rows depend on besides the rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Moment {
+    pub(super) now: SystemTime,
+    /// The stream is live. Work still open shows no time without one.
+    pub(super) live: bool,
+    /// Lines under prompts may say what those wait for. They can't while something else explains the wait, or nothing
+    /// current is known about it (R-F20D9).
+    pub(super) waits: bool,
+}
+
+/// The times beside a layout's rows and the wait lines under its prompts, as far as the rows' heights and the clock that
+/// redraws them depend on them.
 ///
 /// A time that goes on takes another place in the row only when it gets another number of characters, which is seldom:
 /// an age goes from `9m` to `10m` once. So each row is looked at again only when that is due, and a frame in between
@@ -705,23 +724,30 @@ pub(super) enum Cadence {
 pub(super) struct Clocks {
     /// Every row with a time, with how many characters that had when it was last read.
     shown: BTreeMap<usize, (Timing, usize)>,
+    /// The last row of every prompt without a sign that the agent read it, with how many characters its line had when it
+    /// was last read. At most as many as the host lists.
+    waits: BTreeMap<usize, (Wait, usize)>,
     /// The rows whose number of characters changes next at a time.
     due: BTreeMap<SystemTime, Vec<usize>>,
     cadence: Option<Cadence>,
-    /// When the times were last asked about, and whether the stream was live.
-    at: Option<(SystemTime, bool)>,
+    /// When the times were last asked about.
+    at: Option<Moment>,
 }
 
 impl Clocks {
-    pub(super) fn new(rows: &[Row], now: SystemTime, live: bool) -> Self {
+    pub(super) fn new(rows: &[Row], waits: BTreeMap<usize, Wait>, at: Moment) -> Self {
         let timed = rows.iter().enumerate();
         let mut clocks = Self {
             shown: timed
                 .filter_map(|(row, says)| Some((row, (says.timing?, 0))))
                 .collect(),
+            waits: waits
+                .into_iter()
+                .map(|(row, wait)| (row, (wait, 0)))
+                .collect(),
             ..Self::default()
         };
-        clocks.read(now, live);
+        clocks.read(at);
         clocks
     }
 
@@ -732,25 +758,40 @@ impl Clocks {
             .map_or(0, |(_, characters)| *characters)
     }
 
+    /// How many characters the wait line under `row` has. None if it has none, or none yet.
+    pub(super) fn wait_characters(&self, row: usize) -> usize {
+        self.waits
+            .get(&row)
+            .map_or(0, |(_, characters)| *characters)
+    }
+
+    /// The wait to say under `row`, as the last reading had it.
+    pub(super) fn wait(&self, row: usize) -> Option<String> {
+        let at = self.at.filter(|at| at.waits)?;
+        self.waits.get(&row)?.0.text(at.now)
+    }
+
     /// What has to redraw the view for its times to stay right.
     pub(super) fn cadence(&self) -> Option<Cadence> {
         self.cadence
     }
 
-    /// It is `now`, and the stream is `live` or not: the rows whose times have another number of characters than when
-    /// this was last asked.
+    /// It is `at`: the rows whose times or wait lines have another number of characters than when this was last asked.
     ///
-    /// All of them are read again if the clock was set back, which makes every time younger, or if the stream came or
-    /// went, since work still open shows no time without one.
-    pub(super) fn follow(&mut self, now: SystemTime, live: bool) -> Vec<usize> {
-        if self.at.is_none_or(|(at, was)| now < at || live != was) {
-            return self.read(now, live);
+    /// All of them are read again if the clock was set back, which makes every time younger, if the stream came or went,
+    /// or if wait lines may show now or no longer.
+    pub(super) fn follow(&mut self, at: Moment) -> Vec<usize> {
+        if self
+            .at
+            .is_none_or(|was| at.now < was.now || (at.live, at.waits) != (was.live, was.waits))
+        {
+            return self.read(at);
         }
-        self.at = Some((now, live));
+        self.at = Some(at);
         let mut changed = Vec::new();
-        while let Some(due) = self.due.first_entry().filter(|due| *due.key() <= now) {
+        while let Some(due) = self.due.first_entry().filter(|due| *due.key() <= at.now) {
             for row in due.remove() {
-                changed.extend(self.read_row(row, now, live));
+                changed.extend(self.read_row(row, at));
             }
         }
         if !changed.is_empty() {
@@ -759,35 +800,57 @@ impl Clocks {
         changed
     }
 
-    fn read(&mut self, now: SystemTime, live: bool) -> Vec<usize> {
-        self.at = Some((now, live));
+    fn read(&mut self, at: Moment) -> Vec<usize> {
+        self.at = Some(at);
         self.due.clear();
-        let rows: Vec<usize> = self.shown.keys().copied().collect();
+        let rows: BTreeSet<usize> = self
+            .shown
+            .keys()
+            .chain(self.waits.keys())
+            .copied()
+            .collect();
         let changed = rows
             .into_iter()
-            .filter_map(|row| self.read_row(row, now, live))
+            .filter_map(|row| self.read_row(row, at))
             .collect();
         self.cadence = self.needed();
         changed
     }
 
-    /// Read one row's time, and say so if it has another number of characters now.
-    fn read_row(&mut self, row: usize, now: SystemTime, live: bool) -> Option<usize> {
-        let (timing, characters) = self.shown.get_mut(&row)?;
-        let was = *characters;
-        tally::count(Stage::TimesShown, 1);
-        // Every character of a time is one cell wide.
-        *characters = timing
-            .shown(now, live)
-            .map_or(0, |text| text.chars().count());
-        let changed = *characters != was;
-        if let Some(due) = timing.next_change(now) {
+    /// Read one row's time and wait line, and say so if either has another number of characters now.
+    fn read_row(&mut self, row: usize, at: Moment) -> Option<usize> {
+        // Every character of a time and of our own words is one cell wide.
+        let wide = |text: Option<String>| text.map_or(0, |text| text.chars().count());
+        let mut changed = false;
+        let mut due = None;
+        if let Some((timing, characters)) = self.shown.get_mut(&row) {
+            tally::count(Stage::TimesShown, 1);
+            let was = std::mem::replace(characters, wide(timing.shown(at.now, at.live)));
+            changed |= *characters != was;
+            due = timing.next_change(at.now);
+        }
+        if let Some((wait, characters)) = self.waits.get_mut(&row) {
+            let said = wait.text(at.now).filter(|_| at.waits);
+            let was = std::mem::replace(characters, wide(said));
+            changed |= *characters != was;
+            // Nothing is due while no line may show: that changing reads every row again.
+            let next = wait.next_change(at.now).filter(|_| at.waits);
+            due = due.into_iter().chain(next).min();
+        }
+        if let Some(due) = due {
             self.due.entry(due).or_default().push(row);
         }
         changed.then_some(row)
     }
 
+    /// A wait that is still to show needs the seconds as much as one that counts. Nothing else may be asking for the
+    /// frame that shows it.
     fn needed(&self) -> Option<Cadence> {
+        if let Some(at) = self.at.filter(|at| at.waits)
+            && self.waits.values().any(|(wait, _)| wait.changes(at.now))
+        {
+            return Some(Cadence::Seconds);
+        }
         let mut needed = None;
         for (timing, characters) in self.shown.values() {
             match timing {

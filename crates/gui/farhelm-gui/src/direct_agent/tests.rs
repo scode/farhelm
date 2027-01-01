@@ -77,6 +77,7 @@ mod stopping;
 pub(crate) mod strip;
 mod tables;
 mod undelivered;
+mod waits;
 mod web_menu;
 pub(crate) mod work;
 
@@ -809,13 +810,17 @@ fn cut(snapshot: DirectAgentOutput) -> DirectAgentOutput {
 }
 
 /// Give the fake host's prompts stable IDs counting from first. A test replying to a local send
-/// substitutes the real ID in answering().
+/// substitutes the real ID in answering(). They wait for a new turn, like nearly everything a host holds, since a time
+/// it doesn't give, as after an upgrade. [`for_the_running_turn`] takes that reason away.
 fn queue(texts: &[&str], first: u64) -> Vec<farhelm_proto::direct_agent::QueuedPrompt> {
     texts
         .iter()
         .zip(first..)
         .map(|(text, id)| farhelm_proto::direct_agent::QueuedPrompt {
-            wait: None,
+            wait: Some(farhelm_proto::direct_agent::PromptWait {
+                on: farhelm_proto::direct_agent::WaitsOn::TurnEnd,
+                since_ms: None,
+            }),
             synthetic: false,
             checkpoint_bytes: farhelm_proto::direct_agent::queued_prompt_bytes(
                 text,
@@ -829,6 +834,17 @@ fn queue(texts: &[&str], first: u64) -> Vec<farhelm_proto::direct_agent::QueuedP
             prompt_id: id.to_string(),
         })
         .collect()
+}
+
+/// A queue update whose prompts are for the turn that runs, so that the host gives no reason for their wait.
+fn for_the_running_turn(mut update: DirectAgentOutput) -> DirectAgentOutput {
+    let DirectAgentOutput::QueueUpdated { prompts, .. } = &mut update else {
+        panic!("not a queue update: {update:?}");
+    };
+    for prompt in prompts {
+        prompt.wait = None;
+    }
+    update
 }
 
 /// The supervisor's live queue update listing `texts`, ids counting up from `first`.
@@ -1675,7 +1691,7 @@ fn a_child_permission_leaves_the_main_agent_available(cx: &mut TestAppContext) {
             ));
             assert_eq!(h.read(|view, _| view.bound_for_queue()), [false, true]);
         }
-        h.send_ours(queue_updated(&["continue"], 1));
+        h.send_ours(for_the_running_turn(queue_updated(&["continue"], 1)));
         assert_eq!(h.held(), ["continue"]);
         assert_eq!(h.exposed(&wait), None);
     }

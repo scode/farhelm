@@ -921,3 +921,6 @@ retired: R-89Q4W
   at the end of the conversation, without calling it queued, until Codex adds it.
 - 2026-12-31 (R-F20D9) In the same plan the maintainer chose one line under a prompt that a Claude hook blocked, with
   the hook's reason cut after 300 characters and no way to see the rest. That line stands for the completion row.
+- 2026-12-31 (R-F20D9, R-Q76YA, R-9AFFA) In the same plan the maintainer chose the words under a message, 3 seconds
+  before most of them show and 10 before `Not picked up yet`, and `Waiting for Claude` in place of `Working`. Each goes
+  with its wait and leaves nothing in the conversation.

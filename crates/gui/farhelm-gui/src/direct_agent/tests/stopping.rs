@@ -965,18 +965,24 @@ fn a_slow_take_back_leaves_the_turn_wait_readable() {
     });
 }
 
-/// A new viewer can't tell a steer from a next-turn prompt. Asking for
-/// the message back doesn't supply that missing intent.
+/// A new viewer never saw how the message was sent. The host says what it waits for, so even beside an agent that takes
+/// messages during a turn the line is about this message and not a general policy. Asking for it back changes nothing.
 #[gpui::test]
-fn a_queue_without_intent_explains_only_the_next_turn_policy(cx: &mut TestAppContext) {
+fn a_new_viewer_learns_from_the_host_what_a_queued_message_waits_for(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(holding(steering_turn(), &["next"]));
     h.choose();
-    let policy = "Messages for the next turn wait for this one to end";
-    assert!(h.paints(policy));
+    let words = Some("Waiting for the turn to end");
+    assert_eq!(
+        test_support::label(h.cx, "direct-agent-wait-1").as_deref(),
+        words
+    );
     keys(h.cx, "escape");
     assert_eq!(h.sent(), [retract(1)]);
-    assert!(h.paints(policy));
+    assert_eq!(
+        test_support::label(h.cx, "direct-agent-wait-1").as_deref(),
+        words
+    );
 }
 
 /// A steer can appear in a queue listing before the agent accepts it.
@@ -998,7 +1004,7 @@ fn a_listed_steer_does_not_wait_for_the_next_turn(cx: &mut TestAppContext) {
         )]
     ));
     let id = h.id_of("now");
-    h.send_ours(queue_updated(&["now"], 1));
+    h.send_ours(for_the_running_turn(queue_updated(&["now"], 1)));
     assert_eq!(h.held(), ["now"]);
     assert_eq!(h.exposed(&format!("direct-agent-wait-{id}")), None);
 }

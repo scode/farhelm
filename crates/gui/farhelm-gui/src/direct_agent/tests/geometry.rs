@@ -9,7 +9,7 @@
 
 use std::time::{Duration, UNIX_EPOCH};
 
-use super::super::geometry::Clocks;
+use super::super::geometry::{Clocks, Moment};
 use super::super::tally::Stage;
 use super::rendering::{Fixture, four_columns, reply, work};
 use super::*;
@@ -242,6 +242,48 @@ fn a_time_is_measured_again_when_it_gets_wider() {
     });
 }
 
+/// Why: the line under a waiting prompt is part of the height of the prompt's last row, comes without anything new from
+/// the host and can wrap once its time has another character (R-P2FZ3). A missed one would draw rows over each other. One
+/// measured every second would cost a layout for each tick.
+///
+/// Spec: under one prompt among others a line comes after 10 seconds and counts past a minute. Only that prompt's row
+/// is measured again, when the line comes, when its time goes from `59s` to `1m 0s` and to `1m 10s`, and when the line
+/// goes. No other second measures anything.
+#[test]
+fn a_wait_line_is_measured_when_it_comes_and_gets_wider() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let now = h.pin_timing();
+        let DirectAgentOutput::Snapshot(mut state) = snapshot(
+            vec![
+                user_prompt("before"),
+                echo(&long("waiting"), Some("p".into())),
+                user_prompt("after"),
+            ],
+            turn_one(),
+            Vec::new(),
+        ) else {
+            unreachable!()
+        };
+        state.unread_prompts = vec![farhelm_proto::direct_agent::UnreadPrompt {
+            prompt_id: "p".into(),
+            since_ms: Some(now),
+            reports_reads: true,
+        }];
+        h.attach(DirectAgentOutput::Snapshot(state));
+        let mut learned = Vec::new();
+        for second in 1..=75 {
+            let rows = h.learned(|h| advance(h.cx, Duration::from_secs(1)));
+            if rows > 0 {
+                learned.push((second, rows));
+            }
+        }
+        assert_eq!(learned, [(10, 1), (60, 1), (70, 1)]);
+        let gone = h.learned(|h| h.send(DirectAgentOutput::UnreadUpdated { prompts: vec![] }));
+        assert_eq!(gone, 1);
+    });
+}
+
 /// Why: the viewer's clock can be set back, by a user or by the network, and every age is younger then. If only the times
 /// that are due were read, the others would keep the room of the older age until long after.
 ///
@@ -268,17 +310,21 @@ fn a_clock_set_back_makes_times_narrower(cx: &mut TestAppContext) {
     let [said, call] = timed[..] else {
         panic!("the premise: two rows with a time: {rows:?}");
     };
-    let after = |seconds: u64| UNIX_EPOCH + Duration::from_secs(1000 + seconds);
-    let mut clocks = Clocks::new(&rows, after(600), true);
+    let at = |seconds: u64, live: bool| Moment {
+        now: UNIX_EPOCH + Duration::from_secs(1000 + seconds),
+        live,
+        waits: true,
+    };
+    let mut clocks = Clocks::new(&rows, Default::default(), at(600, true));
     let wide = |clocks: &Clocks| [said, call].map(|row| clocks.characters(row));
     assert_eq!(wide(&clocks), ["10m".len(), "10:00".len()]);
-    assert_eq!(clocks.follow(after(60), true), [said, call]);
+    assert_eq!(clocks.follow(at(60, true)), [said, call]);
     assert_eq!(wide(&clocks), ["1m".len(), "1:00".len()]);
-    assert_eq!(clocks.follow(after(599), true), [0; 0]);
-    assert_eq!(clocks.follow(after(600), true), [said, call]);
-    assert_eq!(clocks.follow(after(601), false), [call]);
+    assert_eq!(clocks.follow(at(599, true)), [0; 0]);
+    assert_eq!(clocks.follow(at(600, true)), [said, call]);
+    assert_eq!(clocks.follow(at(601, false)), [call]);
     assert_eq!(wide(&clocks), ["10m".len(), 0], "no stream, no count");
-    assert_eq!(clocks.follow(after(602), true), [call]);
+    assert_eq!(clocks.follow(at(602, true)), [call]);
 }
 
 /// Why: a snapshot after a reconnect takes the place of everything, and a trim takes the oldest rows away while new ones

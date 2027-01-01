@@ -18,6 +18,8 @@
 //!   two to the screen.
 //! - **Where the rows are** (`geometry`): the height of every row and so its place, kept from frame to frame, and when
 //!   the times beside the rows get wider.
+//! - **What a message waits for** (`waits`): the words, the delays and the times of the lines under waiting messages,
+//!   from what the host said and the time alone.
 //! - **The view** ([`DirectAgentView`], `view`): the stream's owner and the surface itself. It shares the terminal's
 //!   stream client (one state machine over two codecs) and the terminal's stream notices
 //!   ([`crate::terminal::chrome`]), so an outage reads the same on either surface.
@@ -44,6 +46,7 @@ mod table;
 mod tally;
 mod transcript;
 pub(crate) mod view;
+mod waits;
 
 /// A prompt's meaning follows it into the UI session's draft store and history.
 pub(crate) use slash::DraftKind;

@@ -408,7 +408,7 @@ impl Harness<'_> {
     }
 
     /// Set the text size, in points.
-    fn zoom(&mut self, points: u8) {
+    pub(super) fn zoom(&mut self, points: u8) {
         self.cx.update(|_, cx| {
             let now = text_size::current(cx).points();
             text_size::step(points as i8 - now as i8, cx);

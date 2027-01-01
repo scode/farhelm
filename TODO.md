@@ -86,11 +86,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
-- **Show whether the agent has picked up a message.** Say quietly under a message what it still waits for, and say why
-  when a Claude hook blocked it. Match the mock in
-  [Has the agent picked up my message](efforts/direct-agent-experience.md#has-the-agent-picked-up-my-message). Effort:
-  `efforts/direct-agent-experience.md`. Plan: `plans/queue/prompt-pickup-status.md`.
-
 ## Plan follow-ups
 
 - **Show standing credential warnings in Host settings and add connected-only Retry guidance.** Show the host's standing

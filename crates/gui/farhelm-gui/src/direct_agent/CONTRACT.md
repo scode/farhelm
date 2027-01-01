@@ -128,36 +128,36 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   for older saved calls in detail). A turn's start draws no row. Plain replies without work leave no normal footer; a
   normal stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact duration when
   known) unless a prompt comes right after it. Answered asks leave one line, queued/`sending…` rows show host-queued and
-  in-flight prompts. Show the turn or permission-request wait with queued prompts, including on reattach while the wait
-  continues. Only the ready main agent's request counts, even between turns. Omit both explanations during a blocking
-  form or `/clear`. Mark slow take-backs in progress without implying a return or displacing the activity line. A
-  refusal of the user's own input stays below a reply or thought still arriving and never splits it. Update replies and
-  thoughts in place by item ID. An empty replacement withdraws the item from every surface. Startup notices hide on
-  ready/lost, and closed surfaces replace the editor with a calm status line and leave the draft available to copy. On
-  loss say Farhelm can't reconnect and suggest Restart if offered, otherwise Replace. Promise no way back on exit or
-  failed setup. After a reboot show the last known waiting messages with Copy and mark uncertain delivery. While
-  connected, the activity line above the editor shows what became of the user's stop while its turn or manual compaction
-  is outstanding, else a ready agent's waiting request, else its blocking or open form, else `Compacting…` during manual
-  compaction (R-KYVNC), else a turn's current operation, else `Sending` for a prompt on its way to an idle agent, else a
-  setting change or `/clear` unanswered for a second, on one line, with the open turn's time beside its status and a
-  selected tool call's time after five seconds (detail). For an idle, ready agent with none of these it is not drawn,
-  and the lit elbow and an accessible `Ready` say so. Show a pending or unverified pair on the strip. Follow R-QHC43 for
-  its qualifier, keeping the status accessible even where only the pair fits. Lead the permanent ribbon with the known
-  launch agent, after any picked command. Use bold prompt green on dark green for the name, with its decorative mark
-  where available and space permits. Keep the full name accessible once even when hidden. Give Model, Effort and
-  Permissions the same normal terminal foreground and weight and keep supplied spelling. Stack labels above values
-  before cutting the pill and then values. Drop the logo before shortening or hiding the name last (detail). Allow for
-  the estimate sign. Fit context only in spare rule space, dropping its gauge first, then the whole reading (R-3VV6W).
-  Shrink permission details before scrolling options to keep the draft or open form visible. For R-3WY57's reply ages
-  and live and frozen turn, tool, subagent and approval times, use one shared clock at a time and expose values on
-  demand (detail). Pin subagents above the line on a live, open surface. Show the escaped name and any assignment
-  inline, on passive hover and in full to assistive technology. Give these rows no hover help while the surface is inert
-  or a permission request or form waits, and drop a row's help with the row (detail). Show confirmed background work on
-  an otherwise idle agent. An optional form keeps Answer on the line even between turns unless a permission request
-  waits. Each undelivered prompt's warning quotes its start where available, says whether it might have reached the
-  agent and counts the prompt's files. For a lasting refusal (R-48MNQ) the card holds no pulse or spinner handle and
-  draws no spinner even under reduced motion. Inset each work summary and its expanded contents together where space
-  permits. Keep reply bullets aligned and preserve the narrow-pane failure indication.
+  in-flight prompts. Say under a message what it waits for (the main agent's permission request, the turn, the current
+  step or pickup), including on reattach (words and delays in detail). Only the ready main agent's request counts, even
+  between turns. Omit these during a blocking form or `/clear`. Mark slow take-backs in progress without implying a
+  return or displacing the activity line. A refusal of the user's own input stays below a reply or thought still
+  arriving and never splits it. Update replies and thoughts in place by item ID. An empty replacement withdraws the item
+  from every surface. Startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line
+  and leave the draft available to copy. On loss say Farhelm can't reconnect and suggest Restart if offered, otherwise
+  Replace. Promise no way back on exit or failed setup. After a reboot show the last known waiting messages with Copy
+  and mark uncertain delivery. While connected, the activity line above the editor shows what became of the user's stop
+  while its turn or manual compaction is outstanding, else a ready agent's waiting request, else its blocking or open
+  form, else `Compacting…` during manual compaction (R-KYVNC), else a turn's current operation, else `Sending` for a
+  prompt on its way to an idle agent, else a setting change or `/clear` unanswered for a second, on one line, with the
+  open turn's time beside its status and a selected tool call's time after five seconds (detail). For an idle, ready
+  agent with none of these it is not drawn, and the lit elbow and an accessible `Ready` say so. Show a pending or
+  unverified pair on the strip. Follow R-QHC43 for its qualifier, keeping the status accessible even where only the pair
+  fits. Lead the permanent ribbon with the known launch agent, after any picked command. Use bold prompt green on dark
+  green for the name, with its decorative mark where available and space permits. Keep the full name accessible once
+  even when hidden. Give Model, Effort and Permissions the same normal terminal foreground and weight and keep supplied
+  spelling. Stack labels above values before cutting the pill and then values. Drop the logo before shortening or hiding
+  the name last (detail). Allow for the estimate sign. Fit context only in spare rule space, dropping its gauge first,
+  then the whole reading (R-3VV6W). Shrink permission details before scrolling options to keep the draft or open form
+  visible. For R-3WY57's reply ages and live and frozen turn, tool, subagent and approval times, use one shared clock at
+  a time and expose values on demand (detail). Pin subagents above the line on a live, open surface. Show the escaped
+  name and any assignment inline, on passive hover and in full to assistive technology. Give these rows no hover help
+  while the surface is inert or a permission request or form waits, and drop a row's help with the row (detail). Show
+  confirmed background work on an otherwise idle agent. An optional form keeps Answer on the line even between turns
+  unless a permission request waits. Each undelivered prompt's warning quotes its start where available, says whether it
+  might have reached the agent and counts the prompt's files. For a lasting refusal (R-48MNQ) the card holds no pulse or
+  spinner handle and draws no spinner even under reduced motion. Inset each work summary and its expanded contents
+  together where space permits. Keep reply bullets aligned and preserve the narrow-pane failure indication.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: On every platform opening a qualifying web label with a primary click requires full, presented, uncovered
@@ -878,16 +878,23 @@ do they scroll separately (R-7Q1B1).
 Once the user answers a permission request, the ask bar goes and the transcript keeps one line recording the answer. A
 prompt the host holds shows as queued, apart from the prompts already sent, until it goes or is taken back, and one on
 its way shows `sending…` while the outbox holds it for a clear or still awaits its echo, queue listing, refusal or
-settlement on reattach (R-A70GF). The prompt strip counts the queued ones. One the agent accepted for its current step
-keeps the `◌` row at the end without `queued`, isn't counted on the strip and offers no take-back. Show the turn or
-permission-request wait with queued prompts, including on reattach while the wait continues. Show neither explanation
-until the agent is live and ready, or while a blocking form or `/clear` waits. When the main agent awaits permission,
-during or between turns, say below each queued prompt that it is waiting for the user's answer to the permission
-request. A linked subagent's request adds no such line. Mark slow take-backs in progress without implying a return or
-displacing the activity line. If a host reboot leaves their fate unknown, the recovery card shows how many messages the
-app last saw waiting for that session and run, marks delivery unknown and lets the user copy their text. Count files to
-add again and tell the user to copy before Restart or Replace. A complete queue replaces the previous one even when
-empty, including on a new run. Leave out messages already returned by ID. Never resend automatically.
+settlement on reattach (R-A70GF). The prompt strip counts the queued ones.
+
+Say under a message what it waits for, on a second dim line aligned with its text, including on reattach. A queued one
+says `Waiting for the turn to end · 12s` from 3 seconds after the host took it. One the agent accepted for its current
+step keeps the `◌` row at the end without `queued`, isn't counted on the strip and offers no take-back, and says
+`Waiting for the current step · 12s` from 3 seconds. A sent prompt without a sign of a read has the line under its own
+row, outside the tint: `Not picked up yet · 1m 20s` from 10 seconds after its turn started if the agent reports reads,
+else `Sent, can't confirm pickup` from 3 seconds without a time. Leave out an unknown time and then show the words at
+once. The words come from what the host says a prompt waits for, never from the harness. Show none of them until the
+agent is live and ready, or while a blocking form or `/clear` waits. They aren't announced, count as no new line and
+keep the reader's place. When the main agent awaits permission, during or between turns, say below each queued prompt
+and each one accepted for the current step, at once and without a time, that it is waiting for the user's answer to the
+permission request. A linked subagent's request adds no such line. Mark slow take-backs in progress without implying a
+return or displacing the activity line. If a host reboot leaves their fate unknown, the recovery card shows how many
+messages the app last saw waiting for that session and run, marks delivery unknown and lets the user copy their text.
+Count files to add again and tell the user to copy before Restart or Replace. A complete queue replaces the previous one
+even when empty, including on a new run. Leave out messages already returned by ID. Never resend automatically.
 
 The warning for an undelivered prompt quotes its start where available, says whether the agent may have got it and
 counts the prompt's files. If several prompts come back together the conversation also shows their total and the total
@@ -938,7 +945,8 @@ manual compaction can appear without a running turn.
 - Show `Thinking` only while a thought is the open turn's newest activity. A reply, gap or later tool event, including
   an update or finish applied in place to an earlier row, ends that indication. Plan updates and ordinary notices don't
   interrupt a thought.
-- With only the open turn known, show `Working` alone.
+- With only the open turn known, show `Working` alone. While the open turn's prompt has no sign of a read from an agent
+  that reports reads, `Waiting for` and the agent's name on the strip stand in for `Working`.
 
 Draw a running turn's line from the left edge as status, turn time, action, tool time, `(+N more)` and `· plan n/m`,
 with `Working` before every action: `⠴ Working (1m 38s) · run cargo test (38s) (+2 more) · plan 3/7`. While a request
@@ -953,10 +961,11 @@ largest text size. First end a long action with `…`, keeping its first few let
 that isn't enough, give up in this order:
 
 1. Shorten the status beside the turn's time: drop `Working` (`⠹ (1m 5s) · run …`), or shorten the request to
-   `◆ Waiting · turn 1m 42s`. Keep the words when the turn's time is unknown, or the line would start with a stray
-   separator. A turn still running after a stop and an unanswered change have short words of their own, used with or
-   without a time: `Restart ends it` or `Stop ends it` for the turn, and for the change `Setting unconfirmed`,
-   `New conversation…`, or `Restart if stuck` or `Stop if stuck` where the line names the way out.
+   `◆ Waiting · turn 1m 42s`. `Waiting for Claude` becomes `Waiting`. Keep the words when the turn's time is unknown, or
+   the line would start with a stray separator. A turn still running after a stop and an unanswered change have short
+   words of their own, used with or without a time: `Restart ends it` or `Stop ends it` for the turn, and for the change
+   `Setting unconfirmed`, `New conversation…`, or `Restart if stuck` or `Stop if stuck` where the line names the way
+   out.
 2. Leave out the tool time.
 3. Reduce the line's text size in whole points, down to the smallest supported.
 
@@ -989,9 +998,10 @@ A cancelled, refused, limited or failed turn always leaves one, in its own words
 so it never counts as a new line (R-Q76YA). Show each tool's time on its drawer, including inside an expanded
 exploration group, which has no timer. The ask bar shows `waiting` with the time since the request and the one-line
 answer or withdrawal shows `waited` with the frozen duration. Use R-3WY57's compact spans on work groups and
-`Turn complete`, its unpadded units for both times on the activity line, and `m:ss` or `h:mm:ss` everywhere else. Apply
-R-3WY57's omissions for unavailable times, backwards endpoints, lost continuity and calls first seen complete. A trim
-matters only if it costs a needed observation. Ticks leave the highlighted answer and the 400 ms guard alone (R-K1HWE).
+`Turn complete`, its unpadded units for both times on the activity line and for a message's wait, and `m:ss` or
+`h:mm:ss` everywhere else. Apply R-3WY57's omissions for unavailable times, backwards endpoints, lost continuity and
+calls first seen complete. A trim matters only if it costs a needed observation. Ticks leave the highlighted answer and
+the 400 ms guard alone (R-K1HWE).
 
 Pin the supervisor's current subagents above the activity line, even between turns, only on a live, open surface. Show
 up to three in the supplied order with state and escaped name and assignment, a count of any others and a warning when
@@ -1006,21 +1016,22 @@ failed rows have no running clock. The host's background count includes work wit
 incomplete coverage implies work.
 
 Hold one `ticker::Clock` for the view (R-6JJR1, R-S3PJN). Use `every_second` while showing any running count (a
-listening dictation's included, R-EF4P7) and while a pending change or a stop waits to show or to change its line or a
-live take-back waits to show progress, refreshing reply ages with it. A dated call on the activity line needs it from
-its start, before its time shows: with the turn uncertain, the work folded and motion reduced, nothing else draws the
-frame that first shows it. An unknown start doesn't. Otherwise use the 30-second `clock` while showing ages. Count
-running turns, tools and approval waits only while the stream is live, since the view can't learn of their end
-otherwise. Reply ages go on. Hold neither clock for frozen durations alone, once retired, or while the surface is hidden
-or parked. Give each time an accessible label with its kind and current value, including the exact local time alongside
-a reply age. On the activity line those are `Turn elapsed 1m 5s` and `Current tool elapsed 6s`, apart from the line's
-own name. Keep ticks out of live announcements (R-R6TZG).
+listening dictation's and a message's wait included, R-EF4P7), while a wait is still to show, and while a pending change
+or a stop waits to show or to change its line or a live take-back waits to show progress, refreshing reply ages with it.
+A dated call on the activity line needs it from its start, before its time shows: with the turn uncertain, the work
+folded and motion reduced, nothing else draws the frame that first shows it. An unknown start doesn't. Otherwise use the
+30-second `clock` while showing ages. Count running turns, tools and approval waits only while the stream is live, since
+the view can't learn of their end otherwise. Reply ages go on. Hold neither clock for frozen durations alone, once
+retired, or while the surface is hidden or parked. Give each time an accessible label with its kind and current value,
+including the exact local time alongside a reply age. On the activity line those are `Turn elapsed 1m 5s` and
+`Current tool elapsed 6s`, apart from the line's own name. Keep ticks out of live announcements (R-R6TZG).
 
 The activity line's dots step with the shared running pulse, four a second. Hold its handle only while the line of a
-live, drawn and not inert surface shows work (including background work), shows `Sending`, or says that the agent is
-stopping (not once it says that it still runs). The reconnect card holds its spinner instead, never both at once. Drop
-either while the window is inactive. Under reduced motion draw a static `●` in place of animation. For a lasting refusal
-(R-48MNQ) the card holds neither handle and draws no spinner even under reduced motion.
+live, drawn and not inert surface shows work (including background work), waits for the agent to pick a prompt up, shows
+`Sending`, or says that the agent is stopping (not once it says that it still runs). The reconnect card holds its
+spinner instead, never both at once. Drop either while the window is inactive. Under reduced motion draw a static `●` in
+place of animation. For a lasting refusal (R-48MNQ) the card holds neither handle and draws no spinner even under
+reduced motion.
 
 Why four: that is the step of the sidebar's running pulse, so the pane is not redrawn any more often for its own dots.
 It also bounds the cost of redrawing a pane that draws every row, as it does while assistive technology is active.
@@ -1077,7 +1088,16 @@ the answers joined with `·` for several, or `Question declined`, `Question dism
 `Question withdrawn, no answer sent` with the question. Opened, it lists every field with all of its options, what was
 sent and what was skipped, and for a form nobody answered only its message.
 
-enforced_by: test:tests/accepted.rs::an_accepted_steer_waits_below_without_being_queued,
+enforced_by: test:tests/waits.rs::a_listed_message_says_what_it_waits_for_after_three_seconds,
+test:tests/waits.rs::a_prompt_claude_has_not_read_says_so_until_it_does,
+test:tests/waits.rs::each_unconfirmed_message_has_its_own_line,
+test:tests/waits.rs::a_permission_request_takes_the_lines_place_while_it_waits,
+test:tests/waits.rs::waiting_for_the_agent_gives_way_to_all_that_says_more,
+test:tests/waits.rs::no_line_shows_while_something_else_holds_everything,
+test:tests/waits.rs::a_selection_never_takes_the_line, test:tests/waits.rs::reduced_motion_keeps_the_words_and_the_time,
+test:tests/waits.rs::the_lines_fit_a_narrow_pane_and_large_text,
+test:waits.rs::a_wait_shows_its_words_from_its_delay_on, test:waits.rs::only_a_counting_wait_keeps_the_clock,
+test:tests/accepted.rs::an_accepted_steer_waits_below_without_being_queued,
 test:transcript/work.rs::a_blocked_prompt_leaves_only_its_warning,
 test:tests/strip.rs::context_uses_only_the_space_left_on_the_strip,
 test:tests/work.rs::a_running_command_previews_the_latest_output_until_it_succeeds,

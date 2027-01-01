@@ -5066,3 +5066,9 @@ retired: R-QKS1Y
 - 2026-12-31 (R-P2FZ3) In plan `prompt-pickup-status` the maintainer chose to say in the conversation when a Claude hook
   blocked a prompt, with the hook's reason. Until then such a prompt just went nowhere. The maintainer accepted that a
   reason is cut after 300 characters with no way to see the rest.
+- 2026-12-31 (R-ATSYP, R-P2FZ3, R-3WY57) In plan `prompt-pickup-status` the maintainer settled the words under a message
+  and when each goes: `Waiting for the current step` until Codex adds it, `Waiting for the turn to end` until the turn
+  ends, `Not picked up yet` until Claude shows a sign of reading it, and `Sent, can't confirm pickup` until later output
+  from Antigravity proves the read. They start after 3 seconds, `Not picked up yet` after 10, so an ordinary send shows
+  nothing. The maintainer dropped the warning that Farhelm added to the conversation after a minute, since a slow start
+  isn't a failure. The maintainer also chose `Waiting for Claude` on the activity line until that sign.

@@ -191,12 +191,6 @@ impl<T> Entry<T> {
         self.take_back?.1
     }
 
-    /// Only an original submission gives us a destination here. Escape can
-    /// also create an entry from the listing alone (R-6A50T).
-    pub(super) fn queued_start(&self) -> bool {
-        self.accepted.is_some() && self.steer_turn.is_none()
-    }
-
     /// Keep the copy until the host saves the take-back, even if the original send is already safe.
     /// A snapshot ends the request either way. Escape can ask again on the new attachment.
     fn keep_after_save(&mut self, snapshot: bool) -> bool {

@@ -325,6 +325,10 @@
 //! nothing in it can be selected, copied or counted. Every new line moves the earlier ones up with no scrolling to show
 //! for it, which matters to whoever keeps something under the pointer ([`Geometry::take_moved`]).
 //!
+//! A message that waits for something says so on a dim line of its own ([`super::waits`]). Under a prompt of the
+//! conversation that line is part of the height of the prompt's last row but not of the row, so it is never selected or
+//! copied and is no new output.
+//!
 //! The prompt area below it starts with the host's current subagents, when known. These can outlive a reply or
 //! even a turn. Below them the activity line (R-P2FZ3) shows the agent's state with the open turn's
 //! elapsed time right beside it, then the current operation and plan. A tool call that has been open for a while shows
@@ -433,6 +437,7 @@ use super::outbox::{Outbox, TakeBack};
 use farhelm_proto::direct_agent::{
     PromptEntry, Undelivered as UndeliveredPrompt, check_prompt_record,
 };
+use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -450,8 +455,8 @@ use farhelm_proto::direct_agent::{
     DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentError,
     DirectAgentInput, DirectAgentOutput, DirectAgentPhase, IfWaiting, MidTurnBehavior, NoticeKind,
     PendingChange, PendingKind, PermissionOption, PermissionOptionKind, PermissionRequest,
-    PromptIntent, PromptRecording, QueuedPrompt, StopReason, StopTarget, clear_refused,
-    diff_common_lines, queued_prompt_bytes_with_intent,
+    PromptIntent, PromptRecording, QueuedPrompt, StopReason, StopTarget, UnreadPrompt,
+    clear_refused, diff_common_lines, queued_prompt_bytes_with_intent,
 };
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::launch::LaunchHarness;
@@ -468,7 +473,7 @@ use gpui::{
 
 use super::columns::{PADDING, SLACK};
 use super::geometry::{
-    Cadence, Clocks, Geometry, Look, Piece, Reach, Room, RowIdentity, ends_prompt,
+    Cadence, Clocks, Geometry, Look, Moment, Piece, Reach, Room, RowIdentity, ends_prompt,
 };
 use super::grid::{Face, Grid, JumpButton, PINNED, RAIL, TableBlock, Tables};
 use super::links::{self, LinkTarget, RowLinks, TranscriptLinks};
@@ -480,6 +485,7 @@ use super::transcript::{
     Block, Layout, Mark, Operation, RecallPrompt, Row, RowStat, RowText, Span, Summary, TableRows,
     Timing, Tone, Transcript, detail_rows, layout_lines, tool_word,
 };
+use super::waits::Wait;
 use crate::actions::{self, THIS_PLATFORM};
 use crate::assets::TERMINAL_FONT;
 use crate::components::{
@@ -621,6 +627,9 @@ enum ActivityStatus {
     /// It still hasn't after [`STOP_OVERDUE_AFTER`]. The line then names the way out ([`Exit`]).
     StillRunning(Exit),
     Working,
+    /// The turn's prompt went to this agent, which would say that it read it and hasn't (R-F20D9). Work as far as
+    /// motion and color go: it stands in for [`Self::Working`], which would claim more than is known.
+    PickingUp(&'static str),
     /// A permission request is waiting, inside a turn or between turns (R-S4ME6), or a blocking form is minimized.
     Waiting,
     /// An open form that is one screen, one with several steps, and its review before it goes out.
@@ -643,8 +652,9 @@ enum Exit {
 
 impl ActivityStatus {
     /// The status in full, which is also how assistive technology always hears it.
-    fn words(self) -> &'static str {
-        match self {
+    fn words(self) -> Cow<'static, str> {
+        Cow::Borrowed(match self {
+            Self::PickingUp(agent) => return Cow::Owned(format!("Waiting for {agent}")),
             Self::State(words) => words,
             Self::Working => "Working",
             Self::Waiting => "Waiting for your answer",
@@ -658,7 +668,7 @@ impl ActivityStatus {
             Self::Opening(None) => "Starting a new conversation",
             Self::Opening(Some(Exit::Restart)) => "Starting a new conversation · Restart if stuck",
             Self::Opening(Some(Exit::Stop)) => "Starting a new conversation · Stop if stuck",
-        }
+        })
     }
 
     /// What is left of the words in a pane too narrow for all of them. The spinner and the turn's time say `Working` by
@@ -675,7 +685,7 @@ impl ActivityStatus {
             Self::Unconfirmed => "Setting unconfirmed",
             Self::Opening(None) => "New conversation…",
             Self::Working => "",
-            Self::Waiting => "Waiting",
+            Self::Waiting | Self::PickingUp(_) => "Waiting",
             Self::Question => "Question",
             Self::Questions => "Questions",
             Self::Review => "Review",
@@ -689,10 +699,25 @@ impl ActivityStatus {
             Self::State(_)
             | Self::Stopping
             | Self::Working
+            | Self::PickingUp(_)
             | Self::Waiting
             | Self::Question
             | Self::Questions
             | Self::Review => false,
+        }
+    }
+
+    /// Whether the agent needs an answer from the user, which the steady `◆` and its color say.
+    fn asks(self) -> bool {
+        match self {
+            Self::Waiting | Self::Question | Self::Questions | Self::Review => true,
+            Self::State(_)
+            | Self::Stopping
+            | Self::StillRunning(_)
+            | Self::Working
+            | Self::PickingUp(_)
+            | Self::Unconfirmed
+            | Self::Opening(_) => false,
         }
     }
 
@@ -817,6 +842,7 @@ impl PinnedTime {
                 after: "",
             },
             ActivityStatus::Working
+            | ActivityStatus::PickingUp(_)
             | ActivityStatus::State(_)
             | ActivityStatus::Unconfirmed
             | ActivityStatus::Opening(_) => Self::beside(span),
@@ -893,14 +919,14 @@ struct ActivityForm {
 impl ActivityParts {
     fn status_text(&self, short: bool) -> String {
         let words = if short {
-            self.status.short_words()
+            Cow::Borrowed(self.status.short_words())
         } else {
             self.status.words()
         };
         match self.glyph {
             Some(glyph) if words.is_empty() => glyph.to_owned(),
             Some(glyph) => format!("{glyph} {words}"),
-            None => words.to_owned(),
+            None => words.into_owned(),
         }
     }
 
@@ -1536,6 +1562,9 @@ pub(crate) const SENDING_ID: &str = "direct-agent-sending";
 pub(crate) const HELD_ID: &str = "direct-agent-held";
 /// A steer the agent accepted, drawn where it waits but never as queued (R-F20D9).
 pub(crate) const ACCEPTED_ID: &str = "direct-agent-accepted";
+/// The line under a prompt of the conversation that says what it waits for. The ID of the prompt's row is appended, since
+/// several prompts can have a line.
+pub(crate) const PICKUP_ID: &str = "direct-agent-pickup";
 pub(crate) const TRANSCRIPT_STOP_ID: &str = "direct-agent-transcript-stop";
 pub(crate) const SKIPPED_ID: &str = "direct-agent-skipped-conversation";
 pub(crate) const SKIPPED_ROW_ID: &str = "direct-agent-skipped-conversation-row";
@@ -2310,7 +2339,7 @@ struct RowCache {
     revealed: BTreeMap<RowIdentity, Vec<LinkTarget>>,
     /// The tables among `rows`.
     tables: Vec<TableRows>,
-    /// The times beside `rows`.
+    /// The times beside `rows` and the wait lines under its prompts.
     clocks: Clocks,
     /// One row is a delimiter that may still go away ([`super::transcript::Layout::pending`]).
     pending: bool,
@@ -2331,6 +2360,25 @@ impl RowCache {
                 RowIdentity::of(row) == menu.row && sentence.targets.contains(&menu.target)
             })
     }
+}
+
+/// The last row of each prompt in `unread`, which is keyed by the prompt's occurrence, with what it waits for. Lines of
+/// the prompt's text, its files and an open recording all carry that occurrence, so the wait goes under all of them.
+fn wait_rows(rows: &[Row], unread: &HashMap<u64, &UnreadPrompt>) -> BTreeMap<usize, Wait> {
+    let mut waits = BTreeMap::new();
+    let mut seen = HashSet::new();
+    for (index, row) in rows.iter().enumerate().rev() {
+        if seen.len() == unread.len() {
+            break;
+        }
+        if let Some((occurrence, _)) = row.source
+            && let Some(prompt) = unread.get(&occurrence)
+            && seen.insert(occurrence)
+        {
+            waits.insert(index, Wait::unread(prompt));
+        }
+    }
+    waits
 }
 
 /// A menu belongs to a particular label in this session's live transcript. The row can move,
@@ -9634,7 +9682,8 @@ impl DirectAgentView {
         // Move only surviving occurrences across. A trim can move an unchanged line to a new
         // index, and a streaming edit can leave its source in place but change the target.
         let mut revealed = BTreeMap::new();
-        let clocks = Clocks::new(&rows, self.drawn_at, self.is_live());
+        let waits = wait_rows(&rows, &self.transcript.unread_occurrences());
+        let clocks = Clocks::new(&rows, waits, self.moment());
         let unchanged = self.geometry.follow(&old_rows, &rows, &clocks);
         let mut old_sentences = old_sentences.into_iter().map(Some).collect::<Vec<_>>();
         let sentences: Vec<RowSentence> = rows
@@ -9861,7 +9910,7 @@ pub(crate) fn elapsed(started_at_ms: u64, now: SystemTime) -> Option<String> {
 
 /// The span behind [`elapsed`], with its rules for clocks that disagree or say nothing. The pinned activity line spells
 /// the same span its own way ([`pinned_elapsed`]) and compares it with a threshold.
-fn elapsed_duration(started_at_ms: u64, now: SystemTime) -> Option<Duration> {
+pub(super) fn elapsed_duration(started_at_ms: u64, now: SystemTime) -> Option<Duration> {
     let now = now.duration_since(UNIX_EPOCH).ok()?;
     if started_at_ms == 0 || now.is_zero() {
         return None;
@@ -9872,9 +9921,10 @@ fn elapsed_duration(started_at_ms: u64, now: SystemTime) -> Option<Duration> {
 /// A live time as the pinned activity line spells it, in whole seconds rounded down: `59s`, `1m 5s`, `1h 0m 5s`,
 /// `25h 0m 0s` (R-3WY57). Nothing is padded and the smaller units stay, so a reading never loses its seconds.
 ///
-/// This is for that one line. Drawers and approval waits keep [`crate::components::elapsed_clock`], and settled work
+/// This is for that one line and for how long a message waits ([`super::waits`]), which can stand right above it
+/// counting the same turn. Drawers and approval waits keep [`crate::components::elapsed_clock`], and settled work
 /// keeps its padded compact spans.
-fn pinned_elapsed(span: Duration) -> String {
+pub(super) fn pinned_elapsed(span: Duration) -> String {
     let seconds = span.as_secs();
     let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     if hours > 0 {
@@ -12332,9 +12382,16 @@ impl DirectAgentView {
                 })
             }
             Operation::Thinking => Some(words().text("Thinking")),
-            Operation::Working => None,
+            Operation::Working => {
+                if self.transcript.awaits_pickup() {
+                    // The strip's short name. A session row that isn't listed yet has none.
+                    let agent = self.agent.short_name().unwrap_or("the agent");
+                    status = ActivityStatus::PickingUp(agent);
+                }
+                None
+            }
         };
-        let waiting = status != ActivityStatus::Working;
+        let waiting = status.asks();
         ActivityLine {
             glyph: Some(if waiting { "◆" } else { STILL_MARK }),
             // A view retired mid-turn keeps the turn's words but will never hear how it ended.
@@ -13718,38 +13775,76 @@ impl DirectAgentView {
             .into_any_element()
     }
 
-    /// Explain the permission wait before checking for an open turn (R-ACCKR).
-    /// After an answer the same row may still need to explain a turn wait.
-    /// A held prompt can outlast the attachment that asked the turn to stop.
-    /// Use the open turn even for Split (R-7SXR6) or after lost timing
-    /// (R-MG4R6). Neither tells us whether Stop succeeded.
-    fn turn_wait(&self, entry: Option<&super::outbox::Entry<Message>>) -> Option<&'static str> {
-        if !self.is_live()
-            || !self.ready()
-            || self.blocking_question()
-            || self.outbox.borrow().opening()
-            || self
+    /// Whether a line may say what a message waits for (R-F20D9). Without a live, ready agent what the host last said
+    /// may no longer hold. A blocking form or a `/clear` is what everything waits for then, and says so itself.
+    fn waits_show(&self) -> bool {
+        self.is_live()
+            && self.ready()
+            && !self.blocking_question()
+            && !self.outbox.borrow().opening()
+            && !self
                 .unanswered
                 .as_ref()
                 .is_some_and(|u| matches!(u.change.kind, PendingKind::Clear { .. }))
-        {
+    }
+
+    /// What this frame's times and wait lines are read at.
+    fn moment(&self) -> Moment {
+        Moment {
+            now: self.drawn_at,
+            live: self.is_live(),
+            waits: self.waits_show(),
+        }
+    }
+
+    /// What a message the host lists waits for, if it is time to say so.
+    /// Explain the permission wait before checking for an open turn (R-ACCKR): it holds every listed message, whatever
+    /// else the host says of it, and comes at once and without a time because the user can end it. After an answer the
+    /// same row may still need to explain another wait.
+    ///
+    /// The host's listing after a turn's end can come a moment later than the end. Without an open turn its reasons are
+    /// already out of date.
+    fn listed_wait(&self, listed: &QueuedPrompt) -> Option<String> {
+        if !self.waits_show() {
             return None;
         }
         if self.transcript.root_permission_waits() {
-            return Some("Waiting for your answer to the permission request");
+            return Some("Waiting for your answer to the permission request".into());
         }
         self.transcript.turn()?;
-        let wait = "Waiting for the turn to end";
-        match self.transcript.meta().mid_turn_behavior {
-            MidTurnBehavior::Wait | MidTurnBehavior::Split => Some(wait),
-            // Under R-H7VBZ, queue position can't tell us the destination.
-            // A local take-back entry doesn't supply it either.
-            MidTurnBehavior::Steer => match entry {
-                Some(e) if e.steer_turn.is_some() => None,
-                Some(e) if e.queued_start() => Some(wait),
-                _ => Some("Messages for the next turn wait for this one to end"),
-            },
-        }
+        Wait::listed(listed)?.text(self.drawn_at)
+    }
+
+    /// Whether a line under a listed message counts or is still to show, for which this needs a frame every second. The
+    /// lines under rows of the conversation are the row clocks' ([`Clocks`]).
+    fn listed_waits_change(&self) -> bool {
+        self.waits_show()
+            && !self.transcript.root_permission_waits()
+            && self.transcript.turn().is_some()
+            && self
+                .transcript
+                .listed()
+                .filter_map(Wait::listed)
+                .any(|wait| wait.changes(self.drawn_at))
+    }
+
+    /// The line under a prompt of the conversation that says what it waits for. It stands outside the prompt's tint and
+    /// outside what a press selects, since it is the app's status and no part of the message (R-NZ6AQ). A plain label:
+    /// it can be read on demand, and nothing announces it as it counts (R-R6TZG).
+    fn wait_line(&self, row: &Row, words: String) -> gpui::Div {
+        div()
+            .flex()
+            .w_full()
+            .px(px(PANE_PADDING))
+            .pt(px(5.))
+            .text_color(tone_color(Tone::Dim))
+            .child(div().flex_none().w(self.gutter()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(HostSentence::new(row_id(PICKUP_ID, row)).text(words)),
+            )
     }
 
     /// Use the same deadline whether the host still lists the prompt or
@@ -13768,11 +13863,10 @@ impl DirectAgentView {
         &self,
         id: &str,
         entry: Option<&super::outbox::Entry<Message>>,
-        queued: bool,
+        waiting: Option<String>,
         prompt: AnyElement,
     ) -> AnyElement {
         let taking_back = entry.is_some_and(|entry| self.slow_take_back(entry));
-        let waiting = if queued { self.turn_wait(entry) } else { None };
         if waiting.is_none() && !taking_back {
             return prompt;
         }
@@ -13822,7 +13916,7 @@ impl DirectAgentView {
                     self.waiting_status(
                         &listed.prompt_id,
                         entry,
-                        !listed.accepted(),
+                        self.listed_wait(listed),
                         self.waiting_prompt(
                             ElementId::Name(format!("{prefix}-{}", listed.prompt_id).into()),
                             suffix,
@@ -13866,7 +13960,7 @@ impl DirectAgentView {
                     self.waiting_status(
                         &entry.id,
                         Some(entry),
-                        false,
+                        None,
                         self.waiting_prompt(
                             ElementId::Name(format!("{prefix}-{}", entry.id).into()),
                             suffix,
@@ -14728,9 +14822,12 @@ impl Render for DirectAgentView {
             .and_then(|ask| ask.requested_at_ms)
             .and_then(|ms| self.running_for(ms));
         let (pins, pin_room, child_clock) = self.pinned_subagents(window, cx);
-        let mut cadence =
-            (activity.counts() || wait.is_some() || child_clock || self.line_waits_on_the_clock())
-                .then_some(Cadence::Seconds);
+        let mut cadence = (activity.counts()
+            || wait.is_some()
+            || child_clock
+            || self.line_waits_on_the_clock()
+            || self.listed_waits_change())
+        .then_some(Cadence::Seconds);
         // As `Transcript::counted_rows` counts them.
         let row_count = self
             .cache
@@ -14756,9 +14853,9 @@ impl Render for DirectAgentView {
             .text_size(self.secondary_size())
         });
         let grids = self.table_grids(window, cx);
-        let live = self.is_live();
+        let moment = self.moment();
         if let Some(cache) = &mut self.cache {
-            let changed = cache.clocks.follow(self.drawn_at, live);
+            let changed = cache.clocks.follow(moment);
             self.geometry
                 .begin(window, self.metrics, &grids, &cache.clocks, &changed);
             cadence = cadence.max(cache.clocks.cadence());
@@ -14785,6 +14882,15 @@ impl Render for DirectAgentView {
                     let timing = self.row_time(row, zone, window, cx);
                     let sentence = &cache.sentences[index];
                     let (child, links) = self.row(index, row, sentence, timing, window, cx);
+                    // Part of the row's measured height, so it scrolls and goes away with the prompt.
+                    let child = match cache.clocks.wait(index) {
+                        Some(words) => div()
+                            .w_full()
+                            .child(child)
+                            .child(self.wait_line(row, words))
+                            .into_any_element(),
+                        None => child,
+                    };
                     rows.push(self.placed(index, child));
                     row_links.extend(links.map(|links| (index, (RowIdentity::of(row), links))));
                 }

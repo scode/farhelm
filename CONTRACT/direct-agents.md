@@ -30,31 +30,32 @@ in notifications-alerts.
   than the pane standing right above the prompt with the spare space above it (gone once it fills the pane, detail), a
   2-cell status gutter, each sent prompt on a full-width tinted band, collapsible tool, thought and recording rows
   (R-MQKCY) that take one line while folded, and one activity line pinned above the prompt showing the agent's state
-  with the open turn's elapsed time beside it (labeled `turn` while waiting), the current operation, the selected
-  unfinished tool call's elapsed time beside its title after five seconds, and plan progress (`plan n/m`), and gone
-  while a ready agent is idle (R-0STE1). Once the conversation overflows, offer a scrollbar and a button to the newest
-  rows, and hold the reader's place during selection (detail). Show reasoning from Codex and Claude only as summaries
-  they supply. Pin live subagents above the activity line, with an overflow count. Claude's rows can include reported
-  progress. Name Codex's by task path when available, without one leading `/root/` and keeping nested names. Hover shows
-  a row's name and any known assignment or progress, except while a request or form waits. Between turns show work
-  continuing in the background without a turn clock. A rounded elbow, green once the agent is ready, joins the draft to
-  the settings on the editor's top edge (R-QHC43), and the caret is a steady green block (detail). The activity line's
-  spinner moves while the agent works or is stopping, or a prompt is on its way to an idle agent, and a steady mark
-  stands in while the line says that a request or a form waits, once a turn runs on after a stop, and while a setting
-  change or `/clear` goes unanswered (when nothing moves is in detail). Each uninterrupted stretch of thoughts and tool
-  calls in a turn folds into one initially closed work-group row; inside an open work group, consecutive successful
-  reads and searches fold together. Manual folds stay put for retained thoughts, calls, outer and inner groups, and
-  recordings, even after a group loses its first members on reattach. Replies and thoughts keep their identity through
-  corrections. A steer closes the work group and leaves the turn open. A turn starts without a divider. On a normal end,
-  when the turn duration is known, a single uncut work group settles to `Worked for <compact duration>` and split or
-  cut-start work shows `Turn <compact duration>` on the last group (otherwise counts or `Thinking details` remain); a
-  plain reply with no work leaves no completion row, and a normal stop known to have had neither work nor reply leaves a
-  quiet `Turn complete` row (with compact duration when known, e.g. `Turn complete · 4s`) unless a prompt comes right
-  after it. Manual compaction leaves no turn row (R-KYVNC). An overtaken turn leaves no completion row, keeps neutral
-  counts (or `Thinking details`) with no duration, keeps tools still running from it active rather than `unfinished`,
-  and updates them in place as results arrive, across reconnects too. A prompt that a Claude hook blocked says so with
-  the hook's reason and leaves no completion row. Cancelled, refused, limited or failed turns and a lost connection say
-  what happened.
+  with the open turn's elapsed time beside it (labeled `turn` while a request or a form waits), the current operation,
+  the selected unfinished tool call's elapsed time beside its title after five seconds, and plan progress (`plan n/m`),
+  and gone while a ready agent is idle (R-0STE1). Once the conversation overflows, offer a scrollbar and a button to the
+  newest rows, and hold the reader's place during selection (detail). Show reasoning from Codex and Claude only as
+  summaries they supply. Pin live subagents above the activity line, with an overflow count. Claude's rows can include
+  reported progress. Name Codex's by task path when available, without one leading `/root/` and keeping nested names.
+  Hover shows a row's name and any known assignment or progress, except while a request or form waits. Between turns
+  show work continuing in the background without a turn clock. A rounded elbow, green once the agent is ready, joins the
+  draft to the settings on the editor's top edge (R-QHC43), and the caret is a steady green block (detail). The activity
+  line's spinner moves while the agent works, hasn't picked a prompt up yet or is stopping, or a prompt is on its way to
+  an idle agent, and a steady mark stands in while the line says that a request or a form waits, once a turn runs on
+  after a stop, and while a setting change or `/clear` goes unanswered (when nothing moves is in detail). Each
+  uninterrupted stretch of thoughts and tool calls in a turn folds into one initially closed work-group row; inside an
+  open work group, consecutive successful reads and searches fold together. Manual folds stay put for retained thoughts,
+  calls, outer and inner groups, and recordings, even after a group loses its first members on reattach. Replies and
+  thoughts keep their identity through corrections. A steer closes the work group and leaves the turn open. Say quietly
+  under a message what it still waits for, and until Claude picks a prompt up say so in place of `Working` (detail). A
+  turn starts without a divider. On a normal end, when the turn duration is known, a single uncut work group settles to
+  `Worked for <compact duration>` and split or cut-start work shows `Turn <compact duration>` on the last group
+  (otherwise counts or `Thinking details` remain); a plain reply with no work leaves no completion row, and a normal
+  stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact duration when known,
+  e.g. `Turn complete · 4s`) unless a prompt comes right after it. Manual compaction leaves no turn row (R-KYVNC). An
+  overtaken turn leaves no completion row, keeps neutral counts (or `Thinking details`) with no duration, keeps tools
+  still running from it active rather than `unfinished`, and updates them in place as results arrive, across reconnects
+  too. A prompt that a Claude hook blocked says so with the hook's reason and leaves no completion row. Cancelled,
+  refused, limited or failed turns and a lost connection say what happened.
 - R-Z2PG9: Withhold the whole Codex (Farhelm) answer, questions included, for `hide`, `block` or an unrecognized
   moderation directive. Show it only for version 1 `show`, absent moderation metadata or an explicit report of no
   moderation without a directive. Withdraw any preview in the same update, including from copy, search and assistive
@@ -72,12 +73,12 @@ in notifications-alerts.
   `1m 00s`, `1m 03s`, `1h 02m`) for frozen turn durations on settled work-group headers (`Worked for …`, `Turn …`) and
   quiet empty-turn completion rows (`Turn complete · …`), whole seconds rounded down in unpadded units with none dropped
   (`0s`, `59s`, `1m 5s`, `1h 0m 0s`, `25h 0m 0s`) for the pinned activity line's turn time and its tool call time, which
-  shows from 6 seconds, and `m:ss` or `h:mm:ss` for tool drawers, approval waits, and abnormal stop rows. Outer work
-  groups carry the turn's frozen elapsed time (never summed tool time); inner exploration groups have no group timer and
-  expanded drawers show each tool's own time. Expose current values and exact reply times on demand to assistive
-  technology without announcing each tick. Omit the turn span of an overtaken turn, and spans with lost continuity,
-  unavailable starts, inverted completion times or tools first seen complete. Trimming a row alone never invalidates a
-  retained start. Clock skew and unusable clocks are covered in detail.
+  shows from 6 seconds, and for a message's wait, and `m:ss` or `h:mm:ss` for tool drawers, approval waits, and abnormal
+  stop rows. Outer work groups carry the turn's frozen elapsed time (never summed tool time); inner exploration groups
+  have no group timer and expanded drawers show each tool's own time. Expose current values and exact reply times on
+  demand to assistive technology without announcing each tick. Omit the turn span of an overtaken turn, and spans with
+  lost continuity, unavailable starts, inverted completion times or tools first seen complete. Trimming a row alone
+  never invalidates a retained start. Clock skew and unusable clocks are covered in detail.
 - R-0STE1: The surface shows connecting, starting, ready, or failed-to-start status with a distinct ready transition
   (`/clear` and lost connection in detail). Manual compaction counts as work even without a prompt turn.
 - R-N40W8: A pending permission request pins above the editor or open form showing the exact untruncated action and
@@ -122,35 +123,36 @@ in notifications-alerts.
   prompts have no sign of a read (R-ACCKR). Prompts typed in a connected session go straight to the host's single prompt
   queue, except during manual compaction (refuse sends, steering and Queue, R-KYVNC) or while `/clear` opens a
   conversation. In the latter case the app holds them for that conversation or gives them back (closing the app loses
-  them). The host's queue survives session switches, app restarts, disconnects and supervisor restarts. Explain when
-  queued messages await an answer to the main agent's permission request or the end of a turn asked to stop, including
-  after reconnect. Show a slow take-back as pending until settled. The host sends them in order once the agent is ready
-  or the turn ends, with two exceptions. Antigravity (Farhelm) takes a message at once and ends its open turn (R-7SXR6).
-  In Codex (Farhelm) Enter steers the open turn and Queue or Ctrl+Enter waits for a new one (R-H7VBZ). A message for the
-  open turn comes back if that turn ends before it goes out. From a focused permission answer Escape only returns to the
-  active form field or draft (R-N40W8). Otherwise Escape takes back the newest queued prompt shown, with its available
-  attachments, into an empty editable editor or otherwise into prompt history. A newer prompt of the user's own still on
-  its way comes first. Escape takes it back if waiting and stops its turn if running. Skip prompts already asked for on
-  this attachment. With none, Escape stops the agent, whatever the editor holds and also while a form waits, one action
-  per fresh press (`Ctrl+C` and edge cases in detail). Interrupting Claude (Farhelm) can stop background agents but can
-  leave commands running. Use Stop to end the session. A stop or take-back interrupted by a reconnect leaves a note if
-  the refreshed session doesn't show that it worked. The note stays until the user acts or the session shows otherwise.
-  Nothing is retried (exceptions in R-A70GF). When Escape or Ctrl+C tries to stop work while disconnected, say this
-  press did not stop the agent. Send nothing and never retry it. Keep any separate note about an earlier stop. The
-  built-in `/clear` refuses a nonempty queue (R-QHC43). These key actions apply only to presses and repeats that
-  dictation has not consumed under R-6VHWT. While a blocking form waits (R-YC4WY), Enter keeps the draft and says why
-  and Ctrl+C doesn't stop the turn. Escape puts an open form away first. A child permission alone leaves root messages
-  free to go out. Restart starts with an empty queue. The host warns about each prompt the agent did not get or may not
-  have got and keeps its text for Up, even across Restart, until a new conversation opens or the oldest entries give way
-  with a warning (128 prompts, 1 MiB encoded, exceptions in detail). While a sent or returned message remains in
-  history, Up restores its available files and recordings, even files alone. It sets the draft and its files aside and
-  sends nothing. Recalled and returned messages start with the caret at the end. Up and Down move through wrapped rows
-  before stepping through history, except that consecutive history steps keep browsing until the user edits or moves the
-  caret or selection. Stepping back out restores the draft's caret and selection. Name each known missing file and count
-  the rest. After a host reboot the app keeps the last queue it saw in memory for copying, with delivery marked unknown
-  when the host cannot settle it. While Replace holds the editor read-only (R-DEXZZ), Up and Down skip history. Copy a
-  selection with Ctrl+C on Linux or Cmd+C on Mac. With no selection, Ctrl+C does nothing over draft text and keeps its
-  usual stop behavior in an empty editor unless a blocking form waits.
+  them). The host's queue survives session switches, app restarts, disconnects and supervisor restarts. Say under a
+  message what it waits for: an answer to the main agent's permission request, the end of the turn, the agent's current
+  step, or a sign that the agent picked it up, including after reconnect (R-P2FZ3). Show a slow take-back as pending
+  until settled. The host sends them in order once the agent is ready or the turn ends, with two exceptions. Antigravity
+  (Farhelm) takes a message at once and ends its open turn (R-7SXR6). In Codex (Farhelm) Enter steers the open turn and
+  Queue or Ctrl+Enter waits for a new one (R-H7VBZ). A message for the open turn comes back if that turn ends before it
+  goes out. From a focused permission answer Escape only returns to the active form field or draft (R-N40W8). Otherwise
+  Escape takes back the newest queued prompt shown, with its available attachments, into an empty editable editor or
+  otherwise into prompt history. A newer prompt of the user's own still on its way comes first. Escape takes it back if
+  waiting and stops its turn if running. Skip prompts already asked for on this attachment. With none, Escape stops the
+  agent, whatever the editor holds and also while a form waits, one action per fresh press (`Ctrl+C` and edge cases in
+  detail). Interrupting Claude (Farhelm) can stop background agents but can leave commands running. Use Stop to end the
+  session. A stop or take-back interrupted by a reconnect leaves a note if the refreshed session doesn't show that it
+  worked. The note stays until the user acts or the session shows otherwise. Nothing is retried (exceptions in R-A70GF).
+  When Escape or Ctrl+C tries to stop work while disconnected, say this press did not stop the agent. Send nothing and
+  never retry it. Keep any separate note about an earlier stop. The built-in `/clear` refuses a nonempty queue
+  (R-QHC43). These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT. While a
+  blocking form waits (R-YC4WY), Enter keeps the draft and says why and Ctrl+C doesn't stop the turn. Escape puts an
+  open form away first. A child permission alone leaves root messages free to go out. Restart starts with an empty
+  queue. The host warns about each prompt the agent did not get or may not have got and keeps its text for Up, even
+  across Restart, until a new conversation opens or the oldest entries give way with a warning (128 prompts, 1 MiB
+  encoded, exceptions in detail). While a sent or returned message remains in history, Up restores its available files
+  and recordings, even files alone. It sets the draft and its files aside and sends nothing. Recalled and returned
+  messages start with the caret at the end. Up and Down move through wrapped rows before stepping through history,
+  except that consecutive history steps keep browsing until the user edits or moves the caret or selection. Stepping
+  back out restores the draft's caret and selection. Name each known missing file and count the rest. After a host
+  reboot the app keeps the last queue it saw in memory for copying, with delivery marked unknown when the host cannot
+  settle it. While Replace holds the editor read-only (R-DEXZZ), Up and Down skip history. Copy a selection with Ctrl+C
+  on Linux or Cmd+C on Mac. With no selection, Ctrl+C does nothing over draft text and keeps its usual stop behavior in
+  an empty editor unless a blocking form waits.
 - R-85GG7: Drag to select displayed text by character in either direction across wraps, paragraphs and cells.
   Double-click a word. Terminal word separators end it, so hyphens stay inside. Double-clicking a separator selects only
   that character. Whitespace selects nothing. Triple-click a logical line or table cell. Keep grapheme clusters and
@@ -365,6 +367,14 @@ and updates those tool rows in place as results arrive, including across reconne
 had an end of their own was recorded as a normal end and still reads as one, with its time. A cancelled, refused,
 limited or failed turn and a lost connection each say so in their own words.
 
+A message that the agent hasn't taken says why on a dim line right under it. A message sent to Codex during a turn stays
+dim at the end of the conversation until Codex adds it to the conversation, with `Waiting for the current step · 12s`.
+One that waits for a new turn shows as queued with `Waiting for the turn to end · 12s`. Both lines start after 3
+seconds. A prompt that Claude was given but shows no sign of reading says `Not picked up yet · 1m 20s` after 10 seconds.
+A message sent to Antigravity during a turn says `Sent, can't confirm pickup` after 3 seconds, without a time, since
+Antigravity doesn't report reads. Each goes when its wait ends and leaves nothing in the conversation. Farhelm never
+concludes from the wait alone that a prompt was lost, and never adds a warning about it to the conversation.
+
 When a Claude hook blocks a prompt, a line right under it says `Blocked by a Claude hook:` with the hook's reason,
 without the copy of the prompt that Claude adds, on one paragraph cut after 300 characters. It stays. If Claude gives no
 reason, only the first words show. Claude reports nothing when a hook drops a message in the middle of a turn.
@@ -398,10 +408,10 @@ turn, the line says so ahead of everything else, and after ten seconds that the 
 ends it, or Stop where Restart isn't offered (R-3XDE5) (R-ATSYP). Otherwise, for a ready agent a pending permission
 request comes first, whether or not a turn is open, and then a blocking or open form (R-YC4WY). With an open turn the
 line then shows what the harness reports: the latest known unfinished tool action, then thinking if that is the current
-activity, and otherwise `Working` alone. With no open turn it shows a prompt on its way to the agent (below), and then a
-setting change or `/clear` unanswered for a second. Next comes `Working` with the count of confirmed background work
-(R-D2MYX) and no turn clock. A nonblocking form put away leaves Answer on the line even between turns unless a
-permission request waits.
+activity, and otherwise `Working` alone. Until Claude shows a sign of reading the prompt, `Waiting for Claude` stands in
+for `Working`. With no open turn it shows a prompt on its way to the agent (below), and then a setting change or
+`/clear` unanswered for a second. Next comes `Working` with the count of confirmed background work (R-D2MYX) and no turn
+clock. A nonblocking form put away leaves Answer on the line even between turns unless a permission request waits.
 
 Pin up to three linked subagents above the activity line, outside the scrolling transcript. Show each one's state, name,
 assignment when known and elapsed time when available. A running Claude subagent's row can include its latest progress
@@ -421,7 +431,8 @@ says how many. Without a known time, or between turns, `turn` goes too. No secon
 tool call that has been open for six seconds or more shows its own time after its title, `run cargo test (38s)`, so a
 slow command stands out. In a pane too narrow for all of it the line shortens, and can leave the tool time out
 (R-F20D9). The line never times sending, thinking, working or silence. The last three have no reliable start to measure
-from. A permission request or a blocking or open form takes the place of the tool action and its time.
+from. The time beside `Waiting for Claude` is the turn's. A permission request or a blocking or open form takes the
+place of the tool action and its time.
 
 A prompt submitted to an idle agent shows `Sending`, with no elapsed time, from the next frame until its turn starts, a
 permission request arrives, the host queues or refuses it, or the agent or the connection stops (R-F20D9). The spinner
@@ -431,7 +442,12 @@ setting change or `/clear`. The spinner stands still under reduced motion (R-XNP
 hidden (R-4WW0S), and goes when work ends or the connection drops. Farhelm generates no summaries and carries no claim
 of current activity across missing output (R-F20D9).
 
-enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::a_reattach_replaces_the_pinned_rows,
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/waits.rs::a_listed_message_says_what_it_waits_for_after_three_seconds,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/waits.rs::a_prompt_claude_has_not_read_says_so_until_it_does,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/waits.rs::each_unconfirmed_message_has_its_own_line,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/waits.rs::waiting_for_the_agent_gives_way_to_all_that_says_more,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::a_reattach_replaces_the_pinned_rows,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_turn_that_does_not_stop_says_so_and_names_the_way_out,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_change_shows_and_can_be_given_up_after_a_second,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::a_short_conversation_stands_on_the_prompt_until_it_fills_the_pane,
@@ -558,7 +574,8 @@ doesn't count as time spent reading. The header of a finished turn's work says h
 and never how long the agent thought or its tools ran. An overtaken turn (R-7SXR6) carries no frozen completion
 duration; tools still running from that turn keep their own live and frozen times. Measure a permission wait from the
 request to its resolution. A gap can cause Farhelm to withdraw a request without the user answering it. Show that as a
-withdrawal. A waiting form shows no wait of its own, only the turn's time.
+withdrawal. A waiting form shows no wait of its own, only the turn's time. A message's wait counts from when the host
+took it, or for a prompt given to Claude from the start of its turn. Leave the time out when it is unknown.
 
 A pinned subagent's clock measures its own current interval of work, including a wait within it. The main turn ending
 doesn't stop that clock. Another assignment after the child went idle starts a new interval. Omit the clock when the
@@ -572,15 +589,19 @@ Once lost output makes a turn uncertain, omit its time through completion even i
 disappeared.
 
 A zero start (`started_at_ms == 0`) is unknown. A live start ahead of the viewer's clock reads `0:00` (or `0s` on the
-pinned activity line, where a future tool start stays below the five-second threshold and omits its time). If the
-viewer's clock is unusable (at or before the Unix epoch), omit reply ages and their hovers and all live counts. Frozen
-spans are independent of the viewer's clock. Omit them if either endpoint is missing or the end precedes the start.
-Equal known endpoints give `0:00`, or `0s` where the span is compact.
+pinned activity line, where a future tool start stays below the five-second threshold and omits its time, and a
+message's wait that starts in the future counts as `0s` and so shows no line yet). If the viewer's clock is unusable (at
+or before the Unix epoch), omit reply ages and their hovers and all live counts. Frozen spans are independent of the
+viewer's clock. Omit them if either endpoint is missing or the end precedes the start. Equal known endpoints give
+`0:00`, or `0s` where the span is compact.
 
 For each time, assistive technology can read what it measures and the current displayed value on demand (R-R6TZG). This
 includes live waits and elapsed work, frozen durations, relative reply ages and exact local reply times.
 
-enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_settled_time_is_short_and_padded,
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/waits.rs::a_reattached_view_shows_the_whole_wait_at_once,
+test:crates/gui/farhelm-gui/src/direct_agent/waits.rs::an_unknown_start_has_no_time_and_a_future_one_no_line,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_settled_time_is_short_and_padded,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::a_child_counts_time_across_the_end_of_the_turn,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_turns_time_goes_to_its_own_work_or_nowhere,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::supersession_adds_no_row_or_duration,
@@ -924,12 +945,13 @@ it. The queue keeps the order prompts came in and holds at most 16 prompts and 1
 turn counts toward both until Codex adds it to the conversation, even while it doesn't show as queued. A prompt past
 either bound is refused. The app checks those bounds first. On refusal it keeps the draft and its attachments and says
 why. It does the same while disconnected. The host also refuses new prompts while 64 or more sent prompts have no sign
-of a read (R-ACCKR). A prompt on its way to the host shows as `sending…` and one the host holds as queued. Explain when
-queued messages await an answer to the main agent's permission request or the end of a turn asked to stop, including
-after reconnect. Show a slow take-back as pending until settled. Since the queue lives on the host, it outlives the
-desktop app, disconnects and supervisor restarts, and every viewer of the session sees the same one. Restart starts the
-new run with an empty queue. A prompt still on its way from the app never goes to the replacement run. The app gives it
-back or keeps its text under Up with a note if delivery is uncertain (R-A70GF).
+of a read (R-ACCKR). A prompt on its way to the host shows as `sending…` and one the host holds as queued. Say under a
+message what it waits for: an answer to the main agent's permission request, the end of the turn, the agent's current
+step, or a sign that the agent picked it up, including after reconnect (R-P2FZ3). Show a slow take-back as pending until
+settled. Since the queue lives on the host, it outlives the desktop app, disconnects and supervisor restarts, and every
+viewer of the session sees the same one. Restart starts the new run with an empty queue. A prompt still on its way from
+the app never goes to the replacement run. The app gives it back or keeps its text under Up with a note if delivery is
+uncertain (R-A70GF).
 
 When a run ends, fails, loses its session or is restarted, Farhelm warns about each message the agent didn't get or may
 not have got, including a launch's first message and any held for a clear. Each warning identifies the message and
@@ -1018,7 +1040,10 @@ cut off by a reconnect never turns into a stop.
 When Escape or Ctrl+C tries to stop work while disconnected, say this press did not stop the agent. Send nothing and
 never retry it. Keep any separate note about an earlier stop.
 
-enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/waits.rs::a_listed_message_says_what_it_waits_for_after_three_seconds,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/waits.rs::a_permission_request_takes_the_lines_place_while_it_waits,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::replace_allows_stopping_from_an_empty_editor,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::replace_keeps_the_draft_copyable_without_sending_or_stopping,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::replace_restores_the_draft_set_aside_for_history,

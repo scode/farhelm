@@ -149,8 +149,8 @@ use farhelm_proto::direct_agent::{
     NoticeKind, PatchKind, PatchStatus, PermissionOptionKind, PermissionOutcome, PermissionRequest,
     PlanEntry, PlanStatus, PromptRecording, QuestionFieldKind, QuestionOption, QuestionOutcome,
     QuestionRequest, QuestionValue, QueuedPrompt, RESTART_SEPARATOR, SessionMeta, StopReason,
-    ToolBody, ToolDiffTotals, ToolKind, ToolLocation, ToolOutcome, Undelivered, diff_common_lines,
-    diff_line_counts, patch_line_counts, undelivered_bytes,
+    ToolBody, ToolDiffTotals, ToolKind, ToolLocation, ToolOutcome, Undelivered, UnreadPrompt,
+    diff_common_lines, diff_line_counts, patch_line_counts, undelivered_bytes,
 };
 
 use super::pan::TableId;
@@ -490,6 +490,10 @@ pub(crate) struct Transcript {
     /// more, so it is no queued prompt to Escape, the strip or `/clear` (R-F20D9). It has no row of its own in the
     /// conversation until its `UserPrompt` comes, and it still counts toward the host's queue limits (R-ACCKR).
     accepted: Vec<QueuedPrompt>,
+    /// Prompts that have their row and show no sign that the agent read them: the snapshot's `unread_prompts`, then the
+    /// whole list each live `UnreadUpdated` gives. They only ever add a line under a row or words on the activity line,
+    /// so nothing that settles or takes back a prompt may look here (R-PXT0D).
+    unread: Vec<UnreadPrompt>,
     /// The host ranks these independently of the root conversation. No child row is a transcript
     /// item, so a changed assignment or elapsed time can't disturb selection or count as new output.
     pub(super) subagents: farhelm_proto::direct_agent::Subagents,
@@ -1027,6 +1031,7 @@ impl Transcript {
         self.plan = snapshot.plan;
         self.meta = snapshot.meta;
         self.list_queue(snapshot.queued_prompts);
+        self.unread = snapshot.unread_prompts;
         self.subagents = snapshot.subagents;
         self.turn = snapshot.turn;
         // The waiting requests' records go in only now, after the replay. The replay can hold an earlier request under
@@ -1394,8 +1399,8 @@ impl Transcript {
             | DirectAgentOutput::PromptsSaved { .. } => {}
             // No row of the transcript: the activity line shows it, from the view's own copy (`view`).
             DirectAgentOutput::PendingChanged { .. } => {}
-            // Nothing draws this list yet. Each prompt it names already has its row.
-            DirectAgentOutput::UnreadUpdated { .. } => {}
+            // No row of its own: each prompt it names has one, and the view draws the wait under that.
+            DirectAgentOutput::UnreadUpdated { prompts } => self.unread = prompts,
             DirectAgentOutput::PhaseChanged { phase } => {
                 // The notices it hides or shows are no output that arrived: they count as a fold change, as a read
                 // folding as it finishes does (see "The phase, runs and startup output" in the module docs).
@@ -1409,6 +1414,7 @@ impl Transcript {
                     DirectAgentPhase::Failed | DirectAgentPhase::SessionLost
                 ) {
                     self.list_queue(Vec::new());
+                    self.unread.clear();
                 }
                 self.fold_rows += row_delta(shown, self.startup_rows());
             }
@@ -1696,8 +1702,9 @@ impl Transcript {
             DirectAgentOutput::Exited { code, signal } => {
                 self.exited = true;
                 self.turn = None;
-                // Nothing the supervisor still held can reach the agent now.
+                // Nothing the supervisor still held can reach the agent now, and the agent reads nothing more.
                 self.list_queue(Vec::new());
+                self.unread.clear();
                 self.push(Item::Exited { code, signal });
             }
             // The supervisor's queue, whole. It adds no item, so it changes no row count: the view draws the
@@ -1928,6 +1935,36 @@ impl Transcript {
     /// prompt without a row: the limits the host applies to both, Up, and the copies kept for a host that goes away.
     pub(crate) fn listed(&self) -> impl Iterator<Item = &QueuedPrompt> + Clone {
         self.accepted.iter().chain(&self.held)
+    }
+
+    /// Whether the open turn's prompt still waits for an agent that would say it read it. The host lists such a prompt
+    /// only for the turn it opened.
+    pub(super) fn awaits_pickup(&self) -> bool {
+        self.turn.is_some() && self.unread.iter().any(|prompt| prompt.reports_reads)
+    }
+
+    /// The occurrence of each unread prompt's item, which its rows carry as their source. A prompt the trims dropped has
+    /// no row to say anything under.
+    pub(super) fn unread_occurrences(&self) -> HashMap<u64, &UnreadPrompt> {
+        if self.unread.is_empty() {
+            return HashMap::new();
+        }
+        let mut found = HashMap::new();
+        // From the end: nearly always the newest prompts, and a long conversation has thousands of items.
+        for (item, occurrence) in self.items.iter().zip(&self.occurrences).rev() {
+            if let Item::Prompt {
+                prompt_id: Some(id),
+                ..
+            } = item
+                && let Some(unread) = self.unread.iter().find(|unread| unread.prompt_id == *id)
+            {
+                found.insert(*occurrence, unread);
+                if found.len() == self.unread.len() {
+                    break;
+                }
+            }
+        }
+        found
     }
 
     /// Take the host's whole listing and keep what can be taken back apart from what the agent accepted.

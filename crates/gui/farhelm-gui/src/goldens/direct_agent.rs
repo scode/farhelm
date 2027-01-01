@@ -21,6 +21,8 @@
 //! settings and whose editor has focus, so they are what shows the strip's settings and the block caret.
 //! Two more frames use the same draft with Codex, where the strip can show a different model than
 //! the one the agent last reported.
+//!
+//! The [`Frame::Pickup`] scenes are moments of another approved mock ([`super::pickup`]).
 
 use super::{SceneState, once_ui_session};
 use crate::direct_agent::question::tests::chose;
@@ -161,6 +163,8 @@ pub(super) enum Frame {
     PromptUnconfirmed,
     /// The turn is over and its answer is longer than the pane. The follow-up is still there.
     PromptFinished,
+    /// A message the agent hasn't taken, or one a hook blocked, at a moment of its own mock.
+    Pickup(super::pickup::Moment),
 }
 
 impl Frame {
@@ -193,7 +197,7 @@ impl Frame {
     /// The draft of a `Prompt` scene. `None` for every scene whose editor isn't focused.
     fn draft(self) -> Option<&'static str> {
         match self {
-            Self::PromptOpening => Some(""),
+            Self::PromptOpening | Self::Pickup(_) => Some(""),
             Self::PermissionNoMatch
             | Self::PermissionCodexClear
             | Self::PermissionSlash
@@ -255,6 +259,7 @@ pub(super) fn setup(state: &SceneState, frame: Frame, cx: &mut App) {
     let (transfers, served) = FakeTransfers::new();
     connection.update(cx, |connection, _| connection.serve_transfers(served));
     let sessions = match frame {
+        Frame::Pickup(moment) => direct_sessions_for(moment.harness()),
         Frame::ClaudeQuestion => direct_sessions_for(farhelm_proto::LaunchHarness::ClaudeDirect),
         Frame::PermissionPreview
         | Frame::PermissionStaged
@@ -736,6 +741,7 @@ fn conversation(frame: Frame, cx: &App) -> Event {
         return trace.snapshot(at);
     }
     match frame {
+        Frame::Pickup(moment) => moment.snapshot(now),
         Frame::PermissionPreview
         | Frame::PermissionStaged
         | Frame::PermissionUnavailable
@@ -941,7 +947,7 @@ fn prompt(text: &str) -> Event {
     }
 }
 
-fn reply(text: &str, at: u64) -> Event {
+pub(super) fn reply(text: &str, at: u64) -> Event {
     Event::AssistantTextDelta {
         // The closing checklist continues the answer at the same instant.
         item_id: format!("reply-{at}"),
@@ -952,7 +958,7 @@ fn reply(text: &str, at: u64) -> Event {
     }
 }
 
-fn done(turn: u64, at: u64) -> Event {
+pub(super) fn done(turn: u64, at: u64) -> Event {
     Event::TurnFinished {
         turn,
         stop_reason: StopReason::EndTurn,
@@ -960,7 +966,7 @@ fn done(turn: u64, at: u64) -> Event {
     }
 }
 
-fn start(id: &str, kind: ToolKind, title: &str, at: u64, body: Vec<ToolBody>) -> Event {
+pub(super) fn start(id: &str, kind: ToolKind, title: &str, at: u64, body: Vec<ToolBody>) -> Event {
     Event::ToolCallStarted {
         diff_totals: None,
         omitted_parts: 0,
@@ -974,7 +980,7 @@ fn start(id: &str, kind: ToolKind, title: &str, at: u64, body: Vec<ToolBody>) ->
 }
 
 /// Keep the original body unless the command reported its output on completion.
-fn finish(id: &str, at: u64, outcome: ToolOutcome, output: Option<&str>) -> Event {
+pub(super) fn finish(id: &str, at: u64, outcome: ToolOutcome, output: Option<&str>) -> Event {
     Event::ToolCallFinished {
         exit_code: None,
         diff_totals: None,

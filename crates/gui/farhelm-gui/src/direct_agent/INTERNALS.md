@@ -45,10 +45,10 @@ links are found and followed.
   body inside one, suspends following, keeps a short transcript bottom-aligned, keeps the rows above the newly shown
   ones in place through overflow as far as the scroll bounds allow, and keeps a clamp or a short transcript from
   resuming it, until the user closes the work group or goes to the newest rows. When rows get another height, because
-  the pane's width, the text size or a table's columns changed, keep the first surviving readable logical row below any
-  pinned heading at its pixel inset where possible. Count logical rows within a reply separately. Reclassification,
-  delimiter removal, wrapping and sticking are not new output. Panning never sets following. Leaving out the call a
-  settled form came from (R-YC4WY) is not new output either.
+  the pane's width, the text size, a table's columns or a wait line under a prompt changed, keep the first surviving
+  readable logical row below any pinned heading at its pixel inset where possible. Count logical rows within a reply
+  separately. Reclassification, delimiter removal, wrapping and sticking are not new output. Panning never sets
+  following. Leaving out the call a settled form came from (R-YC4WY) is not new output either.
 - R-9AFFA: Trim oldest items to three-quarters past 8192 items or 2 MiB (keeping the newest, the item that only refusals
   of this viewer's input follow, and, while startup output shows, a bounded number of the run's first startup notices,
   excluding waiting permission requests). Count rows lost from the two-level grouped layout, never a header that
@@ -519,10 +519,10 @@ its place, no higher than the top of the view. Keep the first surviving row at o
 previous pixel offset, allowing for a new trim marker. A trim, fold, regrouping, full-body toggle or change in a tool's
 row count must preserve that row even in the frame that hides startup notices above it.
 
-When rows get another height, because the pane's width, the text size or a table's columns changed, keep the first
-surviving readable logical row below any pinned heading at its pixel inset where possible. Count logical rows within a
-reply separately. Reclassification, delimiter removal, wrapping and sticking are not new output. Panning never sets
-following.
+When rows get another height, because the pane's width, the text size, a table's columns or a wait line under a prompt
+changed, keep the first surviving readable logical row below any pinned heading at its pixel inset where possible. Count
+logical rows within a reply separately. Reclassification, delimiter removal, wrapping, sticking and a wait line are not
+new output. Panning never sets following.
 
 A replacement or withdrawal changes the count like a fold. Keep surviving items' row anchors, shifting slots on
 withdrawal as on a trim. Across replay, match replies and thoughts to the last draw by item ID. If nothing matches, a
@@ -539,7 +539,8 @@ A form's row (R-YC4WY) counts as one new row. The call it came from can leave it
 when it completes with nothing to say, on its own or out of a group. That change of layout counts as nothing and keeps
 the reader's row in place, as a regrouping does.
 
-enforced_by: test:tests/bottom.rs::opening_and_closing_an_inner_drawer_keeps_the_work_under_inspection,
+enforced_by: test:tests/waits.rs::a_line_out_of_view_moves_no_reader_and_is_no_output,
+test:tests/bottom.rs::opening_and_closing_an_inner_drawer_keeps_the_work_under_inspection,
 test:tests/bottom.rs::grabbing_the_slider_at_the_bottom_keeps_work_under_inspection,
 test:tests/bottom.rs::a_one_line_transcript_can_drag_back_to_the_end,
 test:tests/bottom.rs::activating_latest_returns_focus_to_the_editor,
@@ -675,11 +676,12 @@ the text offset for the cut. A wider time can take room from a title even when t
 Where every row is follows from the rows' heights, and those are kept from frame to frame (`Geometry`) so that it can be
 told without laying a row out. A height is measured once and holds until something it depends on changes: what the row
 says or how it is folded, whether it ends a prompt's band, the pane's width, the text size, the display's scale, the
-columns or the indentation of its table, or the number of characters in the time beside it. Panning, a selection, a
-hover, a pulse and a tick that changes no such number measure nothing. Keep heights as whole numbers of the display's
-own pixels, which is how GPUI lays rows out, so that adding them up drifts at no display scale. The gap above a short
-transcript (R-Q76YA) is part of every place, once. Keep nothing of a finished frame's layout, no GPUI `LayoutId` in
-particular. In debug builds every row that is drawn checks its height and its place.
+columns or the indentation of its table, the number of characters in the time beside it, or whether a wait line stands
+under it (R-P2FZ3) and how many characters its time has. Panning, a selection, a hover, a pulse and a tick that changes
+no such number measure nothing. Keep heights as whole numbers of the display's own pixels, which is how GPUI lays rows
+out, so that adding them up drifts at no display scale. The gap above a short transcript (R-Q76YA) is part of every
+place, once. Keep nothing of a finished frame's layout, no GPUI `LayoutId` in particular. In debug builds every row that
+is drawn checks its height and its place.
 
 A model change keeps the heights of the rows at the beginning and at the end that are the same rows saying the same, and
 measures those in between. That also goes for a trim, a replacing snapshot and `/clear`, which usually leave neither end
@@ -710,11 +712,12 @@ Ask `window.is_a11y_active()` on every frame, never whether it is merely enabled
 window as well, which looks for elements by name out of view too. Both take effect in the frame that follows the change.
 Tests can choose to draw every row or to leave rows out for a driver, to compare the two. The app can't.
 
-Which times are about to get another number of characters is kept by when they will (`Clocks`), and so is whether the
-view needs the ages' clock, the one-second clock or neither (R-S3PJN). While the model stays the same, a frame on which
-nothing is due goes through no timed row for either. Read all of them again after a model change, when the wall clock
-was set back, and when the stream comes or goes, since work still open shows no time without one. When a time changes
-next is said beside the function that formats it, so the two can't disagree.
+Which times are about to get another number of characters, and which wait lines are about to show, is kept by when they
+will (`Clocks`), and so is whether the view needs the ages' clock, the one-second clock or neither (R-S3PJN). While the
+model stays the same, a frame on which nothing is due goes through no timed row for either. Read all of them again after
+a model change, when the wall clock was set back, and when the stream comes or goes, since work still open shows no time
+without one. Do the same when wait lines may show again or no longer may, since nothing is scheduled for them while they
+may not. When a time changes next is said beside the function that formats it, so the two can't disagree.
 
 A waiting form (R-YC4WY) is no item either. The model keeps each one whole, in the order they came, until it is settled
 or a snapshot leaves it out. The settled form's row is an ordinary item and goes with a trim as any other does.
@@ -722,7 +725,8 @@ or a snapshot leaves it out. The settled form's row is an ordinary item and goes
 Keep the subagent list apart from the transcript too. A live update or a snapshot replaces the whole list. A change
 there alone never invalidates transcript rows, breaks a work group, or ends the thinking indication.
 
-enforced_by: test:tests/questions.rs::history_never_brings_a_form_back,
+enforced_by: test:tests/geometry.rs::a_wait_line_is_measured_when_it_comes_and_gets_wider,
+test:tests/questions.rs::history_never_brings_a_form_back,
 test:tests/tables.rs::a_rewritten_table_and_a_withdrawal_match_a_fresh_view,
 test:transcript.rs::the_model_drops_its_oldest_items_past_its_bounds_and_says_so,
 test:transcript.rs::a_trim_keeps_the_reply_above_a_refusal,

@@ -32,7 +32,8 @@
 //!
 //! The direct-agent pane shows typed and voice prompts, listening, upload, a prompt on its way and a turn from thinking
 //! through approval, failure, edit, reply and reattachment, a turn of long commands with one failure, and a form the agent
-//! waits on from its first frame to the row it leaves, at normal and minimum sizes.
+//! waits on from its first frame to the row it leaves, at normal and minimum sizes. It also shows the lines that say what
+//! a message waits for and that a hook blocked one.
 //!
 //! The agent approval card has scenes of its own, among them one whose text doesn't fit, and the Add host dialog as an
 //! agent's host add request opens it one more, in both appearances. A dialog's notices made a stop of their own have
@@ -69,6 +70,7 @@ mod foundations;
 mod hosts;
 mod launcher;
 mod other_dialogs;
+mod pickup;
 mod render_budget_tests;
 mod session_list;
 mod session_pane;
@@ -1134,6 +1136,126 @@ static SCENES: &[Scene] = &[
         size: direct_agent::COMPACT,
         draw: direct_agent::draw,
         setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::PromptWorking, cx),
+    },
+    Scene {
+        name: "direct-agent-wait-current-step",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| {
+            let moment = pickup::Moment {
+                scene: pickup::Scene::CurrentStep,
+                at: 24_000,
+            };
+            direct_agent::setup(state, direct_agent::Frame::Pickup(moment), cx)
+        },
+    },
+    Scene {
+        name: "direct-agent-wait-current-step-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| {
+            let moment = pickup::Moment {
+                scene: pickup::Scene::CurrentStep,
+                at: 24_000,
+            };
+            direct_agent::setup(state, direct_agent::Frame::Pickup(moment), cx)
+        },
+    },
+    Scene {
+        name: "direct-agent-wait-turn-end",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| {
+            let moment = pickup::Moment {
+                scene: pickup::Scene::TurnEnd,
+                at: 24_000,
+            };
+            direct_agent::setup(state, direct_agent::Frame::Pickup(moment), cx)
+        },
+    },
+    Scene {
+        name: "direct-agent-wait-turn-end-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| {
+            let moment = pickup::Moment {
+                scene: pickup::Scene::TurnEnd,
+                at: 24_000,
+            };
+            direct_agent::setup(state, direct_agent::Frame::Pickup(moment), cx)
+        },
+    },
+    Scene {
+        name: "direct-agent-wait-not-picked-up",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| {
+            let moment = pickup::Moment {
+                scene: pickup::Scene::NotPickedUp,
+                at: 14_000,
+            };
+            direct_agent::setup(state, direct_agent::Frame::Pickup(moment), cx)
+        },
+    },
+    Scene {
+        name: "direct-agent-wait-not-picked-up-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| {
+            let moment = pickup::Moment {
+                scene: pickup::Scene::NotPickedUp,
+                at: 14_000,
+            };
+            direct_agent::setup(state, direct_agent::Frame::Pickup(moment), cx)
+        },
+    },
+    Scene {
+        name: "direct-agent-wait-blocked",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| {
+            let moment = pickup::Moment {
+                scene: pickup::Scene::Blocked,
+                at: 12_000,
+            };
+            direct_agent::setup(state, direct_agent::Frame::Pickup(moment), cx)
+        },
+    },
+    Scene {
+        name: "direct-agent-wait-blocked-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| {
+            let moment = pickup::Moment {
+                scene: pickup::Scene::Blocked,
+                at: 12_000,
+            };
+            direct_agent::setup(state, direct_agent::Frame::Pickup(moment), cx)
+        },
+    },
+    Scene {
+        name: "direct-agent-wait-unconfirmed",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| {
+            let moment = pickup::Moment {
+                scene: pickup::Scene::Unconfirmed,
+                at: 24_000,
+            };
+            direct_agent::setup(state, direct_agent::Frame::Pickup(moment), cx)
+        },
+    },
+    Scene {
+        name: "direct-agent-wait-unconfirmed-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| {
+            let moment = pickup::Moment {
+                scene: pickup::Scene::Unconfirmed,
+                at: 24_000,
+            };
+            direct_agent::setup(state, direct_agent::Frame::Pickup(moment), cx)
+        },
     },
     Scene {
         name: "direct-agent-prompt-keyboard-preview",
