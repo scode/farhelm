@@ -28,3 +28,25 @@ observation.
 Possible coverage: CONTRACT/helm-connection.md R-5NHH8 generally allows early input but R-YT23K preserves named guards.
 settings/INTERNALS.md R-2JC9M explicitly says “act only on the page and the draft versions they were drawn offering,
 once the window has presented them”. R-2743Q includes recipe editor actions.
+
+## Review through e9b79ca5 (settings-1/l8)
+
+Reviewed commit: e9b79ca5e284d8880dfbdfe1931ed02140f3a76e
+
+On macOS, holding Save while editing a recipe can commit the later package list. This also affects creating a recipe in
+Add host.
+
+Reports settings-1/l8 and credentials-1/l5 on 10e444ef500d7d959812222e241d0f9490316fc1. Both reviewers confirmed the
+input path from source and suggested highest for the separate credential overwrite. The recipe case stays in other. No
+loss of the only stored credential is involved here.
+
+Under crates/gui/farhelm-gui/src, focus.rs:1704–1724,2727–2733 leaves the field focused.
+vendor/gpui_platform_macos/src/window.rs:3116–3183 handles key events between mouse down and up.
+vendor/gpui/src/elements/div.rs:3142–3168,3292–3319 preserves the press through redraw and invokes the current listener.
+settings/recipes/editor.rs:454–476,603–607,623–655,866–888 sends the current fields. See settings.rs:2616–2622 and
+hosts/add.rs:1738 for the shared footer. crates/farhelm-helm/src/environment/recipes.rs:1232 updates the existing
+recipe.
+
+R-5NHH8 permits early input. Here the press can span several presented frames. Compare R-2JC9M and R-DT3YT. Bind the
+press to the editor identity and draft revision and refuse a changed draft on release. No runtime observation. See
+[the credential case](trailing-credential-editor-save-reads-live.md) for the shared input evidence.

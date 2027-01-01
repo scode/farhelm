@@ -28,3 +28,26 @@ Confidence: confirmed by source
 Possible cover: none
 
 Proposed drop: none
+
+## Review through e9b79ca5 (provision-2/f1)
+
+Reviewed commit: e9b79ca5e284d8880dfbdfe1931ed02140f3a76e
+
+The checks can pass even if Farhelm abandons a billed startup early during an outage.
+
+Review report provision-2/f1 on 33d4dd79d463c78c8000cdfbb2b84495d5f077ac
+
+In crates/farhelm-helm/src/tensorlake/, build_tests.rs:2045–2075 and prepared_tests.rs:1089–1128 claim to verify expiry
+at the deadline. They queue many failed reads and compare the step and text only. api.rs:269–280 prints the configured
+limit irrespective of elapsed time. The new recovery cases at build_tests.rs:2103–2135 and prepared_tests.rs:1189–1223
+have the same blind spot. An early timeout after a few failures with the same wording passes. The original deadline
+assertions already had this gap. Measure paused time from the first ID read to the onset of cleanup, excluding cleanup
+itself, or check the corresponding number of polls under the fixture’s immediate replies. Compare hosts_tests.rs:988.
+
+Suggested bucket: other, test coverage only.
+
+Confidence: confirmed by source only.
+
+Possible cover: none
+
+Proposed drop: none

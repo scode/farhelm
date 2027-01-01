@@ -27,3 +27,28 @@ Suggested bucket: other because the race requires a long pause and delivery rema
 source, no execution.
 
 Possible coverage: none
+
+## Review through e9b79ca5 (adapter-1/l8)
+
+Reviewed commit: e9b79ca5e284d8880dfbdfe1931ed02140f3a76e
+
+Farhelm can open Claude or request a mode switch after the setup timeout, then report a failed start while work
+continues.
+
+Review report adapter-1/l8 on cf4513c37e6a1137eb0bd7d426f00fe91ef8e364
+
+Under crates/farhelm-supervisor/src/direct_agent/, INTERNALS.md:94-100 (R-CR9TC) requires checking under lock before
+handoff and failing expired mandatory setup. claude/setup.rs:251-285 stages Open and Auto as Protocol and shares the
+60-second deadline. runtime.rs:7410-7413 checks before flush, but :7678-7694 awaits checkpoint acceptance. Trace an
+otherwise drained stream with room for a step and the deadline passing during that await. At :7748-7791 only Compact
+defers to expiry, so the setup input reaches send_input at :7707-7710. A mode reply during that send can even advance
+setup before the next expiry check (claude/mod.rs:292-297,382-392). Recheck eligible driver deadlines for setup too
+under the handoff lock, letting expiry and checkpointing run first.
+
+Suggested bucket: other, narrow timing window and no established work loss. Confidence: confirmed by source, no runtime
+observation.
+
+Possible cover: compact-2/l2 concerns Compact and unread output. This occurs with fully drained output for protocol
+writes.
+
+Proposed drop: none.
