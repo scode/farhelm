@@ -39,6 +39,11 @@ cited rule; nothing here is a current rule.
 
 ## Chat diagnostics
 
+- 2027-01-01 (R-GB1W8, R-A6JEC) The maintainer chose to only log an update from Claude that Farhelm doesn't know. Claude
+  Code 2.1.358 sends one around every prompt, so each new session in a release candidate showed a notice that nobody
+  could act on, and any later version can add another. The accepted cost is that nothing in the conversation hints at a
+  missing update that matters. Codex and ACP keep their notices.
+
 - 2026-12-29 (R-GB1W8) One notice for all missing reply parts hid gaps in later answers. Mark each missing reply or
   thought part where it belongs. An echoed user message can come from earlier history, so use one neutral notice. Other
   unknown updates share a plain explanation, with safe identifiers in the log. Count startup banners separately so they
