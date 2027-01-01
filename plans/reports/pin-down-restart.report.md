@@ -88,3 +88,42 @@ the test wait for the chat host, checked detachment and expanded the failure and
 spec review identified corrections at 921848bb. I corrected the account of when chat drops a connection and recorded the
 shutdown discrepancy above. I also made the recovery test report the host's connection status on timeout. I verified
 those corrections locally. I skipped the wording review because no in-app text changed.
+
+### Landing
+
+This was the only plan in this landing. While it was being built, main gained one other change,
+[#7572](https://github.com/scode/farhelm/pull/7572/changes), which records two of your answers in the same effort brief.
+Undelivered messages are dropped when a chat becomes a terminal agent, and Replace asks only what Restart would when
+session confirmations are skipped. I read the combined brief from start to end. The two sets of edits don't contradict
+each other.
+
+One of those answers does depend on something this plan found. The brief now says to keep the draft and undelivered
+messages until the new agent is known to have started. Restart can report an error even though the new agent is running,
+so Replace can't go by that reply alone when it decides what to drop. That doesn't affect milestone 2. It matters in
+milestone 5, which builds the new Replace, and in milestone 6, when the app starts using it. There's nothing to fix
+until then, and the brief already records both facts.
+
+Because main had changed the same brief, I had two fresh reviewers look at the plan again before landing. One checked it
+against the specs and looked for bugs. The other looked for conflicts with what main gained. They found no bug and no
+conflict, and one gap in the comparison, which I filled in the brief. Only a chat checks which conversation it was last
+in. If that isn't the conversation Restart would resume, or Farhelm couldn't confirm it, Restart and Restart with both
+refuse unless the user names a conversation. Part of the check has to wait until old hosts have been dealt with, because
+one of them can supply its own conversation. Anyone moving that code in milestone 3 needs to know that. I checked the
+new paragraph against the code, the specs and the tests it names. It changes no tests or product code.
+
+The landing adds no follow-ups to the ones in the report, but one of those is easy to lose. When a chat restarts,
+Farhelm opens a new connection to shut down its old host even when it already knows the original process. The written
+rule allows that only in narrower cases. I left it alone because settling it means changing either the product or the
+rule, and this plan rules out both. Nothing outside the report and the brief tracks it yet. The brief moves that cleanup
+into shared code in milestone 2, which the report recommends planning next. Settle this first, or leave the cleanup out
+of that plan.
+
+Checks for the landing:
+
+- The report doesn't mention Clippy, so I ran it with warnings as errors on the two crates whose tests changed, on Linux
+  x86-64. It passes.
+- Formatting, whitespace, changelog, TODO, test delay, instruction and spec checks pass, with the same two instruction
+  warnings and 378 spec warnings as in the report.
+- I reused the test runs in the report. Since then only documentation has changed, in this plan and on main, so they
+  still cover what landed.
+- I skipped the full workspace suite and the screenshot comparison, because no product code or app screen changed.
