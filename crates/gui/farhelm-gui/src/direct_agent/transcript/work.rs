@@ -820,7 +820,14 @@ mod tests {
             "no end time"
         );
         use StopReason::*;
-        for reason in [MaxTokens, MaxTurnRequests, Refusal, Cancelled, Error] {
+        for reason in [
+            MaxTokens,
+            MaxTurnRequests,
+            Refusal,
+            Cancelled,
+            Blocked,
+            Error,
+        ] {
             let stop = stopped(1, reason, Some(148_000));
             assert_eq!(headings(turn(stop)), ["1 read"], "{reason:?}");
         }
@@ -902,6 +909,39 @@ mod tests {
         let saved = [begin(1), think("plan"), end(1), prompt("second")];
         let old = Viewer::live([replay(&saved, 0, None)]);
         assert_eq!(old.headings(), ["Worked for 48s"]);
+    }
+
+    /// Why: a hook that blocks a prompt leaves a turn with nothing in it. `Turn complete` under it would read as if the
+    /// agent had dealt with the prompt.
+    ///
+    /// Spec: the warning right under the prompt is the only row, live and after a reattach. A blocked prompt after it
+    /// keeps its own.
+    #[test]
+    fn a_blocked_prompt_leaves_only_its_warning() {
+        let turn = |turn: u64, text: &str, why: &str| {
+            vec![
+                prompt(text),
+                begin(turn),
+                notice(
+                    NoticeKind::Warning,
+                    &format!("Blocked by a Claude hook: {why}"),
+                ),
+                stopped(turn, StopReason::Blocked, Some(turn * 100_000 + 1000)),
+            ]
+        };
+        let events = [turn(1, "first", "one."), turn(2, "second", "two.")].concat();
+        let rows = [
+            "› first",
+            "· Blocked by a Claude hook: one.",
+            "› second",
+            "· Blocked by a Claude hook: two.",
+        ];
+        let live = Viewer::live(events.clone());
+        assert_eq!(live.rows(), rows);
+        assert_eq!(live.work().empty_ends, [0; 0]);
+        let mut attached = Viewer::default();
+        attached.apply(replay(&events, 0, None));
+        assert_eq!(attached.rows(), rows);
     }
 
     /// A prompt can overtake work without stopping its commands. Only the calls' own outcomes settle

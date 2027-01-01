@@ -708,9 +708,9 @@ pub(super) mod tests {
     };
     use serde_json::json;
 
-    /// Use the same catalog on both versions. A field from an unknown
+    /// Use the same catalog on every version. A field from an unknown
     /// extension mustn't opt a surviving v1 process into new commands.
-    /// Neither version can compact a fresh, unconfirmed root.
+    /// No version can compact a fresh, unconfirmed root.
     pub(in crate::direct_agent::claude) fn ready(version: u8) -> (LaunchPlan, Query) {
         let (plan, mut q) = before_catalog_on(None, version);
         let mut reply = catalog();
@@ -733,7 +733,7 @@ pub(super) mod tests {
         // Stand in for an earlier confirmed conversation so the first
         // result in each fixture can still have index zero.
         q.confirmed = true;
-        assert_eq!(q.meta().compact_supported, version == 2);
+        assert_eq!(q.meta().compact_supported, version >= 2);
         (plan, q)
     }
 
@@ -756,19 +756,22 @@ pub(super) mod tests {
         }
     }
 
-    /// The adapter version and command evidence are mandatory on v2.
+    /// The adapter version and command evidence are mandatory from v2 on.
     /// Omitting an optional estimate must not change the active operation
     /// or grant a v1 Query a way to send an executable slash command.
     #[farhelm_testtrace::test]
     fn compact_checkpoint_rejects_version_and_identity_skew() {
         use crate::direct_agent::{
-            checkpoint::{FORMAT_V16, FORMAT_V17},
+            checkpoint::{FORMAT_V16, FORMAT_V17, FORMAT_V18},
             claude::{omit_context, state_fits_format},
         };
         let (plan, q) = ready(2);
         let mut saved = q.save();
         assert!(state_fits_format(FORMAT_V16, &saved).is_err());
         assert!(state_fits_format(FORMAT_V17, &saved).is_ok());
+        let current = ready(3).1.save();
+        assert!(state_fits_format(FORMAT_V17, &current).is_err());
+        assert!(state_fits_format(FORMAT_V18, &current).is_ok());
         assert!(omit_context(&mut saved));
         let restored = Query::restore(saved.clone()).unwrap();
         assert!(restored.meta().compact_supported && restored.meta().context.is_none());
@@ -1116,7 +1119,7 @@ pub(super) mod tests {
     /// after acceptance and must resolve only its own SDK command.
     #[farhelm_testtrace::test]
     fn compact_checks_live_support_and_refusal() {
-        for version in [1, 2] {
+        for version in [1, 2, 3] {
             let (plan, mut q) = ready(version);
             let event = json!({"type":"event","event":{"type":"system","subtype":"commands_changed",
                 "session_id":q.session,"compact":version==1,"clear":true}});

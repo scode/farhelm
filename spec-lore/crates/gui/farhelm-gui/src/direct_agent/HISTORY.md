@@ -919,3 +919,5 @@ retired: R-89Q4W
   new spelling happens to match, so the distinction matters through release and later Copy.
 - 2026-12-31 (R-F20D9, R-A70GF) In plan `prompt-pickup-status` the maintainer chose to keep a message Codex accepted dim
   at the end of the conversation, without calling it queued, until Codex adds it.
+- 2026-12-31 (R-F20D9) In the same plan the maintainer chose one line under a prompt that a Claude hook blocked, with
+  the hook's reason cut after 300 characters and no way to see the rest. That line stands for the completion row.

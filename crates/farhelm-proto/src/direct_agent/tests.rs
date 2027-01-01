@@ -518,6 +518,7 @@ fn every_stop_reason_has_a_pinned_wire_tag() {
     // Add each new match arm's variant here too. Only the variants in this array get a round trip.
     for stop_reason in [
         EndTurn,
+        Blocked,
         Superseded,
         MaxTokens,
         MaxTurnRequests,
@@ -527,6 +528,7 @@ fn every_stop_reason_has_a_pinned_wire_tag() {
     ] {
         let tag = match stop_reason {
             EndTurn => "end_turn",
+            Blocked => "blocked",
             Superseded => "superseded",
             MaxTokens => "max_tokens",
             MaxTurnRequests => "max_turn_requests",

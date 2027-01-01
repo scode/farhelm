@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub(super) const VERSION: u8 = 2;
+pub(super) const VERSION: u8 = 3;
 const LIMIT: usize = 1024 * 1024;
 const _: () = assert!(LIMIT <= agent_host::protocol::MAX_INPUT);
 
@@ -262,11 +262,12 @@ mod tests {
         super::decode(1, line)
     }
 
-    /// A supervisor may still speak v1 in another pane. Selecting v2
-    /// by a reply's own version would let an old Query acquire commands
-    /// it cannot dispatch, including during checkpoint replay.
+    /// A supervisor may still speak v1 in another pane. Selecting a version
+    /// by a reply's own number would let an old Query acquire commands
+    /// it cannot dispatch, including during checkpoint replay. Version 3
+    /// keeps every command and reply of version 2.
     #[farhelm_testtrace::test]
-    fn v2_compact_commands_and_replies_are_versioned() {
+    fn compact_commands_and_replies_need_version_two() {
         for (request, expected) in [
             (
                 Command::Compact {
@@ -286,6 +287,9 @@ mod tests {
             ),
         ] {
             assert_eq!(request.value(2).unwrap(), expected);
+            let mut current = expected;
+            current["v"] = 3.into();
+            assert_eq!(request.value(3).unwrap(), current);
             assert!(request.value(1).is_err());
         }
         for mut reply in [
@@ -296,7 +300,12 @@ mod tests {
         ] {
             let wire = serde_json::to_vec(&reply).unwrap();
             assert!(super::decode(2, &wire).is_some());
+            assert!(super::decode(3, &wire).is_none());
             assert!(decode(&wire).is_none());
+            reply["v"] = 3.into();
+            let wire = serde_json::to_vec(&reply).unwrap();
+            assert!(super::decode(3, &wire).is_some());
+            assert!(super::decode(2, &wire).is_none());
             reply["v"] = 1.into();
             let wire = serde_json::to_vec(&reply).unwrap();
             assert!(decode(&wire).is_none());

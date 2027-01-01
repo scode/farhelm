@@ -4400,10 +4400,11 @@ fn inline(line: &str, within: Inline, links: bool, runs: &mut Vec<Span>) {
 pub(crate) use farhelm_proto::direct_agent::layout_lines;
 
 /// Only exceptional endings need a line unconditionally. Layout adds one for an empty normal turn
-/// ([`Transcript::ends_empty`]). A superseded turn stays quiet even if empty (R-P2FZ3).
+/// ([`Transcript::ends_empty`]). A superseded turn stays quiet even if empty, and so does a blocked one, whose warning
+/// already says why nothing came of it (R-P2FZ3).
 fn stop_line(reason: StopReason) -> Option<(Tone, &'static str)> {
     match reason {
-        StopReason::EndTurn | StopReason::Superseded => None,
+        StopReason::EndTurn | StopReason::Superseded | StopReason::Blocked => None,
         StopReason::MaxTokens => {
             Some((Tone::Warning, "The turn ended at the model's output limit"))
         }

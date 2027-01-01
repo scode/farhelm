@@ -1,0 +1,17 @@
+{
+  "snapshot": {
+    "conversation": 0,
+    "meta": {
+      "compact": {
+        "request_id": "manual",
+        "status": "running"
+      },
+      "compact_supported": true
+    },
+    "phase": "ready",
+    "run": "unknown",
+    "t": "snapshot",
+    "unexpected_reset": false
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: None, waiting: false, exit: None, error: None, last_activity_ms: 1100, conversation: None, yolo_latched: false, permission_summary: None, ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false, compacting: true }"
+}

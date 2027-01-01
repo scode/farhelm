@@ -118,14 +118,15 @@ helm route can apply a live permission choice. Generic mode or configuration inp
 The direct-agent stream carries keyed reply and thought changes, tool calls with a coarse kind and a diff, patch or text
 body, where an event with a body can mark its diffs as shortened and carry the whole edit's line counts and the number
 of parts left out (R-BGGMT, R-77XBE), a plan, permission requests with option IDs and labels, questions that ask the
-user to fill in a form, turns with a stop reason (including `superseded` when a newer prompt overtakes an open turn),
-the session's advertised modes, configuration options (model, effort and others) and commands, its mid-turn policy,
-notices (checkout preparation, information, warnings, errors, and the refusal of any other input of a viewer that has no
-ID to name), an output gap, the user's prompt as sent or as a load replays it, the refusal of a prompt, Clear or
-Compact, the prompts waiting for the agent with each change to them (a queue update), the sent prompts without a sign of
-a read with each change to them (R-6A50T), what the supervisor waits for between turns (an unanswered mode or setting
-change, or a conversation clear) with each change of it, the agent's exit, and the phase of its protocol session with
-each change of it. The experimental callout is the viewer's own, not an event.
+user to fill in a form, turns with a stop reason (including `superseded` when a newer prompt overtakes an open turn and
+`blocked` when the agent's own hook refused or stopped the prompt), the session's advertised modes, configuration
+options (model, effort and others) and commands, its mid-turn policy, notices (checkout preparation, information,
+warnings, errors, and the refusal of any other input of a viewer that has no ID to name), an output gap, the user's
+prompt as sent or as a load replays it, the refusal of a prompt, Clear or Compact, the prompts waiting for the agent
+with each change to them (a queue update), the sent prompts without a sign of a read with each change to them (R-6A50T),
+what the supervisor waits for between turns (an unanswered mode or setting change, or a conversation clear) with each
+change of it, the agent's exit, and the phase of its protocol session with each change of it. The experimental callout
+is the viewer's own, not an event.
 
 The supervisor advertises `mid_turn_behavior`. With `wait` (the default) a prompt waits until the turn ends. With
 `split` it supersedes the turn. With `steer` the viewer can direct the prompt to the open turn (R-6A50T). A viewer

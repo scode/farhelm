@@ -1262,6 +1262,9 @@ pub enum StopReason {
     Refusal,
     /// The user cancelled the turn.
     Cancelled,
+    /// The agent's own hook kept the prompt from the model. A [`NoticeKind::Warning`] notice before this says so, with
+    /// the hook's reason if it gave one.
+    Blocked,
     /// The turn failed; a [`NoticeKind::Error`] notice says why.
     Error,
 }

@@ -357,7 +357,7 @@ impl Query {
     /// Keep malformed checkpoint data out of diagnostics. Core::restore
     /// binds the decoded driver to its independent record before replay.
     pub(in crate::direct_agent) fn restore(mut saved: Value) -> Result<Self, String> {
-        if !saved.is_object() || !matches!(saved["adapter_version"].as_u64(), Some(1 | 2)) {
+        if !saved.is_object() || !matches!(saved["adapter_version"].as_u64(), Some(1..=3)) {
             return Err("Unsupported Claude adapter checkpoint".into());
         }
         if saved["adapter_version"] == 1 && saved.get("context").is_some() {

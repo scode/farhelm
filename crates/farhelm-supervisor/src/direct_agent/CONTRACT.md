@@ -858,11 +858,11 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   forms hold neither back. For agents that split, a prompt during a turn ends the open turn as superseded (with no
   `finished_at_ms`) in the same step and starts the new one (carrying over running tool calls), except while a
   permission request or a form is pending or after a cancel (detail).
-- R-KJKNC: On Claude adapter v2 use only the live built-in and verify the manual boundary and command result. Refuse
-  Compact if the adapter has seen newer root replies than the supervisor. Handle autonomous replies normally until the
-  matching handoff, including on adoption. Read a summary on the same Query at startup, after successful root results
-  and after manual compaction. Show only a current estimate against the effective window. Keep existing v1 sessions
-  running without this action.
+- R-KJKNC: From Claude adapter v2 on use only the live built-in and verify the manual boundary and command result.
+  Refuse Compact if the adapter has seen newer root replies than the supervisor. Handle autonomous replies normally
+  until the matching handoff, including on adoption. Read a summary on the same Query at startup, after successful root
+  results and after manual compaction. Show only a current estimate against the effective window. Keep existing v1
+  sessions running without this action.
 - R-ACCKR: During manual compaction refuse desktop submissions before queueing. During a live ACP permission change
   refuse new prompts from every sender before queueing, by ID where applicable. Otherwise prompts the agent cannot take
   yet wait in one queue in arrival order (steers go first during their turn, up to 16 prompts and 128 KiB, refusing past
@@ -2381,9 +2381,10 @@ run an earlier build saved with an empty or control-character ID is handled the 
 
 enforced_by: test:claude-v1.test.mjs::readiness refuses an undecodable tool directory,
 test:claude-v1.test.mjs::readiness with ${target} installation or lookup, test:claude-v2.test.mjs::in ${place} only
-installed tools run, test:claude/probe.rs::readiness_checks_the_bound_conversation, test:claude-v1.test.mjs::open
-rechecks the home alias, test:claude-v1.test.mjs::open refuses a replacement at the same path,
-test:claude-v1.test.mjs::open stays in the verified folder,
+installed tools run, test:claude-v3.test.mjs::in ${place} only installed tools run,
+test:claude/probe.rs::readiness_checks_the_bound_conversation, test:claude-v1.test.mjs::open rechecks the home alias,
+test:claude-v1.test.mjs::open refuses a replacement at the same path, test:claude-v1.test.mjs::open stays in the
+verified folder,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::claude_readiness_binds_the_wrapped_command,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::direct_agents_start_in_the_directory_their_probes_check,
 test:claude/mod.rs::adoption_checks_installation_before_load, test:claude/mod.rs::adoption_accepts_tools_below_home,
@@ -3540,13 +3541,16 @@ test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_
 ### R-S4ME6: Prompts during a turn
 
 **Claude (Farhelm).** Never send mid-turn. Until pickup is confirmed report the prompt as handed over and unread, with
-its time, and never warn about the wait. Neither a long wait nor an idle notification proves a prompt finished. Wait for
-a root result naming its input UUID (R-ACCKR). An interrupt goes out once per turn. Wait for its receipt too, in either
-order, and hold further input while Claude reports queued turns. An interrupt request alone doesn't prove cancellation.
-Report a failed model call even in a successful result envelope. Leave `perTaskStopAffordance` unset. Setting it would
-tell Claude to spare tasks the user has no way to stop individually. A background command can survive the interrupt
-either way (R-ATSYP). When Claude starts work on its own, start timing at the first root reply output. An empty
-bookkeeping result alone opens no turn.
+its time, and never warn about the wait. Neither a long wait nor an idle notification proves a prompt finished. End a
+turn as blocked, with the reason as a warning before its end, only on a success result naming its prompt with
+`num_turns` 0, no error, no `terminal_reason` and no local command. Drop Claude's own heading and everything from the
+first line starting with `Original prompt:`, join lines and cut the reason after 300 characters. An adapter that doesn't
+report this ends the turn normally. Wait for a root result naming its input UUID (R-ACCKR). An interrupt goes out once
+per turn. Wait for its receipt too, in either order, and hold further input while Claude reports queued turns. An
+interrupt request alone doesn't prove cancellation. Report a failed model call even in a successful result envelope.
+Leave `perTaskStopAffordance` unset. Setting it would tell Claude to spare tasks the user has no way to stop
+individually. A background command can survive the interrupt either way (R-ATSYP). When Claude starts work on its own,
+start timing at the first root reply output. An empty bookkeeping result alone opens no turn.
 
 The session advertises `Wait`, `Split` or `Steer`. A waiting agent takes no prompt until the open turn ends.
 
@@ -3607,7 +3611,11 @@ still queued (R-HCKBW). The runtime never reorders or takes back a prompt alread
 (R-PXT0D).
 
 enforced_by: test:claude/mod.rs::a_slow_pickup_stays_a_quiet_wait,
-test:runtime/tests.rs::a_prompt_sent_into_an_open_turn_is_listed_until_it_is_read,
+test:claude/turns.rs::a_blocked_prompt_says_why_inside_its_turn,
+test:claude/turns.rs::only_the_open_prompts_own_block_ends_a_turn_as_blocked,
+test:claude/blocked.rs::the_line_has_only_the_hooks_words, test:claude/blocked.rs::a_long_reason_is_cut_at_a_word,
+test:claude/blocked.rs::only_the_documented_shape_is_a_block, test:claude-v3.test.mjs::only a blocked prompt's message
+is forwarded, test:runtime/tests.rs::a_prompt_sent_into_an_open_turn_is_listed_until_it_is_read,
 test:runtime/tests.rs::a_steer_left_unread_is_uncertain_before_the_turn_ends,
 test:runtime/tests.rs::a_loss_follows_what_the_step_settled_before_it,
 test:claude/mod.rs::guarded_reset_waits_for_a_fresh_mode_receipt, test:claude/turns.rs::late_receipt_after_silence,
@@ -3632,11 +3640,11 @@ test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_
 ### R-KJKNC: Manual compaction and context on Claude
 
 Keep driving version 1 with its original protocol and no manual action. Use the running adapter's version throughout
-adoption (R-A2BX8). Require format 17 for version 2 and its context state. Preserve the input UUID, operation, position,
-absolute deadlines and evidence across adoption. Never start a second Query or repeat a command or read to recover the
-result.
+adoption (R-A2BX8). Require format 17 or later for version 2 and its context state, and format 18 or later for
+version 3. Preserve the input UUID, operation, position, absolute deadlines and evidence across adoption. Never start a
+second Query or repeat a command or read to recover the result.
 
-For version 2 require a confirmed or resumed conversation, live summary support and a unique built-in compact at
+From version 2 on require a confirmed or resumed conversation, live summary support and a unique built-in compact at
 initialization and after command updates. Recheck before dispatch. Only the explicit action (R-ACCKR) supplies the fixed
 command with a new input UUID on the current root. Keep Clear independent. Refuse a command if the adapter has seen
 newer root reply output than the supervisor. Process autonomous replies normally up to the adapter’s matching handoff
@@ -3679,7 +3687,7 @@ test:claude/compact.rs::compact_checks_live_support_and_refusal, test:claude/com
 test:claude/compact.rs::compact_checkpoint_rejects_version_and_identity_skew,
 test:claude/compact.rs::compact_requires_a_single_boundary_after_dispatch,
 test:claude/compact.rs::reset_invalidates_the_pending_compact_summary,
-test:claude/wire.rs::v2_compact_commands_and_replies_are_versioned,
+test:claude/wire.rs::compact_commands_and_replies_need_version_two,
 test:runtime/tests/claude.rs::adoption_preserves_the_assigned_compact,
 test:runtime/tests/claude.rs::claude_adopts_compact_without_repeating_the_command_or_summary,
 test:claude-v2.test.mjs::manual compact uses one Query and summary detail, test:claude-v2.test.mjs::compact requires a

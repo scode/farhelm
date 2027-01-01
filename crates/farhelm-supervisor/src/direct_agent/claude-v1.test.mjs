@@ -10,12 +10,12 @@ import { test as register } from "node:test";
 import { fileURLToPath } from "node:url";
 
 /** The published v1 bytes cannot pick up a regression in the new
- * adapter. Run every existing scenario against both files, keeping
+ * adapter. Run every existing scenario against every version, keeping
  * the original test names for v1 and checking the wire version on
  * every frame. The compact-specific cases live in claude-v2.test.mjs. */
 function test(name, options, run) {
-  for (const v of [1, 2]) {
-    register(v === 1 ? name : `v2: ${name}`, options, (t) => run({ v, after: (fn) => t.after(fn) }));
+  for (const v of [1, 2, 3]) {
+    register(v === 1 ? name : `v${v}: ${name}`, options, (t) => run({ v, after: (fn) => t.after(fn) }));
   }
 }
 
@@ -53,7 +53,7 @@ export function query({ prompt, options }) {
     async *[Symbol.asyncIterator]() {
       if (options.sessionId === "stream-error") throw Error("private");
       if (options.permissionMode === "bypassPermissions") {
-        yield { type:"system", subtype:"commands_changed", ${v === 2 ? "session_id:options.sessionId, " : ""}commands:[{name:"clear",builtin:true}] };
+        yield { type:"system", subtype:"commands_changed", ${v >= 2 ? "session_id:options.sessionId, " : ""}commands:[{name:"clear",builtin:true}] };
       }
       for await (const message of prompt) {
         if (message.message.content === "blocks") {
@@ -929,7 +929,7 @@ test("only the live callback can approve its original input once", { timeout: 50
   f.send("open", { exclude_isolation: true, cwd: f.cwd, cli: process.execPath, session: "test", mode: "auto" });
   assert.deepEqual(await f.next(), {
     v: f.v, type: "catalog", version: "2.1.354", models: [], active: "active-model", hooks: true, clear: false,
-    ...(f.v === 2 ? { compact: false, summary: true } : {}),
+    ...(f.v >= 2 ? { compact: false, summary: true } : {}),
   });
   f.send("auto");
   assert.deepEqual(await f.next(), { v: f.v, type: "mode", refused: true });

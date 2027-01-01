@@ -94,8 +94,8 @@ impl Inputs {
             );
         }
 
-        // Even a bare /compact here is a prompt. Both adapter versions
-        // set client_composed to keep it literal. Quote paths separately
+        // Even a bare /compact here is a prompt. Every adapter version
+        // sets client_composed to keep it literal. Quote paths separately
         // so a filename with spaces or quotes still has a clear boundary.
         let mut text = prompt.text.clone();
         for path in &prompt.attachments {

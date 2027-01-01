@@ -983,15 +983,15 @@ Show elapsed turn time beside the activity line's status and freeze it on the tu
 a row of its own only when the turn has neither work nor a reply to show: a quiet `Turn complete`, with the time if it
 is known. A turn that lost output or whose start is cut away gets none, since what is missing may be what it did. Nor
 does one that a prompt follows directly, so pre-upgrade saved transcripts where overtaken turns were recorded as normal
-ends stay quiet too (R-P2FZ3). An overtaken (`Superseded`) turn leaves no completion row. A refusal of this viewer's own
-input between the two doesn't count, since it is gone after a reattach. A cancelled, refused, limited or failed turn
-always leaves one, in its own words and color. A turn's start draws no row, so it never counts as a new line (R-Q76YA).
-Show each tool's time on its drawer, including inside an expanded exploration group, which has no timer. The ask bar
-shows `waiting` with the time since the request and the one-line answer or withdrawal shows `waited` with the frozen
-duration. Use R-3WY57's compact spans on work groups and `Turn complete`, its unpadded units for both times on the
-activity line, and `m:ss` or `h:mm:ss` everywhere else. Apply R-3WY57's omissions for unavailable times, backwards
-endpoints, lost continuity and calls first seen complete. A trim matters only if it costs a needed observation. Ticks
-leave the highlighted answer and the 400 ms guard alone (R-K1HWE).
+ends stay quiet too (R-P2FZ3). An overtaken (`Superseded`) turn leaves no completion row. Nor does a blocked one, whose
+warning says why. A refusal of this viewer's own input between the two doesn't count, since it is gone after a reattach.
+A cancelled, refused, limited or failed turn always leaves one, in its own words and color. A turn's start draws no row,
+so it never counts as a new line (R-Q76YA). Show each tool's time on its drawer, including inside an expanded
+exploration group, which has no timer. The ask bar shows `waiting` with the time since the request and the one-line
+answer or withdrawal shows `waited` with the frozen duration. Use R-3WY57's compact spans on work groups and
+`Turn complete`, its unpadded units for both times on the activity line, and `m:ss` or `h:mm:ss` everywhere else. Apply
+R-3WY57's omissions for unavailable times, backwards endpoints, lost continuity and calls first seen complete. A trim
+matters only if it costs a needed observation. Ticks leave the highlighted answer and the 400 ms guard alone (R-K1HWE).
 
 Pin the supervisor's current subagents above the activity line, even between turns, only on a live, open surface. Show
 up to three in the supplied order with state and escaped name and assignment, a count of any others and a warning when
@@ -1078,6 +1078,7 @@ the answers joined with `·` for several, or `Question declined`, `Question dism
 sent and what was skipped, and for a form nobody answered only its message.
 
 enforced_by: test:tests/accepted.rs::an_accepted_steer_waits_below_without_being_queued,
+test:transcript/work.rs::a_blocked_prompt_leaves_only_its_warning,
 test:tests/strip.rs::context_uses_only_the_space_left_on_the_strip,
 test:tests/work.rs::a_running_command_previews_the_latest_output_until_it_succeeds,
 test:tests.rs::a_lost_connection_names_the_current_way_forward,

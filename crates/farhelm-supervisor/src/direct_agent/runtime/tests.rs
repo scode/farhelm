@@ -14831,15 +14831,18 @@ async fn format_sixteen_claude_golden_checkpoints_are_adopted() {
 async fn format_seventeen_claude_golden_checkpoints_are_adopted() {
     adopts_claude_startup(17).await;
     adopts_claude_active_turn(17).await;
-    claude::adopts_compact_goldens().await;
+    claude::adopts_compact_goldens(17, 2).await;
 }
 
 /// Claude lost its pickup deadline with format 18. An unfinished startup
-/// and an active turn must still settle from the original host.
+/// and an active turn must still settle from the original host, and a
+/// compaction must finish on the adapter version the host runs.
 #[tokio::test(flavor = "multi_thread")]
 async fn format_eighteen_claude_golden_checkpoints_are_adopted() {
     adopts_claude_startup(18).await;
     adopts_claude_active_turn(18).await;
+    claude::adopts_compact_goldens(18, 2).await;
+    claude::adopts_compact_goldens(18, 3).await;
 }
 
 /// The initial checkpoint still owes the host one Load. The opening

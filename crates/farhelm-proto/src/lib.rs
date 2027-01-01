@@ -8546,7 +8546,8 @@ mod tests {
     /// an estimate as an ordinary context reading.
     /// Version 134 says what each listed prompt waits for and which sent
     /// prompts are still unread. An older viewer would show a steer the
-    /// agent already accepted as queued and offer to take it back.
+    /// agent already accepted as queued and offer to take it back. It also
+    /// adds the end of a turn whose prompt one of the agent's hooks blocked.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.

@@ -900,3 +900,6 @@ cited rule; nothing here is a current rule.
   `prompt-pickup-status`.
 - 2026-12-31 (R-S4ME6, R-ACCKR, R-HCKBW) In the same plan the maintainer chose to keep a message Codex accepted out of
   the conversation until Codex adds it. Its acceptance says only that Codex holds it.
+- 2026-12-31 (R-S4ME6) In plan `prompt-pickup-status` the maintainer settled the line for a prompt that a Claude hook
+  blocked: the hook's own words without the copy of the prompt, cut after 300 characters. There is no way to see the
+  rest, which the maintainer accepted.

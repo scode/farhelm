@@ -5063,3 +5063,6 @@ retired: R-QKS1Y
   sent to Codex during a turn stays dim at the end of the conversation until Codex adds it there. Showing it in the
   conversation once Codex had accepted it looked as if Codex had read it, although Codex can hold it through a long step
   and drop it on an interrupt.
+- 2026-12-31 (R-P2FZ3) In plan `prompt-pickup-status` the maintainer chose to say in the conversation when a Claude hook
+  blocked a prompt, with the hook's reason. Until then such a prompt just went nowhere. The maintainer accepted that a
+  reason is cut after 300 characters with no way to see the rest.

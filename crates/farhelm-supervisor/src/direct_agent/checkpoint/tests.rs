@@ -836,6 +836,9 @@ pub(crate) fn codex_steers() -> Core {
 fn written_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     let mut fixtures = format_seventeen_fixtures();
     fixtures.push(("codex-steers", encode(codex_steers().checkpoint_body())));
+    let [ready, compact] = crate::direct_agent::claude::tests::compact_fixtures(3);
+    fixtures.push(("claude-v3-ready", ready));
+    fixtures.push(("claude-v3-compact", compact));
     fixtures
 }
 
@@ -859,7 +862,9 @@ fn format_seventeen_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     let mut completed = core.checkpoint_body();
     completed.runtime.last_activity_ms = 0;
     fixtures.push(("codex-compact-completed", encode(completed)));
-    fixtures.extend(crate::direct_agent::claude::tests::compact_fixtures());
+    let [ready, compact] = crate::direct_agent::claude::tests::compact_fixtures(2);
+    fixtures.push(("claude-v2-ready", ready));
+    fixtures.push(("claude-v2-compact", compact));
     fixtures
 }
 
@@ -1406,7 +1411,7 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
         assert_eq!(snapshot, expected, "{name} restores differently");
         if !matches!(
             name,
-            "codex-context" | "codex-compact-completed" | "claude-v2-ready"
+            "codex-context" | "codex-compact-completed" | "claude-v2-ready" | "claude-v3-ready"
         ) {
             assert!(
                 matches!(snapshot, DirectAgentOutput::Snapshot(ref state) if state.meta.context.is_none()),

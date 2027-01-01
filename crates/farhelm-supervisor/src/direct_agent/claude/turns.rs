@@ -366,9 +366,21 @@ impl Turns {
                     .filter(|t| t.submission.is_none() || matched);
                 let interrupted =
                     self.interrupt_pending || self.open.as_ref().is_some_and(|t| t.interrupted);
-                let reason = outcome(event, interrupted, out)?;
-                if closing.is_none() {
+                let ours = closing.is_some_and(|t| t.submission.is_some());
+                let closes = closing.is_some();
+                let mut reason = outcome(event, interrupted, out)?;
+                if !closes {
                     return Ok(false);
+                }
+                // A hook that keeps a prompt from Claude leaves a result
+                // that otherwise reads as an empty reply. The line has to
+                // come inside the turn, right under its prompt.
+                if ours
+                    && reason == StopReason::EndTurn
+                    && let Some(line) = super::blocked::warning(event)
+                {
+                    out.notice(NoticeKind::Warning, line);
+                    reason = StopReason::Blocked;
                 }
                 self.finish(reason, out.event_time, out);
             }
@@ -558,6 +570,102 @@ mod tests {
             let restored: Turns = serde_json::from_value(older).unwrap();
             assert_eq!(restored.handed_over("one"), Some(10));
             assert_eq!(serde_json::to_value(&restored).unwrap(), saved);
+        }
+    }
+
+    /// What the v3 adapter forwards when a hook keeps the prompt `sdk`
+    /// from Claude. There was no model request, so there is no reason the
+    /// reply stopped either.
+    fn blocked(index: u64, sdk: &str) -> Value {
+        let mut event = result(index);
+        event["user_message_uuid"] = json!(sdk);
+        event["terminal_reason"] = Value::Null;
+        event["stop_reason"] = Value::Null;
+        event["hook_message"] = json!(
+            "UserPromptSubmit operation blocked by hook:\nNot today.\n\nOriginal prompt: hello"
+        );
+        event
+    }
+
+    /// Without this the prompt goes nowhere and the turn just ends. The
+    /// line belongs to the prompt, so it has to precede the turn's end. The
+    /// result also proves that Claude handled the prompt, which settles it
+    /// and lets the next one go. Interrupting first changes nothing.
+    #[farhelm_testtrace::test]
+    fn a_blocked_prompt_says_why_inside_its_turn() {
+        for interrupted in [false, true] {
+            let (mut turns, sdk) = started();
+            let mut out = Effects::observed(20);
+            if interrupted {
+                turns.interrupt(3, &mut out).unwrap();
+                turns.receipt(false, Some(&[]), &mut out).unwrap();
+            }
+            assert!(turns.observe(&blocked(0, &sdk), SESSION, &mut out).unwrap());
+            assert!(
+                matches!(
+                    &out.events[..],
+                    [
+                        Event::Notice { kind: NoticeKind::Warning, text },
+                        Event::TurnFinished {
+                            turn: 1,
+                            stop_reason: StopReason::Blocked,
+                            finished_at_ms: Some(20),
+                        },
+                    ] if text == "Blocked by a Claude hook: Not today."
+                ),
+                "{:?}",
+                out.events
+            );
+            assert_eq!(out.read_prompts, ["one"]);
+            assert!(!turns.busy());
+        }
+    }
+
+    /// A hook can only have blocked the open turn's own prompt. A turn that
+    /// Claude started, another prompt's result and a result without the
+    /// documented shape must all end, or not end, as they did before.
+    #[farhelm_testtrace::test]
+    fn only_the_open_prompts_own_block_ends_a_turn_as_blocked() {
+        let (mut turns, _) = started();
+        let mut out = Effects::observed(20);
+        let other = blocked(0, "7b6a8c2e-6b0f-4b43-9d5c-3f1f6f3c8a10");
+        assert!(!turns.observe(&other, SESSION, &mut out).unwrap());
+        assert!(out.is_empty());
+        assert!(turns.busy(), "the prompt still waits for its own result");
+
+        let mut turns = Turns::default();
+        let reply = json!({"type":"assistant","session_id":SESSION});
+        turns.observe(&reply, SESSION, &mut out).unwrap();
+        let mut own = blocked(0, "");
+        own.as_object_mut().unwrap().remove("user_message_uuid");
+        turns.observe(&own, SESSION, &mut out).unwrap();
+        assert!(matches!(
+            &out.events[..],
+            [
+                Event::TurnStarted { .. },
+                Event::TurnFinished {
+                    stop_reason: StopReason::EndTurn,
+                    ..
+                }
+            ]
+        ));
+
+        // What an older adapter forwards, and a stop with a reason of its own.
+        for (field, value, reason) in [
+            ("hook_message", Value::Null, StopReason::EndTurn),
+            ("stop_reason", json!("refusal"), StopReason::Refusal),
+            ("local_command", json!("context"), StopReason::EndTurn),
+        ] {
+            let (mut turns, sdk) = started();
+            let mut out = Effects::observed(20);
+            let mut event = blocked(0, &sdk);
+            event[field] = value;
+            turns.observe(&event, SESSION, &mut out).unwrap();
+            assert!(
+                matches!(&out.events[..], [Event::TurnFinished { stop_reason, .. }] if *stop_reason == reason),
+                "{field}: {:?}",
+                out.events
+            );
         }
     }
 

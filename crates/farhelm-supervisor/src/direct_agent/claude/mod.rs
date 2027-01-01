@@ -1,4 +1,5 @@
 //! The supervisor end of the host's Claude SDK adapter.
+mod blocked;
 mod clear;
 mod compact;
 mod forms;
@@ -111,14 +112,18 @@ pub(super) struct Query {
 }
 
 /// The format check sees field presence before serde fills defaults.
-/// A surviving v1 adapter keeps exactly its original vocabulary.
+/// A surviving v1 adapter keeps exactly its original vocabulary. Each
+/// later version needs the format of the first build that could run it.
 pub(super) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String> {
-    use super::checkpoint::{FORMAT_V15, FORMAT_V17};
+    use super::checkpoint::{FORMAT_V15, FORMAT_V17, FORMAT_V18};
     if format < FORMAT_V15 {
         return Err("Claude requires format 15".into());
     }
     if format < FORMAT_V17 && (saved["adapter_version"] != 1 || saved.get("context").is_some()) {
         return Err("Claude adapter v2 requires format 17".into());
+    }
+    if format < FORMAT_V18 && saved["adapter_version"].as_u64() > Some(2) {
+        return Err("Claude adapter v3 requires format 18".into());
     }
     Ok(())
 }
@@ -372,7 +377,7 @@ impl Query {
                         return Err(MODEL);
                     }
                     self.clear_available = *clear;
-                    if self.adapter_version == 2 {
+                    if self.adapter_version >= 2 {
                         self.context
                             .catalog(*summary, *compact, active.as_deref(), counts);
                     }
@@ -481,9 +486,9 @@ impl Query {
         let system = kind == "system";
         let mode = event.get("permissionMode");
         let child = !event["parent_tool_use_id"].is_null() || !event["agent_id"].is_null();
-        // Mirror observeRoot in the v2 adapter before any filtering.
+        // Mirror observeRoot in the adapter, from v2 on, before any filtering.
         // The stream position counts duplicates and spans resets.
-        if self.adapter_version == 2
+        if self.adapter_version >= 2
             && !child
             && (kind == "assistant" || kind == "stream_event" && event["kind"] == "message_start")
         {
@@ -572,7 +577,7 @@ impl Query {
             } else if event["subtype"] == "commands_changed" {
                 self.clear_available = event["clear"].as_bool().ok_or(INVALID)?;
             }
-            if self.adapter_version == 2 {
+            if self.adapter_version >= 2 {
                 self.context.system(&event);
             }
         }
@@ -599,7 +604,7 @@ impl Query {
         // A replayed assistant message after a result mustn't start
         // another autonomous turn. Emit new text after its turn clock.
         let root = root(&event, &self.session);
-        if self.adapter_version == 2 && root && self.compact_event(&event, now, out)? {
+        if self.adapter_version >= 2 && root && self.compact_event(&event, now, out)? {
             return Ok(());
         }
         if root && !self.replies.accept(&event)? {
@@ -695,7 +700,7 @@ pub(crate) mod tests {
         next.mark_sent(start);
         checkpoint::tests::stdout(
             &mut next,
-            b"{\"v\":2,\"type\":\"loaded\",\"version\":\"0.3.354\"}\n",
+            b"{\"v\":3,\"type\":\"loaded\",\"version\":\"0.3.354\"}\n",
             20,
         );
         assert!(next.assign(bytes.len() as u64));
@@ -800,12 +805,12 @@ pub(crate) mod tests {
         ]
     }
 
-    /// Only the newer adapter reports context and takes Compact, so the
-    /// frozen v1 states above can't hold either. Pin a ready session with
+    /// Adapters from v2 on report context and take Compact, so the frozen
+    /// v1 states above can't hold either. Pin for each a ready session with
     /// its reading, then a command whose result the supervisor missed. The
     /// command's UUID is random. Substitute a fixed one everywhere the
     /// driver kept it, or the comparison could never pass.
-    pub(in crate::direct_agent) fn compact_fixtures() -> [(&'static str, Vec<u8>); 2] {
+    pub(in crate::direct_agent) fn compact_fixtures(version: u8) -> [Vec<u8>; 2] {
         use checkpoint::tests::stdout;
         let session = "019435b7-ae5c-7be2-b081-dc2e37731aa7";
         let plan = LaunchPlan {
@@ -815,8 +820,9 @@ pub(crate) mod tests {
             ..fixture_plan()
         };
         let cwd = plan.cwd.clone();
-        let driver = Box::new(Query::new(1, installation()));
-        let mut core = Core::fresh(plan, PROTOCOL_CLAUDE, driver, vec![]);
+        let mut driver = Query::new(1, installation());
+        driver.adapter_version = version;
+        let mut core = Core::fresh(plan, PROTOCOL_CLAUDE, Box::new(driver), vec![]);
         let mut offset = 0;
         let mut written = |core: &mut Core, op: &str| {
             assert!(core.assign(offset));
@@ -824,11 +830,11 @@ pub(crate) mod tests {
             offset = start + bytes.len() as u64;
             core.acknowledged(offset, agent_host::protocol::InputOutcome::Written);
             let sent: Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!((&sent["v"], &sent["op"]), (&json!(2), &json!(op)));
+            assert_eq!((&sent["v"], &sent["op"]), (&json!(version), &json!(op)));
             sent
         };
         let reply = |core: &mut Core, mut frame: Value, now: u64| {
-            frame["v"] = json!(2);
+            frame["v"] = json!(version);
             stdout(core, format!("{frame}\n").as_bytes(), now);
         };
         assert!(core.begin(10));
@@ -868,10 +874,7 @@ pub(crate) mod tests {
         let fixed = "5f0c1c5e-6a51-4a0e-9d0b-2f6f0a4b7c31";
         let saved = body.driver.to_string().replace(id, fixed);
         body.driver = serde_json::from_str(&saved).unwrap();
-        [
-            ("claude-v2-ready", ready),
-            ("claude-v2-compact", checkpoint::encode(body)),
-        ]
+        [ready, checkpoint::encode(body)]
     }
 
     /// A replacement supervisor has to keep the live callbacks distinct
@@ -1230,6 +1233,68 @@ pub(crate) mod tests {
         );
     }
 
+    /// The line only helps where the user looks for it, right under the
+    /// prompt that went nowhere, and a blocked prompt must not hold up the
+    /// next one. Go through the runtime, since results pass several other
+    /// checks before the turn ends.
+    ///
+    /// Specified: the conversation has the prompt, its turn, the warning
+    /// and the blocked end in this order. Nothing is unread and no turn is
+    /// open after it, unless a message waited. That one then starts.
+    #[farhelm_testtrace::test]
+    fn a_blocked_prompt_is_recorded_in_order_and_frees_the_queue() {
+        use farhelm_proto::direct_agent::{DirectAgentOutput as Event, NoticeKind, StopReason};
+        for follows in [false, true] {
+            let mut core = ready_for_compact();
+            core.on_viewer_input(send("one"), 30).unwrap();
+            if follows {
+                core.on_viewer_input(send("two"), 31).unwrap();
+            }
+            assert!(core.assign(1024));
+            let (start, bytes) = core.next_unsent().unwrap();
+            let written = start + bytes.len() as u64;
+            core.mark_sent(start);
+            core.acknowledged(written, agent_host::protocol::InputOutcome::Written);
+            let sent: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!((&sent["v"], &sent["op"]), (&json!(3), &json!("send")));
+            let result = json!({"v":3,"type":"event","event":{"type":"result",
+                "session_id":sent["session"],"uuid":"r","subtype":"success","is_error":false,
+                "result_index":0,"queued_turn_count":0,"user_message_uuid":sent["id"],
+                "hook_message":"Operation stopped by hook: Stopped by policy."}});
+            checkpoint::tests::stdout(&mut core, format!("{result}\n").as_bytes(), 40);
+            let Event::Snapshot(view) = core.snapshot() else {
+                panic!("expected a snapshot")
+            };
+            let kinds: Vec<_> = view
+                .transcript
+                .iter()
+                .map(|event| match event {
+                    Event::UserPrompt { prompt_id, .. } => prompt_id.clone().unwrap(),
+                    Event::TurnStarted { .. } => "start".into(),
+                    Event::Notice {
+                        kind: NoticeKind::Warning,
+                        text,
+                    } => text.clone(),
+                    Event::TurnFinished {
+                        stop_reason: StopReason::Blocked,
+                        ..
+                    } => "blocked".into(),
+                    other => panic!("unexpected {other:?}"),
+                })
+                .collect();
+            let line = "Blocked by a Claude hook: Stopped by policy.";
+            let mut expected = vec!["one", "start", line, "blocked"];
+            if follows {
+                expected.extend(["two", "start"]);
+            }
+            assert_eq!(kinds, expected);
+            let unread: Vec<_> = view.unread_prompts.iter().map(|p| &*p.prompt_id).collect();
+            assert_eq!(unread, if follows { vec!["two"] } else { vec![] });
+            assert_eq!(view.turn.is_some(), follows);
+            assert!(view.queued_prompts.is_empty());
+        }
+    }
+
     /// The host's input positions decide whether the replacement sends
     /// the original bytes or waits for output. Neither path mints a UUID.
     pub(in crate::direct_agent) fn check_assigned(
@@ -1548,7 +1613,7 @@ pub(crate) mod tests {
             );
         }
         let mut unknown = saved.driver.clone();
-        unknown["adapter_version"] = 3.into();
+        unknown["adapter_version"] = (wire::VERSION + 1).into();
         assert!(Query::restore(unknown).is_err());
         let mut mismatched = saved.clone();
         let prompt = mismatched.intents.last_mut().unwrap();
@@ -3368,9 +3433,9 @@ Attached file path: "/folder/a \"quote\".png""#
     }
 
     /// The host position tests need a ready query with an empty prompt
-    /// ledger. Keep their handshake identical to the driver's v2 tests.
+    /// ledger. Keep their handshake identical to the driver's compact tests.
     pub(in crate::direct_agent) fn ready_for_compact() -> Core {
-        let (plan, q) = super::compact::tests::ready(2);
+        let (plan, q) = super::compact::tests::ready(super::wire::VERSION);
         Core::fresh(plan, PROTOCOL_CLAUDE, Box::new(q), vec![])
     }
 

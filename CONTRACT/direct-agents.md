@@ -52,8 +52,9 @@ in notifications-alerts.
   quiet `Turn complete` row (with compact duration when known, e.g. `Turn complete · 4s`) unless a prompt comes right
   after it. Manual compaction leaves no turn row (R-KYVNC). An overtaken turn leaves no completion row, keeps neutral
   counts (or `Thinking details`) with no duration, keeps tools still running from it active rather than `unfinished`,
-  and updates them in place as results arrive, across reconnects too. Cancelled, refused, limited or failed turns and a
-  lost connection say what happened.
+  and updates them in place as results arrive, across reconnects too. A prompt that a Claude hook blocked says so with
+  the hook's reason and leaves no completion row. Cancelled, refused, limited or failed turns and a lost connection say
+  what happened.
 - R-Z2PG9: Withhold the whole Codex (Farhelm) answer, questions included, for `hide`, `block` or an unrecognized
   moderation directive. Show it only for version 1 `show`, absent moderation metadata or an explicit report of no
   moderation without a directive. Withdraw any preview in the same update, including from copy, search and assistive
@@ -364,6 +365,10 @@ and updates those tool rows in place as results arrive, including across reconne
 had an end of their own was recorded as a normal end and still reads as one, with its time. A cancelled, refused,
 limited or failed turn and a lost connection each say so in their own words.
 
+When a Claude hook blocks a prompt, a line right under it says `Blocked by a Claude hook:` with the hook's reason,
+without the copy of the prompt that Claude adds, on one paragraph cut after 300 characters. It stays. If Claude gives no
+reason, only the first words show. Claude reports nothing when a hook drops a message in the middle of a turn.
+
 A short conversation sits at the bottom of the pane, right above the prompt area, so the newest answer, the work under
 way and the draft stay together in a tall window too. All the spare space is above it. New output takes from that space
 and moves the earlier text up, never the prompt down. The space is blank and part of no row, and it changes at once,
@@ -449,6 +454,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::only_a_turn_wit
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_prompt_takes_the_row_of_an_empty_turn_right_before_it,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::supersession_adds_no_row_or_duration,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::superseded_work_keeps_its_live_tools_across_reattach,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_blocked_prompt_leaves_only_its_warning,
+test:crates/farhelm-supervisor/src/direct_agent/claude/blocked.rs::the_line_has_only_the_hooks_words,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/work.rs::choices_made_during_the_retry_outlast_the_turn_a_reattach_and_the_outer_row,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::recordings_keep_their_folds_and_scroll_anchors,

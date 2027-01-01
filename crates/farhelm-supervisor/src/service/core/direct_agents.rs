@@ -2144,7 +2144,7 @@ impl Supervisor {
         ),
         String,
     > {
-        use crate::pi_extension::{CLAUDE_ADAPTER_V2, materialize_asset};
+        use crate::pi_extension::{CLAUDE_ADAPTER_V3, materialize_asset};
         // The supervisor runs on the session host. The desktop's platform
         // says nothing about which SDK and CLI the adapter would load.
         if !Self::CLAUDE_DIRECT_SUPPORTED {
@@ -2161,7 +2161,7 @@ impl Supervisor {
         tokio::time::timeout_at(deadline, Self::check_claude_folder(&plan.cwd, trusted))
             .await
             .map_err(|_| "Checking the Claude (Farhelm) folder timed out.")??;
-        let path = materialize_asset(&self.state_dir, &CLAUDE_ADAPTER_V2)
+        let path = materialize_asset(&self.state_dir, &CLAUDE_ADAPTER_V3)
             .await
             .map_err(|error| {
                 warn!(error = %format!("{error:#}"), "could not prepare the Claude adapter");

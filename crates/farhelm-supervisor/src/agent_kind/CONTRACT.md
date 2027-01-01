@@ -252,8 +252,8 @@ enforced_by: review
 ### R-TA0BV: The Pi and OMP reporters and Claude adapter are frozen
 
 Pi and OMP keep using the files loaded with `-e`, their `internal hook --vendor pi|omp` invocations and stdin JSON.
-Publish the Claude adapter with the same private, exact-byte checks. Use claude-v2.mjs for new launches and preserve
-claude-v1.mjs for running sessions. Never sweep older versions at startup (R-A2BX8).
+Publish the Claude adapter with the same private, exact-byte checks. Use claude-v3.mjs for new launches and preserve
+claude-v1.mjs and claude-v2.mjs for running sessions. Never sweep older versions at startup (R-A2BX8).
 
 enforced_by: test:crates/farhelm-supervisor/src/pi_extension.rs::published_assets_are_pinned_to_their_names,
 test:crates/farhelm-supervisor/src/pi_extension.rs::omp_gated_asset_publishes_beside_the_old_artifact, review
