@@ -5549,8 +5549,8 @@ consequences.
   host runs out of numbered filenames for a recording, a voice prompt can send the transcription instructions without
   the audio, even on an audio-capable model.
 
-- [`trailing-queued-prompts-lose-row-codex.md`](trailing-queued-prompts-lose-row-codex.md) — A queued message disappears
-  while Codex decides whether to take it. The same happens to a pending submission on reconnect.
+- [`trailing-queued-prompts-lose-row-codex.md`](trailing-queued-prompts-lose-row-codex.md) — A pending message can
+  disappear during dispatch or reconnect. The desktop can then clear a draft and send it into a full queue.
 
 - [`trailing-conflicting-turn-test-never-holds.md`](trailing-conflicting-turn-test-never-holds.md) — A regression
   sending a waiting message to the wrong turn could pass the test intended to prevent it.
@@ -6297,8 +6297,8 @@ consequences.
   re-reads `log.md` from disk instead of `head:path` and restores the pre-trim file on failed trim push without checking
   whether `MAIN` moved (`xtask/src/records/clone.rs`).
 
-- [`trailing-adapter-signal-exit.md`](trailing-adapter-signal-exit.md) — If the adapter dies by signal, tests can report
-  a pipe error or timeout instead of identifying the dead peer.
+- [`trailing-adapter-signal-exit.md`](trailing-adapter-signal-exit.md) — Tests can obscure an early Claude adapter exit
+  with a pipe error, timeout or JSON parse failure.
 
 - [`trailing-adapter-partial-envelope.md`](trailing-adapter-partial-envelope.md) — The test for withholding private
   reasoning would still pass if the adapter moved thinking or signatures onto the outer frame.
@@ -7103,3 +7103,93 @@ consequences.
 
 - [`trailing-unsubmitted-plan-prerequisite.md`](trailing-unsubmitted-plan-prerequisite.md) — A plan can lose a
   prerequisite before review and testing if a local bookmark makes that prerequisite look like another plan’s PR.
+
+- [`trailing-hook-result-fixture.md`](trailing-hook-result-fixture.md) — The adapter’s blocked-result test emits frames
+  the supervisor rejects before reaching hook handling.
+
+- [`trailing-hook-block-summaries.md`](trailing-hook-block-summaries.md) — Module summaries omit the new blocked-turn
+  exception and the conditions for classifying it.
+
+- [`trailing-home-sdk-fixture.md`](trailing-home-sdk-fixture.md) — Home-folder tests cannot distinguish rejecting a
+  local SDK from failing to find it.
+
+- [`trailing-adopted-claude-version-test.md`](trailing-adopted-claude-version-test.md) — The adoption test accepts an
+  outgoing summary command for the wrong adapter version.
+
+- [`trailing-hook-reason-last-word.md`](trailing-hook-reason-last-word.md) — A complete last word can disappear from a
+  blocked prompt’s reason at the 300-character boundary.
+
+- [`trailing-steer-receipt-summaries.md`](trailing-steer-receipt-summaries.md) — Steering and recovery summaries omit
+  when to show a message and hold a completed turn.
+
+- [`trailing-steer-before-reply.md`](trailing-steer-before-reply.md) — An early Codex item releases a second steer
+  before the first RPC answers.
+
+- [`trailing-recovered-answer-order.md`](trailing-recovered-answer-order.md) — A live steer receipt can close a turn
+  before its recovered answer appears.
+
+- [`trailing-steer-loss-warning-test.md`](trailing-steer-loss-warning-test.md) — An unrelated or aggregate warning can
+  satisfy the two-steer loss test.
+
+- [`trailing-replace-ended-consent.md`](trailing-replace-ended-consent.md) — R-QT4W7 overstates consent when an agent
+  replaces an ended session with --stop-if-running.
+
+- [`trailing-replace-repeated-id.md`](trailing-replace-repeated-id.md) — An unkeyed Replace that gets the original ID
+  back advises retry and skips the uncertainty notice.
+
+- [`trailing-obscured-delivery-warning.md`](trailing-obscured-delivery-warning.md) — Settings counts a delivery warning
+  obscured by an approval card as seen.
+
+- [`trailing-restart-unavailable-choice.md`](trailing-restart-unavailable-choice.md) — New listing contract and manual
+  promise Restart keeps choices even when the agent no longer offers them.
+
+- [`trailing-dictation-pickup-id.md`](trailing-dictation-pickup-id.md) — The dictation test echoes a different prompt
+  instead of the accepted steer it claims was picked up.
+
+- [`trailing-replace-preflight-routing.md`](trailing-replace-preflight-routing.md) — Sweep owns the agent-specific
+  preflight but misses the Replace approval rule in spec routing.
+
+- [`trailing-replace-symlinked-temp.md`](trailing-replace-symlinked-temp.md) — Two Replace success tests send unresolved
+  /tmp paths on macOS and hit the folder refusal.
+
+- [`trailing-replace-list-proof.md`](trailing-replace-list-proof.md) — Lost-reply advice can mistake an unrelated or
+  failed session for completed replacement.
+
+- [`trailing-replace-prompt-copy.md`](trailing-replace-prompt-copy.md) — Product rules disagree on whether a first
+  message alone rebuilds the replacement launch.
+
+- [`trailing-replace-title-summary.md`](trailing-replace-title-summary.md) — Lifecycle summary promises the old title
+  even when an agent sets a new one.
+
+- [`trailing-replace-cli-id.md`](trailing-replace-cli-id.md) — CLI accepts a replacement success with an unusable
+  session ID despite the independent ingress rule.
+
+- [`trailing-replace-folder-alias.md`](trailing-replace-folder-alias.md) — Replace manual promises the same folder even
+  when an older session’s alias has moved.
+
+- [`trailing-interrupted-replace-grant.md`](trailing-interrupted-replace-grant.md) — Interrupted-session rule still
+  promises individual confirmation when a standing grant can waive it.
+
+- [`trailing-restart-detach-order-test.md`](trailing-restart-detach-order-test.md) — The failed-sweep test would pass if
+  Restart detached the viewer only after trying to kill the agent.
+
+- [`trailing-compact-estimate-proof.md`](trailing-compact-estimate-proof.md) — Claude integration proof checks for a
+  positive estimate but cannot establish its freshness or effective window.
+
+- [`trailing-wait-placement-reply.md`](trailing-wait-placement-reply.md) — The placement test accepts an absent reply
+  below the wait line.
+
+- [`trailing-wait-survivor-id.md`](trailing-wait-survivor-id.md) — The wait removal test reassigns the accepted prompt’s
+  ID to the survivor.
+
+- [`trailing-waiting-scroll-position.md`](trailing-waiting-scroll-position.md) — Wait labels above the viewport move the
+  reader inside a long queue.
+
+- [`trailing-held-steer-label.md`](trailing-held-steer-label.md) — The GUI rule prescribes a turn-end label for queued
+  steers that must join the open turn.
+
+- [`trailing-unusable-supervisor-home.md`](trailing-unusable-supervisor-home.md) — A non-directory supervisor home still
+  qualifies its parents for home-folder tool selection.
+
+- [`trailing-clear-proof-user-history.md`](trailing-clear-proof-user-history.md) — The Clear proof overlooks the literal
+  fourth user prompt in post-Clear model history.
