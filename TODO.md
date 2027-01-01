@@ -183,14 +183,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Farhelm under `R-0E2HJ`). Separately decide whether plain printed (non-OSC 8) URLs wrapped across box-drawn table
     cells also warrant multi-row reconstruction. Printed URLs already stop at box-drawing and block characters.
 
-- **Pin down how Restart works today, before merging its two implementations.** Restart for an agent in a terminal and
-  Restart for an agent shown as a chat share their first checks and some helpers, and are separate code otherwise.
-  Compare them step by step, including each point where they can fail, and match each step to the test that covers it.
-  Add tests for the gaps somebody could notice in the code that will be merged. Record in the effort brief which
-  differences are needed and which look accidental. Change nothing users see. This is milestone 1 of keeping the session
-  and its terminal tabs when its agent is replaced. Effort: `efforts/replace-agent-in-place.md`. Plan:
-  `plans/queue/pin-down-restart.md`.
-
 ## Linux support
 
 - **Tunnels from remote sessions on Linux.** The desktop app opens Cmd/Ctrl-click tunnels (and approval cards' Tunnel

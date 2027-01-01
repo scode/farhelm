@@ -317,6 +317,7 @@ launch record of the session naming its socket is removed. A host that cannot be
 with its records, to the session's Delete, which finds it by its record, and to the next start.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_leaves_an_unconfirmed_old_host_for_the_next_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_failed_confirmation_write_still_ends_the_old_host, review
 

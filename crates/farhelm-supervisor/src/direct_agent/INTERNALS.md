@@ -534,6 +534,8 @@ A refusal before the old runtime closes leaves its viewers attached (R-J75PP). D
 adopting the working host (R-K6QFQ).
 
 enforced_by: test:runtime/tests.rs::a_host_read_keeps_an_interrupted_load_even_after_exit,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_reopens_the_old_host_when_its_scope_wont_empty,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_leaves_an_unconfirmed_old_host_for_the_next_restart,
 test:runtime/tests.rs::a_second_restart_resumes_after_an_interrupted_load,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_chat_without_work_restarts_unasked,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_working_chat_requires_consent_before_restart,

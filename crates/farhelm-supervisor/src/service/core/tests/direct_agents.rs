@@ -686,6 +686,9 @@ struct DirectPeer {
     /// `ReplayComplete` arrived.
     replayed: HashMap<u32, usize>,
     detached: HashMap<u32, DetachCode>,
+    // A closed stream and a Restart both send Other. Only the reason tells
+    // the viewer which one took its attachment.
+    detach_reasons: HashMap<u32, String>,
     replies: HashMap<u64, ControlMsg>,
 }
 
@@ -711,6 +714,7 @@ impl DirectPeer {
             received: HashMap::new(),
             replayed: HashMap::new(),
             detached: HashMap::new(),
+            detach_reasons: HashMap::new(),
             replies: HashMap::new(),
         };
         tokio::time::timeout(
@@ -816,7 +820,12 @@ impl DirectPeer {
                     let count = self.received.get(&channel).map_or(0, Vec::len);
                     self.replayed.insert(channel, count);
                 }
-                ControlMsg::Detached { channel, code, .. } => {
+                ControlMsg::Detached {
+                    channel,
+                    code,
+                    reason,
+                } => {
+                    self.detach_reasons.insert(channel, reason);
                     self.detached.insert(channel, code);
                 }
                 ControlMsg::SessionsChanged => {}
@@ -5879,6 +5888,156 @@ async fn direct_restart_starts_without_terminal_capabilities() {
         .await
         .expect("end the new host");
     assert_eq!(observed.unwrap(), "farhelm::");
+}
+
+/// If the old process group can't be confirmed empty, starting another
+/// agent risks two writers in the same conversation. Restart already closed
+/// the chat to input. It must reopen that host so the user can still read it.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_chat_restart_reopens_the_old_host_when_its_scope_wont_empty() {
+    use crate::direct_agent::runtime::tests::agent_host_in;
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = agent_host_in(state.path(), &id, 1, SH_AGENT, launch(None)).await;
+    let mut row = direct_row(&id, 1);
+    row.terminal_address = socket.file_name().unwrap().to_str().unwrap().to_owned();
+    row.captured_conversation = Some("s1".to_string());
+    row.outcome = LastOutcome::Running;
+    plant_row(&state, row, None).await;
+    let ops = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&ops);
+    let scopes = crate::scope::ScopeManager::fake_failing_kills(Arc::new(move |op| {
+        sink.lock().unwrap().push(op.clone());
+    }));
+    let sup = restarted_supervisor_with(&state, scopes).await;
+    let original = published_runtime(&sup, &id).await;
+    until_caught_up(&original, "the original chat to open").await;
+    assert!(!any_kill(&ops));
+    let mut viewer = attached_viewer(&sup, &id).await;
+    let error = sup
+        .restart_session(&id, true, None, None)
+        .await
+        .expect_err("the scope stays busy");
+    assert!(any_kill(&ops));
+    assert!(
+        format!("{error:#}").contains("still reports a group of processes"),
+        "{error:#}"
+    );
+    let after = sup.store.session(&id).await.unwrap().unwrap();
+    assert_eq!(after.generation, 1);
+    assert_eq!(after.captured_conversation.as_deref(), Some("s1"));
+    viewer
+        .until("the old chat to detach before the failed sweep", |peer| {
+            peer.detached.contains_key(&2)
+        })
+        .await;
+    assert_eq!(viewer.detach_reasons[&2], "session restarted");
+    let reopened = published_runtime(&sup, &id).await;
+    assert_eq!(reopened.socket(), socket);
+    assert!(original.is_closed());
+    assert!(!reopened.is_closed());
+    // Publication precedes adoption. The sweep may have stopped the child,
+    // so wait for the transcript to be available without requiring an idle agent.
+    until(
+        &reopened,
+        "the previous chat host to be adopted",
+        |status| {
+            status.link == crate::direct_agent::runtime::Link::Connected && status.core.is_some()
+        },
+    )
+    .await;
+    let _viewer = attached_viewer(&sup, &id).await;
+}
+
+/// A chat's old host can outlive a successful Restart. Losing its launch record
+/// would strand that host, and reporting failure could prompt the user to stop
+/// the agent that just started (R-5S878, R-B1H60). Refuse the old host's
+/// shutdown once. The viewer must learn why its connection closed and be
+/// able to attach to the new chat. The next Restart must find the
+/// surviving host by its record and remove that record once the host ends.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_chat_restart_leaves_an_unconfirmed_old_host_for_the_next_restart() {
+    use crate::direct_agent::runtime::tests::{agent_host_answers, agent_host_ended};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let state = StateDir::new();
+    let refuse_once = Arc::new(AtomicBool::new(true));
+    let armed = Arc::clone(&refuse_once);
+    let stored = stored_direct_session_shaped(
+        &state,
+        SH_AGENT,
+        launch(None),
+        Some("s1"),
+        FaultHooks {
+            agent_host_shutdown_fault: Some(Arc::new(move || {
+                if armed.swap(false, Ordering::SeqCst) {
+                    Err("injected shutdown failure".to_string())
+                } else {
+                    Ok(())
+                }
+            })),
+            ..FaultHooks::default()
+        },
+        true,
+        Some(RestartPrograms::running(&state, &resuming_agent())),
+        || {},
+    )
+    .await;
+    let record = write_agent_launch_record(&state, &stored.id, 1, &stored.socket);
+    let first = published_runtime(&stored.sup, &stored.id).await;
+    until_caught_up(&first, "the original chat to open").await;
+    assert_eq!(
+        first.socket(),
+        stored.socket,
+        "premise: launch 1 is current"
+    );
+    assert!(record.exists(), "premise: launch 1 has a record");
+    let mut viewer = attached_viewer(&stored.sup, &stored.id).await;
+
+    stored
+        .sup
+        .restart_session(&stored.id, true, None, None)
+        .await
+        .expect("the old host's shutdown failure does not undo the Restart");
+    viewer
+        .until("the Restart notice", |peer| peer.detached.contains_key(&2))
+        .await;
+    assert_eq!(viewer.detach_reasons[&2], "session restarted");
+    assert!(
+        !refuse_once.load(Ordering::SeqCst),
+        "shutdown was attempted"
+    );
+    let second = published_runtime(&stored.sup, &stored.id).await;
+    assert_ne!(second.socket(), stored.socket);
+    until_caught_up(&second, "the replacement chat to open").await;
+    assert!(matches!(
+        viewer.attach_session(2, &stored.id, 3).await,
+        ControlMsg::Attached { .. }
+    ));
+    viewer
+        .until("the replacement chat's replay", |peer| {
+            peer.replayed.contains_key(&3)
+        })
+        .await;
+    assert!(
+        agent_host_answers(&stored.socket).await,
+        "the old host survived"
+    );
+    assert!(record.exists(), "the next Restart needs the old record");
+
+    stored
+        .sup
+        .restart_session(&stored.id, true, None, None)
+        .await
+        .expect("the next Restart can settle the old host");
+    assert!(agent_host_ended(&stored.socket).await, "launch 1 ended");
+    assert!(!record.exists(), "its record went with it");
+    let third = published_runtime(&stored.sup, &stored.id).await;
+    assert_ne!(third.socket(), second.socket());
+    until_caught_up(&third, "the third chat to open").await;
 }
 
 /// Why: a Restart whose new agent is running but whose row could not be

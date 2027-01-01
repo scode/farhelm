@@ -658,6 +658,8 @@ and attaches again to the new runtime's direct-agent stream. A Restart refused b
 attached.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_viewer_is_detached_and_reattaches_to_the_new_host,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_reopens_the_old_host_when_its_scope_wont_empty,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_leaves_an_unconfirmed_old_host_for_the_next_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer
 
 ### R-B1H60: Ending the old host before the reply
@@ -667,7 +669,9 @@ How the old host is ended, and what happens when its end cannot be confirmed, is
 Accepted gap: a wedged old host can hold the Restart's reply for the runtime's 15-second `Shutdown` bound plus the
 verified signal's graces.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_leaves_an_unconfirmed_old_host_for_the_next_restart,
+review
 
 ### R-9A5TQ: A Restart that loses its row
 
@@ -712,7 +716,7 @@ the new host when that host may remain. Once that runtime has caught up with the
 transcript, or none if that host has since gone, and does not read the old host
 (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
 
-enforced_by:
+enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_fences_an_earlier_restarts_held_start_first,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::only_an_unconfirmed_launch_nothing_followed_reads_an_older_host,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,
 review

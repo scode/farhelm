@@ -974,6 +974,138 @@ async fn leaving_a_conversation_forgets_its_finished_turn() {
     }
 }
 
+/// If the database rejects the undo, Restart with leaves its new settings
+/// in force even though the new program never ran (R-C0AHZ). The old terminal
+/// stays attached to the session. A plain retry must use the edited command.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_with_whose_undo_fails_keeps_the_edit_for_retry() {
+    let state = StateDir::new();
+    let database = state.path().join("supervisor.db");
+    let mut seams = host_seams();
+    let collision = obstruct_next_spec(&mut seams);
+    let inject = std::sync::atomic::AtomicBool::new(true);
+    seams.faults.host_restart_fault = Some(Arc::new(move |stage| {
+        // The replacement launch is already stored. Only the undo writes it again.
+        if stage == HostRestartStage::GenerationClaimed
+            && inject.swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            rusqlite::Connection::open(&database)?.execute_batch(
+                "CREATE TRIGGER refuse_undo BEFORE UPDATE OF session_launch ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'refuse undo'); END;",
+            )?;
+        }
+        Ok(())
+    }));
+    let session =
+        claude_session_with(&state, Transcript::Saved, Launch::Command, None, seams).await;
+    let (sup, id) = (&session.sup, &session.id);
+    let old = sup.agent_host_for_test(id).await.unwrap();
+    let replacement = declared_command(
+        "echo ran-start {farhelm_args}",
+        LaunchHarness::Claude,
+        Some("echo edited-resume {conversation} {farhelm_args}"),
+    );
+    let before = sup.store.session(id).await.unwrap().unwrap();
+    assert_ne!(before.launch, replacement);
+    let obstruction = crate::launch::spec_path_for_launch(state.path(), id, before.generation + 1);
+    *collision.lock().unwrap() = Some(obstruction.clone());
+    let error = restart(
+        &session,
+        Launch::Command,
+        How::With(Box::new(replacement.clone())),
+    )
+    .await
+    .expect_err("the occupied spec prevents a start");
+    assert!(
+        format!("{error:#}").contains("publishing this restart's launch spec"),
+        "{error:#}"
+    );
+    let row = sup.store.session(id).await.unwrap().unwrap();
+    assert_eq!(row.generation, before.generation + 1);
+    assert_eq!(row.outcome, LastOutcome::Launching);
+    assert_eq!(row.launch, replacement);
+    assert_eq!(listed_session(sup, id).await.launch, replacement);
+    assert_eq!(
+        sup.agent_host_for_test(id).await.unwrap().socket(),
+        old.socket()
+    );
+
+    std::fs::remove_file(obstruction).unwrap();
+    rusqlite::Connection::open(state.path().join("supervisor.db"))
+        .unwrap()
+        .execute_batch("DROP TRIGGER refuse_undo")
+        .unwrap();
+    let retry = restart(&session, Launch::Command, How::Plain)
+        .await
+        .expect("retry");
+    assert_eq!(retry.launch, replacement);
+    assert!(
+        spec_of(&state, id, row.generation + 1)
+            .argv
+            .join(" ")
+            .contains("edited-resume")
+    );
+}
+
+/// Restart with can fail to describe a launch that already succeeded. Undoing it
+/// would send the viewer back to the old terminal while the new agent runs.
+/// Hide the checkout registry only after publication. The error must warn against
+/// retrying, and the next listing and the database must agree on the replacement.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_with_keeps_the_published_terminal_when_the_reply_fails() {
+    let state = StateDir::new();
+    let database = state.path().join("supervisor.db");
+    let mut seams = host_seams();
+    seams.faults.host_restart_fault = Some(Arc::new(move |stage| {
+        if stage == HostRestartStage::BeforeOldHostEnded {
+            rusqlite::Connection::open(&database)?
+                .execute_batch("ALTER TABLE working_copies RENAME TO hidden_working_copies")?;
+        }
+        Ok(())
+    }));
+    let session =
+        claude_session_with(&state, Transcript::Saved, Launch::Command, None, seams).await;
+    let (sup, id) = (&session.sup, &session.id);
+    let old = sup.agent_host_for_test(id).await.unwrap();
+    let replacement = declared_command(
+        "echo ran-start {farhelm_args}",
+        LaunchHarness::Claude,
+        Some("echo edited-resume {conversation} {farhelm_args}"),
+    );
+    assert_ne!(listed_session(sup, id).await.launch, replacement);
+    let error = restart(
+        &session,
+        Launch::Command,
+        How::With(Box::new(replacement.clone())),
+    )
+    .await
+    .expect_err("the reply cannot describe the checkout");
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("SUCCEEDED") && message.contains("restarting again would kill"),
+        "{message}"
+    );
+    rusqlite::Connection::open(state.path().join("supervisor.db"))
+        .unwrap()
+        .execute_batch("ALTER TABLE hidden_working_copies RENAME TO working_copies")
+        .unwrap();
+
+    let new = sup.agent_host_for_test(id).await.unwrap();
+    assert_ne!(new.socket(), old.socket());
+    let row = sup.store.session(id).await.unwrap().unwrap();
+    assert_eq!(row.outcome, LastOutcome::Running);
+    assert_eq!(row.launch, replacement);
+    assert!(
+        spec_of(&state, id, row.generation)
+            .argv
+            .join(" ")
+            .contains("edited-resume")
+    );
+    let listed = listed_session(sup, id).await;
+    assert_eq!(listed.launch, replacement);
+    assert!(!listed.terminal_missing);
+}
+
 /// Where a fresh start's relaunch goes wrong in [`a_fresh_start_that_goes_wrong_still_names_the_conversation`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Wrong {

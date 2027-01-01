@@ -1796,7 +1796,9 @@ fn recorded_starter(state: &Path, session_id: &str, generation: i64) -> u32 {
 /// fails, and the record of generation 1 names a first stage that marks
 /// itself held once it has read the whole spec (waited for, bounded), with
 /// its spec file non-empty. A second Restart succeeds, and when it returns
-/// that first stage is gone.
+/// that first stage is gone. The surviving original host still has the
+/// old history, but an ambiguous start detached it from the session. The
+/// retry in this supervisor must therefore start empty (R-NKQG2).
 /// Releasing it afterwards starts nothing: once released, two host
 /// processes run (the created one and the second restart's) and the agent
 /// has started twice in all (the create and the second restart). A guard
@@ -1829,6 +1831,7 @@ async fn a_restart_fences_an_earlier_restarts_held_start_first() {
     .await;
     let work = farhelm_teststate::tempdir().expect("workdir");
     let (session, old) = history_session(&h.client, &h.sup, work.path()).await;
+    assert!(history_text(&old).await.contains("history line 01"));
     drop(old);
     assert_eq!(agent_runs(work.path()), 1, "premise: one agent started");
 
@@ -1865,6 +1868,7 @@ async fn a_restart_fences_an_earlier_restarts_held_start_first() {
         );
     }
     assert!(!gate.exists(), "premise: not released");
+    assert!(h.sup.agent_host_for_test(&session.id).await.is_none());
     assert!(
         std::fs::metadata(fixture.path().join(format!("spec.{starter}")))
             .is_ok_and(|metadata| metadata.len() > 0),
@@ -1883,6 +1887,7 @@ async fn a_restart_fences_an_earlier_restarts_held_start_first() {
     wait_until_pid_gone(starter, WAIT_SECS).await;
     let new = agent_host(&h.sup, &session.id).await;
     wait_for_screen(&new, RESUMED).await;
+    assert!(!history_text(&new).await.contains("history line 01"));
     assert_eq!(
         host_processes_in(h.state.path()).len(),
         2,

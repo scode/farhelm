@@ -365,6 +365,278 @@ then find that the first can't be removed. Milestone 6 removes the cause. It als
 succeeds after the app stopped waiting for the reply. Today the app learns that from the old session disappearing, which
 will no longer happen, so the prompt box could stay locked. Restart has a signal for this (R-CN3XF).
 
+## Findings: how the two Restarts compare
+
+For `pin-down-restart`, the important distinction is between stopping the agent and ending its host. The host can still
+have the only copy of the history long after the agent exits. A second distinction matters just as much. A Restart can
+return an error after the new agent has taken over. Retrying then stops the agent that just started.
+
+A host runs the agent. A runtime is the supervisor's connection to that host. A launch number (generation) tells
+successive runs apart. A launch record helps find a host even if its address never reached the database. Fencing a
+starter means making sure it can't still launch an agent. A sweep checks the process tree from a known starting process
+(a pinned root) and any process group the service manager tracks (a scope). A placeholder stands in for an unavailable
+terminal. A held row keeps the session listed while Restart has taken it off the session map.
+
+The names below are search keys. Tests without a path are in the supervisor or in `crates/farhelm/tests/e2e/`. A test of
+one part is identified as such. The numbers follow the plan, including where the order differs.
+
+### What happens before a new launch is recorded
+
+Both go through `handle_restart_session`. Admission can refuse a busy supervisor. Once admitted, a task owns the permit
+and the mutation even if the connection goes away (R-S6GA7, R-CWTPV,
+`a_restart_on_a_saturated_host_is_refused_and_typing_continues`, `restart_survives_connection_task_cancellation`). In
+`restart_session_named`, in order:
+
+1. Check the submitted launch and any named target and its arguments. Take directory admission, then the session's
+   lifecycle lock. Refuse a sealed environment, an unresolved archive or checkout plan and an unusable original
+   checkout. Only its creator needs the ready marker. Release directory admission. Keep the lifecycle lock through the
+   reply, excluding ordinary Stop, Delete and another Restart. See
+   `restart_with_refuses_create_check_failures_before_lookup`,
+   `named_restart_with_refuses_malformed_argv_without_stopping_the_old_run`,
+   `the_last_sessions_delete_seals_and_refuses_every_new_session_or_run` and
+   `checkout_restart_requires_ready_only_for_origin`.
+2. Require permission to record state. Drain conversation reports, sample pending read retries, look up the entry, check
+   the source, approved launch and compatibility. Commit chat capture and accepted settings before reading the durable
+   snapshot. Even Restart with must be able to undo to those settings. A settings write failure refuses here (R-K32D7,
+   `restart_retries_a_switch_accepted_just_before_a_clear`). See also `restart_of_an_unknown_session_replies_not_found`
+   and `a_restart_expecting_another_launch_is_refused_before_anything_stops`.
+3. Recheck bulk eligibility, whether the launch can continue, conversation evidence, replacement compatibility, pending
+   report and offer. A name bypasses the ordinary offer and pending read, never the launch or consent checks. The same
+   launch that cannot continue can still be refused (R-RG0ME, R-A6JEC). See `bulk_restart_refuses_a_live_idle_agent`,
+   `restart_with_refuses_a_harness_mismatch`, `a_waiting_report_does_not_stop_a_restart_that_names_its_conversation` and
+   `a_restart_whose_agent_cannot_continue_fails_and_withdraws_restart`.
+
+| Step                            | Terminal, continuing in `restart_session_named`                                                                                                                                                                                                                                                                                                                                                                                                                                               | Chat, in `restart_direct_session`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Before looking for leftovers | Fill the saved or edited resume command, or take the checked named arguments. Check the custom program and placeholders. Prepare Claude's possible fresh command now. Check the folder, any required report-only resume target and folder identity. Probe the live process and pin its tree or leftovers. Check consent, Grok version where applicable, then scope manager.                                                                                                                   | Check both launches are chat launches, read credentials and check support. Claude needs its original folder and cannot take a name here. Choose the name, saved ID or eligible runtime ID. Check liveness, consent, scope manager, folder and identity, start arguments and session token. Take a copy of the conversation and history for the decision.                                                                                                                                                                                       |
+| Tests for 1                     | `a_start_command_that_fails_its_checks_resumes_unchecked`, `a_missing_or_repointed_folder_refuses_the_restart_and_leaves_the_agent_alone`, `grok_generations_survive_adoption_without_permitting_old_launches`, `a_terminal_agents_restart_is_refused_before_the_stop_without_a_user_manager`                                                                                                                                                                                                 | `codex_direct_refuses_a_managed_endpoint_before_stopping`, `a_direct_restart_resumes_no_conversation_its_kind_refuses`, `a_repointed_folder_refuses_restart_and_keeps_chat_connected`, `a_direct_agents_restart_is_refused_before_the_stop_without_a_user_manager`                                                                                                                                                                                                                                                                             |
+| 2. Older hosts and processes    | `settle_outstanding_launches` looks above the held host's launch number, or at all records without a host. Fence starters and keep roots through the sweep. Keep gone current records until it succeeds.                                                                                                                                                                                                                                                                                      | `settle_earlier_agent_hosts` checks every agent launch except the held host. Keep roots through the sweep. Reading history releases that connection, but keeps the child pinned (R-KQHJK, R-BQ832). Keep the other connections. If no runtime caught up and the address is absent or later work unreadable, `read_newest_settled_host` can recover the newest transcript. Check recovered work before comparing conversations. Try to reconnect on a failed close check. An ID mismatch alone refuses an unnamed Restart without reconnecting. |
+| Tests for 2                     | `a_wedged_replaced_host_does_not_hold_up_a_restart`, `a_terminal_restart_names_the_damaged_record_and_both_delete_routes`                                                                                                                                                                                                                                                                                                                                                                     | `a_restart_with_no_runtime_settles_the_rows_own_launch_first`, `a_restart_refused_by_one_earlier_host_leaves_those_checked_before_it_running`, `a_recovered_working_chat_requires_consent_before_restart`                                                                                                                                                                                                                                                                                                                                      |
+| 3. Last chance to refuse        | Recheck current work using the earlier liveness result. No corresponding close of the viewer yet. `a_restart_asks_again_for_consent_after_settling_earlier_starts`                                                                                                                                                                                                                                                                                                                            | Prepare Claude's adapter or claim the Codex thread and check ownership, capture and goal consent. Keep the claim across the stop. Under the attachment lock, `close_if` checks work and liveness with input excluded, including background work and a changed Claude root. Take the viewer there and tell it “session restarted” before stopping. `a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer`, `restart_rechecks_background_work_at_close` (close predicate)                                                       |
+| 4. Stop only the agent          | For a live agent `stop_live_agent` records intent, sweeps, then records completion. A failed completion write warns. Without a live agent sweep recorded scope and roots directly. `restart_of_a_host_agent_stops_its_tree_before_a_new_host_starts`, `a_restart_reaps_a_daemon_left_by_a_self_exited_agent`                                                                                                                                                                                  | Take history at close, pin current or leftover child, then `sweep_before_direct_restart` marks the run user-ended in memory and sweeps current and settled roots and scopes. End settled spare hosts after the sweep, keeping the host supplying history. `restart_reaps_the_unmarked_trees_of_the_current_and_earlier_runs`, `a_restart_whose_earlier_launch_host_does_not_confirm_its_end_names_no_delete`                                                                                                                                   |
+| 5. After stopping               | For eligible Claude launches drain reports again, accept another representation of the same ID and check the transcript now. Only definite absence without a finished turn selects the prepared fresh command. Then `restart_seed` takes size and scrollback, excluding screen and modes. Prepare a named reporter if needed and move the lock into the relaunch task. `a_turn_finished_while_the_old_agent_stops_is_resumed`, `the_seed_can_hold_what_the_old_program_printed_as_it_stopped` | Select scope. If a live agent or recovered root could have changed the goal, repeat `verify_resume` on a claimed Codex thread. Failure leaves the old agent stopped. No fallback to starting fresh (R-KA324). `unknown_goal_consent_still_requires_a_verified_captured_thread` tests the check only.                                                                                                                                                                                                                                           |
+
+The different searches are required (R-RZ3CE, R-R68CG, R-9QPBX). Neither sweeps tabs. A refusal can follow a starter
+already fenced or a recovered host already reconnected. A recovered chat with no live input gets one reading (R-BB0YW,
+R-SBZ3E). The order of folder and scope errors appears incidental. Moving the credentials read would have a visible
+effect. A chat holds its checked snapshot through launch, so an unsupported managed Codex endpoint refuses before the
+stop (R-ZVWEX). A terminal reads credentials at spawn and can fail then (R-MQEMM, R-FXQYA,
+`claude_endpoint_survives_shell_startup_and_refreshes_on_restart`). Both use one snapshot per spawn (R-SQYV8). Both read
+the separate GitHub token at spawn. An unusable token file can fail either Restart after the stop (R-865TB, R-N26NZ).
+
+History has different cutoffs by design. A terminal waits up to five seconds for final output and can use the history
+processed so far or start empty (R-E956A, R-817Q5,
+`a_restart_starts_a_new_host_that_keeps_the_history_on_a_blank_screen`). A chat refuses unreadable history still held by
+a host but can proceed without a gone host's transcript. It can still keep the prompt ledger, undelivered messages and
+evidence of an interrupted load. A late ACP clear can leave the decision's transcript alongside prompts from close.
+Never automatically resend those prompts (R-KZ016, R-BPTZ2, R-ACCKR,
+`an_unreadable_old_host_refuses_the_restart_and_delete_ends_it`, `a_restart_keeps_a_prompt_a_clear_still_holds`,
+`a_clear_racing_restart_changes_only_the_transcript_choice` for the choice alone).
+
+**A chat also checks which conversation it was last in.** This belongs to row 1. An unnamed Restart refuses, with
+nothing stopped, if the chat's current conversation is unconfirmed or isn't the one Restart would resume. If its host is
+gone, the last ID that host reported is compared instead. If a `/clear` was lost with the host, no ID is compared and
+Restart resumes the saved conversation if there still is one. If the current run never named a conversation, an ID
+remembered from an earlier launch can still refuse, but only after step 2, because a host recovered there can supply its
+own. Failed starts keep that remembered ID until a new run reports a conversation. A supervisor restart loses it, and
+Restart then resumes the saved conversation. Naming a conversation skips these checks. A terminal has no runtime
+conversation to compare and relies on the comparison in step 6. The difference is required (R-BPTZ2, R-BQ832,
+`a_restarts_carried_transcript_matches_what_it_resumes` for the choice alone,
+`a_restart_never_carries_one_conversation_into_another`, `a_clear_lost_with_its_host_resumes_the_saved_conversation`,
+`a_gone_host_leaves_both_conversations_for_restart_with`, `failed_named_restarts_keep_the_last_observed_conversation`).
+
+### Recording, starting and publishing
+
+6. Both select scope again and call `begin_relaunch_named` in `store.rs`. Compare captured identity **and** ownership
+   version, even for a named restart. Reserve one above both the row and the highest artifact seen. Save the old run for
+   undo. Write Launching with an empty address, reset outcome and launch evidence and store any replacement settings in
+   the same transaction (R-5P8S9, R-2VF7V, R-8G7M0). See `a_capture_landing_mid_restart_refuses_the_generation` (store
+   only), `a_terminal_restart_steps_past_a_later_status_file` and `a_chat_restart_skips_every_kind_of_launch_artifact`.
+   Plain Restart keeps the chat's saved model and effort, resetting the report position. Submitting even an identical
+   launch clears them (R-ZRWZT, `a_restart_keeps_the_viewers_model_and_effort`). Keep the old ID and source until the
+   next report, even for a name. Exceptions are a terminal fresh start and a named launch without reliable reporting.
+   Clear the capture with its evidence then (R-K9YVJ, R-7ST9B, R-XV9Y4,
+   `named_goose_restart_clears_live_capture_and_restores_it_on_definitive_failure`,
+   `named_pi_restart_clears_capture_when_reporter_preparation_fails`,
+   `a_named_restart_with_resumes_the_named_conversation`).
+7. **What a refresh sees.** Terminal `relaunch` takes the entry off the map and holds the last listed row for that
+   launch or a current reading, updating title, warning and terminal loss. Keep tabs separately. Post the dropped Claude
+   ID before starting the new agent (R-NEB0H). Chat keeps the entry. Once the runtime reports Closed, it reads Unknown
+   unless the outcome already settled (R-N0Z5E). Both call `detach_for_restart` for the agent only. Chat already took
+   the viewer when it closed input. Both use `take_restart_viewer` and `tell_restart_viewer` to stop forwarding before
+   giving the reason. Lists needn't wait for the lifecycle lock. An upload can wait, and a report can arrive against the
+   new generation before publication. See R-J75PP, R-RS0C3, R-1QVQG,
+   `a_listing_during_a_restart_keeps_the_session_as_last_listed`,
+   `an_upload_begun_during_a_restart_waits_for_it_and_commits`,
+   `a_report_during_a_restart_with_is_judged_by_the_new_reporting_setting` and the viewer tests below.
+8. **Start.** Always use a new host. Under the guard against host scans, write the tagged launch record before releasing
+   the starter. Neither repeats checkout preparation or the initial prompt (R-VYRDE, R-8570K, R-TNJT3).
+   `relaunch_into_host` gets the session token and uses `spawn_agent_in_host` with the chosen command and seed.
+   `spawn_direct_agent_in_host` uses the checked credentials, token and a new checkpoint with target, history, choices
+   and instructions. Confirmation records the address and reads back the committed outcome. The chat protocol can still
+   fail to resume after that. ACP can load the conversation instead. See
+   `a_restart_before_claude_saved_anything_runs_the_start_command`,
+   `restart_resumes_with_session_resume_keeping_the_carried_transcript` and
+   `restart_falls_back_to_session_load_when_resume_is_not_advertised`.
+9. **Publish.** Both build on `relaunched_entry_with`. Replace run state while sharing the session's activity,
+   notifications and tabs. Under the sessions lock fence publication against shutdown and install the new entry.
+   Terminal `publish_relaunched` removes the held row and tabs. Chat installs through `publishable_direct`. Signal the
+   list change and release the scan guard before ending old hosts. See R-PHAQ3, R-Z1G1R,
+   `restart_with_claude_yolo_updates_live_and_future_restarts`,
+   `restarting_the_agent_leaves_a_tab_attached_running_and_unswept` and
+   `a_shell_tab_runs_beside_a_direct_agent_and_survives_its_restart`.
+10. **End the old host.** Terminal `end_replaced` uses the old runtime unless it is a placeholder. Chat
+    `end_agent_host_adopted` reconnects and checks the tag even when the runtime identified the host process. This
+    disagrees with R-5S878, which allows reconnecting only when the platform named no peer or a separate host supplied
+    history. Whether the rule or the ordinary chat path should change remains open. Fall back to verified process
+    identity when possible. Remove records on confirmed end. Terminal also retires superseded profiles. See
+    `a_restart_starts_a_new_host_that_keeps_the_history_on_a_blank_screen` and
+    `a_chat_restart_leaves_an_unconfirmed_old_host_for_the_next_restart`.
+11. **Reply.** Terminal samples tabs before spawn and starts its reply with the publication snapshot and Unknown status.
+    Chat projects the live entry after cleanup, including any open shells. Both finish through `restart_reply`, adding
+    checkout information and resampling availability. Neither initial status is a guarantee that the agent is ready
+    (R-NMG3V, R-54KKX). See `terminal_availability_follows_the_published_host_across_restart` and the chat tab test
+    above. The terminal settling flag applies to subsequent Running listings and is lost on reload. A chat derives it
+    from protocol state and the saved plan and can recover it (`ending_restart_startup_alone_changes_the_listing` tests
+    the projection).
+
+### When something goes wrong
+
+Unless noted, the failures below can happen in ordinary use, including bad storage or a host becoming unreachable. A
+failed request before the stop keeps the current agent, viewer and tabs, subject to the earlier reconciliation and
+settlement. After the stop, restoring the previous run means restoring its record and access to history. It never brings
+the old agent process back.
+
+| Boundary                                 | What remains and what the next attempt sees                                                                                                                                                                                                                                                                                                                                                                               | Evidence                                                                                                                                                                                                                                                                         | Cause                              | Listing                            |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ---------------------------------- |
+| Old processes possibly still running     | No new launch. A failed terminal intent write prevents the stop. A failed sweep can leave StopRequested, roots or records to check again. A chat reopens the previous host after a failed pin or sweep. Its detached viewer must attach again. Neither can assume every process died.                                                                                                                                     | R-6EZDQ, R-KQHJK, `restart_refuses_while_the_prior_scope_is_unconfirmed`, `a_chat_restart_reopens_the_old_host_when_its_scope_wont_empty`                                                                                                                                        | Unconfirmed group or I/O           | Old run, possibly Unknown          |
+| Old agent stopped, no claim              | Scope selection, changed conversation, goal recheck, history preparation during shutdown or a database error can still prevent a start. Old settings, generation and host history remain, with any later report. Chat reopens its old runtime if present, including after a spare host fails to end. Retry from the current offer. A supervisor crash here leaves the old row for ordinary adoption.                      | R-BPTZ2, `a_turn_finished_while_the_old_agent_stops_is_resumed`, `a_stop_during_a_restarts_seed_refuses_it_promptly`, `an_unsaved_undo_leaves_the_replacement_launchs_model_alone`                                                                                               | Changed state, storage or shutdown | Old run or its exit                |
+| Start definitely failed                  | No new process left. Both call `abort_relaunch` to restore the prior outcome, address, scope, settings, saved choices and any cleared capture, keeping the higher generation. Try to remove the dropped notice on successful restoration. Keep the terminal or reopen the chat for history. The next Restart uses the previous launch. A retained later host requires Launching without an address so reload can find it. | R-C0AHZ, R-H47Y8, `a_refused_restart_with_keeps_the_previous_launch`, `a_definitive_failed_restart_removes_its_spec_and_records_the_previous_exit`, `undo_after_restore_keeps_the_surviving_later_terminal`, `a_chat_restart_after_undo_recovers_the_later_transcript_on_reload` | Launch refused or cleaned up       | Prior outcome, see user stop below |
+| Undo write fails                         | Keep the replacement settings and Launching, with the stopped host still readable. A chat reports both failures, a terminal logs the undo failure. Retry uses the edit. Loss of a capture can leave no ordinary Restart. A missing row has nothing to restore.                                                                                                                                                            | R-DCCV6, `a_restart_with_whose_undo_fails_keeps_the_edit_for_retry`, `a_restart_whose_undo_cannot_be_saved_leaves_the_session_usable`, `a_fresh_start_that_goes_wrong_still_names_the_conversation`                                                                              | Database failure                   | Edited settings, possibly Unknown  |
+| Uncertain start or cleanup               | The new agent might run. Keep its settings, Launching and surviving records for settlement. A terminal drops its runtime. Retrying here starts empty even with the old host alive. A chat can follow a surviving replacement. If it catches up and is then lost, retry here gets no transcript. Without that evidence an older transcript can still be recovered.                                                         | Accepted R-NKQG2, R-KZ016, `a_restart_fences_an_earlier_restarts_held_start_first`, `a_conversation_survives_restarts_that_fail`, `only_an_unconfirmed_launch_nothing_followed_reads_an_older_host`                                                                              | Host loss or failed sweep          | Unknown or surviving chat          |
+| Running but confirmation write fails     | Publish the new host with Launching, report the error and still end the old host. The listing can say Unknown until observation. Reload can find the new host by record.                                                                                                                                                                                                                                                  | `a_failed_confirmation_write_still_ends_the_old_host`, `a_direct_restart_whose_confirmation_fails_reports_it_and_keeps_the_new_run`                                                                                                                                              | Database failure                   | New run, initially uncertain       |
+| Cleanup or reply fails after publication | An old host that won't end can delay success and leave a record for Delete or recovery. Chat also retries cleanup on Restart. A checkout read failure instead returns an error explaining success. The new host and launch remain published in either case.                                                                                                                                                               | R-B1H60, `a_chat_restart_leaves_an_unconfirmed_old_host_for_the_next_restart`, `a_restart_with_keeps_the_published_terminal_when_the_reply_fails`, `a_direct_restarts_reply_follows_its_agent_host_and_a_failed_checkout_read_says_it_succeeded` (reply helper)                  | Host or checkout failure           | Published run                      |
+
+**A refusal can change the next offer.** For a terminal that checks an exact target, a missing conversation file
+withdraws Resume and posts a notice. A different ID withdraws it silently. A read error keeps the offer. Claude has the
+separate check above. A refused metadata read for the chat's own Codex thread warns but keeps the capture, since it
+doesn't prove the thread is gone (R-816JY, R-H13YT, `pi_and_omp_notify_only_when_withdrawing_a_missing_file`,
+`a_refused_thread_read_stays_visible_while_restart_is_offered` for the verifier and goal inspection respectively). A
+newer report can defeat a stale withdrawal. A goal lookup failure alone doesn't trigger the warning. A named chat
+restart can carry history from a different conversation
+(`an_old_host_in_another_conversation_refuses_only_an_unnamed_restart`).
+
+**How certain is a failed start?** A terminal goes straight to undo on a token read or launch spec write failure. Chat
+already has its token. Chat still requires the new scope's sweep to succeed. Even without a host, failure there can
+leave Launching with no runtime. When a host might have started and appears gone, both check again after fencing the
+starter. Terminal cleanup can stop before the sweep on a late answer without a pinned child. Chat can finish sweeping
+and still leave Launching if the host may remain. Remove unconsumed launch files when safe. Neither a missing socket nor
+a successful sweep alone establishes both facts. Keep these outcomes separate (R-ZWW0Y, R-BQ832,
+`failed_terminal_restart_checks_again_after_the_starter_ends`,
+`failed_direct_restart_checks_again_after_the_starter_ends` both for the cleanup helpers,
+`a_failed_restart_sweeps_the_agent_of_a_new_host_it_cannot_end`). An unmarked survivor without a scope or usable pin
+after multiple failures is an accepted risk (R-XJFA6). After confirmed cleanup, terminal `unwind_failed_host_relaunch`
+tries to remove the failed profile and record. A record removal error needn't prevent undo. Chat deliberately leaves the
+record and any sentinel for the next Restart or Delete (R-BQ832,
+`a_failed_restart_whose_sweep_fails_keeps_the_replacement_and_says_why` for the sweep).
+
+**A supervisor restart can change what the user gets back.** After an unsaved chat undo, the old runtime works only
+until reload. There's no saved address to open or stop. The chat then reads Unknown or shows its earlier exit, and
+Restart can find the old host by record (R-BQ832, `a_restart_whose_undo_cannot_be_saved_leaves_the_session_usable`). The
+chat cannot let the old host's model or inability to resume override the new launch
+(`an_unsaved_undo_leaves_the_replacement_launchs_model_alone`,
+`an_unsaved_undo_does_not_hold_the_old_agents_limits_against_the_new_launch`). A terminal can get its earlier host back
+on reload. This difference is accepted (R-DCCV6, R-HQJ57). After an uncertain start, evidence that a newer chat caught
+up and then lost its host also dies with the supervisor. Restart can show the earlier conversation again, missing the
+newer additions (R-KZ016, R-BQ832). `only_an_unconfirmed_launch_nothing_followed_reads_an_older_host` covers the cutoff
+before reload. No test here requires the loss after reload. It's an accepted gap, and recovering more history would be
+an improvement.
+
+**Row gone meanwhile.** This takes fault injection or an outside writer. Ordinary Delete waits. At confirmation a
+terminal sweeps the new tree and tries to end both hosts. Chat closes the new runtime and tries to end only its host,
+without that sweep. It can silently fail to end that host and leave the previous entry in memory. No row to list on
+reload. On a failed start a terminal suppresses republication on proven deletion. An unreadable row proves no deletion.
+A chat can still republish an ambiguous failure. A recorded scope can give startup a cleanup obligation if the sweep
+failed and deletion is known. An unresolved terminal starter can require that retry even after a sweep. At confirmation,
+failure to end a terminal host after a successful sweep adds no retry. A chat starter or host can survive reload after a
+successful sweep. Startup retires an obligation when its scope is settled and its recorded host is gone or ended
+(R-3QJK3). See accepted R-9A5TQ, R-TTSY5, `a_restart_that_loses_to_delete_ends_both_hosts`,
+`a_failed_replacement_keeps_scope_cleanup_when_its_row_is_deleted` and
+`a_deleted_sessions_failed_direct_restart_scope_is_retried_at_startup` for the retry.
+
+**Supervisor stop and crash.** An orderly stop fences new launches and late publication, including tabs. A terminal can
+publish a placeholder. A chat closes the runtime or skips reopening. Hosts remain for adoption (R-YDY4Q, R-4TAK1,
+`a_failed_host_restart_after_a_stop_began_restores_a_placeholder`, `a_stop_during_a_restart_closes_its_host_tab`,
+`a_runtime_published_after_the_stop_began_is_closed_for_the_stop` for the chat helper). A disconnected client loses its
+reply, not the work (`a_client_that_disconnects_still_gets_the_dropped_conversations_notice`).
+
+After a crash between recording and publication, look for the new host by record. With neither address nor current
+record a terminal can adopt the newest usable earlier host, passing known dead ones. A dead **current** record can
+instead cost the history (accepted R-SBF9G). Chat doesn't make that earlier-host choice at startup. Its next Restart can
+read the transcript. If the new address was confirmed before the crash, including after publication but before cleanup,
+reload follows it. Terminal startup retires superseded hosts. A chat can leave them for Restart or Delete. A restored
+backup needs the later-record search first. Don't skip an unreadable host to reach an older one (R-HQJ57, R-6EKEX,
+`a_crash_right_after_the_generation_claim_keeps_the_old_terminal`,
+`a_restart_interrupted_after_its_new_host_started_converges_at_the_next_start`,
+`a_restart_interrupted_before_the_old_host_ended_converges_at_the_next_start`,
+`a_reload_adopts_an_unconfirmed_launch_without_repeating_its_prompt` for the lookup on Create,
+`a_reload_finds_a_direct_agent_restarted_after_the_backup` for a restored backup). Neither chat test interrupts a
+Restart with both hosts present. Finding the new host while the old one still answers depends on the same lookup, but a
+mistake choosing between them could escape those tests.
+
+**Separate writes.** A crash or failed notice write after the capture clears can leave only the log naming the dropped
+Claude ID. Failed withdrawal can leave the warning after undo. Tests check successful posting and removal
+(`a_client_that_disconnects_still_gets_the_dropped_conversations_notice`,
+`a_fresh_start_that_fails_before_spawning_keeps_the_old_capture`). Injecting another storage failure here would test
+best-effort reporting, with a missing or stale warning as the accepted risk (R-NEB0H, R-DCCV6). Undo doesn't restore the
+Muse pin (R-7YANS). Power loss can cost the latest conversation (R-GC9N8). A runtime stopped during encoding can lose
+its emulator for good (R-V496Y, `a_seed_whose_runtime_is_stopped_mid_encode_answers_and_ends`).
+
+### Differences to revisit and limits of the evidence
+
+| Difference                                  | What to preserve                                                                                                                                                                                                                                                                           |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Commands, credentials, fresh start and goal | Required where the agent depends on them. Terminal Claude needs the last chance to find a save (R-KFY26). A Codex chat needs the last goal check (R-KA324). The exact order of independent preparation errors appears accidental.                                                          |
+| Input and viewer                            | Required. Chat must take the attachment at close to win the race with stream shutdown (R-J75PP). Terminal can detach after recording. Both leave tabs alone.                                                                                                                               |
+| List and reply                              | The visible availability and settling rules are required (R-NMG3V, R-54KKX). Whether the terminal needs a cached row and earlier tab sample while chat reads live state remains open.                                                                                                      |
+| Old host cleanup                            | Required. A terminal with a held host can skip an older record, a chat checks it again (R-R68CG, R-BQ832). A slow reply is accepted (R-B1H60).                                                                                                                                             |
+| Failed start                                | Keep separate cleanup evidence (R-ZWW0Y, R-BQ832). Whether a chat should need a sweep even on a failed spec write is unresolved. A single failed write plus failed sweep can leave edited settings without a new process. No test combines those faults. It would pin an unsettled choice. |
+| Errors during undo                          | Chat must mention failed undo (R-BQ832). Whether the terminal should too is unresolved.                                                                                                                                                                                                    |
+
+- **What counts as a user stop looks accidental.** A live terminal agent's stop is durable. If a start fails and undo
+  succeeds, the list can say “stopped by user”
+  (`a_refused_replacement_keeps_the_previous_host_for_this_and_the_next_supervisor`). Chat marks the stop only in
+  memory. Undo can restore Running until the host reports the exit, which then needn't have that annotation
+  (`check_restart_without_a_root` checks the row and
+  `a_definitive_failed_restart_removes_its_spec_and_records_the_previous_exit` checks the proposed exit). The
+  distinction also matters after a crash before recording. Reload can lose the fact that Farhelm stopped the chat. Does
+  the user-stop rule (R-ZKTPS) cover both? See `review_feedback_queue/failed-restart-hides-stopped-agent.md`. Don't lock
+  in the difference with a test until that's settled.
+- The terminal's handling of an undo that updates zero rows looks accidental. It copies the prior outcome into memory
+  even when the launch stays edited. A missing row normally hides this, but a trigger ignoring the write with the row
+  still there can make memory and disk disagree. Chat skips republication on a lost claim and can leave the closed
+  runtime listed. The `AbortRestoresNothing` case of `a_fresh_start_that_goes_wrong_still_names_the_conversation` checks
+  the cleared capture and the notice. Don't make the injected mismatch a requirement.
+- Preserve the different history and cleanup outcomes above. A common transaction and a common decision about when to
+  undo still look worthwhile. Keep the evidence for that decision with each host.
+- The goal probe and thread claim have helper tests (`goal_inspection_runs_only_the_authorized_wrapper`,
+  `unknown_goal_consent_still_requires_a_verified_captured_thread`). They wouldn't catch losing the second probe across
+  a real stop. A convincing change of goal needs a controllable app server and a live thread. The equivalent Claude
+  adapter and Clear race also lacks a full Restart test. Neither justifies a new fixture layer here. Keep both checks
+  visible in review. The shared archive and recording checks don't branch on the kind of agent.
+- The crash tests inject boundaries or supply saved state. They don't kill each supervisor between every pair of writes.
+  In particular, a failed terminal stop completion followed by a failed claim can leave a stop intent, and a crash
+  before the claim can leave the previous address. There is no separate restart transaction there to test. The chat
+  reply helper doesn't establish the caller's behavior on a failed checkout read. The row deletion tests don't cover
+  every combination of a lost row, a failed read and a surviving host. These would need additional faults and could pin
+  the accepted gaps above.
+- Before changing conversation selection, check the existing reports in `review_feedback_queue/`:
+  `restart-other-conversation-keeps-old-transcript`, `trailing-failed-named-restart-let-plain` and
+  `trailing-earlier-host-displace-newer-unsaved`. The user can see the old conversation or resume it after a failed
+  switch. The last case takes overlapping recovery failures. Should those be fixed separately first? The launch shown in
+  Restart with and the guidance after a failed start have their own reports (`restart-with-reverts-switched-model`,
+  `failed-restart-advises-abandoning-conversation`).
+
 ## Earlier work that points the other way
 
 The finished effort `efforts/failed-restart-cleanup.md` shared one decision between the two Restarts and stopped there.

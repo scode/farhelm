@@ -417,6 +417,8 @@ The entry a failed relaunch republishes describes whichever launch the row then 
 launch.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_restart_with_keeps_the_published_terminal_when_the_reply_fails,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_restart_with_whose_undo_fails_keeps_the_edit_for_retry,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_whose_undo_cannot_be_saved_leaves_the_session_usable,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::undo_after_restore_keeps_the_surviving_later_terminal,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_after_undo_recovers_the_later_transcript_on_reload,
