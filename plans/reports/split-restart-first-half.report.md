@@ -92,3 +92,52 @@ The whole stack was reviewed against the specs at `dc588678`, then corrected loc
 changed. They now explain which task owns the stop, why a late process ID is safe and when reopening the chat is
 possible. There may be no old runtime, and shutdown prevents starting one. The test and Clippy results above still
 apply. I skipped the wording review because no user-facing text changed.
+
+### Landing
+
+You have already answered both questions that the report leaves for the Replace design. Your answers reached main
+shortly before the report did ([#7579](https://github.com/scode/farhelm/pull/7579/changes)), and the executor was still
+working from an older main.
+
+- **Farhelm made the session's checkout, and it is missing, has been replaced or was never ready.** You decided that
+  Replace refuses whenever Restart would. Today's Replace doesn't check this, so that could close off a way out of such
+  a session, as the report says. Nothing changes until milestone 5, which builds the new Replace. It can reuse the check
+  this plan separated, but the refusals have to say Replace instead of Restart.
+- **The old chat's history can't be read.** You decided that Replace goes ahead, as long as Farhelm can confirm that the
+  old agent stopped. The report counts chat recovery among the steps Replace could use. That step is for a chat whose
+  last launch Farhelm lost track of, for example after a restored backup. It reads that launch's history and refuses if
+  it can't. The same read shows whether the agent is still working, which decides whether Farhelm needs your consent to
+  stop it. So milestone 5 can't use the step as it is. It has to go ahead without the history and still not stop a
+  working agent without consent. I left this alone because Restart still has to refuse, and this plan rules out building
+  anything for Replace.
+
+This was the only plan in this landing. While it was being built, main also gained
+[#7580](https://github.com/scode/farhelm/pull/7580/changes), which stops Claude (Farhelm) from showing "Claude sent an
+update Farhelm doesn't recognize." in a chat. It changes the same part of the product but nothing that Restart looks at.
+The other changes on main were notes, TODO entries and reviews of earlier plans. Nothing conflicted.
+
+Two more fixes reached main just before I merged, and I only looked at them afterwards. I should have checked first.
+[#7587](https://github.com/scode/farhelm/pull/7587/changes) rewords two messages about too many waiting prompts.
+[#7588](https://github.com/scode/farhelm/pull/7588/changes) changes what an agent is told to do when it replaces a
+session and doesn't hear back. Both change only wording, and neither affects Restart or this plan. The reviews and test
+runs below don't include them.
+
+Because main had changed, I had the whole plan reviewed again after the rebase. Three fresh reviewers split the specs
+between them and compared the old and new steps of both Restarts. A fourth looked for conflicts with main. I also read
+the full change myself. None of us found a change in behavior, a new bug or a conflict.
+
+The reviewers pointed out loose wording in four code comments, and I corrected it. Nothing else changed. I checked the
+new wording against the code and the rules, so it needed no further review.
+
+Checks for the landing:
+
+- The report's test runs didn't include #7580, so I ran two checks on the combined code, on Linux x86-64. Clippy passes
+  for the supervisor with all targets and warnings as errors. The supervisor's Restart, relaunch and Claude chat tests
+  pass, 427 of them with no runtime skips, including both tests this plan added (run
+  `dd4d53f0-c55a-4a44-9232-6eb84bf0c4de`, `cargo nextest run --locked -p farhelm-supervisor --lib`, filtered to those
+  tests). Only the comment corrections came after that.
+- Formatting, whitespace, changelog, TODO, test delay, instruction and spec checks pass on the final version, and again
+  on main after the merge with #7587 and #7588 included. The spec check gives the same 378 warnings as before.
+- I reused the report's full supervisor and end-to-end run for everything else. The rebase left the plan's own changes
+  exactly as delivered, and #7580 touches nothing else that run covers.
+- I skipped the rest of the workspace and the screenshot comparison, because only supervisor code changed.
