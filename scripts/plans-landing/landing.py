@@ -1200,7 +1200,15 @@ def _group_review_plans(
 
 
 EFFORT_SUMMARY_KEYS = frozenset({"recommendation", "status", "proposed_todos", "choices"})
-EFFORT_ACTIONS = ("continue", "reconsider", "pause", "finish")
+EFFORT_ACTIONS = ("leave-as-is", "continue", "reconsider", "pause", "finish")
+EFFORT_ACTION_LABELS = {
+    "leave-as-is": "Leave as is",
+    "continue": "Continue",
+    "reconsider": "Reconsider",
+    "pause": "Pause",
+    "finish": "Finish",
+}
+EFFORT_CHANGE_ACTIONS = ("continue", "reconsider", "pause", "finish")
 PLAN_SUMMARY_KEYS = frozenset({"slug", "prs", "summary", "done", "leftovers"})
 LEFTOVER_KEYS = frozenset({"text", "decision_needed"})
 COUNCIL_KEYS = frozenset({"record", "items", "why", "differed"})
@@ -1344,10 +1352,10 @@ def _validate_effort_summaries(
         if not isinstance(rec, str) or not rec.strip():
             raise Refusal(f"effort {effort_slug}: include a non-empty recommendation or status alone via --efforts")
         choices = entry.get("choices")
-        if (not isinstance(choices, dict) or "blank" not in choices or len(choices) < 2
-                or set(choices) - {"blank", *EFFORT_ACTIONS}
+        if (not isinstance(choices, dict) or "leave-as-is" not in choices or len(choices) < 2
+                or set(choices) - set(EFFORT_ACTIONS)
                 or any(not isinstance(text, str) or not text.strip() for text in choices.values())):
-            raise Refusal(f"effort {effort_slug}: explain blank and each offered action in choices "
+            raise Refusal(f"effort {effort_slug}: explain leave-as-is and each offered action in choices "
                           "(offer at least one of continue, reconsider, pause, finish)")
         if todos and "continue" not in choices:
             raise Refusal(f"effort {effort_slug}: proposed_todos require a continue choice")
@@ -1597,14 +1605,15 @@ def effort_picker(repo: str, effort: str, title: str, summary: dict) -> str:
         rec_body += f"<p><strong>Proposed TODOs if you pick Continue:</strong></p><ul>{todo_items}</ul>"
     choices = summary["choices"]
     cards = "".join(
-        f'<article class="option" data-value="{action}" data-label="{action.title()}">'
-        f'<strong>{action.title()}</strong><span>{e(choices[action])}</span></article>'
+        f'<article class="option" data-value="{action}" data-label="{EFFORT_ACTION_LABELS[action]}">'
+        f'<strong>{EFFORT_ACTION_LABELS[action]}</strong><span>{e(choices[action])}</span></article>'
         for action in EFFORT_ACTIONS if action in choices
     )
     return "\n".join([
         f'<h3>What next for <a href="{url}">{e(title)}</a>?</h3>',
         f'<div class="callout"><span class="title">Recommendation</span>{rec_body}</div>',
-        f'<p><strong>Leave blank</strong> — {e(choices["blank"])}</p>',
+        '<p class="plan-action"><strong>Your decision</strong> · Pick <strong>Leave as is</strong> '
+        '(or leave unselected) to keep the effort open with no side effects.</p>',
         f'<div data-pick="effort:{e(effort)}" data-label="Effort: {e(title)}" class="options" '
         f'data-placeholder="Adjust next steps, change direction, or ask a question">{cards}</div>',
     ])
@@ -1654,7 +1663,8 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
     if note:
         tldr += f"<p>{e(note)}</p>"
     effort_help = (
-        " Effort questions cover separate decisions. Leaving one blank keeps any earlier decision in effect."
+        " Effort questions cover separate decisions. Picking Leave as is (or leaving one unselected) leaves the effort "
+        "open and keeps any earlier decision in effect with no side effects."
         if questions else ""
     )
     council_help = (
