@@ -148,3 +148,107 @@ changelog and declined two about the full-queue message (see above).
 **For landing.** Main changed how the code stores the conversation state sent to the desktop app
 ([#7556](https://github.com/scode/farhelm/pull/7556/changes), `DirectAgentOutput::Snapshot` is boxed). After the rebase
 this stack needs the same mechanical change, mostly in tests, or it won't compile. Nothing changes for users.
+
+### Landing
+
+This was the only plan in the round. While it was being built, main gained Codex's own names on subagent rows (#7550),
+clearer guidance when a host changes during Uninstall (#7551), prompt history that survives a cancelled input-method
+edit (#7554), the sleeping-host label beside Restart and Replace (#7555), a correction to the rule about what Farhelm
+may still send after an agent fails to start (#7548) and the cleanup that makes Clippy pass again (#7556). During the
+landing it also gained Claude (Farhelm) starting in your home folder (#7564). The rest was planning, review notes and a
+larger machine for the release tests (#7545, #7546, #7547, #7549, #7552, #7557).
+
+**One of these would have been undone.** Claude (Farhelm) talks to Claude through a small helper program, and this plan
+gives new sessions a new version of it. It was copied from the old one before #7564 fixed that one, so every new session
+would again have refused to start in your home folder. I carried the fix and its tests over, and both changes now work
+together (#7561). Another agent session pointed this out while I was landing. A side benefit: #7564 changed the old
+helper in place, so a host that had run a development build with the earlier copy would have refused new Claude
+(Farhelm) sessions until someone deleted that file. New sessions no longer use that helper, so they start.
+
+The rest doesn't affect this plan. I checked everything main gained against it, and so did an independent reader. The
+rebase had conflicts where this plan and main had edited the same text, and none needed a decision. I kept both sides'
+wording in the rules and history, and both the subagent rows and the new waiting lines still refresh the conversation
+view. The Clippy cleanup, which the executor expected to need changes across this plan, needed one in a test.
+
+**I fixed a bug that this plan would have introduced for Codex messages.** If a host's supervisor is down for a while,
+it can lose some of Codex's output. It then reads the conversation's history back from Codex. If you had sent a message
+during the turn and the turn ended before that history was read, Farhelm decided too early that Codex had dropped the
+message. It left it out of the conversation and warned that the agent may not have got it, even when Codex had read it.
+Now the turn stays open until the history is read. Then the message appears where Codex read it, or you get the warning
+because Codex didn't add it. The same change fixes an older problem in that situation: the rest of the turn's output
+could appear below the end of the turn. And if the history can't be read at all, a turn that Codex had completed still
+says so, instead of “Turn cancelled”.
+
+One case still warns you about a message that Codex may have read. If you gave Codex a goal, it can start the next turn
+by itself. If it does that before the history is read, Farhelm stops waiting and lists the message as uncertain, and
+recovered output of the first turn can still appear below its end. I chose that because the new turn needs its own Stop
+button and permission questions right away. It needs a goal, an unread message and lost output all at once, so it should
+be rare. All of this is in #7553.
+
+I had the whole change reviewed against the specs after the rebase, because its own review came before the conflicts and
+the helper fix. That review found the lost-output bug above. I then had each round of fixes reviewed by fresh readers,
+three times. The first found that my fix could hide a goal's next turn behind the finished one, without its Stop button
+and permission questions. The second found the wrong “Turn cancelled”. Both are fixed, and the third found no more bugs.
+I added the two test improvements it suggested.
+
+I also repaired the opt-in test that runs this against the real Codex. It waited for the message to appear while a
+command was still running, but with this plan it appears only after the command, so the test would always have failed.
+It now waits for the waiting line first and then checks that the message appears once. I only compiled it, because
+running it costs vendor turns and needs your go-ahead. There were three smaller fixes. Four comments named the previous
+format of Farhelm's saved session state. The tests of the older helper now also run against the new version. And the
+product history now records your decision to drop Claude's one-minute slow-start warning.
+
+**Two other changes on main had left screenshots out of date.** The comparison of the app's screenshots failed for four
+launcher and Settings scenes, in light and dark, that this plan doesn't change. Main had the same mismatch. Their new
+text is intended: the “Host: Suspended” label beside Restart (#7555) and the home-folder wording (#7564). I looked at
+each picture and refreshed them here (#7562), so the comparison passes again.
+
+There are two leftovers. The first is the goal case above with one difference: Codex's reply accepting your message was
+itself in the lost output, so Farhelm doesn't know whether Codex took the message at all. If Codex then starts a turn
+for a goal, that turn has no Stop button until the history settles the question, and Farhelm declines its permission
+requests without asking you. If yet another turn starts before then, the session fails. Main already behaves this way,
+and it should be rare. I left it because fixing it means deciding how Farhelm shows a new turn while the earlier message
+is still unsettled, which is beyond this plan. The second is that the docs website doesn't describe the new waiting
+lines yet. Code changes don't edit those pages, so this is for the next docs refresh.
+
+On Linux x86-64, with four test slots and no retries:
+
+- The supervisor's and shared protocol's library suites, on the final code: 3,974 of 3,975 tests passed with no runtime
+  skips (run `90d14c39-d4bc-42e5-9629-1f1eb98fd2fa`,
+  `cargo nextest run --locked -p farhelm-proto -p farhelm-supervisor --lib`). The one failure is a known flaky test,
+  described below. Only the screenshot list changed after this run.
+- The desktop app's whole library suite and its client library, after the rebase: all 8,638 tests passed (run
+  `480cbe03-b3a8-42de-9850-b185ad2a693e`, `cargo nextest run --locked -p farhelm-gui -p farhelm-helm-client --lib`). I
+  reused this result. The landing's fixes after it don't touch the desktop app. Main's home-folder fix changed wording
+  in Settings and the launcher, so I ran those 1,989 tests again with it, and all passed (run
+  `fd7ef2ac-b880-4443-b12a-39c39a175b1c`,
+  `cargo nextest run --locked -p farhelm-gui --lib -E 'test(settings::) + test(launcher::)'`).
+- The end-to-end tests of agents in the Farhelm pane: all 37 passed (run `fc1a5fe9-784d-4c63-9a46-163edf5d16e3`,
+  `cargo nextest run --locked -p farhelm --test e2e -E 'test(direct_agents::)'`). One of them skipped its zsh part,
+  because that machine has no zsh. I reused this result too: afterwards only the ending of a turn in a failed Codex
+  session changed, which the supervisor's suite covers.
+- The tests of all three versions of the Claude helper program, as they landed: all 164 passed (run
+  `1b17944e-7379-4530-b49b-b5bcc413198e`, `node --test` on the three `claude-v*.test.mjs` files).
+- Clippy with warnings as errors, on main after the landing, for every crate except `farhelm-desktop`: clean
+  (`cargo clippy --locked --workspace --exclude farhelm-desktop --all-targets -- -D warnings`).
+- The first and second PR each compile on their own.
+- The screenshot comparison, on the revision that landed: all 920 pictures match (run
+  `0d6633f4-cf2b-4e88-8267-d2cc611313d0`, `python3 scripts/check-gui-goldens.py`). Before I refreshed the old pictures,
+  it failed only on those (run `4ecab4de-8c33-4564-98bf-da0c30c15bcf`).
+
+Each Codex fix has tests that fail without it: five for the lost-output bug (run
+`80b00d37-36e3-458c-8f26-7354dd239b4a`), two for the goal turn and the order of the history (run
+`22941d77-e88d-4912-bace-3db4253d0c10`) and two for the wrong “Turn cancelled” (run
+`c4f06b40-609c-4e09-921e-c5c54361c97b`). I took each fix out on purpose for these runs.
+
+The failure is `github_checkout_dispatch_paths_preserve_authority_and_require_configuration`, which this plan doesn't
+touch. `FLAKES.md` and `TODO.md` already have it, with a known cause. It also failed in an earlier run of the same suite
+(run `8598c4d8-bd75-444c-b055-3b7d6c21210b`). Run alone, it passed after each failure (runs
+`fea37860-b74f-4174-8f9c-c8f5dc1bda40` and `d9a72fd3-3294-4003-8eb6-b15f317ae292`).
+
+`cargo fmt --check`, the test delay check, the changelog format check, `python3 -B scripts/spec-for check`,
+`python3 -B scripts/todo-picker.py check`, `python3 scripts/check-agents-md.py` and `dprint check` on the changed
+Markdown all passed.
+
+I skipped real Codex and Claude sessions, which need your go-ahead. I didn't repeat the user-facing text review, since
+the landing changed no wording in the app.
