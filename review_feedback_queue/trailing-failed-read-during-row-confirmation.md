@@ -36,3 +36,37 @@ the row is confirmed. Its timeout releases the gate with time remaining for the 
 advance the notice epoch via crates/farhelm-helm/src/notices.rs:587-612. The acceptance epoch at sessions.rs:545-547 and
 flush at ui_channel.rs:1232-1250 do prompt a new read, but trash.rs:408-414 will still leave polling off if it fails.
 Reopening, reconnecting or another epoch can restore visibility.
+
+## Review through e9b79ca5 (trash-1/l9)
+
+Reviewed commit: e9b79ca5e284d8880dfbdfe1931ed02140f3a76e
+
+A failed refresh can leave an accepted Retry without automatic checks for completion or a new failure.
+
+Review report trash-1/l9 on 0b34cb37e7cb4d1257e566db8c829c3d42017a03 adds pending progress over an inherited ordering
+gap at 21c2cdfb1e650bedba1a874a9082e7a8cb0231ea.
+
+Pass 4 resolves the missing ordering premise. Under crates/farhelm-helm/src/, the production UI uses api_router and the
+manager feed (ui_channel.rs:1288-1295). Delete is inside the owned route group (lib.rs:636-639,1010,
+middleware.rs:53-61, lib.rs:1920-1924). The router awaits a spawned handler, which itself awaits a separate task
+(sessions.rs:514-545,4976-4981,5020-5025). The inner task publishes the epoch, wakes the feed and releases the gate on
+return. The outer handler can remain scheduled but not yet polled. While its reply is pending, ui_channel.rs:1228-1239
+can independently send the new host epoch (hosts.rs:382). Trash refresh runs outside ownership (lib.rs:1015-1029) and
+can acquire the now free gate (sessions.rs:440-474). A supervisor listing error
+(crates/farhelm-supervisor/src/service/handlers.rs:3480-3483) returns without notice observation or another epoch. With
+the outer Delete handler still pending, ui_channel.rs:1208-1227 can complete the unordered read first. The atomic flush
+at :1243-1257 applies separately to each completion. Neither reordered wire messages nor a timeout is needed.
+
+Under crates/gui/farhelm-gui/src/, follow trash/dialog/tests.rs:563-603 with that failed refresh on an otherwise idle
+host. trash.rs:397-419 clears loading and retains removing=false. Lines 807-816 clear pending IDs but skip acceptance
+because the serial changed. Lines 834-835 skip another read. R-BTF02 in session_list/CONTRACT.md:398-404 makes a
+successful refresh authoritative. Restore the host removal mark from the capability in before.listing and schedule
+periodic rechecks if the intervening refresh failed. Cover both refresh outcomes.
+
+Suggested bucket: other, delayed status until another read. Confidence: confirmed source-permitted interleaving,
+contingent on delayed scheduling of the separately spawned handler. No observation of timing or frequency.
+
+Possible cover: R-RN38S in crates/gui/farhelm-gui/src/session_list/INTERNALS.md:178-185 omits duplicate immediate reads,
+not tracking under R-BTF02 and R-63DS4.
+
+Proposed drop: none

@@ -41,3 +41,41 @@ Suggested bucket: other. It needs an unread failure followed by a wider bulk act
 
 From the whole-product user-experience review at the reviewed commit. Everything here comes from reading the source, the
 tests and the rules. Nothing was built or run. The behavior is the same on `main` at `f3cacd97a`.
+
+## Review through e9b79ca5 (warnings-1/l4)
+
+Reviewed commit: e9b79ca5e284d8880dfbdfe1931ed02140f3a76e
+
+A skipped bulk action can wipe a session’s previous error or incomplete cleanup message from the row and open session
+without the user dismissing it or starting work there.
+
+Review report warnings-1/l4 on fc760a33ea4f10f342475306fd2eb60d4ea816f9
+
+This commit specifies a new lifetime in CONTRACT/sessions-lifecycle.md:31-37 and
+CONTRACT/sessions-delete.md:70-71,296-299. The existing skip path still contradicts it. Under
+crates/gui/farhelm-gui/src/, session_list/bulk.rs:1398-1429,1438-1449 explains a skipped Stop on a session-owned
+sandbox. operations.rs:1759-1785 preserves only tones that follow pushes (1148-1150). A normal failure gets replaced via
+note, so session_list/outcome.rs:134-137 returns only the skip. Trace an ordinary refusal on a sandbox and a subsequent
+mixed selection with an ordinary session. Keep the skip beside the failure as for waiting lines and cover this case.
+
+Synthesis extension: A timely Stop with a tab cleanup problem goes through session_list/stop.rs:546-560 and
+operations.rs:1662-1670 as Danger too. An ended Cursor session without a Restart offer can then be marked alongside a
+restartable session. session_list/bulk.rs:910-919,2092-2124,229-248 replaces the earlier notice before confirmation
+because Cursor needs an edit. Compare session_list/lifecycle_tests.rs:1999-2028 with
+session_list/bulk_start_tests.rs:279-288. R-PHXYW preserves a bell copy but R-FYHV7 also requires the source line. This
+is distinct from restart-1/l4 where no row survives and no skip is involved.
+
+Suggested bucket: other. Loss of an error explanation, no user work lost.
+
+Confidence: confirmed by source. session_list/environment_delete_tests.rs:964-982 shows a sandbox Delete refused with
+Danger. session_list/bulk.rs:1621-1642 explains exclusions before even asking about the remaining targets.
+session_list/bulk_tests.rs:4012-4054 documents the mixed selection. operations.rs:1594-1608,1962-1976 show the timely
+refusal and overwrite. CONTRACT/session-list.md:493-496,580-590 requires reporting the skip but grants no exception for
+losing the earlier failure. The changed lifetime promise exposes a pre-existing overwrite. Further check found the same
+issue for delayed exclusions. session_list/bulk.rs:847-854,1899-1903 and operations.rs:2092-2108 remove ordinary
+failures at reservation even when dispatch skips the target. Retain them through reservation too and clear when work
+starts.
+
+Possible cover: R-87FAP requires explaining skipped work.
+
+Proposed drop: none

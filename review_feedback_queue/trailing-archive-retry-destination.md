@@ -32,3 +32,27 @@ Possible cover: R-74JV4 requires the destination when it may hold the folder. No
 destinations. R-JT6BN preserves an ambiguous journal.
 
 Proposed drop: none
+
+## Review through e9b79ca5 (checkout-1/f1)
+
+Reviewed commit: e9b79ca5e284d8880dfbdfe1931ed02140f3a76e
+
+If every attempt to move the checkout to the trash hits a name collision, Delete points the user to a second location
+where it never put files.
+
+Review report checkout-1/f1 on 206d9fea361a90f640f0c990e74961c2defe8ecb
+
+crates/farhelm-supervisor/src/working_copies.rs:2023-2049 rewrites the journal even on the last AlreadyExists and
+returns DestinationExhausted without attempting the last recorded name. service/teardown.rs:1620-1639 reads that entry,
+:289-315 treats this as Confirmed with a possible move and :328-380 offers manual removal advice for two possible
+locations. :1224-1228 also sends the untried path to Copy path at range end. Trace the last loop iteration to verify.
+Treat exhausted collisions as unmoved, retaining appropriate identity caution during recovery.
+
+Suggested bucket: other, extremely rare incorrect location. No established route to deleting another folder.
+
+Confidence: confirmed by source, no execution.
+
+Possible cover: R-74JV4 requires possible destinations, not an untried name. The earlier code also listed the journal
+entry, but the manual removal advice is new.
+
+Proposed drop: none.

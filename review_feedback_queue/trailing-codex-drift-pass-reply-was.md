@@ -22,3 +22,26 @@ surviving answer against the requested label with token boundaries rather than s
 Suggested bucket: other, maintainer test false positive. Confidence: confirmed by source only.
 
 Possible coverage: none
+
+## Review through e9b79ca5 (launch-4/l6)
+
+Reviewed commit: e9b79ca5e284d8880dfbdfe1931ed02140f3a76e
+
+The live test can report successful recall even when the answer the user sees no longer contains the remembered label.
+
+Review report launch-4/l6 on 8527a2781a05e0e8258fa0dd3812f9b3b3b75ce6
+
+crates/farhelm/tests/e2e/real_agent_capture/drift/claude_direct.rs:342-344,394-397 uses
+crates/farhelm/tests/e2e/real_agent_capture/drift/acp_base.rs:443-461 for both turns. It appends every delta after
+TurnStarted and checks contains at EndTurn. crates/farhelm-supervisor/src/direct_agent/claude/replies.rs:262-340 emits
+replacements for completed blocks and empty replacements for withdrawals. See :420-426,466 and R-5B6V2. Trace a preview
+containing the label followed by a different final replacement and a normal turn finish. The preview remains in the test
+string. Apply replacements by item ID and revision and check only surviving text.
+
+Suggested bucket: other, maintainer drift coverage only.
+
+Confidence: confirmed by source only.
+
+Possible cover: none
+
+Proposed drop: none
