@@ -633,3 +633,73 @@ Requested follow-up in Plan follow-ups: check who currently holds a colliding Fa
 or checkout-cache refusals, drop internal host IDs, never advise uninstalling or deleting another entry, and reword the
 remaining duplicate-ID container check in Settings to explain the matching ID and direct users to the main window's
 Hosts panel.
+
+## Review of launcher-validation-errors
+
+[#7506](https://github.com/scode/farhelm/pull/7506/changes),
+[#7509](https://github.com/scode/farhelm/pull/7509/changes), [#7511](https://github.com/scode/farhelm/pull/7511/changes)
+
+Pasted model IDs now trim whitespace across standard and custom agents, model syntax and OpenCode provider prefixes
+validate locally before launch, Restart with shows the command error that blocked a restart, and relative, empty, and
+`~user` folders fail locally with clear wording.
+
+Approved 2027-01-01. Leave the effort open as is with no new Launcher wave scheduled.
+
+## Review of launcher-search-and-lists-polish
+
+[#7515](https://github.com/scode/farhelm/pull/7515/changes),
+[#7516](https://github.com/scode/farhelm/pull/7516/changes), [#7517](https://github.com/scode/farhelm/pull/7517/changes)
+
+Clicking a focused Folder or Repository field (or pressing Up/Down in Repository) reopens the list, launcher search
+survives app switches with clearer empty reasons and better recent-setup, agent, and host matching, sandbox recipe
+hovers show CPU, memory, and timeout, the Host picker wraps narrow lines, and the managed-checkout guide describes
+repository suggestions accurately.
+
+Approved 2027-01-01. The effort stays open as is under the same decision.
+
+## Review of launcher-form-and-confirm-copy
+
+[#7518](https://github.com/scode/farhelm/pull/7518/changes),
+[#7519](https://github.com/scode/farhelm/pull/7519/changes), [#7520](https://github.com/scode/farhelm/pull/7520/changes)
+
+Restart with holds its controls steady while models settle, keeps custom model IDs editable, marks unsupported saved
+choices, explains locked custom-command YOLO and dimmed radios, points to Replace when a conversation cannot restart,
+disables template rows while Save as template is open, uses neutral setup-changed cancel copy, and matches YOLO
+confirmation verbs to Start, Restart, or Replace.
+
+Approved 2027-01-01. The effort stays open as is under the same decision.
+
+## Review of credential-save-and-close-guards
+
+[#7530](https://github.com/scode/farhelm/pull/7530/changes), [#7535](https://github.com/scode/farhelm/pull/7535/changes)
+
+Save disables while a replacement credential token is empty or whitespace-only, Back and Cancel preserve delivery
+warnings, warnings name the credential they belong to, and open Settings editors disable Save while Settings saves
+pending changes before closing.
+
+Approved 2027-01-01. Leave fast type-then-click Save in the Credential and Recipe editors as landed. Following the
+council's confident recommendations, plan two small follow-ups in Plan follow-ups under this effort:
+
+- Show the standing `Credentials not delivered` warning in Host settings → Credentials, tell users in both Hosts and
+  Host settings → Credentials (only while connected) to choose Retry from the host's menu to reconnect and retry
+  delivery, and clarify Retry's menu wording without adding a separate resend button.
+- Track whether a new credential delivery report has been seen on the Credentials overview, mark Credentials (or show a
+  compact pointer during Settings Search), and show the overview once before closing — covering both a later
+  custom-agent refusal during Close and switching to another Settings section while a 20-second credential delivery
+  runs.
+
+The effort otherwise stays open as is with no new Launcher wave scheduled.
+
+## Review of duplicate-host-refusal-lookup
+
+[#7532](https://github.com/scode/farhelm/pull/7532/changes), [#7536](https://github.com/scode/farhelm/pull/7536/changes)
+
+Uninstall, failed session operations, clearing managed checkout caches, and container readiness checks now verify who
+currently holds a colliding Farhelm ID, display spaces in the ID visibly like Hosts, drop internal host IDs, never
+advise removing another entry, and point to Hosts.
+
+Approved 2027-01-01. Leave Checkout Trash, the three other plain-text conflict error messages, and the shared
+present-tense refusal wording as landed. Following the council's confident recommendation, make a small direct fix
+removing the duplicate-only filter after Uninstall SSH sign-in so changed-identity, incompatible-version, other-owner,
+and unverified-identity states show their existing specific guidance (keeping the Retry-first message when Uninstall's
+own check spots a mismatch while Hosts still shows connected). The effort stays open as is under the same decision.
