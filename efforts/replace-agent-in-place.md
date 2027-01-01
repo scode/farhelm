@@ -77,8 +77,13 @@ Settled with the maintainer on 2026-12-31, except where another date is given:
 - **A chat's Restart keeps ending its old host the way it does now, and the rule changes to match** (2027-01-01). It
   reconnects to the old host also when it already knows the process, which R-5S878 doesn't allow. Change the rule before
   Replace relies on it in milestone 6.
-- **After a failed start, a chat shows "stopped by user" as a terminal does** (2027-01-01). Low priority, and not tied
-  to a milestone. It changes what users see, so don't slip it into one that only moves code.
+- **After a failed start, a chat shows "stopped by user" as a terminal does** (2027-01-01). Low priority. Do it with the
+  next point. It changes what users see, so don't slip it into a milestone that only moves code.
+- **When a start fails after the old agent was stopped, the message says that it was stopped** (2027-01-01), if Farhelm
+  already knows or a very small change makes it known. Don't build anything to find out. Restart's messages leave it out
+  today. Do it in milestone 5 or 6.
+- **Milestone 3 doesn't merge the first halves** (2027-01-01). It separates Restart's own questions from stopping the
+  old agent, and shares only what fits. See "Milestones".
 - **One milestone is planned at a time,** and the effort is reassessed after each. See "Planning and order".
 
 Two more came out of the design review. The maintainer saw the first in the design but was asked about neither:
@@ -232,7 +237,7 @@ Sizes are guesses from reading the code, and less reliable further down. The tot
 | - | ----------------------------- | ----------------------------------- | ----------- | ------ |
 | 1 | Pin down today's Restart      | nothing                             | low         | 1      |
 | 2 | Share Restart's second half   | nothing                             | medium-high | 2      |
-| 3 | Share Restart's first half    | nothing                             | high        | 2      |
+| 3 | Split Restart's first half    | nothing                             | medium-high | 1 or 2 |
 | 4 | Record when each agent began  | nothing                             | medium-high | 2 or 3 |
 | 5 | Build the new Replace, unused | nothing                             | medium      | 2      |
 | 6 | Switch over, delete the old   | everything under "What was decided" | medium-high | 4 or 5 |
@@ -250,10 +255,14 @@ version can still require updating hosts, or rule out going back to an older rel
 2. **Share Restart's second half,** from recording the new launch to publishing it and ending the old host, or undoing
    it. This is the main test of the whole idea. Afterwards: if the shared code is full of "if chat" and "if terminal",
    stop merging and rethink 3.
-3. **Share Restart's first half:** the checks, settling what earlier launches left, and stopping the old agent and
-   collecting its history, with "can this be resumed?" moved out into Restart's own step. Keep the checks that need the
-   old agent stopped where they are, after the stop. Afterwards: has Restart held up in real use? Leave it a few days
-   before starting 4.
+3. **Split Restart's first half.** In each kind of Restart, separate "can this conversation be resumed?", which only
+   Restart asks, from settling what earlier launches left, stopping the old agent and collecting its history, which
+   Replace needs too. Each kind keeps its own sequence. Share code between them only where it fits without special
+   cases. Shape the stop as a step of the old agent alone, because Replace with can go from a chat to a terminal or
+   back. Keep the checks that need the old agent stopped where they are, after the stop, and keep settling before
+   reading history and comparing conversations. Until 2027-01-01 this milestone was to merge the two first halves.
+   "After milestone 2" says why they don't fit, and Replace only needs the separation. Afterwards: has Restart held up
+   in real use? Leave it a few days before starting 4.
 4. **Record when each agent began,** with existing sessions and old records handled, and make cleanup and recovery work
    across terminal and chat. Restart uses this at once. No session can have had two agents yet, so those cases are
    tested with made-up records and only become possible in 6. Afterwards: does Restart still recover from a crash and a
@@ -271,8 +280,7 @@ version can still require updating hosts, or rule out going back to an older rel
 ### After milestone 1
 
 The comparison under "Findings" supports going on, and nothing has to be fixed first as long as today's outcomes are
-kept. That is the planner's reading of the findings and the report from 2027-01-01. The maintainer hasn't reviewed the
-report yet.
+kept. That was the planner's reading on 2027-01-01. See also "Review of pin-down-restart".
 
 - **Milestone 2 is two PRs,** first recording the launch and dealing with a failed start, then confirming, publishing
   and replying. Each kind of agent keeps its own way to start, clean up and end a host, and its own evidence of what is
@@ -510,9 +518,9 @@ conversation to compare and relies on the comparison in step 6. The difference i
    `named_goose_restart_clears_live_capture_and_restores_it_on_definitive_failure`,
    `named_pi_restart_clears_capture_when_reporter_preparation_fails`,
    `a_named_restart_with_resumes_the_named_conversation`).
-7. **What a refresh sees.** Terminal `relaunch` takes the entry off the map and holds the last listed row for that
-   launch or a current reading, updating title, warning and terminal loss. Keep tabs separately. Post the dropped Claude
-   ID before starting the new agent (R-NEB0H). Chat keeps the entry. Once the runtime reports Closed, it reads Unknown
+7. **What a refresh sees.** Terminal `prepare` takes the entry off the map and holds the last listed row for that launch
+   or a current reading, updating title, warning and terminal loss. Keep tabs separately. Post the dropped Claude ID
+   before starting the new agent (R-NEB0H). Chat keeps the entry. Once the runtime reports Closed, it reads Unknown
    unless the outcome already settled (R-N0Z5E). Both call `detach_for_restart` for the agent only. Chat already took
    the viewer when it closed input. Both use `take_restart_viewer` and `tell_restart_viewer` to stop forwarding before
    giving the reason. Lists needn't wait for the lifecycle lock. An upload can wait, and a report can arrive against the
@@ -521,12 +529,11 @@ conversation to compare and relies on the comparison in step 6. The difference i
    `an_upload_begun_during_a_restart_waits_for_it_and_commits`,
    `a_report_during_a_restart_with_is_judged_by_the_new_reporting_setting` and the viewer tests below.
 8. **Start.** Always use a new host. Under the guard against host scans, write the tagged launch record before releasing
-   the starter. Neither repeats checkout preparation or the initial prompt (R-VYRDE, R-8570K, R-TNJT3).
-   `relaunch_into_host` gets the session token and uses `spawn_agent_in_host` with the chosen command and seed.
-   `spawn_direct_agent_in_host` uses the checked credentials, token and a new checkpoint with target, history, choices
-   and instructions. Confirmation records the address and reads back the committed outcome. The chat protocol can still
-   fail to resume after that. ACP can load the conversation instead. See
-   `a_restart_before_claude_saved_anything_runs_the_start_command`,
+   the starter. Neither repeats checkout preparation or the initial prompt (R-VYRDE, R-8570K, R-TNJT3). Terminal `start`
+   gets the session token and uses `spawn_agent_in_host` with the chosen command and seed. `spawn_direct_agent_in_host`
+   uses the checked credentials, token and a new checkpoint with target, history, choices and instructions. Confirmation
+   records the address and reads back the committed outcome. The chat protocol can still fail to resume after that. ACP
+   can load the conversation instead. See `a_restart_before_claude_saved_anything_runs_the_start_command`,
    `restart_resumes_with_session_resume_keeping_the_carried_transcript` and
    `restart_falls_back_to_session_load_when_resume_is_not_advertised`.
 9. **Publish.** Both build on `relaunched_entry_with`. Replace run state while sharing the session's activity,
@@ -536,7 +543,7 @@ conversation to compare and relies on the comparison in step 6. The difference i
    `restart_with_claude_yolo_updates_live_and_future_restarts`,
    `restarting_the_agent_leaves_a_tab_attached_running_and_unswept` and
    `a_shell_tab_runs_beside_a_direct_agent_and_survives_its_restart`.
-10. **End the old host.** Terminal `end_replaced` uses the old runtime unless it is a placeholder. Chat
+10. **End the old host.** Terminal `end_old` uses the old runtime unless it is a placeholder. Chat
     `end_agent_host_adopted` reconnects and checks the tag even when the runtime identified the host process. This
     disagrees with R-5S878, which allows reconnecting only when the platform named no peer or a separate host supplied
     history. Whether the rule or the ordinary chat path should change remains open. Fall back to verified process
@@ -687,6 +694,29 @@ its emulator for good (R-V496Y, `a_seed_whose_runtime_is_stopped_mid_encode_answ
   switch. The last case takes overlapping recovery failures. Should those be fixed separately first? The launch shown in
   Restart with and the guidance after a failed start have their own reports (`restart-with-reverts-switched-model`,
   `failed-restart-advises-abandoning-conversation`).
+
+## Review of pin-down-restart
+
+[#7573](https://github.com/scode/farhelm/pull/7573/changes)
+
+The two Restarts can share code as long as today's outcomes are kept. The comparison is under "Findings". Restart can
+report an error although the new agent is running, so Replace can't go by the reply alone when it decides what to drop
+from the old one.
+
+Approved 2027-01-01. Both questions it raised are answered under "What was decided": how a chat's old host is ended, and
+"stopped by user" after a failed start. The reports in `review_feedback_queue/` of an older conversation coming back
+after a failed Restart with a named one stay there for triage. The effort goes on.
+
+## Review of share-restart-second-half
+
+[#7575](https://github.com/scode/farhelm/pull/7575/changes)
+
+The shared half stays readable and never asks which kind of agent it has, so the effort goes on. "After milestone 2"
+says what this means for the rest. The gain is one place that decides whether to undo, not less code. Nothing users see
+is known to have changed. It was tested with stand-in agents on Linux only, so real use is still the test that counts.
+
+Approved 2027-01-01. The bugs it kept on purpose stay in `review_feedback_queue/`. Milestone 3 is narrower than its
+report recommends, as described under "Milestones".
 
 ## Earlier work that points the other way
 
