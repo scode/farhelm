@@ -480,6 +480,145 @@ fn stop_facts_pause_every_answer_without_moving_the_bar(cx: &mut TestAppContext)
     assert_eq!(body, json!({"answer":"always_allow_own_host"}));
 }
 
+/// A long Replace card with every grant available and no listing needed for the target.
+fn replacement(target: &ApprovalSession) -> PendingApproval {
+    let mut request = stop("a", "build-box");
+    request.own_host_session_action = true;
+    request.action = ApprovalAction::Replace {
+        target: target.clone(),
+        guard: DeleteGuard::NothingAlive,
+        managed_checkout: Some(true),
+        resumable: true,
+        host_name: "build-box".into(),
+        cwd: "/work".into(),
+        title: Some("new".into()),
+        launch: long_command(),
+        prompt: None,
+        agent_wrapper: false,
+    };
+    request
+}
+
+/// Typing can add a loss the user wasn't approving a moment ago, with no helm push or
+/// change in geometry. Warn even without a row for the target and pause on either edge
+/// of the warning. More typing with the same warning must leave the answers usable.
+#[gpui::test]
+fn replace_draft_warning_pauses_every_answer_without_moving_the_bar(cx: &mut TestAppContext) {
+    let target = session("target");
+    let (_helm, cx, _) = open(cx, &[replacement(&target)]);
+    let answers = [
+        "approval-a-answer-allow",
+        "approval-a-answer-always-allow-own-host",
+        "approval-a-answer-always-allow",
+        "approval-a-answer-deny",
+    ];
+    let first = frame(cx);
+    let position = drawn_at(&first, answers[0]);
+    assert!(answers.iter().all(|answer| answers_presses(cx, answer)));
+    let warning = format!("Unsent text: {}", crate::drafts::DRAFT_LOSS_WARNING);
+    for (text, changed) in [
+        ("private draft", true),
+        ("private draft edited", false),
+        ("", true),
+    ] {
+        cx.update(|_, cx| {
+            let mut draft = crate::drafts::PromptDraft::default();
+            draft.draft.text = text.into();
+            crate::drafts::keep_prompt(&target.id, draft, cx);
+            assert_eq!(
+                crate::drafts::replacement_loss(&target.id, cx),
+                !text.is_empty()
+            );
+        });
+        settle(cx);
+        let nodes = frame(cx);
+        assert_eq!(drawn_at(&nodes, answers[0]), position);
+        if text.is_empty() {
+            assert!(
+                !nodes
+                    .iter()
+                    .any(|node| node.label.as_deref() == Some(warning.as_str()))
+            );
+        } else {
+            assert_fact_label(&nodes, &warning);
+        }
+        test_support::advance(cx, Duration::from_millis(699));
+        for answer in answers {
+            assert_eq!(answers_presses(cx, answer), !changed, "{answer}");
+        }
+        test_support::advance(cx, Duration::from_millis(1));
+        assert!(answers.iter().all(|answer| answers_presses(cx, answer)));
+    }
+}
+
+/// An outbox can get back the only copy before the draft observer runs. Allow
+/// must notice even without a mounted editor, and only the next press can send.
+#[gpui::test]
+fn replace_rechecks_recovery_before_answering(cx: &mut TestAppContext) {
+    let target = session("target");
+    let (mut helm, cx, _) = open(cx, &[replacement(&target)]);
+    let outbox = cx.update(|_, cx| crate::drafts::outbox(&target.id, cx));
+    settle(cx);
+    let allow = "approval-a-answer-allow";
+    let warning = "approval-a-fact-unsent text";
+    assert!(answers_presses(cx, allow));
+    assert!(bounds_of(&frame(cx), warning).is_none());
+    outbox.refuse_before_draw();
+    assert!(cx.update(|_, cx| crate::drafts::replacement_loss(&target.id, cx)));
+    assert!(answers_presses(cx, allow), "premise: no notification yet");
+    click(cx, allow);
+    assert!(helm.commands().is_empty());
+    assert!(bounds_of(&frame(cx), warning).is_some());
+    test_support::advance(cx, Duration::from_millis(699));
+    assert!(!answers_presses(cx, allow));
+    test_support::advance(cx, Duration::from_millis(1));
+    click(cx, allow);
+    let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/a");
+    assert_eq!(body, json!({"answer":"allow"}));
+}
+
+/// The warning arrives above the grant notes. Bring it into view once in either
+/// scrolling layout, without stealing focus or trapping the user at the top.
+#[test]
+fn a_scrolled_replace_card_reveals_new_loss_once() {
+    for (height, scroller) in [(500., "approval-a-body"), (96., "approval-region")] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let target = session("target");
+            let (_helm, cx, terminal) = open(cx, &[replacement(&target)]);
+            cx.simulate_resize(size(px(1200.), px(height)));
+            settle(cx);
+            let viewport = drawn_at(&frame(cx), scroller);
+            wheel(cx, viewport, px(4000.));
+            let end = frame(cx);
+            assert!(
+                drawn_at(&end, "approval-a-fact-what deletion stops").bottom() < viewport.top()
+            );
+            assert!(focused(cx, &terminal));
+            let edit = |cx: &mut VisualTestContext, text: &str| {
+                cx.update(|_, cx| {
+                    let mut draft = crate::drafts::PromptDraft::default();
+                    draft.draft.text = text.into();
+                    crate::drafts::keep_prompt(&target.id, draft, cx);
+                });
+                settle(cx);
+            };
+            edit(cx, "unsent");
+            let warning = "approval-a-fact-unsent text";
+            let shown = frame(cx);
+            assert!(inside(
+                drawn_at(&shown, scroller),
+                drawn_at(&shown, warning)
+            ));
+            assert!(focused(cx, &terminal));
+            wheel(cx, viewport, px(4000.));
+            assert!(drawn_at(&frame(cx), warning).bottom() < viewport.top());
+            edit(cx, "unsent again");
+            test_support::advance(cx, ARM_DELAY);
+            assert!(drawn_at(&frame(cx), warning).bottom() < viewport.top());
+        });
+    }
+}
+
 /// A rename can change what the user is about to approve without changing the request or moving
 /// the answers. Even a press held across the pause must expire. Updating a different registration
 /// leaves the displayed offer alone (R-4VRJV).
@@ -1494,6 +1633,18 @@ pub(super) fn every_kind() -> Vec<PendingApproval> {
             guard: DeleteGuard::Unconditional,
             managed_checkout: Some(true),
         },
+        ApprovalAction::Replace {
+            target: session("target"),
+            guard: DeleteGuard::NoTabs,
+            managed_checkout: Some(true),
+            resumable: true,
+            host_name: "build-box".into(),
+            cwd: folder.clone(),
+            title: Some("new title".into()),
+            launch: wrapped_agent_launch(None),
+            prompt: Some(prompt.clone()),
+            agent_wrapper: true,
+        },
         ApprovalAction::Restart {
             folder: None,
             target: session("target"),
@@ -1575,8 +1726,9 @@ pub(super) fn every_kind() -> Vec<PendingApproval> {
         ApprovalAction::LaunchWithConversation { .. } => 16,
         ApprovalAction::LaunchWithGoal { .. } => 17,
         ApprovalAction::RestartWithGoal { .. } => 18,
+        ApprovalAction::Replace { .. } => 19,
     };
-    let mut covered = [false; 19];
+    let mut covered = [false; 20];
     for action in &actions {
         covered[slot(action)] = true;
     }

@@ -38,6 +38,14 @@ use crate::ticker::{self, Deadline};
 /// noticed when nothing moved (the old app's `ARM_DELAY_MS`).
 pub const ARM_DELAY: Duration = Duration::from_millis(700);
 
+/// What can change under a lifecycle card without a new request. For Replace keep only the
+/// session key and the presence of a warning. The unsent text stays in the editor.
+#[derive(PartialEq)]
+pub(super) enum LifecycleReading {
+    Stop(StopFacts),
+    Replace { key: String, warned: bool },
+}
+
 /// The answer bar's pause (R-4VRJV). A change to the list, the expanded request or its live facts
 /// ([`Arming::observe_card`]) disarms the bar, as does drawing it somewhere else ([`Arming::moved`]).
 /// Each pause replaces the previous deadline, so an older pause can never arm a newer card.
@@ -47,7 +55,7 @@ pub const ARM_DELAY: Duration = Duration::from_millis(700);
 #[derive(Default)]
 pub struct Arming {
     shown: Option<(Vec<String>, Option<String>)>,
-    stop: Option<StopFacts>,
+    lifecycle: Option<LifecycleReading>,
     custom_agent_name: Option<String>,
     requesting_host: Option<HostSentence>,
     /// A click can span a pause, even two changes that cancel each other out. Its handler must belong
@@ -89,9 +97,9 @@ impl Arming {
         self.observe_card(waiting, expanded, None, None, None, cx);
     }
 
-    /// Pause on a change to the waiting IDs in order, the expanded ID, or the expanded card's Stop reading
-    /// or displayed custom agent or host name. Any can change while the bar stays put (R-4VRJV). An empty list only
-    /// disarms the buttons.
+    /// Pause on a change to the waiting IDs in order, the expanded ID, or the expanded card's Stop reading,
+    /// Replace warning or displayed custom agent or host name. Any can change while the bar stays put (R-4VRJV).
+    /// An empty list only disarms the buttons.
     ///
     /// Call it from the update that changed what is shown (a store change, a header chosen), never while drawing: a
     /// notify requested while drawing is dropped.
@@ -99,14 +107,14 @@ impl Arming {
         &mut self,
         waiting: Vec<String>,
         expanded: Option<String>,
-        stop: Option<StopFacts>,
+        lifecycle: Option<LifecycleReading>,
         custom_agent_name: Option<String>,
         requesting_host: Option<HostSentence>,
         cx: &mut Context<Self>,
     ) {
         let shown = (waiting, expanded);
         if self.shown.as_ref() == Some(&shown)
-            && self.stop == stop
+            && self.lifecycle == lifecycle
             && self.custom_agent_name == custom_agent_name
             && self.requesting_host == requesting_host
         {
@@ -114,7 +122,7 @@ impl Arming {
         }
         let empty = shown.0.is_empty();
         self.shown = Some(shown);
-        self.stop = stop;
+        self.lifecycle = lifecycle;
         self.custom_agent_name = custom_agent_name;
         self.requesting_host = requesting_host;
         if empty {
@@ -126,6 +134,26 @@ impl Arming {
             return;
         }
         self.pause(cx);
+    }
+
+    /// Draft edits arrive independently of the store. Typing another character while the warning
+    /// is already up leaves the answers alone, and needn't copy the waiting list on every keystroke.
+    pub(super) fn observe_drafts(&mut self, cx: &mut Context<Self>) {
+        if let Some(LifecycleReading::Replace { key, warned }) = &mut self.lifecycle {
+            let loss = crate::drafts::replacement_loss(key, cx);
+            if *warned != loss {
+                *warned = loss;
+                self.pause(cx);
+            }
+        }
+    }
+
+    /// Draw the same reading that started the pause.
+    pub(super) fn warns_about_draft(&self) -> bool {
+        matches!(
+            self.lifecycle,
+            Some(LifecycleReading::Replace { warned: true, .. })
+        )
     }
 
     /// The answer bar of the request `id` was drawn at another place or size than before: a new pause, as for a change

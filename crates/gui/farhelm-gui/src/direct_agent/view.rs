@@ -4391,6 +4391,7 @@ impl DirectAgentView {
     /// protocol fault or retirement dropped the handle. As for the terminal, the handle tells this stream's events
     /// from a later one's, because a fault drops it only from inside this delivery.
     fn deliver(&mut self, batch: Vec<DirectAgentEvent>, cx: &mut Context<Self>) -> bool {
+        let warned = drafts::replacement_loss(&self.target.session, cx);
         for event in batch {
             if self.handle.is_none() {
                 break;
@@ -4441,6 +4442,12 @@ impl DirectAgentView {
         }
         if self.hidden || self.inert {
             drafts::refresh_unavailable(&self.target.session, cx);
+        }
+        // The outbox and last queue change through shared references. A save can
+        // retire the warning and a refusal can bring it back without an editor
+        // ever writing the draft. Wake the global's observers on either change.
+        if warned != drafts::replacement_loss(&self.target.session, cx) {
+            cx.default_global::<drafts::PromptDrafts>();
         }
         cx.notify();
         self.handle.is_some()

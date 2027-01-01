@@ -340,6 +340,7 @@ pub fn kind(action: &ApprovalAction) -> &'static str {
         ApprovalAction::Stop { .. } => "stop",
         ApprovalAction::Prompt { .. } => "prompt",
         ApprovalAction::Delete { .. } => "delete",
+        ApprovalAction::Replace { .. } => "replace",
         ApprovalAction::Restart { .. } => "restart",
         ApprovalAction::RestartWithGoal { .. } => "restart_with_goal",
         ApprovalAction::TemplateWrite { .. } => "template_write",
@@ -382,6 +383,7 @@ fn first_message(action: &ApprovalAction) -> Option<&str> {
         ApprovalAction::LaunchWithAgentWrapper { prompt, .. }
         | ApprovalAction::LaunchWithConversation { prompt, .. }
         | ApprovalAction::LaunchWithGoal { prompt, .. }
+        | ApprovalAction::Replace { prompt, .. }
         | ApprovalAction::LaunchEnvironment { prompt, .. } => prompt.as_deref(),
         ApprovalAction::Launch { .. }
         | ApprovalAction::OpenUrl { .. }
@@ -428,6 +430,7 @@ fn action_words(action: &ApprovalAction) -> &'static str {
         },
         ApprovalAction::Prompt { .. } => "Send a prompt to a session's agent",
         ApprovalAction::Delete { .. } => "Delete a session and its saved history",
+        ApprovalAction::Replace { .. } => "Replace a session",
         ApprovalAction::Restart { launch, .. } | ApprovalAction::RestartWithGoal { launch, .. } => {
             match launch {
                 None => "Restart a session",
@@ -602,6 +605,7 @@ pub fn waiting_target(action: &ApprovalAction) -> Option<Fact> {
         | Stop { target, .. }
         | Prompt { target, .. }
         | Delete { target, .. }
+        | Replace { target, .. }
         | Restart { target, .. }
         | RestartWithGoal { target, .. } => match &target.title {
             Some(title) if !title.is_empty() => value("session", title),
@@ -752,33 +756,57 @@ pub fn facts(action: &ApprovalAction, collections: &Collections) -> Vec<Fact> {
             if let Some(repo) = repo {
                 facts.push(value("managed checkout of", &format!("GitHub: {repo}")));
             }
-            facts.push(value("folder", cwd));
-            facts.push(
-                title
-                    .as_ref()
-                    .map_or(Fact::Words("title", "generated"), |title| {
-                        value("title", title)
-                    }),
+            new_session_facts(
+                action,
+                cwd,
+                title.as_deref(),
+                launch,
+                collections,
+                &mut facts,
             );
-            // The command may omit the ID or include it with shell quoting. Either way the card needs a
-            // separate, labelled conversation ID (R-PQBQ7).
-            if let ApprovalAction::LaunchWithConversation { conversation, .. }
-            | ApprovalAction::LaunchWithGoal { conversation, .. } = action
-            {
-                facts.push(Fact::Value(
+        }
+        ApprovalAction::Replace {
+            target,
+            guard,
+            managed_checkout,
+            resumable,
+            host_name,
+            cwd,
+            title,
+            launch,
+            ..
+        } => {
+            deletion_facts(target, *guard, &mut facts);
+            facts.push(Fact::Words(
+                "what changes",
+                "Farhelm starts a fresh session, then deletes the old session and its saved output.",
+            ));
+            if *resumable {
+                facts.push(Fact::Words(
                     "conversation",
-                    HostText::identity(conversation.as_str()),
+                    "Restart could resume the old conversation. Once the session is deleted, you lose that option.",
                 ));
             }
-            if has_agent_wrapper(action)
-                && let Some(words) = launch
-                    .agent_selection()
-                    .and_then(|selection| selection.wrapper_prefix.as_ref())
-            {
-                facts.push(boxed("agent-supplied wrapper", &words.join(" ")));
+            match managed_checkout {
+                Some(true) => facts.push(Fact::Words(
+                    "managed checkout",
+                    "The new session keeps working in the same checkout with your changes.",
+                )),
+                Some(false) => {}
+                None => facts.push(Fact::Words(
+                    "managed checkout",
+                    "Farhelm can't verify whether the new session will use the same checkout.",
+                )),
             }
-            launch_facts(launch, Runs::Start, collections, &mut facts);
-            facts.extend(first_message(action).map(|message| boxed("initial prompt", message)));
+            facts.push(value("new session on host", host_name));
+            new_session_facts(
+                action,
+                cwd,
+                title.as_deref(),
+                launch,
+                collections,
+                &mut facts,
+            );
         }
         ApprovalAction::LaunchEnvironment {
             scope,
@@ -870,11 +898,7 @@ pub fn facts(action: &ApprovalAction, collections: &Collections) -> Vec<Fact> {
             guard,
             managed_checkout,
         } => {
-            session_facts(Role::Target, target, &mut facts);
-            facts.push(Fact::Words(
-                "what deletion stops",
-                deletion_scope(*guard, target.launch_kind),
-            ));
+            deletion_facts(target, *guard, &mut facts);
             // The app's own Delete question says this in the same words (R-WEFWM). A fact rather than a note, because
             // the notes don't reach a screen reader yet (R-R42A3) and this is part of what the user agrees to.
             let checkout = match managed_checkout {
@@ -1038,6 +1062,50 @@ pub fn facts(action: &ApprovalAction, collections: &Collections) -> Vec<Fact> {
         }
     }
     facts
+}
+
+/// Both Delete and Replace spend the guard shown here. Their checkout consequences differ.
+fn deletion_facts(target: &ApprovalSession, guard: DeleteGuard, facts: &mut Vec<Fact>) {
+    session_facts(Role::Target, target, facts);
+    facts.push(Fact::Words(
+        "what deletion stops",
+        deletion_scope(guard, target.launch_kind),
+    ));
+}
+
+/// Starting a replacement needs all the same disclosures as starting a standalone session.
+/// The caller has already identified the destination host and any checkout.
+fn new_session_facts(
+    action: &ApprovalAction,
+    cwd: &str,
+    title: Option<&str>,
+    launch: &SessionLaunch,
+    collections: &Collections,
+    facts: &mut Vec<Fact>,
+) {
+    facts.push(value("folder", cwd));
+    facts.push(title.map_or(Fact::Words("title", "generated"), |title| {
+        value("title", title)
+    }));
+    // The command may omit the ID or include it with shell quoting. Either way the card needs a
+    // separate, labelled conversation ID (R-PQBQ7).
+    if let ApprovalAction::LaunchWithConversation { conversation, .. }
+    | ApprovalAction::LaunchWithGoal { conversation, .. } = action
+    {
+        facts.push(Fact::Value(
+            "conversation",
+            HostText::identity(conversation.as_str()),
+        ));
+    }
+    if has_agent_wrapper(action)
+        && let Some(words) = launch
+            .agent_selection()
+            .and_then(|selection| selection.wrapper_prefix.as_ref())
+    {
+        facts.push(boxed("agent-supplied wrapper", &words.join(" ")));
+    }
+    launch_facts(launch, Runs::Start, collections, facts);
+    facts.extend(first_message(action).map(|message| boxed("initial prompt", message)));
 }
 
 /// A host value under `key`.
@@ -1208,6 +1276,7 @@ pub(super) fn custom_agent_name(
         | ApprovalAction::LaunchWithAgentWrapper { launch, .. }
         | ApprovalAction::LaunchWithConversation { launch, .. }
         | ApprovalAction::LaunchWithGoal { launch, .. }
+        | ApprovalAction::Replace { launch, .. }
         | ApprovalAction::LaunchEnvironment { launch, .. } => launch.custom_agent(),
         ApprovalAction::Restart { launch, .. } | ApprovalAction::RestartWithGoal { launch, .. } => {
             launch.as_ref()?.custom_agent()
@@ -1671,6 +1740,10 @@ fn has_agent_wrapper(action: &ApprovalAction) -> bool {
     matches!(
         action,
         ApprovalAction::LaunchWithAgentWrapper { .. }
+            | ApprovalAction::Replace {
+                agent_wrapper: true,
+                ..
+            }
             | ApprovalAction::LaunchWithConversation {
                 agent_wrapper: true,
                 ..

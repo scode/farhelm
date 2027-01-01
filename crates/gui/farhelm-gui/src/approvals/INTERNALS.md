@@ -8,14 +8,14 @@ what each kind of card shows is the product part's.
 **Cards**
 
 - R-4VRJV: Any change to the waiting list's IDs, to the expanded request (including the Stop target's displayed status,
-  tab count or freshness, a custom agent's displayed name or the requesting host's displayed name) or to where its
-  answer bar is drawn (scrolling of the region aside) restarts the 700 ms answer pause, and a newer pause replaces an
-  older one.
+  tab count or freshness, a Replace card's warning about unsent text, a custom agent's displayed name or the requesting
+  host's displayed name) or to where its answer bar is drawn (scrolling of the region aside) restarts the 700 ms answer
+  pause, and a newer pause replaces an older one.
 - R-CA3FM: The From line keeps requester host, title and shortened ID separate. The host is a host sentence when a
   session-owned environment asks (R-FAE6X). The ID is cut only between whole escape spellings, hover and accessible text
   keep it complete, and target IDs on the expanded card stay full.
-- R-XCBG6: Launch and restart permission chips take their drawing and warning from the session list's shield and never
-  classify command strings again; stored workspace trust and permission flags stay separate facts.
+- R-XCBG6: Launch, restart and replace permission chips take their drawing and warning from the session list's shield
+  and never classify command strings again; stored workspace trust and permission flags stay separate facts.
 - R-XKQCM: Beyond R-G4PW5, no dialog waits for the dialog slot yet, so a refused open is not queued.
 
 **The region**
@@ -44,16 +44,18 @@ what each kind of card shows is the product part's.
 ### R-4VRJV: The answer pause follows every change
 
 Beyond R-6DGH0 (the 700 ms pause on every change), an older pause never arms the buttons after a more recent switch. A
-change in the Stop information, in a custom agent's displayed name or in the requesting host's displayed name restarts
-the pause even when the buttons stay put. The bar's place is compared as drawn, whatever moved it, less the region's own
-scroll offset, so neither the user's scrolling nor a scroll Farhelm makes to show a card's button that gets focus back
-starts a pause. A change in how far the region can scroll counts as a move too, since it can change that offset without
-anything scrolling the region. The Add host dialog shares the pause (R-3YG60), so it pauses too.
+change in the Stop information, in a Replace card's warning about unsent text, in a custom agent's displayed name or in
+the requesting host's displayed name restarts the pause even when the buttons stay put. The bar's place is compared as
+drawn, whatever moved it, less the region's own scroll offset, so neither the user's scrolling nor a scroll Farhelm
+makes to show a card's button that gets focus back starts a pause. A change in how far the region can scroll counts as a
+move too, since it can change that offset without anything scrolling the region. The Add host dialog shares the pause
+(R-3YG60), so it pauses too.
 
 enforced_by: test:region_tests.rs::a_requesting_host_rename_pauses_answers_without_moving_the_bar,
 test:answers_tests.rs::the_answer_bar_pauses_after_every_change_and_only_the_newest_pause_arms_it,
 test:answers_tests.rs::only_a_move_of_the_expanded_requests_bar_pauses_the_answers,
 test:region_tests.rs::stop_facts_pause_every_answer_without_moving_the_bar,
+test:region_tests.rs::replace_draft_warning_pauses_every_answer_without_moving_the_bar,
 test:region_tests.rs::a_custom_agent_rename_pauses_answers_without_moving_the_bar,
 test:region_tests.rs::the_answers_pause_after_the_list_changes,
 test:region_tests.rs::the_answers_pause_when_the_card_moves, test:region_tests.rs::a_second_move_starts_the_pause_again,
@@ -78,6 +80,7 @@ Beyond R-KFTC9 (permission flags stay a separate fact), the chips take drawing a
 only name which of its meanings applies.
 
 enforced_by: test:model_tests.rs::launch_chips_follow_the_session_lists_shield_for_every_mode,
+test:model_tests.rs::replace_shows_the_deletion_and_the_whole_new_launch,
 test:model_tests.rs::launch_and_restart_cards_explain_stored_workspace_trust
 
 ### R-XKQCM: A refused open is not queued

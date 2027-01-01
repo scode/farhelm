@@ -360,6 +360,26 @@ pub enum ApprovalAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         managed_checkout: Option<bool>,
     },
+    /// One answer covers both starting the new session and deleting the old.
+    /// A distinct tag keeps a window that can show only one half from offering Allow.
+    Replace {
+        target: ApprovalSession,
+        guard: crate::DeleteGuard,
+        /// Some(false) means the session has no managed checkout, even if it has
+        /// no recorded directory. For a managed checkout, Some(true) means the
+        /// directory matched and None means the helm couldn't verify it.
+        managed_checkout: Option<bool>,
+        /// From the same reading as the guard. The window's filtered session
+        /// list might not include the target at all.
+        resumable: bool,
+        host_name: String,
+        cwd: String,
+        title: Option<String>,
+        launch: SessionLaunch,
+        prompt: Option<String>,
+        /// Whether this prefix needs its own Allow, as on a named launch.
+        agent_wrapper: bool,
+    },
     /// `farhelm agent restart`: resumes the target's own conversation with its
     /// stored launch.
     Restart {
@@ -465,7 +485,8 @@ impl ApprovalAction {
         match self {
             Self::LaunchWithGoal { .. } | Self::RestartWithGoal { .. } => true,
             Self::LaunchWithAgentWrapper { .. } => true,
-            Self::LaunchWithConversation { agent_wrapper, .. } => *agent_wrapper,
+            Self::LaunchWithConversation { agent_wrapper, .. }
+            | Self::Replace { agent_wrapper, .. } => *agent_wrapper,
             // A new machine, and for Tensorlake a bill: the user's own
             // creation confirmation, which no host setting stands in for.
             Self::LaunchEnvironment { .. } => true,
@@ -736,6 +757,39 @@ mod tests {
             );
             assert_eq!(serde_json::to_value(action).unwrap(), wire);
         }
+    }
+
+    /// A window that can show a launch or a deletion separately can't approve both.
+    /// Even a replacement carrying a prompt must keep its own tag across the UI channel.
+    #[test]
+    fn replace_requires_a_window_that_can_show_both_halves() {
+        #[derive(serde::Deserialize)]
+        #[serde(tag = "kind", rename_all = "snake_case")]
+        enum OlderAction {
+            Delete {},
+            LaunchWithPrompt {},
+        }
+
+        let wire = serde_json::json!({
+            "kind": "replace",
+            "target": {"id": "target", "title": "old", "host_name": "box"},
+            "guard": "nothing_alive",
+            "managed_checkout": true,
+            "resumable": true,
+            "host_name": "box",
+            "cwd": "/work",
+            "title": "new",
+            "launch": {"kind": "agent", "selection": {"harness": "codex"}, "start": ["codex"]},
+            "prompt": "first message",
+            "agent_wrapper": false,
+        });
+        let action: super::ApprovalAction = serde_json::from_value(wire).unwrap();
+        let encoded = serde_json::to_value(&action).unwrap();
+        assert!(serde_json::from_value::<OlderAction>(encoded.clone()).is_err());
+        assert_eq!(
+            serde_json::from_value::<super::ApprovalAction>(encoded).unwrap(),
+            action
+        );
     }
 
     /// Categorize the stored launch without guessing from a command line.

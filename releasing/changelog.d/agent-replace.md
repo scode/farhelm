@@ -2,4 +2,4 @@
 kind: none
 ---
 
-The supervisor can check whether an agent could replace a session before starting a second one. The command that uses the check comes later.
+The approval card can show the proposed replacement and what deleting the original session would lose. The command that requests this approval comes later.

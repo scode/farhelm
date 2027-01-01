@@ -432,9 +432,8 @@ fn waiting_targets_distinguish_every_kind_of_request() {
                 value("folder", &format!("/srv/{}", "nested-folder/".repeat(12)))
             }
             "launch-environment-v2" => value("recipe", "dev"),
-            "rename" | "stop" | "prompt" | "delete" | "restart" | "restart-with-goal" => {
-                value("session", "target title")
-            }
+            "rename" | "stop" | "prompt" | "delete" | "replace" | "restart"
+            | "restart-with-goal" => value("session", "target title"),
             "template-write" | "template-write-with-shortcuts" | "template-delete" => {
                 value("template", "t")
             }
@@ -978,6 +977,106 @@ fn an_agent_wrapper_card_names_the_agents_prefix() {
         vec![ApprovalAnswer::Allow, ApprovalAnswer::Deny]
     );
     assert!(card.notes[0].starts_with("The agent supplied this wrapper."));
+}
+
+/// One Allow can delete a session and start a different agent. Even without a session listing,
+/// the card must name the old session, the loss and the full launch. A template prefix and an
+/// agent prefix can have identical commands but only the latter can force a direct Allow.
+#[test]
+fn replace_shows_the_deletion_and_the_whole_new_launch() {
+    let launch = agent(
+        LaunchSelection {
+            wrapper_prefix: Some(vec!["wrap".into()]),
+            permissions: Some(LaunchPermission::Guarded),
+            workspace_trust: Some(true),
+            ..selection(LaunchHarness::Claude)
+        },
+        &["wrap", "claude"],
+    );
+    let mut target = unknown(&reference("source"));
+    target.launch_kind = Some(ApprovalLaunchKind::Agent);
+    target.title = Some("old".into());
+    target.host_name = Some("box".into());
+    let standalone = facts(&create(launch.clone()));
+    assert_eq!(chips(&standalone).len(), 1);
+    for (managed_checkout, resumable, agent_wrapper) in [
+        (Some(true), true, true),
+        (Some(false), false, false),
+        (None, true, false),
+    ] {
+        let mut approval = request(
+            "a",
+            "box",
+            ApprovalAction::Replace {
+                target: target.clone(),
+                guard: DeleteGuard::NoTabs,
+                managed_checkout,
+                resumable,
+                host_name: "box".into(),
+                cwd: "/work".into(),
+                title: Some("new".into()),
+                launch: launch.clone(),
+                prompt: Some("first\nmessage".into()),
+                agent_wrapper,
+            },
+        );
+        approval.own_host_session_action = true;
+        let card = card_of(&approval, TunnelOffer::NotOffered);
+        assert_eq!(card.heading, "Replace a session and send a first message");
+        assert!(card.facts.starts_with(&[
+            value("session", "old"),
+            Fact::CopyIdentity("session id", target.id.clone()),
+            value("session's host", "box"),
+            Fact::Words(
+                "what deletion stops",
+                "the agent (cancels if any terminal tab is open)"
+            ),
+        ]));
+        assert!(card.facts.contains(&value("folder", "/work")));
+        assert!(card.facts.contains(&value("title", "new")));
+        assert_eq!(chips(&card.facts), chips(&standalone));
+        assert!(card.facts.contains(&Fact::Words("resume command", "none")));
+        assert_eq!(
+            card.facts
+                .iter()
+                .find(|fact| fact.key() == "managed checkout"),
+            match managed_checkout {
+                Some(true) => Some(&Fact::Words(
+                    "managed checkout",
+                    "The new session keeps working in the same checkout with your changes."
+                )),
+                Some(false) => None,
+                None => Some(&Fact::Words(
+                    "managed checkout",
+                    "Farhelm can't verify whether the new session will use the same checkout."
+                )),
+            }
+        );
+        assert_eq!(card.facts.iter().any(|fact| matches!(fact, Fact::Words("conversation", text) if text.contains("Restart could resume"))), resumable);
+        let mut boxes = vec![
+            boxed("command", "wrap claude"),
+            boxed("initial prompt", "first\nmessage"),
+        ];
+        if agent_wrapper {
+            boxes.insert(0, boxed("agent-supplied wrapper", "wrap"));
+            assert_eq!(
+                offered(&card),
+                [ApprovalAnswer::Allow, ApprovalAnswer::Deny]
+            );
+            assert!(card.notes[0].starts_with("The agent supplied this wrapper."));
+        } else {
+            assert_eq!(
+                offered(&card),
+                [
+                    ApprovalAnswer::Allow,
+                    ApprovalAnswer::AlwaysAllowOwnHost,
+                    ApprovalAnswer::AlwaysAllow,
+                    ApprovalAnswer::Deny
+                ]
+            );
+        }
+        assert_eq!(card.boxes, boxes);
+    }
 }
 
 /// A named start must identify the history that will receive the first message even when its command is identical

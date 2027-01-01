@@ -43,7 +43,7 @@ use gpui::{
     px,
 };
 
-use super::answers::{self, Arming};
+use super::answers::{self, Arming, LifecycleReading};
 use super::card::{self, CardMeasure, CardState, MAX_WIDTH};
 use super::host_add::AgentRequest;
 use super::model::{self, Card, TunnelOffer};
@@ -365,6 +365,8 @@ struct OpenCard {
     reveal_copy_id: bool,
     /// The refusal the card shows was scrolled to already ([`Region::card`]).
     refusal_revealed: bool,
+    /// Reveal newly at-risk text once. The user can then scroll back to the launch details.
+    draft_warning_shown: bool,
 }
 
 impl OpenCard {
@@ -376,6 +378,7 @@ impl OpenCard {
             copy_id: cx.focus_handle().tab_stop(true),
             reveal_copy_id: false,
             refusal_revealed: false,
+            draft_warning_shown: false,
         }
     }
 }
@@ -423,6 +426,11 @@ impl Region {
     fn new(tunnel: TunnelOffer, cx: &mut Context<Self>) -> Self {
         let arming = cx.new(|_| Arming::default());
         let mut observed = vec![cx.observe(&arming, |_, _, cx| cx.notify())];
+        observed.push(
+            cx.observe_global::<crate::drafts::PromptDrafts>(|region, cx| {
+                region.arming.update(cx, Arming::observe_drafts);
+            }),
+        );
         if let Some(notices) = notices::entity(cx) {
             observed.push(cx.observe(&notices, |_, _, cx| cx.notify()));
         }
@@ -480,7 +488,13 @@ impl Region {
         }
         let selected = model::selected(&waiting, self.chosen.as_deref());
         let expanded = selected.map(|approval| approval.id.clone());
-        let stop = selected.and_then(stop_reading).cloned();
+        let lifecycle = selected.and_then(|approval| match &approval.action {
+            ApprovalAction::Replace { target, .. } => Some(LifecycleReading::Replace {
+                key: target.id.clone(),
+                warned: crate::drafts::replacement_loss(&target.id, cx),
+            }),
+            _ => stop_reading(approval).cloned().map(LifecycleReading::Stop),
+        });
         let custom_agent_name = selected.and_then(|approval| {
             let store = session::current_store(cx)?;
             model::custom_agent_name(&approval.action, store.read(cx).collections())
@@ -497,7 +511,14 @@ impl Region {
         });
         let ids = waiting.into_iter().map(|approval| approval.id).collect();
         self.arming.update(cx, |arming, cx| {
-            arming.observe_card(ids, expanded, stop, custom_agent_name, requesting_host, cx)
+            arming.observe_card(
+                ids,
+                expanded,
+                lifecycle,
+                custom_agent_name,
+                requesting_host,
+                cx,
+            )
         });
         cx.notify();
     }
@@ -570,7 +591,14 @@ impl Region {
         let Some(store) = session::current_store(cx) else {
             return div().into_any_element();
         };
-        let model = Card::of(approval, self.tunnel, store.read(cx).collections());
+        let mut model = Card::of(approval, self.tunnel, store.read(cx).collections());
+        let warned = self.arming.read(cx).warns_about_draft();
+        if warned {
+            model.facts.insert(
+                0,
+                model::Fact::Words("unsent text", crate::drafts::DRAFT_LOSS_WARNING),
+            );
+        }
         let key = OpKey::approval(&approval.id);
         let operations = session::current_operations(cx);
         let answering = operations
@@ -616,12 +644,29 @@ impl Region {
             .answers
             .capture(approval.clone(), (revision, busy), window);
         let (body_scroll, copy_id) = (opened.body_scroll.clone(), opened.copy_id.clone());
+        let reveal_warning = warned && !opened.draft_warning_shown;
+        opened.draft_warning_shown = warned;
         // A refusal can appear below the visible part of a long card, where the user would see the buttons come back and
         // no reason. So the first frame that draws it scrolls to it, and only that one: the user may scroll away then. A
         // frame without a refusal ends that, and so does the next press ([`Self::answer`]).
         let refusal_was_revealed =
             std::mem::replace(&mut opened.refusal_revealed, refusal.is_some());
         let reveal_refusal = refusal.is_some() && !refusal_was_revealed;
+        if reveal_warning {
+            body_scroll.set_offset(Default::default());
+            if place.scrolls {
+                // The heading alone can fill a tiny window. Line up the first fact with
+                // the top of the region once layout has measured the new body.
+                let body = body_scroll.clone();
+                let scroll = self.region_scroll.clone();
+                window.defer(cx, move |window, _| {
+                    let mut offset = scroll.offset();
+                    offset.y += scroll.bounds().top() - body.bounds().top();
+                    scroll.set_offset(offset);
+                    window.refresh();
+                });
+            }
+        }
         let stop_summary_bounds = if let Some(tabs) = reading {
             self.reveal_stop_summary(approval.id.clone(), tabs, place, occupants, window, cx)
         } else {
@@ -764,6 +809,12 @@ impl Region {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A parked session can get a message back before the draft observer
+        // runs. A press on the old offer must wait out the new warning too.
+        self.arming.update(cx, Arming::observe_drafts);
+        if !self.arming.read(cx).armed() {
+            return;
+        }
         self.refused = None;
         // A press can be refused at once and in the same words, with no frame between that draws the card without them.
         if let Some(open) = self.open.as_mut() {

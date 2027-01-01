@@ -125,6 +125,41 @@ fn a_filtered_queue_keeps_its_name_until_acceptance(cx: &mut TestAppContext) {
     });
 }
 
+/// A parked editor writes no draft when a message comes back. A Replace
+/// card observing the draft store must still hear both the save that
+/// clears the warning and the refusal that brings it back.
+#[gpui::test]
+fn a_hidden_chats_save_and_refusal_notify_draft_observers(cx: &mut TestAppContext) {
+    use crate::drafts;
+    let mut h = harness(cx);
+    h.attach(steering_turn());
+    h.choose();
+    h.present();
+    assert!(h.editor_focused());
+    h.type_in("later");
+    keys(h.cx, "ctrl-enter");
+    let id = h.id_of("later");
+    h.hide_chat_tab();
+    assert!(h.read(|_, cx| drafts::replacement_loss("s1", cx)));
+
+    let observed = std::rc::Rc::new(std::cell::Cell::new(None));
+    let latest = observed.clone();
+    let _observer = h.cx.update(|_, cx| {
+        cx.observe_global::<drafts::PromptDrafts>(move |cx| {
+            latest.set(Some(drafts::replacement_loss("s1", cx)));
+        })
+    });
+    h.send_ours(queue_updated(&["later"], 1));
+    assert_eq!(h.held(), ["later"]);
+    assert_eq!(observed.take(), Some(false));
+    h.send(queue_updated(&[], 1));
+    assert!(h.held().is_empty());
+    assert!(!h.read(|_, cx| drafts::replacement_loss("s1", cx)));
+    h.send(prompt_refused(&id));
+    assert!(h.read(|_, cx| drafts::prompt_text("s1", cx).is_none()));
+    assert_eq!(observed.get(), Some(true));
+}
+
 /// A delayed launch reply can supply names after a completed read has
 /// already settled the only input. Neither text nor name should survive.
 #[gpui::test]
