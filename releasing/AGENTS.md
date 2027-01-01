@@ -122,7 +122,7 @@ the kinds the procedures have, each only when its procedure actually makes it:
   the in-app announcements when the request does not answer them, an upgrade-floor raise (an unchanged floor is
   reported, not asked about), an earlier-base release path, a fix forward that is the maintainer's call, an inferred
   editorial rule, a brick test that could not run.
-- A line or task only the maintainer can do, once the procedure waits on it: the RC or dev signing and installation, the
+- A line or task only the maintainer can do, once the procedure waits on it: the RC or dev signing confirmation, the
   stable publication, the brick test, deploying the website for stable upgrade highlights, the line that moves
   `/latest`.
 - An approval or verdict the procedure waits for: the notes approval once it is all that is left, the brick test
@@ -156,7 +156,7 @@ The working copy can lack the script: an RC or dev release cut from a stack that
 which needs no checkout of its own:
 
 ```
-git show origin/main:releasing/notify.sh | bash -s -- 'v0.42.0-rc.1: ready to sign and install'
+git show origin/main:releasing/notify.sh | bash -s -- 'v0.42.0-rc.1: ready to sign and publish'
 ```
 
 The message is one line in product terms: the release's version (or "release" when the version is not settled yet), then

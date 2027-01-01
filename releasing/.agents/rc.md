@@ -65,9 +65,9 @@ With the base, version and announcements settled, the process is:
   selection: earlier selected announcements must reach it too. Give the temporary announcements commit its own stable
   bookmark and draft PR per the `jjstack` skill, based on the original stack tip; give the bump its own bookmark and
   draft PR based on that announcements bookmark. Each PR still holds exactly one commit. These two temporary PRs are
-  closed without merging after the trial or when permanently abandoned. The separate announcements PR on main has
-  already landed the text. Do not rewrite the stack's original PRs or merge them for the release. Dev releases skip this
-  step and keep their selected base's table unchanged.
+  closed without merging after verifying signed publication or on permanent abandonment. The announcements PR on main
+  has already landed the text. Do not rewrite the stack's original PRs or merge them for the release. Dev releases skip
+  this step and keep their selected base's table unchanged.
 - Check the source workflow first per `releasing/.agents/workflow.md`, "Before a tag". For current sources bump
   `[workspace.package]` in `Cargo.toml` to `X.Y.Z-rc.N` and refresh `Cargo.lock` with `cargo metadata`. Commit only
   those two files as `chore: release X.Y.Z-rc.N`. Increment N per attempt. Never reuse a tag.
@@ -88,17 +88,21 @@ With the base, version and announcements settled, the process is:
   the release contract names present, no signed site files and the release marked prerelease.
 - Follow `releasing/.agents/workflow.md`, "Signing handoff". Ask the maintainer to sign and publish in their separate
   environment at the version path, leaving `/latest` alone. The signed inventory includes the four archives and tagged
-  installer. After publication they can quit the desktop app, run the following pinned install and relaunch.
+  installer. Ask them to confirm once signed. For an optional trial after publication, they can quit the desktop app,
+  run the following pinned install and relaunch.
 
   ```
   curl -fsSL https://get.farhelm.io/vX.Y.Z-rc.N/install.sh | FARHELM_VERSION=vX.Y.Z-rc.N sh
   ```
-- Once the maintainer reports that it ran, check that `https://get.farhelm.io/vX.Y.Z-rc.N/SHA256SUMS`, its `.minisig`
-  and `install.sh` answer, and that `https://get.farhelm.io/latest` still names the last stable release, so ordinary
-  installs are unaffected. Then close the version-bump PR without merging it, and close the temporary announcements PR
-  below it if there is one, also without merging. The tag preserves the release commits; neither temporary PR needs to
-  stay open for the RC to remain available. Keep the tag and published release intact.
-- Then `cargo clean` again (see `releasing/.agents/build-outputs.md`, "Build outputs").
+- Once the maintainer confirms signing ("signed" is enough), fetch `SHA256SUMS`, `SHA256SUMS.minisig` and `install.sh`
+  from `https://get.farhelm.io/vX.Y.Z-rc.N/`. Verify the signature with a key in the tagged release's key ring and
+  require the exact trusted comment `farhelm vX.Y.Z-rc.N`. Compare the checksums byte for byte with the validated
+  handoff and check the installer's SHA-256 against its signed entry. Check that `https://get.farhelm.io/latest` still
+  names the last promoted stable release. If any check fails, report it and keep the PRs open until resolved.
+- As soon as those checks pass, close the version-bump PR and then any temporary announcements PR without merging
+  either. Keep the tag and published release intact. Run `cargo clean` again (see `releasing/.agents/build-outputs.md`,
+  "Build outputs"). The tag preserves the release commits. Installation, brick testing and the decision to ship to users
+  are separate. Don't ask for or wait for any of them before cleanup.
 - A failed tag build publishes nothing; fix forward (`releasing/.agents/fixing-forward.md`, "Fixing forward") and cut
   `rc.N+1`. The stale tag stays (tags are never deleted; the incomplete-release recovery in
   `releasing/.agents/workflow.md`, "The release workflow", deletes only a GitHub release, and keeps the tag).
