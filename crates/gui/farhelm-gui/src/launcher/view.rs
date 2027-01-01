@@ -4909,17 +4909,23 @@ impl Render for Launcher {
                         writing && !self.browse_open()
                     },
             );
+        let wake_label = self
+            .chosen_host(cx)
+            .filter(|host| self.draft.can_wake(host))
+            .map(phase::host_words);
         let permission = self.footer_permission_label();
-        if wake.is_some() || permission.is_some() {
+        if wake_label.is_some() || permission.is_some() {
             let mut labels = div()
                 .flex()
                 .flex_wrap()
                 .items_center()
                 .justify_end()
                 .gap(px(8.));
-            if let Some((_, words)) = wake {
-                // A long name can clip the host picker. Keep the phase
-                // visible independently of that name and the body's scroll.
+            if let Some(words) = wake_label {
+                // A long name or scrolled Restart with…/Replace with… body can
+                // hide the host picker at the top. Keep the sleeping phase
+                // visible beside the footer action in every mode that can wake
+                // the host, without changing `wake_target`'s click-guard rules.
                 let label = format!("Host: {words}");
                 labels = labels.child(
                     div()
