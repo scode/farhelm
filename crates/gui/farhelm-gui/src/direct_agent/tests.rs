@@ -14284,6 +14284,69 @@ fn check_cancelled_upload(cx: &mut TestAppContext, empty_mark: bool) {
     assert_eq!(h.draft_text(), "not delivered");
 }
 
+/// Cancelling an input-method composition on a recalled prompt without changing
+/// its text is not an edit. History navigation must stay active so pressing
+/// Down restores the set-aside draft, its attachments, and its selection.
+#[gpui::test]
+fn cancelling_composition_on_recalled_prompt_keeps_history_walk(cx: &mut TestAppContext) {
+    for empty_mark in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(snapshot(
+            vec![user_prompt("earlier prompt")],
+            None,
+            Vec::new(),
+        ));
+        h.choose();
+        h.type_in("my unfinished draft");
+        h.drop_file(&real_file());
+        let upload = h.upload(UploadSource::File(real_file()));
+        upload.answer(Ok("/srv/draft.txt".into()));
+        settle(h.cx);
+        assert_eq!(h.read(|view, _| view.chips()), ["/srv/draft.txt"]);
+        let editor = h.read(|v, _| v.composer_state()).unwrap();
+        let original = vec![(3..13, true)];
+        h.cx.update(|_, cx| editor.restore_selections(original.clone(), cx));
+        settle(h.cx);
+        assert_eq!(h.read(|_, cx| editor.selections(cx)), original);
+
+        keys(h.cx, "up end");
+        assert_eq!(h.draft_text(), "earlier prompt");
+
+        h.cx.update(|window, cx| editor.compose_for_test(Some("日"), window, cx));
+        settle(h.cx);
+        assert_eq!(h.draft_text(), "earlier prompt日");
+        h.cx.update(|window, cx| {
+            if empty_mark {
+                editor.compose_for_test(Some(""), window, cx);
+            } else {
+                editor.cancel_composition_for_test(window, cx);
+            }
+        });
+        settle(h.cx);
+        assert!(!h.cx.update(|window, cx| editor.is_composing(window, cx)));
+        assert_eq!(h.draft_text(), "earlier prompt");
+
+        keys(h.cx, "down");
+        assert_eq!(
+            h.draft_text(),
+            "my unfinished draft",
+            "empty_mark={empty_mark}"
+        );
+        assert_eq!(
+            h.read(|_, cx| editor.selections(cx)),
+            original,
+            "empty_mark={empty_mark}"
+        );
+        keys(h.cx, "enter");
+        assert_eq!(
+            h.sent(),
+            [send_prompt_with("my unfinished draft", &["/srv/draft.txt"])],
+            "empty_mark={empty_mark}"
+        );
+    }
+}
+
 /// Ctrl+C clears the editor and ends composition. Up must recover everything
 /// the user saw, including the part the input method still held.
 #[gpui::test]

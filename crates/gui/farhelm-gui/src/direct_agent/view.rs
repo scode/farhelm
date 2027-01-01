@@ -7193,13 +7193,20 @@ impl DirectAgentView {
                 })
             })
         });
-        self.apply_draft_edit(start, undo, cx);
-        self.clear_voice_note();
-        self.offline_warning = None;
-        self.clear_refusal = None;
-        self.late_paste = false;
-        self.follow_slash(true, window, cx);
-        self.end_history_walk(HistoryExit::Edit, cx);
+        if start.is_some() {
+            self.apply_draft_edit(start, undo, cx);
+            self.clear_voice_note();
+            self.offline_warning = None;
+            self.clear_refusal = None;
+            self.late_paste = false;
+            self.follow_slash(true, window, cx);
+            self.end_history_walk(HistoryExit::Edit, cx);
+        } else {
+            // An unchanged marked callback (such as a cancelled composition) must
+            // still drop any provisional upload snapshot kept while composing
+            // without ending an active prompt-history walk or reopening the slash menu.
+            self.keep_draft(cx);
+        }
         // The next draw restarts the permission guard if the edit emptied the draft.
         cx.notify();
     }
