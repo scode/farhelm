@@ -91,6 +91,64 @@ use tracing::{debug, warn};
 /// (R-D11RG).
 pub(crate) use farhelm_proto::CREATE_FIELD_CAP;
 
+/// An agent's Replace needs Delete's checks even for resumable sessions.
+/// Only the marked bar also checks whether a conversation can be resumed.
+pub(crate) enum ReplaceSource {
+    Bulk(farhelm_proto::BulkReplace),
+    Agent(farhelm_proto::AgentReplace),
+}
+
+impl ReplaceSource {
+    /// Recheck under the source's lifecycle claim after create admission.
+    /// A wait for directory admission can outlast a command on the source.
+    /// Only try its fence here, and never wait on a possible reciprocal request.
+    pub(super) async fn check(self, sup: &Supervisor) -> anyhow::Result<()> {
+        // Both the lifecycle claim and any agent fence end before
+        // launch. Delete takes them again just before teardown.
+        let (id, _fence) = match &self {
+            Self::Bulk(source) => (&source.session_id, None),
+            Self::Agent(source) => {
+                let fence = sup.agent_request_locks.try_claim(&source.session_id).ok_or_else(|| {
+                    RequestError::new(ErrorKind::Conflict,
+                        "No replacement was started. The target session has a Farhelm command in flight. Try again after it finishes.")
+                })?;
+                (&source.session_id, Some(fence))
+            }
+        };
+        let _source = sup.lifecycle_locks.claim(id).await;
+        let entry = sup.sessions.lock().await.get(id).cloned().ok_or_else(|| {
+            RequestError::new(
+                ErrorKind::Conflict,
+                "The original session is no longer available. Check the session list.",
+            )
+        })?;
+        match &self {
+            ReplaceSource::Bulk(source) => {
+                sup.check_bulk_replace(&entry, Some(source.guard)).await?
+            }
+            ReplaceSource::Agent(source) => {
+                // Discard the findings. Even unconditional Delete can
+                // refuse late, e.g. on a failed scope listing.
+                prepare_session_delete(
+                    sup,
+                    &entry,
+                    id,
+                    source.guard,
+                    super::core::DeleteMode::AgentReplace,
+                )
+                .await
+                .map_err(|mut refusal| {
+                    refusal
+                        .message
+                        .insert_str(0, "No replacement was started. ");
+                    refusal
+                })?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Reply to `req_id` with a refusal of `kind`.
 ///
 /// Ordinary refusals have no bearing on recovery. Only [`unavailable_attach`]
@@ -228,6 +286,7 @@ fn create_launch(
 /// a field that widens what replays, be honored here without an authority
 /// check of its own.
 struct CreateRequest {
+    agent_replace: Option<farhelm_proto::AgentReplace>,
     /// Only the marked bar chooses Replace from a missing Resume offer.
     bulk_replace: Option<farhelm_proto::BulkReplace>,
     setup_persistent_hooks: bool,
@@ -282,6 +341,7 @@ async fn handle_create_session(
     request: CreateRequest,
 ) {
     let CreateRequest {
+        agent_replace,
         bulk_replace,
         setup_persistent_hooks,
         synthetic_prompt,
@@ -338,6 +398,22 @@ async fn handle_create_session(
         .await;
         return;
     }
+    if agent_replace.is_some()
+        && (bulk_replace.is_some()
+            || intent_key.is_some()
+            || github_checkout.is_some()
+            || named_start.is_some())
+    {
+        reply_error(
+            tx,
+            req_id,
+            ErrorKind::InvalidRequest,
+            "An agent's Replace cannot also request bulk replacement, a retry key, \
+             a new checkout or a named conversation.",
+        )
+        .await;
+        return;
+    }
     if let Some(named) = &named_start {
         let refusal = if bulk_replace.is_some() {
             Some("Bulk Replace cannot resume a named conversation".to_string())
@@ -383,6 +459,9 @@ async fn handle_create_session(
         reply_error(tx, req_id, ErrorKind::InvalidRequest, message).await;
         return;
     }
+    let replace = agent_replace
+        .map(ReplaceSource::Agent)
+        .or_else(|| bulk_replace.map(ReplaceSource::Bulk));
     let Some(permit) = admit_or_refuse(&sup.admission, tx, req_id).await else {
         return;
     };
@@ -477,7 +556,7 @@ async fn handle_create_session(
                 },
                 idempotency,
                 guards,
-                bulk_replace,
+                replace,
             )
             .await
         {
@@ -1430,9 +1509,10 @@ fn delete_check_error(error: anyhow::Error) -> RequestError {
     )
 }
 
-/// Both session Delete routes check the displayed run before any
-/// teardown or seal. The lifecycle claim the caller holds until cleanup
-/// finishes keeps a Restart or tab open from slipping past this check.
+/// Both Delete routes check the displayed run before teardown or seal.
+/// Keep the lifecycle claim until cleanup finishes so a Restart or tab
+/// open cannot slip past this check. An agent's Replace discards these
+/// findings before launch and checks again on removal.
 pub(super) async fn prepare_session_delete<'a>(
     sup: &'a Supervisor,
     entry: &SessionEntry,
@@ -1471,8 +1551,8 @@ pub(super) async fn prepare_session_delete<'a>(
 /// forced connection shutdown may abort that waiter, but cannot interrupt a
 /// process sweep after it has begun or release its admission slot early.
 ///
-/// This is the one slow handler that must claim a session fence before it
-/// acquires admission. A retained agent mutation can hold that fence for ten
+/// This handler can wait on a session fence before it acquires
+/// admission. A retained agent mutation can hold that fence for ten
 /// minutes, and parking eight deletes on the common admission semaphore would
 /// prevent the reply that releases the fence from being dispatched.
 #[allow(clippy::too_many_arguments)]
@@ -3311,6 +3391,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             send_reply(ctx.tx, &ControlMsg::BrowserForwardingSet { req_id }).await;
         }
         ControlMsg::CreateSession {
+            agent_replace,
             bulk_replace,
             setup_persistent_hooks,
             synthetic_prompt,
@@ -3346,6 +3427,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             // refused by the HELM, which owns raw repo text; the
             // supervisor sees only resolved payloads.)
             let request = CreateRequest {
+                agent_replace,
                 bulk_replace,
                 setup_persistent_hooks,
                 synthetic_prompt,
@@ -5781,6 +5863,7 @@ mod tests {
             handle_control(
                 &sup,
                 ControlMsg::CreateSession {
+                    agent_replace: None,
                     bulk_replace: None,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
@@ -6407,6 +6490,7 @@ mod tests {
     /// the combined cap that deliberately runs only after create admission.
     fn queued_create(cwd: &std::path::Path, key: &str, oversized: bool) -> ControlMsg {
         ControlMsg::CreateSession {
+            agent_replace: None,
             bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
@@ -9083,6 +9167,7 @@ mod tests {
         handle_restricted_control(
             &sup,
             ControlMsg::CreateSession {
+                agent_replace: None,
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
@@ -9265,6 +9350,7 @@ mod tests {
         handle_restricted_control(
             &sup,
             ControlMsg::CreateSession {
+                agent_replace: None,
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
@@ -9411,6 +9497,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::CreateSession {
+                agent_replace: None,
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
@@ -10692,6 +10779,7 @@ mod tests {
             handle_control(
                 &sup,
                 ControlMsg::CreateSession {
+                    agent_replace: None,
                     bulk_replace: None,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
@@ -10901,6 +10989,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::CreateSession {
+                agent_replace: None,
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
@@ -10973,6 +11062,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::CreateSession {
+                agent_replace: None,
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
@@ -11041,6 +11131,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::CreateSession {
+                agent_replace: None,
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
@@ -11138,6 +11229,7 @@ mod tests {
             handle_control(
                 &sup,
                 ControlMsg::CreateSession {
+                    agent_replace: None,
                     bulk_replace: None,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
@@ -11207,6 +11299,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::CreateSession {
+                agent_replace: None,
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
@@ -11284,6 +11377,7 @@ mod tests {
             handle_control(
                 &sup,
                 ControlMsg::CreateSession {
+                    agent_replace: None,
                     bulk_replace: None,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
@@ -13042,6 +13136,7 @@ mod tests {
                 unreachable!("queued_create builds a create");
             };
             ControlMsg::CreateSession {
+                agent_replace: None,
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,

@@ -85,6 +85,7 @@ const LOG_TARGET: &str = module_path!();
 
 use super::capture::{CaptureGate, CaptureState, CaptureStoreFault};
 use super::connection::{handle_connection, notify_detached};
+use super::handlers::ReplaceSource;
 use super::launch_artifacts::{
     LaunchError, cleanup_launch_artifacts, clear_launch_artifacts_fail_closed,
     read_launch_sentinel, sentinel_could_still_apply, stopped_before_start, sweep_launch_dir,
@@ -1858,6 +1859,9 @@ impl RequestError {
 /// knows how to remove the whole sandbox or container and adds its advice.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DeleteMode {
+    /// Check only. No first stage may be stopped and no viewer should
+    /// see a deletion until the replacement actually exists (R-0RPAD).
+    AgentReplace,
     Ordinary,
     Force,
     Environment,
@@ -5686,8 +5690,9 @@ pub(crate) fn notification_cell()
 /// | 5 | `attachments` |
 /// | 6 | `sessions` |
 ///
-/// The create chain: `intent_locks` (intent key), then
-/// `working_copy_operations`, then the source lifecycle claim for a bulk
+/// The create chain: `intent_locks` (if keyed), `working_copy_operations`,
+/// then for an agent's Replace a nonblocking try on the source's request
+/// fence (never wait here, since Delete can hold it), then the source lifecycle claim for a
 /// replacement check (released before create), or on a retry the created session's own lifecycle
 /// claim (for a takeover, through the takeover transaction and its map
 /// removal; for a refusal the retry's validation retains, through that
@@ -6281,7 +6286,7 @@ pub struct Supervisor {
     /// was supposed to revoke, exercised on borrowed time. Holding this
     /// claim across the upcall, and having [`handle_delete_session`]
     /// (`super::handlers`) wait on the SAME key before it tears a session
-    /// down, closes that window: a delete targeting an id with an
+    /// down, closes that window: a user's delete targeting an id with an
     /// in-flight fence waits for the fence to clear, by which point the
     /// mutation it authorized has already completed. The exception is an
     /// environment launch, which the helm may answer while its own task
@@ -6317,9 +6322,10 @@ pub struct Supervisor {
     /// lifecycle claim can never be the same lock, so a self-targeting
     /// verb cannot block on itself.
     ///
-    /// LOCK ORDER relative to `lifecycle_locks`: `handle_delete_session` is
-    /// the only site that ever holds both, and it claims THIS registry
-    /// first, `lifecycle_locks` second. No other code path acquires
+    /// LOCK ORDER relative to `lifecycle_locks`: Delete and the create
+    /// for an agent's Replace claim THIS registry first, `lifecycle_locks`
+    /// second. An agent's request must only try the target's fence since
+    /// the target may hold it while acting on the asker. No path acquires
     /// `lifecycle_locks` and then reaches for this one, so that single
     /// fixed order is enough to rule out a cycle — reversing it would
     /// reintroduce exactly the self-target deadlock the split above avoids
@@ -6339,7 +6345,8 @@ pub struct Supervisor {
     /// parked delete to the permit pool would let eight such deletes starve
     /// the reply that lets any of them proceed. The delete task remains
     /// tracked while it waits and acquires its permit only after this claim
-    /// succeeds.
+    /// succeeds. The create for an agent's Replace only tries this lock
+    /// after directory admission, so it can never park a permit waiting for it.
     pub(crate) agent_request_locks: Arc<KeyedLocks>,
     /// The supervisor-wide directory-admission mutex (Design C's
     /// `working_copy_operations`): serializes every create admission that
@@ -10795,33 +10802,15 @@ impl Supervisor {
     /// says (R-CEY1Z). Asking here, before a checkout, a row or a
     /// reservation exists, is what lets the refusal leave nothing behind and
     /// the same request work once the manager does.
-    async fn check_create_launch(
-        &self,
-        bulk_replace: Option<farhelm_proto::BulkReplace>,
-    ) -> anyhow::Result<()> {
+    async fn check_create_launch(&self, replace: Option<ReplaceSource>) -> anyhow::Result<()> {
         self.refuse_when_sealed()?;
         self.seams
             .scopes
             .require()
             .await
             .map_err(|why| no_manager_refusal(why, NOTHING_STARTED))?;
-        if let Some(source) = bulk_replace {
-            // Release this claim before the new session's launch. Delete
-            // takes it again to check the source just before teardown.
-            let _source = self.lifecycle_locks.claim(&source.session_id).await;
-            let entry = self
-                .sessions
-                .lock()
-                .await
-                .get(&source.session_id)
-                .cloned()
-                .ok_or_else(|| {
-                    RequestError::new(
-                        ErrorKind::Conflict,
-                        "The original session is no longer available. Check the session list.",
-                    )
-                })?;
-            self.check_bulk_replace(&entry, Some(source.guard)).await?;
+        if let Some(source) = replace {
+            source.check(self).await?;
         }
         Ok(())
     }
@@ -10835,7 +10824,7 @@ impl Supervisor {
         inputs: CreateInputs<'_>,
         claim: Option<IntentClaim>,
         guards: CreateGuards,
-        bulk_replace: Option<farhelm_proto::BulkReplace>,
+        replace: Option<ReplaceSource>,
     ) -> anyhow::Result<SessionInfo> {
         // Recovery callers share this gate with direct creates. An accepted
         // old reservation is no longer authority to launch the retired model.
@@ -10855,7 +10844,7 @@ impl Supervisor {
         // digest of the agent's request, before any resolution at all.)
         let fresh = inputs.github_checkout.is_some();
         let Some(claim) = claim else {
-            self.check_create_launch(bulk_replace).await?;
+            self.check_create_launch(replace).await?;
             let request = self
                 .validate_create(inputs)
                 .await
@@ -10885,7 +10874,7 @@ impl Supervisor {
         };
         // A retry that would relaunch needs the same checks as a fresh
         // create, even though its earlier attempt passed them.
-        if let Err(refusal) = self.check_create_launch(bulk_replace).await {
+        if let Err(refusal) = self.check_create_launch(replace).await {
             // A bulk source conflict spends a new key just like any other
             // validation refusal. Sealed records nothing, and neither does a
             // host without a user manager. Leave a pending retry alone too.
@@ -16389,6 +16378,17 @@ impl Supervisor {
     ) -> anyhow::Result<(Option<String>, Option<GuardedDelete>)> {
         use farhelm_proto::DeleteGuard;
         let program = entry.program_name();
+        // Reload can leave a placeholder even for an unconfirmed launch.
+        // Check the outcome regardless of the terminal or stop consent.
+        if mode == DeleteMode::AgentReplace
+            && *entry.run.outcome.lock().expect("outcome mutex poisoned") == LastOutcome::Launching
+        {
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                "Farhelm never confirmed the original session's launch. It may still be starting.",
+            )
+            .into());
+        }
         // A direct agent's host that its runtime found is not the session's
         // is one no Delete ends, guarded or not: refuse while everything is
         // still in place rather than after the teardown (R-NNGTQ, R-FYA95).
@@ -16538,9 +16538,17 @@ impl Supervisor {
                 entry.direct.as_ref(),
                 host_tabs::host_tabs_of(&entry.session.host_tabs),
                 self.timeouts.delete_host_end,
+                mode,
             )
             .await
-            .context("checking this session's recorded processes")?;
+            .map_err(|error| {
+                // Keep a confirmed live starter distinct from a failed probe.
+                if mode == DeleteMode::AgentReplace && error.is::<RequestError>() {
+                    error
+                } else {
+                    error.context("checking this session's recorded processes")
+                }
+            })?;
         // Reload can find a newer launch but fail to move the restored
         // row to it. The placeholder then stands for an unconfirmed
         // launch. An old app's ended-agent guard still covers it (R-9BG71).
@@ -31693,6 +31701,7 @@ exit 1
         handle_control(
             &sup,
             ControlMsg::CreateSession {
+                agent_replace: None,
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
@@ -33423,6 +33432,7 @@ exit 1
         let mut tasks = tokio::task::JoinSet::new();
         let launch_dir = state.path().join("launch");
         let request = |req_id: u64, yolo: bool| ControlMsg::CreateSession {
+            agent_replace: None,
             bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
@@ -33808,6 +33818,7 @@ exit 1
         let other = "b".repeat(64);
         let request = |req_id: u64, command: &str, key: Option<&str>, digest: &str| {
             ControlMsg::CreateSession {
+                agent_replace: None,
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
@@ -34520,6 +34531,7 @@ exit 1
             handle_control(
                 &sup,
                 ControlMsg::CreateSession {
+                    agent_replace: None,
                     bulk_replace: None,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
@@ -34577,6 +34589,7 @@ exit 1
         handle_control(
             &sup,
             ControlMsg::CreateSession {
+                agent_replace: None,
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
@@ -34645,6 +34658,7 @@ exit 1
         handle_control(
             &sup,
             ControlMsg::CreateSession {
+                agent_replace: None,
                 bulk_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
@@ -34729,6 +34743,7 @@ exit 1
         let mut channels = ConnectionChannels::default();
         let mut tasks = tokio::task::JoinSet::new();
         let request = |req_id: u64, title: &str| ControlMsg::CreateSession {
+            agent_replace: None,
             bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,

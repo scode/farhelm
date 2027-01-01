@@ -3442,6 +3442,7 @@ impl SupervisorClient {
                 ControlMsg::CreateSession {
                     goal_consent: extras.goal_consent,
                     bulk_replace: extras.bulk_replace,
+                    agent_replace: None,
                     setup_persistent_hooks: extras.setup_persistent_hooks,
                     extra_instructions: extras.extra_instructions,
                     named_start: extras.named_start,

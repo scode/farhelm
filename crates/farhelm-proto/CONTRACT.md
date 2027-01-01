@@ -184,6 +184,11 @@ supervisor use the protocol; they live here because both ends must agree on them
   changed actions and any resume with an active or unknown goal. Each half of Replace drains reports, refuses a source
   that can resume or can't be verified even where Delete's guard allows stopping it, and enforces that guard (fields,
   unverifiable cases and version gate in detail).
+- R-0RPAD: An agent's Replace names its source and Delete guard on `CreateSession`. The supervisor refuses before
+  creating when the guarded Delete would refuse, when an agent command is in flight on the source, when the source's
+  launch was never confirmed, or when a recorded startup process of the source, a tab's included, may still be running.
+  That check changes nothing on the source. It checks again on the removal. The hello excludes peers that would ignore
+  it (R-BHMV9).
 - R-5T2HF: SessionInfo.last_activity_at is unix seconds of the last time the supervisor saw the agent working or
   starting to wait for the user (R-R1Z4Y); absent decodes to 0, meaning unknown, never 1970, and a receiver then falls
   back to `created_at` for the displayed age.
@@ -735,6 +740,28 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::bulk_replace_refuses_an_ended_run_whose_conversation_was_never_recorded,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::bulk_replace_refuses_a_launch_error_beside_a_run_still_going,
 review
+
+### R-0RPAD: The source of an agent's Replace
+
+`CreateSession.agent_replace` carries the source's bare session ID (R-TM18F) and the guard for its later Delete
+(R-399SH). A marked Replace's `bulk_replace` would also refuse a resumable source (R-M429Y). An agent can deliberately
+replace one.
+
+Finding a reason to refuse only after creation can leave two programs running in one folder. The first check must leave
+the source alone even when Delete would settle an unfinished launch by ending it (R-5ET5A). It reserves nothing. The
+later Delete can still refuse if more has started meanwhile (R-SBZ3E).
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::agent_replace_create_requires_its_source_and_guard,
+test:crates/farhelm-proto/src/io.rs::handshake_refuses_protocol_mismatch,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::agent_replace_checks_tabs_before_creating,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::crossed_agent_replacements_start_nothing,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::agent_replace_refuses_an_unconfirmed_launch_under_every_guard,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::agent_replace_leaves_a_running_tab_starter_alone,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::agent_replace_leaves_a_direct_agents_starter_alone,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::agent_replace_can_remove_an_unresponsive_adopted_host,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::agent_replace_refuses_incompatible_create_fields_before_admission,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::agent_replace_checks_scopes_without_marking_the_session_for_deletion,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::agent_replace_requires_readable_records_and_identifiable_processes
 
 ### R-5T2HF: Last activity
 

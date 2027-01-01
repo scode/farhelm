@@ -1,4 +1,4 @@
-# Replace starts a new session before finding out that the old one cannot be removed
+# Replace in the app starts a new session before finding out that the old one cannot be removed
 
 Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 
@@ -25,8 +25,9 @@ the terminal can be read. A recorded exit is listed as exited (`service/status.r
 The app's Replace carries no retry key (`crates/gui/farhelm-gui/src/session_list/replace.rs` module docs), so each press
 is a new creation.
 
-A fix asks the host before the creation whether the guarded delete could go ahead, and refuses with nothing started. The
-delete afterwards stays as it is, since the answer can change in between.
+This remains open for the app's single and marked replacements. The supervisor now checks whether a guarded delete could
+go ahead before starting a replacement requested by an agent. The app needs that check too, while keeping its own
+consent rules. The delete afterwards still has to check again, since the answer can change in between.
 
 Confidence: confirmed from source, not observed running. Suggested bucket: other, because an unreadable terminal is
 uncommon and the extra session can be deleted.

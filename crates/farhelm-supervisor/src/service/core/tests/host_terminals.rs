@@ -26,7 +26,7 @@ use crate::hosts::{HostTerminal, Liveness};
 use crate::procs::{Ancestry, ChainLink, ProcessIdentity};
 use crate::service::report_files::Disposition;
 use farhelm_proto::io::parse_control;
-use farhelm_proto::{FrameKind, TerminalSelector, TrackingSkip};
+use farhelm_proto::{DeleteGuard, FrameKind, TerminalSelector, TrackingSkip};
 use std::sync::atomic::Ordering;
 
 /// How long any wait in these tests may take before it fails.
@@ -1509,6 +1509,467 @@ async fn bulk_replace_takes_a_session_whose_report_lost_its_terminal() {
         "{reply:?}"
     );
     assert!(sup.store.session("s1").await.unwrap().is_none());
+}
+
+// ---- An agent's Replace, before the first launch (R-0RPAD) ----
+
+/// Isolate the source's refusal from the machine's user manager.
+/// These cases must refuse before they even get to the dummy launcher.
+async fn replacement_supervisor(state: &StateDir) -> Arc<Supervisor> {
+    Supervisor::new_with_seams(
+        state.path(),
+        dummy_exe(),
+        SupervisorTimeouts::default(),
+        scopeless_seams(),
+    )
+    .await
+    .unwrap()
+}
+
+/// Exercise admission through dispatch. Calling the guard directly
+/// would bypass the source fence and the create's own error mapping.
+fn replacement(id: &str, cwd: &str, guard: DeleteGuard) -> ControlMsg {
+    ControlMsg::CreateSession {
+        agent_replace: Some(farhelm_proto::AgentReplace {
+            session_id: id.into(),
+            guard,
+        }),
+        bulk_replace: None,
+        extra_instructions: None,
+        setup_persistent_hooks: false,
+        synthetic_prompt: false,
+        prompt: None,
+        named_start: None,
+        goal_consent: None,
+        req_id: 1,
+        inherit_agent: false,
+        cwd: cwd.into(),
+        launch: Some(farhelm_proto::SessionLaunch::plain_command("agent")),
+        title: None,
+        cols: 80,
+        rows: 24,
+        intent_key: None,
+        confirm_yolo: false,
+        github_checkout: None,
+        key_lives_with_session: false,
+        request_fingerprint: None,
+    }
+}
+
+/// Reject mixed create requests before checking the source. The missing
+/// source would give Conflict, which a keyed create would save for replay.
+/// None of these malformed requests may spend a key or start a session.
+#[farhelm_testtrace::test]
+async fn agent_replace_refuses_incompatible_create_fields_before_admission() {
+    let state = StateDir::new();
+    let sup = replacement_supervisor(&state).await;
+    let guard = DeleteGuard::Unconditional;
+    let bulk = farhelm_proto::BulkReplace {
+        session_id: "missing".into(),
+        guard,
+    };
+    let checkout = checkout_fixture(state.path());
+    let agent = named_test_launch();
+    let named = farhelm_proto::NamedConversationStart {
+        conversation: "target".into(),
+        argv: IntegrationSnapshot::of(&agent)
+            .filled_named_resume_argv("target")
+            .unwrap(),
+    };
+    for (field, batch, key, fresh, resume) in [
+        ("bulk_replace", Some(bulk), None, None, None),
+        ("intent_key", None, Some("retry".into()), None, None),
+        ("github_checkout", None, None, Some(checkout), None),
+        ("named_start", None, None, None, Some(named)),
+    ] {
+        let mut request = replacement("missing", state.path().to_str().unwrap(), guard);
+        let ControlMsg::CreateSession {
+            bulk_replace,
+            intent_key,
+            github_checkout,
+            named_start,
+            launch,
+            ..
+        } = &mut request
+        else {
+            unreachable!()
+        };
+        *bulk_replace = batch;
+        *intent_key = key;
+        *github_checkout = fresh;
+        *named_start = resume;
+        *launch = Some(agent.clone());
+        let reply = control_reply(&sup, request).await;
+        let ControlMsg::Error { kind, message, .. } = reply else {
+            panic!("{field}: {reply:?}");
+        };
+        assert_eq!(kind, ErrorKind::InvalidRequest, "{field}: {message}");
+        assert!(message.contains("An agent's Replace"), "{field}: {message}");
+        assert!(sup.sessions.lock().await.is_empty(), "{field}");
+        assert!(
+            sup.store.known_session_ids().await.unwrap().is_empty(),
+            "{field}"
+        );
+        assert!(
+            sup.store.reservation("retry").await.unwrap().is_none(),
+            "{field}"
+        );
+    }
+}
+
+/// A refusal that still published a session, or kept a new row for
+/// cleanup, would leave two agents sharing a checkout. Check both maps
+/// and the original row, even where the original has no live program.
+async fn replacement_refused(
+    sup: &Arc<Supervisor>,
+    id: &str,
+    guard: DeleteGuard,
+    kind: ErrorKind,
+    why: &str,
+) {
+    let before = sup.store.known_session_ids().await.unwrap();
+    let row = sup.store.session(id).await.unwrap().unwrap();
+    let entry = sup.sessions.lock().await[id].clone();
+    let reply = control_reply(sup, replacement(id, &row.cwd, guard)).await;
+    assert!(
+        matches!(&reply, ControlMsg::Error { kind: actual, message, .. }
+        if *actual == kind && message.contains("No replacement was started.") && message.contains(why)),
+        "{guard:?}: {reply:?}"
+    );
+    assert_eq!(sup.store.known_session_ids().await.unwrap(), before);
+    assert_eq!(sup.store.session(id).await.unwrap().unwrap(), row);
+    let sessions = sup.sessions.lock().await;
+    assert_eq!(sessions.len(), before.len());
+    assert!(Arc::ptr_eq(&entry, &sessions[id]));
+}
+
+/// Publish an old session as a reload would. Only its outcome and
+/// terminal matter to these preflights. No ticker updates the row.
+async fn publish_source(sup: &Supervisor, id: &str, socket: &Path, mut entry: SessionEntry) {
+    entry.info.id = id.into();
+    let mut row = host_row(id, socket);
+    row.outcome = entry.run.outcome.lock().unwrap().clone();
+    if row.outcome == LastOutcome::Launching {
+        row.terminal_address.clear();
+    }
+    sup.store.insert_session(row, None).await.unwrap();
+    sup.sessions.lock().await.insert(id.into(), Arc::new(entry));
+}
+
+/// Launching remains inconclusive with a startup placeholder. A guard
+/// covering everything still cannot authorize settling the old launch
+/// before a replacement exists. Check this before even the run-id guard.
+#[farhelm_testtrace::test]
+async fn agent_replace_refuses_an_unconfirmed_launch_under_every_guard() {
+    for placeholder in [false, true] {
+        let state = StateDir::new();
+        let sup = replacement_supervisor(&state).await;
+        let socket = socket_in_state(&state);
+        let host = placeholder
+            .then(|| HostTerminal::unavailable(&socket, crate::hosts::Unavailability::Busy, None));
+        assert_eq!(
+            host.as_ref()
+                .is_some_and(HostTerminal::is_startup_placeholder),
+            placeholder
+        );
+        let (_child, starter) = super::direct_agents::running_first_stage();
+        record_s1_at(&state, 0, &socket, starter);
+        publish_source(
+            &sup,
+            "s1",
+            &socket,
+            entry_with(host, LastOutcome::Launching),
+        )
+        .await;
+        for guard in [
+            DeleteGuard::Unconditional,
+            DeleteGuard::NoTabs,
+            DeleteGuard::AgentEnded,
+            DeleteGuard::NothingAlive,
+            DeleteGuard::FailedRun {
+                run: farhelm_proto::FailedRun::Unknown,
+                refuse_if_tabs_open: false,
+            },
+        ] {
+            assert_eq!(starter.is_running(), Ok(true));
+            replacement_refused(&sup, "s1", guard, ErrorKind::Conflict, "never confirmed").await;
+            assert_eq!(starter.is_running(), Ok(true));
+        }
+    }
+}
+
+/// A tab can still be starting after the main program ended. Delete
+/// would fence its starter. Even explicit stop consent on Replace must
+/// leave the starter and its record for the original session.
+#[farhelm_testtrace::test]
+async fn agent_replace_leaves_a_running_tab_starter_alone() {
+    let state = StateDir::new();
+    let sup = replacement_supervisor(&state).await;
+    let (_child, starter) = super::direct_agents::running_first_stage();
+    let record = super::super::host_launch::LaunchHostRecord {
+        socket: crate::hosts::HostName::random().unwrap(),
+        starter,
+    }
+    .encode();
+    let path = crate::launch::tab_host_record_path(state.path(), "s1", "t1");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, &record).unwrap();
+    publish_source(
+        &sup,
+        "s1",
+        &socket_in_state(&state),
+        entry_with(
+            None,
+            LastOutcome::Exited {
+                exit_code: Some(0),
+                annotation: None,
+            },
+        ),
+    )
+    .await;
+    for guard in [DeleteGuard::NothingAlive, DeleteGuard::Unconditional] {
+        assert_eq!(starter.is_running(), Ok(true));
+        // A failed attempt to terminate the starter also mentions a startup
+        // process. Require the refusal that precedes any attempt to signal it.
+        replacement_refused(
+            &sup,
+            "s1",
+            guard,
+            ErrorKind::Conflict,
+            "A startup process for the original session is still running.",
+        )
+        .await;
+        assert_eq!(starter.is_running(), Ok(true));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), record);
+    }
+}
+
+/// With both requests still waiting for their answers, neither may
+/// wait for the other to give up its fence or start a second session.
+#[farhelm_testtrace::test]
+async fn crossed_agent_replacements_start_nothing() {
+    let state = StateDir::new();
+    let sup = replacement_supervisor(&state).await;
+    for id in ["s1", "s2"] {
+        publish_source(
+            &sup,
+            id,
+            &socket_in_state(&state),
+            entry_with(None, LastOutcome::Running),
+        )
+        .await;
+    }
+    let _first = sup.agent_request_locks.claim("s1").await;
+    let _second = sup.agent_request_locks.claim("s2").await;
+    let check = |id| {
+        replacement_refused(
+            &sup,
+            id,
+            DeleteGuard::Unconditional,
+            ErrorKind::Conflict,
+            "command in flight",
+        )
+    };
+    tokio::join!(check("s2"), check("s1"));
+}
+
+/// Direct agents use a separate record format and settlement path.
+/// Neither can bypass the check for a running first stage.
+#[farhelm_testtrace::test]
+async fn agent_replace_leaves_a_direct_agents_starter_alone() {
+    let state = StateDir::new();
+    let sup = replacement_supervisor(&state).await;
+    let (_child, starter) = super::direct_agents::running_first_stage();
+    let record = super::super::direct_agents::AgentLaunchRecord {
+        socket: crate::hosts::HostName::random().unwrap(),
+        starter,
+    }
+    .encode();
+    let artifacts = LaunchArtifacts::for_launch(state.path(), "s1", 1);
+    std::fs::create_dir_all(artifacts.host().parent().unwrap()).unwrap();
+    std::fs::write(artifacts.host(), &record).unwrap();
+    publish_source(
+        &sup,
+        "s1",
+        &socket_in_state(&state),
+        entry_with(None, LastOutcome::Running),
+    )
+    .await;
+    assert_eq!(starter.is_running(), Ok(true));
+    replacement_refused(
+        &sup,
+        "s1",
+        DeleteGuard::Unconditional,
+        ErrorKind::Conflict,
+        "A startup process for the original session is still running.",
+    )
+    .await;
+    assert_eq!(starter.is_running(), Ok(true));
+    assert_eq!(std::fs::read_to_string(artifacts.host()).unwrap(), record);
+}
+
+/// A tab opened since the card needs new consent. Refusing only at
+/// removal would strand the new agent alongside the user's shell.
+#[farhelm_testtrace::test]
+async fn agent_replace_checks_tabs_before_creating() {
+    let state = StateDir::new();
+    let sup = replacement_supervisor(&state).await;
+    let entry = entry_with(
+        None,
+        LastOutcome::Exited {
+            exit_code: Some(0),
+            annotation: None,
+        },
+    );
+    let guard = DeleteGuard::for_session(&crate::service::status::entry_info(&entry));
+    assert_eq!(guard, DeleteGuard::NothingAlive);
+    let (host, tab) = adopt_test_host(None).await;
+    add_test_tab(&entry, host);
+    publish_source(&sup, "s1", &socket_in_state(&state), entry).await;
+    assert!(runs(tab.child_pid()));
+    replacement_refused(&sup, "s1", guard, ErrorKind::Conflict, "terminal tab open").await;
+    assert!(runs(tab.child_pid()));
+}
+
+/// Stop consent grants neither force-delete nor permission to ignore
+/// a formerly adopted terminal whose process can no longer be found.
+#[farhelm_testtrace::test]
+async fn agent_replace_requires_readable_records_and_identifiable_processes() {
+    let state = StateDir::new();
+    let sup = replacement_supervisor(&state).await;
+    let socket = socket_in_state(&state);
+    publish_source(&sup, "s1", &socket, entry_with(None, LastOutcome::Running)).await;
+    let path = crate::launch::tab_host_record_path(state.path(), "s1", "t1");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "damaged").unwrap();
+    replacement_refused(
+        &sup,
+        "s1",
+        DeleteGuard::Unconditional,
+        ErrorKind::DeleteNeedsForce,
+        "saved launch record",
+    )
+    .await;
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "damaged");
+    std::fs::remove_file(path).unwrap();
+    let lost = HostTerminal::unnamed_at_for_test(&socket, crate::hosts::Unavailability::Busy);
+    assert!(!lost.is_startup_placeholder() && lost.adopted_process().is_none());
+    sup.sessions.lock().await.insert(
+        "s1".into(),
+        Arc::new(entry_with(Some(lost), LastOutcome::Running)),
+    );
+    replacement_refused(
+        &sup,
+        "s1",
+        DeleteGuard::Unconditional,
+        ErrorKind::Conflict,
+        "main terminal cannot be read",
+    )
+    .await;
+}
+
+/// The launch check can pass on a cached answer after the manager
+/// dies. Even unconditional Replace needs Delete's later scope listing,
+/// and viewers must not wait for a deletion during that listing.
+#[farhelm_testtrace::test]
+async fn agent_replace_checks_scopes_without_marking_the_session_for_deletion() {
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let source = id.clone();
+    // The listing runs inside prepare_teardown. Once the reply arrives
+    // the guards and any mistaken deletion mark would already be gone.
+    let owner = Arc::new(std::sync::OnceLock::<std::sync::Weak<Supervisor>>::new());
+    let at_list = owner.clone();
+    let scopes = crate::scope::ScopeManager::fake_dead_after_probe(Arc::new(move |op| {
+        if matches!(op, crate::scope::ScopeOp::List(_)) {
+            let sup = at_list.get().unwrap().upgrade().unwrap();
+            assert!(sup.agent_request_locks.claimed_for_test(&source));
+            assert!(sup.lifecycle_locks.claimed_for_test(&source));
+            assert!(sup.deletes_in_progress.lock().unwrap().is_empty());
+        }
+    }));
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        dummy_exe(),
+        SupervisorTimeouts::default(),
+        SupervisorSeams {
+            scopes: Arc::new(scopes),
+            ..host_seams()
+        },
+    )
+    .await
+    .unwrap();
+    owner.set(Arc::downgrade(&sup)).unwrap();
+    publish_source(
+        &sup,
+        &id,
+        &socket_in_state(&state),
+        entry_with(None, LastOutcome::Running),
+    )
+    .await;
+    assert_eq!(sup.seams.scopes.require().await, Ok(true));
+    replacement_refused(
+        &sup,
+        &id,
+        DeleteGuard::Unconditional,
+        ErrorKind::Conflict,
+        "couldn't list the groups",
+    )
+    .await;
+    assert!(!sup.agent_request_locks.claimed_for_test(&id));
+    assert!(!sup.lifecycle_locks.claimed_for_test(&id));
+}
+
+/// A live host with a pinned identity can still be ended after losing
+/// its connection. Exercise the two requests separately so the create
+/// cannot quietly stop it, and the removal has to reclaim the fence.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn agent_replace_can_remove_an_unresponsive_adopted_host() {
+    let state = StateDir::new();
+    let (sup, id, host) = session_for_stop(&state).await;
+    let adopted = host.adopted_process().unwrap();
+    assert_ne!(adopted.pid, std::process::id());
+    let _cleanup = KillHostOnDrop(adopted);
+    host.abort();
+    let lost = host.unavailable_again(crate::hosts::Unavailability::Busy, None);
+    assert_eq!(lost.adopted_process(), Some(adopted));
+    assert!(matches!(lost.liveness(), Liveness::Unavailable { .. }));
+    let child = lost.leftover_child_root().unwrap().unwrap();
+    assert!(runs(child.0));
+    let entry = sup.sessions.lock().await[&id].clone();
+    let source = Arc::new(with_terminal(&entry, Some(lost)));
+    sup.sessions.lock().await.insert(id.clone(), source.clone());
+    assert_eq!(adopted.is_running(), Ok(true));
+    let guard = DeleteGuard::Unconditional;
+    let reply = control_reply(&sup, replacement(&id, &entry.info.cwd, guard)).await;
+    let ControlMsg::SessionCreated { session, .. } = reply else {
+        panic!("{reply:?}")
+    };
+    assert_ne!(session.id, id);
+    assert!(Arc::ptr_eq(&source, &sup.sessions.lock().await[&id]));
+    assert_eq!(adopted.is_running(), Ok(true));
+    assert!(runs(child.0));
+    let new_host = own_agent_host(&sup, &session.id, 0).await;
+    let deleted = control_reply(
+        &sup,
+        ControlMsg::DeleteSession {
+            req_id: 2,
+            session_id: id.clone(),
+            guard,
+            bulk_replace: false,
+            force_damaged_records: false,
+            refuse_if_agent_request_in_flight: true,
+        },
+    )
+    .await;
+    assert!(
+        matches!(deleted, ControlMsg::SessionDeleted { .. }),
+        "{deleted:?}"
+    );
+    assert_eq!(adopted.is_running(), Ok(false));
+    assert!(!runs(child.0));
+    assert!(sup.store.session(&id).await.unwrap().is_none());
+    assert!(matches!(new_host.liveness(), Liveness::Running { .. }));
 }
 
 /// A live main terminal for tests that stop it and close real tabs. A real
@@ -4142,7 +4603,14 @@ async fn delete_roots_children_after_failed_agent_and_tab_reconnects() {
                 let _admission = sup.working_copy_operations.lock().await;
                 let _claim = sup.lifecycle_locks.claim("s1").await;
                 let mut hosts = sup
-                    .session_hosts("s1", None, None, vec![tab], WAIT)
+                    .session_hosts(
+                        "s1",
+                        None,
+                        None,
+                        vec![tab],
+                        WAIT,
+                        super::super::DeleteMode::Ordinary,
+                    )
                     .await
                     .unwrap();
                 let root = host.status().pinned_child_root().unwrap().unwrap();

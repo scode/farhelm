@@ -185,7 +185,9 @@ pub(super) fn can_defer_main_probe(
 /// [`Supervisor::finish_teardown`] under the same lifecycle claim and
 /// directory admission. Opaque outside this module.
 pub(crate) struct PreparedTeardown<'a> {
-    deleting: super::core::DeleteInProgress<'a>,
+    /// Absent for the read-only check before an agent's Replace.
+    /// Only a Delete can take these findings into finish_teardown.
+    deleting: Option<super::core::DeleteInProgress<'a>>,
     root_identity: Option<(u32, u64)>,
     hosts: SessionHosts,
     host_roots: HostSweepRoots,
@@ -537,7 +539,8 @@ impl Supervisor {
     /// Split from [`Self::finish_teardown`] so that a caller can decide
     /// something between the two that has to come after every refusal and
     /// before anything destructive. Bulk Replace checks for a late
-    /// conversation report here. The environment Delete
+    /// conversation report here. An agent's Replace only checks for
+    /// refusals and drops the findings before create. The environment Delete
     /// (`DeleteSessionOrSeal`) records its seal there: a seal written before a
     /// preflight refused would close the environment over a session that then
     /// stays, and one written after the sweep began could be lost to a
@@ -554,7 +557,10 @@ impl Supervisor {
         // notice (deleted, or why the Delete failed), and its stream's own
         // end only when the Delete failed before detaching it
         // (`Supervisor::deletes_in_progress`).
-        let deleting = self.mark_delete_in_progress(session_id);
+        let checking_replace = found
+            .as_ref()
+            .is_some_and(|checked| checked.mode == DeleteMode::AgentReplace);
+        let deleting = (!checking_replace).then(|| self.mark_delete_in_progress(session_id));
         // The process-tree sweep runs BEFORE any lock is held: it can
         // take seconds (a grace period plus several /proc walks), and
         // holding `attachments` for that long would stall every OTHER
@@ -607,6 +613,7 @@ impl Supervisor {
                     entry.direct.as_ref(),
                     super::core::host_tabs_of(&entry.session.host_tabs),
                     self.timeouts.delete_host_end,
+                    DeleteMode::Ordinary,
                 )
                 .await
                 .map_err(TeardownError::HostDiscovery)?,
@@ -859,6 +866,7 @@ impl Supervisor {
             container_runtime,
             unguarded,
         } = prepared;
+        let deleting = deleting.expect("a replacement preflight cannot authorize teardown");
 
         // All refusal-prone, read-only preflights have passed: the sweep's
         // roots, the session's terminal hosts, and scope enumeration. Now

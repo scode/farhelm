@@ -335,6 +335,7 @@ impl Failing {
     /// that create's retry.
     async fn create(&self) -> ControlMsg {
         self.send(ControlMsg::CreateSession {
+            agent_replace: None,
             bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,

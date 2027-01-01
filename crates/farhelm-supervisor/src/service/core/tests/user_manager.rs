@@ -399,8 +399,13 @@ async fn create(
         cols: 80,
         rows: 24,
     };
-    sup.create_session_admitted(inputs, claim, guards, source)
-        .await
+    sup.create_session_admitted(
+        inputs,
+        claim,
+        guards,
+        source.map(super::super::ReplaceSource::Bulk),
+    )
+    .await
 }
 
 /// A create that could not run in a scope is refused with nothing left

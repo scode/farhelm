@@ -9191,10 +9191,10 @@ async fn bulk_replace_keeps_a_session_lost_during_pinning() {
         "premise: offered"
     );
     let failure = sup
-        .check_create_launch(Some(BulkReplace {
+        .check_create_launch(Some(super::super::ReplaceSource::Bulk(BulkReplace {
             session_id: "s1".into(),
             guard,
-        }))
+        })))
         .await
         .expect_err("the missing output could have named a conversation");
     let refused = failure.downcast_ref::<RequestError>().unwrap();
@@ -11660,9 +11660,16 @@ async fn delete_checks_only_the_socket_directories_it_needs() {
         assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o777, 0o750);
         assert!(check(state.path()).is_err(), "the folder check must refuse");
         assert_eq!(peer.connections(), 1, "only the adoption connected");
-        sup.session_hosts("s1", Some(&host), None, vec![], WAIT)
-            .await
-            .expect("the refused folder is not used");
+        sup.session_hosts(
+            "s1",
+            Some(&host),
+            None,
+            vec![],
+            WAIT,
+            super::super::DeleteMode::Ordinary,
+        )
+        .await
+        .expect("the refused folder is not used");
         assert_eq!(peer.connections(), 1, "the runtime kept its connection");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     }

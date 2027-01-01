@@ -617,7 +617,8 @@ impl Supervisor {
     /// Called under the session's lifecycle claim and directory admission,
     /// so nothing starts a host for this session meanwhile. A session with
     /// no launch records costs one directory listing. An error is a refusal
-    /// that changed nothing beyond fencing recorded first stages. Damaged
+    /// that changed nothing beyond fencing recorded first stages. An
+    /// agent's Replace refuses unless every first stage is already gone. Damaged
     /// files are carried to the guard separately so they cannot hide a
     /// blocker no warning can clear, such as a first stage that could not be
     /// fenced, a socket serving another terminal's host, or one that does
@@ -630,6 +631,7 @@ impl Supervisor {
         direct: Option<&DirectAgentHandle>,
         tabs: Vec<HostTab>,
         budget: Duration,
+        mode: super::core::DeleteMode,
     ) -> anyhow::Result<SessionHosts> {
         let deadline = tokio::time::Instant::now() + budget;
         // A startup placeholder (`HostTerminal::is_startup_placeholder`)
@@ -659,6 +661,25 @@ impl Supervisor {
             agents: agent_records,
             damaged,
         } = self.read_delete_records(session_id).await?;
+        if mode == super::core::DeleteMode::AgentReplace {
+            // Delete can fence a first stage by signalling it. Check
+            // every record before settling any of them, even one whose
+            // socket a runtime holds. Settlement uses these same pinned
+            // identities, so its fence can only find them already gone.
+            for starter in terminals
+                .iter()
+                .map(|(_, r)| r.starter)
+                .chain(agent_records.iter().map(|(_, r)| r.starter))
+            {
+                if starter.is_running().map_err(anyhow::Error::msg)? {
+                    return Err(super::core::RequestError::new(
+                        farhelm_proto::ErrorKind::Conflict,
+                        "A startup process for the original session is still running.",
+                    )
+                    .into());
+                }
+            }
+        }
         let mut records = Vec::new();
         for (path, record) in terminals {
             let socket = self.recorded_socket(&record)?;

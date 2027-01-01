@@ -2378,8 +2378,8 @@ consequences.
   restarted terminal's scrollback either.
 
 - [`replace-creates-before-unremovable-source-check.md`](replace-creates-before-unremovable-source-check.md) — When an
-  ended session's terminal can no longer be read, Replace starts the new session first and only then finds that the old
-  one cannot be removed, so both remain and every further press adds another.
+  ended session's terminal can no longer be read, the app's single and marked replacements start a new session before
+  discovering that the old one cannot be removed, so both remain and every further press adds another.
 
 - [`replace-drops-mid-session-model-choice.md`](replace-drops-mid-session-model-choice.md) — Replace of an Antigravity
   (Farhelm) session promises a fresh session "with the same settings" but goes back to the model and effort from launch,

@@ -212,6 +212,7 @@ declare_execution_classes! {
         };
         AbortDownload => InlineControl => |c| ControlMsg::AbortDownload { channel: c.channel };
         CreateSession => OwnedMutation => |c| ControlMsg::CreateSession {
+            agent_replace: None,
             bulk_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,

@@ -300,7 +300,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// defaults never travel here: the helm resolves them into a concrete launch
 /// bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_134` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_135` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -311,7 +311,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 134;
+pub const PROTOCOL_VERSION: u32 = 135;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -3921,6 +3921,18 @@ pub struct BulkReplace {
     pub guard: DeleteGuard,
 }
 
+/// Check the source of an agent's Replace before starting another program
+/// in its folder (R-0RPAD). Unlike a marked Replace, this request can
+/// deliberately discard a conversation the source could resume.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentReplace {
+    /// Bare id on the supervisor receiving both requests.
+    pub session_id: String,
+    /// The same consent the helm will send on the source Delete. Passing
+    /// the check here reserves nothing for that later request.
+    pub guard: DeleteGuard,
+}
+
 /// A direct Error can outlive its agent. Only the supervisor can identify
 /// the actual launch, which may predate the row's current generation after
 /// a failed Restart. Clients carry its opaque answer back unchanged.
@@ -4792,6 +4804,10 @@ pub enum ControlMsg {
         /// the same Replace. A deliberate single Replace can discard Resume.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bulk_replace: Option<BulkReplace>,
+        /// Only for an agent's Replace. Check without touching the source,
+        /// since the launch itself can still fail (R-0RPAD).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_replace: Option<AgentReplace>,
         /// Helm consent for the supervisor to set up the supported agent's configuration before this start.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         setup_persistent_hooks: bool,
@@ -7969,6 +7985,7 @@ mod tests {
         };
         let with_payload = ControlMsg::CreateSession {
             bulk_replace: None,
+            agent_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
             synthetic_prompt: false,
@@ -8548,6 +8565,9 @@ mod tests {
     /// prompts are still unread. An older viewer would show a steer the
     /// agent already accepted as queued and offer to take it back. It also
     /// adds the end of a turn whose prompt one of the agent's hooks blocked.
+    /// Version 135 carries the source and guard for an agent's Replace.
+    /// An older supervisor could ignore both and start a second session
+    /// even when it would refuse to delete the first.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -8558,8 +8578,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_134() {
-        assert_eq!(PROTOCOL_VERSION, 134);
+    fn protocol_version_is_pinned_at_135() {
+        assert_eq!(PROTOCOL_VERSION, 135);
     }
 
     /// An edit omits empty clears and carries only the requested removals.
@@ -9195,6 +9215,7 @@ mod tests {
     fn create_request_fingerprint_is_omitted_when_unset() {
         let create = |request_fingerprint: Option<String>| ControlMsg::CreateSession {
             bulk_replace: None,
+            agent_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
             synthetic_prompt: false,
@@ -11381,6 +11402,7 @@ mod tests {
     fn create_session_agent_launch_json_shape_is_pinned() {
         let msg = ControlMsg::CreateSession {
             bulk_replace: None,
+            agent_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
             synthetic_prompt: false,
@@ -11466,6 +11488,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn create_session_command_launch_json_shape_is_pinned() {
         let msg = ControlMsg::CreateSession {
+            agent_replace: None,
             bulk_replace: Some(BulkReplace {
                 session_id: "source".into(),
                 guard: DeleteGuard::NothingAlive,
@@ -11523,6 +11546,53 @@ mod tests {
         assert_eq!(crate::io::parse_control(&golden_frame).unwrap(), msg);
     }
 
+    /// An agent's Replace must reach the supervisor with its own source
+    /// and guard. Losing the guard could allow the create to go ahead
+    /// despite a new tab. A bulk check would also refuse resumable sources.
+    #[farhelm_testtrace::test]
+    fn agent_replace_create_requires_its_source_and_guard() {
+        let request = serde_json::json!({
+            "type": "create_session",
+            "req_id": 2,
+            "cwd": "/some/dir",
+            "launch": {
+                "kind": "command",
+                "command": "demo",
+                "yolo": false,
+                "agent": null,
+                "resume": null,
+            },
+            "title": null,
+            "cols": 80,
+            "rows": 24,
+            "agent_replace": {"session_id": "source", "guard": "no_tabs"},
+        });
+        let msg: ControlMsg = serde_json::from_value(request.clone()).unwrap();
+        let ControlMsg::CreateSession {
+            agent_replace: Some(source),
+            bulk_replace: None,
+            ..
+        } = &msg
+        else {
+            panic!("expected an agent replacement, got {msg:?}");
+        };
+        assert_eq!(source.session_id, "source");
+        assert_eq!(source.guard, DeleteGuard::NoTabs);
+        assert_eq!(
+            serde_json::to_value(msg).unwrap()["agent_replace"],
+            request["agent_replace"]
+        );
+
+        for field in ["session_id", "guard"] {
+            let mut incomplete = request.clone();
+            incomplete["agent_replace"]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+            assert!(serde_json::from_value::<ControlMsg>(incomplete).is_err());
+        }
+    }
+
     /// Explicit inherited spawn has its own literal wire golden because its
     /// selectors are null and `inherit_agent` carries the deliberate choice.
     ///
@@ -11533,6 +11603,7 @@ mod tests {
     fn create_session_inherited_spawn_json_shape_is_pinned() {
         let msg = ControlMsg::CreateSession {
             bulk_replace: None,
+            agent_replace: None,
             extra_instructions: None,
             setup_persistent_hooks: false,
             synthetic_prompt: false,
@@ -11590,6 +11661,7 @@ mod tests {
         ] {
             let msg = ControlMsg::CreateSession {
                 bulk_replace: None,
+                agent_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
                 synthetic_prompt: false,
@@ -11645,6 +11717,7 @@ mod tests {
         let decoded: ControlMsg = serde_json::from_value(minimal).unwrap();
         let ControlMsg::CreateSession {
             bulk_replace: None,
+            agent_replace: None,
             prompt: None,
             named_start: None,
             goal_consent: None,

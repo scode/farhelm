@@ -2550,6 +2550,7 @@ async fn restricted_raw_data_is_refused() {
             .control(ControlMsg::CreateSession {
                 goal_consent: None,
                 bulk_replace: None,
+                agent_replace: None,
                 extra_instructions: None,
                 setup_persistent_hooks: false,
                 synthetic_prompt: false,
