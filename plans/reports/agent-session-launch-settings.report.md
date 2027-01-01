@@ -68,3 +68,32 @@ as a model or effort flag resets the choice. The second code review clipped long
 four-part spec review covered the full indexes and stack at `14c33a44`. I corrected the guidance on confirmed choices
 and custom flags, aligned the summaries on disputes and permissions, and verified the edits locally. Gemini 4 Neon at
 high effort reviewed the CLI wording. I applied both suggestions on chat names and wrapper wording.
+
+### Landing
+
+This was the only plan in this landing. The plan it builds on, which lets an agent replace another session, had already
+landed when the work started. Since then main has gained only this plan's own report, so nothing could conflict with it.
+
+Both PRs landed exactly as delivered. I compared each one's changes before and after the rebase and they are identical.
+The review before delivery covered the whole change against the specs, so I didn't repeat it. I read the full change
+myself, along with that review's findings and every edit made after it. Those edits are comments, spec wording and the
+manual's advice to agents, and they match what the reviewers asked for. I found nothing to fix.
+
+One of those edits could look like an omission. The manual says that a plain Restart keeps model and effort choices made
+inside the session for Codex (Farhelm) and Antigravity (Farhelm), and doesn't mention Claude (Farhelm). That's correct,
+because Claude (Farhelm) has no way to change either one inside a session.
+
+The landing leaves no follow-ups.
+
+Checks for the landing:
+
+- The report doesn't mention Clippy, so I ran it on the landed code with warnings as errors, on Linux x86-64. It passes
+  for every crate I ran it on. I left out the desktop wrapper, which this plan doesn't touch. The run also confirms that
+  all the tests still compile with the new `launch` object.
+- Formatting, whitespace, changelog, TODO, test delay, instruction and spec checks pass. The two instruction warnings
+  and 378 spec warnings are the ones the report describes.
+- I reused the test runs in the report. They cover the corrected labels, the listing, the command line and a real
+  session list, and the code they tested is the code that landed, apart from comments and the manual's text. The
+  manual's own tests ran again on the delivered version.
+- I skipped the full workspace suite and the screenshot comparison, because no app screen changed and the focused runs
+  cover the changed paths.
