@@ -3,7 +3,7 @@ summary = "Session routes and per-session byte paths: owner routing with uniform
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-helm/src/ui_channel","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy"]
 wire_depends = ["crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep"]
 implements = ["session-creation","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","checkouts","terminal-core","attachments","file-links","open-url-and-tunnels","session-identity","host-operation-waits","session-list","notifications-notices","session-view","environments-sandbox-sessions","session-status-row","helm-connection","direct-agents","notifications-alerts","harness-codex","harness-claude","harness-cursor","harness-grok","agent-integration","launcher-flow","launch-agent-options","environments-containers","agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","durability-and-upgrades","security"]
-implements_rules = ["R-H3RQE","R-XTWEW","R-655AB","R-S3KCS","R-SD8RV","R-9AFPY","R-JWFRY","R-NEN0F","R-1TMAS","R-W9PAV","R-PEVNX","R-H4WEE","R-9BKQW","R-Z6GFB","R-A2RY0"]
+implements_rules = ["R-H3RQE","R-XTWEW","R-655AB","R-S3KCS","R-SD8RV","R-9AFPY","R-JWFRY","R-NEN0F","R-1TMAS","R-W9PAV","R-PEVNX","R-H4WEE","R-9BKQW","R-Z6GFB","R-A2RY0","R-WJ1HG"]
 mixed = ["crates/farhelm-helm/src/sessions"]
 
 [[owns]]
@@ -135,17 +135,19 @@ The merged list and the viewer marks are the session list module's.
 - R-FG7RX: If Replace's create returns the source row itself (an idempotency replay), the route refuses with `Conflict`
   before any bookkeeping.
 - R-WBB7X: If Delete fails after Replace creates, say that the new session started and tell the user what to do about
-  the original, in words that hold on its row, in the launcher and in the notices bell. Log both full session IDs
-  instead of showing them. A refused or unsent Delete leaves both. After a lost or unclear reply, say that the
-  original's removal is unconfirmed. Tell the user to delete it only if it is still listed once the host is connected.
-  Never roll back creation or claim success. A supervisor's answer that the original no longer exists is no failure:
-  Replace succeeds. A failure the helm reports after the replacement exists, a failed copy of the source's group, pin or
-  mute included, carries the helm-only marker saying so; a host timeout does not (R-JEEEJ).
-- R-APG16: A Replace's reply carries its source Delete's notice, shown wherever that Delete's result is, with
+  the original, in words that hold on its row, in the launcher and in the notices bell. Log both full session IDs and
+  show neither in the app. An agent's reply names both. A refused or unsent Delete leaves both. After a lost or unclear
+  reply, say that the original's removal is unconfirmed. Tell the user to delete it only if it is still listed once the
+  host is connected. Never roll back creation or claim success. A supervisor's answer that the original no longer exists
+  is no failure: Replace succeeds. A failure the helm reports after the replacement exists, a failed copy of the
+  source's group, pin or mute included, carries the helm-only marker saying so; a host timeout does not (R-JEEEJ).
+- R-APG16: A Replace's reply to the app carries its source Delete's notice, shown wherever that Delete's result is, with
   `delete_notice_id` when that notice was saved in the notices bell and `delete_notice_paths` whenever that Delete
-  listed a left-behind folder path within R-068V0's limits, saved or not.
+  listed a left-behind folder path within R-068V0's limits, saved or not. An agent's reply carries only the notice's
+  text (R-CJASV).
 - R-43TD4: Replace with uses the replace endpoint's optional `with` (a whole `CreateReq`, resolved like a create body);
-  absent, it is exactly plain Replace.
+  absent, it is exactly plain Replace. An agent's Replace uses the same operation with the already resolved launch its
+  card showed (R-6CE4M).
 - R-P845M: A `with.github_checkout` is refused with `InvalidRequest` before routing.
 - R-ENS24: A `with.host` other than the source's host (per the route's claim), or a stale `with.expected_incarnation`,
   is refused with `Conflict` before create or delete runs.
@@ -557,7 +559,8 @@ still listed once the host is connected. An answer the client cannot interpret c
 do not claim that contact was lost.
 
 Both messages call the source the original, older session and never "this session", because they also show in the
-launcher and in the notices bell. They show no session ID. The helm logs both full IDs.
+launcher and in the notices bell. In the app they show no session ID. The helm logs both full IDs. An agent's reply
+names both.
 
 Neither outcome rolls the create back (killing an agent the caller just asked for) or claims success (hiding a session
 or an uncertainty the caller needs to see). The supervisor's own not-found answer means that the source went by another
@@ -571,6 +574,7 @@ ordinary host timeout, and a missing marker is no proof that there is no replace
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::a_delete_failure_after_a_successful_create_explains_cleanup_and_leaves_both_rows,
 test:crates/farhelm-helm/src/sessions_tests.rs::partial_replace_messages_identify_the_original_without_ids,
+test:crates/farhelm-helm/src/sessions_tests.rs::agent_replace_reports_partial_outcomes,
 test:crates/farhelm-helm/src/sessions_tests.rs::late_replace_reports_unconfirmed_removal_without_ids,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_delete_lost_after_the_supervisor_applied_it_reports_an_unknown_outcome,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_that_could_not_copy_the_viewer_state_says_the_replacement_exists,
@@ -580,9 +584,11 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_whose_original_is_gone
 ### R-APG16: Replace carries the Delete's notice
 
 Beyond R-74JV4: the replacement starts in the source's folder and normally keeps the checkout referenced, but the notice
-is the Delete's own answer. It is saved, and its ID omitted when saving fails, as for a Delete (R-CJASV).
+is the Delete's own answer. It is saved, and its ID omitted when saving fails, as for a Delete (R-CJASV). An agent's
+reply carries only the notice's text (R-CJASV).
 
-enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_reply_carries_the_source_deletes_notice, review
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_reply_carries_the_source_deletes_notice,
+test:crates/farhelm-helm/src/sessions_tests.rs::agent_replace_keeps_the_guard_and_saves_only_relevant_notices, review
 
 ### R-43TD4: Replace with reuses the replace endpoint
 
@@ -594,6 +600,7 @@ unqualified Replace.
 
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_override_keeps_the_source_folder_and_removes_the_source,
+test:crates/farhelm-helm/src/sessions_tests.rs::agent_replace_keeps_the_guard_and_saves_only_relevant_notices,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_body_shape_problem_is_refused_before_routing
 
 ### R-P845M: No new managed checkout on Replace with

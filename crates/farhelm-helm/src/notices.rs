@@ -775,7 +775,7 @@ impl HelmStore {
             .await
     }
 
-    /// Save the problem a session action could no longer report in its reply, then wake the feed (R-068V0).
+    /// Save a late problem or an agent's partial Replace and wake the feed (R-068V0).
     ///
     /// A newer problem for the same action on the same session replaces the older as a new row. Closing a panel
     /// that showed the old one marks the old ID read, which must not acknowledge the new one. Keep cleanup notices
@@ -792,6 +792,9 @@ impl HelmStore {
         let id = &key.session_id;
         let condition = match problem.action {
             LateAction::Delete => format!("delete-problem:{id}"),
+            // Both writes can precede a single feed read. The agent's
+            // warning must survive alongside the app's answer (R-068V0).
+            LateAction::Replace if problem.agent_replace => format!("agent-replace-problem:{id}"),
             LateAction::Replace => format!("replace-problem:{id}"),
             LateAction::Stop => format!("stop-problem:{id}"),
             LateAction::Restart => format!("restart-problem:{id}"),
@@ -1491,6 +1494,7 @@ pub(crate) mod tests {
                 crate::store::SessionKey::new(host, id),
                 detail.into(),
                 LateProblem {
+                    agent_replace: false,
                     action,
                     outcome,
                     session_id: None,
@@ -1522,6 +1526,7 @@ pub(crate) mod tests {
                     crate::store::SessionKey::new(host, session),
                     reason.into(),
                     LateProblem {
+                        agent_replace: false,
                         action: LateAction::CloseTab,
                         outcome: LateOutcome::Failed,
                         session_id: Some(session.into()),
@@ -1698,6 +1703,27 @@ pub(crate) mod tests {
             ] {
                 record_problem(&harness, host, id, (action, outcome), "a reason").await;
             }
+            // An intervening agent report must neither overwrite the
+            // desktop failure nor leave duplicate agent warnings.
+            for title in ["Earlier agent report", "Agent report"] {
+                harness
+                    .store
+                    .record_late_problem(
+                        crate::store::SessionKey::new(host, "one"),
+                        "a reason".into(),
+                        LateProblem {
+                            action: LateAction::Replace,
+                            agent_replace: true,
+                            outcome: LateOutcome::Failed,
+                            session_id: Some("one".into()),
+                            tab_id: None,
+                            session_title: title.into(),
+                        },
+                        Arc::clone(harness.manager.events()),
+                    )
+                    .await
+                    .unwrap();
+            }
             if !cleanup_first {
                 record_cleanup().await.unwrap();
             }
@@ -1715,6 +1741,7 @@ pub(crate) mod tests {
             assert_eq!(
                 titles,
                 [
+                    "Agent report",
                     "Cleanup of one",
                     "Title of one",
                     "Title of one",

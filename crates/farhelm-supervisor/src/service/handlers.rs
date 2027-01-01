@@ -119,7 +119,16 @@ impl ReplaceSource {
         let entry = sup.sessions.lock().await.get(id).cloned().ok_or_else(|| {
             RequestError::new(
                 ErrorKind::Conflict,
-                "The original session is no longer available. Check the session list.",
+                match &self {
+                    Self::Bulk(_) => {
+                        "The original session is no longer available. Check the session list."
+                    }
+                    // The agent can't see whether a replacement opened.
+                    Self::Agent(_) => {
+                        "No replacement was started. The original session is no longer available. \
+                         Check `farhelm agent sessions`."
+                    }
+                },
             )
         })?;
         match &self {
@@ -127,6 +136,18 @@ impl ReplaceSource {
                 sup.check_bulk_replace(&entry, Some(source.guard)).await?
             }
             ReplaceSource::Agent(source) => {
+                let before_launch = |mut refusal: RequestError| {
+                    // Delete can supply a sentence fragment. It follows a full stop here.
+                    if let Some(first) = refusal.message.get_mut(..1) {
+                        first.make_ascii_uppercase();
+                    }
+                    refusal
+                        .message
+                        .insert_str(0, "No replacement was started. ");
+                    refusal
+                };
+                check_copied_launch(&entry, source.expected_launch.as_deref())
+                    .map_err(before_launch)?;
                 // Discard the findings. Even unconditional Delete can
                 // refuse late, e.g. on a failed scope listing.
                 prepare_session_delete(
@@ -137,16 +158,28 @@ impl ReplaceSource {
                     super::core::DeleteMode::AgentReplace,
                 )
                 .await
-                .map_err(|mut refusal| {
-                    refusal
-                        .message
-                        .insert_str(0, "No replacement was started. ");
-                    refusal
-                })?;
+                .map_err(before_launch)?;
             }
         }
         Ok(())
     }
+}
+
+/// Restart with can change the launch while the helm waits for either
+/// request. Compare under the source's lifecycle claim, before Delete can
+/// settle any launch records. Compare the original words even if the new
+/// launch uses a different workspace trust setting (R-0RPAD).
+fn check_copied_launch(
+    entry: &SessionEntry,
+    expected: Option<&SessionLaunch>,
+) -> Result<(), RequestError> {
+    if expected.is_some_and(|launch| launch != &entry.info.launch) {
+        return Err(RequestError::new(
+            ErrorKind::Conflict,
+            "The original session's launch changed after it was copied. Check its current settings.",
+        ));
+    }
+    Ok(())
 }
 
 /// Reply to `req_id` with a refusal of `kind`.
@@ -564,6 +597,20 @@ async fn handle_create_session(
                 send_reply(tx, &ControlMsg::SessionCreated { req_id, session }).await;
             }
             Err(e) => {
+                if let Some(kept) = e.downcast_ref::<super::core::RetainedReplacement>() {
+                    // The helm needs the ID even if the diagnostic is too
+                    // large to send. Keep the cause here for investigation.
+                    warn!(error = %format!("{e:#}"), "agent replacement launch failed");
+                    send_reply(
+                        tx,
+                        &ControlMsg::AgentReplacementRetained {
+                            req_id,
+                            session_id: kept.0.clone(),
+                        },
+                    )
+                    .await;
+                    return;
+                }
                 // Missing proof remains an ordinary error. A failed lookup must
                 // not turn an ambiguous create into permission to mint another key.
                 let create_unaccepted = match refusal_claim {
@@ -1546,6 +1593,17 @@ pub(super) async fn prepare_session_delete<'a>(
         })
 }
 
+/// Both Delete requests use the same teardown. The agent replacement
+/// request fixes the fence policy and permits neither force nor a bulk check.
+struct SessionDelete {
+    session_id: String,
+    guard: farhelm_proto::DeleteGuard,
+    force_damaged_records: bool,
+    refuse_if_agent_request_in_flight: bool,
+    bulk_replace: bool,
+    expected_launch: Option<Box<SessionLaunch>>,
+}
+
 /// Delete's mutation belongs to the supervisor, not to the connection that
 /// requested it. The connection-owned task waits only to deliver the reply;
 /// forced connection shutdown may abort that waiter, but cannot interrupt a
@@ -1555,20 +1613,22 @@ pub(super) async fn prepare_session_delete<'a>(
 /// admission. A retained agent mutation can hold that fence for ten
 /// minutes, and parking eight deletes on the common admission semaphore would
 /// prevent the reply that releases the fence from being dispatched.
-#[allow(clippy::too_many_arguments)]
 async fn handle_delete_session(
     sup: &Arc<Supervisor>,
     tx: &mpsc::Sender<Frame>,
     tasks: &mut tokio::task::JoinSet<()>,
     req_id: u64,
-    session_id: String,
-    guard: farhelm_proto::DeleteGuard,
-    force_damaged_records: bool,
-    refuse_if_agent_request_in_flight: bool,
-    bulk_replace: bool,
+    request: SessionDelete,
 ) {
+    let SessionDelete {
+        session_id: mutation_id,
+        guard,
+        force_damaged_records,
+        refuse_if_agent_request_in_flight,
+        bulk_replace,
+        expected_launch,
+    } = request;
     let mutation_sup = Arc::clone(sup);
-    let mutation_id = session_id.clone();
     // Spawn before waiting on either the retained fence or admission. This
     // keeps the connection read loop available for unrelated requests while
     // the delete waits, and the tracked task still owns the permit once the
@@ -1604,9 +1664,9 @@ async fn handle_delete_session(
         // running on the helm, R-XMMNT), rather than the delete invalidating
         // the very credential mid-flight.
         // A relay already holds the asking session's fence. Waiting here
-        // on an agent delete could cycle against the target deleting its
-        // asker. Refuse the contender without releasing either request's
-        // authority fence.
+        // on an agent's Delete or Replace could cycle against the target
+        // deleting its asker. Refuse the contender without releasing either
+        // request's authority fence.
         let _agent_fence = if refuse_if_agent_request_in_flight {
             let Some(fence) = mutation_sup.agent_request_locks.try_claim(&mutation_id) else {
                 return (Err(RequestError::new(ErrorKind::Conflict,
@@ -1652,6 +1712,7 @@ async fn handle_delete_session(
                         format!("no such session: {}", truncate_for_error(&mutation_id)),
                     )
                 })?;
+            check_copied_launch(&entry, expected_launch.as_deref())?;
             let prepared =
                 prepare_session_delete(&mutation_sup, &entry, &mutation_id, guard, mode).await?;
             // A first report can arrive during the replacement launch or
@@ -3781,11 +3842,31 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
                 ctx.tx,
                 ctx.tasks,
                 req_id,
-                session_id,
-                guard,
-                force_damaged_records,
-                refuse_if_agent_request_in_flight,
-                bulk_replace,
+                SessionDelete {
+                    session_id,
+                    guard,
+                    force_damaged_records,
+                    refuse_if_agent_request_in_flight,
+                    bulk_replace,
+                    expected_launch: None,
+                },
+            )
+            .await
+        }
+        ControlMsg::DeleteReplacedSession { req_id, source } => {
+            handle_delete_session(
+                sup,
+                ctx.tx,
+                ctx.tasks,
+                req_id,
+                SessionDelete {
+                    session_id: source.session_id,
+                    guard: source.guard,
+                    force_damaged_records: false,
+                    refuse_if_agent_request_in_flight: true,
+                    bulk_replace: false,
+                    expected_launch: source.expected_launch,
+                },
             )
             .await
         }
@@ -3990,6 +4071,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
         | ControlMsg::DownloadStarted { .. }
         | ControlMsg::DownloadEnded { .. }
         | ControlMsg::SessionCreated { .. }
+        | ControlMsg::AgentReplacementRetained { .. }
         | ControlMsg::GithubCheckoutReconciled { .. }
         | ControlMsg::SessionList { .. }
         | ControlMsg::DirectoryListing { .. }
@@ -4111,30 +4193,35 @@ pub(crate) async fn handle_restricted_control(
                 .await;
                 return;
             }
-            // A self-delete would wait on this request's own retained fence
-            // and revoke the credential before its caller could receive success.
-            if matches!(&request, AgentVerb::Delete { session_id: Some(target), .. } if target == &auth.session_id)
-            {
-                send_reply(tx, &ControlMsg::AgentResponse {
-                    req_id,
-                    outcome: farhelm_proto::AgentOutcome::Err {
-                        kind: ErrorKind::InvalidRequest,
-                        message: "a session cannot delete itself; use stop to end its agent while keeping the session".to_string(),
-                    },
-                }).await;
-                return;
-            }
-            // Self-prompting has no useful cross-session purpose and a trusted
-            // host would otherwise let an agent indefinitely re-prompt itself.
-            if matches!(&request, AgentVerb::Prompt { session_id: Some(target), .. } if target == &auth.session_id)
-            {
+            // Only the helm knows which entry a full ID belongs to. A
+            // matching suffix alone could name another host (R-568QD).
+            // Refuse exact bare self targets before taking our own fence.
+            let self_refusal = match &request {
+                AgentVerb::Delete {
+                    session_id: Some(target),
+                    ..
+                } if target == &auth.session_id => Some(
+                    "a session cannot delete itself; use stop to end its agent while keeping the session",
+                ),
+                AgentVerb::Replace {
+                    session_id: Some(target),
+                    ..
+                } if target == &auth.session_id => Some(farhelm_proto::AGENT_REPLACE_SELF_REFUSAL),
+                // A trusted host could otherwise let an agent indefinitely re-prompt itself.
+                AgentVerb::Prompt {
+                    session_id: Some(target),
+                    ..
+                } if target == &auth.session_id => Some("a session cannot send a prompt to itself"),
+                _ => None,
+            };
+            if let Some(message) = self_refusal {
                 send_reply(
                     tx,
                     &ControlMsg::AgentResponse {
                         req_id,
                         outcome: farhelm_proto::AgentOutcome::Err {
                             kind: ErrorKind::InvalidRequest,
-                            message: "a session cannot send a prompt to itself".to_string(),
+                            message: message.to_string(),
                         },
                     },
                 )
@@ -4166,8 +4253,7 @@ pub(crate) async fn handle_restricted_control(
             // `Error`: this exchange has two hops and refusals from both,
             // and one reply shape means the asking CLI decodes exactly one
             // thing (see `ControlMsg::AgentRequest`'s docs).
-            // The two CREATING verbs are fenced for exactly the reason the
-            // lifecycle four are, and the stakes are higher: a create that
+            // Create and Clone also need this fence. A create that
             // completes while this credential is being invalidated leaves a
             // real session running on some host with the asking process
             // told nothing about it. Which verbs count is not decided here
@@ -4384,7 +4470,7 @@ async fn with_inherited_launch(
 ///
 /// The CREATING verbs are bounded as a GROUP, the way
 /// `handle_create_session` bounds a create's fields: a clone's cwd and
-/// title, and a create's flags (folder, title, command and the rest, as the
+/// title, and a create's or replace's flags (title, command and the rest, as the
 /// JSON they travel as), are summed against one cap rather than each given
 /// its own, because
 /// what the cap protects against is the total a single request can push
@@ -4393,7 +4479,7 @@ async fn with_inherited_launch(
 /// separate for the same reason it is separate over there — it bounds a
 /// durable table keyed by whatever the caller sent, not a reply.
 ///
-/// A host NAME, and a create's template names, are bounded on their own
+/// A host NAME, and the template names, are bounded on their own
 /// allowances (see [`validate_create_fields`]). Both are caller-supplied
 /// text the helm quotes back in a not-found refusal, so they are exactly
 /// the kind of field this function exists to stop early.
@@ -4410,10 +4496,8 @@ async fn with_inherited_launch(
 /// The verbs that only list something carry no such field and pass.
 fn validate_agent_verb(verb: &AgentVerb) -> Result<(), String> {
     /// Bound one session-id field. `flag` and `remedy` name the CLI option
-    /// the caller actually has and what to put there, because the lifecycle
-    /// verbs (`--session`, which may name the asker itself) and clone
-    /// (`--source-session`, any session) share these rules but not their
-    /// wording.
+    /// the caller actually has and what to put there. Some verbs allow
+    /// the asking session and others don't.
     fn validate_target(target: &Option<String>, flag: &str, remedy: &str) -> Result<(), String> {
         let Some(target) = target else {
             return Err(format!("{flag} is required; {remedy}"));
@@ -4437,13 +4521,20 @@ fn validate_agent_verb(verb: &AgentVerb) -> Result<(), String> {
     }
     const LIFECYCLE_FLAG: &str = "--session";
     const LIFECYCLE_REMEDY: &str = "name the asking session explicitly to act on it";
-    /// Bound the template names a create applies. They are quoted back in
+
+    /// Charge every launch edit against the same cap, even for a verb
+    /// like Replace whose folder never travels in the request (R-MT5QX).
+    fn edits_bytes(edits: &farhelm_proto::launcher::TemplateFields) -> usize {
+        serde_json::to_string(edits).map_or(usize::MAX, |json| json.len())
+    }
+
+    /// Bound the template names a request applies. They are quoted back in
     /// the helm's unknown-template refusal, so they are held to a size and
     /// kept free of control characters here like a host name.
     fn validate_templates(templates: &[String]) -> Result<(), String> {
         if templates.len() > AGENT_TEMPLATES_CAP {
             return Err(format!(
-                "{} templates were named, more than the {AGENT_TEMPLATES_CAP} one create may \
+                "{} templates were named, more than the {AGENT_TEMPLATES_CAP} one request may \
                  apply",
                 templates.len()
             ));
@@ -4543,6 +4634,32 @@ fn validate_agent_verb(verb: &AgentVerb) -> Result<(), String> {
         | AgentVerb::Delete { session_id, .. } => {
             validate_target(session_id, LIFECYCLE_FLAG, LIFECYCLE_REMEDY)
         }
+        AgentVerb::Replace {
+            session_id,
+            templates,
+            edits,
+            ..
+        } => {
+            validate_target(
+                session_id,
+                LIFECYCLE_FLAG,
+                "use farhelm agent sessions to find another session",
+            )?;
+            // A saved template may repeat the source's location. Only the
+            // helm can check that. The flags themselves never set a place.
+            if edits.host.is_some()
+                || edits.destination.is_some()
+                || edits.recipe.is_some()
+                || edits.target.is_some()
+                || edits.container.is_some()
+            {
+                return Err("farhelm agent replace keeps the session's host and folder \
+                            and takes no destination flags"
+                    .into());
+            }
+            validate_templates(templates)?;
+            validate_create_fields(None, "", edits_bytes(edits), None, None)
+        }
         AgentVerb::Create {
             host,
             templates,
@@ -4577,14 +4694,10 @@ fn validate_agent_verb(verb: &AgentVerb) -> Result<(), String> {
                     farhelm_proto::conversation::validate_selector_for_any_agent(value)?;
                 }
             }
-            // The flags carry the folder, title, command and resume command:
-            // the create payload `validate_create_fields` bounds, counted as
-            // the JSON they travel as.
-            let edits_bytes = serde_json::to_string(edits).map_or(usize::MAX, |json| json.len());
             validate_create_fields(
                 host.as_deref(),
                 "",
-                edits_bytes,
+                edits_bytes(edits),
                 None,
                 intent_key.as_deref(),
             )
@@ -4608,8 +4721,13 @@ fn validate_agent_verb(verb: &AgentVerb) -> Result<(), String> {
                 );
             }
             validate_templates(templates)?;
-            let edits_bytes = serde_json::to_string(edits).map_or(usize::MAX, |json| json.len());
-            validate_create_fields(container_host.as_deref(), "", edits_bytes, None, None)
+            validate_create_fields(
+                container_host.as_deref(),
+                "",
+                edits_bytes(edits),
+                None,
+                None,
+            )
         }
         AgentVerb::Clone {
             source_session_id,
@@ -4826,7 +4944,7 @@ fn validate_create_fields(
     }
 }
 
-/// The most templates one create may name. Far past any real stack of
+/// The most templates one request may name. Far past any real stack of
 /// templates; it bounds the helm's lookups, not a use.
 const AGENT_TEMPLATES_CAP: usize = 64;
 
@@ -8239,6 +8357,58 @@ mod tests {
         }
     }
 
+    /// Only an exact bare self target can be refused locally. A full ID
+    /// with the same suffix could name another host, so it must reach the
+    /// relay (and here fail for lack of a connected helm).
+    #[farhelm_testtrace::test]
+    async fn replace_relay_refuses_only_the_exact_bare_self_target() {
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        let auth = authenticated_parent(&sup, state.path(), "asker").await;
+        let (tx, mut rx) = mpsc::channel(CONNECTION_WRITER_QUEUE);
+        for (target, expected, remedy) in [
+            (
+                "asker",
+                ErrorKind::InvalidRequest,
+                farhelm_proto::AGENT_REPLACE_SELF_REFUSAL,
+            ),
+            (
+                "00000000-0000-4000-8000-000000000001:asker",
+                ErrorKind::Unavailable,
+                farhelm_proto::AGENT_UNAVAILABLE_REMEDY,
+            ),
+        ] {
+            handle_restricted_control(
+                &sup,
+                ControlMsg::AgentRequest {
+                    req_id: 1,
+                    session_id: "asker".into(),
+                    request: AgentVerb::Replace {
+                        session_id: Some(target.into()),
+                        stop_if_running: true,
+                        templates: vec![],
+                        edits: Default::default(),
+                    },
+                },
+                &tx,
+                &auth,
+            )
+            .await;
+            let frame = rx.try_recv().unwrap();
+            let ControlMsg::AgentResponse {
+                req_id: 1,
+                outcome: farhelm_proto::AgentOutcome::Err { kind, message },
+            } = serde_json::from_slice::<ControlMsg>(&frame.body).unwrap()
+            else {
+                panic!("expected a correlated refusal for {target}");
+            };
+            assert_eq!(kind, expected, "{target}: {message}");
+            assert!(message.contains(remedy), "{target}: {message}");
+        }
+    }
+
     /// A self prompt is refused locally even while the asker's mutation fence
     /// is occupied. Otherwise a trusted host could accept an agent's self-loop;
     /// the early refusal also avoids waiting for a relay that must never run.
@@ -8653,6 +8823,70 @@ mod tests {
         ] {
             assert!(validate_agent_verb(&refused).is_err(), "{refused:?}");
         }
+    }
+
+    /// A direct relay caller can send fields the CLI never offers. Enforce the
+    /// same encoded budget as Create, even when only the prompt was supplied,
+    /// and refuse every spelling of a destination before forwarding the request.
+    #[farhelm_testtrace::test]
+    fn validate_agent_verb_bounds_replace_and_refuses_destination_flags() {
+        use farhelm_proto::launcher::{TemplateDestination, TemplateFields};
+        let replace = |id: Option<&str>, templates, edits| AgentVerb::Replace {
+            session_id: id.map(str::to_owned),
+            stop_if_running: false,
+            templates,
+            edits,
+        };
+        let target = Some("target");
+        assert!(validate_agent_verb(&replace(target, vec![], Default::default())).is_ok());
+        let oversized = "x".repeat(MAX_SESSION_ID_BYTES + 1);
+        for id in [None, Some(""), Some("bad\n"), Some(oversized.as_str())] {
+            assert!(validate_agent_verb(&replace(id, vec![], Default::default())).is_err());
+        }
+        for names in [
+            vec!["bad\n".into()],
+            vec!["t".into(); AGENT_TEMPLATES_CAP + 1],
+        ] {
+            assert!(validate_agent_verb(&replace(target, names, Default::default())).is_err());
+        }
+        for edits in [
+            TemplateFields {
+                host: Some("other".into()),
+                ..Default::default()
+            },
+            TemplateFields {
+                recipe: Some("fresh".into()),
+                ..Default::default()
+            },
+            TemplateFields {
+                target: Some(farhelm_proto::LaunchTarget::Environment {
+                    recipe: "fresh".into(),
+                    place: farhelm_proto::Place::TensorlakeAccount,
+                }),
+                ..Default::default()
+            },
+            TemplateFields {
+                destination: Some(TemplateDestination::Folder("/other".into())),
+                ..Default::default()
+            },
+            TemplateFields {
+                container: Some(None),
+                ..Default::default()
+            },
+        ] {
+            assert!(
+                validate_agent_verb(&replace(target, vec![], edits))
+                    .unwrap_err()
+                    .contains("destination")
+            );
+        }
+        let prompt = |bytes| TemplateFields {
+            prompt: Some("a".repeat(bytes)),
+            ..Default::default()
+        };
+        let limit = CREATE_FIELD_CAP - serde_json::to_vec(&prompt(0)).unwrap().len();
+        assert!(validate_agent_verb(&replace(target, vec!["setup".into()], prompt(limit))).is_ok());
+        assert!(validate_agent_verb(&replace(target, vec![], prompt(limit + 1))).is_err());
     }
 
     /// Spec: the two CREATING verbs refuse an empty, control-laced or
@@ -13468,6 +13702,35 @@ mod tests {
             );
             assert_eq!(ask(&sup, request).await, refused);
             assert_eq!(sup.store.reservation(key).await.unwrap(), Some(recorded));
+        }
+
+        /// The source can go after the approval card was answered. An
+        /// agent can't see the app, so the refusal has to say that no
+        /// second session started.
+        #[farhelm_testtrace::test]
+        async fn an_agent_replace_of_a_missing_source_says_nothing_started() {
+            let state = StateDir::new();
+            let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+                .await
+                .unwrap();
+            assert!(!sup.sessions.lock().await.contains_key("s1"));
+            let mut request = unkeyed_create(state.path());
+            let ControlMsg::CreateSession { agent_replace, .. } = &mut request else {
+                unreachable!("the fixture builds a create");
+            };
+            *agent_replace = Some(farhelm_proto::AgentReplace {
+                session_id: "s1".into(),
+                guard: farhelm_proto::DeleteGuard::NothingAlive,
+                expected_launch: None,
+            });
+            let refused = ask(&sup, request).await;
+            assert!(
+                matches!(&refused, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
+                    if message.starts_with("No replacement was started. ")
+                        && message.contains("original session is no longer available")),
+                "{refused:?}"
+            );
+            assert!(sup.sessions.lock().await.is_empty(), "nothing started");
         }
 
         /// A missing source prevents another launch. A retry asking only

@@ -138,8 +138,8 @@ behind these promises are in this module's INTERNALS.
   except queue-only stops (R-HCKBW) atomically with the liveness and work check. Release the block on refusal or failure
   before the reap completes. After the reap keep it until the exit is observed. With `refuse_if_tabs_open`, uncertainty
   about even a hidden tab refuses (R-EQ4P1 limit in detail). A matched failed run still requires Delete's guarded host
-  checks under the request's tab coverage (R-FECXS, R-JTD92). Only the app's single-session override can bypass a failed
-  run the supervisor cannot identify (R-9BG71).
+  checks under the request's tab coverage (R-FECXS, R-JTD92). Only a single session's Delete in the app can ask to
+  override a failed-run refusal (R-9BG71).
 - R-2ABHP: Agent-approved Stop is otherwise unrestricted, but every Stop refuses an unconfirmed launch with no main
   terminal (`terminal_less_launch_may_be_live`).
 - R-EY962: Stop guards require compatible peers. Protocol 70 gates the tab and ended-agent flags, protocol 104 gates
@@ -543,15 +543,15 @@ Delete refusing (R-M9NRD). Even where unconditional Delete could end a known pro
 Delete requiring no open tabs can keep refusing while a recorded host is unreadable (R-JTD92, R-9BG71). This includes a
 main placeholder after a supervisor restart. Retrying with the same evidence still cannot rule out a tab. A warning
 covering the tabs suffices for a verified frozen tab even after a supervisor restart, but a hidden tab whose adopted
-host may still run can still block a guarded Delete (R-FECXS). A direct agent's Error whose failed run cannot be
-identified, while the listing does not show its agent ended, also keeps these actions and an environment session's
-Delete refusing (R-JGQCF).
+host may still run can still block a guarded Delete (R-FECXS). When the app shows a direct agent's Error without showing
+that the agent ended, an unidentified failed run blocks its Replace, bulk Delete and environment session Delete
+(R-JGQCF).
 
 A recorded agent host no runtime holds that does not answer usefully, though its process is known (a terminal host of
 another launch generation, or another run's agent host of a direct agent), keeps a bulk Delete or an agent's Delete of a
-session outside a disposable environment refusing while the row shows an ended agent or a failed run, since whether a
-run still runs there cannot be told (R-9BG71, R-JTD92); a Replace's deletion of the original is refused the same way. No
-Restart reaches it: a terminal host's Restart leaves an earlier generation's record to Delete
+session outside a disposable environment refusing when the request requires an ended agent or a matching failed run,
+since whether a run still runs there cannot be told (R-9BG71, R-JTD92); a Replace's deletion of the original is refused
+the same way. No Restart reaches it: a terminal host's Restart leaves an earlier generation's record to Delete
 (`crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md`, R-R68CG) and refuses over a later one it cannot
 settle, as a direct agent's Restart refuses that host
 (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-RZ3CE). Only an unconditional Delete ends it
@@ -635,10 +635,11 @@ advances the row's generation and restores that host. An unreadable checkpoint c
 for Delete. Stop refuses with the cause (R-BQ832). If the host has no checkpoint or its tag fails validation, a fresh
 listing can still lack that identity. A guarded Delete from that Error row refuses. If an unconditional Delete could end
 everything in the way, it refuses with `DeleteNeedsUnconditional` and the app asks for unconditional consent for that
-session alone. Stop, Replace, bulk Delete, an agent's Delete and an environment session's Delete stay blocked (R-9BG71).
-A tag that names another session or cannot be read blocks every Delete (R-EEMBV, R-FYA95). An unknown run in the request
-when the supervisor can identify one or the row now shows something else is a plain conflict. A fresh listing can supply
-the right guard.
+session alone. The app's Stop, Replace, bulk Delete and environment session Delete stay blocked (R-9BG71). An agent's
+Delete or Replace never retries with broader consent. Its card describes what it may stop without displaying a
+particular failed run (R-WEFWM, R-2TJWS). A tag that names another session or cannot be read blocks every Delete
+(R-EEMBV, R-FYA95). An unknown run in the request when the supervisor can identify one or the row now shows something
+else is a plain conflict. A fresh listing can supply the right guard.
 
 A retained create refusal without a host, and a recorded launch error whose host the runtime finds gone before adoption
 (R-1PMHJ), have no run to identify; both list `agent_ended` (`crates/farhelm-supervisor/src/service/status/CONTRACT.md`,

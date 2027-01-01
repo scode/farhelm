@@ -7,6 +7,36 @@ removing a cited rule; nothing here is a current rule.
 The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
 where a later entry describes one of those decisions at more length, it repeats the date.
 
+## Replacing another session from the agent CLI
+
+The maintainer confirmed these choices in plan `agent-replace`.
+
+- 2026-12-31 (R-A2HGK, R-1SZ6C, R-CH25D, R-2YMN1) R-A2HGK succeeds R-RAFEN. An agent can switch another session to a
+  different agent in the same checkout. Replacing itself would still kill the request mid-flight. In a sandbox or
+  container it can replace only a neighbour in that environment. An agent outside cannot replace one inside.
+- 2026-12-31 (R-2TJWS, R-RS4TZ, R-6QGPK, R-050NV, R-PSRNR, R-8C1PK, R-H87KX, R-A2A3P) One request and one card per
+  session, even when switching several agents. The card covers both the launch and what deletion could stop or lose.
+  Both existing command permissions cover Replace within their usual limits, even for a session whose last status is
+  unreliable. Neither waives the YOLO rule or approval of an agent-chosen prefix. Check what the user allowed before
+  starting and again at removal.
+- 2026-12-31 (R-NSDWM, R-KWDGS, R-TFNEP) Launch flags describe the whole new launch. An agent must be able to specify
+  permissions, including YOLO, because the new agent's default can be weaker or stronger than the old choice. The manual
+  tells the agent to ask when the user hasn't specified permissions. A YOLO refusal leaves the choice with the user.
+- 2026-12-31 (R-FEC0R, R-QK6P5, R-JRBR8, R-ZASES) Even a copied launch follows current workspace trust, like an agent's
+  Clone. Pin every launch to the recorded folder and refuse a changed destination before asking. Without a recorded
+  directory, use the current one and make no promise about keeping a checkout.
+- 2026-12-31 (R-9H18Q, R-WP6AH, R-0HQSX, R-DEXZZ) An agent's card warns about unsent draft or recovery text in this
+  window. The maintainer accepted that the editor stays usable, so a later edit can be lost. A host permission can skip
+  the card entirely, losing text and, with `--stop-if-running`, closing open tabs without a question.
+- 2026-12-31 (R-WPQ75, R-T99SW, R-H7K1G, R-V4P1S) An agent replacing the open session counts as a deletion elsewhere.
+  The ordinary automatic choice usually opens the previously visited session. Only a Replace started in the app selects
+  the replacement directly.
+- 2026-12-31 (R-YMJV2, R-5ET5A, R-CP3RF, R-3SVK0, R-BBMQG, R-W9SPS) A partial result names both full IDs first for the
+  agent, so it can check or delete the original instead of starting a third session. When both remain or may remain,
+  tell the user too, by name in the notices bell. Even a timely reply can go unheard.
+
+retired: R-RAFEN
+
 ## Claude (Farhelm) in the home folder
 
 - 2026-12-31 (R-83Q6H, R-A6JEC) The maintainer chose to let Claude (Farhelm) start in home and the folders above it. The

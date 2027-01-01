@@ -1245,9 +1245,8 @@ fn agent_run_against_frame(
     let temp = farhelm_teststate::tempdir().unwrap();
     let socket = temp.path().join("supervisor.sock");
     let (done, thread) = mock_supervisor_frames(&socket, SESSION, reply);
-    // These transport tests require an admitted request. Stop names its
-    // fixture target explicitly; omission refusal has separate parser tests.
-    let args = if matches!(verb, "stop" | "delete") {
+    // Get past the parser so the mock sees an actual request.
+    let args = if matches!(verb, "stop" | "delete" | "replace") {
         vec![verb, "--session", "target-session"]
     } else {
         vec![verb]
@@ -1656,17 +1655,17 @@ fn rename_sends_the_title_and_named_target_and_prints_the_confirmation() {
     assert!(output.stderr.is_empty());
 }
 
-/// Spec: `farhelm agent stop` and `delete` refuse an omitted `--session` before opening
+/// Stop, Delete and Replace refuse an omitted --session before opening
 /// the supervisor socket.
 ///
 /// This keeps the command-line boundary from spelling the old implicit-self
 /// request at all. The wire and authority tests separately prove that an old
 /// client cannot bypass this check by sending an omitted-target request.
 #[farhelm_testtrace::test]
-fn stop_and_delete_without_a_session_are_refused_before_anything_is_sent() {
+fn stop_delete_and_replace_need_an_explicit_session() {
     let temp = farhelm_teststate::tempdir().unwrap();
     let socket = temp.path().join("supervisor.sock");
-    for verb in ["stop", "delete"] {
+    for verb in ["stop", "delete", "replace"] {
         let output = output_with_timeout(agent_command_with_args(&socket, &[verb]));
         assert_eq!(output.status.code(), Some(2), "clap's usage-error status");
         assert!(output.stdout.is_empty());
@@ -1734,6 +1733,138 @@ fn delete_transmits_consent_reports_notices_and_keeps_lost_outcomes_unknown() {
     assert!(lost.stdout.is_empty());
     assert!(String::from_utf8(lost.stderr).unwrap().contains("outcome"));
 }
+
+/// A caller can capture the new ID directly. Keep both IDs and the title
+/// together on stderr even when the title or a cleanup warning spans lines.
+#[farhelm_testtrace::test]
+fn replace_reports_the_new_id_and_cleanup() {
+    let temp = farhelm_teststate::tempdir().unwrap();
+    let socket = temp.path().join("supervisor.sock");
+    let (done, thread) = mock_supervisor(&socket, |request| {
+        let ControlMsg::AgentRequest {
+            req_id,
+            request:
+                AgentVerb::Replace {
+                    session_id,
+                    stop_if_running,
+                    templates,
+                    edits,
+                },
+            ..
+        } = request
+        else {
+            panic!("expected Replace, got {request:?}");
+        };
+        assert_eq!(session_id, Some(format!("{OTHER_ENTRY}:old")));
+        assert!(stop_if_running);
+        assert_eq!(templates, ["base", "work"]);
+        assert_eq!(edits.agent, Some(farhelm_proto::LaunchHarness::Claude));
+        assert_eq!(
+            edits.permissions,
+            Some(Some(farhelm_proto::LaunchPermission::Yolo))
+        );
+        assert_eq!(edits.model, Some(Some("opus".into())));
+        assert_eq!(edits.effort.flatten().unwrap().as_cli_arg(), "low");
+        assert_eq!(edits.name.as_deref(), Some("review"));
+        assert_eq!(edits.prompt.as_deref(), Some("start"));
+        assert_eq!(edits.destination, None);
+        Some(ControlMsg::AgentResponse {
+            req_id,
+            outcome: AgentOutcome::Ok {
+                reply: AgentReply::Replaced {
+                    session: AgentSession {
+                        id: format!("{OTHER_ENTRY}:new"),
+                        host_id: OTHER_ENTRY.into(),
+                        host: Some("builder".into()),
+                        title: "a\n\"b\"".into(),
+                        cwd: "/work".into(),
+                        agent: "claude".into(),
+                        status: String::new(),
+                        current: false,
+                        restart_offer: Default::default(),
+                        stale: false,
+                    },
+                    outcome: farhelm_proto::SessionDeleteOutcome {
+                        notice: Some("cleanup\nwarning".into()),
+                        ..Default::default()
+                    },
+                },
+            },
+        })
+    });
+    let output = output_with_timeout(agent_command_with_args(
+        &socket,
+        &[
+            "replace",
+            "--session",
+            &format!("{OTHER_ENTRY}:old"),
+            "--stop-if-running",
+            "--template",
+            "base",
+            "--template",
+            "work",
+            "--agent",
+            "claude",
+            "--model",
+            "opus",
+            "--effort",
+            "low",
+            "--permissions",
+            "yolo",
+            "--title",
+            "review",
+            "--prompt",
+            "start",
+        ],
+    ));
+    finish_server(done, thread);
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("{OTHER_ENTRY}:new\n")
+    );
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        format!(
+            "replaced {OTHER_ENTRY}:old with {OTHER_ENTRY}:new \"a\\n\\\"b\\\"\"\ncleanup\\nwarning\n"
+        )
+    );
+}
+
+/// The old session can look unchanged after a successful launch. A disconnect
+/// and an unrelated success reply both need the same check before any retry.
+/// A template can rename the replacement even without an explicit title, and
+/// a session started through a symlink gets one listed under another folder.
+#[farhelm_testtrace::test]
+fn lost_replace_reply_calls_for_a_second_session_check() {
+    for output in [
+        agent_run_against("replace", |_| None),
+        agent_run_against("replace", |request| {
+            Some(ControlMsg::AgentResponse {
+                req_id: asked_req_id(&request),
+                outcome: AgentOutcome::Ok {
+                    reply: AgentReply::Deleted {
+                        outcome: Default::default(),
+                    },
+                },
+            })
+        }),
+    ] {
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8(output.stderr).unwrap();
+        for needed in [
+            "outcome is unknown",
+            "farhelm agent sessions",
+            "second session with the same title and folder",
+            "look for the new title in that folder",
+            "folder is listed by its real path",
+        ] {
+            assert!(error.contains(needed), "{error}");
+        }
+    }
+}
+
 /// Spec: a rename confirmation is sanitized through the SAME cell-escaping
 /// the listing tables use — R-GAA80's contract for every dynamic cell
 /// this CLI ever prints, extended here to the lifecycle confirmations —
@@ -2021,6 +2152,7 @@ fn instructions_print_every_verb_without_a_session() {
         "rename",
         "stop",
         "delete",
+        "replace",
         "create",
         "clone",
         "instructions",

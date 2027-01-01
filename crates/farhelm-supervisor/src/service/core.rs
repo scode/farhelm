@@ -679,6 +679,12 @@ struct SimulatedCrash;
 #[error("{0}")]
 struct RetainedCreateRefusal(String);
 
+/// The launch failed but published a session the helm must account for.
+/// It may still be launching, or kept only for Delete to retry cleanup.
+#[derive(Debug, thiserror::Error)]
+#[error("kept replacement session {0}")]
+pub(super) struct RetainedReplacement(pub(super) String);
+
 /// A simulated crash at one of [`CreateStage`]'s boundaries in
 /// `create_session`.
 ///
@@ -10829,29 +10835,39 @@ impl Supervisor {
         // Recovery callers share this gate with direct creates. An accepted
         // old reservation is no longer authority to launch the retired model.
         require_active_launch(&inputs.launch)?;
-        // `~` expansion lives at the head of `validate_create`, and its
-        // reach is exactly validation's reach: a replay answers from the
-        // reservation without expanding anything (expansion reads
-        // supervisor state — the resolved home — which a settled intent
-        // must not re-consult), a retry with its row intact relaunches
-        // from the row's already-expanded cwd (`validate_retry`), and a
-        // refused expansion is a validation refusal recorded against the
-        // intent key like any other. The intent-key FINGERPRINT is
-        // computed by the handler from the request as sent, never from
-        // what validation expands it to: a client retrying "~" produces the
-        // same fingerprint both times, which is all idempotency needs. (An
-        // agent's create goes further and is fingerprinted by the helm's
-        // digest of the agent's request, before any resolution at all.)
+        // Only validate_create expands `~`. Replays answer from the
+        // reservation and retries use the row's expanded cwd, so neither
+        // depends on today's home. The fingerprint binds the request as
+        // sent, including when expansion itself was refused.
         let fresh = inputs.github_checkout.is_some();
         let Some(claim) = claim else {
+            let agent = matches!(replace, Some(ReplaceSource::Agent(_)));
             self.check_create_launch(replace).await?;
             let request = self
                 .validate_create(inputs)
                 .await
                 .map_err(|error| classify_unallocated_checkout_conflict(error, fresh))?;
-            return self
-                .launch_session(request, Reserved::Unkeyed(new_session_identity()), &guards)
+            // The helm already resolved the alias (R-FEC0R). A component
+            // of the pinned path may itself have become a symlink since.
+            if agent && request.canonical_cwd.as_deref() != Some(request.cwd.as_str()) {
+                return Err(RequestError::new(
+                    ErrorKind::Conflict,
+                    "No replacement was started. The approved folder now points elsewhere. Check the original session's folder.",
+                ).into());
+            }
+            let identity = new_session_identity();
+            let replacement = agent.then(|| identity.session_id.clone());
+            let result = self
+                .launch_session(request, Reserved::Unkeyed(identity), &guards)
                 .await;
+            // Both retention paths publish before returning. Directory
+            // admission keeps Delete from removing the evidence meanwhile.
+            return match (result, replacement) {
+                (Err(error), Some(id)) if self.sessions.lock().await.contains_key(&id) => {
+                    Err(error.context(RetainedReplacement(id)))
+                }
+                (result, _) => result,
+            };
         };
         let existing = self
             .store
@@ -11244,20 +11260,10 @@ impl Supervisor {
                 .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
                 .collect(),
         };
-        // The canonical spelling is the
-        // directory's IDENTITY: every restart and keyed retry re-resolves
-        // `cwd` and refuses unless it equals the stored value exactly
-        // (`ensure_cwd_identity`). So a failure here FAILS the create, even
-        // though the directory was just confirmed usable: storing the
-        // literal spelling instead would record an unverified identity, and
-        // a literal that is not already canonical (a symlink component, a
-        // trailing slash, `..`) would make every later restart refuse.
-        // Correlation needs the canonical spelling — but only for an
-        // EXISTING directory, which is the only kind that exists yet. A
-        // fresh checkout's canonical cwd is `None` until the exclusive
-        // mkdir wins and `launch_reserved` records the accepted directory;
-        // persisting a candidate here would claim an identity for a
-        // directory that does not exist.
+        // Restart and keyed retry compare against this identity exactly
+        // (`ensure_cwd_identity`). Falling back to a literal symlink path
+        // would make every restart refuse. A fresh checkout gets its
+        // identity in launch_reserved only after exclusive mkdir wins.
         let canonical_cwd = if destination.is_fresh() {
             None
         } else {

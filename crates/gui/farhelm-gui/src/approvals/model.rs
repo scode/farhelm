@@ -1812,7 +1812,7 @@ pub const FROM_HOST: &str = "Always allow from ";
 /// pieces and between the second and third.
 pub const OWN_HOST_HELP: [&str; 3] = [
     "Let agents on ",
-    " start, stop, restart, rename, and delete sessions on ",
+    " start, stop, restart, rename, replace, and delete sessions on ",
     " without asking. This doesn't cover other hosts or launch templates. Some session actions still need approval.",
 ];
 

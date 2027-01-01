@@ -17,10 +17,13 @@ one-time initial prompt, open saved files, clean up staged downloads and keep tu
 
 **Replace and create plumbing**
 
-- R-QT4W7: Replace reads the source live, copies its launch via `mode_from_source` and uses one `(claim, client)` for
-  create and delete. For a direct Error whose agent is not shown ended, the live read must confirm the displayed failed
-  run before creation, including on a YOLO answer. The same guard goes to the source Delete. If the request names the
-  launch that a YOLO question showed, the live read must match it before creation.
+- R-QT4W7: Replace reads the source live, uses `mode_from_source` for copies and one `(claim, client)` for create and
+  delete. For a direct Error whose agent is not shown ended, the live read must confirm the displayed failed run before
+  creation, including on a YOLO answer. The same guard goes to the source Delete. If the request names the launch that a
+  YOLO question showed, the live read must match it before creation. An agent's Replace checks every copied launch
+  against the live row before creation. It also checks the rest of its guard, and that no agent command is in flight on
+  the source, before creation. It has no displayed failed run, and its card covers stopping whatever runs when
+  `--stop-if-running` was given.
 - R-JA8WQ: Replace accepts the supervisor's `NotFound` on source removal (on every host, R-WBB7X) and, in a
   session-owned environment, reports `Sealed` on create as “being deleted”.
 - R-D3VHJ: UI and agent deletes share the helm's approval denial, teardown and best-effort local cleanup; Replace shares
@@ -85,12 +88,13 @@ than re-routing before the delete.
 For a direct Error whose listing does not show its agent ended, the helm checks the target before creation, including on
 a YOLO answer. If the live read cannot confirm the displayed failed run, the helm refuses the request without creating
 anything. A matching identity says nothing about which processes are alive. A direct Error shown ended carries the
-ordinary ended-agent guard: a single Replace checks it only at the source Delete (R-2PHC8), while a bulk Replace also
-compares it against the live row before creating (R-T6SEX).
+ordinary ended-agent guard: a single Replace in the app checks it only at the source Delete (R-2PHC8), while a bulk
+Replace also compares it against the live row before creating (R-T6SEX).
 
 The answers to Replace's YOLO question that approve the copied launch send that launch as `expected_launch` (R-WCVME).
-If the live source's launch differs, the helm refuses with `Conflict` and creates nothing. A request without it, such as
-a Replace that no question preceded, copies whatever the live read finds.
+If the live source's launch differs, the helm refuses with `Conflict` and creates nothing. A plain Replace in the app
+that no question preceded copies whatever the live read finds. An agent's Replace that copies the launch always checks
+that it still matches the live row (R-43TD4).
 
 The run can still change during creation. The same guard goes to the source Delete (R-399SH), where the supervisor
 checks the run again and enforces any liveness conditions. If it refuses teardown, the replacement already exists and
@@ -98,6 +102,7 @@ the helm reports both sessions (R-SBZ3E, R-2PHC8, R-WBB7X).
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::replace_of_an_agent_launch_copies_its_stored_launch,
 test:crates/farhelm-helm/src/sessions_tests.rs::replace_refuses_a_changed_failed_run_before_creating,
+test:crates/farhelm-helm/src/sessions_tests.rs::agent_replace_keeps_the_guard_and_saves_only_relevant_notices,
 test:crates/farhelm-helm/src/sessions_tests.rs::plain_replace_of_a_legacy_session_is_refused_with_its_remedy,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_yolo_answer_for_another_launch_replaces_nothing, review
 

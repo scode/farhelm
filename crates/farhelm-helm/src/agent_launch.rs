@@ -1,5 +1,5 @@
-//! Turning an agent's create request into a launch (R-HVVWM,
-//! R-64YSH): the templates `farhelm agent create` and `farhelm spawn` name,
+//! Turning an agent's launch choices into a launch (R-HVVWM,
+//! R-64YSH): the templates `farhelm agent create`, `farhelm agent replace` and `farhelm spawn` name,
 //! then their flags, applied to an empty launcher exactly as the GUI applies
 //! templates, and the result validated like a GUI launch.
 //!
@@ -18,7 +18,8 @@
 //! Which host the session lands on is decided by the caller
 //! (`agent_requests::create_for_agent`), because it is the one that knows
 //! whether this is a spawn and how a `--host` name resolves; this module
-//! reports only the host identity a template named.
+//! reports only the host identity a template named. Replace checks each
+//! template against its source before the fold can overwrite a destination.
 
 use farhelm_proto::custom_agents::CustomAgent;
 use farhelm_proto::launcher::{

@@ -85,7 +85,7 @@
 //!
 //! # Acting verbs wait for the user first
 //!
-//! Every verb that changes something (rename, stop, restart, delete, prompt, create, clone,
+//! Every verb that changes something (rename, stop, restart, replace, delete, prompt, create, clone,
 //! `farhelm spawn` through create, the template writes, and the host add, edit and
 //! remove) is carried out only once the user has
 //! approved it on a card in the GUI, or the requesting host's "run farhelm
@@ -115,8 +115,8 @@
 //! computable: the connection a request arrived on says which row asked, and
 //! a confined supervisor cannot claim to be another row. Inside its scope a
 //! confined agent gets the ordinary rules, cards included, under its
-//! environment host's own settings. Deleting another session in its
-//! environment is session-only, because the asker is still there.
+//! environment host's own settings. Deleting or replacing another session
+//! keeps the environment, because the asker is still there.
 //!
 //! # What this side does NOT verify, and why that is deliberate
 //!
@@ -674,6 +674,9 @@ impl AgentRequestHandler for HelmAgentRequests {
                     Err(refused) => Err(refused),
                 }
             }
+            ParsedAgentVerb::Replace(request) => {
+                agent_replace(&state, origin, scope, session_id, request).await
+            }
             ParsedAgentVerb::Delete {
                 session_id: target,
                 stop_if_running,
@@ -695,7 +698,7 @@ impl AgentRequestHandler for HelmAgentRequests {
                 // environment. A confined origin's own targets were already
                 // held to its environment, where deletion is session-only.
                 if scope == AgentScope::Fleet
-                    && let Err(error) = refuse_sandbox_target(&state, target.host).await
+                    && let Err(error) = refuse_sandbox_target(&state, target.host, "delete").await
                 {
                     return outcome_of(Err(error), mutating);
                 }
@@ -959,7 +962,7 @@ fn outcome_of(reply: anyhow::Result<AgentReply>, mutating: bool) -> AgentOutcome
 /// The helm sits in the middle of two hops, and this is the far one: the
 /// asking session's supervisor forwarded the verb up to the helm, and the
 /// helm routed it down to the supervisor that owns the target session. A
-/// MUTATION — `Rename`/`Stop`/`Restart`, or a `Create`/`Clone` — that
+/// MUTATION (for example a `Stop` or a `Create`) that
 /// reached THAT supervisor and lost only its reply is the same
 /// delivered-outcome-unknown ending the near hop already speaks about
 /// (`service::agent_relay::connection_lost_after_queueing`) — and it used to
@@ -1012,6 +1015,8 @@ fn outcome_of(reply: anyhow::Result<AgentReply>, mutating: bool) -> AgentOutcome
 /// overriding `mutating` — which is also why the marker is attached where
 /// the read is issued rather than inferred here: only the caller knows which
 /// of its requests had nothing at stake.
+/// Replace handles missing mutation replies in the shared operation, where
+/// the helm knows whether the new session already has an ID (R-5ET5A).
 ///
 /// The message keeps the whole chain (`{error:#}`) rather than a sentence
 /// of its own, because the context above the transport error names which
@@ -1181,6 +1186,7 @@ enum ParsedAgentVerb {
         session_id: NonEmptyString,
         stop_if_running: bool,
     },
+    Replace(ReplaceRequest),
     Restart {
         session_id: NonEmptyString,
         stop_if_running: bool,
@@ -1358,6 +1364,7 @@ impl ParsedAgentVerb {
             | Self::Stop { .. }
             | Self::Prompt { .. }
             | Self::Delete { .. }
+            | Self::Replace(_)
             | Self::Restart { .. }
             | Self::Create { .. } => false,
             // Not restricted by the environment, on purpose: the launch choices are the helm's own (R-6FCWV), and
@@ -1441,6 +1448,17 @@ impl ParsedAgentVerb {
             AgentVerb::Stop { session_id } => Self::Stop {
                 session_id: NonEmptyString::required(session_id, "--session")?,
             },
+            AgentVerb::Replace {
+                session_id,
+                stop_if_running,
+                templates,
+                edits,
+            } => Self::Replace(ReplaceRequest {
+                session_id: NonEmptyString::required(session_id, "--session")?,
+                stop_if_running,
+                templates,
+                edits,
+            }),
             AgentVerb::Delete {
                 session_id,
                 stop_if_running,
@@ -1869,18 +1887,18 @@ async fn resolve_host(
     }
 }
 
-/// Destroying a disposable environment stays a deliberate user action, even
-/// when an agent on an ordinary host names one of its sessions by full ID.
+/// Agents on ordinary hosts cannot remove an environment's sessions, even
+/// when they know a session's full ID.
 /// This preflight also works while that environment's supervisor is
 /// suspended.
-async fn refuse_sandbox_target(state: &AppState, host: HostId) -> anyhow::Result<()> {
+async fn refuse_sandbox_target(state: &AppState, host: HostId, verb: &str) -> anyhow::Result<()> {
     if crate::hosts::registry_row(state, host)
         .await?
         .is_session_owned()
     {
         return Err(anyhow::Error::new(crate::SupervisorError::helm(
             ErrorKind::Unauthorized,
-            "Only the user can delete a sandbox or container session in Farhelm".to_string(),
+            format!("Only the user can {verb} a sandbox or container session in Farhelm"),
         )));
     }
     Ok(())
@@ -2257,6 +2275,7 @@ async fn create_for_agent(
                 resolved.host,
                 &launch,
                 resolved.resolution.agent_wrapper_supplied,
+                false,
             )
             .await?;
             // Resolve trust before the card. The same launch is carried through
@@ -2321,7 +2340,7 @@ async fn create_for_agent(
         origin,
         asking_session,
         LaunchApproval {
-            verb,
+            verb: LaunchCard::Start(verb),
             prompt: resolved.resolution.prompt.clone(),
             host: resolved.host,
             source_on_origin_host: true,
@@ -2456,6 +2475,7 @@ async fn create_checkout_for_agent(
         claim.host,
         resolution.launch.as_launch(),
         resolution.agent_wrapper_supplied,
+        false,
     )
     .await?;
     // Unkeyed requests never reconcile; their identity still has to satisfy
@@ -2492,6 +2512,7 @@ async fn create_checkout_for_agent(
                 claim.host,
                 &recovery.launch,
                 recovery.agent_wrapper_supplied,
+                false,
             )
             .await?;
             if !wrapper_approved
@@ -2502,7 +2523,7 @@ async fn create_checkout_for_agent(
                     origin,
                     asking_session,
                     LaunchApproval {
-                        verb: LaunchVerb::Create,
+                        verb: LaunchCard::Start(LaunchVerb::Create),
                         prompt: recovery.prompt.clone(),
                         host: claim.host,
                         source_on_origin_host: true,
@@ -2526,6 +2547,7 @@ async fn create_checkout_for_agent(
                 &recovery.launch,
                 recovery.agent_wrapper_supplied,
                 wrapper_approved,
+                false,
             )
             .await?;
             // Reconciliation can start the agent without going through
@@ -2576,7 +2598,7 @@ async fn create_checkout_for_agent(
         origin,
         asking_session,
         LaunchApproval {
-            verb: LaunchVerb::Create,
+            verb: LaunchCard::Start(LaunchVerb::Create),
             prompt: resolution.prompt.clone(),
             host: claim.host,
             source_on_origin_host: true,
@@ -2807,6 +2829,20 @@ fn inherited_spawn_resolution(
     })
 }
 
+/// Replace needs one answer covering the launch and the removal. Carry
+/// the latter's facts together so the shared gate cannot show a Create card
+/// and then act on the assumption that the removal got consent too.
+#[derive(Clone)]
+enum LaunchCard {
+    Start(LaunchVerb),
+    Replace {
+        target: ApprovalSession,
+        guard: farhelm_proto::DeleteGuard,
+        managed_checkout: Option<bool>,
+        resumable: bool,
+    },
+}
+
 /// The resolved launch and its context for the approval card and YOLO rule.
 /// A named start travels separately so the guard checks the reusable command
 /// while the card shows exactly what this invocation runs.
@@ -2814,7 +2850,7 @@ fn inherited_spawn_resolution(
 struct LaunchApproval {
     /// The exact message this card approves, separate from reusable commands.
     prompt: Option<String>,
-    verb: LaunchVerb,
+    verb: LaunchCard,
     host: HostId,
     /// Every source stays on the origin too. Creates have no source; clone
     /// resolves its source host separately from its destination before asking.
@@ -2898,12 +2934,14 @@ async fn approve_launch(
     let target_before = composition_incarnation
         .or_else(|| state.manager.status(host).map(|status| status.incarnation));
     check_card_launch(state, approval.host, &approval.launch).await?;
+    let replacing = matches!(approval.verb, LaunchCard::Replace { .. });
     let wrapper_card = matches!(
         crate::yolo_guard::check_agent_wrapper(
             state,
             approval.host,
             &approval.launch,
             approval.agent_wrapper_supplied,
+            replacing,
         )
         .await?,
         crate::yolo_guard::AgentVerdict::ApprovalRequired
@@ -2940,6 +2978,7 @@ async fn approve_launch(
             &launch,
             agent_wrapper_supplied,
             wrapper_card,
+            replacing,
         )
         .await
     };
@@ -3018,6 +3057,28 @@ impl LaunchApproval {
             source,
             ..
         } = self;
+        let verb = match verb {
+            LaunchCard::Start(verb) => verb,
+            LaunchCard::Replace {
+                target,
+                guard,
+                managed_checkout,
+                resumable,
+            } => {
+                return ApprovalAction::Replace {
+                    target,
+                    guard,
+                    managed_checkout,
+                    resumable,
+                    host_name,
+                    cwd,
+                    title,
+                    launch: approved_launch,
+                    prompt,
+                    agent_wrapper: wrapper_card,
+                };
+            }
+        };
         if let Some(named) = named_start {
             // Only the card gets the one-time argv in its launch. The supervisor
             // gets the reusable launch and the named start separately. A direct
@@ -3180,6 +3241,272 @@ async fn describe_stop_target(
     crate::approvals::describe_session_with_info(state, target, entry_uuid, info.as_ref()).await
 }
 
+/// Replacing a session has no independent destination. Even a template's
+/// placement is only an assertion about the session this ID resolves to.
+#[derive(Debug)]
+struct ReplaceRequest {
+    session_id: NonEmptyString,
+    stop_if_running: bool,
+    templates: Vec<String>,
+    edits: farhelm_proto::launcher::TemplateFields,
+}
+
+/// Use one live reading for the card, its guard and any launch being
+/// copied. The connection that vouched for it also resolves the folder.
+/// Keeping that claim through the operation prevents a reconnect from
+/// moving either half of the approved replacement to a different host.
+async fn agent_replace(
+    state: &AppState,
+    origin: AgentOrigin,
+    scope: AgentScope,
+    asking: &str,
+    request: ReplaceRequest,
+) -> anyhow::Result<AgentReply> {
+    let target = resolve_scoped_target(
+        scope,
+        state,
+        origin,
+        request.session_id.into_string(),
+        asking,
+        "replace",
+    )
+    .await?;
+    if target == SessionKey::new(origin.host, asking) {
+        return Err(crate::sessions::invalid_request(
+            farhelm_proto::AGENT_REPLACE_SELF_REFUSAL.into(),
+        ));
+    }
+    if scope == AgentScope::Fleet {
+        refuse_sandbox_target(state, target.host, "replace").await?;
+    }
+    let (claim, client) = crate::sessions::route_session(state, &target).await?;
+    let shown = crate::manager::drain_sessions(&client, claim.host)
+        .await
+        .context(ReadOnlyPhase("reading the session to replace"))?
+        .sessions
+        .into_iter()
+        .map(crate::store::CachedRow::into_info)
+        .find(|info| info.id == target.session_id)
+        .ok_or_else(|| {
+            crate::SupervisorError::helm(
+                ErrorKind::NotFound,
+                "The host no longer lists the session to replace. Check farhelm agent sessions."
+                    .into(),
+            )
+        })?;
+    crate::sessions::refuse_retired_source(&shown)?;
+    let guard = agent_delete_guard(&shown, request.stop_if_running)
+        .map_err(|message| crate::SupervisorError::helm(ErrorKind::Conflict, message))?;
+    let mut replacement = resolve_replacement(
+        state,
+        &claim,
+        &client,
+        &shown,
+        &request.templates,
+        request.edits,
+    )
+    .await?;
+    let described = crate::approvals::describe_session_with_info(
+        state,
+        &target,
+        &claim.entry_uuid,
+        Some(&shown),
+    )
+    .await;
+    let host_name = described
+        .host_name
+        .clone()
+        .context("cannot identify the replacement host")?;
+    let approval = approve_launch(
+        state,
+        origin,
+        asking,
+        LaunchApproval {
+            verb: LaunchCard::Replace {
+                target: described,
+                guard,
+                managed_checkout: match (&shown.working_copy, &shown.canonical_cwd) {
+                    (None, _) => Some(false),
+                    (Some(_), None) => None,
+                    (Some(_), Some(_)) => Some(true),
+                },
+                resumable: shown.restart_offer.can_restart(),
+            },
+            prompt: replacement.prompt.clone(),
+            host: claim.host,
+            source_on_origin_host: claim.host == origin.host,
+            host_name,
+            cwd: replacement.cwd.clone(),
+            repo: None,
+            title: replacement.title.clone(),
+            launch: replacement.launch.as_launch().clone(),
+            agent_wrapper_supplied: replacement.agent_wrapper_supplied,
+            source: None,
+        },
+        Some(claim.incarnation),
+        None,
+    )
+    .await?;
+    replacement.wrapper_approved = approval.wrapper_approved;
+    // The operation supplies the whole partial-result message, including
+    // the IDs up front. Adding context here could push them past the CLI cut.
+    let replaced = crate::sessions::replace_for_agent(state, &target, guard, replacement)
+        .await
+        .map_err(final_delete_refusal)?;
+    Ok(AgentReply::Replaced {
+        session: agent_row_of_mutation(state, &claim, replaced.session, origin.host, asking),
+        outcome: replaced.outcome,
+    })
+}
+
+/// A title and first message alone still copy the saved launch. For a
+/// described launch the ordinary create resolver starts with an empty
+/// draft, so omitted settings can't inherit choices from the old session.
+async fn resolve_replacement(
+    state: &AppState,
+    claim: &crate::manager::SessionClaim,
+    client: &crate::SupervisorClient,
+    shown: &farhelm_proto::SessionInfo,
+    names: &[String],
+    mut edits: farhelm_proto::launcher::TemplateFields,
+) -> anyhow::Result<crate::sessions::AgentReplacement> {
+    use farhelm_proto::launcher::{TemplateDestination, TemplateFields};
+    let copy = names.is_empty()
+        && edits
+            == TemplateFields {
+                name: edits.name.clone(),
+                prompt: edits.prompt.clone(),
+                ..Default::default()
+            };
+    let (launch, agent_wrapper_supplied, title, prompt) = if copy {
+        let launch = crate::sessions::mode_from_source(
+            shown,
+            "run farhelm agent replace with launch flags such as --agent and --permissions, or with --template",
+        )?;
+        launch
+            .validate_initial_prompt(edits.prompt.as_deref(), false)
+            .map_err(crate::sessions::invalid_request)?;
+        let wrapped = launch
+            .agent_selection()
+            .is_some_and(|s| s.wrapper_prefix.is_some());
+        (launch, wrapped, edits.name, edits.prompt)
+    } else {
+        let stored = state.store.launch_templates().await?;
+        check_replacement_destination(claim, &shown.cwd, &stored, names, &edits)?;
+        edits.destination = Some(TemplateDestination::Folder(shown.cwd.clone()));
+        let resolved = crate::agent_launch::resolve(
+            &stored,
+            names,
+            &edits,
+            claim.identity.as_slice(),
+            &state.store.custom_agents().await?,
+            false,
+            false,
+        )?;
+        (
+            resolved.launch,
+            resolved.agent_wrapper_supplied,
+            resolved.title,
+            resolved.prompt,
+        )
+    };
+    // Trust normalization can erase a mismatch between a copied command
+    // and the selection the supervisor claims produced it (R-6HYAQ).
+    crate::yolo_guard::check_agent_wrapper(
+        state,
+        claim.host,
+        &launch,
+        agent_wrapper_supplied,
+        true,
+    )
+    .await?;
+    let launch = normalize_launch_workspace_trust(
+        state,
+        launch,
+        TrustDestination::for_host(claim.is_session_owned),
+    )
+    .await?;
+    // Even a shell needs this check. A replacement in another checkout
+    // would make the card's explanation of what happens to the old one false.
+    let cwd =
+        crate::sessions::within_host_read_bound(client.canonical_launch_directory(&shown.cwd))
+            .await
+            .context(ReadOnlyPhase(
+                "checking the replacement folder for approval",
+            ))?;
+    if shown
+        .canonical_cwd
+        .as_ref()
+        .is_some_and(|saved| saved != &cwd)
+    {
+        return Err(crate::SupervisorError::helm(
+            ErrorKind::Conflict,
+            "The session's folder now points somewhere else. Nothing was started. Restore the original folder before replacing the session.".into(),
+        ).into());
+    }
+    Ok(crate::sessions::AgentReplacement {
+        launch,
+        expected_launch: copy.then(|| shown.launch.clone()),
+        source_title: shown.title.clone(),
+        entry_uuid: claim.entry_uuid.clone(),
+        title: Some(title.unwrap_or_else(|| shown.title.clone())),
+        prompt,
+        cwd,
+        target_incarnation: claim.incarnation,
+        agent_wrapper_supplied,
+        wrapper_approved: false,
+    })
+}
+
+/// Check every named template against the source before the normal fold
+/// can overwrite a forbidden placement. Use the same catalog snapshot for
+/// both checks and composition, even across concurrent template edits.
+fn check_replacement_destination(
+    claim: &crate::manager::SessionClaim,
+    cwd: &str,
+    stored: &[farhelm_proto::launcher::LaunchTemplate],
+    names: &[String],
+    edits: &farhelm_proto::launcher::TemplateFields,
+) -> anyhow::Result<()> {
+    use farhelm_proto::launcher::{TemplateDestination, TemplateFields};
+    let places =
+        |fields: &TemplateFields| fields.host.is_some() || fields.launch_target().is_some();
+    let selected = stored
+        .iter()
+        .filter(|template| names.contains(&template.name));
+    if claim.is_session_owned && (places(edits) || selected.clone().any(|t| places(&t.fields))) {
+        return Err(environment_scope_refusal());
+    }
+    if places(edits) || edits.destination.is_some() || edits.container.is_some() {
+        return Err(crate::sessions::invalid_request(
+            "farhelm agent replace takes no destination flags.".into(),
+        ));
+    }
+    for template in selected {
+        let fields = &template.fields;
+        let moved = match &fields.destination {
+            Some(TemplateDestination::Folder(path)) => {
+                path.trim_end_matches('/') != cwd.trim_end_matches('/')
+            }
+            Some(TemplateDestination::Github(_)) => true,
+            None => false,
+        };
+        if moved
+            || fields.launch_target().is_some()
+            || fields
+                .host
+                .as_ref()
+                .is_some_and(|host| Some(host) != claim.identity.as_ref())
+        {
+            return Err(crate::sessions::invalid_request(format!(
+                "Template {:?} names another host or folder, or spells this session's folder differently from farhelm agent sessions. Omit this --template flag and give its other choices as launch flags. farhelm agent replace keeps the existing host and folder and cannot request a new managed checkout, sandbox or container.",
+                template.name
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Bind an approved deletion to one target snapshot. The supervisor checks
 /// this guard again under its lifecycle claim; a restarted agent or new tab
 /// cannot gain destructive consent while the approval card waits.
@@ -3239,20 +3566,7 @@ async fn agent_delete(
                 .await
         }
     }
-    .map_err(|error| {
-        // An agent's card is the full extent of its consent. The two
-        // refusals that can ask the user for more in the app are final
-        // conflicts here. Keep the supervisor's explanation verbatim.
-        match crate::error_kind(&error) {
-            ErrorKind::DeleteNeedsUnconditional | ErrorKind::DeleteNeedsForce => {
-                anyhow::Error::new(crate::SupervisorError::helm(
-                    ErrorKind::Conflict,
-                    format!("{error:#}"),
-                ))
-            }
-            _ => error,
-        }
-    })?;
+    .map_err(final_delete_refusal)?;
     // The agent may never relay the warning. Save it for the user, but keep
     // the bell ID and structured paths local to the helm and app. Take paths
     // even when a supervisor sends them without a warning (R-CJASV).
@@ -3275,7 +3589,19 @@ async fn agent_delete(
     Ok(AgentReply::Deleted { outcome })
 }
 
-/// The delete card and dispatch share this guard. Unknown status carries
+/// An agent's Delete or Replace card is the full extent of its consent.
+/// The two refusals that can ask the user for more in the app are final
+/// conflicts here. Keep the supervisor's explanation verbatim.
+fn final_delete_refusal(error: anyhow::Error) -> anyhow::Error {
+    match crate::error_kind(&error) {
+        ErrorKind::DeleteNeedsUnconditional | ErrorKind::DeleteNeedsForce => anyhow::Error::new(
+            crate::SupervisorError::helm(ErrorKind::Conflict, format!("{error:#}")),
+        ),
+        _ => error,
+    }
+}
+
+/// The Delete or Replace card and dispatch share this guard. Unknown status carries
 /// the same consent requirement as a program known to be running, and so
 /// does a directly integrated agent's Error until its listing shows the
 /// agent ended, since until then its process may still run
@@ -3645,6 +3971,7 @@ async fn dispatch_agent_create(
             crate::sessions::CreateSpec {
                 expected_cwd: None,
                 bulk_replace: None,
+                agent_replace: None,
                 prompt: resolution.prompt,
                 named_start: dispatch.named_start,
                 goal_consent: dispatch.goal_consent,
@@ -4902,7 +5229,8 @@ async fn clone_for_agent(
     let agent_wrapper_supplied = mode
         .agent_selection()
         .is_some_and(|selection| selection.wrapper_prefix.is_some());
-    crate::yolo_guard::check_agent_wrapper(state, host, &mode, agent_wrapper_supplied).await?;
+    crate::yolo_guard::check_agent_wrapper(state, host, &mode, agent_wrapper_supplied, false)
+        .await?;
     let mode = normalize_launch_workspace_trust(
         state,
         mode,
@@ -4922,7 +5250,7 @@ async fn clone_for_agent(
         origin,
         asking_session,
         LaunchApproval {
-            verb: LaunchVerb::Clone,
+            verb: LaunchCard::Start(LaunchVerb::Clone),
             prompt: None,
             host,
             source_on_origin_host: source_key.host == origin.host,
@@ -4982,6 +5310,7 @@ async fn clone_for_agent(
                 expected_cwd: None,
                 goal_consent: None,
                 bulk_replace: None,
+                agent_replace: None,
                 prompt: None,
                 named_start: None,
                 cwd,
@@ -6416,7 +6745,7 @@ mod tests {
     }
 
     /// Disabled prompts must refuse even full-self requests before liveness;
-    /// enabled prompts and Delete must reject that pair before any card or I/O.
+    /// enabled prompts, Delete and Replace must reject that pair before any card or I/O.
     #[farhelm_testtrace::test]
     async fn full_self_targets_cannot_enter_delete_or_prompt_request_fences() {
         let (h, local, _) = two_host_fleet().await;
@@ -6440,6 +6769,8 @@ mod tests {
             if message == AGENT_PROMPTS_OFF_REFUSAL)
         );
         for verb in [
+            replace(target.clone(), Default::default()),
+            replace("local-live".into(), Default::default()),
             AgentVerb::Delete {
                 session_id: Some(target.clone()),
                 stop_if_running: true,
@@ -9498,6 +9829,620 @@ mod tests {
                 row.own_sessions_without_asking,
                 answer == "always_allow_own_host"
             );
+        }
+    }
+
+    /// An agent allowed to stop the target can still be blocked by the
+    /// launch or by the supervisor's independent guards on each step.
+    fn replace(target: String, edits: farhelm_proto::launcher::TemplateFields) -> AgentVerb {
+        AgentVerb::Replace {
+            session_id: Some(target),
+            stop_if_running: true,
+            templates: Vec::new(),
+            edits,
+        }
+    }
+
+    /// The listed folder is an alias. Return the path it points to today
+    /// without letting the helm enumerate its contents as part of approval.
+    async fn answer_replacement_folder(peer: &mut crate::rest_harness::FakeSupervisor, path: &str) {
+        use farhelm_proto::ControlMsg;
+        let request = crate::rest_harness::within_reply_bound(peer.recv()).await;
+        let ControlMsg::BrowseDirectory {
+            req_id,
+            cwd,
+            membership_only: true,
+        } = request
+        else {
+            panic!("expected a folder check, got {request:?}");
+        };
+        assert_eq!(cwd, "/alias");
+        peer.send(&ControlMsg::DirectoryListing {
+            req_id,
+            cwd: path.into(),
+            parent: Some("/".into()),
+            children: vec![],
+            truncated: false,
+            invalid_utf8: None,
+            managed_checkout: true,
+        })
+        .await;
+    }
+
+    /// Both requests must use the live card's guard, even when the cached
+    /// target has exited. A copied prefix forces this card despite the host
+    /// grant. The host compares the saved launch without the trust setting
+    /// that the card adds. Changing trust during the wait must not change
+    /// what runs. Describing a shell still pins the folder but needs no
+    /// comparison with the saved launch.
+    #[farhelm_testtrace::test]
+    async fn agent_replace_holds_both_steps_to_the_card() {
+        use crate::rest_harness::{FakeSupervisor, within_reply_bound};
+        use farhelm_proto::{ControlMsg, DeleteGuard, LaunchHarness, launcher::TemplateFields};
+        for copied in [true, false] {
+            let (client, peer) = tokio::io::duplex(64 * 1024);
+            let cached = session_info("source", SessionStatus::Exited { exit_code: Some(0) });
+            let ((h, local), mut peer) = tokio::join!(
+                spliced_local_fleet(client, vec![session("asker", 1), cached]),
+                FakeSupervisor::accept(peer)
+            );
+            let source = SessionInfo {
+                title: "Live source".into(),
+                cwd: "/alias".into(),
+                canonical_cwd: Some("/bound".into()),
+                restart_offer: RestartOffer::Resume,
+                launch: copied_wrapped_claude_launch(),
+                working_copy: Some(farhelm_proto::WorkingCopyInfo {
+                    id: "checkout".into(),
+                    repo: farhelm_proto::parse_github_repo("acme/repo").unwrap(),
+                    canonical_path: "/bound".into(),
+                    origin_session_id: "source".into(),
+                }),
+                ..session("source", 2)
+            };
+            let saved = source.launch.clone();
+            h.fleet.edit(local, |script| script.sessions[1] = source);
+            h.store
+                .set_commands_without_asking(local, copied)
+                .await
+                .unwrap();
+            h.store
+                .set_yolo_without_asking(local, !copied)
+                .await
+                .unwrap();
+            h.store
+                .set_agent_trust(LaunchHarness::Claude, true)
+                .await
+                .unwrap();
+            let edits = if copied {
+                TemplateFields {
+                    name: Some("Replacement".into()),
+                    prompt: Some("Review".into()),
+                    ..Default::default()
+                }
+            } else {
+                TemplateFields {
+                    agent: Some(LaunchHarness::Bash),
+                    ..Default::default()
+                }
+            };
+            let _gui = h.manager.ui_seat().hold();
+            let handler = HelmAgentRequests::for_state(&h.state);
+            let origin = origin_of(&h, local);
+            let verb = replace(full_id(&h, local, "source"), edits);
+            let mut task = tokio::spawn(async move { handler.handle(origin, "asker", verb).await });
+            answer_replacement_folder(&mut peer, "/bound").await;
+            let card = await_card_or_outcome(&h, &mut task).await;
+            let ApprovalAction::Replace {
+                target,
+                guard,
+                managed_checkout: Some(true),
+                resumable: true,
+                cwd,
+                title,
+                launch,
+                prompt,
+                agent_wrapper,
+                ..
+            } = card.action
+            else {
+                panic!("expected the live replacement card")
+            };
+            assert_eq!(target.id, full_id(&h, local, "source"));
+            assert_eq!(target.title.as_deref(), Some("Live source"));
+            assert_eq!(guard, DeleteGuard::Unconditional);
+            assert_eq!(cwd, "/bound");
+            assert_eq!(
+                title.as_deref(),
+                Some(if copied { "Replacement" } else { "Live source" })
+            );
+            assert_eq!(prompt.as_deref(), copied.then_some("Review"));
+            assert_eq!(agent_wrapper, copied);
+            let selection = launch.agent_selection().unwrap();
+            assert_eq!(selection.wrapper_prefix.is_some(), copied);
+            if copied {
+                assert_ne!(saved, launch, "trust must distinguish the two launches");
+                assert_eq!(selection.workspace_trust, Some(true));
+            } else {
+                assert!(selection.harness.is_shell());
+            }
+            h.store
+                .set_agent_trust(LaunchHarness::Claude, false)
+                .await
+                .unwrap();
+            assert_eq!(
+                answer_card(&h, "allow").await,
+                axum::http::StatusCode::NO_CONTENT
+            );
+            let request = within_reply_bound(peer.recv()).await;
+            let ControlMsg::CreateSession {
+                req_id,
+                cwd: pinned,
+                launch: Some(created),
+                prompt: first,
+                title: name,
+                agent_replace: Some(check),
+                bulk_replace: None,
+                ..
+            } = request
+            else {
+                panic!("expected guarded create, got {request:?}")
+            };
+            assert_eq!(check.session_id, "source");
+            assert_eq!(check.guard, guard);
+            assert_eq!(check.expected_launch.as_deref(), copied.then_some(&saved));
+            assert_eq!(pinned, cwd);
+            assert_eq!(created, launch);
+            assert_eq!(first, prompt);
+            assert_eq!(name, title);
+            peer.send(&ControlMsg::SessionCreated {
+                req_id,
+                session: SessionInfo {
+                    launch: created,
+                    cwd,
+                    title: title.unwrap(),
+                    ..session("new", 3)
+                },
+            })
+            .await;
+            let request = within_reply_bound(peer.recv()).await;
+            let ControlMsg::DeleteReplacedSession {
+                req_id,
+                source: removal,
+            } = request
+            else {
+                panic!("expected guarded removal, got {request:?}")
+            };
+            assert_eq!(removal, check);
+            peer.send(&ControlMsg::SessionDeleted {
+                req_id,
+                notice_paths: vec![],
+                notice: None,
+                archived: false,
+            })
+            .await;
+            let outcome = within_reply_bound(task).await.unwrap();
+            assert!(
+                matches!(outcome, AgentOutcome::Ok {
+                reply: AgentReply::Replaced {ref session, ..}
+            } if session.id == full_id(&h, local, "new")),
+                "{outcome:?}"
+            );
+        }
+    }
+
+    /// A retargeted alias cannot move a copied or a newly described launch,
+    /// with or without trust. A pre-binding session can be replaced, but its
+    /// card must not suggest a checkout for an ordinary folder. Deny it and
+    /// require the request to end without a create.
+    #[farhelm_testtrace::test]
+    async fn agent_replace_checks_the_saved_directory_before_approval() {
+        use crate::rest_harness::{FakeSupervisor, within_reply_bound};
+        use farhelm_proto::{LaunchHarness, launcher::TemplateFields};
+        for copied in [true, false] {
+            for trusted in [true, false] {
+                let (client, peer) = tokio::io::duplex(64 * 1024);
+                let mut source = scripted_shell("source", "bash", SessionStatus::Running);
+                source.cwd = "/alias".into();
+                source.canonical_cwd = Some("/bound".into());
+                let mut edits = TemplateFields::default();
+                if copied && trusted {
+                    source.launch = copied_wrapped_claude_launch();
+                } else if !copied {
+                    edits.agent = Some(if trusted {
+                        LaunchHarness::Claude
+                    } else {
+                        LaunchHarness::Bash
+                    });
+                }
+                let ((h, local), mut peer) = tokio::join!(
+                    spliced_local_fleet(client, vec![session("asker", 1), source]),
+                    FakeSupervisor::accept(peer)
+                );
+                h.store
+                    .set_commands_without_asking(local, false)
+                    .await
+                    .unwrap();
+                h.store
+                    .set_agent_trust(LaunchHarness::Claude, trusted)
+                    .await
+                    .unwrap();
+                let _gui = h.manager.ui_seat().hold();
+                for recorded in [true, false] {
+                    if !recorded {
+                        h.fleet
+                            .edit(local, |script| script.sessions[1].canonical_cwd = None);
+                    }
+                    let handler = HelmAgentRequests::for_state(&h.state);
+                    let origin = origin_of(&h, local);
+                    let verb = replace(full_id(&h, local, "source"), edits.clone());
+                    let mut task =
+                        tokio::spawn(async move { handler.handle(origin, "asker", verb).await });
+                    answer_replacement_folder(&mut peer, "/changed").await;
+                    if !recorded {
+                        let card = await_card_or_outcome(&h, &mut task).await;
+                        assert!(matches!(card.action, ApprovalAction::Replace {
+                            cwd, managed_checkout: Some(false), ..
+                        } if cwd == "/changed"));
+                        assert_eq!(
+                            answer_card(&h, "deny").await,
+                            axum::http::StatusCode::NO_CONTENT
+                        );
+                    }
+                    let (kind, message) = refused(within_reply_bound(task).await.unwrap());
+                    if recorded {
+                        assert_eq!(kind, ErrorKind::Conflict);
+                        assert!(message.contains("points somewhere else"), "{message}");
+                    } else {
+                        assert_eq!(kind, ErrorKind::Unauthorized);
+                    }
+                    assert!(h.state.approvals.list().is_empty());
+                }
+            }
+        }
+    }
+
+    /// Equal bare IDs on two hosts are different sessions. Send the
+    /// request over the asking supervisor's actual connection and withdraw
+    /// it while Create is in flight. Even losing that whole connection
+    /// must leave the helm to finish the removal and warn the user about
+    /// the two sessions when it fails.
+    #[farhelm_testtrace::test]
+    async fn agent_replace_of_same_id_elsewhere_outlives_the_asking_connection() {
+        use crate::rest_harness::{FakeSupervisor, within_reply_bound};
+        use farhelm_proto::ControlMsg;
+        use farhelm_proto::notices::{LateAction, LateOutcome, NoticeContent};
+        let (local_client, local_peer) = tokio::io::duplex(64 * 1024);
+        let (remote_client, remote_peer) = tokio::io::duplex(64 * 1024);
+        let source = SessionInfo {
+            cwd: "/alias".into(),
+            title: "Shared checkout".into(),
+            ..session("same-id", 1)
+        };
+        let (builder, remote) = FleetBuilder::new()
+            .await
+            .local(HostScript {
+                identity: Some("identity-local".into()),
+                sessions: vec![source.clone()],
+                peer: Some(local_client),
+                ..HostScript::default()
+            })
+            .await
+            .ssh(
+                "user@builder",
+                HostScript {
+                    identity: Some("identity-remote".into()),
+                    sessions: vec![session("same-id", 2)],
+                    peer: Some(remote_client),
+                    ..HostScript::default()
+                },
+            )
+            .await;
+        let h = builder.start().await;
+        h.manager
+            .set_agent_requests(HelmAgentRequests::for_state(&h.state));
+        let (mut target, mut asker) = tokio::join!(
+            FakeSupervisor::accept(local_peer),
+            FakeSupervisor::accept(remote_peer)
+        );
+        let local = local_id(&h.store).await;
+        h.await_refreshed(local).await;
+        h.await_refreshed(remote).await;
+        h.store.set_yolo_without_asking(local, true).await.unwrap();
+        let _gui = h.manager.ui_seat().hold();
+        let id = full_id(&h, local, "same-id");
+        assert_ne!(id, full_id(&h, remote, "same-id"));
+        asker
+            .send(&ControlMsg::AgentRequest {
+                req_id: 7,
+                session_id: "same-id".into(),
+                request: replace(id.clone(), Default::default()),
+            })
+            .await;
+        answer_replacement_folder(&mut target, "/bound").await;
+        let card = poll_until(
+            || async { h.state.approvals.list().into_iter().next() },
+            || format!("no Replace card for {id}"),
+        )
+        .await;
+        assert!(matches!(card.action, ApprovalAction::Replace {target, ..} if target.id == id));
+        assert_eq!(
+            answer_card(&h, "allow").await,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        let ControlMsg::CreateSession {
+            req_id,
+            agent_replace: Some(check),
+            ..
+        } = within_reply_bound(target.recv()).await
+        else {
+            panic!("expected a guarded create")
+        };
+        assert_eq!(check.session_id, "same-id");
+        // Dropping a test peer alone doesn't close a spliced connection.
+        h.fleet.take_down(remote);
+        h.await_state(remote, |state| state.phase() != "connected")
+            .await;
+        drop(asker);
+        assert!(h.store.notices().await.unwrap().notices.is_empty());
+        let new = SessionInfo {
+            cwd: "/bound".into(),
+            title: source.title.clone(),
+            ..session("new-id", 3)
+        };
+        h.fleet
+            .edit(local, |script| script.sessions.push(new.clone()));
+        target
+            .send(&ControlMsg::SessionCreated {
+                req_id,
+                session: new,
+            })
+            .await;
+        let ControlMsg::DeleteReplacedSession {
+            req_id,
+            source: removal,
+        } = within_reply_bound(target.recv()).await
+        else {
+            panic!("the helm must still try to remove the source")
+        };
+        assert_eq!(removal, check);
+        target
+            .send(&ControlMsg::Error {
+                req_id,
+                kind: ErrorKind::Conflict,
+                message: "A tab opened.".into(),
+                create_unaccepted: false,
+                lasting_refusal: false,
+            })
+            .await;
+        let notices = poll_until(
+            || async {
+                let notices = h.store.notices().await.unwrap().notices;
+                (!notices.is_empty()).then_some(notices)
+            },
+            || format!("no notice after failed removal of {id}"),
+        )
+        .await;
+        let [notice] = notices.as_slice() else {
+            panic!("{notices:?}")
+        };
+        let NoticeContent::LateDelete {
+            detail,
+            problem: Some(problem),
+            ..
+        } = &notice.content
+        else {
+            panic!("{notice:?}")
+        };
+        assert_eq!(notice.host, Some(local));
+        assert_eq!(problem.action, LateAction::Replace);
+        assert_eq!(problem.outcome, LateOutcome::Failed);
+        assert_eq!(problem.session_title, source.title);
+        assert!(detail.contains("A tab opened."), "{detail}");
+        assert!(
+            !detail.contains("same-id") && !detail.contains("new-id"),
+            "{detail}"
+        );
+    }
+
+    /// An earlier Codex launch explicitly selected a trusted folder on the
+    /// command line. Reapplying today's trust policy removes those words.
+    /// The new launch then verifies, but the saved one still must pass the
+    /// host's YOLO rule when the user answers (R-6HYAQ, R-KMZV5).
+    #[farhelm_testtrace::test]
+    async fn agent_replace_rechecks_original_words_after_allow() {
+        use farhelm_proto::{LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch};
+        let selection = LaunchSelection {
+            harness: LaunchHarness::Codex,
+            permissions: Some(LaunchPermission::Guarded),
+            workspace_trust: Some(true),
+            model: None,
+            effort: None,
+            guarded_reviewer: None,
+            permission_flags: None,
+            custom_agent: None,
+            wrapper_prefix: None,
+            container: None,
+        };
+        let mut saved = crate::launches::compile(selection.clone()).unwrap();
+        let SessionLaunch::Agent { start, resume, .. } = &mut saved else {
+            panic!("expected agent")
+        };
+        let slot = start
+            .iter()
+            .position(|word| word == "{farhelm_args}")
+            .unwrap();
+        for words in [start, resume.as_mut().unwrap()] {
+            words.splice(
+                slot..slot,
+                [
+                    "-c".into(),
+                    farhelm_proto::session_launch::CODEX_TRUSTED_CWD_PLACEHOLDER.into(),
+                ],
+            );
+        }
+        assert_ne!(
+            crate::launches::recompose(selection.clone()).unwrap(),
+            saved
+        );
+        let source = SessionInfo {
+            launch: saved,
+            ..session("source", 2)
+        };
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let seen = spawn_create_responder(peer, None);
+        let (h, local) = spliced_local_fleet(client, vec![session("asker", 1), source]).await;
+        h.store
+            .set_agent_trust(LaunchHarness::Codex, false)
+            .await
+            .unwrap();
+        h.store
+            .set_commands_without_asking(local, false)
+            .await
+            .unwrap();
+        let _gui = h.manager.ui_seat().hold();
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let origin = origin_of(&h, local);
+        let verb = replace(full_id(&h, local, "source"), Default::default());
+        let mut task = tokio::spawn(async move { handler.handle(origin, "asker", verb).await });
+        let card = await_card_or_outcome(&h, &mut task).await;
+        let ApprovalAction::Replace { launch, .. } = card.action else {
+            panic!("expected Replace")
+        };
+        let normalized = crate::launches::recompose(LaunchSelection {
+            workspace_trust: None,
+            ..selection
+        })
+        .unwrap();
+        assert_eq!(
+            launch, normalized,
+            "only the original words fail verification"
+        );
+        assert_eq!(launch.yolo(), Some(false));
+        h.store.set_yolo_without_asking(local, false).await.unwrap();
+        assert_eq!(
+            answer_card(&h, "allow").await,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        let (kind, message) = refused(crate::rest_harness::within_reply_bound(task).await.unwrap());
+        assert_eq!(kind, ErrorKind::Unauthorized, "{message}");
+        assert!(
+            message.contains("cannot verify the saved command"),
+            "{message}"
+        );
+        assert!(seen.lock().unwrap().is_empty(), "nothing dispatched");
+    }
+
+    /// A later matching template must not hide a request for a different
+    /// installation, folder, checkout or environment earlier in the fold.
+    /// Paths are compared as written (R-JCMPE), so `~/alias` is refused even
+    /// if it is the source's folder. The refusal must allow for that, and say
+    /// how to keep the template's other choices. Omitting it alone would copy
+    /// the old launch.
+    #[farhelm_testtrace::test]
+    fn agent_replace_checks_templates_against_the_source() {
+        use farhelm_proto::launcher::{LaunchTemplate, TemplateDestination, TemplateFields};
+        let claim = crate::manager::SessionClaim {
+            host: 1,
+            is_session_owned: false,
+            entry_uuid: "entry".into(),
+            incarnation: 1,
+            identity: Some("installation".into()),
+        };
+        let matching = LaunchTemplate {
+            name: "same".into(),
+            fields: TemplateFields {
+                host: claim.identity.clone(),
+                destination: Some(TemplateDestination::Folder("/alias/".into())),
+                ..Default::default()
+            },
+        };
+        let check = |other: TemplateFields| {
+            check_replacement_destination(
+                &claim,
+                "/alias",
+                &[
+                    LaunchTemplate {
+                        name: "first".into(),
+                        fields: other,
+                    },
+                    matching.clone(),
+                ],
+                &["first".into(), "same".into()],
+                &TemplateFields::default(),
+            )
+        };
+        check(TemplateFields::default()).unwrap();
+        for other in [
+            TemplateFields {
+                host: Some("other".into()),
+                ..Default::default()
+            },
+            TemplateFields {
+                destination: Some(TemplateDestination::Folder("/other".into())),
+                ..Default::default()
+            },
+            TemplateFields {
+                destination: Some(TemplateDestination::Folder("~/alias".into())),
+                ..Default::default()
+            },
+            TemplateFields {
+                destination: Some(TemplateDestination::Github("acme/repo".into())),
+                ..Default::default()
+            },
+            TemplateFields {
+                recipe: Some("new".into()),
+                ..Default::default()
+            },
+        ] {
+            let error = check(other).unwrap_err();
+            assert_eq!(crate::error_kind(&error), ErrorKind::InvalidRequest);
+            for expected in [
+                "first",
+                "or spells this session's folder differently",
+                "give its other choices as launch flags",
+            ] {
+                assert!(error.to_string().contains(expected), "{error}");
+            }
+        }
+    }
+
+    /// Offering a fresh create after a refusal could put two agents into
+    /// the same checkout. The user must decide whether to change permissions.
+    #[farhelm_testtrace::test]
+    async fn agent_replace_never_recommends_a_second_session() {
+        use farhelm_proto::{LaunchHarness, LaunchPermission, launcher::TemplateFields};
+        let (h, local, _) = two_host_fleet().await;
+        h.store.set_yolo_without_asking(local, false).await.unwrap();
+        let handler = HelmAgentRequests::for_state(&h.state);
+        for edits in [
+            TemplateFields::default(),
+            TemplateFields {
+                agent: Some(LaunchHarness::Claude),
+                permissions: Some(Some(LaunchPermission::Yolo)),
+                ..Default::default()
+            },
+        ] {
+            let outcome = handler
+                .handle(
+                    origin_of(&h, local),
+                    "asker",
+                    replace(full_id(&h, local, "local-live"), edits),
+                )
+                .await;
+            let (kind, message) = refused(outcome);
+            assert_eq!(kind, ErrorKind::Unauthorized, "{message}");
+            for expected in [
+                "old session is unchanged",
+                "Ask the user",
+                "farhelm agent replace",
+                "--agent",
+                "--permissions",
+            ] {
+                assert!(message.contains(expected), "{message}");
+            }
+            assert!(!message.contains("agent create"), "{message}");
+            assert!(h.state.approvals.list().is_empty());
         }
     }
 
@@ -13161,6 +14106,339 @@ mod tests {
         );
     }
 
+    /// Exercise launch eligibility and approval against the live session listing.
+    /// A change in the custom agent catalog and one in the session itself have
+    /// different consequences even when both happen during the same wait.
+    mod replace_launch {
+        use super::*;
+        use farhelm_proto::custom_agents::CustomAgent;
+        use farhelm_proto::launcher::TemplateFields;
+        use farhelm_proto::{LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch};
+
+        /// Use today's compiler for the stored launch so each test controls exactly
+        /// which part of the snapshot no longer matches the current choices.
+        fn selection(harness: LaunchHarness) -> LaunchSelection {
+            LaunchSelection {
+                harness,
+                custom_agent: None,
+                model: None,
+                effort: None,
+                permissions: None,
+                guarded_reviewer: None,
+                permission_flags: None,
+                wrapper_prefix: None,
+                container: None,
+                workspace_trust: None,
+            }
+        }
+
+        /// Resumption gives the registration two commands to pin at approval.
+        fn registration() -> CustomAgent {
+            CustomAgent {
+                id: "review-code".into(),
+                display_name: "Review Code".into(),
+                command: "review-code-wrapper".into(),
+                supports_resumption: true,
+                supports_reporting: false,
+            }
+        }
+
+        /// Keep the host's listing internally consistent when changing the launch
+        /// without changing the session's identity or liveness.
+        fn source(launch: SessionLaunch) -> SessionInfo {
+            SessionInfo {
+                invocation: launch.display_command(),
+                agent_kind: launch.agent_kind(),
+                launch,
+                ..session("source", 2)
+            }
+        }
+
+        /// Require approval and stop at the create boundary. The peer records
+        /// what was sent without having to simulate the subsequent deletion.
+        async fn fleet(target: SessionInfo) -> (Harness, HostId, RecordedCreates) {
+            let (client, peer) = tokio::io::duplex(64 * 1024);
+            let seen = spawn_create_responder(peer, Some("fixture refused create".into()));
+            let (h, local) = spliced_local_fleet(client, vec![session("asker", 1), target]).await;
+            h.store
+                .set_commands_without_asking(local, false)
+                .await
+                .unwrap();
+            let row = host_row(&h, local).await.unwrap();
+            assert!(!row.commands_without_asking && !row.own_sessions_without_asking);
+            assert!(row.yolo_without_asking);
+            (h, local, seen)
+        }
+
+        /// Hold the UI seat so an unexpected card waits for an answer instead
+        /// of failing immediately because there's no window. Leave YOLO enabled
+        /// for command launches unless that check is the point.
+        async fn refused_before_card(
+            target: SessionInfo,
+            edits: TemplateFields,
+            ask_before_yolo: bool,
+            expected: ErrorKind,
+        ) -> String {
+            let (h, local, seen) = fleet(target).await;
+            if ask_before_yolo {
+                h.store.set_yolo_without_asking(local, false).await.unwrap();
+                assert!(!host_row(&h, local).await.unwrap().yolo_without_asking);
+            }
+            let _gui = h.manager.ui_seat().hold();
+            let request = replace(full_id(&h, local, "source"), edits);
+            let handler = HelmAgentRequests::for_state(&h.state);
+            let outcome = tokio::time::timeout(
+                RESPONDER_JOIN_BUDGET,
+                handler.handle(origin_of(&h, local), "asker", request),
+            )
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "expected refusal, waiting cards: {:?}",
+                    h.state.approvals.list()
+                )
+            });
+            let (kind, message) = refused(outcome);
+            assert_eq!(kind, expected, "{message}");
+            assert!(h.state.approvals.list().is_empty());
+            assert!(seen.lock().unwrap().is_empty());
+            message
+        }
+
+        /// Legacy launches and retired agent declarations need an explicit new
+        /// choice. The remedy must work from the CLI and keep the same target.
+        #[farhelm_testtrace::test]
+        async fn agent_replace_requires_launch_flags_for_an_uncopyable_source() {
+            let legacy = source(SessionLaunch::Legacy {
+                invocation: "claude".into(),
+                agent_kind: farhelm_proto::AgentKind::Claude,
+                resume_template: None,
+            });
+            for (target, reason) in [
+                (legacy, "before launch kinds"),
+                (retired_source("source", LaunchHarness::Cursor), "Cursor"),
+                (retired_source("source", LaunchHarness::Grok), "Grok"),
+            ] {
+                let message = refused_before_card(
+                    target,
+                    TemplateFields::default(),
+                    false,
+                    ErrorKind::InvalidRequest,
+                )
+                .await;
+                for word in [reason, "farhelm agent replace", "--agent", "--template"] {
+                    assert!(message.contains(word), "{message}");
+                }
+                assert!(!message.contains("Replace with"), "{message}");
+            }
+        }
+
+        /// A new launch can repair a retired agent choice, but it cannot
+        /// make the old supervisor-outside container usable again.
+        #[farhelm_testtrace::test]
+        async fn agent_replace_refuses_retired_containers_even_with_launch_flags() {
+            let mut launch = crate::launches::compile(selection(LaunchHarness::Codex)).unwrap();
+            let SessionLaunch::Agent { selection, .. } = &mut launch else {
+                panic!("agent")
+            };
+            selection.container = Some(farhelm_proto::ContainerConfig {
+                engine: farhelm_proto::ContainerEngine::Podman,
+                image: "old".into(),
+                api_proxy_port: 43210,
+                github_token_file: None,
+            });
+            for agent in [None, Some(LaunchHarness::Claude)] {
+                let edits = TemplateFields {
+                    agent,
+                    ..Default::default()
+                };
+                let message = refused_before_card(
+                    source(launch.clone()),
+                    edits,
+                    false,
+                    ErrorKind::InvalidRequest,
+                )
+                .await;
+                assert!(message.contains("Delete only"), "{message}");
+            }
+        }
+
+        /// A prompt alone keeps the launch. It cannot turn a command into an
+        /// agent launch or silently disappear on an agent that can't take it.
+        #[farhelm_testtrace::test]
+        async fn agent_replace_refuses_unsupported_prompts_before_approval() {
+            let agent = registration();
+            let custom = crate::launches::compile_custom(
+                LaunchSelection {
+                    custom_agent: Some(agent.id.clone()),
+                    ..selection(LaunchHarness::Custom)
+                },
+                &agent,
+            )
+            .unwrap();
+            for launch in [
+                SessionLaunch::plain_command("review"),
+                crate::launches::compile(selection(LaunchHarness::Goose)).unwrap(),
+                crate::launches::compile(selection(LaunchHarness::Pi)).unwrap(),
+                custom,
+            ] {
+                let edits = TemplateFields {
+                    prompt: Some("Review this change".into()),
+                    ..Default::default()
+                };
+                let message =
+                    refused_before_card(source(launch), edits, false, ErrorKind::InvalidRequest)
+                        .await;
+                assert!(message.contains("initial prompt"), "{message}");
+            }
+        }
+
+        /// A Guarded label cannot vouch for the saved words. Repeating the same
+        /// choices is sufficient here, so the remedy must preserve permissions.
+        #[farhelm_testtrace::test]
+        async fn agent_replace_refuses_unverifiable_guarded_copies_without_weakening_permissions() {
+            let mut launch = crate::launches::compile(LaunchSelection {
+                permissions: Some(LaunchPermission::Guarded),
+                ..selection(LaunchHarness::Codex)
+            })
+            .unwrap();
+            let SessionLaunch::Agent { start, .. } = &mut launch else {
+                panic!("agent")
+            };
+            start[0] = "unverified-command".into();
+            assert_eq!(launch.yolo(), Some(false));
+            assert_ne!(
+                crate::launches::recompose(launch.agent_selection().unwrap().clone()).unwrap(),
+                launch
+            );
+            let message = refused_before_card(
+                source(launch),
+                TemplateFields::default(),
+                true,
+                ErrorKind::Unauthorized,
+            )
+            .await;
+            for word in [
+                "unchanged",
+                "cannot verify",
+                "farhelm agent replace",
+                "same",
+                "--agent",
+                "--permissions",
+                "Ask the user if",
+            ] {
+                assert!(message.contains(word), "{message}");
+            }
+            for word in [
+                "unverified-command",
+                "agent create",
+                "non-YOLO",
+                "Start YOLO sessions without asking",
+            ] {
+                assert!(!message.contains(word), "{message}");
+            }
+        }
+
+        /// Return while the user still has the card open. Each test changes
+        /// just one input between inspecting the launch and answering Allow.
+        async fn pending(
+            h: &Harness,
+            host: HostId,
+            edits: TemplateFields,
+        ) -> (SessionLaunch, tokio::task::JoinHandle<AgentOutcome>) {
+            let handler = HelmAgentRequests::for_state(&h.state);
+            let origin = origin_of(h, host);
+            let request = replace(full_id(h, host, "source"), edits);
+            let mut task =
+                tokio::spawn(async move { handler.handle(origin, "asker", request).await });
+            let card = await_card_or_outcome(h, &mut task).await;
+            let ApprovalAction::Replace { launch, .. } = card.action else {
+                panic!("expected Replace")
+            };
+            (launch, task)
+        }
+
+        /// Editing a registration while the card waits must not substitute
+        /// an unseen command for either the start or the resume command.
+        #[farhelm_testtrace::test]
+        async fn agent_replace_keeps_the_custom_command_shown_for_approval() {
+            let (h, local, seen) = fleet(session("source", 2)).await;
+            let _gui = h.manager.ui_seat().hold();
+            let mut agent = registration();
+            h.store.save_custom_agent(&agent, true).await.unwrap();
+            let edits = TemplateFields {
+                agent: Some(LaunchHarness::Custom),
+                custom_agent: Some(Some(agent.id.clone())),
+                ..Default::default()
+            };
+            let (shown, task) = pending(&h, local, edits).await;
+            let selection = shown.agent_selection().unwrap().clone();
+            assert_eq!(
+                shown,
+                crate::launches::compile_custom(selection.clone(), &agent).unwrap()
+            );
+            assert!(seen.lock().unwrap().is_empty());
+            agent.command = "other-wrapper".into();
+            h.store.save_custom_agent(&agent, false).await.unwrap();
+            let saved = h.store.custom_agents().await.unwrap();
+            assert_ne!(
+                shown,
+                crate::launches::compile_custom(selection, &saved[0]).unwrap()
+            );
+            assert_eq!(
+                answer_card(&h, "allow").await,
+                axum::http::StatusCode::NO_CONTENT
+            );
+            let (_, message) = refused(
+                tokio::time::timeout(RESPONDER_JOIN_BUDGET, task)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            );
+            assert!(message.contains("fixture refused create"), "{message}");
+            let sent = seen.lock().unwrap();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].launch.as_ref(), Some(&shown));
+        }
+
+        /// Changing only the permissions through Restart with invalidates
+        /// the copy. Checking just the session ID and agent would miss it.
+        #[farhelm_testtrace::test]
+        async fn agent_replace_refuses_a_copy_changed_during_approval() {
+            let goose = |permission| {
+                crate::launches::compile(LaunchSelection {
+                    permissions: Some(permission),
+                    ..selection(LaunchHarness::Goose)
+                })
+                .unwrap()
+            };
+            let original = goose(LaunchPermission::Approve);
+            let (h, local, seen) = fleet(source(original.clone())).await;
+            let _gui = h.manager.ui_seat().hold();
+            let (shown, task) = pending(&h, local, TemplateFields::default()).await;
+            assert_eq!(shown, original);
+            let changed = goose(LaunchPermission::SmartApprove);
+            assert_ne!(shown, changed);
+            h.fleet.edit(local, |script| {
+                assert_eq!(script.sessions[1].launch, original);
+                script.sessions[1] = source(changed);
+            });
+            assert_eq!(
+                answer_card(&h, "allow").await,
+                axum::http::StatusCode::NO_CONTENT
+            );
+            let (kind, message) = refused(
+                tokio::time::timeout(RESPONDER_JOIN_BUDGET, task)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            );
+            assert_eq!(kind, ErrorKind::Conflict, "{message}");
+            assert!(message.contains("launch changed"), "{message}");
+            assert!(seen.lock().unwrap().is_empty());
+        }
+    }
+
     /// Spec: `farhelm agent clone` of a legacy source (created before
     /// launch kinds) is refused with a remedy and dispatches nothing. The
     /// remedy names Clone and never Replace with.
@@ -13890,7 +15168,7 @@ mod tests {
             .unwrap();
         let _gui = h.manager.ui_seat().hold();
         let approval = LaunchApproval {
-            verb: LaunchVerb::Create,
+            verb: LaunchCard::Start(LaunchVerb::Create),
             prompt: None,
             host: remote,
             source_on_origin_host: true,
@@ -14742,7 +16020,7 @@ mod tests {
             argv: launch.start_argv().unwrap(),
         };
         let approval = LaunchApproval {
-            verb: LaunchVerb::Spawn,
+            verb: LaunchCard::Start(LaunchVerb::Spawn),
             prompt: Some("review".into()),
             host,
             source_on_origin_host: true,
@@ -15344,7 +16622,7 @@ mod tests {
         assert_eq!(h.store.claude_launch_policy().await.unwrap(), (true, true));
         assert!(h.state.approvals.list().is_empty());
         let approval = LaunchApproval {
-            verb: LaunchVerb::Create,
+            verb: LaunchCard::Start(LaunchVerb::Create),
             prompt: None,
             host,
             source_on_origin_host: false,
@@ -19658,8 +20936,8 @@ mod tests {
 
     /// What a scripted environment supervisor was asked to do, in order:
     /// `create:<cwd>` for each `CreateSession`, `delete:<id>` for each
-    /// `DeleteSession`, `prompt-target:<id>` for each `PromptTargetInfo` and
-    /// `prompt:<id>:<text>` for each `PromptSession`.
+    /// `DeleteSession` or `DeleteReplacedSession`, `prompt-target:<id>` for
+    /// each `PromptTargetInfo` and `prompt:<id>:<text>` for each `PromptSession`.
     type EnvironmentRequests = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
 
     /// Script the supervisor inside a stand-in environment: it creates every
@@ -19688,6 +20966,19 @@ mod tests {
             let mut created = 0usize;
             while let Ok(Some(frame)) = reader.read_frame().await {
                 let reply = match parse_control(&frame).expect("decode request") {
+                    ControlMsg::BrowseDirectory {
+                        req_id,
+                        cwd,
+                        membership_only: true,
+                    } => ControlMsg::DirectoryListing {
+                        req_id,
+                        cwd,
+                        parent: Some("/".into()),
+                        children: vec![],
+                        truncated: false,
+                        invalid_utf8: None,
+                        managed_checkout: false,
+                    },
                     ControlMsg::CreateSession {
                         req_id,
                         cwd,
@@ -19711,6 +21002,10 @@ mod tests {
                     }
                     ControlMsg::DeleteSession {
                         req_id, session_id, ..
+                    }
+                    | ControlMsg::DeleteReplacedSession {
+                        req_id,
+                        source: farhelm_proto::AgentReplace { session_id, .. },
                     } => {
                         recorded
                             .lock()
@@ -19866,6 +21161,48 @@ mod tests {
             .name
     }
 
+    /// Replacing a sibling must leave the asking session's environment
+    /// usable. Observe both requests on that supervisor and the surviving
+    /// registry entry, since either half routed as an environment removal
+    /// could take the asker down with the target.
+    #[farhelm_testtrace::test]
+    async fn agent_replace_keeps_the_asking_environment() {
+        for provider in [
+            farhelm_proto::ProviderKind::Tensorlake,
+            farhelm_proto::ProviderKind::Podman,
+        ] {
+            let (h, _, _) = environment_fleet().await;
+            let (client, peer) = tokio::io::duplex(64 * 1024);
+            let seen = spawn_environment_responder(peer);
+            let owned = owned_environment(
+                &h,
+                provider,
+                client,
+                vec![session("asker", 1), session("sibling", 2)],
+            )
+            .await;
+            h.store.set_yolo_without_asking(owned, true).await.unwrap();
+            let handler = HelmAgentRequests::for_state(&h.state);
+            let result = handler
+                .handle(
+                    origin_of(&h, owned),
+                    "asker",
+                    replace(full_id(&h, owned, "sibling"), Default::default()),
+                )
+                .await;
+            let AgentOutcome::Ok {
+                reply: AgentReply::Replaced { session, outcome },
+            } = result
+            else {
+                panic!("{provider:?}: failed to replace a sibling: {result:?}");
+            };
+            assert_eq!(session.id, full_id(&h, owned, "env-created-1"));
+            assert!(outcome.notice.as_deref().unwrap().contains("/work/sibling"));
+            assert_eq!(*seen.lock().unwrap(), ["create:/sibling", "delete:sibling"]);
+            assert!(host_row(&h, owned).await.is_some());
+        }
+    }
+
     /// An agent in a sandbox or container session reaches its own
     /// environment and nothing else (R-53E06):
     /// this is the whole trust boundary that lifting the old blanket refusal
@@ -19993,7 +21330,16 @@ mod tests {
                 }
                 create
             };
+            let with_replacement_template = |name: &str| AgentVerb::Replace {
+                session_id: Some(full_id(&h, owned, "sibling")),
+                stop_if_running: true,
+                templates: vec![name.into()],
+                edits: Default::default(),
+            };
             for verb in [
+                replace(elsewhere.clone(), Default::default()),
+                with_replacement_template("recipe-template"),
+                with_replacement_template("elsewhere"),
                 AgentVerb::Stop {
                     session_id: Some(elsewhere.clone()),
                 },
@@ -20327,6 +21673,16 @@ mod tests {
                 },
             )
             .await;
+            let (kind, _) = refused(
+                handler
+                    .handle(
+                        ordinary,
+                        "local-live",
+                        replace(full_id(&h, owned, "owned-session"), Default::default()),
+                    )
+                    .await,
+            );
+            assert_eq!(kind, ErrorKind::Unauthorized, "{provider:?}");
             let (kind, message) = refused(
                 handler
                     .handle(
@@ -23117,6 +24473,35 @@ mod tests {
             Some("gui")
         );
     }
+
+    /// Expectations for the handler tables below. Keep this exhaustive so
+    /// adding a verb forces a decision about both the same-host grant and
+    /// the agent YOLO rule. The launch rows here assume an ordinary host.
+    /// An environment destination always needs its own Allow and has its
+    /// own YOLO default (R-9C0RS), even via a Create or Clone.
+    fn expected_permissions(verb: &AgentVerb) -> (bool, bool) {
+        use AgentVerb::*;
+        // (eligible on the asking host, checks the launch against YOLO)
+        match verb {
+            Create { .. } | Clone { .. } | Replace { .. } => (true, true),
+            Rename { .. } | Stop { .. } | Delete { .. } | Restart { .. } => (true, false),
+            CreateEnvironment { .. } => (false, true),
+            Hosts {}
+            | Sessions {}
+            | Agents {}
+            | Templates {}
+            | Notify { .. }
+            | OpenUrl { .. }
+            | Prompt { .. }
+            | TemplateCreate { .. }
+            | TemplateEdit { .. }
+            | TemplateDelete { .. }
+            | HostAdd { .. }
+            | HostEdit { .. }
+            | HostRemove { .. } => (false, false),
+        }
+    }
+
     /// The covered verbs have separate resolution paths even when they share
     /// an approval kind. In particular, a first message changes a create's card
     /// kind, and spawn obtains its host from the authenticated origin.
@@ -23129,6 +24514,7 @@ mod tests {
         Rename,
         Stop,
         Restart,
+        Replace,
         Delete,
     }
 
@@ -23254,6 +24640,7 @@ mod tests {
                             session: SessionInfo {
                                 cwd,
                                 title: title.unwrap_or_default(),
+                                agent_kind: launch.agent_kind(),
                                 invocation: launch.display_command(),
                                 launch,
                                 ..session("created", 100)
@@ -23275,12 +24662,15 @@ mod tests {
                         req_id,
                         session: target.clone(),
                     },
-                    ControlMsg::DeleteSession { req_id, .. } => ControlMsg::SessionDeleted {
-                        notice_paths: Vec::new(),
-                        req_id,
-                        notice: None,
-                        archived: true,
-                    },
+                    ControlMsg::DeleteSession { req_id, .. }
+                    | ControlMsg::DeleteReplacedSession { req_id, .. } => {
+                        ControlMsg::SessionDeleted {
+                            notice_paths: Vec::new(),
+                            req_id,
+                            notice: None,
+                            archived: true,
+                        }
+                    }
                     other => panic!("unexpected matrix peer operation: {other:?}"),
                 };
                 writer
@@ -23342,6 +24732,7 @@ mod tests {
     /// narrow grant, while the default and fleet-wide permissions keep their
     /// existing behavior. Cards are answered with Allow, so asked cases also
     /// prove dispatch and the specific acknowledgement after approval.
+    /// Replace must send both mutations under the same permission.
     ///
     /// Clone varies its source independently of its destination: importing a
     /// foreign session must still ask even when the copy lands on the asking
@@ -23362,6 +24753,7 @@ mod tests {
             Verb::Rename,
             Verb::Stop,
             Verb::Restart,
+            Verb::Replace,
             Verb::Delete,
         ];
         for (mode, narrow, fleet) in [
@@ -23504,11 +24896,19 @@ mod tests {
                                 session_id: Some(target_id.clone()),
                                 stop_if_running: false,
                             },
+                            Verb::Replace => replace(target_id.clone(), Default::default()),
                             Verb::Delete => AgentVerb::Delete {
                                 session_id: Some(target_id.clone()),
                                 stop_if_running: false,
                             },
                         };
+                        let (eligible, checks_yolo) = expected_permissions(&request);
+                        // Run the exempt verbs on a host that would refuse the
+                        // target's command if the launch check leaked onto them.
+                        h.store
+                            .set_yolo_without_asking(destination, checks_yolo)
+                            .await
+                            .unwrap();
                         let _gui = h.manager.ui_seat().hold();
                         let handler = HelmAgentRequests::for_state(&h.state);
                         let origin = origin_of(&h, asking_host);
@@ -23516,9 +24916,11 @@ mod tests {
                             tokio::spawn(
                                 async move { handler.handle(origin, "asker", request).await },
                             );
-                        let automatic = fleet || (narrow && same_target && !foreign_source);
+                        let own_host = eligible && same_target && !foreign_source;
+                        let automatic = fleet || (narrow && own_host);
                         if !automatic {
                             let card = await_card(&h, &task).await;
+                            assert_eq!(card.own_host_session_action, own_host, "{case}");
                             assert_eq!(
                                 card.session.id,
                                 full_id(&h, asking_host, "asker"),
@@ -23576,6 +24978,17 @@ mod tests {
                                     assert_eq!(shown.id, target_id, "{case}");
                                 }
                                 (
+                                    Verb::Replace,
+                                    ApprovalAction::Replace {
+                                        target: shown,
+                                        launch,
+                                        ..
+                                    },
+                                ) => {
+                                    assert_eq!(shown.id, target_id, "{case}");
+                                    assert_eq!(launch, &target.launch, "{case}");
+                                }
+                                (
                                     Verb::Restart,
                                     ApprovalAction::Restart {
                                         target: shown,
@@ -23606,8 +25019,50 @@ mod tests {
                             .unwrap();
                         assert!(h.state.approvals.list().is_empty(), "{case}");
                         let seen = observed.lock().unwrap().clone();
-                        assert_eq!(seen.len(), 1, "one mutation: {case}; {seen:?}");
+                        // One approval covers both mutations of a Replace. The same
+                        // target and guard must cross the wire on each half.
+                        let expected_count = if verb == Verb::Replace { 2 } else { 1 };
+                        assert_eq!(seen.len(), expected_count, "{case}; {seen:?}");
                         match (verb, &seen[0], &outcome) {
+                            (
+                                Verb::Replace,
+                                ControlMsg::CreateSession {
+                                    agent_replace: Some(check),
+                                    launch: Some(sent),
+                                    ..
+                                },
+                                AgentOutcome::Ok {
+                                    reply:
+                                        AgentReply::Replaced {
+                                            session: created, ..
+                                        },
+                                },
+                            ) => {
+                                assert_eq!(
+                                    created.id,
+                                    full_id(&h, destination, "created"),
+                                    "{case}"
+                                );
+                                assert_eq!(sent, &target.launch, "{case}");
+                                assert_eq!(check.session_id, "target", "{case}");
+                                assert_eq!(
+                                    check.guard,
+                                    farhelm_proto::DeleteGuard::NothingAlive,
+                                    "{case}"
+                                );
+                                assert_eq!(
+                                    check.expected_launch.as_deref(),
+                                    Some(&target.launch),
+                                    "{case}"
+                                );
+                                assert!(
+                                    matches!(
+                                        &seen[1], ControlMsg::DeleteReplacedSession { source, .. }
+                                            if source == check
+                                    ),
+                                    "{case}; {seen:?}"
+                                );
+                            }
                             (
                                 Verb::Create | Verb::CreateWithPrompt | Verb::Spawn | Verb::Clone,
                                 ControlMsg::CreateSession {
@@ -23745,6 +25200,261 @@ mod tests {
         }
     }
 
+    /// An explicit permission must survive replacement all the way to the
+    /// saved launch. An omission takes the new agent's default (R-4W7XQ).
+    /// Use an old launch with a wrapper and a different permission so
+    /// accidentally inheriting either choice always changes the result.
+    #[farhelm_testtrace::test]
+    async fn replace_permissions_match_the_card_and_stored_launch() {
+        use farhelm_proto::{LaunchHarness, LaunchPermission};
+
+        for &agent in LaunchHarness::ALL {
+            if agent.is_retired() {
+                continue;
+            }
+            check_replace_permission(agent, None).await;
+            for permission in LaunchPermission::ALL {
+                if agent.offers_permission(permission) {
+                    check_replace_permission(agent, Some(permission)).await;
+                }
+            }
+        }
+    }
+
+    /// Use a fresh fleet for each case. The peer returns the launch it
+    /// received as the new session's launch, and the helm records that
+    /// reply under the new ID. Reusing the ID could mask a missed write.
+    async fn check_replace_permission(
+        agent: farhelm_proto::LaunchHarness,
+        permission: Option<farhelm_proto::LaunchPermission>,
+    ) {
+        use farhelm_proto::launcher::{LauncherKind, TemplateFields};
+        use farhelm_proto::{ControlMsg, LaunchPermission};
+
+        let case = format!("{agent:?} / {permission:?}");
+        let expected = permission.or_else(|| agent.omitted_permission());
+        let mut old = copied_wrapped_claude_launch()
+            .agent_selection()
+            .unwrap()
+            .clone();
+        if old.permissions == expected {
+            old.permissions = Some(LaunchPermission::Yolo);
+        }
+        let launch = crate::launches::compile(old).unwrap();
+        assert_ne!(launch.agent_selection().unwrap().permissions, expected);
+        let target = SessionInfo {
+            invocation: launch.display_command(),
+            launch,
+            ..session_info("target", SessionStatus::Exited { exit_code: Some(0) })
+        };
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let (observed, stop, responder) = own_host_matrix_peer(peer, target.clone());
+        let (h, _, host) =
+            own_host_matrix_fleet(client, target.clone(), session("source", 3)).await;
+        if agent.requires_claude_consent() {
+            h.store
+                .update_preferences(crate::store::PreferencePatch {
+                    allow_claude_direct: Some(Some(true)),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            h.store.set_claude_trust(true).await.unwrap();
+        }
+        let mut edits = TemplateFields {
+            agent: Some(agent),
+            permissions: permission.map(Some),
+            ..Default::default()
+        };
+        if agent.uses_custom_catalog() {
+            let registration = crate::custom_agents::create(
+                axum::extract::State(h.state.clone()),
+                axum::Json(farhelm_proto::custom_agents::CustomAgent {
+                    id: "review-code".into(),
+                    display_name: "Review Code".into(),
+                    command: "review-code-wrapper".into(),
+                    supports_resumption: true,
+                    supports_reporting: false,
+                }),
+            )
+            .await;
+            assert_eq!(registration.status(), axum::http::StatusCode::CREATED);
+            edits.custom_agent = Some(Some("review-code".into()));
+        }
+
+        // The CLI can spell every mode directly except Custom. Exercise
+        // it through a template so its flags travel with the mode.
+        let id = full_id(&h, host, "target");
+        let flags = (permission == Some(LaunchPermission::Custom))
+            .then(|| vec!["--mode".to_string(), "ask me".to_string()]);
+        let request = if flags.is_some() {
+            put_template(
+                &h,
+                "custom",
+                TemplateFields {
+                    kind: Some(LauncherKind::Agent),
+                    permission_flags: flags.clone(),
+                    ..edits
+                },
+            )
+            .await;
+            AgentVerb::Replace {
+                session_id: Some(id),
+                stop_if_running: false,
+                templates: vec!["custom".into()],
+                edits: Default::default(),
+            }
+        } else {
+            replace(id, edits)
+        };
+        let created_key = SessionKey::new(host, "created");
+        assert_eq!(
+            cached_launch(&h.state, &SessionKey::new(host, "target")).await,
+            Some(target.launch)
+        );
+        assert!(cached_launch(&h.state, &created_key).await.is_none());
+        assert!(host_row(&h, host).await.unwrap().yolo_without_asking);
+        let _gui = h.manager.ui_seat().hold();
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let origin = origin_of(&h, host);
+        let mut task = tokio::spawn(async move { handler.handle(origin, "asker", request).await });
+        let card = await_card_or_outcome(&h, &mut task).await;
+        let ApprovalAction::Replace { launch, .. } = card.action else {
+            panic!("expected a Replace card for {case}");
+        };
+        let selection = launch.agent_selection().expect("structured replacement");
+        assert_eq!(selection.harness, agent, "{case}");
+        assert_eq!(selection.permissions, expected, "{case}");
+        assert_eq!(selection.permission_flags, flags, "{case}");
+        assert!(selection.wrapper_prefix.is_none(), "{case}");
+        assert!(observed.lock().unwrap().is_empty(), "{case}");
+        assert_eq!(
+            answer_card(&h, "allow").await,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        let outcome = tokio::time::timeout(RESPONDER_JOIN_BUDGET, task)
+            .await
+            .unwrap()
+            .unwrap();
+        let AgentOutcome::Ok {
+            reply: AgentReply::Replaced { session, .. },
+        } = &outcome
+        else {
+            panic!("{case}: {outcome:?}");
+        };
+        assert_eq!(session.id, full_id(&h, host, "created"), "{case}");
+        let seen = observed.lock().unwrap().clone();
+        assert!(
+            matches!(
+                seen.as_slice(),
+                [
+                    ControlMsg::CreateSession { launch: Some(sent), agent_replace: Some(check), .. },
+                    ControlMsg::DeleteReplacedSession { source, .. }
+                ] if sent == &launch && source.session_id == "target"
+                    && source == check && source.expected_launch.is_none()
+            ),
+            "{case}: {seen:?}"
+        );
+        assert_eq!(
+            cached_launch(&h.state, &created_key).await,
+            Some(launch),
+            "{case}"
+        );
+        stop.send(())
+            .expect("peer stayed connected through Replace");
+        join_responder(responder, &outcome).await;
+    }
+
+    /// Discovery and Notify need neither permission. Opening a link and
+    /// creating an environment still ask under the same-host grant.
+    /// Run the new container on the asking host so only the distinction
+    /// between the container's YOLO setting and its host's lets the
+    /// command reach the card (R-9C0RS).
+    #[farhelm_testtrace::test]
+    async fn own_host_permission_leaves_non_session_verbs_alone() {
+        let builder = FleetBuilder::new()
+            .await
+            .link_opener(Arc::new(|_| panic!("no link was approved")));
+        let (h, local, _, _) = container_fleet_from(builder).await;
+        h.store
+            .set_commands_without_asking(local, false)
+            .await
+            .unwrap();
+        h.store
+            .set_own_sessions_without_asking(local, true)
+            .await
+            .unwrap();
+        h.store.set_yolo_without_asking(local, false).await.unwrap();
+        let row = host_row(&h, local).await.unwrap();
+        assert!(
+            row.own_sessions_without_asking
+                && !row.commands_without_asking
+                && !row.yolo_without_asking
+        );
+        assert!(!row.links_without_asking);
+        put_recipe(&h, "dev").await;
+        let _gui = h.manager.ui_seat().hold();
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let origin = origin_of(&h, local);
+        for request in [
+            AgentVerb::Hosts {},
+            AgentVerb::Sessions {},
+            AgentVerb::Agents {},
+            AgentVerb::Templates {},
+            AgentVerb::Notify {
+                reason: "waiting for a decision".into(),
+            },
+        ] {
+            assert_eq!(expected_permissions(&request), (false, false));
+            assert!(!request.may_wait_for_user());
+            let outcome = tokio::time::timeout(
+                RESPONDER_JOIN_BUDGET,
+                handler.handle(origin, "local-live", request),
+            )
+            .await
+            .unwrap();
+            assert!(matches!(outcome, AgentOutcome::Ok { .. }), "{outcome:?}");
+            assert!(h.state.approvals.list().is_empty());
+        }
+        for request in [
+            AgentVerb::OpenUrl {
+                url: "https://example.org/".into(),
+            },
+            AgentVerb::CreateEnvironment {
+                recipe: "dev".into(),
+                container_host: Some(listed_name(&h, local).await),
+                templates: vec![],
+                edits: environment_edits(),
+            },
+        ] {
+            let permissions = expected_permissions(&request);
+            let asking = Arc::clone(&handler);
+            let mut task =
+                tokio::spawn(async move { asking.handle(origin, "local-live", request).await });
+            let card = await_card_or_outcome(&h, &mut task).await;
+            let is_launch = match &card.action {
+                ApprovalAction::OpenUrl {
+                    preapproved: false, ..
+                } => false,
+                ApprovalAction::LaunchEnvironment {
+                    launch: farhelm_proto::SessionLaunch::Command(_),
+                    ..
+                } => true,
+                other => panic!("wrong card: {other:?}"),
+            };
+            assert_eq!(permissions, (card.own_host_session_action, is_launch));
+            assert_eq!(
+                answer_card(&h, "deny").await,
+                axum::http::StatusCode::NO_CONTENT
+            );
+            let outcome = tokio::time::timeout(RESPONDER_JOIN_BUDGET, task)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(refused(outcome).0, ErrorKind::Unauthorized);
+        }
+    }
+
     /// The host-local permission cannot authorize edits to fleet configuration.
     /// Each valid write must still produce its own card, and denying it must
     /// leave both the templates and registry unchanged. Seeded definitions and
@@ -23762,6 +25472,7 @@ mod tests {
             .set_own_sessions_without_asking(local, true)
             .await
             .unwrap();
+        h.store.set_yolo_without_asking(local, false).await.unwrap();
         put_template(&h, "existing", template_fields("matrix existing command")).await;
         let before_templates = h.store.launch_templates().await.unwrap();
         let before_hosts = h.store.list_hosts().await.unwrap();
@@ -23828,10 +25539,16 @@ mod tests {
             ),
         ] {
             assert!(h.state.approvals.list().is_empty(), "premise: {label}");
+            let permissions = expected_permissions(&request);
             let asking = Arc::clone(&handler);
             let task =
                 tokio::spawn(async move { asking.handle(origin, "local-live", request).await });
             let card = await_card(&h, &task).await;
+            assert_eq!(
+                permissions,
+                (card.own_host_session_action, false),
+                "{label}"
+            );
             assert_eq!(card.session.id, full_id(&h, local, "local-live"), "{label}");
             match (label, &card.action) {
                 (
@@ -23936,20 +25653,15 @@ mod tests {
             };
             let origin = origin_of(&h, local);
             let target_id = full_id(&h, local, "target");
-            let task = tokio::spawn(async move {
-                handler
-                    .handle(
-                        origin,
-                        "asker",
-                        AgentVerb::Prompt {
-                            session_id: Some(target_id),
-                            prompt: "matrix prompt".into(),
-                        },
-                    )
-                    .await
-            });
+            let request = AgentVerb::Prompt {
+                session_id: Some(target_id),
+                prompt: "matrix prompt".into(),
+            };
+            let permissions = expected_permissions(&request);
+            let task = tokio::spawn(async move { handler.handle(origin, "asker", request).await });
             if enabled {
                 let card = await_card(&h, &task).await;
+                assert_eq!(permissions, (card.own_host_session_action, false));
                 assert!(
                     matches!(&card.action, ApprovalAction::Prompt { target, prompt, .. } if target.id == full_id(&h, local, "target") && prompt == "matrix prompt")
                 );
@@ -24185,8 +25897,9 @@ mod tests {
     }
 
     /// Host-local session authority never waives a destination's YOLO guard.
-    /// Commands, explicit YOLO agents, copied launches and both spawn paths
-    /// must refuse before a card or CreateSession. Plain Restart instead
+    /// Both forms of Replace face the same refusal as Create, Clone and
+    /// Spawn before a card or CreateSession. Redirecting a refused Replace
+    /// to Create would leave two sessions in the same folder. Plain Restart
     /// resumes an already chosen launch and remains exempt from that guard.
     #[farhelm_testtrace::test]
     async fn own_host_permission_preserves_yolo_refusals_and_plain_restart() {
@@ -24259,6 +25972,21 @@ mod tests {
             ),
             ("command override", command_override),
             (
+                "copied replace",
+                replace(full_id(&h, host, "target"), Default::default()),
+            ),
+            (
+                "YOLO replace",
+                replace(
+                    full_id(&h, host, "target"),
+                    farhelm_proto::launcher::TemplateFields {
+                        agent: Some(farhelm_proto::LaunchHarness::Claude),
+                        permissions: Some(Some(farhelm_proto::LaunchPermission::Yolo)),
+                        ..Default::default()
+                    },
+                ),
+            ),
+            (
                 "YOLO create",
                 AgentVerb::Create {
                     conversation: None,
@@ -24322,17 +26050,24 @@ mod tests {
             ),
         ] {
             assert!(observed.lock().unwrap().is_empty(), "premise: {label}");
+            assert_eq!(expected_permissions(&request), (true, true), "{label}");
+            let replacement = matches!(request, AgentVerb::Replace { .. });
             let outcome = tokio::time::timeout(
                 RESPONDER_JOIN_BUDGET,
                 handler.handle(origin, "asker", request),
             )
             .await
             .unwrap_or_else(|_| panic!("YOLO refusal did not finish: {label}"));
+            let (kind, message) = refused(outcome);
+            assert_eq!(kind, ErrorKind::Unauthorized, "{label}: {message}");
             assert!(
-                matches!(outcome, AgentOutcome::Err { kind: ErrorKind::Unauthorized, ref message }
-                    if message.contains("asks before YOLO launches") && message.contains("user@builder")),
-                "{label}: {outcome:?}"
+                message.contains("asks before YOLO launches") && message.contains("user@builder"),
+                "{label}: {message}"
             );
+            if replacement {
+                assert!(message.contains("agent replace"), "{label}: {message}");
+                assert!(!message.contains("agent create"), "{label}: {message}");
+            }
             assert!(
                 h.state.approvals.list().is_empty(),
                 "refusal must precede a card: {label}"
@@ -25633,6 +27368,7 @@ mod tests {
                 assert_eq!(
                     problem,
                     Some(LateProblem {
+                        agent_replace: false,
                         action: LateAction::Delete,
                         outcome,
                         session_id: Some(h.session_ref(owned, "one")),

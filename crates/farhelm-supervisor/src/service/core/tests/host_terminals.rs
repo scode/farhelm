@@ -1511,7 +1511,7 @@ async fn bulk_replace_takes_a_session_whose_report_lost_its_terminal() {
     assert!(sup.store.session("s1").await.unwrap().is_none());
 }
 
-// ---- An agent's Replace, before the first launch (R-0RPAD) ----
+// ---- An agent's Replace, before launch and at removal (R-0RPAD) ----
 
 /// Isolate the source's refusal from the machine's user manager.
 /// These cases must refuse before they even get to the dummy launcher.
@@ -1533,6 +1533,7 @@ fn replacement(id: &str, cwd: &str, guard: DeleteGuard) -> ControlMsg {
         agent_replace: Some(farhelm_proto::AgentReplace {
             session_id: id.into(),
             guard,
+            expected_launch: None,
         }),
         bulk_replace: None,
         extra_instructions: None,
@@ -1920,6 +1921,91 @@ async fn agent_replace_checks_scopes_without_marking_the_session_for_deletion() 
     assert!(!sup.lifecycle_locks.claimed_for_test(&id));
 }
 
+/// Restart with can invalidate a copy independently of what Delete may
+/// stop. Send a stale launch at each boundary, then the current one to
+/// prove the unconditional guard would otherwise let both requests pass.
+/// Even a matching launch must still pass the agent fence at removal.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn agent_replace_checks_the_copied_launch_before_creation_and_removal() {
+    let state = StateDir::new();
+    let (sup, id, original) = session_for_stop(&state).await;
+    let row = sup.store.session(&id).await.unwrap().unwrap();
+    let stale = SessionLaunch::plain_command("earlier command");
+    assert_ne!(stale, row.launch);
+    let source = |expected: &SessionLaunch| farhelm_proto::AgentReplace {
+        session_id: id.clone(),
+        guard: DeleteGuard::Unconditional,
+        expected_launch: Some(Box::new(expected.clone())),
+    };
+    let create = |expected: &SessionLaunch| {
+        let mut request = replacement(&id, &row.cwd, DeleteGuard::Unconditional);
+        let ControlMsg::CreateSession {
+            agent_replace,
+            launch,
+            ..
+        } = &mut request
+        else {
+            unreachable!()
+        };
+        *agent_replace = Some(source(expected));
+        *launch = Some(expected.clone());
+        request
+    };
+    let remove = |expected: &SessionLaunch| ControlMsg::DeleteReplacedSession {
+        req_id: 2,
+        source: source(expected),
+    };
+    let changed = |reply: ControlMsg| {
+        let ControlMsg::Error { kind, message, .. } = reply else {
+            panic!("{reply:?}")
+        };
+        assert_eq!(kind, ErrorKind::Conflict, "{message}");
+        assert!(message.contains("launch changed"), "{message}");
+        message
+    };
+
+    let before = sup.store.known_session_ids().await.unwrap();
+    let message = changed(control_reply(&sup, create(&stale)).await);
+    assert!(message.contains("No replacement was started."), "{message}");
+    assert_eq!(sup.store.known_session_ids().await.unwrap(), before);
+    assert_eq!(sup.sessions.lock().await.len(), 1);
+    assert_eq!(sup.store.session(&id).await.unwrap().unwrap(), row);
+    assert!(matches!(original.liveness(), Liveness::Running { .. }));
+
+    let reply = control_reply(&sup, create(&row.launch)).await;
+    let ControlMsg::SessionCreated { session, .. } = reply else {
+        panic!("{reply:?}")
+    };
+    assert_ne!(session.id, id);
+    let new_host = own_agent_host(&sup, &session.id, 0).await;
+    assert!(matches!(new_host.liveness(), Liveness::Running { .. }));
+    let message = changed(control_reply(&sup, remove(&stale)).await);
+    assert!(
+        !message.contains("No replacement was started."),
+        "{message}"
+    );
+    assert_eq!(sup.store.session(&id).await.unwrap().unwrap(), row);
+    assert!(sup.store.session(&session.id).await.unwrap().is_some());
+    assert!(matches!(original.liveness(), Liveness::Running { .. }));
+    assert!(matches!(new_host.liveness(), Liveness::Running { .. }));
+
+    let fence = sup.agent_request_locks.claim(&id).await;
+    let busy = control_reply(&sup, remove(&row.launch)).await;
+    assert!(
+        matches!(&busy, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
+            if message.contains("command in flight")),
+        "{busy:?}"
+    );
+    drop(fence);
+    let deleted = control_reply(&sup, remove(&row.launch)).await;
+    assert!(
+        matches!(deleted, ControlMsg::SessionDeleted { .. }),
+        "{deleted:?}"
+    );
+    assert!(sup.store.session(&id).await.unwrap().is_none());
+    assert!(matches!(new_host.liveness(), Liveness::Running { .. }));
+}
+
 /// A live host with a pinned identity can still be ended after losing
 /// its connection. Exercise the two requests separately so the create
 /// cannot quietly stop it, and the removal has to reclaim the fence.
@@ -1952,13 +2038,13 @@ async fn agent_replace_can_remove_an_unresponsive_adopted_host() {
     let new_host = own_agent_host(&sup, &session.id, 0).await;
     let deleted = control_reply(
         &sup,
-        ControlMsg::DeleteSession {
+        ControlMsg::DeleteReplacedSession {
             req_id: 2,
-            session_id: id.clone(),
-            guard,
-            bulk_replace: false,
-            force_damaged_records: false,
-            refuse_if_agent_request_in_flight: true,
+            source: farhelm_proto::AgentReplace {
+                session_id: id.clone(),
+                guard,
+                expected_launch: None,
+            },
         },
     )
     .await;

@@ -101,7 +101,7 @@ part; each harness's own status reading is in its harness part.
 - R-A2A3P: A session with no cached status stays unclassified during the post-restart gap (known gap). One whose last
   known status is no longer reliable (the supervisor refused its agent's host for good, cannot read a later host or the
   launch folder, or found a later launch of a directly integrated agent awaiting its first state) also shows none, and
-  its Delete and Replace always ask (blocked, Error and restart cases in detail).
+  its Delete and Replace in the app always ask (blocked, Error and restart cases in detail).
 - R-CYAAA: Unclassified status alone triggers no stop question on Restart, even though the terminal may be live. A
   recovered chat found working then needs consent (R-2AHS7). A Codex (Farhelm) goal can still require confirmation.
 
@@ -562,11 +562,12 @@ Known gap: a session with no cached status shows no status after a supervisor re
 
 A session whose status is unknown because the supervisor refused its agent's host for good (R-N0Z5E) also shows no
 status, unless it is blocked and reads as waiting (R-ZXCRA). As its agent may still be running, its Delete and Replace
-ask even with session confirmations skipped (R-CR7XB). A refused session that has failed keeps showing Error and follows
-the ordinary Delete and Replace rules. After a supervisor restart, a refused session counts as merely waiting for its
-status until the new supervisor refuses its host again. The same holds for a session whose later launch has a host the
-supervisor cannot read (R-6EKEX): it shows no status unless it is blocked, and its Delete and Replace ask. The same
-holds for a directly integrated agent found after a restored backup until it reports its status (R-N0Z5E).
+in the app ask even with session confirmations skipped (R-CR7XB). A refused session that has failed keeps showing Error
+and follows the ordinary Delete and Replace rules. After a supervisor restart, a refused session counts as merely
+waiting for its status until the new supervisor refuses its host again. The same holds for a session whose later launch
+has a host the supervisor cannot read (R-6EKEX): it shows no status unless it is blocked, and its Delete and Replace in
+the app ask. The same holds for a directly integrated agent found after a restored backup until it reports its status
+(R-N0Z5E).
 
 The same holds while an unreadable launch folder leaves an ended or unanswered session unknown, until it can be read
 again (R-6EKEX).

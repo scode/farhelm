@@ -88,9 +88,10 @@ pub fn shell_placeholders() -> impl Iterator<Item = &'static str> {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SessionLaunch {
     /// An agent type plus its own choices, with the commands Farhelm composed
-    /// from them. Replace and agent clone copy `start` and `resume` as
-    /// stored; Clone, Replace with and Restart with compose anew from
-    /// `selection`.
+    /// from them. Replace in the app, agent clone and an agent's Replace
+    /// that describes no launch copy `start` and `resume` as stored; Clone,
+    /// Replace with and Restart with compose anew from `selection`, and an
+    /// agent's Replace that describes a launch composes from that one.
     Agent {
         selection: LaunchSelection,
         /// The start projection, with [`FARHELM_ARGS_PLACEHOLDER`] exactly once,
@@ -116,7 +117,8 @@ pub enum SessionLaunch {
     /// A session created before launch kinds existed (R-H7DBX, R-XAK2B): its
     /// stored command, integration and resume command, untouched. Restart
     /// needs a usable stored resume command, including compatibility for old
-    /// Grok. Plain Replace, agent clone, inheritance and Restart with refuse it.
+    /// Grok. Plain Replace, an agent's Replace that describes no launch, agent
+    /// clone, inheritance and Restart with refuse it.
     Legacy {
         invocation: String,
         agent_kind: AgentKind,

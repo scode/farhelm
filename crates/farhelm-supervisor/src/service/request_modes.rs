@@ -284,6 +284,14 @@ declare_execution_classes! {
             guard: farhelm_proto::DeleteGuard::Unconditional,
             refuse_if_agent_request_in_flight: false,
         };
+        DeleteReplacedSession => OwnedDelete => |c| ControlMsg::DeleteReplacedSession {
+            req_id: c.req_id,
+            source: farhelm_proto::AgentReplace {
+                session_id: c.session_id.into(),
+                guard: farhelm_proto::DeleteGuard::Unconditional,
+                expected_launch: Some(Box::new(c.launch.clone())),
+            },
+        };
         DeleteSessionOrSeal => OwnedDelete => |c| ControlMsg::DeleteSessionOrSeal {
             failed_run: None,
             req_id: c.req_id,
@@ -386,6 +394,7 @@ declare_execution_classes! {
         ControlMsg::DownloadEnded { .. },
         ControlMsg::Hello { .. },
         ControlMsg::SessionCreated { .. },
+        ControlMsg::AgentReplacementRetained { .. },
         ControlMsg::GithubCheckoutReconciled { .. },
         ControlMsg::SessionList { .. },
         ControlMsg::DirectoryListing { .. },

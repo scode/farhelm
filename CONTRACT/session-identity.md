@@ -15,8 +15,8 @@ agents discover and target sessions in general is in the agent CLI parts.
 
 - R-VQKYV: Session references given to clients and agents are full IDs: the host entry's UUID in canonical 36-character
   lowercase form, a colon, then the supervisor's opaque session ID.
-- R-MBYYR: Create, clone and spawn print full IDs, and list, detail and mutation replies use them for the session and
-  its checkout's origin session.
+- R-MBYYR: Create, clone, replace and spawn print full IDs, and list, detail and mutation replies use them for the
+  session and its checkout's origin session.
 - R-K8HYX: Agent discovery uses the host entry's UUID as its host ID; its JSON envelope is schema version 8 with a full
   `caller.session_id`.
 - R-BTSG5: In discovery listings, the own-session `*` marker compares entry and session together; the own-host marker
@@ -34,8 +34,8 @@ agents discover and target sessions in general is in the agent CLI parts.
 - R-XY671: Agent session IDs remembered from before entry-bound identity (bare IDs) are refused, except the exact
   own-bare case, with `farhelm agent sessions` as the remedy; the identity migration keeps existing sessions running and
   older supervisors stay compatible through their normal update path (accepted gaps in detail).
-- R-DSG87: Full-ID self-Delete and self-Prompt are refused by comparing both entry and session, like their bare self
-  spellings.
+- R-DSG87: Full-ID self-Delete, self-Replace and self-Prompt are refused by comparing both entry and session, like their
+  bare self spellings.
 - R-2ZTGW: The helm accepts bare session IDs of at most 40 UTF-8 bytes; a full ID is at most 77 bytes.
 - R-H2AN6: Empty, control-containing and dot-segment bare IDs are refused, also for checkout-origin IDs and for cached
   rows before display.
@@ -50,8 +50,8 @@ agents discover and target sessions in general is in the agent CLI parts.
   identity-less entries included.
 - R-B37QE: Two host entries reporting the same bare session ID are two distinct sessions, each in listings and counts
   with its own viewer state and approval authority.
-- R-YKTKW: Create, clone and interrupted-create replies can name only a session on the entry that made them, even if
-  cache publication fails or the connection ends.
+- R-YKTKW: Create, clone, replace and interrupted-create replies can name only a session on the entry that made them,
+  even if cache publication fails or the connection ends.
 
 **References that wait**
 

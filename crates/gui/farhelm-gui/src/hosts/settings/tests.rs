@@ -2013,11 +2013,11 @@ fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
                     ),
                     "{help}"
                 );
-                assert!(help.contains("can't delete their own session. Only agents inside a session's own sandbox or container can create or delete sessions there"), "{help}");
+                assert!(help.contains("can't replace or delete their own session. Only agents inside a session's own sandbox or container can create, replace or delete sessions there"), "{help}");
                 assert!(help.contains("sandbox or container can only manage sessions there and can't clone sessions or change templates"), "{help}");
             }
             for words in [
-                "creating, starting, cloning, renaming, stopping, restarting and deleting sessions",
+                "creating, starting, cloning, renaming, stopping, restarting, replacing and deleting sessions",
                 "Both sessions must be on this host for cloning",
                 "Run farhelm commands without asking",
             ] {

@@ -1,22 +1,22 @@
 +++
 kind = "area"
-scope = "Agent create/spawn launch flags, template application, --gh naming, idempotent retry matching, initial prompt flags, agent template writes, agent host add/edit/remove requests"
+scope = "Agent create/replace/spawn launch flags, template application, --gh naming, idempotent retry matching, initial prompt flags, agent template writes, agent host add/edit/remove requests"
 +++
 
 # Agent CLI: launches, templates and hosts
 
-This part is what an agent can ask for through `farhelm agent create`, `farhelm spawn`, `farhelm agent clone`, the
-`farhelm agent template` verbs and the `farhelm agent host` verbs: which flags they take, how templates and flags
-combine, how a retry under an idempotency key is matched, what an initial prompt does, and how template and host changes
-reach the user for approval. How agents ask and are approved in general is the agent-cli-core and agent-cli-approvals
-parts; the GUI launcher's own rules are the launcher parts.
+This part is what an agent can ask for through `farhelm agent create`, `farhelm spawn`, `farhelm agent clone`,
+`farhelm agent replace`, the `farhelm agent template` verbs and the `farhelm agent host` verbs: which flags they take,
+how templates and flags combine, how a retry under an idempotency key is matched, what an initial prompt does, and how
+template and host changes reach the user for approval. How agents ask and are approved in general is the agent-cli-core
+and agent-cli-approvals parts; the GUI launcher's own rules are the launcher parts.
 
 ## Summary
 
 **Launch flags**
 
-- R-M69AZ: `agent create` and `spawn` take the launcher's fields as flags (`--template` repeatable, `--agent`,
-  `--model`, `--effort`, `--permissions`, `--wrapper`; details in detail).
+- R-M69AZ: `agent create`, `agent replace` and `spawn` take the launcher's fields as flags (`--template` repeatable,
+  `--agent`, `--model`, `--effort`, `--permissions`, `--wrapper`; details in detail).
 - R-T0VGE: `--command` makes a command launch, optionally with `--agent <type>` as declared type and `--resume-command`
   to opt into Resume.
 - R-YHNGN: A command launch refuses a directly integrated agent type as its declared agent
@@ -37,8 +37,8 @@ parts; the GUI launcher's own rules are the launcher parts.
   `--idempotency-key` to create there.
 - R-4FDET: `spawn` refuses a template that sets a host, because spawn targets its own host.
 - R-D5BQ2: `--inherit-agent` is exclusive with every launch flag.
-- R-N1E3P: `--trust` is not accepted for create, spawn or template writes; workspace trust follows the destination
-  policy.
+- R-N1E3P: `--trust` is not accepted for create, spawn, replace or template writes; workspace trust follows the
+  destination policy.
 - R-P4V7C: A repeated flag (other than `--template`) or a contradictory one (`--yolo` with `--no-yolo`) is refused, not
   resolved by order.
 - R-BA5NJ: Removed selectors (`--profile`, `--profile-id`, `agent restart --mode`) are refused naming their replacement.
@@ -88,8 +88,15 @@ parts; the GUI launcher's own rules are the launcher parts.
 - R-NZY6Z: If a host name comes to mean another machine between attempt and retry, the keyed retry creates a second
   session there (accepted).
 
-**Clone**
+**Replace and Clone**
 
+- R-NSDWM: With a launch flag other than `--prompt` or `--prompt-file`, or with `--template`, agent replace resolves the
+  whole new launch as `agent create` does and keeps none of the old launch. Otherwise it copies the stored launch,
+  changing only workspace trust (destination policy). See detail for refusals before approval involving retired
+  sessions, uncopyable launches, unsupported first messages or changed folders, and for older sessions without a
+  recorded directory. Host, folder and checkout stay. A template may repeat the folder and, outside a session-owned
+  sandbox or container, the host. One that names another, or any repository or recipe, is refused, because those ask for
+  a new checkout or environment. The title stays unless `--title` or a template sets it.
 - R-P3M2C: `agent clone` refuses a source from before launch kinds or one that selected or declared Cursor or old Grok
   (`grok`), with a remedy. Otherwise it copies the selected source's stored launch, changing only workspace trust
   (destination policy). Name the source explicitly, and the destination host too for an ordinary source. For an
@@ -99,10 +106,10 @@ parts; the GUI launcher's own rules are the launcher parts.
 
 **Initial prompts**
 
-- R-CJ1T5: `agent create`, ordinary `spawn` and `agent template create` and `edit` take either `--prompt` or
-  `--prompt-file` for the same prompt field. A lone `-` for `--prompt-file` reads stdin. On Unix the CLI uses the exact
-  local path even for a non-UTF-8 name (R-039HR). File and stdin text must be UTF-8. The hidden `agent prompt` parser
-  shares this file handling and the command stays disabled.
+- R-CJ1T5: `agent create`, `agent replace`, ordinary `spawn` and `agent template create` and `edit` take either
+  `--prompt` or `--prompt-file` for the same prompt field. A lone `-` for `--prompt-file` reads stdin. On Unix the CLI
+  uses the exact local path even for a non-UTF-8 name (R-039HR). File and stdin text must be UTF-8. The hidden
+  `agent prompt` parser shares this file handling and the command stays disabled.
 - R-HTJXG: An initial prompt shares the 64 KiB launch budget, allows newline and tab, and refuses other control
   characters; a `--prompt-file` must fit that budget as read, and its Windows (`\r\n`) and bare `\r` line endings then
   become `\n` before the control-character check.
@@ -112,10 +119,10 @@ parts; the GUI launcher's own rules are the launcher parts.
 - R-83CE3: Command launches and inherited spawns refuse prompt flags.
 - R-26DT9: Initial prompts work for Claude, Claude (Farhelm), Antigravity (TUI), Antigravity (Farhelm), Codex, Codex
   (Farhelm), Grok, Muse, OMP and OpenCode. Goose, Pi and custom agents refuse them (Muse limit in detail).
-- R-2Q33Z: A create's or template's approval card shows the full escaped prompt in a scrollable block, and a launch that
-  sends one says so in its heading.
-- R-1K3Z6: Prompt-bearing create cards and template cards use a kind or fields an older UI cannot decode, so it cannot
-  approve an unseen prompt.
+- R-2Q33Z: A create's, replace's or template's approval card shows the full escaped prompt in a scrollable block, and a
+  launch or replacement that sends one says so in its heading.
+- R-1K3Z6: Prompt-bearing create cards, Replace cards and template cards use a kind or fields an older UI cannot decode,
+  so it cannot approve an unseen prompt.
 - R-452P4: A completed keyed create replays even if its template's prompt changed; an interrupted ordinary agent create
   refuses a changed prompt.
 
@@ -197,6 +204,8 @@ parts; the GUI launcher's own rules are the launcher parts.
 sets the agent type; `--model`, `--effort`, `--permissions` and `--wrapper` set an agent launch's choices. `--wrapper`
 is one shell-style command line split into raw prefix words with quotes and escapes retained, interpreted by Bash, with
 no placeholders.
+
+Replace takes none that choose a destination.
 
 enforced_by: test:crates/farhelm/src/main.rs::launch_flags_become_the_launcher_edits,
 test:crates/farhelm/src/main.rs::wrapper_flag_is_a_shared_launch_edit,
@@ -430,6 +439,24 @@ machine the name now reaches, with every check a fresh create gets.
 
 enforced_by: review
 
+### R-NSDWM: When Replace copies the launch
+
+When the agent describes a launch, an omitted permission is the new agent's default, which can differ from the old
+session's in either direction, and an omitted wrapper prefix is dropped. `--title` isn't a launch flag. A first message
+that the copied launch can't take is refused before the card (R-83CE3, R-26DT9). A request to copy a session whose
+stored launch can't be reused (from before launch kinds, Cursor or old Grok) is refused before any card, pointing at the
+launch flags; a retired containerized session is refused either way. A copied wrapper prefix counts as the agent's own
+(R-H87KX). A folder that no longer resolves to the old session's recorded directory is refused before the card
+(R-FEC0R). A session with no recorded directory uses what its folder resolves to now. A template's folder is compared as
+written, ignoring trailing slashes (R-JCMPE).
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_requires_launch_flags_for_an_uncopyable_source,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_refuses_unsupported_prompts_before_approval,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_checks_templates_against_the_source,
+test:crates/farhelm-helm/src/agent_requests.rs::replace_permissions_match_the_card_and_stored_launch,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_checks_the_saved_directory_before_approval, review
+
 ### R-P3M2C: Clone copies the stored launch
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::clone_sends_the_source_launch_verbatim,
@@ -490,10 +517,10 @@ review
 
 ### R-2Q33Z: The card shows the whole prompt
 
-Both prompt-bearing cards, a launch with a prompt and a template with a prompt, render the full message escaped in a
-scrollable multiline block. The heading of a launch that sends a first message says that it does, on the card and in the
-waiting list. A template's heading doesn't, since saving it sends nothing. A message further down the card is announced
-by the line above the answers (`CONTRACT/agent-cli-approvals.md`, R-ZGZWJ).
+Every prompt-bearing card (a launch, a replacement or a template with a prompt) renders the full message escaped in a
+scrollable multiline block. The heading of a launch or replacement that sends a first message says that it does, on the
+card and in the waiting list. A template's heading doesn't, since saving it sends nothing. A message further down the
+card is announced by the line above the answers (`CONTRACT/agent-cli-approvals.md`, R-ZGZWJ).
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::initial_prompt_create_cards_show_and_dispatch_the_same_message,
@@ -503,8 +530,8 @@ test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::an_approvals_com
 
 ### R-1K3Z6: An older UI cannot approve an unseen prompt
 
-The prompt-bearing create card is a distinct card kind an older UI cannot decode, and template cards carry the prompt in
-their fields, which an older decoder likewise refuses.
+The prompt-bearing create card and the Replace card have distinct kinds an older UI cannot decode, and template cards
+carry the prompt in their fields, which an older decoder likewise refuses.
 
 enforced_by: test:crates/farhelm-proto/src/approvals.rs::initial_prompt_cards_fail_an_older_action_decoder
 

@@ -3296,7 +3296,7 @@ fn the_wording_around_host_values_is_the_old_apps() {
     assert_eq!(FROM_HOST, "Always allow from ");
     assert_eq!(
         OWN_HOST_HELP.join("<host>"),
-        "Let agents on <host> start, stop, restart, rename, and delete sessions on <host> \
+        "Let agents on <host> start, stop, restart, rename, replace, and delete sessions on <host> \
          without asking. This doesn't cover other hosts or launch templates. Some session actions still need approval."
     );
     let (before, after) = LeadNote::loopback_words(8123, TunnelOffer::Offered);

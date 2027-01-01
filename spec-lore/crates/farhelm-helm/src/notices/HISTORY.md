@@ -26,6 +26,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Delete and Replace notices
 
+- 2026-12-31 (R-068V0) In plan `agent-replace` the maintainer chose to save a result that leaves or may leave both
+  sessions even when the agent gets a timely reply. Its command may already have stopped listening.
+
 - 2026-12-26 (R-068V0, R-T383X): The helm saves every Delete or Replace cleanup notice, including a timely one, and
   sends its ID to the app so Dismiss can mark it read. Until then only a late one or an agent's Delete was saved, so
   dismissing the window's copy, or a reset, lost the leftover path. Source: the TODO entry on persisting left-behind

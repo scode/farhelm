@@ -175,8 +175,8 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-KYPFG: When New (including quick launch) or Clone identifies the session without opening it, a display-only "Started
   “name”" pill shows for about four seconds and keeps nothing busy. It adds "(hidden by current filter)" when the
   sidebar host or status filter hides the new row.
-- R-T99SW: Replace and Replace with open the replacement only while their source remains selected; Restart with never
-  navigates.
+- R-T99SW: Replace and Replace with started in the app open the replacement only while their source remains selected;
+  Restart with never navigates.
 
 **What sets future defaults**
 
@@ -187,9 +187,12 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 **Agent-requested launches**
 
 - R-FEC0R: With automatic workspace trust on an agent create, spawn or clone into an existing directory, the card and
-  launch use one canonical target-host directory. Retargeting the alias cannot redirect it. For user starts of Claude
-  (Farhelm), show a successful folder check's resolved path in the trust warning. Pin the directory before dispatch even
-  without a result, refuse a mismatch with the displayed path and keep the source binding on plain Replace.
+  launch use one canonical target-host directory. Retargeting the alias cannot redirect it. An agent's Replace does this
+  for every launch, with or without trust. It uses the old session's recorded directory and refuses before asking if its
+  folder now resolves elsewhere. A session with no recorded directory uses what its folder resolves to now. In that case
+  the card never promises that the checkout stays. For user starts of Claude (Farhelm), show a successful folder check's
+  resolved path in the trust warning. Pin the directory before dispatch even without a result, refuse a mismatch with
+  the displayed path and keep the source binding on plain Replace.
 
 ## Rules
 
@@ -923,7 +926,14 @@ launch's directory at launch as usual.
 
 Why: retargeting the original alias cannot redirect the launch during the wait for Allow.
 
+An agent's Replace pins the folder whatever the agent, launch kind or trust setting, because its card says that the
+checkout stays. The helm resolves the old session's listed folder on its host and compares the result with the directory
+recorded when that session was created. The card and the launch use that directory. Without a recorded one the card
+doesn't say that a checkout stays.
+
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::trusted_agent_create_and_clone_pin_a_plain_alias_before_approval,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_checks_the_saved_directory_before_approval,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::agent_replace_refuses_a_redirected_pinned_folder,
 test:crates/farhelm-helm/src/sessions_tests.rs::claude_create_pins_the_folder_shown_in_the_launcher,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::claude_consent_counts_input_during_the_save

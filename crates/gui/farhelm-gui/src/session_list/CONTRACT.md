@@ -166,8 +166,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 - R-0AM7N: For plain Stop, Restart, Rename, ordinary Delete, Replace, New terminal and closing a tab, only a 504 with
   `HelmMarker::HostReplyBound` draws as a neutral waiting line. An unmarked 504 stays a failure. Clear on newer evidence
   for that session, action and, for a close, tab, or when the user dismisses the line (missing rows, removals and
-  accepted gaps in detail). A bulk action that skips the session leaves it in place. Environment actions and an
-  environment session's Delete keep their own handling (R-VFSWX, R-P529B).
+  accepted gaps in detail). An agent's Replace notice never settles the app's Replace. A bulk action that skips the
+  session leaves it in place. Environment actions and an environment session's Delete keep their own handling (R-VFSWX,
+  R-P529B).
 - R-VFSWX: Stop and suspend uses typed helm markers and grouped results to distinguish Stop failures, withheld
   suspension, post-Stop recovery and the neutral deadline notice.
 - R-5939G: Beyond R-9BG71, Stop and Stop-and-suspend guard no-tabs, ended-agent and work independently, non-ended direct
@@ -554,7 +555,8 @@ test:bulk_tests.rs::queued_stop_checks_the_registry_at_dispatch, review
 
 The app notes the row's success number for this action (R-CN3XF) and the newest notice ID before sending the request.
 The push that settles the action can arrive before the 504. A higher number or a newer late problem for the same session
-and action (R-W9SPS) clears the line. Compare full session references (R-C8037).
+and action (R-W9SPS) clears the line. Compare full session references (R-C8037). An agent's Replace problem never clears
+the app's waiting line, even for the same session (R-W9SPS).
 
 A row without a number counts as zero. With no row at all, the first value the app sees becomes the baseline and clears
 nothing. A filter can hide a queued bulk target before dispatch (R-7VQSH), and the returning row can carry an older

@@ -1990,7 +1990,8 @@ pub enum RestartOffer {
 pub const OLD_GROK_RESTART_UNAVAILABLE: &str = "Restart unavailable. Farhelm can’t verify that Grok Build 2.x can reopen this conversation \
      with the saved command and permissions.";
 
-/// Name the app for CLI readers (R-RAFEN) and pick the control by launch kind (R-EY4Z6).
+/// Name the app, because a session can't replace itself through the CLI and a refused Restart
+/// shouldn't steer an agent to a command that deletes. Pick the control by launch kind (R-EY4Z6).
 /// The caller supplies the final period, as for `unavailable_reason`.
 pub fn restart_replacement_advice(launch: LaunchKind) -> &'static str {
     match launch {
@@ -2992,7 +2993,7 @@ pub enum TemplateKeyEdit {
 /// give an agent a fleet view that is sometimes the fleet and sometimes
 /// one machine, with nothing on the wire saying which.
 ///
-/// The four lifecycle verbs share one target shape: `session_id:
+/// The lifecycle verbs share one target shape: `session_id:
 /// Option<String>`. The optional wire representation lets the authoritative
 /// boundaries reject old requests with a correlated error; protocol 20
 /// requires `Some(id)`, including for deliberate self-actions. A named id
@@ -3077,6 +3078,19 @@ pub enum AgentVerb {
         /// Consent to stop the agent and tabs. The helm still binds deletion
         /// to the liveness state actually shown on the approval card.
         stop_if_running: bool,
+    },
+    /// Start fresh in another session's folder, then remove that session.
+    /// The source fixes the destination. See R-8885F and [`AgentReply::Replaced`].
+    Replace {
+        session_id: Option<String>,
+        /// Same consent as [`AgentVerb::Delete`], including open tabs.
+        stop_if_running: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        templates: Vec<String>,
+        /// Title and prompt alone still copy the source launch. A template
+        /// or other launch edit asks the helm to resolve a whole new launch.
+        #[serde(default)]
+        edits: crate::launcher::TemplateFields,
     },
     /// Relaunch one session through the owning supervisor's ordinary
     /// restart lifecycle, resuming its own conversation. The target must
@@ -3336,6 +3350,7 @@ impl AgentVerb {
             | AgentVerb::Stop { .. }
             | AgentVerb::Prompt { .. }
             | AgentVerb::Delete { .. }
+            | AgentVerb::Replace { .. }
             | AgentVerb::Restart { .. }
             | AgentVerb::Create { .. }
             | AgentVerb::Clone { .. }
@@ -3353,6 +3368,20 @@ impl AgentVerb {
             | AgentVerb::HostEdit { .. }
             | AgentVerb::HostRemove { .. } => true,
         }
+    }
+
+    /// Advice to retain before moving a mutation onto the wire (R-66SF7).
+    /// A non-mutation has no such advice, even if repeating it can open
+    /// another browser tab or send another alert.
+    pub fn mutation_unknown_remedy(&self) -> Option<&'static str> {
+        if !self.is_mutating() {
+            return None;
+        }
+        Some(if matches!(self, Self::Replace { .. }) {
+            AGENT_REPLACE_UNKNOWN_REMEDY
+        } else {
+            AGENT_MUTATION_UNKNOWN_REMEDY
+        })
     }
 
     /// Whether answering this verb may wait for the user's approval in the
@@ -3380,6 +3409,7 @@ impl AgentVerb {
             | AgentVerb::Stop { .. }
             | AgentVerb::Prompt { .. }
             | AgentVerb::Delete { .. }
+            | AgentVerb::Replace { .. }
             | AgentVerb::Restart { .. }
             | AgentVerb::Create { .. }
             | AgentVerb::Clone { .. }
@@ -3423,6 +3453,7 @@ impl AgentVerb {
             | AgentVerb::Stop { .. }
             | AgentVerb::Prompt { .. }
             | AgentVerb::Delete { .. }
+            | AgentVerb::Replace { .. }
             | AgentVerb::Restart { .. }
             | AgentVerb::TemplateCreate { .. }
             | AgentVerb::TemplateEdit { .. }
@@ -3545,6 +3576,10 @@ impl AgentTemplate {
 /// it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "result", rename_all = "snake_case")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one value per answered request, taken apart on arrival; boxing would only add an allocation"
+)]
 pub enum AgentOutcome {
     Ok { reply: AgentReply },
     Err { kind: ErrorKind, message: String },
@@ -3628,6 +3663,12 @@ pub enum AgentReply {
     /// a Podman container whose stop could not be confirmed) is part of the
     /// success and must be reported even though the session is gone.
     Deleted { outcome: SessionDeleteOutcome },
+    /// Both halves succeeded. `session` is the replacement, `outcome`
+    /// belongs to the old session. A create alone can't earn this tag.
+    Replaced {
+        session: AgentSession,
+        outcome: SessionDeleteOutcome,
+    },
     /// Answers `Create` and `Clone`: the session that now exists, in the
     /// same [`AgentSession`] shape a listing would show it in.
     ///
@@ -3716,8 +3757,8 @@ pub const HOST_BUSY_REFUSAL: &str =
 pub const AGENT_UNAVAILABLE_REMEDY: &str =
     "open Farhelm and check that this host is connected, then try again";
 
-/// The recovery sentence a relay failure gets when the request had already
-/// been handed to the helm and the verb CHANGES something.
+/// Default advice for a lost mutation reply. Use
+/// [`AgentVerb::mutation_unknown_remedy`] when the request may be a Replace.
 ///
 /// Deliberately different advice from [`AGENT_UNAVAILABLE_REMEDY`], because
 /// the situation is the opposite one. That remedy is "nothing happened,
@@ -3730,7 +3771,7 @@ pub const AGENT_UNAVAILABLE_REMEDY: &str =
 /// step that is safe whichever way the ambiguity resolved.
 ///
 /// The creating verbs are the sharpest case, and the reason this sentence
-/// says "the change" rather than naming the lifecycle four: a lost
+/// says "the change" rather than naming a lifecycle action: a lost
 /// `Create`/`Clone` answer may have left a session RUNNING on some host
 /// whose id the asking process was never told, so a blind retry is how one
 /// ask becomes two live sessions. An `intent_key` is what makes that retry
@@ -3744,6 +3785,19 @@ pub const AGENT_UNAVAILABLE_REMEDY: &str =
 /// half-answers.
 pub const AGENT_MUTATION_UNKNOWN_REMEDY: &str = "check the session's current state before retrying, since the change may already have taken \
      effect";
+
+/// The same refusal whether the relay recognized a bare self target or
+/// the helm resolved a full ID (R-568QD).
+pub const AGENT_REPLACE_SELF_REFUSAL: &str = "A session cannot replace itself. Ask the user to replace it in the app or run \
+     `farhelm agent replace` from another session.";
+
+/// The old session can look unchanged even after a replacement started.
+/// Checking that session alone would invite a second launch (R-66SF7).
+/// The replacement is listed by its resolved folder. An agent matching
+/// only the old spelling would miss it and launch again.
+pub const AGENT_REPLACE_UNKNOWN_REMEDY: &str = "check `farhelm agent sessions` for a second session with the same title and folder \
+     before trying again. If you or a template changed the title, look for the new title in that folder. \
+     The new session's folder is listed by its real path, which differs if the old one goes through a symlink.";
 
 /// One host, as an agent sees it.
 ///
@@ -3800,8 +3854,7 @@ pub struct AgentSession {
     ///
     /// `None` means the helm had no name it could VOUCH for, which is a
     /// different statement from a host whose name happens to be short or
-    /// odd. It arises on every MUTATING verb's reply — the lifecycle four
-    /// and the two creating ones, which share one projection: the row's
+    /// odd. This can happen on any mutation that returns a row. The row's
     /// host is pinned to the connection the mutation actually routed
     /// through, and a retarget, adoption or removal in the window between
     /// the mutation and its projection leaves that connection no longer
@@ -3921,9 +3974,8 @@ pub struct BulkReplace {
     pub guard: DeleteGuard,
 }
 
-/// Check the source of an agent's Replace before starting another program
-/// in its folder (R-0RPAD). Unlike a marked Replace, this request can
-/// deliberately discard a conversation the source could resume.
+/// Carry the same source conditions through both halves of an agent's
+/// Replace (R-0RPAD). Nothing reserves the source between the two calls.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentReplace {
     /// Bare id on the supervisor receiving both requests.
@@ -3931,6 +3983,11 @@ pub struct AgentReplace {
     /// The same consent the helm will send on the source Delete. Passing
     /// the check here reserves nothing for that later request.
     pub guard: DeleteGuard,
+    /// For a copy, compare the saved launch before applying the host's
+    /// current folder trust. The new launch can differ for that reason
+    /// alone. A fresh launch has no such dependency.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_launch: Option<Box<SessionLaunch>>,
 }
 
 /// A direct Error can outlive its agent. Only the supervisor can identify
@@ -4942,6 +4999,11 @@ pub enum ControlMsg {
     /// `session_status`); nothing about creation itself can honestly claim
     /// more.
     SessionCreated { req_id: u64, session: SessionInfo },
+    /// An agent's Replace failed to launch cleanly, but the host kept
+    /// a session for inspection or cleanup. The new ID identifies that
+    /// record. It does not confirm a start or authorize removing the
+    /// original. Both sessions need to be accounted for (R-3SVK0).
+    AgentReplacementRetained { req_id: u64, session_id: String },
     /// Reconcile an already-recorded fresh create using its original client
     /// identity before consulting current configuration or launch catalogs.
     /// Full-authority helm connections only. An unknown key never allocates;
@@ -5220,12 +5282,15 @@ pub enum ControlMsg {
         /// and agent approvals, which cannot grant that consent.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         force_damaged_records: bool,
-        /// Agent deletes must not wait on a target's active command: two
-        /// sessions deleting each other would each retain the other's fence.
-        /// UI deletes and Replace keep their ordinary wait when false.
+        /// Set for agent requests (R-3GFG3). Waiting on crossing requests
+        /// would leave each holding the fence the other needs.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         refuse_if_agent_request_in_flight: bool,
     },
+    /// Remove the original under the conditions sent at creation
+    /// (R-0RPAD). Uses the ordinary Delete reply. Separating the request
+    /// keeps the app's override flags out of this second check.
+    DeleteReplacedSession { req_id: u64, source: AgentReplace },
     /// Acknowledges removal of the row and confirmed teardown of the
     /// session's terminals and process tree. A confirmed force-delete
     /// can leave a process known only to an unreadable record (R-A2RY0).
@@ -5275,9 +5340,8 @@ pub enum ControlMsg {
     /// repeat that finds its session gone gets `NotFound`, meaning the
     /// earlier attempt deleted only that session.
     ///
-    /// [`ControlMsg::DeleteSession`] stays the delete that never seals:
-    /// Replace's removal of its source and an agent's delete of another
-    /// session in its own environment use it.
+    /// Neither [`ControlMsg::DeleteSession`] nor [`ControlMsg::DeleteReplacedSession`]
+    /// seals the environment. An agent's Replace uses the latter (R-0RPAD).
     DeleteSessionOrSeal {
         req_id: u64,
         session_id: String,
@@ -6108,6 +6172,7 @@ impl ControlMsg {
             | ControlMsg::TcpRelayStarted { req_id, .. }
             | ControlMsg::TcpTunnelPortsClaimed { req_id }
             | ControlMsg::SessionCreated { req_id, .. }
+            | ControlMsg::AgentReplacementRetained { req_id, .. }
             | ControlMsg::GithubCheckoutReconciled { req_id, .. }
             | ControlMsg::SessionList { req_id, .. }
             | ControlMsg::DirectoryListing { req_id, .. }
@@ -6158,6 +6223,7 @@ impl ControlMsg {
             | ControlMsg::GithubCheckoutPreview { .. }
             | ControlMsg::StopSession { .. }
             | ControlMsg::DeleteSession { .. }
+            | ControlMsg::DeleteReplacedSession { .. }
             | ControlMsg::DeleteSessionOrSeal { .. }
             | ControlMsg::RestartSession { .. }
             | ControlMsg::InspectResumeGoal { .. }
@@ -6225,6 +6291,7 @@ impl ControlMsg {
             | ControlMsg::GithubCheckoutPreview { req_id, .. }
             | ControlMsg::StopSession { req_id, .. }
             | ControlMsg::DeleteSession { req_id, .. }
+            | ControlMsg::DeleteReplacedSession { req_id, .. }
             | ControlMsg::DeleteSessionOrSeal { req_id, .. }
             | ControlMsg::RestartSession { req_id, .. }
             | ControlMsg::InspectResumeGoal { req_id, .. }
@@ -6262,6 +6329,7 @@ impl ControlMsg {
             | ControlMsg::Hello { .. }
             | ControlMsg::GithubCheckoutReconciled { .. }
             | ControlMsg::SessionCreated { .. }
+            | ControlMsg::AgentReplacementRetained { .. }
             | ControlMsg::SessionList { .. }
             | ControlMsg::DirectoryListing { .. }
             | ControlMsg::CheckoutTrashListed { .. }
@@ -6346,6 +6414,7 @@ impl ControlMsg {
             ControlMsg::Hello { .. } => "Hello",
             ControlMsg::CreateSession { .. } => "CreateSession",
             ControlMsg::SessionCreated { .. } => "SessionCreated",
+            ControlMsg::AgentReplacementRetained { .. } => "AgentReplacementRetained",
             ControlMsg::ListSessions { .. } => "ListSessions",
             ControlMsg::SessionList { .. } => "SessionList",
             ControlMsg::BrowseDirectory { .. } => "BrowseDirectory",
@@ -6363,6 +6432,7 @@ impl ControlMsg {
             ControlMsg::StopSession { .. } => "StopSession",
             ControlMsg::SessionStopped { .. } => "SessionStopped",
             ControlMsg::DeleteSession { .. } => "DeleteSession",
+            ControlMsg::DeleteReplacedSession { .. } => "DeleteReplacedSession",
             ControlMsg::SessionDeleted { .. } => "SessionDeleted",
             ControlMsg::DeleteSessionOrSeal { .. } => "DeleteSessionOrSeal",
             ControlMsg::SessionDeletedOrSealed { .. } => "SessionDeletedOrSealed",
@@ -8565,9 +8635,11 @@ mod tests {
     /// prompts are still unread. An older viewer would show a steer the
     /// agent already accepted as queued and offer to take it back. It also
     /// adds the end of a turn whose prompt one of the agent's hooks blocked.
-    /// Version 135 carries the source and guard for an agent's Replace.
-    /// An older supervisor could ignore both and start a second session
-    /// even when it would refuse to delete the first.
+    /// Version 135 carries the source, guard and any copied launch in
+    /// both halves of an agent's Replace.
+    /// An older supervisor could ignore them and start a second session
+    /// even when it would refuse to delete the first. This version
+    /// also distinguishes a failed launch that left a session behind.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -8853,6 +8925,56 @@ mod tests {
         }
         assert_eq!(MAX_TCP_TUNNEL_CONNECTIONS, 256);
         assert_eq!(MAX_TCP_TUNNEL_PORTS, 32);
+    }
+
+    /// Replace can wait for approval but never for a new environment.
+    /// Keep the stop consent and the cleanup notice across both hops,
+    /// with a reply tag that can't be mistaken for a create alone.
+    #[farhelm_testtrace::test]
+    fn agent_replace_carries_consent_and_both_results() {
+        let host_id = "00000000-0000-4000-8000-000000000001";
+        let verb = AgentVerb::Replace {
+            session_id: Some(format!("{host_id}:old")),
+            stop_if_running: true,
+            templates: vec!["setup".into()],
+            edits: launcher::TemplateFields {
+                prompt: Some("begin".into()),
+                ..Default::default()
+            },
+        };
+        assert!(verb.is_mutating());
+        assert!(verb.may_wait_for_user());
+        assert!(!verb.may_launch_environment());
+        let wire = serde_json::to_value(&verb).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({
+                "verb": "replace", "session_id": format!("{host_id}:old"), "stop_if_running": true,
+                "templates": ["setup"], "edits": {"prompt": "begin"}
+            })
+        );
+        assert_eq!(serde_json::from_value::<AgentVerb>(wire).unwrap(), verb);
+        let reply = AgentReply::Replaced {
+            session: AgentSession {
+                id: format!("{host_id}:new"),
+                host_id: host_id.into(),
+                host: Some("builder".into()),
+                title: "fresh".into(),
+                cwd: "/srv/work".into(),
+                agent: "codex".into(),
+                status: "running".into(),
+                current: false,
+                restart_offer: Default::default(),
+                stale: false,
+            },
+            outcome: SessionDeleteOutcome {
+                notice: Some("cleanup pending".into()),
+                ..Default::default()
+            },
+        };
+        let wire = serde_json::to_value(&reply).unwrap();
+        assert_eq!(wire["reply"], "replaced");
+        assert_eq!(serde_json::from_value::<AgentReply>(wire).unwrap(), reply);
     }
 
     /// Delete must retain mutation fencing and approval time, with distinct
@@ -11591,6 +11713,25 @@ mod tests {
                 .remove(field);
             assert!(serde_json::from_value::<ControlMsg>(incomplete).is_err());
         }
+    }
+
+    /// A Restart with different settings can land between the two
+    /// requests. Losing the original launch on removal would let a copy
+    /// delete the changed session even though it copied the old settings.
+    #[farhelm_testtrace::test]
+    fn agent_replace_removal_preserves_the_copied_launch() {
+        let message = ControlMsg::DeleteReplacedSession {
+            req_id: 3,
+            source: AgentReplace {
+                session_id: "source".into(),
+                guard: DeleteGuard::Unconditional,
+                expected_launch: Some(Box::new(SessionLaunch::plain_command("original"))),
+            },
+        };
+        let wire = serde_json::to_value(&message).unwrap();
+        assert_eq!(wire["type"], "delete_replaced_session");
+        assert_eq!(wire["source"]["expected_launch"]["command"], "original");
+        assert_eq!(serde_json::from_value::<ControlMsg>(wire).unwrap(), message);
     }
 
     /// Explicit inherited spawn has its own literal wire golden because its

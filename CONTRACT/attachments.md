@@ -92,13 +92,14 @@ cut off. It also covers when the desktop asks before quitting and what happens t
 
 - R-WP6AH: Before Quit, main-window close or Restart to update, name the sessions with unfinished input the user can
   find there and would lose, and allow cancellation. Show each full session ID with the last known title and host name
-  when available, even under a filter. Protect nonblank draft text and current local message recovery on exit and
-  Replace, even with confirmations skipped. History alone never counts, even the last copy. On exit also protect draft
-  attachments and partial answers. On those three exits, include in the same cancellable warning each nonblank first
-  message the user edited in the launcher, even in a hidden field, during a pending launch or behind a dismissed notice.
-  Exclude untouched template drafts. Count each message once across drafts and recovery. Without quoting input, say how
-  many first messages the launcher holds, where to find them and which are still awaiting a launch result. Once
-  confirmed, quit promptly without waiting for uploads or requests.
+  when available, even under a filter. Protect nonblank draft text and current local message recovery on exit and on a
+  Replace the user starts, even with confirmations skipped. An agent's Replace warns only on its card. Text written
+  after the answer, or when no card is shown, can be lost (accepted gap). History alone never counts, even the last
+  copy. On exit also protect draft attachments and partial answers. On those three exits, include in the same
+  cancellable warning each nonblank first message the user edited in the launcher, even in a hidden field, during a
+  pending launch or behind a dismissed notice. Exclude untouched template drafts. Count each message once across drafts
+  and recovery. Without quoting input, say how many first messages the launcher holds, where to find them and which are
+  still awaiting a launch result. Once confirmed, quit promptly without waiting for uploads or requests.
 - R-W5BYY: Quitting the desktop app interrupts unfinished transfers rather than keeping the app open for them.
 - R-ZBSXP: Ordinary cleanup of work interrupted by Quit still applies, with the accepted final-publication race; a
   completed attachment is not rolled back.

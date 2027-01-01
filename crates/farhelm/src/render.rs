@@ -47,7 +47,7 @@ pub(crate) fn truncation_notice(reply: &AgentReply) -> Option<String> {
 ///
 /// Only ever called with the reply to `Hosts`, `Sessions`, `Agents` or `Templates` —
 /// the lifecycle and prompt verbs print their own one-line confirmation
-/// instead, and the two creating verbs print an id on stdout with their
+/// instead, and the creating verbs print an id on stdout with their
 /// confirmation on stderr. A non-listing reply is an error here rather than
 /// a table that could be mistaken for an empty fleet.
 ///
@@ -185,6 +185,7 @@ pub(crate) fn render_agent_reply(reply: &AgentReply) -> anyhow::Result<String> {
         | AgentReply::Stopped {}
         | AgentReply::Prompted {}
         | AgentReply::Deleted { .. }
+        | AgentReply::Replaced { .. }
         | AgentReply::Created { .. }
         | AgentReply::TemplateWritten { .. }
         | AgentReply::UrlOpened {}

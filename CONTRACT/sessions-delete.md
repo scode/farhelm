@@ -46,17 +46,18 @@ parts, and the notices bell in the notifications-notices part.
 **Delete and Replace notices**
 
 - R-CP3RF: Every cleanup notice of a Delete or Replace, such as a checkout left behind, is saved in the rail's notices
-  bell even when the reply was timely; if the reply had already timed out, so is the reason the operation failed or
-  could not be confirmed (a whole-environment Delete follows `crates/farhelm-helm/src/environment/CONTRACT.md`,
-  R-3575J).
-- R-3SVK0: An agent-requested Delete (`farhelm agent delete`) that succeeds always puts its Delete notices in the
-  notices bell as well as in the agent's answer, even when its reply is timely. R-WJ1HG says where one that fails puts a
-  Podman warning.
+  bell even when the reply was timely; if the reply to the app had already timed out, so is the reason the operation
+  failed or could not be confirmed, and so is any agent's Replace that leaves or may leave both sessions (a
+  whole-environment Delete follows `crates/farhelm-helm/src/environment/CONTRACT.md`, R-3575J).
+- R-3SVK0: An agent-requested Delete (`farhelm agent delete`) or Replace (`farhelm agent replace`) that succeeds always
+  puts its Delete notices in the notices bell as well as in the agent's answer, even when its reply is timely. R-WJ1HG
+  says where a failed removal puts a Podman warning. Also save an agent's Replace that leaves or may leave both
+  sessions, even if the new program never started (R-5ET5A).
 - R-BBMQG: A Delete or Replace notice in the bell names the host and session (when known) and shows the cleanup details
   (checkout left behind with path, Copy path when recorded, and reason, or unconfirmed container stop), or, for one that
-  ended after its reply deadline, names the session and says that the Delete or Replace failed or could not be
-  confirmed, and why. A late failure to delete a whole sandbox or container names the host, says which of the two it is
-  and why it failed, and names no session (R-3575J).
+  ended after its reply deadline or an agent's Replace that leaves or may leave both sessions, names the session and
+  says that the Delete or Replace failed or could not be confirmed, and why. A late failure to delete a whole sandbox or
+  container names the host, says which of the two it is and why it failed, and names no session (R-3575J).
 - R-FN8KY: Reading a Delete or Replace notice in the bell, or dismissing its copy in the app's window, marks it resolved
   so it can be cleared.
 
@@ -215,8 +216,8 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_delete_names_
 ### R-CP3RF: Delete and Replace outcomes reach the bell
 
 A cleanup notice is saved once per deleted session, whether the client was still waiting, had stopped waiting or was an
-agent (R-3SVK0). A failure or unconfirmed outcome is saved only when the client had stopped waiting; a timely one is in
-the reply alone.
+agent (R-3SVK0). For the app, a failure or unconfirmed outcome is saved only when the client had stopped waiting; a
+timely one is in the reply alone. For an agent, R-3SVK0 says what is saved.
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_keeps_its_checkout_notice_in_the_feed,
 test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_passes_the_supervisors_notice_to_the_caller,
@@ -226,12 +227,16 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_that_lo
 
 ### R-3SVK0: Agent-requested Delete notices always reach the bell
 
-The notices concerned are the checkout notice and any other cleanup warning the Delete reports, such as a Podman
-container whose stop could not be confirmed. They are saved to the notices history even when the reply is timely.
+The notices concerned are the checkout notice and any other cleanup warning the Delete, or Replace's removal of the old
+session, reports, such as a Podman container whose stop could not be confirmed. They are saved to the notices history
+even when the reply is timely.
 
-A Delete that fails keeps its session. Unless it was destroying the session's environment, a Podman warning it reports
-is in the agent's error and in that session's notifications (R-WJ1HG), and adds no notice of its own to the notices
-history.
+A failed Delete keeps its session. The same applies when a Replace fails to remove the original. Unless it was
+destroying the session's environment, a Podman warning it reports is in the agent's error and in that session's
+notifications (R-WJ1HG), and adds no notice of its own to the notices history.
+
+An agent's Delete that fails or can't be confirmed answers the agent alone. So does a Replace known to have left no
+replacement session. One that leaves or may leave both sessions is also saved in the bell (R-5ET5A).
 
 Why: the asking agent may not pass the notice on.
 

@@ -844,8 +844,9 @@ pub(crate) async fn describe_session(
     describe_session_with_info(state, key, entry_uuid, info.as_ref()).await
 }
 
-/// Describe the exact target snapshot supplied by a lifecycle caller. Delete
-/// uses the same snapshot for this description and for its deletion guard.
+/// Describe the exact target snapshot supplied by a lifecycle caller.
+/// Delete and Replace use that snapshot for the guard as well, so the
+/// card can't describe a different program from the one the guard covers.
 pub(crate) async fn describe_session_with_info(
     state: &AppState,
     key: &SessionKey,

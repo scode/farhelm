@@ -38,8 +38,9 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 - R-6PA0Z: Wording that also applies to Bash or Zsh names the shell or uses a program-neutral term. For commands without
   a declared agent type, desktop Stop, Delete, Replace and Restart wording and the interrupted card name the command or
   use neutral terms and mention no conversation (scope and exceptions in detail).
-- R-DMGBE: Farhelm composes and stores the run and resume commands at create and Restart with; Replace and agent clone
-  copy them, while Clone and Replace with compose anew.
+- R-DMGBE: Farhelm composes and stores the run and resume commands at create and Restart with; plain Replace, agent
+  replace without launch flags or a template, and agent clone copy them, while Clone, Replace with and any other agent
+  replace compose anew.
 
 **Titles**
 

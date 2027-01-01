@@ -150,6 +150,7 @@ fn is_settled(
                 problem: Some(problem),
                 ..
             } = &notice.content
+            && !problem.agent_replace
             && problem.action == wait.action
             && problem.session_id.as_deref() == Some(key)
             && problem.tab_id.as_deref() == tab

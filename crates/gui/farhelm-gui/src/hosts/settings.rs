@@ -694,7 +694,7 @@ impl Permission {
                     "Agents on this host need your approval to manage sessions here."
                 };
                 let mut scope = format!(
-                    "{choice} This switch covers creating, starting, cloning, renaming, stopping, restarting and \
+                    "{choice} This switch covers creating, starting, cloning, renaming, stopping, restarting, replacing and \
                      deleting sessions. Both sessions must be on this host for cloning."
                 );
                 if !shown(Permission::Commands) {
@@ -727,7 +727,7 @@ impl Permission {
                 " Host changes and new sandboxes or containers always need your approval. So does resuming Codex (Farhelm) \
                  if a goal is active or Farhelm can't tell whether it is. On hosts that ask before YOLO launches, \
                  Farhelm refuses agents' YOLO and command launches and asks before using an agent-supplied wrapper prefix. \
-                 Agents can't delete their own session. Only agents inside a session's own sandbox or container can create or delete sessions there. \
+                 Agents can't replace or delete their own session. Only agents inside a session's own sandbox or container can create, replace or delete sessions there. \
                  Agents in a session's own sandbox or container can only manage sessions there and can't clone sessions or change templates.",
             );
         }

@@ -2497,6 +2497,7 @@ async fn a_late_stop_keeps_its_tab_notice_in_the_feed() {
             paths: Vec::new(),
             detail: DETAIL.into(),
             problem: Some(LateProblem {
+                agent_replace: false,
                 action: LateAction::Stop,
                 outcome: LateOutcome::Partial,
                 session_id: Some(late.harness.local_session_ref("sess-1")),
@@ -3248,6 +3249,7 @@ fn partial_replace_messages_identify_the_original_without_ids() {
 
     let refused = |kind, reason: &str| {
         ReplacementExists::removal_error(
+            "entry:new".into(),
             supervisor_reply_error_for_test(kind, reason.into()).into(),
         )
     };
@@ -3270,19 +3272,29 @@ fn partial_replace_messages_identify_the_original_without_ids() {
             conflict,
         ),
         (
-            anyhow::anyhow!("no pins table").context(ReplacementExists::copy_failed()),
+            {
+                let error = anyhow::anyhow!("no pins table");
+                let partial = ReplacementExists::copy_failed("entry:new".into(), &error);
+                error.context(partial)
+            },
             false,
             "The new session started. Delete the original (older) session when you're ready. \
              Farhelm couldn't copy its group, pin or mute settings: no pins table",
         ),
         (
-            ReplacementExists::removal_error(SupervisorTransportError::NotSent.into()),
+            ReplacementExists::removal_error(
+                "entry:new".into(),
+                SupervisorTransportError::NotSent.into(),
+            ),
             false,
             "The new session started, but the original (older) session couldn't be removed: \
              the supervisor connection closed before the request was sent. Delete the original when you're ready.",
         ),
         (
-            ReplacementExists::removal_error(SupervisorTransportError::SentUnanswered.into()),
+            ReplacementExists::removal_error(
+                "entry:new".into(),
+                SupervisorTransportError::SentUnanswered.into(),
+            ),
             true,
             "The new session started, but Farhelm couldn't confirm that the original (older) \
              session was removed (the supervisor connection closed after the request was sent). \
@@ -3309,6 +3321,384 @@ fn partial_replace_messages_identify_the_original_without_ids() {
             format!("{opening} Environment box and its files were kept. {words}")
         );
         assert_eq!(super::outcome_is_unconfirmed(&retained), unknown, "{words}");
+    }
+}
+
+/// Even a Delete that never reached the wire follows a successful create.
+/// Check the kind independently of the words, and put an environment name
+/// and a long host reason in competition with the two actionable IDs.
+#[test]
+fn agent_replace_reports_partial_outcomes() {
+    use crate::{SupervisorTransportError, client::supervisor_reply_error_for_test};
+    use farhelm_proto::ErrorKind;
+
+    let warning = "Farhelm could not confirm that Podman stopped job. Check with podman ps -a.";
+    let reason = format!("busy. Try again. {} {warning}", "\u{202e}".repeat(100_000));
+    for environment in [None, Some("kept-box")] {
+        for (cause, expected) in [
+            (
+                SupervisorTransportError::NotSent.into(),
+                ErrorKind::Conflict,
+            ),
+            (
+                SupervisorTransportError::SentUnanswered.into(),
+                ErrorKind::Timeout,
+            ),
+            (
+                supervisor_reply_error_for_test(ErrorKind::Unavailable, reason.clone()).into(),
+                ErrorKind::Conflict,
+            ),
+            (
+                supervisor_reply_error_for_test(ErrorKind::DeleteNeedsForce, reason.clone()).into(),
+                ErrorKind::Conflict,
+            ),
+            (
+                supervisor_reply_error_for_test(
+                    ErrorKind::DeleteNeedsUnconditional,
+                    reason.clone(),
+                )
+                .into(),
+                ErrorKind::Conflict,
+            ),
+        ] {
+            let host_refusal = crate::error_kind_is_a_supervisor_reply(&cause);
+            let error = ReplacementExists::removal_error("entry:new".into(), cause);
+            let partial = error.downcast_ref::<ReplacementExists>().unwrap();
+            let answer = partial.agent_error("entry:old", environment);
+            assert_eq!(answer.kind(), expected);
+            let message = answer.message();
+            assert!(
+                message.starts_with("New session entry:new started. Old session entry:old."),
+                "{message}"
+            );
+            assert_eq!(message.contains("kept-box"), environment.is_some());
+            assert!(
+                message.contains("Do not run replace again")
+                    && message.contains("farhelm agent delete"),
+                "{message}"
+            );
+            assert_eq!(
+                message.contains("farhelm agent sessions"),
+                expected == ErrorKind::Timeout
+            );
+            let displayed: usize = farhelm_proto::text::shown_chars(message)
+                .map(|(_, escaped)| if escaped { 10 } else { 1 })
+                .sum();
+            assert!(displayed < 4096);
+            if host_refusal {
+                assert!(message.ends_with(warning), "{message}");
+                assert!(
+                    message.find("Do not run replace again").unwrap()
+                        < message.find("Try again").unwrap()
+                );
+            }
+        }
+        // Even a suffix that looks like a full ID belongs to the
+        // approved entry. Keep both IDs ahead of any environment advice.
+        let entry = "00000000-0000-0000-0000-000000000001";
+        let source = farhelm_proto::SessionRef::new(entry, "old").unwrap();
+        let retained = crate::client::RetainedReplacement {
+            session_id: "00000000-0000-0000-0000-000000000002:x".into(),
+        };
+        let answer = super::retained_agent_create(&source, &retained, environment);
+        let prefix = format!(
+            "New session {entry}:{}. Old session {source}. ",
+            retained.session_id
+        );
+        let advice = answer.message().strip_prefix(&prefix).unwrap();
+        assert_eq!(
+            advice.starts_with("Farhelm kept kept-box"),
+            environment.is_some()
+        );
+        let error = super::unconfirmed_agent_create("entry:old", environment);
+        assert_eq!(error.kind(), ErrorKind::Timeout);
+        assert!(error.message().starts_with("Old session entry:old."));
+        assert_eq!(error.message().contains("kept-box"), environment.is_some());
+        assert!(
+            error
+                .message()
+                .contains(farhelm_proto::AGENT_REPLACE_UNKNOWN_REMEDY)
+        );
+    }
+}
+
+/// The supervisor can refuse before launch or discover a new tab only on
+/// the second check. Losing either response must also leave the bell enough
+/// information to recover without relying on the agent to relay anything.
+/// A retained replacement proves only that the host kept a second row.
+/// Never recommend deleting the original on that evidence. A malformed
+/// or repeated ID leaves the create unanswered (R-MBTTZ).
+/// The folder identifies an untitled source in both kinds of notice, while
+/// the new session keeps its empty title and inherits the group, pin and mute.
+#[farhelm_testtrace::test]
+async fn agent_replace_keeps_the_guard_and_saves_only_relevant_notices() {
+    use farhelm_proto::notices::{LateAction, LateOutcome, NoticeContent};
+    use farhelm_proto::{ControlMsg, DeleteGuard, ErrorKind};
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Ending {
+        RefusedCreate,
+        Retained(&'static str),
+        LostCreate,
+        CopyFailed,
+        RefusedDelete,
+        LostDelete,
+        Deleted,
+    }
+    use Ending::*;
+
+    for ending in [
+        RefusedCreate,
+        Retained("sess-2"),
+        Retained("sess-1"),
+        Retained("bad\nid"),
+        LostCreate,
+        CopyFailed,
+        RefusedDelete,
+        LostDelete,
+        Deleted,
+    ] {
+        let mut source = rest_harness::session("sess-1", 100);
+        source.status = farhelm_proto::SessionStatus::Exited { exit_code: Some(0) };
+        source.cwd = "/work/project".into();
+        let (notice_name, new_title) = if matches!(ending, RefusedDelete | Deleted) {
+            source.title.clear();
+            ("/work/project", "")
+        } else {
+            source.title = LateOperation::TITLE.into();
+            (LateOperation::TITLE, "New work")
+        };
+        let ActionHost {
+            helm,
+            host,
+            mut peer,
+        } = ActionHost::listing(Some("local-identity"), source.clone()).await;
+        allow_yolo_here(&helm.store).await;
+        let key = store::SessionKey::new(host, "sess-1");
+        let (claim, _) = super::route_session(&helm.state, &key).await.unwrap();
+        assert!(source.agent_known_ended() && source.tabs.is_empty());
+        // Check the stored values on both rows. A successful removal on
+        // its own doesn't establish that the replacement inherited them.
+        let carried = async |key: &store::SessionKey| {
+            let keys = std::slice::from_ref(key);
+            let view = helm.store.session_group_projection(keys).await.unwrap();
+            let placement = view.placements[key];
+            let mute = helm.store.session_mutes(keys).await.unwrap()[key];
+            (placement.group, placement.pin_position, mute)
+        };
+        let before = if ending == Deleted {
+            let group = helm
+                .store
+                .create_session_group("Projects".into(), vec![key.clone()])
+                .await
+                .unwrap();
+            assert!(helm.store.set_pinned(&key, true).await.unwrap());
+            let until = crate::session_mute::now_ms() + 3_600_000;
+            assert_eq!(
+                helm.store
+                    .mute_session(&key, Some(until), None)
+                    .await
+                    .unwrap(),
+                Some(true)
+            );
+            let state = carried(&key).await;
+            assert_eq!(state.0, Some(group));
+            assert!(state.1.is_some());
+            Some(state)
+        } else {
+            None
+        };
+        let request = super::AgentReplacement {
+            target_incarnation: claim.incarnation,
+            entry_uuid: claim.entry_uuid,
+            source_title: source.title,
+            launch: crate::workspace_trust::try_without_workspace_trust(source.launch.clone())
+                .unwrap(),
+            expected_launch: Some(source.launch),
+            cwd: source.cwd,
+            title: Some(new_title.into()),
+            prompt: None,
+            agent_wrapper_supplied: false,
+            wrapper_approved: false,
+        };
+        let guard = DeleteGuard::NothingAlive;
+        let operation = super::replace_for_agent(&helm.state, &key, guard, request);
+        let serve = async {
+            let ControlMsg::CreateSession {
+                req_id,
+                agent_replace: Some(check),
+                bulk_replace: None,
+                title,
+                ..
+            } = peer.recv().await
+            else {
+                panic!("expected an agent Replace preflight");
+            };
+            assert_eq!(title.as_deref(), Some(new_title));
+            assert_eq!(check.session_id, "sess-1");
+            assert_eq!(check.guard, guard);
+            if ending == LostCreate {
+                helm.fleet.kill_connection(host);
+                return;
+            }
+            let refuse = |req_id| ControlMsg::Error {
+                req_id,
+                kind: ErrorKind::Conflict,
+                message: "A tab opened.".into(),
+                create_unaccepted: false,
+                lasting_refusal: false,
+            };
+            if ending == RefusedCreate {
+                peer.send(&refuse(req_id)).await;
+                return;
+            }
+            if let Retained(id) = ending {
+                peer.send(&ControlMsg::AgentReplacementRetained {
+                    req_id,
+                    session_id: id.into(),
+                })
+                .await;
+                return;
+            }
+            if ending == CopyFailed {
+                // Wait for Create so only the copy fails, not the earlier read.
+                helm.store
+                    .break_session_pins_table_for_test()
+                    .await
+                    .unwrap();
+            }
+            let mut session = rest_harness::session("sess-2", 101);
+            session.title = new_title.into();
+            session.cwd = "/work/project".into();
+            helm.fleet
+                .edit(host, |script| script.sessions.push(session.clone()));
+            peer.send(&ControlMsg::SessionCreated { req_id, session })
+                .await;
+            if ending == CopyFailed {
+                return;
+            }
+            let ControlMsg::DeleteReplacedSession {
+                req_id,
+                source: removal,
+            } = peer.recv().await
+            else {
+                panic!("expected removal of the checked source")
+            };
+            assert_eq!(removal, check);
+            match ending {
+                LostDelete => helm.fleet.kill_connection(host),
+                RefusedDelete => peer.send(&refuse(req_id)).await,
+                Deleted => {
+                    helm.fleet.edit(host, |script| {
+                        script.sessions.retain(|row| row.id != "sess-1")
+                    });
+                    peer.send(&ControlMsg::SessionDeleted {
+                        req_id,
+                        archived: false,
+                        notice: Some("Folder kept".into()),
+                        notice_paths: vec!["/work/bar".into()],
+                    })
+                    .await;
+                }
+                _ => unreachable!(),
+            }
+        };
+        let (answer, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(operation, serve)
+        })
+        .await
+        .unwrap_or_else(|_| panic!("Replace did not settle for {ending:?}"));
+        if ending == Deleted {
+            let replaced = answer.unwrap();
+            assert_eq!(replaced.session.id, "sess-2");
+            assert_eq!(replaced.session.title, "");
+            let replacement = store::SessionKey::new(host, "sess-2");
+            assert_eq!(carried(&replacement).await, before.unwrap());
+            assert_eq!(replaced.outcome.notice.as_deref(), Some("Folder kept"));
+            assert!(replaced.outcome.notice_paths.is_empty());
+            assert!(replaced.outcome.notice_id.is_none());
+            saved_cleanup_id(&helm, "Folder kept", notice_name, "/work/bar").await;
+            continue;
+        }
+        let Err(error) = answer else {
+            panic!("expected Replace to fail")
+        };
+        let notices = helm.store.notices().await.unwrap().notices;
+        if ending == RefusedCreate {
+            assert!(notices.is_empty());
+            assert!(error.to_string().contains("A tab opened."));
+            continue;
+        }
+        let unanswered = matches!(ending, LostCreate | Retained("sess-1" | "bad\nid"));
+        let unknown = unanswered || ending == LostDelete;
+        assert_eq!(
+            crate::error_kind(&error),
+            if unknown {
+                ErrorKind::Timeout
+            } else {
+                ErrorKind::Conflict
+            }
+        );
+        let message = error.to_string();
+        assert!(
+            message.contains(&helm.local_session_ref("sess-1")),
+            "{message}"
+        );
+        assert_eq!(
+            message.contains(&helm.local_session_ref("sess-2")),
+            !unanswered
+        );
+        if ending == Retained("sess-2") {
+            assert!(
+                message.starts_with(&format!(
+                    "New session {}. Old session {}.",
+                    helm.local_session_ref("sess-2"),
+                    helm.local_session_ref("sess-1")
+                )),
+                "{message}"
+            );
+            assert!(message.contains("old session was left alone"), "{message}");
+            assert!(message.contains("Do not run replace again"), "{message}");
+            assert!(!message.contains("agent delete"), "{message}");
+        }
+        let [notice] = notices.as_slice() else {
+            panic!("{ending:?}: {notices:?}")
+        };
+        let NoticeContent::LateDelete {
+            detail,
+            problem: Some(problem),
+            ..
+        } = &notice.content
+        else {
+            panic!("expected one Replace problem");
+        };
+        assert_eq!(problem.session_title, notice_name);
+        assert!(problem.agent_replace);
+        assert_eq!(problem.action, LateAction::Replace);
+        assert_eq!(
+            problem.outcome,
+            if unknown {
+                LateOutcome::Unconfirmed
+            } else {
+                LateOutcome::Failed
+            }
+        );
+        assert!(
+            !detail.contains("sess-1") && !detail.contains("sess-2"),
+            "{detail}"
+        );
+        let reason = match ending {
+            Retained("sess-2") => "Check the new session before removing either one",
+            LostCreate | Retained(_) => "may have started",
+            CopyFailed => "group, pin or mute",
+            RefusedDelete => "A tab opened.",
+            LostDelete => "confirm",
+            _ => unreachable!(),
+        };
+        assert!(
+            message.contains(reason) && detail.contains(reason),
+            "{message}, {detail}"
+        );
     }
 }
 

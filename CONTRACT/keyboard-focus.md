@@ -46,9 +46,9 @@ the test in R-8E0C9.
   prompt setting menu. They activate no other prompt setting or choice.
 - R-V4P1S: New terminal immediately selects and focuses the opening tab. Its completion never takes the user back after
   a switch. Once the user has moved on, a later result moves no focus, opens no dialog and switches no session, except
-  that a Replace whose source is still selected selects its replacement (still moving no focus), and that an open
-  session, group, marked-session, host or prompt setting menu may close and return focus when the result invalidates it
-  (R-2805S).
+  that a Replace started in the app whose source is still selected selects its replacement (still moving no focus), and
+  that an open session, group, marked-session, host or prompt setting menu may close and return focus when the result
+  invalidates it (R-2805S).
 - R-JEQ5E: A launch that fails or needs a follow-up answer after the user moved on shows a notice naming the session
   when one is known, and how many more wait behind the same notice. Clicking it brings back the launcher with its draft
   and message or question.
@@ -415,9 +415,10 @@ The result shows up where it belongs (the session's row, a question card on its 
 click. A launch the user moved on from leaves their typing where it was: its new session appears in the list with a
 brief **Started** report.
 
-Two exceptions. A Replace whose source is still the selected session selects its replacement when it finishes, even
-after the user moved on; it still moves no keyboard focus. And a session's, group's or marked-session sidebar menu, or a
-host's menu, whose items the result changes closes (R-2805S), which returns focus as when the user closes it (R-DK175).
+Two exceptions. A Replace started in the app whose source is still the selected session selects its replacement when it
+finishes, even after the user moved on; it still moves no keyboard focus. And a session's, group's or marked-session
+sidebar menu, or a host's menu, whose items the result changes closes (R-2805S), which returns focus as when the user
+closes it (R-DK175).
 
 Why: for the Replace exception, the session the user was looking at is gone.
 

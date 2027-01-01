@@ -88,9 +88,9 @@ per-host grants, the agent YOLO guard (`crates/farhelm-helm/src/yolo_guard.rs`) 
 - R-6CE4M: What a card shows is what an approval does: launches are fully resolved before the card, and the dispatched
   launch is the one shown. A Restart that may start fresh shows the start command too. Its heading and waiting-list
   label say that resuming depends on a saved conversation. With no launch details, neither promises to resume.
-- R-W22M9: Stop and Delete cards get the target's optional program category (no command text) from
+- R-W22M9: Stop, Delete and Replace cards get the target's optional program category (no command text) from
   `ApprovalSession.launch_kind`; omitted or unknown means "main program".
-- R-2RM4X: A Delete card describes the same live target snapshot that sets its liveness guard.
+- R-2RM4X: A Delete or Replace card describes the same live target snapshot that sets its liveness guard.
 - R-CPAAY: A Stop card uses the cached description, or waits two seconds for the supervisor's listing on a cache miss;
   failure or expiry leaves neutral heading words.
 - R-VRPSF: An approved launch is refused if the target host's connection changed while the card waited; the helm keeps
@@ -308,7 +308,7 @@ test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::restart_heading_and_wa
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_restart_with_a_resume_command_shows_only_that_command,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::restarts_that_can_start_fresh_are_the_ones_cards_name, review
 
-### R-W22M9: Program category on Stop and Delete cards
+### R-W22M9: Program category on Stop, Delete and Replace cards
 
 Beyond R-C5WEG (the cards name the shell, the agent, or the main program): the field travels on the helm-to-GUI
 interface.
@@ -316,11 +316,12 @@ interface.
 enforced_by: test:crates/farhelm-proto/src/approvals.rs::target_program_kind_is_optional_and_forward_compatible,
 test:crates/farhelm-proto/src/approvals.rs::lifecycle_program_kind_comes_from_the_saved_launch
 
-### R-2RM4X: Delete is held to what its card says
+### R-2RM4X: Delete and Replace are held to what their cards say
 
 Beyond R-WEFWM (deletion is held to the displayed state): what the card says can be stopped is what deletion is held to.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_preserves_the_card_guard_and_checkout_notice,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_holds_both_steps_to_the_card,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_guard_covers_ended_tabs_live_and_unknown_states
 
 ### R-CPAAY: How a Stop card describes its target

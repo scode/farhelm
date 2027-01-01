@@ -138,9 +138,10 @@ container and sandbox specifics are in the environments parts.
 - R-XMAS1: For a legacy session only, Farhelm's arguments are appended after the stored command's arguments.
 - R-TXQH8: A legacy session is restartable only if its stored resume command can resume a captured conversation; one
   relying on a fresh restart cannot be restarted.
-- R-EY4Z6: Plain Replace, `farhelm agent clone`, `farhelm spawn --inherit-agent` and Restart with refuse a legacy
-  session, with a remedy: Clone alone for `agent clone`, a new launch for `spawn --inherit-agent`, Replace with for the
-  others.
+- R-EY4Z6: Plain Replace, `farhelm agent replace` without launch flags or a template, `farhelm agent clone`,
+  `farhelm spawn --inherit-agent` and Restart with refuse a legacy session, with a remedy: Clone alone for
+  `agent clone`, a new launch for `spawn --inherit-agent`, launch flags or a template for `agent replace`, Replace with
+  for the others.
 - R-92RSQ: For a legacy session, Clone and Replace with open the launcher on the command launch kind with only the
   stored command filled in.
 - R-C6P0Z: An interrupted legacy session that cannot be restarted offers Replace with in place of Replace; so does every
@@ -661,6 +662,7 @@ toward a destructive action (R-33S1Z).
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::plain_replace_of_a_legacy_session_is_refused_with_its_remedy,
 test:crates/farhelm-helm/src/agent_requests.rs::clone_of_a_legacy_source_is_refused_with_a_remedy,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_requires_launch_flags_for_an_uncopyable_source,
 test:crates/farhelm-supervisor/src/service/core.rs::restart_with_keeps_kind_and_type_and_needs_a_resume_command, review
 
 ### R-92RSQ: Clone and Replace with of a legacy session

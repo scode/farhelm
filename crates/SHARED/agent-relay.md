@@ -1,6 +1,6 @@
 +++
 participants = ["crates/farhelm/src/agent","crates/farhelm-supervisor/src/service","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/service/core","crates/farhelm-helm","crates/farhelm-helm/src/tensorlake"]
-parts = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","sessions-delete","session-identity","session-creation","open-url-and-tunnels","notifications-alerts"]
+parts = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","sessions-delete","sessions-lifecycle","session-identity","session-creation","open-url-and-tunnels","notifications-alerts"]
 +++
 
 # The agent relay
@@ -57,7 +57,7 @@ agent-cli parts, and in open-url-and-tunnels for links.
 **The mutation fence**
 
 - R-4TE2D: For a mutating agent verb the supervisor claims the asking session's delete fence before checking its
-  credential; a UI delete or Replace waits on that fence, while an agent delete refuses at once if it is held (R-3GFG3).
+  credential. A user's Delete or Replace waits on that fence, while an agent's refuses at once if it is held (R-3GFG3).
 - R-MZC01: Create and clone take the same `agent_request_locks` fence as the lifecycle verbs.
 - R-XMMNT: The mutation fence is held until the helm answers or the connection dies, not released when the CLI's answer
   budget expires.
@@ -72,14 +72,16 @@ agent-cli parts, and in open-url-and-tunnels for links.
   is refused once the fence's ordinary wait runs out.
 - R-QDESX: `farhelm agent notify` relays `AgentVerb::Notify` over the authenticated relay and takes no session change
   fence, since it is not a mutating verb.
-- R-3GFG3: An agent delete tries the target's agent-request fence without waiting and is refused with Conflict when it
-  is held; UI delete and Replace still wait.
-- R-568QD: Self-delete is refused at both relay and helm before destructive dispatch.
+- R-3GFG3: An agent's Delete or Replace tries the target's agent-request fence without waiting and is refused with
+  Conflict when it is held. Replace checks before creating and again at removal. A user's Delete and Replace still wait.
+- R-568QD: Self-delete and self-replace are refused at both relay and helm before any card or dispatch. Only the helm
+  can identify full-ID self targets (R-DSG87).
 
 **Outcome unknown**
 
 - R-66SF7: A connection lost after a mutating request was queued is reported as `Timeout` with a look-before-retrying
-  remedy; a non-mutating request (a listing, a link request, a notify) keeps `Unavailable`.
+  remedy (for Replace, check for a second session as detailed below). A non-mutating request (a listing, a link request,
+  a notify) keeps `Unavailable`.
 - R-MBTTZ: Once a mutation is handed on, only the expected success or a peer-authored refusal speaks plainly; every
   other ending is outcome-unknown (list in detail).
 - R-XKS48: When the helm cannot enqueue a refusal of an agent answer to a target supervisor, it closes that connection
@@ -93,13 +95,13 @@ agent-cli parts, and in open-url-and-tunnels for links.
   same transport failure to `Internal`, except that an ordinary create, Replace's included, whose answer was lost or
   unusable after it was sent gets the host timeout's status (R-JEEEJ).
 - R-KC3RE: Agent/REST equivalence covers only the shared operation; acting agent verbs also pass user approval and, for
-  create/clone/spawn, the YOLO rule.
+  create/clone/spawn/replace, the YOLO rule.
 - R-QYJS7: The relay has its own doorway check (`validate_agent_verb`) with no REST counterpart; its refusals are
   relay-specific. It bounds every text field an agent's request carries upward. It refuses a link over R-VNDSJ's byte
   limit and leaves every other link check to the helm.
-- R-MT5QX: Before relaying an agent create, the supervisor checks only bounds and shape (launch flags 64 KiB, host name,
-  templates, intent key, `--conversation`, no `--host` on spawn) and refuses legacy/unflagged spawn inheritance; the
-  helm decides launchability (exact bounds in detail).
+- R-MT5QX: Before relaying an agent create or replace, the supervisor checks only bounds and shape (launch flags 64 KiB,
+  host name, templates, intent key, `--conversation`, no `--host` on spawn, no destination flags on replace) and refuses
+  legacy/unflagged spawn inheritance. The helm decides launchability (exact bounds in detail).
 - R-N51DP: The relay bounds an agent request's host name separately (non-empty, without control characters, at most 1024
   bytes), never against the create-field allowance, which covers only what a create carries (for an agent create, the
   launch flags' JSON, R-MT5QX).
@@ -275,7 +277,8 @@ template or a clone's source leads to a new environment. So `AgentVerb::may_laun
 create-environment verb, create and clone) adds `ENVIRONMENT_LAUNCH_WAIT` (thirty minutes) to the ordinary budget plus
 the approval wait, in one span.
 
-enforced_by: test:crates/farhelm-proto/src/lib.rs::create_environment_has_its_own_tag_and_the_launch_wait, review
+enforced_by: test:crates/farhelm-proto/src/lib.rs::create_environment_has_its_own_tag_and_the_launch_wait,
+test:crates/farhelm-proto/src/lib.rs::agent_replace_carries_consent_and_both_results, review
 
 ### R-B227N: The CLI waits and says so
 
@@ -306,8 +309,9 @@ is validated once, but a rename, stop or restart stays in flight to the helm and
 answer its card, up to nine and a half minutes, ample room for a `DeleteSession` to revoke that very credential
 underneath it. So the supervisor claims a per-asking-session fence (`Supervisor::agent_request_locks`) before it checks
 the credential, and `handle_delete_session` waits on the same key before tearing anything down. It does not wait out an
-environment launch: a user's Delete or a Replace ends the helm's wait for one, and the helm's answer releases the fence
-(R-XMMNT). An agent delete does not wait: it tries the fence and is refused with Conflict when it is held (R-3GFG3).
+environment launch: a user's Delete or Replace ends the helm's wait for one, and the helm's answer releases the fence
+(R-XMMNT). An agent's Delete or Replace does not wait. It tries the fence and is refused with Conflict when it is held
+(R-3GFG3).
 
 Why: checking first and claiming after leaves a gap a whole delete fits inside.
 
@@ -331,8 +335,8 @@ enforced_by: review
 
 The fence is released when the mutation ends, not when the CLI's answer budget does: a budget expiring says nothing
 about whether the helm is still working, so the guard is held until the helm answers or the connection dies. For an
-environment launch the helm answers with an unknown outcome as soon as a user's Delete or a Replace of the asking
-session needs the fence; the launch runs on its own task and carries on. An agent's Delete does not cause this.
+environment launch the helm answers with an unknown outcome as soon as a user's Delete or Replace of the asking session
+needs the fence. The launch runs on its own task and carries on. An agent's Delete or Replace does not cause this.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_mutations_fence_outlives_the_answer_budget
 
@@ -400,36 +404,41 @@ answer refreshes the same mark, at worst repeating the alert (`CONTRACT/notifica
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::notify_takes_no_fence_asks_nobody_and_keeps_its_wire_tags
 
-### R-3GFG3: An agent delete does not wait on a fence
+### R-3GFG3: An agent's Delete or Replace does not wait on a fence
 
-Beyond R-91RPV (agent delete refuses a target with an agent command in flight): `AgentVerb::Delete`,
+Beyond R-91RPV (agent delete and replace refuse a target with an agent command in flight): `AgentVerb::Delete`,
 `AgentReply::Deleted` and `DeleteSession::refuse_if_agent_request_in_flight` (protocol 52). An agent delete sets the
 flag, and the target supervisor tries its existing agent-request fence without waiting, refusing with Conflict when it
-is held. UI deletion and Replace keep their ordinary waiting behavior.
+is held. Replace tries the fence before its create and again at the removal. The app's Delete and Replace keep their
+ordinary waiting behavior.
 
 Why: two sessions' crossing deletes would otherwise each wait on the other's retained relay fence.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/handlers.rs::agent_deletes_refuse_crossing_request_fences_without_waiting
 
-### R-568QD: Self-delete is refused twice
+### R-568QD: Self-delete and self-replace are refused twice
 
-Beyond R-1SZ6C (a session cannot delete itself through the agent CLI): the refusal happens at both the relay and the
-helm, before destructive dispatch.
+Beyond R-1SZ6C, the relay refuses a Delete or Replace naming the asking session's exact bare ID. The helm checks both
+bare and full IDs before any card or dispatch. Comparing only the session part of a full ID could refuse a different
+session on another host (R-DSG87).
 
 Why: the relay holds that same fence for its own request, and deletion would revoke its credential before returning.
 
 enforced_by: test:crates/farhelm/tests/e2e/agent_relay.rs::agent_delete_relay_preserves_consent_and_refuses_self,
+test:crates/farhelm-supervisor/src/service/handlers.rs::replace_relay_refuses_only_the_exact_bare_self_target,
 test:crates/farhelm-helm/src/agent_requests.rs::full_self_targets_cannot_enter_delete_or_prompt_request_fences
 
 ### R-66SF7: A lost connection after queueing is outcome-unknown for a mutation
 
 A connection lost after the request was queued is reported to a mutating caller as `Timeout` (queued, outcome unknown —
 never claiming confirmed delivery, per R-56C4C and R-JMKA8) rather than `Unavailable`, with a remedy that says to look
-at the session before retrying: the change may already have taken effect, and `Unavailable` would invite applying a
-mutation twice. A listing keeps `Unavailable`, having nothing to double-apply. So do a notify, whose repeat refreshes
-the same mark (R-QDESX) but can send the blocked alert again (`CONTRACT/notifications-alerts.md`, R-0880Z), and a link
-request (R-RNE2D), although its retry can open the page a second time, which is accepted (R-8K281).
+at the session before retrying (for a Replace, to look in `farhelm agent sessions` for a second session with the same
+title and folder, allowing for a resolved folder path (R-YMJV2), because the old one can look unchanged). The change may
+already have taken effect, and `Unavailable` would invite applying a mutation twice. A listing keeps `Unavailable`,
+having nothing to double-apply. So do a notify, whose repeat refreshes the same mark (R-QDESX) but can send the blocked
+alert again (`CONTRACT/notifications-alerts.md`, R-0880Z), and a link request (R-RNE2D), although its retry can open the
+page a second time, which is accepted (R-8K281).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_connection_lost_after_queueing_is_unknown_only_for_a_mutation,
@@ -505,8 +514,8 @@ review
 ### R-KC3RE: How far agent verbs equal REST routes
 
 The equivalence between agent verbs and REST routes covers the shared path and stops there, deliberately. Besides it,
-every acting agent verb first passes the user's approval, and create, clone and spawn also pass the stricter agent YOLO
-rule (the agent-cli-approvals part).
+every acting agent verb first passes the user's approval, and create, clone, spawn and replace also pass the stricter
+agent YOLO rule (the agent-cli-approvals part).
 
 enforced_by: review
 
@@ -541,12 +550,14 @@ agent, the doorway uses that agent's field name and applies the built-in agent's
 the helm applies the narrower limit after checking the ID, so a typo still gets the list of choices (R-Z7720). With no
 agent named the helm applies the limit once it has resolved the agent. Neither checks that such a conversation exists.
 The host name is bounded on its own (R-N51DP), as is the intent key, which must be non-empty and at most 512 bytes. The
-launch flags' JSON must fit the 64 KiB create cap.
+launch flags' JSON must fit the 64 KiB create cap. A replace's templates and launch flags get the same bounds, and a
+destination in its flags is refused.
 
 The supervisor checks inheritance separately. With `--inherit-agent`, it refuses a spawn from a legacy session
 (R-EY4Z6). Without `--inherit-agent`, it refuses a spawn if the CLI filled in `SpawnPlacement::inherited_launch`.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_the_creating_verbs,
+test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_replace_and_refuses_destination_flags,
 test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_a_named_conversation,
 test:crates/farhelm-supervisor/src/service/handlers.rs::a_forged_or_legacy_inheritance_is_refused_before_relaying,
 review

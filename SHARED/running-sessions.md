@@ -56,7 +56,7 @@ binds any change to the host or to code that starts or talks to one. The agent h
   bare targets learned earlier are refused as R-XY671 says.
 - R-48TET: The exact authenticated own-bare ID stays accepted on its requesting entry, with equality checked before full
   parsing.
-- R-TR19B: Self-Delete and self-Prompt compare resolved (entry, session) pairs.
+- R-TR19B: Self-Delete, self-Replace and self-Prompt compare resolved (entry, session) pairs.
 - R-HDD92: Discovery host IDs become entry UUIDs, the JSON envelope became schema version 7 with a full caller ID (today
   version 8, R-K8HYX), and own-session/own-host markers derive from entry-bound identity.
 - R-WYR92: Across the entry-bound identity update, supervisors, credentials and their typed relay are unchanged and
@@ -234,7 +234,7 @@ test:crates/farhelm-helm/src/agent_requests.rs::target_references_bind_the_entry
 
 ### R-TR19B: Self checks compare resolved pairs
 
-Self-Delete and self-Prompt compare resolved (entry, session) pairs, not bare IDs.
+Self-Delete, self-Replace and self-Prompt compare resolved (entry, session) pairs, not bare IDs.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::full_self_targets_cannot_enter_delete_or_prompt_request_fences

@@ -30,10 +30,10 @@ new-environment card.
   asking, and every acting command from its agents asks.
 - R-8WQ9G: From an environment, spawn and an agent create naming no host or the environment's own host create there; any
   other host, a template that sets a host or a recipe target, and `--recipe` are refused.
-- R-CH25D: From an environment, rename, stop, restart and delete act only on sessions in the same environment; a session
-  still cannot delete itself.
-- R-G6MD5: An agent deleting another session in its environment removes only that session, through the ordinary
-  teardown, never the environment.
+- R-CH25D: From an environment, rename, stop, restart, replace and delete act only on sessions in the same environment;
+  a session still cannot delete or replace itself.
+- R-G6MD5: An agent deleting or replacing another session in its environment removes only that session, through the
+  ordinary teardown, never the environment.
 - R-J62NK: From an environment, `farhelm agent hosts` lists only the environment's own host entry, under its own name,
   and `farhelm agent sessions` only that environment's sessions.
 - R-6FCWV: From an environment, `farhelm agent agents` lists the same launch choices as for an ordinary session.
@@ -51,7 +51,8 @@ new-environment card.
 
 - R-JQA2H: Agents on other hosts keep their ordinary approval rules for sessions in sandbox or container environments,
   except the refusals of R-2YMN1 and the new-environment card a Clone of such a session gets (R-NEFS8).
-- R-2YMN1: Agents on other hosts cannot delete a sandbox or container session or target a session-owned host entry.
+- R-2YMN1: Agents on other hosts cannot delete or replace a sandbox or container session or target a session-owned host
+  entry.
 - R-Y6BQB: For agents on other hosts, no create or template may place a session into an existing environment's host
   entry; such entries are absent from those agents' host listings and refused as their `--host`.
 - R-E9HP7: Ordinary creates from the GUI or from other hosts' agents cannot target an environment's disposable host;
@@ -228,7 +229,7 @@ review
 
 ### R-2YMN1: What agents on other hosts cannot do
 
-Why: only the user deletes a sandbox or container session.
+Only the user deletes or replaces a sandbox or container session from outside that environment.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::ordinary_agents_cannot_delete_or_target_other_environments
 

@@ -63,7 +63,7 @@ const TRUST_LAUNCHES: &str = "The switch applies to agent launches, not Command 
      with Add host. That includes New session, Clone, Restart with, Replace with, Replace as guarded \
      instead, and sessions an agent asks to start. An agent whose requests are approved automatically can choose \
      any folder, and this switch applies there without asking you. A session in its own sandbox or container trusts \
-     its folder automatically, even with this switch off. Plain Restart and a Replace that reuses the saved command \
+     its folder automatically, even with this switch off. Plain Restart and a Replace in the app that reuses the saved command \
      keep the session's saved trust choice.";
 pub(super) const CAUTION: [&str; 3] = [
     "Terminal Claude Code has no supported way to pass folder trust at launch, so Farhelm edits Claude's settings file \

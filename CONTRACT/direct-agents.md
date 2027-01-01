@@ -275,10 +275,10 @@ in notifications-alerts.
   viewable in the session and a calm status line replaces the prompt editor. When a ready agent that has no Error yet
   ends with a nonzero exit code or a signal, and no Stop, Restart or Delete caused it, the transcript shows the last
   error output it wrote since becoming ready, if any, just before the exit. Keep unsent draft text copyable in memory on
-  that session, retain the draft on Restart and warn before Replace strands text covered by R-WP6AH. While Replace runs,
-  has timed out waiting for the host or waits for inline YOLO confirmation, keep the live editor mounted and read-only
-  with the draft copyable and a short note explaining why. While YOLO confirmation waits, offer Cancel beside the box
-  (busy while an answer is in flight, R-GYPW2).
+  that session, retain the draft on Restart and warn before a Replace the user starts strands text covered by R-WP6AH.
+  While a Replace the user started runs, has timed out waiting for the host or waits for inline YOLO confirmation, keep
+  the live editor mounted and read-only with the draft copyable and a short note explaining why. While YOLO confirmation
+  waits, offer Cancel beside the box (busy while an answer is in flight, R-GYPW2).
 
 ## Rules
 
@@ -1755,13 +1755,15 @@ Restart restores it to the editor without sending it. How much error output is k
 what a run that already has an Error shows are the supervisor's
 (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-8SQ2T).
 
-Replace locks the source chat's live editor as soon as the user confirms it, including Replace with and bulk Replace
-(R-DEXZZ). Leave the draft selectable and copyable in the dimmed editor with a muted caret. Show a calm status note
-directly above it, visible even when a form takes its place. Say whether Replace is running, has timed out waiting for
-the host (R-FYHV7) or is waiting for YOLO confirmation (R-1QBY8). Only in that last case, put a compact Cancel button on
-the same line to cancel the question and unlock editing. Keep it busy while the host saves a permanent answer (R-GYPW2).
-Switching sessions and coming back preserves the lock and note. If Replace fails, is cancelled or otherwise settles
-without removing the source, restore editing at once with the draft intact.
+A Replace the user starts locks the source chat's live editor as soon as they confirm it, including Replace with and
+bulk Replace (R-DEXZZ). Leave the draft selectable and copyable in the dimmed editor with a muted caret. Show a calm
+status note directly above it, visible even when a form takes its place. Say whether Replace is running, has timed out
+waiting for the host (R-FYHV7) or is waiting for YOLO confirmation (R-1QBY8). Only in that last case, put a compact
+Cancel button on the same line to cancel the question and unlock editing. Keep it busy while the host saves a permanent
+answer (R-GYPW2). Switching sessions and coming back preserves the lock and note. If Replace fails, is cancelled or
+otherwise settles without removing the source, restore editing at once with the draft intact.
+
+An agent's Replace never locks the editor, even after the user allows its card.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_ready_crash_quotes_only_post_handshake_output,

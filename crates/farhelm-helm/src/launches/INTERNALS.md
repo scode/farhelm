@@ -263,8 +263,8 @@ The helm can compile a draft to validate it before it knows the destination. It 
 trust arguments. Terminal Codex has none since protocol 106. Its trust lives only in the selection, which the supervisor
 turns into the launch's per-session profile (R-46AQ9). A newly composed built-in launch must agree with what the pure
 compiler would produce from the resolved selection (R-NZB2S), so the YOLO guard can reproduce it exactly. A saved launch
-whose trust arguments were recomputed (agent clone, inherited spawn) keeps its other arguments and can differ from a
-fresh compile; the YOLO rule judges such a copy (R-6HYAQ).
+whose trust arguments were recomputed (agent clone, a copied agent replace, inherited spawn) keeps its other arguments
+and can differ from a fresh compile; the YOLO rule judges such a copy (R-6HYAQ).
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::create_normalizes_workspace_trust_at_destination_dispatch,
 review

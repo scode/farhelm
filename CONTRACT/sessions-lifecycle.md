@@ -24,10 +24,10 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-NJQ00: A pending Stop, Restart, Replace or Delete does not block opening other sessions, marking, clearing marks, or
   acting on other sessions.
 - R-DEXZZ: While a session has an open lifecycle confirmation or pending request, another lifecycle action, New terminal
-  or Clone on it is refused; opening it stays possible, even while its Delete is pending. While Replace runs, has timed
-  out waiting for the host or waits for inline YOLO confirmation, the source chat's prompt box stays read-only with its
-  text copyable and a short note explaining why. While YOLO confirmation waits, offer Cancel beside the box to unlock
-  editing (busy while an answer is in flight, R-GYPW2).
+  or Clone on it is refused; opening it stays possible, even while its Delete is pending. While a Replace the user
+  started runs, has timed out waiting for the host or waits for inline YOLO confirmation, the source chat's prompt box
+  stays read-only with its text copyable and a short note explaining why. While YOLO confirmation waits, offer Cancel
+  beside the box to unlock editing (busy while an answer is in flight, R-GYPW2).
 - R-FYHV7: Lifecycle actions and their results survive switching sessions. A failure or partial result shows on the
   source row and at the top when reopened until the user dismisses it, starts another operation on the session or the
   window resets, except a Rename refusal that its open editor showed. Past the 20-second host reply bound, a neutral
@@ -37,8 +37,8 @@ the environments-sandbox-sessions and environments-containers parts.
   there too.
 - R-RZT7J: A view opened during a Stop or Restart observes that operation's completion, including any terminal refresh
   or reattachment it needs.
-- R-WPQ75: A completed Replace opens its replacement only if the source is still selected; otherwise the user stays
-  where they are.
+- R-WPQ75: A completed Replace the user started opens its replacement only if the source is still selected; otherwise
+  the user stays where they are.
 
 **Rename**
 
@@ -127,14 +127,17 @@ the environments-sandbox-sessions and environments-containers parts.
 
 - R-FHFW5: Replace creates a new session (new id, fresh conversation) with the same host, directory and title, then
   deletes the source, including its temporary prompt attachments (R-A24HN).
-- R-QK6P5: Replace copies the stored launch exactly; on a YOLO question, "Replace as guarded instead" recompiles it; a
-  command launch reruns its saved start command. If launch records disagree, show the host refusal, withhold the YOLO
-  question and prevent a retry from an open question.
+- R-QK6P5: Plain Replace copies the stored launch exactly, except that an agent's Replace recomputes workspace trust
+  (R-ZTZX0). For a new launch see R-NSDWM. On a YOLO question, "Replace as guarded instead" recompiles it; a command
+  launch reruns its saved start command. If launch records disagree, show the host refusal, withhold the YOLO question
+  and prevent a retry from an open question.
 - R-P1BHA: Replace from the row menu asks for inline confirmation without opening the launcher.
 - R-5ET5A: Replace creates before it deletes, so a failed create leaves the source untouched. If the following removal
-  fails, the reply (past the reply deadline, the notice in the notices bell) says that the new session started and that
-  the original was not removed or may still exist. The user resolves it by hand (accepted gap in detail). The helm logs
-  both full IDs instead of showing them. A source already gone by then counts as removed.
+  fails, the reply (for the app past the reply deadline, the notice in the notices bell) says that the new session
+  started and that the original was not removed or may still exist. The user resolves it by hand (accepted gap in
+  detail). The app's message shows no session ID and the helm logs both. An agent's reply names both full IDs. An
+  agent's Replace that leaves or may leave both sessions also adds a notice without IDs even on a timely reply. A source
+  already gone by then counts as removed.
 - R-2RVX3: Replace is offered wherever Clone is offered, except that a legacy session (R-EY4Z6) or one that selected or
   declared Cursor (R-HPYP7) or old Grok offers only Replace with.
 - R-4WWSV: After about two seconds, a pending Replace shows a shared spinner, host and elapsed seconds; a refusal keeps
@@ -205,10 +208,10 @@ review
 
 Exception: opening the session is not excluded, even while its Delete is pending.
 
-From confirmation of Replace or Replace with, keep the directly integrated agent's live prompt box visible and read-only
-(R-0HQSX). This includes each source queued for bulk Replace, even before its request goes out. The user can select and
-copy the draft, but can't type, paste, dictate, add or remove attachments, walk prompt history, clear the draft with
-Ctrl+C or send. Other sessions stay usable (R-NJQ00).
+From confirmation of a Replace or Replace with the user started, keep the directly integrated agent's live prompt box
+visible and read-only (R-0HQSX). This includes each source queued for bulk Replace, even before its request goes out.
+The user can select and copy the draft, but can't type, paste, dictate, add or remove attachments, walk prompt history,
+clear the draft with Ctrl+C or send. Other sessions stay usable (R-NJQ00).
 
 Explain the wait in a short, calm note directly above the box. Reaching the 20-second host reply bound changes the note
 to explain the timeout. Even if the user dismisses Replace's waiting line, keep the box read-only with that note until
@@ -269,6 +272,8 @@ enforced_by: review
 ### R-WPQ75: Where a finished Replace leaves the user
 
 Otherwise the replacement just appears in the list.
+
+An agent's replacement just appears in the list (R-FEWG9).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_replace_of_the_open_session_opens_its_replacement_and_focuses_it,
@@ -625,9 +630,9 @@ test:crates/farhelm-helm/src/sessions_tests.rs::replace_of_a_live_raw_session_cr
 If launch records disagree (R-YXP5M), keep the host refusal visible and withhold the YOLO question. A dispute arising
 while the question is open also prevents retrying from those settings.
 
-The usual answers copy the stored launch exactly. When the host asks for YOLO confirmation, **Replace as guarded
-instead** recompiles the launch as R-W7PNN describes. For a command launch Farhelm runs the saved start command; a
-command such as `claude --continue` resumes a conversation itself.
+The usual answers in the app copy the stored launch exactly. An agent's Replace follows R-NSDWM. When the host asks for
+YOLO confirmation, **Replace as guarded instead** recompiles the launch as R-W7PNN describes. For a command launch
+Farhelm runs the saved start command; a command such as `claude --continue` resumes a conversation itself.
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::replace_of_an_agent_launch_copies_its_stored_launch,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::guarded_answer_replaces_with_the_saved_choices_and_delete_guard
@@ -641,11 +646,13 @@ review
 ### R-5ET5A: Create first, then delete
 
 Replace, plain or with an override, runs the create before the delete. If the create succeeds and the removal that
-follows fails, the reply says that the new session started and what is known of the original. Past the reply deadline,
-the notice in the notices bell says so instead and names the original (R-CP3RF, R-W9SPS). The words must identify the
-original without relying on the row they appear on, because Replace with… also shows them in the launcher. The message
-shows no session ID. The helm logs both full IDs. If the host answers that the source no longer exists, there is nothing
-left to remove and Replace succeeds, on every kind of host.
+follows fails, the reply says that the new session started and what is known of the original. For a Replace started in
+the app, past the reply deadline the notice in the notices bell says so instead and names the original (R-CP3RF,
+R-W9SPS). The words must identify the original without relying on the row they appear on, because Replace with… also
+shows them in the launcher. The app's message shows no session ID. The helm logs both full IDs. An agent can act only on
+an ID, so its reply names both. A result that leaves or may leave both sessions is also saved in the notices bell,
+without IDs, even when the reply was timely, because the agent may no longer be listening (R-HFCDH). If the host answers
+that the source no longer exists, there is nothing left to remove and Replace succeeds, on every kind of host.
 
 Accepted gap: whether the source is still there after a failed removal depends on how the removal failed; the user
 checks or removes it by hand. Replace never rolls the create back, which would kill an agent the caller just asked for,
@@ -655,6 +662,7 @@ enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_override_whose_create_fails_leaves_the_source_untouched,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_override_whose_delete_fails_after_a_successful_create_explains_cleanup,
 test:crates/farhelm-helm/src/sessions_tests.rs::partial_replace_messages_identify_the_original_without_ids,
+test:crates/farhelm-helm/src/sessions_tests.rs::agent_replace_reports_partial_outcomes,
 test:crates/farhelm-helm/src/sessions_tests.rs::late_replace_reports_unconfirmed_removal_without_ids,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_failure_reaches_the_feed,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_whose_original_is_gone_by_its_removal_succeeds, review
@@ -740,11 +748,13 @@ again, and one frame later Launch authorizes stopping the newer run. Pressing th
 YOLO question is open is a new submission under the same terms, except while another launch is busy. Then nothing is
 sent, the question stays, and the launcher says why (R-G2CDR, R-Q8HQG).
 
-Known gap: when the source is a directly integrated agent showing Error whose agent has not ended and its failed run has
-already changed before create starts, single Replace refuses up front before creating anything. Other preconditions —
-such as an ended Error row restarted before create, an unseen shell tab opened while the launcher was open, or a source
-that changes during creation — are still checked only when removing the source after the new session exists, leaving
-both sessions running with Replace's both-sessions-exist error.
+Known gap in the app's Replace: when the source is a directly integrated agent showing Error whose agent has not ended
+and its failed run has already changed before create starts, single Replace refuses up front before creating anything.
+Other preconditions — such as an ended Error row restarted before create, an unseen shell tab opened while the launcher
+was open, or a source that changes during creation — are still checked only when removing the source after the new
+session exists, leaving both sessions running with Replace's both-sessions-exist error.
+
+An agent's Replace checks its whole guard before creating as well.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_waits_for_the_draft_warning,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_warns_about_a_running_source_and_sends_its_guard,

@@ -210,9 +210,8 @@ pub(crate) const REQUEST_ID: u64 = 1;
 /// Connect, authenticate, send `request`, and return the one reply.
 ///
 /// `request` must carry [`REQUEST_ID`]. `what` names the request in errors
-/// ("spawn", "agent"); `mutating` says whether it can change anything,
-/// which decides the wording of every failure after the write (see
-/// [`lost_reply`]).
+/// ("spawn", "agent"). A mutation carries the advice to give if the reply
+/// is lost after the write (see [`lost_reply`]).
 ///
 /// Handled here, identically for every caller: failures before the request
 /// is sent are plain errors (nothing happened); a closed socket, a read
@@ -234,7 +233,7 @@ pub(crate) const REQUEST_ID: u64 = 1;
 pub(crate) async fn one_shot_request(
     dial: &SessionDial,
     request: ControlMsg,
-    mutating: bool,
+    remedy: Option<&str>,
     what: &str,
 ) -> anyhow::Result<ControlMsg> {
     let stream = tokio::net::UnixStream::connect(&dial.socket)
@@ -273,15 +272,12 @@ pub(crate) async fn one_shot_request(
     let frame = match reader.read_frame().await {
         Ok(Some(frame)) => frame,
         Ok(None) => {
-            return Err(lost_reply(
-                "the supervisor closed before answering",
-                mutating,
-            ));
+            return Err(lost_reply("the supervisor closed before answering", remedy));
         }
         Err(error) => {
             return Err(lost_reply(
                 &format!("reading the {what} reply failed: {error}"),
-                mutating,
+                remedy,
             ));
         }
     };
@@ -296,7 +292,7 @@ pub(crate) async fn one_shot_request(
         Err(error) => {
             return Err(lost_reply(
                 &format!("the {what} reply could not be decoded: {error}"),
-                mutating,
+                remedy,
             ));
         }
     };
@@ -334,13 +330,17 @@ pub(crate) async fn one_shot_request(
 /// reply's variant rather than printing it, because a message carries
 /// session ids, invocations, and working directories, and a broken peer's
 /// reply can be as large as it chose to make it.
-pub(crate) fn unexpected_reply(what: &str, reply: &ControlMsg, mutating: bool) -> anyhow::Error {
+pub(crate) fn unexpected_reply(
+    what: &str,
+    reply: &ControlMsg,
+    remedy: Option<&str>,
+) -> anyhow::Error {
     lost_reply(
         &format!(
             "the supervisor sent an unexpected {what} reply ({})",
             reply.variant_name()
         ),
-        mutating,
+        remedy,
     )
 }
 
@@ -507,6 +507,7 @@ fn approval_notice(request: &farhelm_proto::AgentVerb) -> &'static str {
         | AgentVerb::Stop { .. }
         | AgentVerb::Prompt { .. }
         | AgentVerb::Delete { .. }
+        | AgentVerb::Replace { .. }
         | AgentVerb::Restart { .. }
         | AgentVerb::TemplateCreate { .. }
         | AgentVerb::TemplateEdit { .. }
@@ -568,10 +569,9 @@ pub(crate) async fn relay_request(
     // Captured before the request goes out, because the reply's own tag is
     // the only thing that can be checked against it — see [`ReplyKind`].
     let expected = ReplyKind::of_verb(&request);
-    // Also captured before `request` is moved into the frame below, for the
-    // other question this function can no longer answer afterwards: whether
-    // the thing that went out CHANGES something. See [`lost_reply`].
-    let mutating = request.is_mutating();
+    // Keep the remedy from the request even for a mismatched reply.
+    // A Replace can leave the original session looking unchanged.
+    let remedy = request.mutation_unknown_remedy();
     let notice = request
         .may_wait_for_user()
         .then(|| approval_notice(&request));
@@ -584,7 +584,7 @@ pub(crate) async fn relay_request(
             session_id: session_id.clone(),
             request,
         },
-        mutating,
+        remedy,
         "agent",
     );
     tokio::pin!(exchange);
@@ -640,7 +640,7 @@ pub(crate) async fn relay_request(
                             got.noun(),
                             expected.noun()
                         ),
-                        mutating,
+                        remedy,
                     ));
                 }
                 if let AgentReply::HostAddAccepted { destination, .. } = &reply
@@ -648,7 +648,7 @@ pub(crate) async fn relay_request(
                 {
                     return Err(lost_reply(
                         "the helm returned an invalid approved destination",
-                        mutating,
+                        remedy,
                     ));
                 }
                 Ok((session_id, reply))
@@ -668,7 +668,7 @@ pub(crate) async fn relay_request(
             // path the same floor.
             AgentOutcome::Err { message, .. } => anyhow::bail!(safe_error_message(&message)),
         },
-        other => Err(unexpected_reply("agent", &other, mutating)),
+        other => Err(unexpected_reply("agent", &other, remedy)),
     }
 }
 
@@ -694,19 +694,14 @@ pub(crate) async fn relay_request(
 /// applied it on another host; the answer was lost), and what differs is
 /// what the reader should do next. A listing has nothing to double-apply
 /// and gets the plain transport wording, which already reads as "ask
-/// again". A MUTATION — a rename/stop/restart, or a create/clone that may
-/// by now have a session running on some host — may ALREADY have taken
-/// effect, so it gets
-/// the same "look before you retry" remedy the relay's own delivered-but-
-/// unanswered endings carry — one sentence across every hop, rather than a
-/// helpful answer that stops at the process boundary.
-fn lost_reply(cause: &str, mutating: bool) -> anyhow::Error {
-    if !mutating {
+/// again". For a mutation, give the same advice as the relay would for
+/// that verb (R-66SF7).
+fn lost_reply(cause: &str, remedy: Option<&str>) -> anyhow::Error {
+    let Some(remedy) = remedy else {
         return anyhow::anyhow!("{cause}");
-    }
+    };
     anyhow::anyhow!(
-        "{cause}; the request had already been sent, so the outcome is unknown — {}",
-        farhelm_proto::AGENT_MUTATION_UNKNOWN_REMEDY
+        "{cause}; the request had already been sent, so the outcome is unknown — {remedy}"
     )
 }
 
@@ -734,6 +729,7 @@ enum ReplyKind {
     Stopped,
     Prompted,
     Deleted,
+    Replaced,
     Created,
     TemplateWritten,
     TemplateDeleted,
@@ -755,6 +751,7 @@ impl ReplyKind {
             farhelm_proto::AgentVerb::Stop { .. } => ReplyKind::Stopped,
             farhelm_proto::AgentVerb::Prompt { .. } => ReplyKind::Prompted,
             farhelm_proto::AgentVerb::Delete { .. } => ReplyKind::Deleted,
+            farhelm_proto::AgentVerb::Replace { .. } => ReplyKind::Replaced,
             farhelm_proto::AgentVerb::Restart { .. } => ReplyKind::Restarted,
             // `Created`, not `Session`: the two payloads are identical and
             // the tag is the only thing separating "a row that did not
@@ -787,6 +784,7 @@ impl ReplyKind {
             AgentReply::Stopped {} => ReplyKind::Stopped,
             AgentReply::Prompted {} => ReplyKind::Prompted,
             AgentReply::Deleted { .. } => ReplyKind::Deleted,
+            AgentReply::Replaced { .. } => ReplyKind::Replaced,
             AgentReply::Created { .. } => ReplyKind::Created,
             AgentReply::TemplateWritten { .. } => ReplyKind::TemplateWritten,
             AgentReply::TemplateDeleted {} => ReplyKind::TemplateDeleted,
@@ -815,6 +813,7 @@ impl ReplyKind {
             ReplyKind::Stopped => "stop confirmation",
             ReplyKind::Prompted => "prompt delivery confirmation",
             ReplyKind::Deleted => "session delete confirmation",
+            ReplyKind::Replaced => "session replacement confirmation",
             // "created", not "new": the whole point of this noun is to
             // read differently from `Session`'s in a message that names
             // both, and a reader who sees "session row" against "created
@@ -894,6 +893,12 @@ mod tests {
             AgentVerb::Restart {
                 session_id: None,
                 stop_if_running: false,
+            },
+            AgentVerb::Replace {
+                session_id: Some("target".into()),
+                stop_if_running: false,
+                templates: templates(),
+                edits: Default::default(),
             },
         ] {
             assert_eq!(approval_notice(&verb), APPROVAL_NOTICE, "{verb:?}");

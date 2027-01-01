@@ -349,7 +349,7 @@ enum AgentCmd {
         /// Exact session id from `farhelm agent sessions`.
         #[arg(long = "session")]
         session: String,
-        /// Permit stopping the target's agent and terminal tabs before deletion.
+        /// Permit stopping the target's main program and terminal tabs before deletion.
         #[arg(long)]
         stop_if_running: bool,
     },
@@ -379,6 +379,34 @@ enum AgentCmd {
         /// one only waiting for input, or one whose status is still unknown.
         #[arg(long)]
         stop_if_running: bool,
+    },
+    /// Start fresh in another session's folder and delete that session. Prints the new id.
+    ///
+    /// Copies the saved launch with current folder trust. A template or any launch
+    /// choice beyond the title and first message describes a whole new launch.
+    /// Specify --permissions then, since the new agent's default can differ.
+    /// Use restart to resume a conversation or clone to keep the original session.
+    Replace {
+        /// Exact id of another session from `farhelm agent sessions`.
+        #[arg(long)]
+        session: String,
+        /// Permit stopping the target's main program and terminal tabs before deletion.
+        #[arg(long)]
+        stop_if_running: bool,
+        #[command(flatten)]
+        launch: LaunchFlags,
+        /// Display title. Keeps the old title unless a template supplies one.
+        #[arg(long, value_name = "TITLE")]
+        title: Option<String>,
+        #[arg(
+            long = "confirm-yolo",
+            alias = "allow-yolo-on-sensitive-host",
+            hide = true,
+            num_args = 0..=1,
+            default_missing_value = "",
+            value_parser = refuse_replace_confirm_yolo,
+        )]
+        confirm_yolo: Option<String>,
     },
     /// Create a session on any host; prints its id.
     Create {
@@ -813,6 +841,18 @@ impl AgentCmd {
                 session_id: Some(session.clone()),
                 stop_if_running: *stop_if_running,
             }),
+            AgentCmd::Replace {
+                session,
+                stop_if_running,
+                launch,
+                title,
+                ..
+            } => Some(farhelm_proto::AgentVerb::Replace {
+                session_id: Some(session.clone()),
+                stop_if_running: *stop_if_running,
+                templates: launch.templates.clone(),
+                edits: launch.edits.fields(None, title.clone()),
+            }),
             AgentCmd::Create {
                 cwd,
                 gh,
@@ -928,7 +968,7 @@ fn refuse_restart_mode(_value: &str) -> Result<String, String> {
 
 /// The refusal for `--confirm-yolo` (and its older name
 /// `--allow-yolo-on-sensitive-host`) on `farhelm spawn`, `farhelm agent
-/// create` and `farhelm agent clone`.
+/// create`, and `farhelm agent clone`. Replace uses [`refuse_replace_confirm_yolo`].
 ///
 /// The flag let an agent assert the user's YOLO approval itself. The host's
 /// YOLO setting decides what an agent may launch (R-8C1PK). The helm ignores
@@ -942,6 +982,18 @@ fn refuse_confirm_yolo(_value: &str) -> Result<String, String> {
          farhelm agent create with a supported non-YOLO mode (see farhelm agent instructions). \
          For an agent to start a YOLO or command launch there, the user must turn on \
          \"Start YOLO sessions without asking\" for the whole host"
+            .to_string(),
+    )
+}
+
+/// A fresh create would leave two sessions in the same checkout. Keep the
+/// remedy on Replace and leave any change of permissions to the user.
+fn refuse_replace_confirm_yolo(_value: &str) -> Result<String, String> {
+    Err(
+        "An agent cannot confirm a YOLO launch for the user. Drop the flag from farhelm agent replace. \
+         On a host that asks before YOLO launches, ask the user to choose a supported non-YOLO \
+         mode (--agent and --permissions) or turn on \"Start YOLO sessions without asking\" \
+         for the whole host. Never weaken permissions on your own."
             .to_string(),
     )
 }
@@ -1110,7 +1162,7 @@ const LAUNCH_FLAG_IDS: [&str; 13] = [
     "no_resume_command",
 ];
 
-/// The launch flags of `farhelm agent create` and `farhelm spawn` (R-HVVWM):
+/// The launch flags shared by create, replace and spawn (R-HVVWM) are
 /// the templates to apply and the edits after them.
 ///
 /// The flags travel as launcher edits, not as a launch: the helm applies
@@ -1357,7 +1409,7 @@ fn resolve_prompt_files(command: &mut Cmd) -> anyhow::Result<()> {
     match command {
         Cmd::Spawn { launch, .. }
         | Cmd::Agent {
-            command: AgentCmd::Create { launch, .. },
+            command: AgentCmd::Create { launch, .. } | AgentCmd::Replace { launch, .. },
         } => initial(&mut launch.edits),
         Cmd::Agent {
             command:
@@ -2945,15 +2997,23 @@ fn run_agent(command: AgentCmd) -> anyhow::Result<()> {
             };
             println!("restarted {}", safe_cell(&session.id));
         }
-        // The two creating verbs invert the stream convention the
-        // three above follow, and deliberately: stdout carries the
-        // new session's id and nothing else — `farhelm spawn`'s
-        // contract, which an agent can capture and go on to use as
-        // a `--session` target — while the sentence a human reads
-        // goes to stderr beside them. A confirmation on stdout
-        // would make the two verbs whose output is meant to be
-        // captured as a single value the two it cannot be captured
-        // from.
+        // An agent can pass stdout straight to --session. Keep every
+        // confirmation and cleanup warning on stderr (R-6CH56).
+        AgentCmd::Replace { session: old, .. } => {
+            let AgentReply::Replaced { session, outcome } = reply else {
+                unreachable!("agent_request checks the replacement reply tag");
+            };
+            println!("{}", session.id);
+            print_notice(format_args!(
+                "replaced {} with {} {}",
+                safe_cell(&old),
+                safe_cell(&session.id),
+                quoted(&session.title),
+            ));
+            if let Some(notice) = outcome.notice {
+                print_notice(safe_cell(&notice));
+            }
+        }
         AgentCmd::Create { .. } | AgentCmd::Clone { .. } => {
             let AgentReply::Created { session } = reply else {
                 anyhow::bail!(
@@ -3802,6 +3862,7 @@ mod tests {
     fn launch_and_template_commands_reject_per_launch_trust() {
         for prefix in [
             vec!["farhelm", "agent", "create", "--cwd", "/work"],
+            vec!["farhelm", "agent", "replace", "--session", "s"],
             vec!["farhelm", "spawn", "--cwd", "/work"],
             vec!["farhelm", "agent", "template", "create", "review"],
             vec!["farhelm", "agent", "template", "edit", "review"],
@@ -4023,8 +4084,9 @@ mod tests {
 
     /// Spec: `--confirm-yolo`, and its older name
     /// `--allow-yolo-on-sensitive-host`, are refused on every creating verb
-    /// with a message saying an agent cannot confirm a YOLO launch. Offer a
-    /// safer launch before a host-wide change. Neither spelling appears in help.
+    /// with a message saying an agent cannot confirm a YOLO launch. On
+    /// Replace the user decides whether to change permissions, and creating
+    /// a second session is no remedy. Neither spelling appears in help.
     ///
     /// Why: the flag let an agent assert the user's approval itself, which is
     /// the honour system R-6QGPK's permission prompts replace. Scripts and
@@ -4036,6 +4098,7 @@ mod tests {
         for flag in ["--confirm-yolo", "--allow-yolo-on-sensitive-host"] {
             for argv in [
                 &["farhelm", "spawn", "--cwd", "/w", "--inherit-agent", flag][..],
+                &["farhelm", "agent", "replace", "--session", "s1", flag],
                 &[
                     "farhelm",
                     "agent",
@@ -4073,6 +4136,13 @@ mod tests {
                     .split_once("Start YOLO sessions without asking")
                     .expect("name the setting required for YOLO and command launches");
                 assert!(advice.contains("Drop the flag"), "{argv:?}: {error}");
+                if argv.contains(&"replace") {
+                    assert!(advice.contains("ask the user"), "{error}");
+                    assert!(advice.contains("farhelm agent replace"), "{error}");
+                    assert!(advice.contains("non-YOLO mode"), "{error}");
+                    assert!(!words.contains("farhelm agent create"), "{error}");
+                    continue;
+                }
                 assert!(
                     advice.contains("farhelm agent create with a supported non-YOLO mode"),
                     "{argv:?}: {error}"
@@ -4081,7 +4151,12 @@ mod tests {
             }
         }
         let mut command = <Cli as clap::CommandFactory>::command();
-        for verb in [&["spawn"][..], &["agent", "create"], &["agent", "clone"]] {
+        for verb in [
+            &["spawn"][..],
+            &["agent", "create"],
+            &["agent", "clone"],
+            &["agent", "replace"],
+        ] {
             let mut sub = &mut command;
             for name in verb {
                 sub = sub.find_subcommand_mut(name).unwrap();
@@ -4569,6 +4644,7 @@ mod tests {
             [
                 "farhelm agent create prompt",
                 "farhelm agent prompt prompt",
+                "farhelm agent replace prompt",
                 "farhelm agent template create prompt",
                 "farhelm agent template edit prompt",
                 "farhelm internal hook extra_instructions",
@@ -4709,6 +4785,65 @@ mod tests {
                 panic!("create intent")
             };
             assert_eq!(edits.permissions, Some(permission), "{word}");
+        }
+    }
+
+    /// Replace may supply a whole launch or leave the saved launch alone.
+    /// Forward every permission create accepts, including an explicit reset,
+    /// but never accept a second destination or a way to replay the create.
+    #[farhelm_testtrace::test]
+    fn replace_keeps_the_target_and_launch_separate() {
+        use farhelm_proto::{AgentVerb, LaunchPermission};
+        let prefix = ["farhelm", "agent", "replace", "--session", "target"];
+        let parse =
+            |extra: &[&str]| Cli::try_parse_from(prefix.into_iter().chain(extra.iter().copied()));
+        let verb = |extra: &[&str]| {
+            let Cmd::Agent { command } = parse(extra).unwrap().command else {
+                panic!("expected an agent command");
+            };
+            command.verb().unwrap()
+        };
+        assert_eq!(
+            verb(&[]),
+            AgentVerb::Replace {
+                session_id: Some("target".into()),
+                stop_if_running: false,
+                templates: vec![],
+                edits: Default::default(),
+            }
+        );
+        for permission in LaunchPermission::ALL {
+            let args = ["--permissions", permission.wire_word()];
+            if permission == LaunchPermission::Custom {
+                let error = parse(&args).err().expect("custom needs a template");
+                assert!(error.to_string().contains("templates"));
+                continue;
+            }
+            let AgentVerb::Replace { edits, .. } = verb(&args) else {
+                panic!("expected replace");
+            };
+            assert_eq!(edits.permissions, Some(Some(permission)));
+        }
+        let AgentVerb::Replace { edits, .. } = verb(&["--permissions", "default"]) else {
+            panic!("expected replace");
+        };
+        assert_eq!(edits.permissions, Some(None));
+        for flag in [
+            "--host",
+            "--cwd",
+            "--gh",
+            "--github",
+            "--recipe",
+            "--container-host",
+            "--conversation",
+            "--idempotency-key",
+        ] {
+            let error = parse(&[flag, "other"]).err().expect("unsupported option");
+            assert_eq!(
+                error.kind(),
+                clap::error::ErrorKind::UnknownArgument,
+                "{flag}"
+            );
         }
     }
 
@@ -4960,9 +5095,10 @@ mod tests {
         std::fs::write(&invalid, "before\x1bafter").unwrap();
         let missing = temp.path().join("missing.txt");
         let missing = missing.to_str().unwrap();
-        let verbs: [&[&str]; 5] = [
+        let verbs: [&[&str]; 6] = [
             &["spawn", "--cwd", "/w"],
             &["agent", "create"],
+            &["agent", "replace", "--session", "s"],
             &["agent", "template", "create", "t"],
             &["agent", "template", "edit", "t"],
             &["agent", "prompt", "--session", "s"],
@@ -4995,7 +5131,7 @@ mod tests {
             let prompt = match cli.command {
                 Cmd::Spawn { launch, .. }
                 | Cmd::Agent {
-                    command: AgentCmd::Create { launch, .. },
+                    command: AgentCmd::Create { launch, .. } | AgentCmd::Replace { launch, .. },
                 } => {
                     assert_eq!(launch.edits.prompt_file, None, "{verb:?}");
                     launch.edits.prompt

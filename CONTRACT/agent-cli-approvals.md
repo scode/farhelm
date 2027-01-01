@@ -54,15 +54,15 @@ inside a sandbox or container in agent-cli-environments.
 
 **Manage sessions on this host**
 
-- R-050NV: "Manage sessions on this host without asking" waives the card for create, spawn, clone, rename, stop, restart
-  and delete only when the target (and a clone's source) is on the requesting host; direct-Allow cards and the YOLO rule
-  still apply (R-0HEFD, R-PSRNR).
+- R-050NV: "Manage sessions on this host without asking" waives the card for create, spawn, clone, rename, stop,
+  restart, replace and delete only when the target (and a clone's source) is on the requesting host; direct-Allow cards
+  and the YOLO rule still apply (R-0HEFD, R-PSRNR).
 - R-YB8NV: The same-host check compares host IDs the helm resolved, never display names or an owner the requesting
   supervisor claims.
 - R-0HEFD: The same-host permission never covers other hosts, template writes and deletes, host changes, links, the
   dormant `prompt` verb, or actions that need their own Allow.
-- R-PSRNR: The YOLO rule for create, clone and spawn still applies under the same-host permission; plain restart is
-  exempt from it, even of a YOLO session.
+- R-PSRNR: The YOLO rule for create, clone, replace and spawn still applies under the same-host permission; plain
+  restart is exempt from it, even of a YOLO session.
 - R-BHNCX: The same-host permission needs a reachable helm to decide; it gives no supervisor-side or offline authority.
 - R-4WE27: Host settings place "Manage sessions on this host without asking" between the YOLO and the commands switches,
   with help explaining the covered actions, which requests still ask and how the commands switch already covers those
@@ -120,17 +120,17 @@ inside a sandbox or container in agent-cli-environments.
 - R-FAE6X: A card names the requesting session and its host, the action, and its target. While the registry lists a
   requesting session's sandbox or container, the card gives both its environment label and its exact resource name or
   alias.
-- R-PQBQ7: Launch and Restart cards use the agent's product name, including when a command declares the agent. If the
-  request names a custom agent ID, show that ID and, while registered, the current display name as separate facts. A
-  launch card shows target host, folder or previewed checkout, agent and its choices with its full start command and its
-  full resume command or protocol-resume note (for a command launch, the full start and resume commands), and YOLO.
-  Every approval for a launch naming a conversation (initial-prompt and wrapper approvals included) shows the full,
-  labelled, escaped conversation ID, and a window unable to show it cannot approve (detail). Before checking a Codex
-  (Farhelm) goal, authorize the command and any wrapper under the ordinary rules. The command card explains that the
-  check runs that exact command and that only an inactive goal permits resume without another question. Even on plain
-  Restart or with a command grant, an active or unknown goal needs a separate Allow/Deny card showing the goal state and
-  warning that work and spending may start before the first message (R-D5TWK). Both questions share one deadline
-  (R-DKHMF).
+- R-PQBQ7: Launch, Restart and Replace cards use the agent's product name, including when a command declares the agent.
+  If the request names a custom agent ID, show that ID and, while registered, the current display name as separate
+  facts. A launch card shows target host, folder or previewed checkout, agent and its choices with its full start
+  command and its full resume command or protocol-resume note (for a command launch, the full start and resume
+  commands), and YOLO. Every approval for a launch naming a conversation (initial-prompt and wrapper approvals included)
+  shows the full, labelled, escaped conversation ID, and a window unable to show it cannot approve (detail). Before
+  checking a Codex (Farhelm) goal, authorize the command and any wrapper under the ordinary rules. The command card
+  explains that the check runs that exact command and that only an inactive goal permits resume without another
+  question. Even on plain Restart or with a command grant, an active or unknown goal needs a separate Allow/Deny card
+  showing the goal state and warning that work and spending may start before the first message (R-D5TWK). Both questions
+  share one deadline (R-DKHMF).
 - R-Z7K9Q: A template write card shows the whole resulting template, command text included, and any ⚡ or number-key
   moves. A template delete card shows the template. Both name the agent as a launch card does (R-PQBQ7).
 - R-V4DS0: Text an agent controls is shown as labelled data, never so it could pass for Farhelm's own wording; link
@@ -139,16 +139,16 @@ inside a sandbox or container in agent-cli-environments.
 - R-3PVQA: The From line shows the host, a quoted ellipsized title and the shortened bare ID; hover and the accessible
   name carry the complete entry-prefixed ID, spelled distinctly, and Copy ID copies the full raw reference (detail).
   Keep the end of an environment's exact name visible and give the whole host on hover and in its accessible name.
-- R-AWCHE: Launch and restart cards show one Permissions row using the session list's classification; shell launch cards
-  name the shell and have no such row.
+- R-AWCHE: Launch, restart and Replace cards show one Permissions row using the session list's classification; shell
+  launch and Replace cards name the shell and have no such row.
 - R-BT402: The Permissions row shows a warning YOLO chip, the vendor's guarded mode name, Approve, Smart approve, Chat,
   or Unknown for a launch predating classification.
 - R-6FZ3Q: A command launch's Asserted YOLO or Asserted not YOLO is shown as the agent's unchecked claim, never as
   Farhelm's verdict.
 - R-HMFAM: Workspace trust has its own Trusted workspace or Not trusted chip. For Codex (Farhelm) without an override
-  the chip says Codex decides. Explain trust and the consequences of letting Codex decide on launch and Restart cards.
-  On Claude (Farhelm) launch and Restart cards, show the pinned folder, name the required current Claude Code folder
-  trust switch and warn that project hooks, commands and servers can run without asking.
+  the chip says Codex decides. Explain trust and the consequences of letting Codex decide on launch, Restart and Replace
+  cards. On Claude (Farhelm) launch, Restart and Replace cards, show the pinned folder, name the required current Claude
+  Code folder trust switch and warn that project hooks, commands and servers can run without asking.
 - R-KFTC9: Permission flags stay a separate, fully wrapped fact; prompt cards use the permission chip.
 - R-2SP52: Template cards show the permission field when present (a reset resolved to the agent's default when the
   template names an agent), keep explicit mode names, mark a mode the named agent does not offer, and keep YOLO
@@ -194,12 +194,14 @@ inside a sandbox or container in agent-cli-environments.
 
 **The YOLO rule**
 
-- R-8C1PK: On a host that asks before YOLO launches, the helm refuses without asking an agent's create, clone or spawn
-  that is YOLO or is any command launch.
+- R-8C1PK: On a host that asks before YOLO launches, the helm refuses without asking an agent's create, clone, replace
+  or spawn whose launch is YOLO or is any command launch.
 - R-KMZV5: The YOLO rule is applied again when the user approves, judging the host's setting as it is then.
 - R-KWDGS: The YOLO refusal names the host and says why the launch was refused. It suggests a safer launch first where
   one exists, then says that turning on "Start YOLO sessions without asking" for the whole host lets agents start this
-  launch unchanged (exception in detail).
+  launch unchanged (exception in detail). For an agent's Replace it instead says that the old session is unchanged and
+  tells the agent to ask the user to choose between that setting and a non-YOLO mode, never to pick the weaker one
+  itself (a copy that isn't YOLO is in detail).
 - R-8TVE4: Plain restart, non-YOLO agent launches (as R-6HYAQ counts them) and Bash or Zsh launches pass the YOLO rule
   and get the ordinary card unless a command permission waives it; an agent-chosen wrapper prefix can still need its own
   Allow (R-H87KX). Resuming an active or unknown Codex (Farhelm) goal always needs one (R-PQBQ7).
@@ -213,8 +215,8 @@ inside a sandbox or container in agent-cli-environments.
 - R-A6DQV: A wrapper prefix from a named template is part of the composed agent command and counts as user-configured.
 - R-H87KX: On a host that asks before YOLO launches, a wrapper prefix the agent chose needs its own Allow or Deny card
   (no Always allow), even when that host's commands run without asking. This covers prefixes the agent supplies in its
-  own flags or inherits from a source session through clone or `--inherit-agent`. The card shows the complete command
-  and labels the prefix as the agent's.
+  own flags or inherits from a source session through clone, replace or `--inherit-agent`. The card shows the complete
+  command and labels the prefix as the agent's.
 - R-YT3VF: A prefix Allow satisfies the later guard checks for that launch; YOLO and command launches stay refused on
   that host.
 - R-3G11V: A host allowed to start YOLO sessions without asking has no prefix approval gate.
@@ -232,9 +234,9 @@ inside a sandbox or container in agent-cli-environments.
 The command permissions below never waive the goal question on a Codex (Farhelm) restart, create or spawn (R-D5TWK).
 
 The acting verbs are `farhelm spawn` in every form, `farhelm agent create` (including `--recipe` new-environment
-launches, R-4DZPF), `clone`, `rename`, `stop`, `restart`, `delete`, `prompt` and `open-url`, the template writes, and
-`farhelm agent host add`, `edit` and `remove` (R-P0GA9, R-M5KBT). Each goes through the helm and waits for the user's
-approval.
+launches, R-4DZPF), `clone`, `rename`, `stop`, `restart`, `replace`, `delete`, `prompt` and `open-url`, the template
+writes, and `farhelm agent host add`, `edit` and `remove` (R-P0GA9, R-M5KBT). Each goes through the helm and waits for
+the user's approval.
 
 Exceptions:
 
@@ -316,8 +318,9 @@ test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::browser_link_cli_wait
 
 ### R-6QGPK: Acting across hosts needs the user
 
-Creating, cloning, renaming, stopping, restarting and deleting sessions across hosts, sending prompts to running agents,
-and writing and deleting the templates any host may launch from are authorized by the user, not by the request.
+Creating, cloning, renaming, stopping, restarting, replacing and deleting sessions across hosts, sending prompts to
+running agents, and writing and deleting the templates any host may launch from are authorized by the user, not by the
+request.
 
 Exceptions: "Manage sessions on this host without asking" waives the card for same-host session actions (R-050NV); an
 approved managed-checkout create's keyed retry completes without asking again (R-EQS6E); and actions that need their own
@@ -662,9 +665,9 @@ protocol, it says instead that Restart runs the start command and resumes the co
 shows the full start command and the full resume command (or `none`). A shell launch's card shows the shell and its
 command (R-AWCHE).
 
-Launch and Restart cards name the agent by its product name, such as `Antigravity (Farhelm)`, including when a command
-declares the agent. When the request names a custom agent ID, show the current display name and the ID as separate facts
-because the name can change or be shared. When the registration is gone, the ID stands alone.
+Launch, Restart and Replace cards name the agent by its product name, such as `Antigravity (Farhelm)`, including when a
+command declares the agent. When the request names a custom agent ID, show the current display name and the ID as
+separate facts because the name can change or be shared. When the registration is gone, the ID stands alone.
 
 Why: a later plain Restart normally runs what this card shows (the resume command, or the start command for an agent
 that resumes over its protocol) without another YOLO check, because the user approved it here.
@@ -731,7 +734,7 @@ test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::a_requester_title_is_cu
 
 ### R-AWCHE: The Permissions row
 
-Shell launch cards name the shell and show the command.
+Shell launch and Replace cards name the shell and show the command.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_shell_launch_card_names_the_shell_and_its_full_command,
@@ -751,15 +754,16 @@ test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_command_launch_card_
 
 ### R-HMFAM: Workspace trust on cards
 
-For Claude (Farhelm), both cards show the pinned folder (the bound session folder on Restart), name the Claude Code
-folder trust setting, say it is required even on Restart and warn that project hooks, commands and servers can run
-without asking. No sandbox or container qualifies.
+For Claude (Farhelm), these cards show the pinned folder (the bound session folder on Restart, the old session's
+recorded folder on Replace), name the Claude Code folder trust setting, say it is required even on Restart and warn that
+project hooks, commands and servers can run without asking. No sandbox or container qualifies.
 
-For other agents a trusted launch card names the agent's Settings switch and automatic trust in a session's own sandbox
-or container. A trusted Restart card says the choice was saved with the session's launch. Both say repository hooks,
-settings and commands can run without asking. Both Codex agents use the Codex switch. On hosts that follow Settings, off
-means Farhelm supplies no trust override. On a Codex (Farhelm) launch or Restart with no override, show **Codex
-decides** and explain that Codex can save trust before the first message and affect later sessions (R-ZED3J).
+For other agents a trusted launch or Replace card names the agent's Settings switch and automatic trust in a session's
+own sandbox or container. A trusted Restart card says the choice was saved with the session's launch. All say repository
+hooks, settings and commands can run without asking. Both Codex agents use the Codex switch. On hosts that follow
+Settings, off means Farhelm supplies no trust override. On a Codex (Farhelm) launch, Restart or Replace with no
+override, show **Codex decides** and explain that Codex can save trust before the first message and affect later
+sessions (R-ZED3J).
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::claude_restart_needs_the_bound_folder_before_approval,
 test:crates/farhelm-helm/src/agent_requests.rs::claude_restart_checks_policy_before_and_after_approval,
@@ -892,8 +896,8 @@ enforced_by: review
 
 ### R-8C1PK: The agent YOLO rule
 
-On such a host an agent may only start what runs the way the user already approved. The rule covers `--inherit-agent`. A
-command launch is refused whatever its YOLO assertion says.
+On such a host an agent may only start what runs the way the user already approved. The rule covers `--inherit-agent`
+and a replace that copies the old session's launch. A command launch is refused whatever its YOLO assertion says.
 
 Why: Farhelm does not read commands, so it cannot check a command launch's YOLO assertion.
 
@@ -912,7 +916,14 @@ A safer launch is a permission mode the agent offers that is not YOLO, a differe
 launch in place of a copy Farhelm cannot verify. For a session with no saved launch choices the refusal says that the
 setting does not help, because an agent cannot copy it either way.
 
+For an agent's Replace the refusal names `farhelm agent replace`, never `farhelm agent create`, which would leave the
+old agent running beside a new one. When the launch isn't YOLO and only its copied command can't be verified, nothing
+has to be weakened: it tells the agent to repeat the replace with the same agent and choices as launch flags, and to ask
+the user if it doesn't know them.
+
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::the_agent_yolo_rule_refuses_without_a_card,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_never_recommends_a_second_session,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_refuses_unverifiable_guarded_copies_without_weakening_permissions,
 test:crates/farhelm-helm/src/yolo_guard.rs::yolo_advice_names_the_agents_usable_modes,
 test:crates/farhelm-helm/src/yolo_guard.rs::yolo_only_and_legacy_launches_need_different_remedies, review
 
@@ -938,8 +949,8 @@ test:crates/farhelm-helm/src/yolo_guard.rs::old_no_flag_launches_and_their_copie
 ### R-HB607: No YOLO override for agents
 
 The command line keeps `--confirm-yolo` (and its older name `--allow-yolo-on-sensitive-host`) on `farhelm spawn`,
-`farhelm agent create` and `farhelm agent clone` only as a hidden flag that refuses every use with a message saying why;
-no agent can pass a working override.
+`farhelm agent create`, `farhelm agent replace` and `farhelm agent clone` only as a hidden flag that refuses every use
+with a message saying why; no agent can pass a working override.
 
 enforced_by: test:crates/farhelm/src/main.rs::the_yolo_override_is_refused_under_both_names, review
 
@@ -949,7 +960,7 @@ enforced_by: test:crates/farhelm-helm/src/agent_launch.rs::wrapper_provenance_fo
 
 ### R-H87KX: An agent-chosen prefix needs its own card
 
-A prefix is the agent's own choice when the agent supplies it in its own flags, or inherits it through clone or
+A prefix is the agent's own choice when the agent supplies it in its own flags, or inherits it through clone, replace or
 `--inherit-agent` from a source session. The card shows the complete command and labels the prefix as the agent's.
 
 enforced_by: test:crates/farhelm-helm/src/yolo_guard.rs::agent_wrapper_needs_an_explicit_answer_on_a_guarded_host,

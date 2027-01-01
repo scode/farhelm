@@ -101,8 +101,8 @@ filters in the session-list part, and the terminal's own behavior in the termina
   already-open session.
 - R-ZA9CQ: Under a filter, deletion elsewhere of an open session on a host past its 500-session cap is not noticed
   through the list (accepted).
-- R-H7K1G: Replace selects its replacement if its source is still selected when it finishes; closing a terminal tab is
-  not a session removal.
+- R-H7K1G: A Replace started in the app selects its replacement if its source is still selected when it finishes;
+  closing a terminal tab is not a session removal.
 - R-09JCZ: Launching the app attaches its chosen session exactly as clicking it would, including when the new window
   takes the seat.
 - R-ECG0P: The sidebar visibly marks the selected session's row whenever it is listed.
@@ -539,6 +539,10 @@ through the list.
 enforced_by: review
 
 ### R-H7K1G: Replace and tab closes
+
+When an agent replaces the open session, it counts as deleted elsewhere (R-269TH), so the app opens a session by the
+ordinary automatic choice (R-6B2BH). That is normally one visited before. It is the replacement only when that choice
+lands on it, for example when no other session is listed.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::a_replace_from_the_card_holds_until_its_reply_and_opens_the_replacement,

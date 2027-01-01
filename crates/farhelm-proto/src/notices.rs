@@ -6,11 +6,16 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Identifies a session action whose problem came too late for its reply (R-068V0).
+/// Identifies a session problem saved in the bell (R-068V0).
 /// The notice's detail holds the reason. Matching the action to a row needs the ID,
 /// since two sessions can have the same title.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct LateProblem {
+    /// An agent's Replace can report a problem while the app is still
+    /// waiting for its own Replace of the same session (R-0AM7N).
+    /// Older notices predate agent replacement and belong to the app.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_replace: bool,
     pub action: LateAction,
     pub outcome: LateOutcome,
     /// Full public reference on the original host entry (R-C8037). Creates have no

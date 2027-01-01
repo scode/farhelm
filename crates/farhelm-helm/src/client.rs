@@ -568,6 +568,17 @@ fn created_session(session: SessionInfo) -> anyhow::Result<SessionInfo> {
     created_session_from(session, "CreateSession", "SessionCreated")
 }
 
+/// The host kept a session after the replacement launch failed (R-A2RY0).
+/// Keep the bare ID out of Display because the notices bell uses that text.
+/// The caller has the entry needed to qualify it (R-5ET5A, R-YKTKW).
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "The new session's launch failed or couldn't be confirmed. Farhelm kept both sessions. Check the new session before removing either one."
+)]
+pub(crate) struct RetainedReplacement {
+    pub(crate) session_id: String,
+}
+
 /// Accept a mutation reply only if it describes the session that was asked
 /// about.
 ///
@@ -1200,6 +1211,9 @@ pub struct CreateExtras {
     /// A condition on admitting this create on behalf of a marked row.
     /// The new session never inherits its source's bulk action.
     pub bulk_replace: Option<farhelm_proto::BulkReplace>,
+    /// Carry the same source, guard and optional saved launch as the
+    /// subsequent removal (R-0RPAD).
+    pub agent_replace: Option<farhelm_proto::AgentReplace>,
     /// Helm policy for this start. The supervisor keeps the accepted choice across retries of a pending create.
     pub setup_persistent_hooks: bool,
     /// Instructions for the agent at this start (`ControlMsg::CreateSession::extra_instructions`).
@@ -1582,18 +1596,17 @@ fn wrong_reply(request: &'static str, reply: &ControlMsg) -> anyhow::Error {
 /// A MUTATION gets [`farhelm_proto::ErrorKind::Timeout`] and the
 /// check-before-retrying remedy for the same reason every other
 /// delivered-outcome-unknown ending does: the handler had already begun,
-/// and this side cannot know whether it got as far as renaming, stopping or
-/// restarting the target before it died. A listing gets the ordinary
+/// and this side cannot know how far it got. For Replace, the old session
+/// can look unchanged even after the new one started. A listing gets the ordinary
 /// retry-safe refusal, having changed nothing whatever it did.
-fn panic_fallback(is_mutation: bool) -> farhelm_proto::AgentOutcome {
-    if !is_mutation {
+fn panic_fallback(mutation_remedy: Option<&str>) -> farhelm_proto::AgentOutcome {
+    let Some(remedy) = mutation_remedy else {
         return not_ready("the helm failed while answering this request; retry");
-    }
+    };
     farhelm_proto::AgentOutcome::Err {
         kind: farhelm_proto::ErrorKind::Timeout,
         message: format!(
-            "the helm failed while performing this request, so the outcome is unknown — {}",
-            farhelm_proto::AGENT_MUTATION_UNKNOWN_REMEDY
+            "the helm failed while performing this request, so the outcome is unknown — {remedy}"
         ),
     }
 }
@@ -1620,7 +1633,7 @@ fn panic_fallback(is_mutation: bool) -> farhelm_proto::AgentOutcome {
 /// changes the answer, since the same question would produce the same
 /// oversized reply.
 ///
-/// ## The one outcome the backstop must not flatten
+/// ## When the caller has to check before trying again
 ///
 /// A replacement that always said `Internal` could DOWNGRADE the answer it
 /// was replacing, and the case is not hypothetical: an outcome that already
@@ -1635,17 +1648,23 @@ fn panic_fallback(is_mutation: bool) -> farhelm_proto::AgentOutcome {
 /// So the kind and the check-before-retrying remedy survive the
 /// replacement; only the oversized prose is dropped.
 ///
-/// Keyed on the KIND rather than on a `mutating` flag threaded down from
-/// the caller, because the kind is the claim: `Timeout` on this path means
-/// outcome-unknown wherever it came from, and a size backstop has no
-/// business deciding that a claim it cannot fit is a claim it can revoke.
-fn agent_response_frame(req_id: u64, outcome: farhelm_proto::AgentOutcome) -> Frame {
+/// The kind decides whether to preserve a timeout. The verb decides what
+/// to check. A successful Replace can also lose its answer here. The new
+/// session and the cleanup notice can each fit in a frame even when the
+/// combined reply doesn't. In that case the caller loses the new ID.
+fn agent_response_frame(
+    req_id: u64,
+    outcome: farhelm_proto::AgentOutcome,
+    mutation_remedy: Option<&str>,
+) -> Frame {
     // Read before `outcome` moves into the frame; nothing is cloned.
     let outcome_unknown = matches!(
         &outcome,
         farhelm_proto::AgentOutcome::Err {
             kind: farhelm_proto::ErrorKind::Timeout,
             ..
+        } | farhelm_proto::AgentOutcome::Ok {
+            reply: farhelm_proto::AgentReply::Replaced { .. },
         }
     );
     let frame = Frame::control(&ControlMsg::AgentResponse { req_id, outcome });
@@ -1662,7 +1681,7 @@ fn agent_response_frame(req_id: u64, outcome: farhelm_proto::AgentOutcome) -> Fr
                 message: format!(
                     "the reply to this request is too large to send, so the outcome is unknown \
                      — {}",
-                    farhelm_proto::AGENT_MUTATION_UNKNOWN_REMEDY
+                    mutation_remedy.unwrap_or(farhelm_proto::AGENT_MUTATION_UNKNOWN_REMEDY)
                 ),
             }
         } else {
@@ -1696,9 +1715,10 @@ async fn send_agent_outcome(
     writer_tx: &mpsc::Sender<Outbound>,
     req_id: u64,
     outcome: farhelm_proto::AgentOutcome,
+    mutation_remedy: Option<&'static str>,
     allowance: OwnedSemaphorePermit,
 ) {
-    let frame = agent_response_frame(req_id, outcome);
+    let frame = agent_response_frame(req_id, outcome, mutation_remedy);
     let _ = writer_tx
         .send(Outbound {
             frame,
@@ -2816,7 +2836,7 @@ impl SupervisorClient {
     /// Past the gate, a mutating verb's work task is NOT registered for
     /// abort, so neither [`Self::fail_all`] nor [`Self::retire`] nor the
     /// final drop can stop it. R-S6GA7
-    /// is the rule: a create, clone, rename, stop or restart is a sequence
+    /// is the rule: a create, clone, replace, rename, stop or restart is a sequence
     /// of steps across the database and a TARGET host's connection (not
     /// this one), and cancelling it at an arbitrary await leaves it half
     /// done. A create cancelled after its target launched the session, for
@@ -2858,14 +2878,14 @@ impl SupervisorClient {
     /// for an action that just took effect; a retry could re-rename,
     /// re-stop, or re-target the wrong session on the strength of a lie
     /// this connection told about its own liveness, and for a
-    /// `Create`/`Clone` it would strand a session that is already running
+    /// `Create`/`Clone`/`Replace` it would strand a session that is already running
     /// under an id nobody was told. The ENTRY check inside
     /// `handle` already refused the mutation outright if the connection
     /// was stale before any of it ran (see that function's own docs); there
     /// is no honest "undo" once it has run, so the exit check is skipped
     /// rather than made to lie. This also sidesteps the one thing the exit
     /// check could still have caught for these verbs — a
-    /// `Rename`/`Create`/`Clone` reply's own host name going
+    /// `Rename`/`Create`/`Clone`/`Replace` reply's own host name going
     /// stale in the same window — because
     /// `agent_requests::agent_row_of_mutation` (behind both
     /// `agent_session_reply` and `agent_created_reply`) pins that name (and
@@ -2901,6 +2921,8 @@ impl SupervisorClient {
         // supervisor's relay asks the identical question about the identical
         // set, and two hand-maintained lists would eventually disagree.
         let is_mutation = request.is_mutating();
+        // The supervising task still needs the verb's advice if the handler dies with the request.
+        let mutation_remedy = request.mutation_unknown_remedy();
         let writer_tx = self.writer_tx.clone();
         // The start gate — see "Registered before it can run" above. The
         // sender is released only once this task's abort handle is stored,
@@ -2958,7 +2980,7 @@ impl SupervisorClient {
                         "an agent answer task died; the asking session is being told the outcome \
                          is unknown"
                     );
-                    panic_fallback(is_mutation)
+                    panic_fallback(mutation_remedy)
                 }
             };
             // The permit goes ONTO the queue with the frame; see
@@ -2966,7 +2988,7 @@ impl SupervisorClient {
             // one above so a panic cannot take the admission slot's whole
             // purpose with it: the fallback answer is queued under the same
             // allowance a real one would have been.
-            send_agent_outcome(&writer_tx, req_id, outcome, permit).await;
+            send_agent_outcome(&writer_tx, req_id, outcome, mutation_remedy, permit).await;
         });
         // The interval this seam interrupts is exactly the one the gate
         // above exists to make survivable; see the field's docs.
@@ -3064,7 +3086,7 @@ impl SupervisorClient {
     /// idempotent and the frames behind this one produce the same ending,
     /// so the first line has said everything the thousandth would.
     fn refuse_agent_request(&self, req_id: u64, message: &str) {
-        let frame = agent_response_frame(req_id, not_ready(message));
+        let frame = agent_response_frame(req_id, not_ready(message), None);
         if self.writer_tx.try_send(frame.into()).is_err() {
             if !self
                 .refusal_undeliverable_logged
@@ -3435,6 +3457,10 @@ impl SupervisorClient {
         rows: u16,
         extras: CreateExtras,
     ) -> anyhow::Result<SessionInfo> {
+        let source = extras
+            .agent_replace
+            .as_ref()
+            .map(|check| check.session_id.clone());
         let req_id = self.req_id();
         match self
             .request(
@@ -3442,7 +3468,7 @@ impl SupervisorClient {
                 ControlMsg::CreateSession {
                     goal_consent: extras.goal_consent,
                     bulk_replace: extras.bulk_replace,
-                    agent_replace: None,
+                    agent_replace: extras.agent_replace,
                     setup_persistent_hooks: extras.setup_persistent_hooks,
                     extra_instructions: extras.extra_instructions,
                     named_start: extras.named_start,
@@ -3470,6 +3496,24 @@ impl SupervisorClient {
             .await?
         {
             ControlMsg::SessionCreated { session, .. } => created_session(session),
+            ControlMsg::AgentReplacementRetained { session_id, .. } if source.is_some() => {
+                // A bad reference leaves the same uncertainty as a lost
+                // create reply. Even a good one never authorizes removal.
+                if let Some(problem) =
+                    farhelm_proto::bare_session_id_problem(&session_id).or_else(|| {
+                        (source.as_ref() == Some(&session_id))
+                            .then_some("the host returned the original session ID")
+                    })
+                {
+                    return Err(SupervisorTransportError::SentInvalidReply {
+                        request: "CreateSession",
+                        reply: "AgentReplacementRetained",
+                        problem,
+                    }
+                    .into());
+                }
+                Err(RetainedReplacement { session_id }.into())
+            }
             other => Err(wrong_reply("CreateSession", &other)),
         }
     }
@@ -4242,7 +4286,7 @@ impl SupervisorClient {
             .await
     }
 
-    /// The shared deletion exchange, optionally refusing an active target
+    /// Ordinary Delete, optionally refusing an active target
     /// request instead of waiting. Agent deletes use this to break crossing
     /// deletes without weakening the credential fence or delaying either reply.
     /// A batch's Replace also requires that this source still qualifies for
@@ -4257,20 +4301,37 @@ impl SupervisorClient {
         force_damaged_records: bool,
     ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
         let req_id = self.req_id();
-        match self
-            .request(
-                req_id,
-                ControlMsg::DeleteSession {
-                    bulk_replace,
-                    force_damaged_records,
-                    req_id,
-                    session_id: id.to_string(),
-                    guard,
-                    refuse_if_agent_request_in_flight,
-                },
-            )
-            .await?
-        {
+        let request = ControlMsg::DeleteSession {
+            bulk_replace,
+            force_damaged_records,
+            req_id,
+            session_id: id.to_string(),
+            guard,
+            refuse_if_agent_request_in_flight,
+        };
+        self.request_delete(req_id, request).await
+    }
+
+    /// Finish an agent's Replace with the source from the create request
+    /// (R-0RPAD). Ordinary Delete has nowhere to put the copied launch.
+    pub(crate) async fn delete_replaced_session(
+        &self,
+        source: farhelm_proto::AgentReplace,
+    ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
+        let req_id = self.req_id();
+        self.request_delete(req_id, ControlMsg::DeleteReplacedSession { req_id, source })
+            .await
+    }
+
+    /// Both session-only removals have the same reply. Keep the request
+    /// name for diagnosing a sent mutation with an unusable answer.
+    async fn request_delete(
+        &self,
+        req_id: u64,
+        request: ControlMsg,
+    ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
+        let name = request.variant_name();
+        match self.request(req_id, request).await? {
             ControlMsg::SessionDeleted {
                 notice,
                 notice_paths,
@@ -4283,7 +4344,7 @@ impl SupervisorClient {
                 notice_id: None,
                 environment_remaining: None,
             }),
-            other => Err(wrong_reply("DeleteSession", &other)),
+            other => Err(wrong_reply(name, &other)),
         }
     }
 
@@ -6445,8 +6506,8 @@ mod tests {
     /// this variant. An untyped "unexpected reply" here reads as `Internal`
     /// and would invite the retry that starts the second session.
     ///
-    /// All three create wrappers send `ControlMsg::CreateSession` and share
-    /// this arm, so the raw-invocation one stands in for the others.
+    /// Only an agent's Replace can get a retained replacement back.
+    /// An ordinary create has no source against which to check that answer.
     #[farhelm_testtrace::test]
     async fn a_create_reply_of_the_wrong_variant_is_reported_as_sent() {
         let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
@@ -6462,17 +6523,18 @@ mod tests {
                 .await
                 .unwrap()
                 .expect("the helm sent nothing to read");
-            let ControlMsg::CreateSession { req_id, .. } =
-                parse_control(&frame).expect("decode the request")
+            let ControlMsg::CreateSession {
+                req_id,
+                agent_replace: None,
+                ..
+            } = parse_control(&frame).expect("decode the request")
             else {
                 panic!("expected a CreateSession");
             };
-            // Correlated and well formed, and it says nothing about whether
-            // a session was started.
             writer
-                .write_control(&ControlMsg::SessionRenamed {
+                .write_control(&ControlMsg::AgentReplacementRetained {
                     req_id,
-                    session: session("s1"),
+                    session_id: "s1".into(),
                 })
                 .await
                 .expect("answer with the wrong variant");
@@ -6494,7 +6556,7 @@ mod tests {
             matches!(
                 error.downcast_ref::<SupervisorTransportError>(),
                 Some(SupervisorTransportError::SentWrongReply { request, reply })
-                    if *request == "CreateSession" && *reply == "SessionRenamed"
+                    if *request == "CreateSession" && *reply == "AgentReplacementRetained"
             ),
             "a correlated wrong reply to a create must keep the request's own phase: {error:#}"
         );
@@ -6633,6 +6695,7 @@ mod tests {
                 kind: farhelm_proto::ErrorKind::Timeout,
                 message: huge.clone(),
             },
+            None,
         );
         assert!(
             !replaced.exceeds_max_len(),
@@ -6659,6 +6722,7 @@ mod tests {
                 kind: farhelm_proto::ErrorKind::Internal,
                 message: huge,
             },
+            None,
         );
         match decode(collapsed) {
             farhelm_proto::AgentOutcome::Err { kind, message } => {
@@ -10273,6 +10337,84 @@ mod tests {
         }
     }
 
+    /// The asking session is s1. Replace must name a different session even when
+    /// the stand-in handler skips target validation.
+    fn replace_request() -> farhelm_proto::AgentVerb {
+        farhelm_proto::AgentVerb::Replace {
+            session_id: Some("00000000-0000-4000-8000-000000000001:s2".into()),
+            stop_if_running: false,
+            templates: vec![],
+            edits: Default::default(),
+        }
+    }
+
+    /// A lost Replace answer needs the same advice whether the handler died
+    /// or its answer didn't fit. Checking only the original could miss a new
+    /// session already running in its folder.
+    #[farhelm_testtrace::test]
+    async fn lost_replace_answers_warn_about_a_second_session() {
+        use farhelm_proto::{AGENT_REPLACE_UNKNOWN_REMEDY, AgentOutcome, AgentReply, ErrorKind};
+
+        let assert_unknown = |outcome| match outcome {
+            AgentOutcome::Err { kind, message } => {
+                assert_eq!(kind, ErrorKind::Timeout);
+                assert!(message.contains(AGENT_REPLACE_UNKNOWN_REMEDY), "{message}");
+            }
+            AgentOutcome::Ok { .. } => panic!("expected a lost reply"),
+        };
+        let slot: crate::agent_requests::AgentRequestSlot = Arc::new(std::sync::OnceLock::from(
+            Arc::new(PanickingHandler) as Arc<dyn crate::agent_requests::AgentRequestHandler>,
+        ));
+        let (_client, mut peer) = agent_connection(slot).await;
+        peer.ask(1, replace_request()).await;
+        assert_unknown(peer.outcome(1).await);
+
+        // The two pieces of a success can each fit separately even though
+        // we can't send both. A timeout can instead be too long on its own.
+        let large = "x".repeat(farhelm_proto::MAX_FRAME_LEN as usize / 2);
+        let mut session = mutation_session("new");
+        session.cwd = large.clone();
+        for outcome in [
+            AgentOutcome::Ok {
+                reply: AgentReply::Replaced {
+                    session,
+                    outcome: farhelm_proto::SessionDeleteOutcome {
+                        notice: Some(large.clone()),
+                        ..Default::default()
+                    },
+                },
+            },
+            AgentOutcome::Err {
+                kind: ErrorKind::Timeout,
+                message: large.repeat(2),
+            },
+        ] {
+            let frame =
+                agent_response_frame(2, outcome, replace_request().mutation_unknown_remedy());
+            assert!(!frame.exceeds_max_len());
+            let ControlMsg::AgentResponse { outcome, .. } = parse_control(&frame).unwrap() else {
+                panic!("expected an agent response");
+            };
+            assert_unknown(outcome);
+        }
+    }
+
+    /// Give each mutation reply a distinct session so a dropped or substituted ID is visible.
+    fn mutation_session(id: &str) -> farhelm_proto::AgentSession {
+        farhelm_proto::AgentSession {
+            id: id.to_string(),
+            host_id: "1".to_string(),
+            host: Some("this machine".to_string()),
+            title: "t".to_string(),
+            cwd: "/w".to_string(),
+            agent: "claude".to_string(),
+            status: "running".to_string(),
+            current: false,
+            restart_offer: Default::default(),
+            stale: false,
+        }
+    }
+
     /// Spec: a completed MUTATING verb is reported EXACTLY as the handler
     /// returned it even when the origin has gone stale by the time the
     /// answer is ready.
@@ -10284,37 +10426,15 @@ mod tests {
     /// could therefore be reported as though it had not happened, inviting
     /// a retry that re-applies an action already taken.
     ///
-    /// ALL THREE verbs are driven rather than one standing in for the
-    /// others, and the reason is the shape of the thing being protected:
-    /// what decides the skip is a classification list
-    /// ([`farhelm_proto::AgentVerb::is_mutating`]) rather than anything
-    /// structural about the outcome. A verb dropped from that list would
-    /// fail no test that only exercised its neighbors, which is exactly the
-    /// failure mode centralizing the list was meant to end — so the test
-    /// enumerates the set too. `Stop`, the two `Session`-shaped replies and
-    /// the two `Created`-shaped ones are all represented, since they take
-    /// different arms of the reply match on the way out.
-    ///
-    /// The CREATING verbs are the costliest case to get wrong and the
-    /// newest, which is why they are here rather than assumed to follow.
+    /// Each verb depends on its own classification in
+    /// [`farhelm_proto::AgentVerb::is_mutating`]. Include Create, Clone and
+    /// Replace, since those are the costliest cases to get wrong.
     /// Downgrading a completed create to `Unavailable` tells the caller no
     /// session was made while one is already running on some host, and the
     /// id it would have needed to find it was in the answer that was
     /// thrown away.
     #[farhelm_testtrace::test]
     async fn a_stale_origin_does_not_downgrade_a_completed_mutation() {
-        let renamed = |id: &str| farhelm_proto::AgentSession {
-            id: id.to_string(),
-            host_id: "1".to_string(),
-            host: Some("this machine".to_string()),
-            title: "t".to_string(),
-            cwd: "/w".to_string(),
-            agent: "claude".to_string(),
-            status: "running".to_string(),
-            current: false,
-            restart_offer: Default::default(),
-            stale: false,
-        };
         let cases = [
             (
                 farhelm_proto::AgentVerb::Stop { session_id: None },
@@ -10327,13 +10447,13 @@ mod tests {
                     title: "t".to_string(),
                 },
                 farhelm_proto::AgentReply::Session {
-                    session: renamed("s1"),
+                    session: mutation_session("s1"),
                 },
             ),
             (
                 crate::agent_requests::command_create("this machine", "/w", "sh", None, None),
                 farhelm_proto::AgentReply::Created {
-                    session: renamed("created-1"),
+                    session: mutation_session("created-1"),
                 },
             ),
             (
@@ -10346,7 +10466,14 @@ mod tests {
                     confirm_yolo: false,
                 },
                 farhelm_proto::AgentReply::Created {
-                    session: renamed("created-2"),
+                    session: mutation_session("created-2"),
+                },
+            ),
+            (
+                replace_request(),
+                farhelm_proto::AgentReply::Replaced {
+                    session: mutation_session("replacement"),
+                    outcome: Default::default(),
                 },
             ),
         ];

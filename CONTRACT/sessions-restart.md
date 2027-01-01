@@ -48,7 +48,8 @@ part.
 - R-9H18Q: Replace asks unless session confirmations are skipped. The marked bar's Restart/Replace asks once before any
   replacement under the same rule. Even with Skip on, always ask for a replacement that would close open terminal tabs,
   replace a session with an unreliable last status or strand an unsent draft or recovery text (R-WP6AH, R-CR7XB).
-  Identify the replacements and the losses in that question. Keep the exclusions in R-HEN3Y.
+  Identify the replacements and the losses in that question. Keep the exclusions in R-HEN3Y. An agent's Replace is
+  answered on its approval card or by a host permission instead (R-RS4TZ).
 
 **The terminal across Restart**
 
@@ -347,6 +348,11 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::restarting_a_working_sessi
 The marked bar's question names the replacements and explains that each starts fresh and loses the prior session and
 output. Single and marked replacements identify any unsent drafts or recovery text (R-WP6AH) at risk in the same
 question. R-4B1FS governs the batch, including the exceptions to Skip session confirmations.
+
+An agent's approval card names unsent text this window holds for the session (R-WP6AH). Accepted gap: under a host
+permission an agent's Replace asks nothing, as its Delete does. It can lose that text and, with `--stop-if-running`,
+close open terminal tabs or replace a session whose last status is unreliable. Text typed after a card is answered can
+be lost too.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::with_confirmations_skipped_replace_still_asks_about_an_unsent_draft,

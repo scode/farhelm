@@ -1,6 +1,6 @@
 +++
 kind = "area"
-scope = "The in-session agent CLI: spawn, full session IDs, ask-and-act verbs relayed to the owning helm, agent delete/stop, create/clone, notify, discovery listings, instructions and help, read-side openness, no session hierarchy, CLI as primary surface, disabled agent prompt"
+scope = "The in-session agent CLI: spawn, full session IDs, ask-and-act verbs relayed to the owning helm, agent delete/stop, create/clone/replace, notify, discovery listings, instructions and help, read-side openness, no session hierarchy, CLI as primary surface, disabled agent prompt"
 +++
 
 # Agent CLI: core
@@ -73,8 +73,8 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 
 **Acting on sessions**
 
-- R-NP5JC: Agent verbs can rename, stop, restart and delete any session named by id, the asking session included except
-  for Delete, under the helm's ordinary rules (environment limits in R-CH25D, R-2YMN1).
+- R-NP5JC: Agent verbs can rename, stop, restart, replace and delete any session named by id, the asking session
+  included except for Replace and Delete, under the helm's ordinary rules (environment limits in R-CH25D, R-2YMN1).
 - R-99JCN: Agent rename requires the title the caller observed; the owning supervisor compares and changes it
   atomically, and a mismatch changes nothing.
 - R-CRBR1: Agent restart needs an explicit `--session` target that can resume its conversation, and `--stop-if-running`
@@ -84,7 +84,17 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
   unknown Codex (Farhelm) goal needs the user's own Allow (R-PQBQ7).
 - R-NBH5C: An explicit self restart warns before dispatch that it may cut off the CLI's acknowledgement, and never
   reports an unobserved completion as success.
-- R-RAFEN: There is no `farhelm agent replace`.
+- R-A2HGK: `farhelm agent replace` starts a new session on an explicitly named session's host, in its folder and managed
+  checkout, then deletes that session. A session cannot replace itself (R-1SZ6C).
+- R-2TJWS: The Replace card names the session to be deleted, what deletion can stop, what happens to its checkout, any
+  conversation Restart could still resume, any unsent draft or recovery text this window holds for it (R-WP6AH), and the
+  whole new launch. A changed connection or copied launch, a busy target or more running than shown refuses with nothing
+  started when Farhelm sees it before creating. Seen only when removing the old session, it leaves both and the reply
+  says so.
+- R-YMJV2: A failure after the new session started exits nonzero, prints nothing on stdout and names the new and the old
+  session's full IDs first, then the sandbox or container that was kept, if any. It says whether the old session remains
+  or its removal is unconfirmed, and not to run replace again. The notices bell tells the user too, without IDs. A lost
+  reply means the outcome is unknown.
 - R-1K60C: The Stop heading names the session's main program and all terminal tabs that Stop closes. Approval covers
   even a new run while waiting and requires the same target connection. Show live status and open tab count, flag stale
   or unavailable information and briefly pause answers on changes. Directly above the answers, pin the live tab count or
@@ -93,21 +103,23 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
   refuse Stop if any tab is open at the check. Explain beside each Always allow offer on a Stop card that the zero-tab
   check covers only this request. A saved permission survives a refused Stop and a later Stop can close tabs without
   asking.
-- R-C5WEG: Stop and Delete cards name the shell for Bash or Zsh, the agent for agent sessions, and otherwise "the main
-  program".
+- R-C5WEG: Stop, Delete and Replace cards name the shell for Bash or Zsh, the agent for agent sessions, and otherwise
+  "the main program".
 
-**Agent delete**
+**Agent delete and replace**
 
-- R-XSZ2K: Agent delete uses the UI Delete's teardown and notices, and always also puts any Delete notice in the notices
-  bell.
-- R-YJHT6: Without `--stop-if-running`, agent delete refuses a session whose main program or any terminal tab is still
-  running, except that verified unreachable leftover agent runs (earlier or half-started runs, or a run whose runtime
-  was lost) are ended with the session (`CONTRACT/destructive-consent.md`, R-9BG71).
+- R-XSZ2K: Agent delete and replace use the app's teardown and notices, and always also put any cleanup notice in the
+  notices bell.
+- R-YJHT6: Without `--stop-if-running`, agent delete and replace refuse a session whose main program or any terminal tab
+  is still running, except that verified unreachable leftover agent runs (earlier or half-started runs, or a run whose
+  runtime was lost) are ended with the session (`CONTRACT/destructive-consent.md`, R-9BG71).
 - R-WEFWM: The delete card says what deletion can stop and what would make Farhelm refuse; deletion is held to that
   displayed state. For a session in a managed checkout the card also says what happens to the checkout.
-- R-1SZ6C: A session cannot delete itself through the agent CLI; it can still stop itself.
-- R-91RPV: Agent delete refuses a target that has an agent command still in flight, instead of waiting.
-- R-M2GWR: A lost agent-delete reply means the outcome is unknown; it never claims the session survived.
+- R-1SZ6C: A session cannot delete or replace itself through the agent CLI; it can still stop itself.
+- R-91RPV: Agent delete and replace refuse a target that has an agent command still in flight, instead of waiting.
+  Replace checks before it creates and again when it removes the old session.
+- R-M2GWR: A lost agent-delete or agent-replace reply means the outcome is unknown; it never claims the session
+  survived.
 
 **Creating on any host**
 
@@ -115,13 +127,14 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
   explicitly named source onto an explicitly named host (exceptions in detail).
 - R-93YW1: Host selectors use the hosts listing's display name; stable IDs are also shown, but acting commands never
   reinterpret a name as an ID.
-- R-6CH56: `farhelm agent create` and `clone` print only the new session id on stdout, with the human-readable
-  confirmation on stderr.
+- R-6CH56: `farhelm agent create`, `clone` and `replace` print only the new session id on stdout, with the
+  human-readable confirmation on stderr.
 - R-K5YDV: Create and clone preconditions are the helm's ordinary ones. Unless the request creates a new sandbox or
   container, a folder that is not a full path, `~` or a path under `~/` is refused before any card. The target
   supervisor's refusal of a directory that does not exist there is relayed verbatim, and an unreachable target is
   refused with its state named.
-- R-FEWG9: A session an agent creates or clones appears in the window like any other create.
+- R-FEWG9: A session an agent creates, clones or starts by replacing another appears in the window like any other
+  create.
 
 **Telling the user an agent is blocked**
 
@@ -153,7 +166,9 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 
 - R-TFNEP: `farhelm agent instructions` (also `farhelm agent help`) prints the agent-facing manual: the verbs, the `*`
   marker, authorization, the no-helm remedy, waits and refusals. After a refusal on the zero-tab check, tell the agent
-  to ask the user to check the session's tabs before retrying. The agent's listing doesn't show them.
+  to ask the user to check the session's tabs before retrying. The agent's listing doesn't show them. For replace, tell
+  the agent to state `--permissions` when it describes a new launch and never to choose weaker permissions than the user
+  asked for (when to ask is in detail).
 - R-41NWD: `farhelm agent instructions` reaches nothing (no supervisor, helm or credential), so it works when no helm is
   connected.
 - R-B77ZX: The verb list the manual prints is derived from the CLI itself.
@@ -440,7 +455,7 @@ test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_request_on_a_dead_o
 ### R-NP5JC: Acting on any session
 
 The asking session is a target only when the caller deliberately supplies its id. The helm applies its ordinary rules to
-the operation exactly as it would for a client request. Delete of the asking session is refused (R-1SZ6C).
+the operation exactly as it would for a client request. Delete and Replace of the asking session are refused (R-1SZ6C).
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::rename_can_target_any_named_session_and_returns_its_updated_row,
@@ -492,12 +507,43 @@ enforced_by:
 test:crates/farhelm/tests/agent_cli.rs::full_self_restart_warns_before_dispatch_but_a_foreign_equal_suffix_does_not,
 test:crates/farhelm/tests/agent_cli.rs::a_supervisor_dying_after_reading_a_mutation_says_the_outcome_is_unknown
 
-### R-RAFEN: No agent replace
+### R-A2HGK: Replacing another session
 
-An agent replacing its own session would be killing itself mid-request, a design question this version leaves open
-rather than answers by accident.
+One request names one session. The conversation isn't carried over. The new session takes the old one's group, pin and
+mute (R-GBQAC). Limits for environments are in R-CH25D and R-2YMN1.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_holds_both_steps_to_the_card,
+test:crates/farhelm/src/main.rs::replace_keeps_the_target_and_launch_separate, review
+
+### R-2TJWS: What a Replace card authorizes
+
+The deletion half follows the Delete card (R-WEFWM, R-C5WEG) and the launch half the launch card (R-PQBQ7, R-AWCHE,
+R-HMFAM, R-2Q33Z). The host checks the session against the card after the Allow and before the create, and again when it
+removes the old session (R-SBZ3E). Say that the checkout stays only when the folder is still the recorded one (R-J31VM).
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_holds_both_steps_to_the_card,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::replace_shows_the_deletion_and_the_whole_new_launch,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::replace_draft_warning_pauses_every_answer_without_moving_the_bar,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_refuses_a_copy_changed_during_approval, review
+
+### R-YMJV2: A replacement that may have left both sessions
+
+The IDs come first because the tail can be cut (R-6DFVM). When the new session started and the old one remains, the
+remedy is `farhelm agent delete`. When the host kept a new session whose launch failed or couldn't be confirmed
+(R-0RPAD), the reply gives no such remedy, because the old session may be the only one that works. It says that the old
+session was left alone and to check the new one before removing either. When the old session's removal is unconfirmed,
+it is to check `farhelm agent sessions` and delete the old one only if it is still listed. A failed copy of the group,
+pin or mute is reported the same way. None of these is ever reported as safe to retry. If the create itself gets no
+answer, the reply names the old session, then the sandbox or container that was kept, if any (R-MSM0D, R-ZKWC6), and
+says that the old session wasn't removed and that a replacement may have started. Then, and after a lost reply, the
+advice is to look in `farhelm agent sessions` for a second session with the same title and folder before trying again,
+because the old session still being listed doesn't show that nothing started. The advice also says that the new session
+lists its folder's resolved path (R-FEC0R), which can differ from the old one's. The bell entry is saved even when the
+reply was timely, because the agent may no longer be listening (R-HFCDH).
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::agent_replace_reports_partial_outcomes,
+test:crates/farhelm-helm/src/sessions_tests.rs::agent_replace_keeps_the_guard_and_saves_only_relevant_notices,
+test:crates/farhelm/tests/agent_cli.rs::lost_replace_reply_calls_for_a_second_session_check, review
 
 ### R-1K60C: Agent stop
 
@@ -528,7 +574,7 @@ test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_tiny_stop_card_reve
 test:crates/gui/farhelm-gui/src/approvals/answers_tests.rs::only_affirmative_answers_to_a_displayed_zero_guard_stop,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::stop_and_delete_cards_describe_the_target_program
 
-### R-C5WEG: Naming the program on Stop and Delete cards
+### R-C5WEG: Naming the program on Stop, Delete and Replace cards
 
 "The main program" covers other commands and sessions whose program kind is unavailable.
 
@@ -538,13 +584,13 @@ test:crates/farhelm-helm/src/agent_requests.rs::approval_cards_name_uncached_run
 
 ### R-XSZ2K: Agent delete
 
-The verb is `farhelm agent delete --session <id> [--stop-if-running]`. The bell gets a Delete notice whether it reports
-a checkout left behind or a container whose stop could not be confirmed.
+The delete verb is `farhelm agent delete --session <id> [--stop-if-running]`. The bell gets a Delete notice whether it
+reports a checkout left behind or a container whose stop could not be confirmed.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_preserves_the_card_guard_and_checkout_notice,
 test:crates/farhelm/tests/agent_cli.rs::delete_transmits_consent_reports_notices_and_keeps_lost_outcomes_unknown
 
-### R-YJHT6: Delete without consent to stop
+### R-YJHT6: Delete and Replace without consent to stop
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_refuses_self_and_running_targets_without_consent,
@@ -563,7 +609,7 @@ test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_delete_card_says_wha
 test:crates/farhelm-helm/src/agent_requests.rs::approval_cards_name_uncached_running_and_ended_shells,
 test:crates/farhelm-proto/src/approvals.rs::a_deletes_managed_checkout_is_optional
 
-### R-1SZ6C: No self-delete
+### R-1SZ6C: No self-delete or self-replace
 
 Why: the session's relay holds its own request fence until the reply, while deletion must take that same fence before
 revoking its credential.
@@ -571,16 +617,16 @@ revoking its credential.
 enforced_by: test:crates/farhelm/tests/e2e/agent_relay.rs::agent_delete_relay_preserves_consent_and_refuses_self,
 test:crates/farhelm-helm/src/agent_requests.rs::full_self_targets_cannot_enter_delete_or_prompt_request_fences
 
-### R-91RPV: Delete does not wait for a target's command
+### R-91RPV: Delete and Replace do not wait for a target's command
 
-Why: so two sessions deleting each other cannot stall on each other's fences.
+Why: so two sessions deleting or replacing each other cannot stall on each other's fences.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/handlers.rs::agent_deletes_refuse_crossing_request_fences_without_waiting
 
-### R-M2GWR: A lost delete reply
+### R-M2GWR: A lost delete or replace reply
 
-enforced_by:
+enforced_by: test:crates/farhelm/tests/agent_cli.rs::lost_replace_reply_calls_for_a_second_session_check,
 test:crates/farhelm/tests/agent_cli.rs::delete_transmits_consent_reports_notices_and_keeps_lost_outcomes_unknown
 
 ### R-7K4D5: Create and clone
@@ -602,11 +648,14 @@ Stable host IDs are exposed so duplicate names stay visibly distinct.
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::create_on_the_raw_destination_is_refused_once_aliased,
 test:crates/farhelm-helm/src/agent_requests.rs::session_discovery_distinguishes_duplicate_host_names
 
-### R-6CH56: Create and clone output
+### R-6CH56: Create, clone and replace output
 
 This matches spawn's contract (R-H9FC0).
 
+Replace's stderr line names both sessions and is followed by any cleanup notice.
+
 enforced_by: test:crates/farhelm/tests/agent_cli.rs::create_sends_every_flag_and_prints_only_the_new_id_on_stdout,
+test:crates/farhelm/tests/agent_cli.rs::replace_reports_the_new_id_and_cleanup,
 test:crates/farhelm/tests/agent_cli.rs::a_clone_sends_every_option_and_escapes_control_characters_in_its_confirmation
 
 ### R-K5YDV: Create and clone preconditions
@@ -702,7 +751,12 @@ user (so run them with a long enough timeout, and give creates an idempotency ke
 and what each refusal means. After a refusal on the zero-tab check, tell the agent to ask the user to check the
 session's tabs before retrying. The agent's listing doesn't show them.
 
+For replace it tells the agent to state `--permissions` when it describes a new launch, to ask the user when their
+request doesn't say which to use, and never to choose weaker permissions than the user asked for, also after a YOLO
+refusal.
+
 enforced_by: test:crates/farhelm/src/agent_instructions.rs::every_agent_verb_appears_in_the_instructions,
+test:crates/farhelm/src/agent_instructions.rs::replace_advice_preserves_permissions_and_avoids_a_second_launch,
 test:crates/farhelm/src/agent_instructions.rs::the_instructions_explain_the_approval_prompts, review
 
 ### R-41NWD: The manual reaches nothing

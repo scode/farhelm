@@ -90,7 +90,9 @@ and feedback-announcements-help parts; the waiting policy and the sender are in 
   Restart, Rename, ordinary create, tab open or tab close, failed or could not be confirmed (a whole-environment Delete
   follows R-3575J), and any tabs a late plain Stop could not close or check. Keep these problems separate from cleanup
   notices. A newer problem for the same host, session and action replaces the old one with a fresh unread ID. Each
-  create attempt gets its own entry, as does each tab's close. A timely failure adds nothing to the notice history.
+  create attempt gets its own entry, as does each tab's close. Keep agent and app Replace problems separate. A timely
+  failure adds nothing to the notice history, except an agent's Replace that leaves or may leave both sessions
+  (R-5ET5A).
 - R-T383X: Marking a notice about a finished event read also resolves it. This covers Delete and Replace cleanup
   notices, any late failure, unconfirmed outcome or unclosed-tab notice saved under R-068V0, a late whole-environment
   Delete that failed, and an agent's environment launch that failed with nobody waiting.
@@ -195,8 +197,10 @@ is marked as such: unconfirmed when the request was sent, or may have been, and 
 later cleanup notice. A newer one for the same session and action replaces it as a new row, so that marking the old one
 read cannot hide the new one (as in R-809DX). A late Delete's answer that the session no longer exists adds nothing; a
 Replace that fails because its source was already gone before the replacement was created is saved like any other
-failure (one gone by the time it is removed is no failure: R-WBB7X). A timely failure carries its own text in the reply
-and adds nothing to this history.
+failure (one gone by the time it is removed is no failure: R-WBB7X). A timely failure of an app request carries its own
+text in the reply and adds nothing to this history. An agent's Replace that leaves or may leave both sessions is saved
+as a problem even when its reply was timely, because the agent may no longer be listening (R-5ET5A, R-HFCDH). It counts
+as a different action from the app's Replace so neither problem hides the other (R-W9SPS).
 
 Besides the supervisor's words, a cleanup notice keeps the session's title from before the Delete and the folders the
 supervisor listed. Both are optional: a notice saved earlier has neither, and one from a supervisor that sends no list
@@ -208,7 +212,8 @@ The helm saves late failures and unconfirmed outcomes of the app's plain Stop, R
 open and tab close the same way, including bulk actions (R-W9SPS). A late tab close's answer that the tab, session or
 host no longer exists adds nothing (R-W9PAV). A late plain Stop saves its notice of tabs it could not close or check
 (R-PHXYW) under Stop, so it never hides a Delete's or Replace's notice for the same session. A successful late Stop with
-no such notice adds nothing. Stop and suspend (R-KND66) and an agent's Stop, Restart, Rename or create add nothing here.
+no such notice adds nothing. Stop and suspend (R-KND66) and an agent's Stop, Restart, Rename or create add nothing here,
+and an agent's Replace adds only its cleanup notice and a result that leaves or may leave both sessions (R-5ET5A).
 
 Each new problem notice carries the full public session reference from the resolved entry (R-C8037, R-E8PAW). The
 condition key uses the action and bare session ID within the host. A tab close also carries the tab ID and uses it in
@@ -219,6 +224,7 @@ enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_keeps
 test:crates/farhelm-helm/src/notices.rs::clean_notice_paths_keeps_whole_paths_in_order,
 test:crates/farhelm-helm/src/sessions_tests.rs::late_session_problems_distinguish_a_refusal_from_a_lost_answer,
 test:crates/farhelm-helm/src/sessions_tests.rs::timely_session_problems_stay_in_the_reply,
+test:crates/farhelm-helm/src/sessions_tests.rs::agent_replace_keeps_the_guard_and_saves_only_relevant_notices,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_close_of_an_absent_tab_adds_no_notice,
 test:crates/farhelm-helm/src/notices.rs::late_closes_replace_only_the_same_tabs_problem,
 test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_passes_the_supervisors_notice_to_the_caller,

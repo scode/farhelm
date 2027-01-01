@@ -66,8 +66,9 @@ rule here names the shared type or function every side uses, so no side keeps it
 - R-CWSC0: A directly integrated agent's launch carries no `{farhelm_args}` or `{conversation}` and no resume command;
   it resumes through its protocol, which is derived from its agent kind's stream and never stored, so existing create
   fingerprints keep their bytes (R-KXF2K).
-- R-JQWJZ: For an agent create from launch flags, the helm resolves launcher edits (R-H2DPE) into a `LaunchRequest`. The
-  agent never supplies composed argv. For inheritance the supervisor supplies the stored launch (R-N7W3Q).
+- R-JQWJZ: For an agent create or replace from launch flags, the helm resolves launcher edits (R-H2DPE) into a
+  `LaunchRequest`. The agent never supplies composed argv. For inheritance the supervisor supplies the stored launch
+  (R-N7W3Q).
 - R-CDEEH: No client supplies the structured launch snapshot as compiler input. The supervisor reads the stored
   selection and checks Claude (Farhelm)'s command and choices (detail). Claude and Codex each have distinct terminal and
   direct identities. Old sessions without a selection stay without one.
@@ -216,8 +217,8 @@ enforced_by: test:crates/farhelm-proto/src/session_launch.rs::direct_agent_launc
 
 ### R-JQWJZ: Who supplies an agent's launch
 
-The relay carries template names and launcher edits for ordinary creates and non-inheriting spawns. Only the helm
-composes the commands for an agent selection.
+The relay carries template names and launcher edits for ordinary creates, non-inheriting spawns and replaces that
+describe a launch. Only the helm composes the commands for an agent selection.
 
 enforced_by: review
 
@@ -286,8 +287,8 @@ Newly composed launches, template saves and application, remembered prefixes, an
 total UTF-8 byte cap and 256-word cap via `check_wrapper_prefix`; supervisor launch preparation (`prepare_launch`,
 `wrapped_agent_shell_line`) checks shape only (non-empty, no NUL, no Farhelm placeholders) so existing stored sessions
 keep restarting (R-75ND8) and same-protocol older helms keep interoperating (R-BHMV9, R-JS9B1). An exact copy of a
-stored launch (`farhelm agent clone`, plain Replace, `--inherit-agent`) keeps its prefix unchecked by these caps
-(R-P3M2C, R-89YGK).
+stored launch (`farhelm agent clone`, `farhelm agent replace` without launch flags or a template, plain Replace,
+`--inherit-agent`) keeps its prefix unchecked by these caps (R-P3M2C, R-89YGK).
 
 The 64-word limit on a composed resume command, and on the command a named start runs, counts only the words after the
 prefix, which has its own limit.

@@ -66,8 +66,8 @@
 
 use super::core::{KeyedGuard, Supervisor};
 use farhelm_proto::{
-    AGENT_MUTATION_UNKNOWN_REMEDY, AGENT_UNAVAILABLE_REMEDY, AgentOutcome, AgentVerb, ControlMsg,
-    ErrorKind, Frame, HelmHello, HelmOwnerRefusal,
+    AGENT_UNAVAILABLE_REMEDY, AgentOutcome, AgentVerb, ControlMsg, ErrorKind, Frame, HelmHello,
+    HelmOwnerRefusal,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -169,17 +169,12 @@ struct Pending {
 
 /// One waiting upcall, and the one thing teardown needs to know about it.
 ///
-/// `mutating` rides along rather than being re-derived because
-/// [`HelmLink::fail_all`] no longer has the verb: by the time a connection
-/// dies, the request that was sent on it is gone, and the difference
-/// between a non-mutating `Unavailable` ending (R-8K281) and a mutation's
-/// outcome-unknown `Timeout` ending (R-66SF7) is exactly what the asking
-/// agent must be told. See [`HelmLink::fail_all`] for why the two endings
-/// cannot share one message.
+/// [`HelmLink::fail_all`] no longer has the verb. Keep its recovery
+/// advice so even a disconnect can distinguish a Replace from another
+/// mutation (R-66SF7), and either from a non-mutation (R-8K281).
 struct PendingUpcall {
     answer: oneshot::Sender<AgentOutcome>,
-    /// [`AgentVerb::is_mutating`] for the request this entry is waiting on.
-    mutating: bool,
+    mutation_remedy: Option<&'static str>,
 }
 
 impl HelmLink {
@@ -308,6 +303,7 @@ impl HelmLink {
         fence: Option<KeyedGuard>,
     ) -> AgentOutcome {
         let mutating = request.is_mutating();
+        let mutation_remedy = request.mutation_unknown_remedy();
         let listing = is_listing(&request);
         let req_id = self.next_req.fetch_add(1, Ordering::Relaxed);
         let (tx, mut rx) = oneshot::channel();
@@ -320,7 +316,7 @@ impl HelmLink {
                 req_id,
                 PendingUpcall {
                     answer: tx,
-                    mutating,
+                    mutation_remedy,
                 },
             );
         }
@@ -348,10 +344,10 @@ impl HelmLink {
                 // sends one, so this is the shape of the whole link being
                 // dropped mid-wait — post-queue either way, which is what
                 // decides the vocabulary for a mutation.
-                Ok(Err(_)) => connection_lost_after_queueing("before it answered", mutating),
+                Ok(Err(_)) => connection_lost_after_queueing("before it answered", mutation_remedy),
                 Err(_) => {
                     retain_entry = mutating;
-                    answer_budget_expired(answer, mutating, listing)
+                    answer_budget_expired(answer, mutation_remedy, listing)
                 }
             },
             // The writer queue is gone: the connection is closing.
@@ -481,7 +477,7 @@ impl HelmLink {
         for (_, waiter) in pending.map.drain() {
             let _ = waiter.answer.send(connection_lost_after_queueing(
                 "before it answered",
-                waiter.mutating,
+                waiter.mutation_remedy,
             ));
         }
     }
@@ -502,6 +498,7 @@ fn is_listing(verb: &AgentVerb) -> bool {
         | AgentVerb::Stop { .. }
         | AgentVerb::Prompt { .. }
         | AgentVerb::Delete { .. }
+        | AgentVerb::Replace { .. }
         | AgentVerb::Restart { .. }
         | AgentVerb::Create { .. }
         | AgentVerb::Clone { .. }
@@ -520,7 +517,7 @@ fn is_listing(verb: &AgentVerb) -> bool {
 /// as [`connection_lost_after_queueing`] whether the link died or went quiet.
 fn answer_budget_expired(
     answer: std::time::Duration,
-    mutating: bool,
+    mutation_remedy: Option<&str>,
     listing: bool,
 ) -> AgentOutcome {
     if listing {
@@ -539,8 +536,8 @@ fn answer_budget_expired(
     );
     AgentOutcome::Err {
         kind: ErrorKind::Timeout,
-        message: if mutating {
-            format!("{shared} — {AGENT_MUTATION_UNKNOWN_REMEDY}")
+        message: if let Some(remedy) = mutation_remedy {
+            format!("{shared} — {remedy}")
         } else {
             shared
         },
@@ -557,15 +554,15 @@ fn answer_budget_expired(
 /// differently — the mutation may already have happened — so the kind
 /// becomes [`ErrorKind::Timeout`] (queued, outcome unknown, per R-56C4C and
 /// R-66SF7) and the remedy becomes "look before you retry".
-fn connection_lost_after_queueing(cause: &str, mutating: bool) -> AgentOutcome {
-    if !mutating {
+fn connection_lost_after_queueing(cause: &str, mutation_remedy: Option<&str>) -> AgentOutcome {
+    let Some(remedy) = mutation_remedy else {
         return unavailable(&format!("the helm's connection closed {cause}"));
-    }
+    };
     AgentOutcome::Err {
         kind: ErrorKind::Timeout,
         message: format!(
             "the request was queued for delivery to the helm and its connection closed {cause}, \
-             so the outcome is unknown — {AGENT_MUTATION_UNKNOWN_REMEDY}"
+             so the outcome is unknown — {remedy}"
         ),
     }
 }
@@ -837,7 +834,7 @@ impl Supervisor {
 mod tests {
     use super::super::core::KeyedLocks;
     use super::*;
-    use farhelm_proto::AgentReply;
+    use farhelm_proto::{AGENT_MUTATION_UNKNOWN_REMEDY, AGENT_REPLACE_UNKNOWN_REMEDY, AgentReply};
     use std::time::Duration;
 
     /// A stand-in for the retention bound, for the tests that are not about
@@ -849,6 +846,17 @@ mod tests {
     /// at each call site that the number is deliberately inert, instead of
     /// having to work out whether it could be reached.
     const RETAIN_FOREVER: Duration = Duration::from_secs(86_400);
+
+    /// A copy can start while the original still looks unchanged. Exercise
+    /// that case on both ways the relay can lose the answer.
+    fn replace() -> AgentVerb {
+        AgentVerb::Replace {
+            session_id: Some("target".into()),
+            stop_if_running: false,
+            templates: vec![],
+            edits: Default::default(),
+        }
+    }
 
     /// A listing can reassure its caller after a timeout. Treating every
     /// unfenced request that way could invite a second alert or browser
@@ -873,10 +881,11 @@ mod tests {
                 false,
             ),
             (AgentVerb::Stop { session_id: None }, false),
+            (replace(), false),
         ] {
             let outcome = answer_budget_expired(
                 Duration::from_secs(5),
-                verb.is_mutating(),
+                verb.mutation_unknown_remedy(),
                 is_listing(&verb),
             );
             let AgentOutcome::Err { kind, message } = outcome else {
@@ -904,7 +913,12 @@ mod tests {
             );
             assert_eq!(
                 message.contains(AGENT_MUTATION_UNKNOWN_REMEDY),
-                verb.is_mutating(),
+                matches!(verb, AgentVerb::Stop { .. }),
+                "{verb:?}: {message}"
+            );
+            assert_eq!(
+                message.contains(AGENT_REPLACE_UNKNOWN_REMEDY),
+                matches!(verb, AgentVerb::Replace { .. }),
                 "{verb:?}: {message}"
             );
         }
@@ -1121,6 +1135,7 @@ mod tests {
         for (verb, expected) in [
             (AgentVerb::Sessions {}, ErrorKind::Unavailable),
             (AgentVerb::Stop { session_id: None }, ErrorKind::Timeout),
+            (replace(), ErrorKind::Timeout),
         ] {
             let (link, mut queue) = link();
             let call = tokio::spawn({
@@ -1149,9 +1164,13 @@ mod tests {
             };
             assert_eq!(kind, expected, "{verb:?} ended with the wrong kind");
             if expected == ErrorKind::Timeout {
+                let remedy = if matches!(verb, AgentVerb::Replace { .. }) {
+                    AGENT_REPLACE_UNKNOWN_REMEDY
+                } else {
+                    AGENT_MUTATION_UNKNOWN_REMEDY
+                };
                 assert!(
-                    message.contains("outcome is unknown")
-                        && message.contains(AGENT_MUTATION_UNKNOWN_REMEDY),
+                    message.contains("outcome is unknown") && message.contains(remedy),
                     "a mutation's ending must say the outcome is unknown and what to do about \
                      it: {message}"
                 );

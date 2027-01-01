@@ -159,8 +159,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 - R-W7PNN: A plain Replace of a saved YOLO agent launch, except one with Custom flags, offers Replace as guarded instead
   when the agent supports Guarded (compile details in detail).
 - R-T8V44: A plain restart relaunches the stored launch and needs no YOLO confirmation again.
-- R-JW1F1: Usual Replace answers, agent clone and inherited spawn copy the stored command; old launches without
-  permission flags keep it and get the YOLO gate.
+- R-JW1F1: Usual Replace answers, agent replace without launch flags or a template, agent clone and inherited spawn copy
+  the stored command; old launches without permission flags keep it and get the YOLO gate.
 - R-MHZA5: Clone, Replace with and Restart with compile new choices; for a missing/unsupported mode Clone and Replace
   with prefill the default (Guarded if offered).
 
@@ -178,16 +178,16 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 - R-DAWVX: Local hosts, SSH hosts and persistent hosts created with Add host follow Settings for workspace trust.
 - R-6CA7Y: For launches with Custom permission flags, Farhelm best-effort detects trust overrides and then skips its own
   per-launch trust override (Antigravity (TUI)'s CLI flag, the per-session profile for Codex; known gap in detail).
-- R-JRBR8: Plain Restart and Replace answers that reuse the saved command keep the stored trust choice; Replace as
-  guarded instead uses Replace with's policy. Claude (Farhelm) also requires current folder trust and enablement before
-  starting.
+- R-JRBR8: Plain Restart and the app's Replace answers that reuse the saved command keep the stored trust choice;
+  Replace as guarded instead uses Replace with's policy. Claude (Farhelm) also requires current folder trust and
+  enablement before starting.
 - R-ZASES: Each agent's Settings folder-trust help states that the switch applies to agent launches (not Command
   launches) on local hosts, SSH hosts and persistent Add-host sandboxes—covering New, Clone, Restart with, Replace with,
   Replace as guarded instead and agent-requested launches, with a warning that auto-approved agents can choose any
-  folder—while a session's own sandbox or container trusts its folder automatically and plain Restart or reused-command
-  Replace keeps its saved trust choice. In visible help and the switch's accessible description, scope these exceptions
-  to terminal Claude Code. Claude (Farhelm) requires current trust on every start and runs only on local and ordinary
-  SSH hosts.
+  folder—while a session's own sandbox or container trusts its folder automatically and plain Restart or the app's
+  reused-command Replace keeps its saved trust choice. In visible help and the switch's accessible description, scope
+  these exceptions to terminal Claude Code. Claude (Farhelm) requires current trust on every start and runs only on
+  local and ordinary SSH hosts.
 - R-Q301Y: An accepted fresh-checkout retry keeps its original trust choice; an ordinary keyed retry whose resolved
   launch changes may refuse the reused key (accepted gap in detail). A retry that can start Claude (Farhelm) still
   requires both current switches.
@@ -385,9 +385,9 @@ They are refused also when the current settings would leave Farhelm's own out, s
 start. Other flags Farhelm passes stay allowed, such as Codex's `--enable`, OMP's `-e`, and Antigravity (TUI)'s
 `--settings`, which counts as the user's trust override (R-QSBGB). Only option words before a bare `--` count; the
 message says Farhelm supplies the flag. A session stored with such a flag before it was reserved keeps it on plain
-Restart, plain Replace, `farhelm agent clone` and `farhelm spawn --inherit-agent`, which reuse the stored command
-(R-JW1F1, R-89YGK). Clone, Replace with, Restart with, templates and recent setups compose a new launch and are refused
-until the flag is removed.
+Restart, plain Replace, `farhelm agent replace` without launch flags or a template, `farhelm agent clone` and
+`farhelm spawn --inherit-agent`, which reuse the stored command (R-JW1F1, R-89YGK). Clone, Replace with, Restart with,
+templates and recent setups compose a new launch and are refused until the flag is removed.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::custom_flags_refuse_the_other_options_farhelm_passes,
 test:crates/farhelm-proto/src/launch.rs::custom_flags_preserve_literal_words_and_require_a_complete_choice,
@@ -888,8 +888,8 @@ consent reaches. The help may be shortened or reworded, but it keeps all four po
   instead (R-JRBR8), with a warning that an agent whose requests are approved automatically can choose any folder.
 - A session's own sandbox or container trusts its folder automatically whatever the switch says (R-WCNA4), unlike a
   persistent sandbox created with Add host.
-- Plain Restart and a Replace that reuses the saved command keep the saved trust choice (R-JRBR8), unlike Restart with
-  and Replace with.
+- Plain Restart and a Replace in the app that reuses the saved command keep the saved trust choice (R-JRBR8), unlike
+  Restart with, Replace with and any Replace an agent requests (R-ZTZX0).
 
 On Claude's page, distinguish terminal Claude Code from Claude (Farhelm) in the visible help and the switch's accessible
 description. Claude (Farhelm) requires the switch on every start, including Restart and Replace, and runs only on local

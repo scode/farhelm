@@ -19,9 +19,10 @@ Antigravity) is in the agent-integration part; the cross-harness Restart promise
 - R-SN1KA: Old Grok sessions and saved choices remain readable without conversion. Recent setups for old Grok are
   hidden. Templates selecting or declaring it keep their bindings but must be edited to change or remove it before
   saving or applying. An earlier request may recover its original result but cannot start old Grok.
-- R-FYFY9: Sessions that selected or declared old Grok cannot use Restart with, plain Replace, `agent clone` or
-  `spawn --inherit-agent`. Clone and Replace with require an explicit change or removal of the old choice. Where Replace
-  would be offered, offer Replace with instead. A retired containerized session still supports only Delete.
+- R-FYFY9: Sessions that selected or declared old Grok cannot use Restart with, plain Replace, `agent replace` without
+  launch flags or a template, `agent clone` or `spawn --inherit-agent`. Clone and Replace with require an explicit
+  change or removal of the old choice. Where Replace would be offered, offer Replace with instead. A retired
+  containerized session still supports only Delete.
 - R-RQBTB: Plain Restart of an old Grok session requires verification that unified Grok can use the unchanged stored
   resume command to reopen that exact conversation with the same permissions. Otherwise explain why Restart is
   unavailable before stopping the session. Keep the saved command and capture. Never substitute a new conversation or

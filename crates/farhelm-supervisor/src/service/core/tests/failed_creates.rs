@@ -331,10 +331,10 @@ impl Failing {
         super::host_terminals::control_reply_within(&self.sup, message, WAIT).await
     }
 
-    /// The keyed create every test here starts from. The same call again is
-    /// that create's retry.
-    async fn create(&self) -> ControlMsg {
-        self.send(ControlMsg::CreateSession {
+    /// The ordinary keyed request. Replace changes the destination and
+    /// drops the key so it cannot replay an earlier attempt.
+    fn create_request(&self) -> ControlMsg {
+        ControlMsg::CreateSession {
             agent_replace: None,
             bulk_replace: None,
             extra_instructions: None,
@@ -355,8 +355,54 @@ impl Failing {
             github_checkout: None,
             key_lives_with_session: true,
             request_fingerprint: None,
-        })
-        .await
+        }
+    }
+
+    /// Repeating this request tests the keyed create's replay.
+    async fn create(&self) -> ControlMsg {
+        self.send(self.create_request()).await
+    }
+
+    /// Seed an ended source without spending the fault on its launch.
+    /// Pin its folder before the test can redirect it during approval.
+    async fn replacement_request(&self, folder: &Path) -> (StoredSession, ControlMsg) {
+        let pinned = folder.canonicalize().unwrap().to_str().unwrap().to_owned();
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut row = super::host_terminals::host_row(&id, Path::new("gone"));
+        row.terminal_address.clear();
+        row.cwd = pinned.clone();
+        row.canonical_cwd = Some(pinned.clone());
+        row.launch = Kind::Terminal.launch();
+        row.outcome = LastOutcome::Exited {
+            exit_code: Some(0),
+            annotation: None,
+        };
+        self.sup.store.insert_session(row, None).await.unwrap();
+        let row = self.sup.store.session(&id).await.unwrap().unwrap();
+        self.sup
+            .publish_retained_stored_session(&row, false, None)
+            .await;
+        assert_eq!(self.listed().await.id, id);
+        let mut request = self.create_request();
+        let ControlMsg::CreateSession {
+            agent_replace,
+            cwd,
+            intent_key,
+            key_lives_with_session,
+            ..
+        } = &mut request
+        else {
+            unreachable!()
+        };
+        *agent_replace = Some(farhelm_proto::AgentReplace {
+            session_id: id,
+            guard: DeleteGuard::Unconditional,
+            expected_launch: None,
+        });
+        *cwd = pinned;
+        *intent_key = None;
+        *key_lives_with_session = false;
+        (row, request)
     }
 
     /// [`Self::create`], expected to fail: the message, and whether the
@@ -558,6 +604,97 @@ pub(super) fn host_program(state: &StateDir) -> PathBuf {
 /// scope went away, and the log of what it was asked.
 fn unconfirming_scopes() -> ScopeManager {
     ScopeManager::fake(true, Arc::new(|_| {}))
+}
+
+/// The approved path was canonical when the card opened. If a component
+/// has since become a symlink, even an untrusted launch would put the
+/// replacement in the wrong folder. Refuse before the host sees a start.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn agent_replace_refuses_a_redirected_pinned_folder() {
+    let failing = Failing::unscoped(Kind::Terminal, false).await;
+    let folder = failing.state.path().join("approved");
+    let other = failing.state.path().join("other");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let (source, request) = failing.replacement_request(&folder).await;
+    std::fs::rename(&folder, failing.state.path().join("moved")).unwrap();
+    std::os::unix::fs::symlink(&other, &folder).unwrap();
+    assert_eq!(
+        folder.canonicalize().unwrap(),
+        other.canonicalize().unwrap()
+    );
+    std::fs::write(failing.state.path().join("refuse-host-starts"), b"").unwrap();
+    let reply = failing.send(request).await;
+    assert!(
+        matches!(&reply, ControlMsg::Error {kind: ErrorKind::Conflict, message, ..}
+        if message.contains("approved folder")),
+        "{reply:?}"
+    );
+    assert_eq!(failing.host_starts(), 0);
+    assert_eq!(failing.listed().await.id, source.id);
+    assert_eq!(failing.sup.store.load_all().await.unwrap(), vec![source]);
+}
+
+/// The same failed host start can leave either one session or two.
+/// Only an unconfirmed sweep leaves the helm a second ID to report, and
+/// neither outcome authorizes deleting the source.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn agent_replace_reports_only_a_retained_session() {
+    for sweep_fails in [false, true] {
+        let failing = Failing::unscoped(Kind::Terminal, sweep_fails).await;
+        let (source, request) = failing.replacement_request(failing.state.path()).await;
+        std::fs::write(failing.state.path().join("refuse-host-starts"), b"").unwrap();
+        let reply = failing.send(request).await;
+        assert_eq!(failing.host_starts(), 1, "{reply:?}");
+        assert_eq!(
+            failing
+                .sup
+                .store
+                .session(&source.id)
+                .await
+                .unwrap()
+                .as_ref(),
+            Some(&source)
+        );
+        if sweep_fails {
+            let ControlMsg::AgentReplacementRetained {
+                req_id: 1,
+                session_id,
+            } = reply
+            else {
+                panic!("{reply:?}");
+            };
+            assert_ne!(session_id, source.id);
+            let kept = failing
+                .sup
+                .store
+                .session(&session_id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(kept.outcome, LastOutcome::Error { .. }));
+            assert!(kept.failed_before_host);
+            let shown = entry_info(&failing.sup.sessions.lock().await[&session_id]);
+            assert!(
+                matches!(&shown.status, SessionStatus::Error {detail, ..}
+                if detail.contains("the sweep was not confirmed")),
+                "{shown:?}"
+            );
+            failing.heal();
+            assert!(matches!(
+                failing.delete(&shown).await,
+                ControlMsg::SessionDeleted { .. }
+            ));
+        } else {
+            assert!(
+                matches!(&reply, ControlMsg::Error { message, .. }
+                if message.contains("host: refused by the test")),
+                "{reply:?}"
+            );
+        }
+        assert_eq!(failing.listed().await.id, source.id);
+        assert_eq!(failing.sup.store.load_all().await.unwrap(), vec![source]);
+    }
 }
 
 /// Why: a create whose host does not start still sweeps, since the launch may
@@ -1948,17 +2085,9 @@ async fn a_kept_checkout_session_replays_its_failure_and_deletes_with_its_checko
     );
 }
 
-/// Why: a host that may still run is a different case. Its agent may be
-/// alive and its host may still answer, so the session must stay an
-/// unconfirmed launch with a pending request, which a retry can recover
-/// (R-SQ25T), and not a failed one that says nothing is left (R-N0C8H).
-///
-/// Specified: the confirmation is refused, the rollback sweep fails and the
-/// agent host does not confirm its end. The session is stored as launching
-/// and not as failed, its request stays pending, and the error does not
-/// promise that a Delete retries only a cleanup.
-#[farhelm_testtrace::test(flavor = "multi_thread")]
-async fn a_failed_create_whose_host_cannot_be_ended_stays_an_unconfirmed_launch() {
+/// Keep the agent host alive across rollback. Clear the fault after
+/// checking what survived so teardown can shut down the host.
+async fn unconfirmed_host() -> (Failing, Arc<AtomicBool>) {
     let host_stays = Arc::new(AtomicBool::new(true));
     let fault = Arc::clone(&host_stays);
     let failing = Failing::new(
@@ -1977,6 +2106,47 @@ async fn a_failed_create_whose_host_cannot_be_ended_stays_an_unconfirmed_launch(
         },
     )
     .await;
+    (failing, host_stays)
+}
+
+/// When the host may still run, the retained session has no final error
+/// to identify it by. The helm still needs its ID to warn about both
+/// sessions without treating the replacement as a confirmed launch.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn agent_replace_reports_an_unconfirmed_launch_by_id() {
+    let (failing, host_stays) = unconfirmed_host().await;
+    let (source, request) = failing.replacement_request(failing.state.path()).await;
+    let reply = failing.send(request).await;
+    let tree = failing.left_tree().await;
+    tree.assert_running("premise");
+    host_stays.store(false, Ordering::SeqCst);
+    let ControlMsg::AgentReplacementRetained {
+        req_id: 1,
+        session_id,
+    } = reply
+    else {
+        panic!("{reply:?}");
+    };
+    assert_ne!(session_id, source.id);
+    assert!(failing.sup.sessions.lock().await.contains_key(&session_id));
+    let store = &failing.sup.store;
+    let kept = store.session(&session_id).await.unwrap().unwrap();
+    assert_eq!(kept.outcome, LastOutcome::Launching);
+    assert_eq!(store.session(&source.id).await.unwrap().unwrap(), source);
+}
+
+/// Why: a host that may still run is a different case. Its agent may be
+/// alive and its host may still answer, so the session must stay an
+/// unconfirmed launch with a pending request, which a retry can recover
+/// (R-SQ25T), and not a failed one that says nothing is left (R-N0C8H).
+///
+/// Specified: the confirmation is refused, the rollback sweep fails and the
+/// agent host does not confirm its end. The session is stored as launching
+/// and not as failed, its request stays pending, and the error does not
+/// promise that a Delete retries only a cleanup.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_create_whose_host_cannot_be_ended_stays_an_unconfirmed_launch() {
+    let (failing, host_stays) = unconfirmed_host().await;
     let (message, unaccepted) = failing.refused_create().await;
     let tree = failing.left_tree().await;
     assert!(

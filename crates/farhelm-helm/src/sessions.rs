@@ -2179,6 +2179,7 @@ async fn create_session_request(
             expected_cwd: req.expected_cwd,
             goal_consent: req.goal_consent,
             bulk_replace: None,
+            agent_replace: None,
             prompt: req.prompt,
             named_start,
             cwd: req.cwd,
@@ -2272,6 +2273,7 @@ async fn do_create_session_with_environment(
         expected_cwd,
         goal_consent,
         bulk_replace,
+        agent_replace,
         prompt,
         named_start,
         cwd,
@@ -2317,6 +2319,7 @@ async fn do_create_session_with_environment(
                 mode.as_launch(),
                 agent_wrapper_supplied,
                 wrapper_approved,
+                agent_replace.is_some(),
             )
             .await?;
         }
@@ -2418,6 +2421,7 @@ async fn do_create_session_with_environment(
             CreateExtras {
                 goal_consent,
                 bulk_replace,
+                agent_replace,
                 setup_persistent_hooks,
                 extra_instructions,
                 synthetic_prompt,
@@ -2699,6 +2703,9 @@ pub(crate) struct CreateSpec {
     /// Keep a marked session's Replace conditional on what its owner
     /// finds after draining pending conversation reports.
     pub(crate) bulk_replace: Option<farhelm_proto::BulkReplace>,
+    /// An agent must not start a second session beside a source the
+    /// supervisor already knows the approved removal can't touch.
+    pub(crate) agent_replace: Option<farhelm_proto::AgentReplace>,
     /// One-time literal message, transported beside the reusable launch.
     pub(crate) prompt: Option<String>,
     /// Resolved transient argv; the mode remains the ordinary stored launch.
@@ -2915,10 +2922,10 @@ pub(crate) fn require_reusable_launch(launch: &SessionLaunch, remedy: &str) -> a
     Ok(())
 }
 
-/// Snapshot the stored launch before the two copying paths diverge.
-/// Plain Replace keeps this exact value. Agent clone checks it against the
-/// original-source YOLO guard before replacing only its workspace-trust
-/// segment for the destination. Neither path recompiles historical words
+/// Snapshot the stored launch before the copying paths diverge.
+/// Plain Replace in the app keeps this exact value. Agent clone and agent
+/// replace check it against the original-source YOLO guard before replacing
+/// only its workspace-trust segment. No path recompiles historical words
 /// through today's catalog, which could change an older choice nobody has
 /// reviewed again. A legacy session or retired choice gets the caller's remedy.
 ///
@@ -3118,6 +3125,7 @@ async fn create_fresh_session_resolved(
             expected_cwd: None,
             goal_consent: None,
             bulk_replace: None,
+            agent_replace: None,
             prompt: req.prompt,
             named_start: None,
             cwd: req.cwd,
@@ -5436,7 +5444,8 @@ async fn listed_names(
     }
 }
 
-/// A problem the bell reports only if the helm's deadline passed first.
+/// A problem reported after the app's deadline or when an agent's Replace
+/// may have left both sessions.
 /// The task itself saves cleanup notices regardless of who is still
 /// waiting (R-068V0).
 pub(crate) struct LateReport {
@@ -5461,6 +5470,7 @@ impl LateReport {
             key,
             detail: notice,
             problem: LateProblem {
+                agent_replace: false,
                 action: LateAction::Stop,
                 outcome: LateOutcome::Partial,
                 session_id: Some(id),
@@ -5499,6 +5509,7 @@ impl LateReport {
             key,
             detail: background_failure(error),
             problem: LateProblem {
+                agent_replace: false,
                 action,
                 outcome,
                 session_id,
@@ -6213,16 +6224,15 @@ pub(crate) struct ReplaceReq {
     expected_launch: Option<SessionLaunch>,
 }
 
-/// What the user approved for a Replace on a host that asks before YOLO
-/// launches.
+/// An approval to copy one particular launch binds the live source read.
+/// Only a user initiating Replace in the app can also confirm YOLO.
 #[derive(Default)]
 pub(crate) struct ReplaceConsent {
     /// Start a YOLO replacement although the host asks first.
     pub(crate) confirm_yolo: bool,
-    /// The launch that the question showed, if one was asked. The approval
-    /// covers this launch and no other, so a source whose launch on its host
-    /// has changed since is refused before anything is created. The question
-    /// was drawn from the app's listing, which can lag behind the host.
+    /// The source launch behind the app's YOLO answer or an agent's copy.
+    /// An agent's copy depends on that launch even under a standing grant,
+    /// and its card can show a different trust choice (R-NSDWM).
     pub(crate) expected_launch: Option<SessionLaunch>,
 }
 
@@ -6309,31 +6319,41 @@ pub(crate) async fn do_replace_session(
 ) -> anyhow::Result<Replaced> {
     // Cover the live source read and the gap between create and teardown.
     let _mutation = state.manager.activity().mutation(key.host);
-    let result = replace_session_inner(state, key, intent_key, with, guard, consent, bulk).await;
+    let result = replace_session_inner(
+        state,
+        key,
+        intent_key,
+        Replacement::App(with.map(Box::new)),
+        guard,
+        consent,
+        bulk,
+    )
+    .await;
     match result {
         Err(error) => {
             let row = crate::hosts::registry_row(state, key.host).await.ok();
-            if let Some(binding) = row
+            let environment = row
                 .as_ref()
                 .filter(|row| row.is_session_owned())
-                .and_then(|row| row.environment_binding())
-            {
-                // The environment's supervisor refuses every new session once
-                // a Delete sealed it (R-SQ92G): the user's
-                // Delete of the source got there first and took the last
-                // session, so the environment is about to be destroyed.
-                if crate::error_kind(&error) == ErrorKind::Sealed {
-                    return Err(error.context(format!(
-                        "Replace did not start: environment {} is being deleted, so it takes no new session",
-                        binding.handle.name()
-                    )));
-                }
-                Err(environment_retained(binding.handle.name(), error))
-            } else {
-                Err(error)
-            }
+                .and_then(|row| row.environment_binding());
+            Err(with_environment_context(
+                environment.as_ref().map(|binding| binding.handle.name()),
+                error,
+            ))
         }
         success => success,
+    }
+}
+
+/// A sealed environment is the one case where Replace can't promise that
+/// the files were kept. A competing Delete got there first (R-SQ92G).
+fn with_environment_context(name: Option<&str>, error: anyhow::Error) -> anyhow::Error {
+    match name {
+        None => error,
+        Some(name) if crate::error_kind(&error) == ErrorKind::Sealed => error.context(format!(
+            "Replace did not start: environment {name} is being deleted, so it takes no new session"
+        )),
+        Some(name) => environment_retained(name, error),
     }
 }
 
@@ -6357,6 +6377,111 @@ fn environment_retained(name: &str, mut error: anyhow::Error) -> anyhow::Error {
     advise_unanswered(error, advice)
 }
 
+/// What the helm showed before waiting for the agent's Allow. Even on a
+/// standing grant, use the same connection and the same resolved launch.
+pub(crate) struct AgentReplacement {
+    pub(crate) target_incarnation: u64,
+    pub(crate) entry_uuid: String,
+    pub(crate) source_title: String,
+    pub(crate) launch: TrustResolvedLaunch,
+    /// Only a copy depends on the source launch remaining unchanged.
+    /// Compare the original words, before applying destination trust.
+    pub(crate) expected_launch: Option<SessionLaunch>,
+    pub(crate) title: Option<String>,
+    pub(crate) cwd: String,
+    pub(crate) prompt: Option<String>,
+    pub(crate) agent_wrapper_supplied: bool,
+    pub(crate) wrapper_approved: bool,
+}
+
+/// An app override still needs compilation. An agent's launch has already
+/// been compiled, even when it describes a completely different session.
+enum Replacement {
+    App(Option<Box<ReplaceWith>>),
+    Agent(Box<AgentReplacement>),
+}
+
+/// Run both halves on behalf of the agent. The bell gets the app's own
+/// explanation before we translate it into an actionable agent reply.
+/// Only the latter may contain session IDs (R-WBB7X).
+pub(crate) async fn replace_for_agent(
+    state: &AppState,
+    key: &store::SessionKey,
+    guard: farhelm_proto::DeleteGuard,
+    mut request: AgentReplacement,
+) -> anyhow::Result<Replaced> {
+    let _mutation = state.manager.activity().mutation(key.host);
+    // Capture names before dispatch. A lost answer can also cost us the
+    // live listing, and the new session can have a different name.
+    let row = crate::hosts::registry_row(state, key.host).await?;
+    let environment = row
+        .is_session_owned()
+        .then(|| row.environment_binding())
+        .flatten()
+        .map(|binding| binding.handle.name().to_owned());
+    let source = farhelm_proto::SessionRef::new(&request.entry_uuid, &key.session_id)?;
+    // A title may be empty. Identify that session in the bell by its
+    // approved folder without exposing an ID or renaming the replacement.
+    let title = if request.source_title.is_empty() {
+        request.cwd.clone()
+    } else {
+        std::mem::take(&mut request.source_title)
+    };
+    let consent = ReplaceConsent {
+        confirm_yolo: false,
+        expected_launch: request.expected_launch.take(),
+    };
+    match replace_session_inner(
+        state,
+        key,
+        None,
+        Replacement::Agent(Box::new(request)),
+        guard,
+        consent,
+        false,
+    )
+    .await
+    {
+        Ok(mut replaced) => {
+            let paths = std::mem::take(&mut replaced.outcome.notice_paths);
+            if let Some(detail) = replaced.outcome.notice.clone() {
+                crate::notices::persist_cleanup_notice(state, key.clone(), detail, title, paths)
+                    .await;
+            }
+            Ok(replaced)
+        }
+        Err(error) => {
+            let original = source.to_string();
+            let partial = crate::find_cause::<ReplacementExists>(&error);
+            let answer = if let Some(partial) = partial {
+                partial.agent_error(&original, environment.as_deref())
+            } else if let Some(retained) =
+                error.downcast_ref::<crate::client::RetainedReplacement>()
+            {
+                retained_agent_create(&source, retained, environment.as_deref())
+            } else if error.is::<CreateUnanswered>() {
+                unconfirmed_agent_create(&original, environment.as_deref())
+            } else {
+                // In particular, a lost source read leaves nothing in doubt.
+                return Err(with_environment_context(environment.as_deref(), error));
+            };
+            let error = with_environment_context(environment.as_deref(), error);
+            if let Some(mut report) = LateReport::problem(
+                key.clone(),
+                Some(original),
+                None,
+                title,
+                LateAction::Replace,
+                &error,
+            ) {
+                report.problem.agent_replace = true;
+                retain_late_report(state, report).await;
+            }
+            Err(answer.into())
+        }
+    }
+}
+
 /// Ordinary create-then-remove replacement. Its internal source deletion is
 /// deliberately session-only even on a disposable host; failure never authorizes
 /// whole-resource cleanup of a sandbox containing the user's existing files.
@@ -6364,7 +6489,7 @@ async fn replace_session_inner(
     state: &AppState,
     key: &store::SessionKey,
     intent_key: Option<String>,
-    with: Option<ReplaceWith>,
+    replacement: Replacement,
     guard: farhelm_proto::DeleteGuard,
     ReplaceConsent {
         confirm_yolo,
@@ -6373,6 +6498,10 @@ async fn replace_session_inner(
     bulk: bool,
 ) -> anyhow::Result<Replaced> {
     let id = key.session_id.as_str();
+    let (with, agent) = match replacement {
+        Replacement::App(with) => (with.map(|with| *with), None),
+        Replacement::Agent(agent) => (None, Some(agent)),
+    };
     // A plain Replace always copies the listed row; a body says for itself.
     let settings_from_source = with.as_ref().is_none_or(|with| with.settings_from_source);
     let with = with.map(|with| with.body);
@@ -6451,7 +6580,10 @@ async fn replace_session_inner(
     }
     crate::precondition::incarnation_holds(
         &claim,
-        with.as_ref().and_then(|with| with.expected_incarnation),
+        agent
+            .as_ref()
+            .map(|request| request.target_incarnation)
+            .or_else(|| with.as_ref().and_then(|with| with.expected_incarnation)),
     )?;
     // Before the live read, which then proves that no Delete had cleared any of
     // it yet. A Delete that is still running on the host is common enough here:
@@ -6500,13 +6632,19 @@ async fn replace_session_inner(
     if let Some(reason) = refusal {
         return Err(SupervisorError::helm(ErrorKind::Conflict, reason.to_owned()).into());
     }
-    // A YOLO approval covers the launch its question showed. This read is
-    // what a plain Replace copies below, so nothing can change in between.
-    if expected_launch.is_some_and(|expected| expected != source.launch) {
+    // The app's YOLO answer and an agent's approved copy both depend on
+    // the stored launch. Check before applying any change to workspace trust.
+    if expected_launch
+        .as_ref()
+        .is_some_and(|expected| expected != &source.launch)
+    {
         return Err(SupervisorError::helm(
             ErrorKind::Conflict,
-            "This session's settings changed, so nothing was replaced. Try Replace again."
-                .to_owned(),
+            if agent.is_some() {
+                "The old session's launch changed. Nothing started. Check its settings before running `farhelm agent replace` again."
+            } else {
+                "This session's settings changed, so nothing was replaced. Try Replace again."
+            }.to_owned(),
         )
         .into());
     }
@@ -6529,24 +6667,17 @@ async fn replace_session_inner(
             ),
         )));
     }
-    // The create half's fields: from the override body when "replace with"
-    // supplied one (its mode already resolved at the top of this function,
-    // ahead of routing), otherwise derived from the source's own live row
-    // exactly as plain replace has always done. Building `with`'s mode
-    // through the SAME `create_mode` an ordinary create uses is what gives
-    // "replace with" every one of a create's own body-shape refusals (naming both or
-    // neither of command/launch, a body still naming a retired field such as
-    // invocation) for free, rather than a second copy of them to keep in
-    // sync.
-    // A plain Replace copies the source's listed settings, including stored
-    // trust and historical words. Only "replace with" composes for a destination
-    // under current Settings; the two arms choose those distinct trust policies.
-    // `settings_from_source` is a separate question: the guarded answer takes
-    // the "replace with" arm although its settings were copied.
+    // In the app, plain Replace retains the stored trust choice. Replace
+    // with uses the ordinary create body's validation and destination policy.
+    // The Guarded answer takes that arm even though it copied the settings.
+    // For an agent both choices arrive with trust already settled.
     let conversation = with.as_mut().and_then(|body| body.conversation.take());
     // Plain Replace and its Guarded answer keep the original binding
     // even when there was no launcher to check the folder.
-    let expected_cwd = if settings_from_source {
+    let expected_cwd = if agent.is_some() {
+        // The canonical path itself is the approved destination (R-FEC0R).
+        None
+    } else if settings_from_source {
         Some(
             source
                 .canonical_cwd
@@ -6557,15 +6688,44 @@ async fn replace_session_inner(
         with.as_mut().and_then(|body| body.expected_cwd.take())
     };
     let goal_consent = with.as_mut().and_then(|body| body.goal_consent.take());
-    // An initial prompt is only ever the user's explicit entry in a "replace
-    // with" body, sent in the same body an ordinary create sends
-    // (R-2MM5W). A plain Replace has none: the
-    // source's first message is not part of its stored launch, and Replace
-    // never sends it again (R-P62NG).
-    // `do_create_session` validates it against the launch mode.
-    let prompt = with.as_mut().and_then(|body| body.prompt.take());
-    let (mode, custom_registration, cwd, title, cols, rows) = match (with, with_mode) {
-        (Some(with), Some((mode, registration))) => {
+    // Only a newly supplied message goes along, even for an agent
+    // copying the stored launch (R-P62NG).
+    let mut prompt = with.as_mut().and_then(|body| body.prompt.take());
+    let mut origin = CreateOrigin::User;
+    let for_agent = agent.is_some();
+    let (mode, custom_registration, cwd, title, cols, rows) = match (agent, with, with_mode) {
+        (Some(approved), _, _) => {
+            // Recheck the original words when trust normalization changed
+            // them. Checking only the normalized launch in do_create_session
+            // could hide a mismatch if the host now asks before YOLO (R-6HYAQ).
+            if let Some(original) = &expected_launch
+                && original != approved.launch.as_launch()
+            {
+                crate::yolo_guard::check_agent_approved(
+                    state,
+                    claim.host,
+                    original,
+                    approved.agent_wrapper_supplied,
+                    approved.wrapper_approved,
+                    true,
+                )
+                .await?;
+            }
+            origin = CreateOrigin::Agent {
+                agent_wrapper_supplied: approved.agent_wrapper_supplied,
+                wrapper_approved: approved.wrapper_approved,
+            };
+            prompt = approved.prompt;
+            (
+                approved.launch,
+                None,
+                approved.cwd,
+                approved.title,
+                default_cols(),
+                default_rows(),
+            )
+        }
+        (None, Some(with), Some((mode, registration))) => {
             let mode = normalize_launch_workspace_trust(
                 state,
                 mode,
@@ -6583,7 +6743,7 @@ async fn replace_session_inner(
         }
         // The two halves travel together: `with_mode` is `Some` exactly
         // when `with` is, since both come from the same `Option` above.
-        (_, _) => {
+        (None, _, _) => {
             let mode = retain_stored_launch_workspace_trust(&source)?;
             (
                 mode,
@@ -6604,6 +6764,13 @@ async fn replace_session_inner(
     let named_start = conversation
         .map(|value| launches::named_start(mode.as_launch(), value).map_err(invalid_request))
         .transpose()?;
+    // Restart with can change the source after our live read or during
+    // creation. Keep the same comparison for both requests (R-2TJWS).
+    let agent_replace = for_agent.then(|| farhelm_proto::AgentReplace {
+        session_id: id.to_owned(),
+        guard,
+        expected_launch: expected_launch.map(Box::new),
+    });
     let created = do_create_session(
         state,
         &claim,
@@ -6615,6 +6782,7 @@ async fn replace_session_inner(
                 session_id: id.to_owned(),
                 guard,
             }),
+            agent_replace: agent_replace.clone(),
             prompt,
             named_start,
             cwd,
@@ -6624,7 +6792,7 @@ async fn replace_session_inner(
             rows,
             intent_key,
             github_checkout: None,
-            origin: CreateOrigin::User,
+            origin,
             // Unlike an ordinary REST create, replace DOES have a session an
             // idempotency replay can collide with: the SOURCE itself. A
             // same-host replace with no field overrides reconstructs the
@@ -6649,8 +6817,8 @@ async fn replace_session_inner(
         },
     )
     .await
-    // Until the host confirms creation we have no replacement ID to log,
-    // but we do know we haven't asked it to remove the original.
+    // An unanswered create gives us no replacement ID to log. A retained
+    // replacement is an explicit refusal handled by replace_for_agent.
     .map_err(|error| {
         if !outcome_is_unconfirmed(&error) {
             return error;
@@ -6666,6 +6834,7 @@ async fn replace_session_inner(
         viewer_state,
         guard,
         bulk,
+        agent_replace,
     };
     finish_replacement(state, &claim, &client, original, created).await
 }
@@ -6694,7 +6863,8 @@ fn replacement_result_check(id: &str) -> CreatedSessionCheck {
     })
 }
 
-/// A Replace that failed after its replacement was created, whatever failed.
+/// A Replace that failed after the host confirmed creation. A retained
+/// session after launch failure goes through [`retained_agent_create`].
 ///
 /// Every failure past the create carries this type. `http_error` turns it into
 /// the marker that keeps the launcher from saying that nothing was launched
@@ -6703,6 +6873,10 @@ fn replacement_result_check(id: &str) -> CreatedSessionCheck {
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub(crate) struct ReplacementExists {
+    /// Kept separate from the app text so the CLI can put both IDs
+    /// before even a very long host refusal.
+    replacement: String,
+    reason: String,
     /// Identifies the original even off its row. When used as context, the
     /// cause follows after a colon, so the instructions have to come first.
     message: String,
@@ -6713,10 +6887,39 @@ pub(crate) struct ReplacementExists {
 }
 
 impl ReplacementExists {
+    /// Do not expose the inner error kind. Even an unsent Delete is
+    /// unsafe to retry as a Replace once the new agent exists (R-R73TB).
+    fn agent_error(&self, original: &str, environment: Option<&str>) -> SupervisorError {
+        let (kind, advice) = if self.original_unknown {
+            (
+                ErrorKind::Timeout,
+                "Removal of the old session is unconfirmed. Check `farhelm agent sessions` once the host is connected and use `farhelm agent delete` only if the old session is still listed. Farhelm couldn't confirm removal",
+            )
+        } else {
+            (
+                ErrorKind::Conflict,
+                "The old session remains. Use `farhelm agent delete` to remove it. Reason for keeping it",
+            )
+        };
+        // Keep the end as well as the start of the reason. Podman cleanup
+        // warnings follow the host's refusal (R-WJ1HG).
+        SupervisorError::helm(
+            kind,
+            format!(
+                "New session {} started. Old session {original}. {}Do not run replace again. {advice}: {}",
+                self.replacement,
+                retained_files(environment),
+                agent_removal_reason(&self.reason),
+            ),
+        )
+    }
+
     /// A failed copy leaves the original untouched. Keep the store's reason
     /// as the cause so it follows the recovery instructions.
-    fn copy_failed() -> Self {
+    fn copy_failed(replacement: String, error: &anyhow::Error) -> Self {
         Self {
+            replacement,
+            reason: format!("Farhelm couldn't copy the group, pin or mute settings: {error:#}"),
             message:
                 "The new session started. Delete the original (older) session when you're ready. \
                  Farhelm couldn't copy its group, pin or mute settings"
@@ -6728,7 +6931,8 @@ impl ReplacementExists {
     /// Only a refusal or a request that never left proves the original wasn't
     /// removed. A reply of the wrong kind leaves the outcome just as uncertain
     /// as a dropped connection, even though the connection can still be up.
-    fn removal_error(error: anyhow::Error) -> anyhow::Error {
+    fn removal_error(replacement: String, error: anyhow::Error) -> anyhow::Error {
+        let reason = format!("{error:#}");
         // Keep the typed conflict for the 409. Only ordinary Delete can
         // offer another confirmation (R-SBZ3E).
         if matches!(
@@ -6736,6 +6940,8 @@ impl ReplacementExists {
             ErrorKind::DeleteNeedsForce | ErrorKind::DeleteNeedsUnconditional
         ) {
             return error.context(Self {
+                replacement,
+                reason,
                 message: "The new session started. Delete the original (older) session when you're ready. \
                           Farhelm couldn't remove it".into(),
                 original_unknown: false,
@@ -6747,7 +6953,6 @@ impl ReplacementExists {
                 Some(crate::SupervisorTransportError::NotSent)
             );
         let message = if definite {
-            let reason = format!("{error:#}");
             let gap = farhelm_proto::text::sentence_gap(&reason);
             format!(
                 "The new session started, but the original (older) session couldn't be removed: \
@@ -6761,11 +6966,88 @@ impl ReplacementExists {
             )
         };
         Self {
+            replacement,
+            reason,
             message,
             original_unknown: !definite,
         }
         .into()
     }
+}
+
+/// Leave room for IDs and recovery advice within the CLI's 4096 displayed
+/// characters (R-6DFVM). Charge the full length of a possible `\u{10ffff}`
+/// escape even for shorter escapes. Keep the tail for Podman warnings.
+fn agent_removal_reason(reason: &str) -> String {
+    let edge = |chars: &mut dyn Iterator<Item = char>| {
+        let mut remaining = 1250usize;
+        chars
+            .take_while(|&ch| {
+                let cost = if farhelm_proto::text::can_be_spelled_out(ch) {
+                    10
+                } else {
+                    1
+                };
+                if remaining < cost {
+                    return false;
+                }
+                remaining -= cost;
+                true
+            })
+            .map(char::len_utf8)
+            .sum::<usize>()
+    };
+    let head = edge(&mut reason.chars());
+    let tail = reason.len() - edge(&mut reason.chars().rev());
+    if head >= tail {
+        return reason.to_owned();
+    }
+    format!("{} … {}", &reason[..head], &reason[tail..])
+}
+
+/// This advice goes after the IDs, even when the environment has a long name.
+fn retained_files(environment: Option<&str>) -> String {
+    environment.map_or_else(String::new, |name| {
+        format!("Farhelm kept {name} and its files. ")
+    })
+}
+
+/// This refusal gives us two IDs but no evidence the replacement works.
+/// A retry could start a third session, and deleting the original could
+/// lose the only working one.
+fn retained_agent_create(
+    original: &farhelm_proto::SessionRef,
+    retained: &crate::client::RetainedReplacement,
+    environment: Option<&str>,
+) -> SupervisorError {
+    let replacement = farhelm_proto::SessionRef::new(original.entry_uuid(), &retained.session_id)
+        .expect("the original entry and retained session ID passed admission");
+    warn!(
+        original = %manager::peer_text(&original.to_string()),
+        replacement = %manager::peer_text(&replacement.to_string()),
+        "host kept a replacement after launch failed"
+    );
+    SupervisorError::helm(
+        ErrorKind::Conflict,
+        format!(
+            "New session {replacement}. Old session {original}. {}The old session was left alone. \
+             Do not run replace again. {retained}",
+            retained_files(environment),
+        ),
+    )
+}
+
+/// We never reached the removal. The old session being present therefore
+/// says nothing about whether the unanswered create succeeded.
+fn unconfirmed_agent_create(original: &str, environment: Option<&str>) -> SupervisorError {
+    SupervisorError::helm(
+        ErrorKind::Timeout,
+        format!(
+            "Old session {original}. {}The old session wasn't removed. The host did not confirm the launch, so a replacement may have started — {}",
+            retained_files(environment),
+            farhelm_proto::AGENT_REPLACE_UNKNOWN_REMEDY,
+        ),
+    )
 }
 
 /// The session that Replace removes once its replacement runs.
@@ -6774,10 +7056,13 @@ struct Original<'a> {
     /// Read before the host confirmed that it had the session, for the case that
     /// another Delete takes the session before the copy.
     viewer_state: store::OriginalState,
-    /// What the user agreed to lose with the removal.
+    /// Guard for the app's removal. An agent's travels in `agent_replace`.
     guard: farhelm_proto::DeleteGuard,
     /// The removal belongs to a bulk Replace.
     bulk: bool,
+    /// Reuse the source checked at creation, including the original launch
+    /// before any change to workspace trust when copying (R-NSDWM).
+    agent_replace: Option<farhelm_proto::AgentReplace>,
 }
 
 /// Replace's delete half: remove the source only after its replacement has
@@ -6793,30 +7078,40 @@ async fn finish_replacement(
         viewer_state,
         guard,
         bulk,
+        agent_replace,
     }: Original<'_>,
     created: farhelm_proto::SessionInfo,
 ) -> anyhow::Result<Replaced> {
     // Both references belong to the captured entry even after a disconnect.
+    let replacement_id = || {
+        farhelm_proto::SessionRef::new(&claim.entry_uuid, &created.id)
+            .expect("CreateSession admitted the ID and the claim owns a canonical entry")
+            .to_string()
+    };
     let log_partial = |step: &'static str| {
         let entry = &claim.entry_uuid;
         warn!(
             original = %manager::peer_text(&format!("{entry}:{id}")),
-            replacement = %manager::peer_text(&format!("{entry}:{}", created.id)),
+            replacement = %manager::peer_text(&replacement_id()),
             step,
             "replacement created but Replace did not finish cleanly"
         );
     };
-    // As for the user's ordinary delete: requests the source has waiting for
-    // the user, on their way to a card, or waiting for an environment launch,
-    // would otherwise hold the delete behind their request fence. Held until
-    // the delete answers.
+    // As for Delete, refuse pending approvals until teardown answers. An
+    // agent tries the target's fence without waiting, so it doesn't need
+    // to interrupt an environment launch wait to release that fence.
     let _deleting = {
         // Fence viewer writes before copying their state. The per-session
         // deletion mark keeps the fence through the supervisor call without
         // holding the shared mutation gate across that call.
         let _session_mutation = state.tunnels.mutation.lock().await;
         let source = store::SessionKey::new(claim.host, id);
-        let deleting = state.approvals.deny_session(&source, LaunchWaits::End);
+        let waits = if agent_replace.is_some() {
+            LaunchWaits::Keep
+        } else {
+            LaunchWaits::End
+        };
+        let deleting = state.approvals.deny_session(&source, waits);
         // The store judges by its own list whether the original is gone. The
         // sessions of a host without an identity are only in memory.
         let live = state
@@ -6836,9 +7131,10 @@ async fn finish_replacement(
                 before,
             )
             .await
-            .with_context(|| {
+            .map_err(|error| {
                 log_partial("copy viewer state");
-                ReplacementExists::copy_failed()
+                let partial = ReplacementExists::copy_failed(replacement_id(), &error);
+                error.context(partial)
             })?
         {
             state.manager.events().bump();
@@ -6851,20 +7147,25 @@ async fn finish_replacement(
     // shows a checkout notice wherever a Delete's result is
     // shown, so whatever the host reports is passed on rather than assumed
     // away.
-    let (delete_notice, delete_notice_paths) = match client
-        .delete_session_fenced(id, guard, false, bulk, false)
-        .await
-    {
+    let removal = match agent_replace {
+        Some(source) => client.delete_replaced_session(source).await,
+        None => {
+            client
+                .delete_session_fenced(id, guard, false, bulk, false)
+                .await
+        }
+    };
+    let outcome = match removal {
         Ok(outcome) => {
             // As for Delete: an archived source checkout is new Trash content.
             if outcome.archived {
                 state.trash_requests.changed(claim.host);
                 state.manager.events().bump();
             }
-            (
-                outcome.notice,
-                crate::notices::clean_notice_paths(outcome.notice_paths),
-            )
+            farhelm_proto::SessionDeleteOutcome {
+                notice_paths: crate::notices::clean_notice_paths(outcome.notice_paths),
+                ..outcome
+            }
         }
         // Something else, such as a Delete that an agent asked for, can remove the
         // source between Replace's create and this removal. The source is gone
@@ -6880,31 +7181,33 @@ async fn finish_replacement(
             if crate::error_kind_is_a_supervisor_reply(&delete_error)
                 && crate::error_kind(&delete_error) == ErrorKind::NotFound =>
         {
-            (None, Vec::new())
+            farhelm_proto::SessionDeleteOutcome::default()
         }
         Err(delete_error) => {
             log_partial("remove original");
-            return Err(ReplacementExists::removal_error(delete_error));
+            return Err(ReplacementExists::removal_error(
+                replacement_id(),
+                delete_error,
+            ));
         }
     };
     forget_deleted_session(state, claim, id).await;
     Ok(Replaced {
         entry_uuid: claim.entry_uuid.clone(),
         session: created,
-        delete_notice,
-        delete_notice_paths,
+        outcome,
     })
 }
 
-/// A finished replace: the new session, and the notice the source's Delete
-/// carried, if any (see [`crate::client::SupervisorClient::delete_session_with`]).
+/// A finished Replace retains the new session and the outcome of deleting
+/// the source. Partial results travel as [`ReplacementExists`].
 pub(crate) struct Replaced {
     /// Successful replies retain the entry that performed both halves.
     pub(crate) entry_uuid: String,
     pub(crate) session: farhelm_proto::SessionInfo,
-    pub(crate) delete_notice: Option<String>,
-    /// Whole paths left by deleting the source, shared by the bell and the app reply.
-    pub(crate) delete_notice_paths: Vec<String>,
+    /// The app and bell share the paths. Agents receive only the cleanup
+    /// text and the archive result.
+    pub(crate) outcome: farhelm_proto::SessionDeleteOutcome,
 }
 
 /// `POST /api/sessions/{id}/replace` — recreate `id` under a brand-new id on
@@ -6957,8 +7260,12 @@ pub(crate) async fn replace_session(
             Ok(Replaced {
                 entry_uuid,
                 session,
-                delete_notice,
-                delete_notice_paths,
+                outcome:
+                    farhelm_proto::SessionDeleteOutcome {
+                        notice: delete_notice,
+                        notice_paths: delete_notice_paths,
+                        ..
+                    },
             }) => {
                 let delete_notice_id = match delete_notice.clone() {
                     Some(notice) => {

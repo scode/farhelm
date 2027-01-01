@@ -105,7 +105,8 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
   Delete, Replace, or opening or closing a terminal tab fails or can't be confirmed after the 20-second host reply
   bound, or a late Stop cannot close or check every tab, an entry in the rail's Notifications bell names the action,
   host, intended session and reason. It distinguishes a known failure, an unconfirmed outcome and a partial result.
-  Reading the entry resolves it. Delete and Replace cleanup notices are separate entries.
+  Reading the entry resolves it. Delete and Replace cleanup notices are separate entries. An agent's Replace problem
+  stays separate from the app's Replace problem.
 
 **Trash cleanup notices**
 
@@ -502,17 +503,19 @@ enforced_by: review
 
 ### R-W9SPS: Late session actions in Notifications
 
-A reply that comes in time reports the result where the user acted and adds no such entry, even for an unconfirmed
-outcome. Delete and Replace have separate rules for saving and showing cleanup notices (R-74JV4, R-CP3RF, R-3SVK0,
-R-BBMQG). A late Delete that finds the session already gone adds nothing. Neither does a late close that finds the tab
-already gone (R-W9PAV).
+A reply to the app that comes in time reports the result where the user acted and adds no such entry, even for an
+unconfirmed outcome. Delete and Replace have separate rules for saving and showing cleanup notices (R-74JV4, R-CP3RF,
+R-3SVK0, R-BBMQG). A late Delete that finds the session already gone adds nothing. Neither does a late close that finds
+the tab already gone (R-W9PAV).
 
 Names and reasons are bounded and escaped (R-BN9KY, R-07RYQ). A newer problem for the same session and action replaces
 the older one with a new entry, so reading the old one cannot hide the new one. Closes of different tabs count as
-different actions (R-W9PAV). Each late failed or unconfirmed create gets its own entry (R-RY0KN).
+different actions (R-W9PAV). An agent's Replace and the app's Replace also count as different actions. Each late failed
+or unconfirmed create gets its own entry (R-RY0KN).
 
-An agent's Stop, Restart, Rename or create answers the agent. A whole-environment Delete follows R-3575J. Stop and
-suspend, Suspend and Resume have their own reporting (R-KND66, R-SQRNA).
+An agent's Stop, Restart, Rename, Delete or create answers the agent. So does its Replace, and one that leaves or may
+leave both sessions is also saved here (R-5ET5A). A whole-environment Delete follows R-3575J. Stop and suspend, Suspend
+and Resume have their own reporting (R-KND66, R-SQRNA).
 
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::late_session_problems_distinguish_a_refusal_from_a_lost_answer,

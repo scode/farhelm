@@ -184,11 +184,12 @@ supervisor use the protocol; they live here because both ends must agree on them
   changed actions and any resume with an active or unknown goal. Each half of Replace drains reports, refuses a source
   that can resume or can't be verified even where Delete's guard allows stopping it, and enforces that guard (fields,
   unverifiable cases and version gate in detail).
-- R-0RPAD: An agent's Replace names its source and Delete guard on `CreateSession`. The supervisor refuses before
-  creating when the guarded Delete would refuse, when an agent command is in flight on the source, when the source's
-  launch was never confirmed, or when a recorded startup process of the source, a tab's included, may still be running.
-  That check changes nothing on the source. It checks again on the removal. The hello excludes peers that would ignore
-  it (R-BHMV9).
+- R-0RPAD: An agent's Replace sends the same source, Delete guard and any copied launch on `CreateSession` and
+  `DeleteReplacedSession`. A changed copied launch refuses either step (R-2TJWS). The supervisor refuses before creating
+  when the guarded Delete would refuse, when an agent command is in flight on the source, when the source's launch was
+  never confirmed, or when a recorded startup process of the source, a tab's included, may still be running. That check
+  changes nothing on the source. It checks again on the removal. The hello excludes peers that would ignore it
+  (R-BHMV9). A failed launch that leaves a session behind returns its ID in `AgentReplacementRetained`.
 - R-5T2HF: SessionInfo.last_activity_at is unix seconds of the last time the supervisor saw the agent working or
   starting to wait for the user (R-R1Z4Y); absent decodes to 0, meaning unknown, never 1970, and a receiver then falls
   back to `created_at` for the displayed age.
@@ -747,12 +748,25 @@ review
 (R-399SH). A marked Replace's `bulk_replace` would also refuse a resumable source (R-M429Y). An agent can deliberately
 replace one.
 
+For a copy, `expected_launch` is the saved launch before applying destination trust. The supervisor compares it under
+the source's lifecycle claim at each step. A different launch at removal leaves both sessions. A request describing a
+new launch omits the comparison. `DeleteReplacedSession` uses the ordinary Delete handler and reply, with the
+agent-request fence and without an override.
+
 Finding a reason to refuse only after creation can leave two programs running in one folder. The first check must leave
 the source alone even when Delete would settle an unfinished launch by ending it (R-5ET5A). It reserves nothing. The
 later Delete can still refuse if more has started meanwhile (R-SBZ3E).
 
+For an agent's Replace, a retained session after a failed launch is neither a clean refusal nor a successful create.
+`AgentReplacementRetained` names the new record so the helm can tell the caller which session to inspect and save a
+notice even if the caller has stopped listening (R-3SVK0). The original stays untouched (R-5ET5A).
+
 enforced_by: test:crates/farhelm-proto/src/lib.rs::agent_replace_create_requires_its_source_and_guard,
+test:crates/farhelm-proto/src/lib.rs::agent_replace_removal_preserves_the_copied_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::agent_replace_checks_the_copied_launch_before_creation_and_removal,
 test:crates/farhelm-proto/src/io.rs::handshake_refuses_protocol_mismatch,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::agent_replace_reports_only_a_retained_session,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::agent_replace_reports_an_unconfirmed_launch_by_id,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::agent_replace_checks_tabs_before_creating,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::crossed_agent_replacements_start_nothing,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::agent_replace_refuses_an_unconfirmed_launch_under_every_guard,

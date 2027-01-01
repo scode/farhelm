@@ -198,11 +198,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Farhelm under `R-0E2HJ`). Separately decide whether plain printed (non-OSC 8) URLs wrapped across box-drawn table
     cells also warrant multi-row reconstruction. Printed URLs already stop at box-drawing and block characters.
 
-- **Let an agent replace other sessions.** Give agents what the app's Replace does: a new agent in the same folder and
-  managed checkout, with the old session deleted, so that "replace all of the executors that are currently on Codex with
-  Claude Code" can be done by asking an agent. Each replacement is approved on its own. Plan:
-  `plans/queue/agent-replace.md`.
-
 - **Show agents each session's model, effort and permissions.** An agent's session list names only the agent, so it
   can't tell what to keep when it replaces a session. Plan: `plans/queue/agent-session-launch-settings.md`.
 
@@ -477,7 +472,7 @@ are not.
 
 - **Let an agent delete its own session.** `farhelm agent delete` refuses a session's own id (plan
   `agent-delete-and-prompt`), because the request holds a lock keyed by the asking session that the delete would wait
-  on, and the session's credential is revoked mid-request; R-RAFEN declines `farhelm agent replace` for the same reason.
+  on, and the session's credential is revoked mid-request. R-A2HGK rules out replacing oneself for the same reason.
   Allowing it needs a shape where the helm answers first and deletes afterwards. Decided 2026-10-16 while planning agent
   deletion.
 

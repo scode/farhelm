@@ -3,7 +3,7 @@ summary = "The helm's top of the agent relay: every verb an agent may ask, confi
 depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/status","crates/farhelm/src/agent"]
 implements = ["agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","destructive-consent","sessions-delete","sessions-restart","environments-sandbox-sessions","hosts-connection","templates","templates-quick-launch","open-url-and-tunnels","session-creation","session-identity","launcher-flow","launch-agent-options","notifications-alerts","session-status-row","direct-agents","harness-codex","harness-cursor","harness-grok","environments-containers"]
-implements_rules = ["R-EY4Z6","R-7S8S4","R-MNKMN","R-XR5J9","R-ZKT83","R-06X43","R-W070H","R-PHXYW","R-W9SPS","R-VMD4Q","R-83Q6H"]
+implements_rules = ["R-EY4Z6","R-7S8S4","R-MNKMN","R-XR5J9","R-ZKT83","R-06X43","R-W070H","R-PHXYW","R-W9SPS","R-VMD4Q","R-83Q6H","R-5ET5A","R-8885F","R-FZD2N","R-QK6P5","R-JCMPE","R-WJ1HG"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/agent_launch.rs"
@@ -34,7 +34,7 @@ reason = "35 rule summaries come to 5.7 KB, over the 3.0 KB summary cap for a mo
 # Agent requests
 
 What the supervisor relay, the `farhelm` command line agents run, and the rest of the helm may rely on when an agent's
-request reaches the helm (`crates/farhelm-helm/src/agent_requests.rs`, with create and spawn resolution in
+request reaches the helm (`crates/farhelm-helm/src/agent_requests.rs`, with create, replace and spawn resolution in
 `crates/farhelm-helm/src/agent_launch.rs`). The consent each acting verb needs is the approvals module's; what agents
 see on the command line is in the agent-cli parts. Rules for changing the verb handlers are in this module's INTERNALS.
 
@@ -43,16 +43,18 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
 **Trust and shared paths**
 
 - R-DYWG3: The helm checks that an agent request's connection is still the current one for that host row.
-- R-1QASV: The four lifecycle verbs (rename, stop, restart, delete) and the two creating verbs (create, clone) go
-  through the same helm functions as their REST routes, so shared refusals read exactly as in the UI, except that a
+- R-1QASV: The five lifecycle verbs (rename, stop, restart, replace, delete) and the two creating verbs (create, clone)
+  go through the same helm functions as their REST routes, so shared refusals read exactly as in the UI, except that a
   restart refused because the target is working names `--stop-if-running`, and agent creates publish like the dialog's.
+  Replace's refusals that point to an app control name the command-line way instead, and its partial outcome names both
+  IDs.
 - R-V6QWK: The failed request's class, not the verb's, picks the error vocabulary; clone's source listing failure is a
   retry-safe listing failure.
 
 **Creating verbs, hosts and keys**
 
-- R-AG9QY: Creating verbs answer with the distinct `Created` tag, which the CLI checks before printing an id; a keyed
-  replay also arrives as `Created`.
+- R-AG9QY: Creating verbs answer with the distinct `Created` tag, and Replace with its own `Replaced` tag, which the CLI
+  checks before printing an id. A keyed replay also arrives as `Created`.
 - R-M0J81: Creating verbs name their target host by display name (`AgentHost::name`); registry IDs are not destination
   selectors.
 - R-BKQQT: A host name matching two registered hosts is refused as a `Conflict` naming the collision, never resolved to
@@ -145,12 +147,12 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
   behavior in detail).
 - R-TQG7C: A confinement refusal is an ordinary `Unauthorized` agent error with one fixed message; no notification,
   metadata or acknowledgement, and the relay still fails closed without a helm.
-- R-2Y9AW: A confined Delete of another session in the same environment is a session-only supervisor delete that never
-  seals.
-- R-9EWET: Agent Deletes never pass through the user's environment Delete, which only an explicit user confirmation
-  reaches.
-- R-24Q9F: From outside an environment, an agent's Delete of a session-owned target is refused, and session-owned rows
-  stay out of `resolve_host` and template host identities.
+- R-2Y9AW: A confined Delete of another session, or a confined Replace's removal of one, in the same environment is a
+  session-only supervisor delete that never seals.
+- R-9EWET: Agent Deletes and Replaces never pass through the user's environment Delete, which only an explicit user
+  confirmation reaches.
+- R-24Q9F: From outside an environment, an agent's Delete or Replace of a session-owned target is refused before any
+  card, and session-owned rows stay out of `resolve_host` and template host identities.
 - R-J23JK: Restart and Replace keep the actual sandbox host; ordinary creates reject session-owned hosts, except an
   agent create from inside that environment.
 - R-5A0QJ: An agent's environment launch is its own verb, `AgentVerb::CreateEnvironment` (protocol 75), so an older helm
@@ -165,7 +167,7 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
   an older UI fails to decode.
 - R-4K56R: An agent's environment launch answer waits for the launch task's result.
 - R-GX2TV: The helm waits for an approved environment launch's task until `ENVIRONMENT_LAUNCH_WAIT` (thirty minutes)
-  after Allow, until a user's Delete or a Replace of the asking session needs its fence (R-XMMNT), or until the asking
+  after Allow, until a user's Delete or Replace of the asking session needs its fence (R-XMMNT), or until the asking
   connection ends. The first two answer `Timeout` saying the launch carries on. No end of this wait, nor of the relay's,
   cancels the helm-owned task.
 - R-YJGJ9: Templates hold a recipe separately from the install-identity host field; both together make the Host field
@@ -219,10 +221,11 @@ an unknown session, a disconnected host or a title the owning supervisor rejects
 the UI would have shown, and a session an agent creates is seeded into the helm's cache and published exactly as one the
 create dialog made.
 
-The one shared refusal reworded for the command line is the supervisor's `ErrorKind::RestartNeedsStopConsent`: its
-wording asks for a confirmation a command line cannot give (R-R73TB). Delete's override refusals change only their kind
-and keep the supervisor's words (R-BE18C). Checks the agent path makes before the shared operation (R-CRBR1 judged on
-the last listed status, R-K5YDV) have their own wording.
+Two kinds of shared refusal are reworded for the command line. The supervisor's `ErrorKind::RestartNeedsStopConsent`
+asks for a confirmation a command line cannot give (R-R73TB). Replace's refusals that point to an app control, and its
+partial outcome, use the command line's own words. Delete's and Replace's override refusals change only their kind and
+keep the supervisor's words (R-BE18C). Checks the agent path makes before the shared operation (R-CRBR1 judged on the
+last listed status, R-K5YDV) have their own wording.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::rename_refusal_reaches_the_agent_verbatim,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_restart_preserves_the_supervisors_consent_check,
@@ -247,7 +250,8 @@ test:crates/farhelm-helm/src/agent_requests.rs::a_dead_target_connection_is_clas
 from "the row you changed". It is not a novelty claim: a create or clone carrying an idempotency key the target has
 already served replays that session under this same tag.
 
-enforced_by: test:crates/farhelm/tests/agent_cli.rs::a_session_reply_to_a_creating_verb_is_refused, review
+enforced_by: test:crates/farhelm/tests/agent_cli.rs::a_session_reply_to_a_creating_verb_is_refused,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_holds_both_steps_to_the_card, review
 
 ### R-M0J81: Hosts are named by display name
 
@@ -565,8 +569,9 @@ enforced_by: review
 
 Beyond R-8WQ9G (what spawn and agent create do from inside an environment): listings filter to the origin host;
 lifecycle verbs compare the resolved target's host with the origin's; create resolves an absent or own-named host to the
-origin and refuses any other host, any template or flag that sets one, or a recipe target; clone, the template verbs and
-the host verbs refuse outright. All of this happens before any approval card.
+origin and refuses any other host, any template or flag that sets one, or a recipe target. Replace refuses any template
+that sets a host or a recipe target the same way. Clone, the template verbs and the host verbs refuse outright. All of
+this happens before any approval card.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::confined_agents_reach_only_their_own_environment,
 test:crates/farhelm-helm/src/agent_requests.rs::confined_requests_still_ask_on_the_environment_hosts_card
@@ -582,7 +587,8 @@ enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::confined_agents_rea
 Beyond R-CH25D (from an environment, lifecycle verbs act only on sessions in that environment): it is the same
 supervisor operation Replace uses for its source.
 
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::confined_agents_reach_only_their_own_environment, review
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::confined_agents_reach_only_their_own_environment,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_replace_keeps_the_asking_environment, review
 
 ### R-9EWET: The environment Delete is the user's
 
@@ -661,8 +667,8 @@ test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_container_launch_answ
 
 Beyond R-003Z9 (after Allow the helm runs the launcher's launch task): the allowance is the one the relay adds for
 environment launches (`ENVIRONMENT_LAUNCH_WAIT`), so the agent normally hears the helm's `Timeout` before its relay
-gives up. A user's Delete or a Replace's removal of the asking session ends the wait early with the same `Timeout` kind.
-An agent's Delete does not.
+gives up. A user's Delete, or a user's Replace's removal, of the asking session ends the wait early with the same
+`Timeout` kind. An agent's Delete or Replace does not.
 
 When the asking connection ends, nobody is left to answer. The wait ends there too. Only a failure eligible under
 R-6Y7V6 reaches the notices bell.

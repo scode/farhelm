@@ -17,9 +17,9 @@ started with a named conversation.
 - R-9BQA6: Cursor uses generic activity status and has no conversation tracking, automatic Resume, configuration
   editing, hooks or instruction injection.
 - R-HPYP7: Existing sessions that selected or declared Cursor cannot use Restart, Restart with, plain Replace,
-  `agent clone` or `spawn --inherit-agent`. Clone and Replace with keep the saved launch editable and require changing
-  or clearing the Cursor choice. An interrupted session offers Replace with. Retired containerized sessions still
-  support only Delete (R-6BR2C).
+  `agent replace` without launch flags or a template, `agent clone` or `spawn --inherit-agent`. Clone and Replace with
+  keep the saved launch editable and require changing or clearing the Cursor choice. An interrupted session offers
+  Replace with. Retired containerized sessions still support only Delete (R-6BR2C).
 - R-K14V2: Built-in Cursor and OpenCode agent launches have no stored resume command and get no Restart with; a saved
   command launch declaring Cursor may still hold a user-written resume command that stays editable in Clone and Replace
   with and is never run (R-HPYP7). Muse launches created before conversation tracking lack a stored resume command until

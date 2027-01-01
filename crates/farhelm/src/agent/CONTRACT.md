@@ -133,8 +133,15 @@ here add the command-line surface on top of them. Agents are taught this surface
 - R-CY42M: `farhelm agent delete --session <id> [--stop-if-running]` deletes an explicitly named session; the relay and
   the helm both refuse a self-delete.
 - R-3NK5P: A successful delete prints `deleted <id>` on stdout and any Delete notice on stderr.
-- R-PQZDH: Without `--stop-if-running`, delete refuses a live main program or terminal tab; the usual teardown can still
-  reap background jobs left after the main program exits and end verified unreachable leftover agent runs (R-YJHT6).
+- R-MDQ4B:
+  `farhelm agent replace --session <id> [<launch flags>] [--title ...] [--prompt ...|--prompt-file ...] [--stop-if-running]`
+  replaces an explicitly named session. The relay refuses the caller's exact bare ID. The helm refuses both bare and
+  full self-targets (R-568QD). There is no flag for a host, folder, repository, conversation or retry key.
+- R-YAQJ3: On success replace prints only the new session's id on stdout, and one escaped
+  `replaced <old id> with <new id> "<title>"` line and any cleanup notice on stderr.
+- R-PQZDH: Without `--stop-if-running`, delete and replace refuse a live main program or terminal tab. The usual
+  teardown can still reap background jobs left after the main program exits and end verified unreachable leftover agent
+  runs (R-YJHT6).
 
 **Creating sessions**
 
@@ -142,11 +149,12 @@ here add the command-line surface on top of them. Agents are taught this surface
   same relay and credential (grammar in detail).
 - R-EEEAM: On success, create and clone print only the new session's id on stdout and one escaped
   `created <id> "<title>" on <host> in <cwd>` line on stderr (an unwritable stderr: R-MCNT4).
-- R-MCNT4: The notices printed on stderr around a request that was sent (waiting for the user, created, a Delete notice,
-  a cut listing) are written fallibly and their failure ignored, so an unwritable stderr never turns a request that
-  succeeded into a failed command or loses what it prints on stdout.
+- R-MCNT4: The notices printed on stderr around a request that was sent (waiting for the user, created, replaced, a
+  cleanup notice, a cut listing) are written fallibly and their failure ignored, so an unwritable stderr never turns a
+  request that succeeded into a failed command or loses what it prints on stdout.
 - R-PZPBN: clap requires nothing a template can supply, and the helm refuses what is still missing, naming the flag;
   clone requires `--source-session`, and `--host` for an ordinary source (sandbox and container sources in detail).
+  Replace requires only `--session`.
 - R-GB5BP: A `--prompt-file` is read after the whole command line parses and before anything is dialed; errors in its
   content exit 1, not as usage errors.
 
@@ -182,9 +190,9 @@ here add the command-line surface on top of them. Agents are taught this surface
 
 **Refused flags and commands**
 
-- R-YM73E: `--confirm-yolo` and its alias `--allow-yolo-on-sensitive-host` on `farhelm agent create`, `clone` and
-  `farhelm spawn` are parsed, hidden, only to be refused with a message saying an agent cannot confirm a YOLO launch for
-  the user.
+- R-YM73E: `--confirm-yolo` and its alias `--allow-yolo-on-sensitive-host` on `farhelm agent create`, `clone`, `replace`
+  and `farhelm spawn` are parsed, hidden, only to be refused with a message saying an agent cannot confirm a YOLO launch
+  for the user.
 - R-7XW7R: `--agent` is the agent type flag; `--profile-id` on `farhelm spawn` is parsed, hidden, only to be refused
   with a message naming the launch flags and `--template`.
 - R-8H7F9: On `farhelm agent create`, `--profile` and `--profile-id` are parsed, hidden, only to be refused naming the
@@ -395,7 +403,7 @@ Beyond R-CRBR1 (Restart needs an explicit resumable `--session` target): the ver
 
 enforced_by:
 test:crates/farhelm/tests/agent_cli.rs::rename_sends_the_title_and_named_target_and_prints_the_confirmation,
-test:crates/farhelm/tests/agent_cli.rs::stop_and_delete_without_a_session_are_refused_before_anything_is_sent,
+test:crates/farhelm/tests/agent_cli.rs::stop_delete_and_replace_need_an_explicit_session,
 test:crates/farhelm/src/main.rs::agent_restart_requires_its_explicit_target
 
 ### R-MQNF3: Lifecycle confirmations
@@ -457,11 +465,26 @@ A Delete notice is, for example, a checkout left behind or an unconfirmed contai
 enforced_by:
 test:crates/farhelm/tests/agent_cli.rs::delete_transmits_consent_reports_notices_and_keeps_lost_outcomes_unknown
 
+### R-MDQ4B: Agent replace
+
+The launch flags describe the new launch (R-M69AZ). Title and prompt alone leave the saved launch in use. See R-1SZ6C
+for self-targets.
+
+enforced_by: test:crates/farhelm/src/main.rs::replace_keeps_the_target_and_launch_separate,
+test:crates/farhelm/tests/agent_cli.rs::stop_delete_and_replace_need_an_explicit_session, review
+
+### R-YAQJ3: Replace's output
+
+If the reply is lost, checking the old session alone could miss a second agent running in the same checkout (R-66SF7).
+
+enforced_by: test:crates/farhelm/tests/agent_cli.rs::replace_reports_the_new_id_and_cleanup,
+test:crates/farhelm/tests/agent_cli.rs::lost_replace_reply_calls_for_a_second_session_check
+
 ### R-PQZDH: Delete without consent to stop
 
-Beyond R-YJHT6 (without `--stop-if-running`, delete refuses a session whose main program or any terminal tab still runs,
-but ends verified unreachable leftover agent runs with the session): background jobs left after the main program exits
-do not count as running.
+Beyond R-YJHT6 (without `--stop-if-running`, delete and replace refuse a session whose main program or any terminal tab
+still runs, but end verified unreachable leftover agent runs with the session): background jobs left after the main
+program exits do not count as running.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_refuses_self_and_running_targets_without_consent,
@@ -688,7 +711,7 @@ enforced_by: review
 
 Beyond R-A2BX8 (a newer `farhelm` accepts everything a running or resumable session was handed): the output agents are
 told to read includes the `--json` fields and values the instructions name, the `*` that marks the agent's own session
-or host, the session id that spawn, create and clone print, and the flags a refusal tells them to add.
+or host, the session id that spawn, create, clone and replace print, and the flags a refusal tells them to add.
 
 One such decision was surfaced and taken: an agent told to pass a custom agent's ID to `--agent` reaches the built-in
 type once a later release makes that ID a built-in type's word (R-8TTK1).

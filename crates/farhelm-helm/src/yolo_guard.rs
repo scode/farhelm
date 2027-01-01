@@ -5,7 +5,7 @@
 //! (`HostRow::yolo_without_asking`, the host settings dialog). Starting an agent that bypasses
 //! its safety checks on the wrong machine by accident is the failure this exists to
 //! stop, so the check lives here, on every create path the helm has (a new session, a fresh
-//! checkout, replace, and an agent's create and clone) and on restart-with, rather than in
+//! checkout, replace, and an agent's create, clone and replace) and on restart-with, rather than in
 //! any one client: no client can skip it. A plain restart or resume relaunches a choice the
 //! user already made and is not checked.
 //!
@@ -98,7 +98,7 @@ pub(crate) async fn check_agent(
     host: HostId,
     launch: &farhelm_proto::SessionLaunch,
 ) -> anyhow::Result<AgentVerdict> {
-    check_agent_wrapper(state, host, launch, false).await
+    check_agent_wrapper(state, host, launch, false, false).await
 }
 
 /// Refuse a launch the host's YOLO rule cannot vouch for, or require a direct
@@ -110,11 +110,14 @@ pub(crate) async fn check_agent(
 /// command launches stay refused on a host that asks first, even with an
 /// approval; that decision is made before the card, then repeated after the
 /// wait and at dispatch because the host setting can change in between.
+/// Whether this is a replacement changes the remedy only. Advising an
+/// ordinary create there could put two agents in the same checkout.
 pub(crate) async fn check_agent_wrapper(
     state: &AppState,
     host: HostId,
     launch: &farhelm_proto::SessionLaunch,
     agent_wrapper_supplied: bool,
+    replacing: bool,
 ) -> anyhow::Result<AgentVerdict> {
     let vouched = match launch {
         farhelm_proto::SessionLaunch::Agent { selection, .. } => {
@@ -144,7 +147,7 @@ pub(crate) async fn check_agent_wrapper(
         Some(_) if wrapper_needs_approval => Ok(AgentVerdict::ApprovalRequired),
         Some(row) => Err(anyhow::Error::new(crate::SupervisorError::helm(
             farhelm_proto::ErrorKind::Unauthorized,
-            agent_refusal(launch, &row.display_name()),
+            agent_refusal(launch, &row.display_name(), replacing),
         ))),
         None => Err(crate::sessions::no_such_host(host)),
     }
@@ -156,8 +159,39 @@ pub(crate) async fn check_agent_wrapper(
 ///
 /// Put the variable-length host name last so the CLI's error cap can't cut
 /// off the remedy.
-fn agent_refusal(launch: &farhelm_proto::SessionLaunch, host: &str) -> String {
+fn agent_refusal(launch: &farhelm_proto::SessionLaunch, host: &str, replacing: bool) -> String {
     use farhelm_proto::SessionLaunch;
+
+    if replacing {
+        let reason = match launch {
+            SessionLaunch::Agent { .. } if launch.yolo() == Some(false) => {
+                return format!(
+                    "Nothing was started. The old session is unchanged. This host asks before YOLO \
+                     launches. Farhelm cannot verify the saved command. Repeat farhelm agent replace \
+                     with the same --agent, --permissions and other choices as launch flags. Ask the \
+                     user if you don't know those choices. Host: {host}."
+                );
+            }
+            SessionLaunch::Agent { selection, .. } => permission_advice(selection, true),
+            SessionLaunch::Command(_) => {
+                "Agents cannot start command launches here, even with --no-yolo.".into()
+            }
+            // mode_from_source normally catches this before the guard.
+            SessionLaunch::Legacy { .. } => {
+                return format!(
+                    "Nothing was started. The old session is unchanged. This session has no saved launch choices. \
+                     Ask the user which launch flags to give farhelm agent replace. Host: {host}."
+                );
+            }
+        };
+        return format!(
+            "Nothing was started. The old session is unchanged. This host asks before YOLO launches. \
+             {reason} Ask the user to choose whether to turn on the host-wide setting \
+             \"Start YOLO sessions without asking\" or accept a non-YOLO launch. For that launch use \
+             farhelm agent replace with --agent and --permissions. Never choose weaker permissions \
+             yourself. Host: {host}."
+        );
+    }
 
     let advice = match launch {
         SessionLaunch::Command(_) => {
@@ -183,7 +217,7 @@ fn agent_refusal(launch: &farhelm_proto::SessionLaunch, host: &str) -> String {
              copy the saved command."
                 .to_owned()
         }
-        SessionLaunch::Agent { selection, .. } => permission_advice(selection),
+        SessionLaunch::Agent { selection, .. } => permission_advice(selection, false),
     };
     format!(
         "Nothing was started. {advice} This host asks before YOLO launches. To allow agents to \
@@ -195,7 +229,7 @@ fn agent_refusal(launch: &farhelm_proto::SessionLaunch, host: &str) -> String {
 /// The guard sees the resolved mode. An explicit choice, a template, a
 /// default and an inherited launch can all have the same value. Explain
 /// how to change it without attributing it to any one of those sources.
-fn permission_advice(selection: &farhelm_proto::LaunchSelection) -> String {
+fn permission_advice(selection: &farhelm_proto::LaunchSelection, replacing: bool) -> String {
     use farhelm_proto::LaunchPermission;
 
     let harness = selection.harness;
@@ -214,6 +248,9 @@ fn permission_advice(selection: &farhelm_proto::LaunchSelection) -> String {
         }
     });
     if let Some(reason) = refusal {
+        if replacing {
+            return format!("{reason}. A non-YOLO launch would require a different agent.");
+        }
         return format!(
             "{reason}. If a different agent fits, use \
              farhelm agent create with an agent that offers a non-YOLO mode."
@@ -225,6 +262,7 @@ fn permission_advice(selection: &farhelm_proto::LaunchSelection) -> String {
             "The saved permission mode is unsupported, so Farhelm treats this launch as YOLO."
         }
         Some(LaunchPermission::Custom) => "Custom permission flags count as YOLO.",
+        Some(_) if replacing => "This launch uses YOLO.",
         Some(_) if harness.omitted_permission() == Some(LaunchPermission::Yolo) => {
             "This launch uses YOLO, the default for this agent. Replace --permissions yolo if set."
         }
@@ -244,6 +282,9 @@ fn permission_advice(selection: &farhelm_proto::LaunchSelection) -> String {
         }
         _ => options.join(" or "),
     };
+    if replacing {
+        return format!("{reason} For {name}, consider {options}.");
+    }
     format!(
         "{reason} For {name}, use {options}. If copying with farhelm agent clone or \
          farhelm spawn --inherit-agent, start fresh with farhelm agent create and \
@@ -260,8 +301,9 @@ pub(crate) async fn check_agent_approved(
     launch: &farhelm_proto::SessionLaunch,
     agent_wrapper_supplied: bool,
     wrapper_approved: bool,
+    replacing: bool,
 ) -> anyhow::Result<()> {
-    match check_agent_wrapper(state, host, launch, agent_wrapper_supplied).await? {
+    match check_agent_wrapper(state, host, launch, agent_wrapper_supplied, replacing).await? {
         AgentVerdict::Vouched => Ok(()),
         AgentVerdict::ApprovalRequired if wrapper_approved => Ok(()),
         AgentVerdict::ApprovalRequired => Err(anyhow::Error::new(crate::SupervisorError::helm(
@@ -770,25 +812,25 @@ mod tests {
         let launch = crate::launches::compile(selection.clone()).expect("composed wrapper");
         assert_eq!(launch.yolo(), Some(false), "premise: guarded agent");
         assert_eq!(
-            check_agent_wrapper(&harness.state, host, &launch, false)
+            check_agent_wrapper(&harness.state, host, &launch, false, false)
                 .await
                 .unwrap(),
             AgentVerdict::Vouched,
             "a named template supplied the wrapper"
         );
         assert_eq!(
-            check_agent_wrapper(&harness.state, host, &launch, true)
+            check_agent_wrapper(&harness.state, host, &launch, true, false)
                 .await
                 .unwrap(),
             AgentVerdict::ApprovalRequired,
             "the request flags supplied the same wrapper"
         );
         assert!(
-            check_agent_approved(&harness.state, host, &launch, true, false)
+            check_agent_approved(&harness.state, host, &launch, true, false, false)
                 .await
                 .is_err()
         );
-        check_agent_approved(&harness.state, host, &launch, true, true)
+        check_agent_approved(&harness.state, host, &launch, true, true, false)
             .await
             .expect("the forced card was answered Allow");
 
@@ -799,7 +841,7 @@ mod tests {
         .expect("composed YOLO wrapper");
         assert_eq!(yolo.yolo(), Some(true), "premise: YOLO choice");
         assert!(
-            check_agent_approved(&harness.state, host, &yolo, true, true)
+            check_agent_approved(&harness.state, host, &yolo, true, true, false)
                 .await
                 .is_err(),
             "a wrapper approval cannot override the host YOLO guard"

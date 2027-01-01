@@ -5325,8 +5325,8 @@ fn a_trust_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut Tes
 /// Specified: each agent's page states four things. The switch covers agent launches and not Command launches, on
 /// local hosts, SSH hosts and sandboxes created with Add host. It names the launches it covers, agent requests
 /// included, and warns that an automatically approved agent can choose any folder. A session's own sandbox or container
-/// trusts its folder whatever the switch says. Plain Restart and a Replace that reuses the saved command keep the saved
-/// choice. Claude's page must confine those exceptions to terminal Claude.
+/// trusts its folder whatever the switch says. Plain Restart and a Replace in the app that reuses the saved command
+/// keep the saved choice. Claude's page must confine those exceptions to terminal Claude.
 #[gpui::test]
 fn every_trust_switch_says_which_launches_it_covers(cx: &mut TestAppContext) {
     let disclosures = [
@@ -5336,7 +5336,7 @@ fn every_trust_switch_says_which_launches_it_covers(cx: &mut TestAppContext) {
          agent asks to start. An agent whose requests are approved automatically can choose any folder, and this switch applies there \
          without asking you.",
         "A session in its own sandbox or container trusts its folder automatically, even with this switch off.",
-        "Plain Restart and a Replace that reuses the saved command keep the session's saved trust choice.",
+        "Plain Restart and a Replace in the app that reuses the saved command keep the session's saved trust choice.",
     ];
     let (mut helm, cx, gear) = open_rail(cx, &Preferences::default());
     for agent in TrustAgent::ALL {

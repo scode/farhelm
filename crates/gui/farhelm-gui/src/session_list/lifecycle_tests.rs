@@ -1300,6 +1300,7 @@ pub(crate) fn late_problem(
     detail: &str,
 ) -> KeyedEntry {
     let problem = LateProblem {
+        agent_replace: false,
         action,
         outcome,
         session_id: Some(session.to_owned()),
@@ -1389,7 +1390,8 @@ fn type_in_chat(
 
 /// Two identical 504s differ only by the helm's marker. An ordinary refusal unlocks immediately. At
 /// the reply bound the lock must follow the session even into a new view after Dismiss,
-/// then lift there when a late failure reaches Notifications.
+/// then lift there only when the app's own failure reaches Notifications.
+/// An agent can independently fail to replace the same session.
 #[gpui::test]
 fn replace_locks_only_its_chat_across_switches_until_a_late_failure(cx: &mut TestAppContext) {
     use crate::direct_agent::view::{COMPOSER_ID, REPLACE_STATUS_ID as STATUS};
@@ -1481,11 +1483,27 @@ fn replace_locks_only_its_chat_across_switches_until_a_late_failure(cx: &mut Tes
     let second = type_in_chat(&main, cx, "a", "z", "xy");
     assert_eq!(label_of(cx, "session-header-outcome-a"), None);
     assert_ne!(first, second, "the pane remounted the source");
+    let mut agent = late_problem(
+        1,
+        "a",
+        LateAction::Replace,
+        LateOutcome::Failed,
+        "replace failed",
+    );
+    agent.value["content"]["problem"]["agent_replace"] = json!(true);
     fake.push(CollectionChanges {
         collection: Collection::Notices,
         meta: test_support::meta(&["1"]),
+        upsert: vec![agent],
+        remove: vec![],
+    });
+    test_support::settle(cx);
+    assert_eq!(type_in_chat(&main, cx, "a", "z", "xy"), second);
+    fake.push(CollectionChanges {
+        collection: Collection::Notices,
+        meta: test_support::meta(&["2", "1"]),
         upsert: vec![late_problem(
-            1,
+            2,
             "a",
             LateAction::Replace,
             LateOutcome::Failed,

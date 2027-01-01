@@ -14,6 +14,10 @@ current rule.
 
 ## Decisions
 
+- 2026-12-31 (R-WBB7X) In plan `agent-replace` the maintainer made an exception for the command line. An agent needs
+  both full session IDs to tell the original from its replacement and act on the right one. The app still describes them
+  by name.
+
 - 2026-12-29 (R-WBB7X) In plan `session-errors-and-retry` the maintainer chose to keep full session IDs in the helm log
   and tell the user which session to check or delete in plain words. If the host never confirmed the create, the helm
   only knows the original's ID and the user needs to check whether the replacement started before trying again.
