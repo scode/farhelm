@@ -4468,3 +4468,30 @@ conversation history). Stop/Restart proceeding while a subagent waits for approv
 support for Claude (Farhelm) were recorded in [#7522](https://github.com/scode/farhelm/pull/7522/changes). No change to
 first-use consent timing while macOS support is pending. The two pre-existing sleeping-host launcher issues surfaced
 during review are being planned separately as standalone work (`sleeping-host-yolo-answers`).
+
+## Review of antigravity-restart-history
+
+[#7514](https://github.com/scode/farhelm/pull/7514/changes)
+
+Restart now asks Antigravity to replay earlier messages when Farhelm has no conversation left to show (as after a host
+reboot), preserving model and effort, warning on failed or empty replays, and letting a second Restart bypass a hung
+load.
+
+Approved 2027-01-01. Leave live verification against installed Antigravity unverified for now (no vendor turns
+authorized). Following the council's confident recommendation, make a small direct documentation-only fix updating
+`R-N0Z5E` so it covers Antigravity permission cancellations, form cancellations, and unsupported-request errors after a
+failed start alongside Codex and Claude. The effort stays open with Conversation history Milestone 1 unscheduled for now
+and existing queued plans untouched.
+
+## Review of transcript-text-selection
+
+[#7512](https://github.com/scode/farhelm/pull/7512/changes)
+
+Direct-agent replies, folded commands, and Markdown tables now support character-level selection, word double-click,
+paragraph and cell triple-click, and immediate copy-on-release across Antigravity, Codex, and Claude Code.
+
+Approved 2027-01-01. Leave the 4-pixel drag-copy gesture and even sub-glyph hit-testing as landed, and leave edge-drag
+auto-scrolling for User experience tweaks prioritization. Following the council's recommendation, make a direct
+bookkeeping cleanup removing the resolved whole-line-selection note and narrowing the command-copying note in
+`efforts/user-experience-tweaks/`. The effort stays open with Conversation history Milestone 1 unscheduled for now and
+existing queued plans untouched.
