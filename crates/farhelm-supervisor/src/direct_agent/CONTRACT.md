@@ -739,27 +739,27 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 **The protocol**
 
-- R-A6JEC: Pin Claude (Farhelm) to the approved canonical folder. Require trust and exclude home and its ancestors
-  before shell startup and again in the wrapper's environment before SDK use. Check Node, the global SDK, executable and
-  resume target through the wrapped adapter without opening a Query. Require one bounded reply after shell startup
-  (limits in detail). Load user, project and local settings. Render the Claude Code preset fresh with this launch's
-  instructions on start and resume. Check the model and effort before the first prompt. Guarded also requires advertised
-  auto support and explicit acceptance (versions and tool exclusions in detail). Check the first root initialization
-  against the folder and model, and session and Guarded mode throughout. Latch observed bypass. Give at most one unknown
-  update notice per run. On disagreement or lost output fail closed, warn and return waiting prompts. Interrupt once on
-  a mode conflict. Codex checks the gateway, provider, instructions and effective permissions before accepting a root.
-  Resume only the verified target, holding the launch prompt behind any automatic goal turn. Model and effort picks
-  apply to the next user turn. Save them only on confirmation (detail). On ACP restore launch permissions on clear and
-  apply mode, model and effort before the first turn and after `/clear` (a model or effort the agent does not offer is a
-  warning: R-ZE9PQ). Save the active pair on an accepted `/model` or `/effort`. When plain Restart carries it, its exact
-  IDs replace both launch selectors (an absent ID leaves that setting to the agent), and a fallback at Restart or
-  `/clear` updates it only when setup finishes normally. Warn when any setting answer, the user's own included, reports
-  another value or omits the requested choice, or, for the user's own mode change, does not say which mode is active. A
-  named start or Restart continues by resume or load or fails. A Restart with no conversation content to carry tries
-  load first when available, unless retrying by resume after an interruption (replay, fallback and warnings in detail).
-  Uncontinuable runs capture nothing new and withdraw Restart of that launch. Unusable or >128 B opening IDs, a resume
-  or load answered with another conversation, and a protocol version other than 1 fail (superseded changes and answer
-  order in detail).
+- R-A6JEC: Pin Claude (Farhelm) to the approved canonical folder. Require trust before shell startup. Check the folder
+  then and again in the wrapper's environment before SDK use. Home and its ancestors are allowed. Check Node, the global
+  SDK, executable and resume target through the wrapped adapter without opening a Query. Require one bounded reply after
+  shell startup (limits in detail). Load user, project and local settings. Render the Claude Code preset fresh with this
+  launch's instructions on start and resume. Check the model and effort before the first prompt. Guarded also requires
+  advertised auto support and explicit acceptance (versions and tool exclusions in detail). Check the first root
+  initialization against the folder and model, and session and Guarded mode throughout. Latch observed bypass. Give at
+  most one unknown update notice per run. On disagreement or lost output fail closed, warn and return waiting prompts.
+  Interrupt once on a mode conflict. Codex checks the gateway, provider, instructions and effective permissions before
+  accepting a root. Resume only the verified target, holding the launch prompt behind any automatic goal turn. Model and
+  effort picks apply to the next user turn. Save them only on confirmation (detail). On ACP restore launch permissions
+  on clear and apply mode, model and effort before the first turn and after `/clear` (a model or effort the agent does
+  not offer is a warning: R-ZE9PQ). Save the active pair on an accepted `/model` or `/effort`. When plain Restart
+  carries it, its exact IDs replace both launch selectors (an absent ID leaves that setting to the agent), and a
+  fallback at Restart or `/clear` updates it only when setup finishes normally. Warn when any setting answer, the user's
+  own included, reports another value or omits the requested choice, or, for the user's own mode change, does not say
+  which mode is active. A named start or Restart continues by resume or load or fails. A Restart with no conversation
+  content to carry tries load first when available, unless retrying by resume after an interruption (replay, fallback
+  and warnings in detail). Uncontinuable runs capture nothing new and withdraw Restart of that launch. Unusable or >128
+  B opening IDs, a resume or load answered with another conversation, and a protocol version other than 1 fail
+  (superseded changes and answer order in detail).
 - R-BED4Q: On a confirmed idle Codex root with live support and no active or unknown goal, use thread/compact/start
   once. An empty reply acknowledges the request. Only the matching compaction item and successful turn can establish
   completion. Withhold estimates on ambiguous evidence (R-GB1W8).
@@ -2087,22 +2087,26 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_resumed_runs
 ### R-A6JEC: Launch settings and conversations
 
 **Claude (Farhelm).** Before the readiness shell, require this start's folder trust and verify that the approved
-canonical folder still resolves to itself. Refuse if the supervisor cannot resolve its home folder or the project would
-cover that home. An existing Claude trust entry makes no difference. The wrapper can change both paths. In both
-readiness and the live process check the actual working folder against the approved path and exclude the effective home
-and its ancestors before SDK import. Check again before opening the Query.
+canonical folder still resolves to itself. An existing Claude trust entry makes no difference. The wrapper can change
+the folder and `HOME`. In both readiness and the live process check the actual working folder against the approved path
+and require `HOME` to name an existing folder before SDK import. Check again before opening the Query.
 
 Require stable releases of Node.js from 20, the Agent SDK from 0.3.354 and Claude Code from 2.1.354. Resolve the global
 npm root and installed CLI outside the project in the wrapper's environment. Never use a project package as a fallback.
-Refuse undecodable paths, including symlink targets (R-039HR). Before stopping a session, require one unambiguous stable
-version number from the [documented CLI version flag](https://code.claude.com/docs/en/cli-reference). Ignore the product
-label. Check the SDK's initialization version independently when opening the Query. Readiness runs no Query and receives
-no prompt. Wait for the shell startup marker before sending the request. Require a complete first reply line within the
-caller's deadline. Discard later output without waiting indefinitely for login helpers to close stdout. Count the
-startup output, marker and reply together against 64 KiB. Discard stderr. Check the capabilities even on newer versions.
-On Restart require the SDK lookup to match both the captured session and the bound folder before opening the Query.
-Require the helm's expected launch to match the saved launch and complete readiness before stopping the previous agent.
-Never start fresh on a failed lookup.
+In home or a folder above it the user's own installations sit below the session's folder, so there only a `node_modules`
+in the session's folder or a parent counts as the project's. The supervisor refuses those `node_modules` itself, in the
+readiness reply and on adoption. It names home in the readiness request. A wrapper's `HOME` doesn't decide this, since
+it can lie inside a project. Without a usable home every folder counts as an ordinary project, as does one that holds
+tools but not home, such as `/usr`. Refuse undecodable paths, including symlink targets (R-039HR). Before stopping a
+session, require one unambiguous stable version number from the
+[documented CLI version flag](https://code.claude.com/docs/en/cli-reference). Ignore the product label. Check the SDK's
+initialization version independently when opening the Query. Readiness runs no Query and receives no prompt. Wait for
+the shell startup marker before sending the request. Require a complete first reply line within the caller's deadline.
+Discard later output without waiting indefinitely for login helpers to close stdout. Count the startup output, marker
+and reply together against 64 KiB. Discard stderr. Check the capabilities even on newer versions. On Restart require the
+SDK lookup to match both the captured session and the bound folder before opening the Query. Require the helm's expected
+launch to match the saved launch and complete readiness before stopping the previous agent. Never start fresh on a
+failed lookup.
 
 Use the Claude Code system preset with `snapshot: false` on both start and resume. Otherwise Claude can reuse a recorded
 prompt and ignore a change to Farhelm's instructions. Pass the pointer and any extra instructions together as one append
@@ -2346,14 +2350,15 @@ is the way on within the run, and Replace starts over. Such a run saved while st
 run an earlier build saved with an empty or control-character ID is handled the same way.
 
 enforced_by: test:claude-v1.test.mjs::readiness refuses an undecodable tool directory,
-test:claude-v1.test.mjs::readiness with ${target} installation or lookup,
-test:claude/probe.rs::readiness_checks_the_bound_conversation, test:claude-v1.test.mjs::open rechecks the home alias,
-test:claude-v1.test.mjs::open refuses a replacement at the same path, test:claude-v1.test.mjs::open stays in the
-verified folder,
+test:claude-v1.test.mjs::readiness with ${target} installation or lookup, test:claude-v2.test.mjs::in ${place} only
+installed tools run, test:claude/probe.rs::readiness_checks_the_bound_conversation, test:claude-v1.test.mjs::open
+rechecks the home alias, test:claude-v1.test.mjs::open refuses a replacement at the same path,
+test:claude-v1.test.mjs::open stays in the verified folder,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::claude_readiness_binds_the_wrapped_command,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::direct_agents_start_in_the_directory_their_probes_check,
-test:claude/mod.rs::adoption_checks_installation_before_load, test:claude/probe.rs::deadline_covers_login_and_reply,
-test:claude/probe.rs::wrapper_gets_only_the_readiness_request, test:claude/setup.rs::guarded_needs_both_checks,
+test:claude/mod.rs::adoption_checks_installation_before_load, test:claude/mod.rs::adoption_accepts_tools_below_home,
+test:claude/probe.rs::deadline_covers_login_and_reply, test:claude/probe.rs::wrapper_gets_only_the_readiness_request,
+test:claude/setup.rs::guarded_needs_both_checks,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::isolated_claude_driver,
 test:claude/setup.rs::capabilities_belong_to_the_selection, test:claude/setup.rs::resume_checks_the_target_before_open,
 test:claude/setup.rs::resume_uses_only_the_current_append, test:claude-v1.test.mjs::fresh Claude Code preset on

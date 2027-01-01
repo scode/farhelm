@@ -3321,7 +3321,7 @@ impl Launcher {
         let steps = HostSentence::new("launcher-claude-setup-host")
             .text("Claude (Farhelm) requires Linux x86-64. On ")
             .host(&name)
-            .text(", open a terminal outside the project as the user who runs Claude. Install only what's missing. Farhelm won't run these commands.");
+            .text(", open a terminal outside any project as the user who runs Claude. Install only what's missing. Farhelm won't run these commands.");
         fields.push(
             choices::status_line("launcher-claude-setup-target", steps, palette).into_any_element(),
         );

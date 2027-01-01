@@ -38,7 +38,7 @@ R-ANTM3, in the launch-agent-options part, lists every harness's Guarded flags.
   resumes but leaves running sessions and reattachment alone.
 - R-83Q6H: Folder trust defaults off. It permits a best-effort terminal edit. Claude (Farhelm) requires it on every
   start and resume without editing trust. Pin the resolved folder through approval and launch. Before project code runs
-  refuse home, its ancestors and uncertain trust, even if Claude already trusts the folder.
+  refuse uncertain trust, even if Claude already trusts the folder. Home and its parents are allowed.
 - R-H5FQP: Claude trust edits are opt-in on hosts that follow Settings and best effort everywhere.
 - R-B1YP7: Apply file-based trust at agent launch after preparing the working directory.
 - R-5CP6T: Changing Claude trust leaves path previews valid.
@@ -166,9 +166,13 @@ test:crates/farhelm-helm/src/sessions_tests.rs::claude_restart_binds_the_saved_l
 ### R-83Q6H: Claude's trust switch
 
 Settings → Agents → Claude Code controls folder trust. The terminal edit follows R-40REP, R-H5FQP and R-AMEWY. For
-Claude (Farhelm), pin the resolved destination folder through approval and launch. Refuse home and its ancestors,
-missing trust or uncertainty before project code runs, even if Claude already trusts that folder. Check the current
-switch even on a saved launch (R-QWGG7).
+Claude (Farhelm), pin the resolved destination folder through approval and launch. Refuse missing trust or uncertainty
+before project code runs, even if Claude already trusts that folder. Check the current switch even on a saved launch
+(R-QWGG7).
+
+Claude (Farhelm) can start in home or a folder above it. R-40REP keeps the terminal edit out of those folders because
+Claude would extend the saved trust to everything below. Claude (Farhelm) saves no trust, and the launcher falls back to
+home.
 
 enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::trust_agents_are_listed_at_their_own_numbers,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::claude_readiness_binds_the_wrapped_command,

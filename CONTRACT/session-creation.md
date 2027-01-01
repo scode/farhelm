@@ -735,7 +735,8 @@ credentials chosen for the host in Farhelm (R-MQEMM, R-865TB) with the Git setti
 user's startup files can still change (R-C1KZ2).
 
 Claude (Farhelm) uses the wrapper's launch environment but looks for npm and Claude Code on absolute paths outside the
-project and uses the global SDK. The selected SSH endpoint applies to the adapter and Claude Code together.
+project and uses the global SDK (R-A6JEC says what that means in home, where the user's own tools are). The selected SSH
+endpoint applies to the adapter and Claude Code together.
 
 enforced_by: review
 

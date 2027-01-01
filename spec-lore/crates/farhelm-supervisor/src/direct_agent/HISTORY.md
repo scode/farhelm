@@ -3,6 +3,14 @@
 Format changes and reconciliations behind the rules of the direct-agent runtime. Read before changing or removing a
 cited rule; nothing here is a current rule.
 
+## Claude in the home folder
+
+- 2026-12-31 (R-A6JEC) The maintainer dropped the exclusion of home and its ancestors recorded on 2026-12-29 (see the
+  root history). Removing the folder check alone would have failed next on the rule that tools inside the project never
+  run, since `~/.local/bin` and most version managers are inside home. A release candidate had published only
+  `claude-v1.mjs`, so the still unreleased `claude-v2.mjs` changed in place. The supervisor names home because a launch
+  wrapper's `HOME` can lie inside a project, which could then supply its own Claude.
+
 ## Manual compaction
 
 - 2026-12-31 (R-KJKNC, R-ACCKR) The maintainer approved a separate built-in action and ongoing Claude context readings.

@@ -191,8 +191,7 @@ fn render(agent: &Command, spawn: &Command) -> String {
          or SSH host running Linux x86-64. It cannot run in sandboxes or containers.\n\
          A Claude model alone selects terminal Claude.\n\
          The user must enable Allow Claude (Farhelm) and folder trust in\n\
-         Settings → Agents → Claude Code. Choose a folder other than the session user's\n\
-         home or its ancestors. Project hooks, commands and servers can run\n\
+         Settings → Agents → Claude Code. Project hooks, commands and servers can run\n\
          without asking. An approval dialog cannot enable either setting. Use Guarded\n\
          (requires Claude's auto mode) or YOLO. Choose model and effort at launch.\n\
          Claude (Farhelm) refuses --conversation. Restart can resume only the session's\n\

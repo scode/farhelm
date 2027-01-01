@@ -3050,10 +3050,11 @@ readable and bump the helm–supervisor protocol for changed wire semantics.
    [Noninteractive Claude skips the workspace trust dialog](https://code.claude.com/docs/en/permissions#what-runs-before-you-trust-a-folder).
    Project hooks, helpers or servers can run before the first approval. This includes a supposedly harmless session
    opened to populate a model picker. Never prewarm in an unresolved project. Use destination policy on every path
-   (R-ZTZX0). Require affirmative coverage of this directory including the home and ancestor exclusions. Clarify the
-   scope of the existing switch in Settings and at launch. Require it on every direct launch and resume, including
-   requests from other agents. Say that project scripts and servers can run immediately. Refuse when uncertain. Don't
-   reproduce the terminal settings edit (R-83Q6H) or treat a missing prompt as trust.
+   (R-ZTZX0). Require affirmative coverage of this directory. Home and its parents are allowed (the maintainer dropped
+   their exclusion on 2026-12-31, since a direct session saves no trust). Clarify the scope of the existing switch in
+   Settings and at launch. Require it on every direct launch and resume, including requests from other agents. Say that
+   project scripts and servers can run immediately. Refuse when uncertain. Don't reproduce the terminal settings edit
+   (R-83Q6H) or treat a missing prompt as trust.
 2. Pass a deliberate environment to the helper and to Query. Resolve the login shell and wrapper first, then test the
    effective child environment, including wrapper changes. Preserve required session variables, PATH, locale, home,
    config identity and OS services. Exclude ambient launch controls such as automatic interrupted-turn continuation,

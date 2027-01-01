@@ -165,27 +165,38 @@ async function load(root) {
   return { sdk, version: manifest.version };
 }
 
-/** A session in a subfolder can see dependencies installed at the
- * repository root. Neither spelling of a symlink may select one. */
-function local(path, cwd) {
-  if (path === cwd || path.startsWith(cwd + "/")) return true;
-  for (let dir = dirname(cwd); ; dir = dirname(dir)) {
-    const modules = join(dir, "node_modules");
-    if (path === modules || path.startsWith(modules + "/")) return true;
+/** Whether path is dir or something below it. Root already ends in the
+ * separator, so appending another would match nothing. */
+function within(path, dir) {
+  return path === dir || path.startsWith(dir === "/" ? dir : dir + "/");
+}
+
+/** Whether a tool belongs to the project and so must not run. A session
+ * in a subfolder can see dependencies installed at the repository root.
+ * Neither spelling of a symlink may select one.
+ *
+ * Home and the folders above it also hold the user's own tools, often in
+ * ~/.local/bin or a version manager. Being below such a session's folder
+ * says nothing about where a tool came from. Only node_modules does.
+ * Without a known home every folder counts as a project. */
+function local(path, cwd, homes) {
+  if (!homes.some((home) => within(home, cwd)) && within(path, cwd)) return true;
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    if (within(path, join(dir, "node_modules"))) return true;
     if (dir === "/") return false;
   }
 }
 
 /** Resolve only installed programs. A relative PATH entry can mean
  * something entirely different in the session's working directory. */
-function installed(name, cwd) {
+function installed(name, cwd, homes) {
   for (const [index, dir] of (process.env.PATH ?? "").split(delimiter).entries()) {
     const source = "path_entry:" + (index + 1);
     if (!isAbsolute(dir)) continue;
     try {
       const path = join(canonical(dir, source), name);
       const real = canonical(path, source);
-      if (local(join(dir, name), cwd) || local(path, cwd) || local(real, cwd)) continue;
+      if ([join(dir, name), path, real].some((spelling) => local(spelling, cwd, homes))) continue;
       if (!statSync(real).isFile()) continue;
       accessSync(real, constants.X_OK);
       // A multicall shim chooses its tool from the invoked name.
@@ -247,7 +258,7 @@ function boundFolder(cwd) {
       environmentPath(dir, "path_entry:" + (index + 1));
     }
     if (
-      !home || !isAbsolute(home) || cwd === "/" || canonical(".", "cwd_path") !== cwd ||
+      !home || !isAbsolute(home) || canonical(".", "cwd_path") !== cwd ||
       canonical(cwd, "cwd_path") !== cwd
     ) return false;
     // Node caches cwd(). A rename followed by a new folder at the
@@ -256,7 +267,7 @@ function boundFolder(cwd) {
     const approved = statSync(cwd, { bigint: true });
     if (actual.dev !== approved.dev || actual.ino !== approved.ino) return false;
     const resolved = canonical(home, "home_path");
-    return statSync(resolved).isDirectory() && resolved !== cwd && !resolved.startsWith(cwd + "/");
+    return statSync(resolved).isDirectory();
   } catch (error) {
     if (error instanceof InvalidPath) throw error;
     return false;
@@ -276,6 +287,22 @@ function checkFolder(cwd, type) {
   return false;
 }
 
+/** The user's own home comes from the supervisor. A launch wrapper can
+ * set HOME to a folder inside the project, which must not let the project
+ * supply Claude, or to one far from where the user's tools are.
+ *
+ * Return both spellings when home is a link, such as /home/me to a network
+ * mount. PATH usually names the link, so a session in /home would otherwise
+ * take the user's tools for the project's. */
+function userHomes(path) {
+  try {
+    return [path, canonical(path, "home_path")];
+  } catch {
+    // Unknown. The stricter rule for projects then applies everywhere.
+    return [];
+  }
+}
+
 /** Readiness ends before opening a Query. No prompt or launch policy
  * travels on this pipe, even for a Restart of a running conversation. */
 async function probe(c) {
@@ -283,15 +310,16 @@ async function probe(c) {
   try {
     const cwd = c.cwd;
     if (!boundFolder(cwd)) throw Error();
+    const homes = userHomes(c.home);
     reason = "npm";
-    const path = pathText(inspect(installed("npm", cwd), ["root", "-g"]), "npm_path").replace(/\r?\n$/, "");
+    const path = pathText(inspect(installed("npm", cwd, homes), ["root", "-g"]), "npm_path").replace(/\r?\n$/, "");
     if (!isAbsolute(path) || /[\x00-\x1f]/.test(path)) throw Error();
     reason = "sdk";
     const root = canonical(path, "npm_path");
-    if (local(path, cwd) || local(root, cwd)) throw Error();
+    if (local(path, cwd, homes) || local(root, cwd, homes)) throw Error();
     const { sdk, version } = await load(root);
     reason = "claude";
-    const cli = installed("claude", cwd);
+    const cli = installed("claude", cwd, homes);
     const cliVersion = installedVersion(cli);
     return { type: "ready", root, cli, cliVersion, node: process.versions.node, version, ...await lookup(sdk, c) };
   } catch (error) {

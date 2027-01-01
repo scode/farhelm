@@ -154,7 +154,7 @@ async fn claude_create_refuses_before_recording_a_session() {
         serde_json::from_slice(&std::fs::read(approved.join("request")).unwrap()).unwrap();
     assert_eq!(
         probe,
-        serde_json::json!({"v":2,"op":"probe","cwd":approved})
+        serde_json::json!({"v":2,"op":"probe","cwd":approved,"home":home.path()})
     );
 
     executable(
@@ -467,7 +467,10 @@ async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
         );
         let probe: serde_json::Value =
             serde_json::from_slice(&std::fs::read(state.path().join("request")).unwrap()).unwrap();
-        assert_eq!(probe, serde_json::json!({"v":2,"op":"probe","cwd":folder}));
+        assert_eq!(
+            probe,
+            serde_json::json!({"v":2,"op":"probe","cwd":folder,"home":state.path()})
+        );
     }
 }
 
@@ -478,6 +481,11 @@ async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
 /// when a surviving v1 session has already published its own adapter.
 /// Login files can advertise a terminal again. The probe must clear that
 /// setting before running the command, just as the launch shim does.
+///
+/// Run all of it in the user's home folder. The launcher falls back to
+/// home, so refusing it there broke a first launch (found in v0.49.0-rc.7).
+/// The adapter must be told which folder is home, since a wrapper can set
+/// `HOME` to another one.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[farhelm_testtrace::test]
 async fn claude_readiness_binds_the_wrapped_command() {
@@ -487,9 +495,6 @@ async fn claude_readiness_binds_the_wrapped_command() {
 
     let state = StateDir::new();
     let other = StateDir::new();
-    let home = other.path().canonicalize().unwrap().join("home");
-    let home_alias = other.path().join("alias");
-    std::os::unix::fs::symlink(&home, &home_alias).unwrap();
     let shell = executable(
         &state,
         "login",
@@ -520,7 +525,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
         state.path().join("farhelm"),
         SupervisorTimeouts::default(),
         SupervisorSeams {
-            user_home: Some(home_alias.clone()),
+            user_home: Some(state.path().into()),
             launch_shell: Some(shell.to_str().unwrap().into()),
             ..Default::default()
         },
@@ -550,21 +555,6 @@ async fn claude_readiness_binds_the_wrapped_command() {
     let reserved = ["{claude_adapter}".to_string()];
     let ambiguous = [reserved.to_vec(), plain.clone()].concat();
     let asset = state.path().join("integrations/claude/claude-v2.mjs");
-    // A dangling HOME must fail closed even for an otherwise valid
-    // launch. Restore the target to prove the same command can run.
-    assert!(home_alias.is_symlink() && !home_alias.try_exists().unwrap());
-    let error = sup
-        .prepare_claude(&plan, Some(true), authorized, wrapped.clone(), deadline())
-        .await
-        .expect_err("an unresolved home must prevent shell startup");
-    assert!(
-        error.contains("couldn't verify your home folder"),
-        "{error}"
-    );
-    assert!(!asset.try_exists().unwrap());
-    assert!(!calls.try_exists().unwrap());
-    std::fs::create_dir(&home).unwrap();
-    assert_eq!(home_alias.canonicalize().unwrap(), home);
 
     // Use a valid command throughout. Even an alias still pointing at
     // the project would give the shell a path that could be redirected.
@@ -574,16 +564,6 @@ async fn claude_readiness_binds_the_wrapped_command() {
     for (path, trust, reason) in [
         (cwd.as_path(), None, "couldn't verify folder trust"),
         (cwd.as_path(), Some(false), "requires folder trust"),
-        (
-            home.as_path(),
-            Some(true),
-            "your home folder or a folder above",
-        ),
-        (
-            home.parent().unwrap(),
-            Some(true),
-            "your home folder or a folder above",
-        ),
         (alias.as_path(), Some(true), "approved Claude"),
     ] {
         let mut refused = plan.clone();
@@ -647,7 +627,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
             serde_json::from_slice(&std::fs::read(cwd.join("request")).unwrap()).unwrap();
         assert_eq!(
             request,
-            serde_json::json!({"v":2,"op":"probe","cwd":plan.cwd})
+            serde_json::json!({"v":2,"op":"probe","cwd":plan.cwd,"home":state.path()})
         );
     }
     // Unlike a missing optional reporter, an unusable adapter must

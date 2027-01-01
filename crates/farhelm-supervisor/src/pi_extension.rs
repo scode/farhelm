@@ -68,8 +68,9 @@ pub(crate) const OMP_ASSET: VendorAsset = VendorAsset {
 };
 
 /// The agent host keeps the Node process alive across supervisor upgrades.
-/// Keep the file identity separate from the protocol version. Even a change
-/// that preserves the protocol needs a new file name (R-TA0BV).
+/// Keep the file identity separate from the protocol version. Once a tagged
+/// build has published these bytes, even a change that preserves the
+/// protocol needs a new file name (R-TA0BV).
 pub(crate) const CLAUDE_ADAPTER_V2: VendorAsset = VendorAsset {
     directory: "claude",
     file_name: "claude-v2.mjs",
@@ -446,8 +447,8 @@ mod tests {
     /// changed under its old name stops loading on every host that published
     /// the old bytes, silently, with no conversation capture and no Resume.
     /// That happened to Pi's `v1`. Spec: a change to an asset's bytes comes
-    /// with a new `file_name` and a new row here, never a new hash under an
-    /// old name.
+    /// with a new `file_name` and a new row here, never a new hash under a
+    /// name that a tagged build has already published.
     #[farhelm_testtrace::test]
     fn published_assets_are_pinned_to_their_names() {
         use sha2::{Digest as _, Sha256};
@@ -460,7 +461,7 @@ mod tests {
             (
                 "claude",
                 "claude-v2.mjs",
-                "b416bf31af1c1928cd02e1562c4877312b5b62d97e99b45242a16f5399fc8858",
+                "49869022ad3c26309270a9af3fbc967093df7909ad75e962408e58418367c981",
             ),
             (
                 "pi",
