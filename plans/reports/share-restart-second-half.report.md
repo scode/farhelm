@@ -90,3 +90,28 @@ recovery evidence with its outcome, preserved logging targets, improved timeout 
 comments. Two spec reviewers checked caf5315f. I linked both modules to the conversation capture contract and corrected
 the rule reference for keeping a published launch. A fresh reviewer verified those corrections and the additional rules
 they brought into scope at 235687a1. I skipped the user-facing text review because no in-app wording changed.
+
+### Landing
+
+This was the only plan in this landing. Since it started, main has gained only this plan's own report, so nothing could
+conflict with it.
+
+The PR landed exactly as delivered. I compared its changes before and after the rebase and they are identical. The spec
+reviews before delivery covered the whole change and the corrections that followed, so I didn't repeat them.
+
+I read the full change myself and compared the old and new steps for terminals and for chats, including what happens
+when the start fails, the new address can't be saved, or the session is deleted partway. The order of the steps, what
+gets undone, what gets ended and the error texts are the same as before. I found nothing to fix.
+
+One small leftover: the findings in the Replace effort brief still name two internal functions that this change removed
+(in the steps that start the new agent and end the old host). The plan reserves that brief for its review, so I left it.
+What the findings say about behavior is still right.
+
+Checks for the landing:
+
+- Formatting, whitespace, changelog, TODO, test delay, instruction and spec checks pass on the landed version. The two
+  instruction warnings and 378 spec warnings were there before.
+- I reused the Clippy and test runs in the report. By the report's account, only two lists of spec dependencies and one
+  rule reference in a code comment changed in the PR after the final runs. I read those edits, and none of them changes
+  code.
+- I ran no tests again, because the landed code is the code that was tested.
