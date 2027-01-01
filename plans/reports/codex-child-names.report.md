@@ -91,3 +91,60 @@ before Codex confirms the subagent and one proving that the hover isn't cut off.
 The whole-stack spec review was clean at the delivered revision. The rule changes are the ones you approved with the
 plan. I skipped the user-facing text review because the change adds no wording of Farhelm's own to the app. The hover
 only shows the agent's words.
+
+### Landing
+
+This was the only plan in the round and it came through the rebase without conflicts or changes. While it was being
+built, main gained a larger machine for the release tests (#7545), notes from your latest plan reviews (#7546, #7547,
+#7549) and a correction to the rule about what Farhelm may still send after an agent fails to start (#7548). During the
+landing it also gained three fixes: clearer guidance when a host changes during Uninstall (#7551), prompt history that
+survives a cancelled input-method edit (#7554) and the sleeping-host label beside Restart and Replace (#7555). Two
+planning changes landed then too (#7552, #7557).
+
+Two of these come close to this plan. #7548 edits the same rules file and #7554 edits the same part of the desktop app.
+I checked everything main gained against this plan, and so did an independent reader. None of it affects the subagent
+names or the hover.
+
+Because main had changed a rule in that file, I had the whole change reviewed again for spec compliance by two
+independent readers, one for naming and one for the hover. They found nothing to fix and no bugs. The fixes that landed
+afterwards change no rule this plan relies on. #7554 edits a file this plan also edits, but it only changes what happens
+when you cancel an input-method edit in the prompt. So I didn't repeat that review.
+
+I made one small addition to a test (#7550), which one of those readers suggested. The test checks that the hover stays
+away while a question you put away is still waiting, then comes back by itself. The first part could have passed just
+because the row had moved away from the pointer, so the test now also confirms that the row is still under it. I found
+no fault in the hover, and the app's code is unchanged. I checked this one myself, without another review.
+
+On Linux x86-64, with four test slots and no retries:
+
+- The desktop app's whole library suite, on the revision that landed: all 8,485 tests passed with no runtime skips (run
+  `f85053d4-0cf9-4caf-91f2-2b6118543880`, `cargo nextest run --locked -p farhelm-gui --lib`).
+- The supervisor's library suite, just before main gained the last three fixes: 3,423 of 3,424 tests passed with no
+  runtime skips (run `aef259dd-77f5-4898-8540-399f5fc2e771`, `cargo nextest run --locked -p farhelm-supervisor --lib`).
+  I reused this result, because nothing that changed afterwards touches that code.
+- Clippy on both changed crates with all targets, on the revision that landed. It gives seven warnings, all already on
+  main and none in a file this plan changes. CI's Clippy treats warnings as errors, so it still fails on main because of
+  them. The executor left them because they are outside this plan and the large types need a choice between changing the
+  code and allowing it. I agree, and its suggestion of one small cleanup PR still stands.
+
+The one failure is `github_checkout_dispatch_paths_preserve_authority_and_require_configuration`, which this plan
+doesn't touch. `FLAKES.md` has had it since 2026-12-26 with the same message and a known cause: a stand-in program in
+the test exits before Farhelm looks at it. Run alone four more times, it failed twice (runs
+`30c3816a-238d-4d52-af14-9143e023d16a` and `fb787a75-1ffc-4f9f-a72d-f0d950dffd7f`) and passed twice (runs
+`208471e1-9cbe-4b65-ad8f-9360b5112550` and `92174a1a-6ee9-4a4e-a3b0-0162ebc5ee3a`). It is still open, because fixing it
+is separate work from this plan. `TODO.md` already has an entry for it, with a fix that worked when tried, so it needs
+no new follow-up.
+
+My first two versions of the added check expected too much. The first assumed the row doesn't move at all when you put a
+question away, but it shifts by a few pixels (run `4bccf6f5-6c97-428c-ba26-1a7740b390f0`). The second assumed the row
+also stays under the pointer while the pane is dimmed because its host is unavailable. The prompt box is hidden then, so
+the row drops out from under the pointer (run `46b4a9b2-45ab-401b-87e3-151df85b3768`). Both were mistakes in my check,
+not in the app. The hover still comes back when the pane does, and the test covers that. The check now covers only the
+question you put away, and only asks that the row is still under the pointer. It passed in the desktop suite above.
+
+`cargo fmt --check`, the test delay check, the changelog format check, `python3 -B scripts/spec-for check`,
+`python3 -B scripts/todo-picker.py check`, `python3 scripts/check-agents-md.py` and `dprint check` on the changed
+Markdown all passed.
+
+I skipped the screenshot comparison, since no screenshot scene shows subagent rows, and real Codex and Claude sessions,
+which the plan rules out. I didn't repeat the user-facing text review, since the landing changed no wording in the app.
