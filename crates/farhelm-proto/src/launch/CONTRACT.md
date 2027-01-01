@@ -270,7 +270,7 @@ message. Later sessions can load the project's settings. Leave explicit saved ch
 Codex's settings.
 
 For Claude (Farhelm), the stored choice alone cannot authorize a start. Keep the approved canonical folder through
-dispatch and refuse a changed target, home or its ancestors before running project code.
+dispatch and refuse a changed target before running project code.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::claude_admission_rechecks_both_switches,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::claude_readiness_binds_the_wrapped_command,

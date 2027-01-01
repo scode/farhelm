@@ -5345,7 +5345,7 @@ fn every_trust_switch_says_which_launches_it_covers(cx: &mut TestAppContext) {
             TrustAgent::Claude => &[
                 "These rules cover terminal Claude Code only. The switch applies to agent launches",
                 "Claude (Farhelm) can't ask about folder trust, so it requires this switch on every start",
-                "That includes Restart, Replace, and sessions an agent asks to start. An agent whose requests are approved automatically can choose any eligible folder without asking you.",
+                "That includes Restart, Replace, and sessions an agent asks to start. An agent whose requests are approved automatically can choose any folder without asking you.",
                 "Claude (Farhelm) runs only on local and SSH hosts, outside sandboxes and containers.",
             ],
             TrustAgent::Codex | TrustAgent::Muse | TrustAgent::Pi | TrustAgent::Antigravity => &[],

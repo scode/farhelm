@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -23,7 +23,7 @@ import { randomUUID } from "node:crypto";
 export function getSessionInfo() {}
 export function query({ prompt, options }) {
   const session_id = options.sessionId;
-  const record = (data) => appendFileSync("calls", JSON.stringify(data) + "\\n");
+  const record = (data) => appendFileSync(settings.log ?? "calls", JSON.stringify(data) + "\\n");
   let reads = 0;
   let release;
   record("query");
@@ -141,6 +141,94 @@ async function open(t, settings = {}) {
   const catalog = await next("catalog");
   const calls = async () => (await readFile(join(cwd, "calls"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
   return { send, next, session, catalog, calls };
+}
+
+/** The launcher falls back to home, where most people also keep npm's
+ * global packages and Claude itself. v1 took both the folder and those
+ * tools for the project's and refused. A session there must run the
+ * installed tools, yet still pass over a copy in the folder's own
+ * node_modules even when PATH lists it first. Go on to open the Query
+ * with what readiness returned, since the live process checks again.
+ *
+ * Every case runs with a wrapper's HOME that isn't the user's. It must not
+ * hide the user's tools at home, and a project that holds the wrapper's
+ * HOME must not get to supply its own Claude. A home can also be a link
+ * that leads out of the folder above it. */
+for (const place of ["home", "the folder above home", "the folder above a linked home", "the root folder", "a project holding HOME"]) {
+  test(`in ${place} only installed tools run`, timeout, async (t) => {
+    const base = await realpath(await mkdtemp(join(tmpdir(), "claude-v2-home-")));
+    const children = [];
+    t.after(async () => {
+      for (const { child, closed } of children) {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        await closed;
+      }
+      await rm(base, { recursive: true, force: true });
+    });
+    const home = join(base, "user");
+    const project = join(base, "project");
+    const links = join(base, "links");
+    const cwd = {
+      home,
+      "the folder above home": base,
+      "the folder above a linked home": links,
+      "the root folder": "/",
+    }[place] ?? project;
+    const userHome = cwd === links ? join(links, "user") : home;
+    const wrapperHome = join(cwd === project ? project : base, "wrapper");
+    await mkdir(wrapperHome, { recursive: true });
+    const global = join(home, ".npm-global/lib/node_modules");
+    const sdk = join(global, "@anthropic-ai/claude-agent-sdk");
+    await mkdir(sdk, { recursive: true });
+    await writeFile(join(sdk, "package.json"),
+      JSON.stringify({ name: "@anthropic-ai/claude-agent-sdk", version: "0.3.358", exports: { ".": { default: "./sdk.mjs" } } }));
+    // The fake logs to its working folder by default, which can't be written here for "/".
+    const config = JSON.stringify({ commands: [builtin], log: join(base, "calls") });
+    await writeFile(join(sdk, "sdk.mjs"), `const settings = ${config};\n${peer}`);
+    // ~/.local/bin/claude is normally a link into a folder of versions.
+    const bin = join(home, ".local/bin");
+    const installed = join(home, ".local/share/claude/2.1.354");
+    await mkdir(bin, { recursive: true });
+    await mkdir(links);
+    await symlink(home, join(links, "user"));
+    await mkdir(dirname(installed), { recursive: true });
+    await writeFile(installed, "#!/bin/sh\necho 2.1.354\n", { mode: 0o700 });
+    await symlink(installed, join(bin, "claude"));
+    await writeFile(join(bin, "npm"), '#!/bin/sh\necho "$GLOBAL"\n', { mode: 0o700 });
+    // Nothing may be written to the real root, so only the other places
+    // get a project copy to pass over.
+    const copies = join(cwd, "node_modules");
+    const decoys = [join(copies, ".bin"), ...(cwd === project ? [join(project, "bin")] : [])];
+    if (cwd !== "/") {
+      for (const dir of decoys) {
+        await mkdir(dir, { recursive: true });
+        for (const name of ["npm", "claude"]) {
+          await writeFile(join(dir, name), "#!/bin/sh\nexit 44\n", { mode: 0o700 });
+        }
+      }
+    }
+    const start = (root = global) => {
+      const env = { HOME: wrapperHome, PATH: [...decoys, join(userHome, ".local/bin")].join(":"), GLOBAL: root };
+      const child = spawn(process.execPath, [adapter], { cwd, env });
+      children.push({ child, closed: once(child, "close") });
+      const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+      return async (op, fields) => {
+        child.stdin.write(JSON.stringify({ v: 2, op, cwd, ...fields }) + "\n");
+        return JSON.parse((await lines.next()).value);
+      };
+    };
+    const ready = await start()("probe", { home: userHome });
+    assert.deepEqual(ready, {
+      v: 2, type: "ready", root: global, cli: join(bin, "claude"), cliVersion: "2.1.354",
+      node: process.versions.node, version: "0.3.358",
+    });
+    const live = start();
+    assert.deepEqual(await live("load", { root: ready.root }), { v: 2, type: "loaded", version: "0.3.358" });
+    assert.equal((await live("open", { session: randomUUID(), cli: ready.cli, mode: "auto" })).type, "catalog");
+    if (cwd !== "/") {
+      assert.deepEqual(await start(copies)("probe", { home: userHome }), { v: 2, type: "unavailable", reason: "sdk" });
+    }
+  });
 }
 
 const summary = { detail: "summary" };

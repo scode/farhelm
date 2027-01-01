@@ -727,7 +727,8 @@ pub(crate) mod tests {
     }
 
     /// The initial checkpoint has no journal entry to cross-check.
-    /// Neither path may point into the project on adoption.
+    /// Neither path may point into a `node_modules` in the session's folder
+    /// or a parent on adoption.
     #[farhelm_testtrace::test]
     fn adoption_checks_installation_before_load() {
         let mut core = launch_core(None, false);
@@ -742,6 +743,25 @@ pub(crate) mod tests {
             changed.driver[field] = format!("{}/node_modules/tool", saved.plan.cwd).into();
             let mut driver = Query::restore(changed.driver.clone()).unwrap();
             assert!(driver.restore_prompts(&mut changed).is_err(), "{field}");
+        }
+    }
+
+    /// A session in home or above it runs tools installed below its own
+    /// folder. A supervisor update must take such a session over. Refusing
+    /// those paths here would strand an agent that started normally.
+    #[farhelm_testtrace::test]
+    fn adoption_accepts_tools_below_home() {
+        for cwd in ["/home/user", "/home", "/"] {
+            let mut core = launch_core(None, false);
+            let mut saved =
+                checkpoint::decode(&checkpoint::encode(core.checkpoint_body())).unwrap();
+            saved.plan.cwd = cwd.into();
+            saved.driver["cli"] = "/home/user/.local/bin/claude".into();
+            saved.driver["npm_root"] = "/home/user/.npm-global/lib/node_modules".into();
+            Query::restore(saved.driver.clone())
+                .unwrap()
+                .restore_prompts(&mut saved)
+                .unwrap_or_else(|error| panic!("{cwd}: {error}"));
         }
     }
 

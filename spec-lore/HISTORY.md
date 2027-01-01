@@ -7,6 +7,14 @@ removing a cited rule; nothing here is a current rule.
 The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
 where a later entry describes one of those decisions at more length, it repeats the date.
 
+## Claude (Farhelm) in the home folder
+
+- 2026-12-31 (R-83Q6H, R-A6JEC) The maintainer chose to let Claude (Farhelm) start in home and the folders above it. The
+  `claude-conversation` plan had carried over the exception for terminal Claude's trust edit, which a mode that cannot
+  ask about trust turned into a refusal. That exception keeps a saved trust entry from covering everything below home
+  (R-40REP). Claude (Farhelm) saves none, still needs the trust switch, and the launcher falls back to home. This
+  replaces the home exclusion in the 2026-12-30 decision below.
+
 ## Credential delivery reports in Settings
 
 - 2026-12-31 (R-4G1V6, R-JTP60, R-GS2BM) An empty replacement could look like a successful retry because it cleared the

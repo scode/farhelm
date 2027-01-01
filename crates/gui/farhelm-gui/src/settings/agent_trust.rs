@@ -305,7 +305,7 @@ impl TrustAgent {
             ),
             TrustAgent::Codex => Some(crate::harness::CODEX_TRUST_WARNING),
             TrustAgent::Claude => Some(
-                "Claude (Farhelm) can't ask about folder trust, so it requires this switch on every start, even for folders Claude already trusts. That includes Restart, Replace, and sessions an agent asks to start. An agent whose requests are approved automatically can choose any eligible folder without asking you. Claude (Farhelm) runs only on local and SSH hosts, outside sandboxes and containers. Your home folder and its parents are excluded. Farhelm leaves Claude's settings file alone for these sessions. Project hooks, commands, and servers may run without asking.",
+                "Claude (Farhelm) can't ask about folder trust, so it requires this switch on every start, even for folders Claude already trusts. That includes Restart, Replace, and sessions an agent asks to start. An agent whose requests are approved automatically can choose any folder without asking you. Claude (Farhelm) runs only on local and SSH hosts, outside sandboxes and containers. Farhelm leaves Claude's settings file alone for these sessions. Project hooks, commands, and servers may run without asking.",
             ),
             TrustAgent::Muse | TrustAgent::Pi => None,
         }

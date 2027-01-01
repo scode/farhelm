@@ -25,9 +25,16 @@ const NPM: &str =
 /// already has its installation paths and wire version.
 /// Keep launch input, policy and instructions off the readiness pipe.
 /// The caller supplies the terminating newline.
-pub(super) fn request(plan: &LaunchPlan) -> Result<String, &'static str> {
+///
+/// `home` is the user's home as the supervisor knows it. The adapter needs
+/// it to tell a user's own tools from a project's, and the `HOME` a wrapper
+/// gives it can't be relied on for that. Leave out one it couldn't use.
+pub(super) fn request(plan: &LaunchPlan, home: Option<&Path>) -> Result<String, &'static str> {
     setup::check_target(plan)?;
     let mut value = serde_json::json!({"v":wire::VERSION,"op":"probe","cwd":plan.cwd});
+    if let Some(home) = home.filter(|p| p.is_absolute()).and_then(Path::to_str) {
+        value["home"] = home.into();
+    }
     if let Some(session) = &plan.conversation {
         value["resume"] = session.as_str().into();
     }
@@ -63,10 +70,17 @@ pub(crate) struct Installation {
 /// Before the first write, the checkpoint alone supplies the paths
 /// for Load and Open. Require the same spelling readiness accepted,
 /// without consulting the current filesystem on adoption.
+///
+/// This is the part of the adapter's rule that holds in any folder. The
+/// adapter also passes over other tools inside an ordinary project, but
+/// accepts them in home or above, where the user's own are installed. The
+/// checkpoint doesn't record home, so adoption can't repeat that part
+/// (R-A6JEC).
 pub(super) fn valid_path(cwd: &str, path: &str) -> bool {
     let cwd = Path::new(cwd);
     let p = Path::new(path);
-    // An ancestor's node_modules can supply project dependencies too.
+    // The folder's own node_modules and an ancestor's can both supply
+    // project dependencies.
     p.is_absolute()
         && path.len() <= 4096
         && !path.chars().any(char::is_control)
@@ -74,10 +88,8 @@ pub(super) fn valid_path(cwd: &str, path: &str) -> bool {
             .split('/')
             .skip(1)
             .any(|s| matches!(s, "" | "." | ".."))
-        && !p.starts_with(cwd)
         && !cwd
             .ancestors()
-            .skip(1)
             .any(|dir| p.starts_with(dir.join("node_modules")))
 }
 
@@ -87,11 +99,12 @@ pub(super) fn valid_path(cwd: &str, path: &str) -> bool {
 pub(crate) async fn inspect(
     shell: std::process::Command,
     plan: &LaunchPlan,
+    home: Option<&Path>,
     bin_dir: &Path,
     argv: &[String],
     deadline: Instant,
 ) -> Result<Installation, String> {
-    let mut line = request(plan)?;
+    let mut line = request(plan, home)?;
     line.push('\n');
     let mut command = probe::command(shell, &plan.cwd, bin_dir, argv).ok_or(INVALID)?;
     if Instant::now() >= deadline {
@@ -252,6 +265,7 @@ mod tests {
             let result = inspect(
                 shell,
                 &plan,
+                None,
                 dir.path(),
                 &argv,
                 Instant::now() + Duration::from_secs(5),
@@ -259,7 +273,7 @@ mod tests {
             .await;
             assert_eq!(
                 std::fs::read_to_string(cwd.join("requests")).unwrap(),
-                format!("{}\n", request(&plan).unwrap())
+                format!("{}\n", request(&plan, None).unwrap())
             );
             std::fs::remove_file(cwd.join("requests")).unwrap();
             if accepted {
@@ -305,7 +319,7 @@ mod tests {
             let deadline = Instant::now() + Duration::from_secs(1);
             let result = timeout_at(
                 deadline + Duration::from_secs(3),
-                inspect(shell, &plan, dir.path(), &argv, deadline),
+                inspect(shell, &plan, None, dir.path(), &argv, deadline),
             )
             .await;
             let pid: i32 = std::fs::read_to_string(dir.path().join("leader"))
@@ -319,7 +333,7 @@ mod tests {
             } else {
                 assert_eq!(
                     std::fs::read_to_string(requests).unwrap(),
-                    format!("{}\n", request(&plan).unwrap())
+                    format!("{}\n", request(&plan, None).unwrap())
                 );
             }
             assert_eq!(
@@ -354,16 +368,25 @@ mod tests {
             root: "/global".into(),
         };
         assert_eq!(
-            request(&plan).unwrap(),
+            request(&plan, None).unwrap(),
             json!({"v":2,"op":"probe","cwd":plan.cwd}).to_string()
         );
+        for (home, sent) in [("/home/user", Some("/home/user")), ("relative", None)] {
+            let sent_request: serde_json::Value =
+                serde_json::from_str(&request(&plan, Some(Path::new(home))).unwrap()).unwrap();
+            assert_eq!(
+                sent_request.get("home").and_then(|v| v.as_str()),
+                sent,
+                "{home}"
+            );
+        }
         assert_eq!(check(&plan, &line(&reply)).unwrap(), expected);
         let id = "fe5fd204-e759-400a-a199-2885efa28917";
         plan.conversation = Some(id.into());
-        assert!(request(&plan).is_err());
+        assert!(request(&plan, None).is_err());
         plan.restart = true;
         assert_eq!(
-            request(&plan).unwrap(),
+            request(&plan, None).unwrap(),
             json!({"v":2,"op":"probe","cwd":plan.cwd,"resume":id}).to_string()
         );
         assert!(check(&plan, &line(&reply)).is_err());
@@ -378,7 +401,11 @@ mod tests {
             ("version", "0.3.353", setup::SDK),
             ("root", "/home/user/project/node_modules", INVALID),
             ("root", "/home/user/node_modules", INVALID),
-            ("cli", "/home/user/project/bin/claude", INVALID),
+            (
+                "cli",
+                "/home/user/project/node_modules/.bin/claude",
+                INVALID,
+            ),
             ("cli", "/home/user/node_modules/.bin/claude", INVALID),
             ("cli", "/bin/../claude", INVALID),
             ("session", "different", setup::HISTORY),

@@ -348,19 +348,17 @@ async function fixture(t, prepare) {
 
 // A remapped home or working folder must stop both processes before
 // SDK import. The fake package exits with a distinct code on import.
-for (const change of ["home", "ancestor", "missing", "relative", "other folder"]) {
+for (const change of ["missing", "relative", "dangling", "other folder"]) {
   for (const op of ["probe", "load"]) {
     test(`${op} refuses ${change} before SDK import`, { timeout: 5000 }, async (t) => {
       const f = await fixture(t, async (root, cwd) => {
         await writeFile(join(root, "@anthropic-ai/claude-agent-sdk/sdk.mjs"), "process.exit(43)");
-        const alias = join(root, "home");
-        const target = change === "ancestor" ? join(cwd, "child") : cwd;
-        if (change === "ancestor") await mkdir(target);
-        await symlink(target, alias);
-        assert.equal(await realpath(alias), target);
         if (change === "missing") return { HOME: undefined };
         if (change === "relative") return { HOME: "../global" };
-        return { HOME: change === "other folder" ? join(cwd, "..") : alias };
+        if (change === "other folder") return { HOME: join(cwd, "..") };
+        const alias = join(root, "home");
+        await symlink(join(root, "gone"), alias);
+        return { HOME: alias };
       });
       const cwd = change === "other folder" ? f.root : f.cwd;
       f.send(op, { cwd, root: f.root });
@@ -384,8 +382,8 @@ test("open rechecks the home alias", { timeout: 5000 }, async (t) => {
   f.send("load", { root: f.root, cwd: f.cwd });
   assert.equal((await f.next()).type, "loaded");
   await unlink(alias);
-  await symlink(f.cwd, alias);
-  assert.equal(await realpath(alias), f.cwd);
+  await symlink(join(f.root, "gone"), alias);
+  await assert.rejects(realpath(alias), { code: "ENOENT" });
   await expectFolderRefusal(f, f.cwd);
 });
 

@@ -2101,24 +2101,14 @@ impl Supervisor {
 
     /// Check the approved path itself before entering it for shell startup.
     /// The caller must supply this start's trust decision. A terminal Claude
-    /// trust entry, even one for the exact home folder, has no bearing here.
-    async fn check_claude_folder(
-        &self,
-        cwd: &str,
-        trusted: Option<bool>,
-    ) -> Result<(), &'static str> {
-        const HOME: &str = "Farhelm couldn't verify your home folder on the session host.";
+    /// trust entry has no bearing here.
+    ///
+    /// Any folder will do, home included. Terminal Claude's automatic trust
+    /// skips home because it writes an entry that Claude extends to every
+    /// folder below (R-40REP). A start here writes none.
+    async fn check_claude_folder(cwd: &str, trusted: Option<bool>) -> Result<(), &'static str> {
         const FOLDER: &str = "Farhelm couldn't verify the approved Claude (Farhelm) folder.";
         Self::require_claude_trust(trusted)?;
-        let home = self
-            .user_home
-            .as_deref()
-            .filter(|p| p.is_absolute())
-            .ok_or(HOME)?;
-        let home = tokio::fs::canonicalize(home).await.map_err(|_| HOME)?;
-        if !tokio::fs::metadata(&home).await.map_err(|_| HOME)?.is_dir() {
-            return Err(HOME);
-        }
         let folder = tokio::fs::canonicalize(cwd).await.map_err(|_| FOLDER)?;
         if folder.to_str() != Some(cwd)
             || !tokio::fs::metadata(&folder)
@@ -2127,9 +2117,6 @@ impl Supervisor {
                 .is_dir()
         {
             return Err(FOLDER);
-        }
-        if home.starts_with(&folder) {
-            return Err("Claude (Farhelm) can't start in your home folder or a folder above it.");
         }
         Ok(())
     }
@@ -2171,7 +2158,7 @@ impl Supervisor {
         if argv != farhelm_proto::launch::claude_adapter_command(prefix).map_err(|_| COMMAND)? {
             return Err(COMMAND.into());
         }
-        tokio::time::timeout_at(deadline, self.check_claude_folder(&plan.cwd, trusted))
+        tokio::time::timeout_at(deadline, Self::check_claude_folder(&plan.cwd, trusted))
             .await
             .map_err(|_| "Checking the Claude (Farhelm) folder timed out.")??;
         let path = materialize_asset(&self.state_dir, &CLAUDE_ADAPTER_V2)
@@ -2199,6 +2186,7 @@ impl Supervisor {
         let installation = crate::direct_agent::claude::probe::inspect(
             self.probe_shell(&plan.cwd).await,
             plan,
+            self.user_home.as_deref(),
             self.session_bin_dir(),
             command,
             deadline,

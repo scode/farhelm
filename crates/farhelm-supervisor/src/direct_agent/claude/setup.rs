@@ -11,7 +11,7 @@ use serde_json::Value;
 
 pub(super) const SDK: &str =
     "Install Claude Agent SDK 0.3.354 or later globally with npm on the session host.";
-pub(super) const FOLDER: &str = "Claude couldn't verify the folder on the session host. Check that HOME points to an existing folder and that any wrapper keeps the selected folder. Choose a folder other than your home or a folder above it.";
+pub(super) const FOLDER: &str = "Claude couldn't verify the folder on the session host. Check that HOME points to an existing folder and that any wrapper keeps the selected folder.";
 pub(super) const CLI: &str =
     "Install or update Claude Code to 2.1.354 or later on the session host.";
 /// Opening the Query and checking auto share this budget.
