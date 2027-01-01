@@ -59,3 +59,44 @@ Opus high prompted the conditional wording after a save, edit and Discard covera
 stack was reviewed, then verified via delta reviews. Retry advice now has a stable identifier per host, so tunnel
 changes don't move it to a different identifier. Gemini 4 Neon high prompted one wording fix to give the live warning
 direct instructions. All required findings are resolved.
+
+### Landing
+
+This landed together with [#7568](https://github.com/scode/farhelm/pull/7568/changes), which makes sure you see a failed
+delivery before Settings closes, and with the plan that lets an agent replace another session
+([#7558](https://github.com/scode/farhelm/pull/7558/changes),
+[#7560](https://github.com/scode/farhelm/pull/7560/changes),
+[#7563](https://github.com/scode/farhelm/pull/7563/changes)). The report suggests finishing the Settings plan before
+planning more credential changes. That plan is now on main too.
+
+The two credential plans fit together. Settings keeps what happened during your save, and Host settings follows the
+host. After a successful **Retry**, Host settings drops its warning while an open Settings window still shows the
+report. Both tell you to use **Retry** in the host's menu. They share one release note, which reads well with both
+changes.
+
+Main had already refreshed the eight old screenshots that the report says this plan picked up, with the same pictures.
+So this PR now only changes the two that show its own new text.
+
+The rebase needed no decisions. An independent reader checked the rebased change against the specs and for bugs, and
+found nothing to fix. The review before delivery covered the whole change, so one reader was enough this time. The
+reader comparing the three plans noticed that this one also fixes an item in the review queue: no message said how to
+send credentials again. I removed that item in #7569 so nobody plans it again, and shortened three others that it partly
+fixes. I also removed a misleading rule reference from a code comment. There are no new leftovers.
+
+These checks cover all three plans together, on Linux x86-64 with four test slots and no retries.
+
+- All 17,579 tests of the workspace except the desktop wrapper passed (run `8b720672-0a62-49c2-a3ee-adb67955cf8f`). That
+  was just before the last corrections, which changed only comments, spec text, review queue items that the credential
+  plans fix and the ten screenshot references. One case skipped itself, because it needs zsh and the test machine has
+  none.
+- The screenshot comparison first failed on exactly the ten Settings pictures that the agent replace plan changed (run
+  `ab9082d6-aefb-4518-9998-6573c667641d`). After the update, all 920 pictures match (run
+  `1c3743a7-38a0-446f-9cab-54e46e379470`).
+- Clippy passes on the combined code for every crate, the desktop wrapper included, with warnings as errors.
+
+`cargo fmt --check`, the test delay check, the changelog format check, `python3 -B scripts/spec-for check`,
+`python3 -B scripts/todo-picker.py check`, `python3 scripts/check-agents-md.py` and `dprint check` on the changed
+Markdown all passed.
+
+I skipped sessions with real agents, which need your go-ahead. I didn't repeat the user-facing text review. The landing
+changed no wording in the app, only what agents read from the command line in the agent replace plan.
