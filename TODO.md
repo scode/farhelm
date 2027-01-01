@@ -90,6 +90,12 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Near term
 
+- **Reassess how the opt-in local Claude Podman integration test runs.** `scripts/claude-host-proof/run.py --driver`
+  runs the real pinned Claude Agent SDK and CLI against a local mock Messages server in rootless Podman without spending
+  paid turns, yet `.agents/validation.md` marks it opt-in. Reassess why this test exists in a state where the maintainer
+  isn't aware of it, agents won't run it, and CI doesn't run it automatically — decide whether to wire it into automatic
+  or regular validation, merge it into an existing suite, or drop it. From plan `context-after-compact`.
+
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to
   create a host with the YOLO allow setting turned on immediately on creation. This does not bypass the approval shown
   to the user for the creation. It only lets that approval and that creation have the YOLO flag set from day one.
