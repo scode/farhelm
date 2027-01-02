@@ -103,7 +103,7 @@ fn declared_launch(
         }
         GrokBuild => {
             redirect("GROK_HOME", grok_home)?;
-            ("grok --no-leader", "--resume")
+            ("grok", "--resume")
         }
         Goose => ("env GOOSE_MODE=auto goose session", "--resume --session-id"),
         Pi => ("pi --thinking low", "--session"),
@@ -161,16 +161,18 @@ enum Marker {
     NonEmpty,
 }
 
-/// Expect zero arguments for the persistent-hook agents and on Goose resume (R-Y307A).
-/// A literal marker passed through would count as one. For the other agents the hook report proves the arguments
-/// actually work, including OMP's extension where there is no marker file.
+/// Expect zero arguments for Antigravity, whose hooks are in a file, and on Goose resume (R-Y307A). Grok's hooks are
+/// in a file too, but it gets `--no-leader`, without which Farhelm ignores its reports and Restart never appears. The
+/// command here never names that option: the shell takes it from `{farhelm_args}` and forwards it to Grok as `"$@"`, so
+/// the case fails if Farhelm stops supplying it. A literal marker passed through would count as one. For the other agents the hook report proves the arguments actually work, including OMP's extension where
+/// there is no marker file.
 #[warn(clippy::wildcard_enum_match_arm)]
 fn marker(kind: LaunchHarness, resumed: bool) -> Marker {
     use LaunchHarness::*;
     match kind {
-        Antigravity | GrokBuild => Marker::Empty,
+        Antigravity => Marker::Empty,
         Goose if resumed => Marker::Empty,
-        Claude | Codex | Muse | Pi | Goose => Marker::NonEmpty,
+        Claude | Codex | GrokBuild | Muse | Pi | Goose => Marker::NonEmpty,
         Omp => Marker::None,
         AntigravityAcp | ClaudeDirect | CodexDirect | Cursor | Grok | OpenCode | Custom | Bash
         | Zsh => {
@@ -262,10 +264,9 @@ fn commands_validate_and_keep_their_launch_constraints() {
                 }
                 GrokBuild => {
                     let assignment = format!("GROK_HOME={}", mirror.display());
-                    assert!(
-                        argv.windows(4)
-                            .any(|w| w == ["env", &assignment, "grok", "--no-leader"])
-                    );
+                    assert!(argv.windows(3).any(|w| w == ["env", &assignment, "grok"]));
+                    // Supplying it here would hide whether Farhelm does.
+                    assert!(!argv.iter().any(|word| word == "--no-leader"));
                 }
                 Antigravity => {
                     assert!(argv.contains(&format!("HOME={}", mirror.display())));

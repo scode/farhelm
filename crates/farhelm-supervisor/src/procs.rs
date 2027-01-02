@@ -3584,6 +3584,15 @@ mod tests {
     fn grok_build_requires_both_option_sets_on_their_own_processes() {
         let chain = grok_build_chain();
         grok_corridor(&chain, true).expect("the unmodified chain qualifies");
+        // A script that passes its own flag and Farhelm's arguments on to
+        // Grok gives it two. That must keep reporting after an update.
+        let mut repeated = chain.clone();
+        repeated[4] = corridor_link(
+            12,
+            "/opt/grok",
+            &["grok", "--no-leader", "--resume", "id", "--no-leader"],
+        );
+        grok_corridor(&repeated, true).expect("the same flag twice is no weaker");
         for index in 2..=4 {
             let mut missing = chain.clone();
             missing[index].argv = None;
@@ -3600,6 +3609,7 @@ mod tests {
             vec!["grok", "--", "--no-leader"],
             vec!["grok", "--no-leader=false"],
             vec!["grok", "--no-leader", "--leader"],
+            vec!["grok", "--no-leader", "--no-leader=false"],
             vec!["wrapper", "--no-leader"],
         ] {
             let mut wrong = chain.clone();

@@ -1829,7 +1829,7 @@ async fn a_completed_old_grok_checkout_replays_without_another_launch() {
     .unwrap();
     let executable = stack.fake.grok_program();
     request["command"] = json!({
-        "command": format!("{} --no-leader {{farhelm_args}}", shell_words::quote(path_text(&executable))),
+        "command": format!("{} {{farhelm_args}}", shell_words::quote(path_text(&executable))),
         "agent": "grok-build", "yolo": false,
     });
     let (status, body) = post(

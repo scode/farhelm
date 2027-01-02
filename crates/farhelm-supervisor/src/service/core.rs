@@ -3656,8 +3656,11 @@ type FarhelmArgsExpansion = (
 /// whether the launch is HOOKED.
 ///
 /// For a terminal launch the integration supplies `{farhelm_args}`, or
-/// the declared harness does when there is no integration. The only
-/// command check for this expansion is a conflicting hook flag (R-ESR6G).
+/// the declared harness does when there is no integration. The command is
+/// checked only for a user's own option that decides one of those arguments
+/// (Claude's `--settings`, R-ESR6G; Grok's backend options, R-SJG9F).
+/// `declared_command` is the source text of a command the user wrote, for
+/// the integrations that treat it differently from one the helm composed.
 /// Validation requires one slot on an agent launch or a
 /// command declaring an agent, and none on a plain command. A legacy
 /// session goes through [`legacy_hook_injection`], unchanged from before
@@ -3679,6 +3682,7 @@ fn with_farhelm_args_using(
     extra_instructions: Option<&str>,
     generation: i64,
     overrides: &crate::agent_kind::ConfigOverrides,
+    declared_command: Option<&str>,
 ) -> FarhelmArgsExpansion {
     let policy = crate::agent_kind::HookPolicy {
         hooks,
@@ -3691,6 +3695,7 @@ fn with_farhelm_args_using(
         extra_instructions,
         generation,
         overrides,
+        declared_command,
     };
     let FarhelmArgsMode::Expand(phase, harness) = mode else {
         let (argv, hooked, skipped) = legacy_hook_injection(argv, snapshot, &policy);
@@ -3807,6 +3812,7 @@ fn with_hook_argv_using(
         extra_instructions: None,
         generation: 1,
         overrides: &crate::agent_kind::ConfigOverrides::NONE,
+        declared_command: None,
     };
     let (argv, hooked, _skipped) = legacy_hook_injection(argv, snapshot, &policy);
     (argv, hooked)
@@ -17208,6 +17214,7 @@ impl Supervisor {
         extra_instructions: Option<&str>,
         generation: i64,
         overrides: &crate::agent_kind::ConfigOverrides,
+        declared_command: Option<&str>,
     ) -> FarhelmArgsExpansion {
         with_farhelm_args_using(
             argv,
@@ -17223,6 +17230,7 @@ impl Supervisor {
             extra_instructions,
             generation,
             overrides,
+            declared_command,
         )
     }
 
@@ -17390,6 +17398,10 @@ impl Supervisor {
             extra_instructions,
             generation,
             &config_overrides,
+            match shell_source {
+                Some(ShellSource::Command(source)) => Some(source),
+                Some(ShellSource::Agent(_)) | None => None,
+            },
         );
         // The message is literal user data, including whole arguments that
         // resemble {cwd} or {farhelm_args}. Append it only after both fills;
@@ -31102,6 +31114,7 @@ exit 1
                 None,
                 0,
                 &crate::agent_kind::ConfigOverrides::NONE,
+                None,
             );
             assert!(hooked, "fixture: the {agent} launch must be hooked");
             (argv, env)
@@ -36236,6 +36249,7 @@ exit 1
                     extra_instructions: None,
                     generation: 1,
                     overrides: &crate::agent_kind::ConfigOverrides::NONE,
+                    declared_command: None,
                 },
             )
             .expect("the test supplies its hook destination")
@@ -36288,6 +36302,7 @@ exit 1
                 None,
                 1,
                 &crate::agent_kind::ConfigOverrides::NONE,
+                None,
             )
             .3
         };
@@ -36469,6 +36484,10 @@ exit 1
     ///   which is what switches off the reporter the conversation stored;
     /// - Pi gets its extension plus the instructions pointer, and drops the
     ///   pointer under `FARHELM_AGENT_INSTRUCTIONS=off`;
+    /// - Grok gets nothing for a launch the helm composed or a slot after
+    ///   Grok's bare `--`, and `--no-leader`
+    ///   for a declared command, whatever the hook and instruction settings,
+    ///   unless that command picks a backend itself. It is never hooked by it;
     /// - OpenCode always gets `--standalone` without a reporter, while
     ///   other generic launches and registered custom agents get nothing.
     ///
@@ -36518,6 +36537,7 @@ exit 1
                 None,
                 1,
                 &crate::agent_kind::ConfigOverrides::NONE,
+                None,
             );
             (argv, env, hooked)
         };
@@ -36587,6 +36607,7 @@ exit 1
                 None,
                 3,
                 &crate::agent_kind::ConfigOverrides::NONE,
+                None,
             )
         };
         for phase in [LaunchPhase::Start, LaunchPhase::Resume] {
@@ -36633,6 +36654,80 @@ exit 1
                     "neither the opt-out nor the unreachable path notifies"
                 );
                 assert_eq!(skip.tracking, expected_skip);
+            }
+        }
+
+        // A composed launch has Grok's private backend option in its stored
+        // command. A declared one gets it here. No setting may withhold it,
+        // because without it the session can never restart.
+        for phase in [LaunchPhase::Start, LaunchPhase::Resume] {
+            for hooks in [AgentHooks::All, AgentHooks::None] {
+                for instructions in [AgentInstructions::On, AgentInstructions::Off] {
+                    for (source, added) in [
+                        (None, vec![]),
+                        (
+                            Some("grok --before {farhelm_args} --after"),
+                            vec!["--no-leader".to_string()],
+                        ),
+                    ] {
+                        let (expanded, env, hooked, ..) = with_farhelm_args_using(
+                            argv("grok"),
+                            FarhelmArgsMode::Expand(phase, Some(LaunchHarness::GrokBuild)),
+                            &hook_snapshot(AgentKind::Grok),
+                            &hooks,
+                            instructions,
+                            Some("/opt/farhelm"),
+                            None,
+                            None,
+                            Some("/state/supervisor.sock"),
+                            "session-1",
+                            None,
+                            1,
+                            &crate::agent_kind::ConfigOverrides::NONE,
+                            source,
+                        );
+                        assert_eq!(
+                            (expanded, env, hooked),
+                            (around("grok", added), Vec::new(), false),
+                            "{source:?} {phase:?}, {hooks:?}, {instructions:?}"
+                        );
+                    }
+                }
+            }
+        }
+
+        // After Grok's bare `--` both options would be prompt text, on Restart
+        // as much as on start, and also when that prompt says `grok`.
+        for source in [
+            "grok -- 'Review this.' {farhelm_args}",
+            "env -- grok -- grok {farhelm_args}",
+            "env grok -- grok {farhelm_args}",
+        ] {
+            for phase in [LaunchPhase::Start, LaunchPhase::Resume] {
+                let (expanded, env, hooked, ..) = with_farhelm_args_using(
+                    ["grok", "--", "Review this.", "{farhelm_args}"]
+                        .map(String::from)
+                        .to_vec(),
+                    FarhelmArgsMode::Expand(phase, Some(LaunchHarness::GrokBuild)),
+                    &hook_snapshot(AgentKind::Grok),
+                    &AgentHooks::All,
+                    AgentInstructions::On,
+                    Some("/opt/farhelm"),
+                    None,
+                    None,
+                    Some("/state/supervisor.sock"),
+                    "session-1",
+                    None,
+                    1,
+                    &crate::agent_kind::ConfigOverrides::NONE,
+                    Some(source),
+                );
+                assert_eq!(
+                    expanded,
+                    ["grok", "--", "Review this."],
+                    "{source} {phase:?}"
+                );
+                assert!(env.is_empty() && !hooked);
             }
         }
 
@@ -36794,6 +36889,7 @@ exit 1
                         None,
                         1,
                         &crate::agent_kind::ConfigOverrides::NONE,
+                        None,
                     );
                 assert_eq!(expanded, expected, "{launch:?}");
                 assert_eq!(shell_arguments, shell, "{launch:?}");
@@ -36830,6 +36926,7 @@ exit 1
             None,
             2,
             &crate::agent_kind::ConfigOverrides::NONE,
+            None,
         )
     }
 
@@ -37031,6 +37128,7 @@ exit 1
             None,
             2,
             &crate::agent_kind::ConfigOverrides::NONE,
+            None,
         );
         assert_eq!(
             expanded,

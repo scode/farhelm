@@ -100,6 +100,8 @@
 //!   requests use `request_permission`. `stored_permission` treats old agent
 //!   launches with no recorded mode as YOLO. `program_arguments` supplies
 //!   fixed words such as Goose's subcommand and Grok Build's `--no-leader`.
+//!   A declared Grok command gets that option from [`GrokIntegration`]'s
+//!   `{farhelm_args}` instead.
 //!   Claude (Farhelm) gets its complete command from `claude_adapter_command`
 //!   in `farhelm-proto/src/launch.rs` so the supervisor can check it too.
 //!   That file also owns `CLAUDE_EFFORTS`, shared by the helm's catalog
@@ -743,8 +745,8 @@ pub trait AgentIntegration: Send + Sync {
     /// launch integration arguments, including conversation reporting and
     /// the instructions pointer, plus the settings its reporter reads from
     /// the environment once an argument has turned it on. Codex also gets
-    /// `--no-daemon` when hooks are off: process ownership is independent of
-    /// reporting.
+    /// `--no-daemon`, and a declared Grok command `--no-leader`, when hooks
+    /// are off: process ownership is independent of reporting.
     ///
     /// The launch says where the arguments go, by where it put the
     /// placeholder, and `phase` says which of its commands is starting.
@@ -902,8 +904,148 @@ pub(crate) fn settings_flag_conflict(kind: AgentKind, argv: &[String]) -> Option
     }
 }
 
+/// Grok's option for a backend of its own.
+const GROK_PRIVATE_BACKEND: &str = "--no-leader";
+
+/// Whether a declared command gets Farhelm's `--no-leader`. It goes without in
+/// two cases, and then runs as it did before Farhelm passed the option, with
+/// Restart only if its Grok has a private backend anyway (R-SJG9F):
+///
+/// - It already tells its Grok which backend to use, with `--no-leader` or its
+///   opposite, `--leader`. Grok refuses to start with both, and someone who
+///   asked for the shared backend keeps a command that works.
+/// - The slot comes after Grok's bare `--`, so the option would become part of
+///   the prompt.
+///
+/// Only that Grok's own words count ([`grok_command_options`]). A program with
+/// another name, such as a script that runs Grok, can't be read, so Farhelm
+/// adds its option there and a `--leader` inside makes Grok refuse to start.
+fn grok_command_needs_a_backend(source: &str) -> bool {
+    grok_command_options(source).is_none_or(|options| {
+        let picks_one = options.iter().any(|word| {
+            word == GROK_PRIVATE_BACKEND || word == "--leader" || word.starts_with("--leader=")
+        });
+        !picks_one && options.iter().any(|word| word == FARHELM_ARGS_PLACEHOLDER)
+    })
+}
+
+/// The options that may be for the Grok that gets Farhelm's arguments in a
+/// declared command: the words after any word before Farhelm's slot that names
+/// `grok`, each time up to a bare `--`. `None` when none does.
+///
+/// The slot is one of these words unless it comes after that `--`, where Grok
+/// would read whatever fills it as prompt text.
+///
+/// Any such word, because Farhelm can't always tell which one is the program.
+/// An earlier one can be a wrapper's value (`wrap --cd /work/grok grok --leader …`)
+/// and a later one the value of Grok's own option (`grok --leader --rules grok …`).
+///
+/// So this can read too much, such as the wrapper's `--leader` in
+/// `wrap --label grok --leader grok …`. The worst that does is leave the
+/// command without Restart, as before. Reading too little would keep Grok from
+/// starting.
+///
+/// Where the program is known ([`grok_program`]), its own `--` ends the
+/// search, and a later `grok` is a word of the prompt. Options of a wrapper
+/// before the first such word, and words elsewhere in the script, are left out.
+/// So are the values of a leading `env`, whatever program it runs.
+fn grok_command_options(source: &str) -> Option<Vec<String>> {
+    let words = farhelm_proto::command_shell::command_holding(source, FARHELM_ARGS_PLACEHOLDER)
+        .unwrap_or_default();
+    let start = program_start(&words);
+    let program = start.and_then(|start| grok_program(&words, start));
+    let mut options: Option<Vec<String>> = None;
+    let mut before_slot = true;
+    let mut after_grok = false;
+    for (index, word) in words.into_iter().enumerate() {
+        // A folder such as `/work/grok` that `env` is told to start in is no
+        // Grok, whether `env` then runs Grok itself or a script.
+        if start.is_some_and(|start| index < start) {
+            continue;
+        }
+        if word == "--" {
+            if program.is_some_and(|program| program < index) {
+                break;
+            }
+            after_grok = false;
+            continue;
+        }
+        before_slot &= word != FARHELM_ARGS_PLACEHOLDER;
+        let maybe_grok = before_slot && names_grok(&word);
+        if after_grok || maybe_grok {
+            let options = options.get_or_insert_default();
+            if after_grok {
+                options.push(word);
+            }
+        }
+        after_grok |= maybe_grok;
+    }
+    options
+}
+
+/// Whether a word of a command is a path or name of the `grok` program.
+fn names_grok(word: &str) -> bool {
+    word.rsplit('/').next() == Some("grok")
+}
+
+/// Which word of a declared command is the program it starts, looking past a
+/// leading `env`. It can still be a wrapper. `None` when `env` has an option
+/// that isn't known ([`env_program`]).
+fn program_start(words: &[String]) -> Option<usize> {
+    if farhelm_proto::yolo::is_env_program(words.first()?) {
+        env_program(words)
+    } else {
+        Some(0)
+    }
+}
+
+/// Which word of a declared command is the Grok it runs, where that is
+/// certain enough to treat the next bare `--` as Grok's own: the program at
+/// `start` ([`program_start`]), or else a `grok` directly after a `--`, which
+/// is how wrappers mark where the command they run starts.
+///
+/// The second kind is a guess, so the words before it still count as possible
+/// options: in `nice grok --leader -- grok` the first one runs.
+fn grok_program(words: &[String], start: usize) -> Option<usize> {
+    if names_grok(words.get(start)?) {
+        return Some(start);
+    }
+    (start + 1..words.len()).find(|&index| words[index - 1] == "--" && names_grok(&words[index]))
+}
+
+/// Which word is the program that a leading `env` runs, past its options and
+/// assignments. `None` for an option not listed here, since whether the next
+/// word is its value isn't known then.
+fn env_program(words: &[String]) -> Option<usize> {
+    let mut next = 1;
+    loop {
+        match words.get(next)?.as_str() {
+            "--" | "-" => {
+                next += 1;
+                break;
+            }
+            "-i" | "--ignore-environment" | "-v" | "--debug" => next += 1,
+            "-u" | "-C" | "--unset" | "--chdir" => next += 2,
+            word if ["--unset=", "--chdir=", "-u", "-C"]
+                .iter()
+                .any(|option| word.starts_with(option)) =>
+            {
+                next += 1;
+            }
+            word if word.starts_with('-') => return None,
+            _ => break,
+        }
+    }
+    while words.get(next)?.contains('=') {
+        next += 1;
+    }
+    // Some versions read more options after a lone `-`.
+    (!words[next].starts_with('-')).then_some(next)
+}
+
 /// What to check when a launch-argument hook stayed silent. A wrapper
-/// can add a flag that was invisible at spawn (R-TPNTJ).
+/// can add a flag that was invisible at spawn (R-TPNTJ). Grok Build's warning
+/// has words of its own (`hook_silent_text`).
 #[warn(clippy::wildcard_enum_match_arm)]
 pub(crate) fn custom_command_hook_advice(kind: AgentKind) -> &'static str {
     match kind {
@@ -946,7 +1088,8 @@ fn hook_tail_args(
         Err(reason) => return FarhelmArgs::skipped(HookRefusal::Other(reason)),
     };
     // Grok reports through its own configured callbacks and has no tail;
-    // claiming it hooked would arm the tripwire against nothing.
+    // claiming it hooked would arm the tripwire against nothing. Its
+    // integration adds its other arguments to this result.
     if tail.is_empty() {
         return FarhelmArgs::none();
     }
@@ -1057,6 +1200,10 @@ pub struct HookPolicy<'a> {
     /// trust instead of on its command line, Guarded in addition to its flag. Empty for a command launch and for
     /// every kind without such a file.
     pub overrides: &'a ConfigOverrides,
+    /// The Bash text of the command being started, when the user wrote it (a launch that declares its agent type),
+    /// with its placeholders still in place. `None` for a launch the helm composed. It tells an integration that the
+    /// helm had no chance to put a required option into the command, and lets it see one the user put there.
+    pub declared_command: Option<&'a str>,
 }
 
 /// Settings a structured launch selected that its integration delivers through its per-launch configuration file
@@ -1392,6 +1539,7 @@ pub fn delivers_instructions(kind: AgentKind) -> bool {
                 extra_instructions: None,
                 generation: 1,
                 overrides: &crate::agent_kind::ConfigOverrides::NONE,
+                declared_command: None,
             },
         );
         if let HookLog::Skipped(reason) = &expansion.log {
@@ -1578,8 +1726,27 @@ impl AgentIntegration for GrokIntegration {
         false
     }
 
+    /// A command the user wrote gets `--no-leader` here, on start and on
+    /// resume, whatever the hook and instruction settings. Without it Grok
+    /// hands the work to a backend shared with other sessions, whose commands
+    /// and hook reports come from outside this session (R-SJG9F, R-ZWC3B).
+    ///
+    /// A launch the helm composed gets nothing, because its stored command has
+    /// the option already. It can't move here: the stored commands of an
+    /// unchanged launch must stay what earlier releases stored
+    /// (`grok_build_composes_what_earlier_releases_stored` in the helm).
+    ///
+    /// Hooks live in a file Grok finds itself, so nothing here counts as
+    /// hooked; the hook policy only decides what gets logged.
     fn farhelm_args(&self, _phase: LaunchPhase, policy: &HookPolicy<'_>) -> FarhelmArgs {
-        hook_tail_args(self, AgentKind::Grok, policy)
+        let mut expansion = hook_tail_args(self, AgentKind::Grok, policy);
+        if policy
+            .declared_command
+            .is_some_and(grok_command_needs_a_backend)
+        {
+            expansion.args.insert(0, GROK_PRIVATE_BACKEND.to_string());
+        }
+        expansion
     }
 
     fn inject_hooks(&self, argv: Vec<String>, policy: &HookPolicy<'_>) -> HookInjection {
@@ -3793,6 +3960,7 @@ mod tests {
                         extra_instructions: Some(MARK),
                         generation: 1,
                         overrides: &crate::agent_kind::ConfigOverrides::NONE,
+                        declared_command: None,
                     },
                 );
                 expansion
@@ -3980,6 +4148,7 @@ mod tests {
                     extra_instructions: None,
                     generation: 1,
                     overrides: &crate::agent_kind::ConfigOverrides::NONE,
+                    declared_command: None,
                 };
                 let expansion = CodexIntegration.farhelm_args(phase, &policy);
                 assert_eq!(expansion.args[0], "--no-daemon");
@@ -4038,6 +4207,7 @@ mod tests {
                         extra_instructions: None,
                         generation: 1,
                         overrides: &crate::agent_kind::ConfigOverrides::NONE,
+                        declared_command: None,
                     },
                 );
                 assert_eq!(
@@ -4085,6 +4255,7 @@ mod tests {
                 extra_instructions: None,
                 generation: 4,
                 overrides,
+                declared_command: None,
             },
         )
     }
@@ -4410,6 +4581,7 @@ mod tests {
                             extra_instructions: Some(MARK),
                             generation: 1,
                             overrides: &crate::agent_kind::ConfigOverrides::NONE,
+                            declared_command: None,
                         },
                     );
                 injection
@@ -4456,6 +4628,7 @@ mod tests {
             extra_instructions: None,
             generation: 1,
             overrides: &crate::agent_kind::ConfigOverrides::NONE,
+            declared_command: None,
         };
         let argv = |program: &str| vec![program.to_string()];
         let decide = |kind: AgentKind, program: &str| {
@@ -5005,6 +5178,54 @@ mod tests {
         assert_eq!(locator.is_unified(), unified);
         locator.resumable = true;
         locator.encode().expect("ready locator encodes")
+    }
+
+    /// Grok reads every word after a bare `--` as its prompt. A slot there
+    /// stayed empty before Farhelm passed `--no-leader`, and the option must
+    /// not turn into something the user seems to have asked. The session then
+    /// runs without proof of a private backend, which only costs it Restart.
+    ///
+    /// Spec: a declared command gets no option when its slot follows its Grok's
+    /// own `--`, however that is quoted, also when the prompt itself says
+    /// `grok` and a wrapper starts the real one. A wrapper's `--` before
+    /// `grok`, one after the slot and one in another command don't count, and
+    /// neither does any `--` before a program Farhelm can't read.
+    #[farhelm_testtrace::test]
+    fn the_private_backend_option_stays_out_of_a_declared_grok_commands_prompt() {
+        for (command, added) in [
+            ("grok -- {farhelm_args}", false),
+            ("grok -- grok {farhelm_args}", false),
+            ("grok --resume id -- 'Review this.' {farhelm_args}", false),
+            ("env -- grok '--' {farhelm_args}", false),
+            ("env -C /work/grok -- grok -- {farhelm_args}", false),
+            ("env -- grok -- grok {farhelm_args}", false),
+            ("env grok -- grok {farhelm_args}", false),
+            (
+                "/usr/bin/env -i -u X -C /w --chdir=/w A=1 /bin/grok -- grok {farhelm_args}",
+                false,
+            ),
+            ("env -C /work/grok -- grok -- grok {farhelm_args}", false),
+            ("env - A=1 grok -- grok {farhelm_args}", false),
+            ("env -v -C/work -- grok -- grok {farhelm_args}", false),
+            ("env -- A=1 nice -- grok -- grok {farhelm_args}", false),
+            ("wrap -C /work/grok -- grok -- grok {farhelm_args}", false),
+            ("grok {farhelm_args} -- 'Review this.'", true),
+            ("env -- grok {farhelm_args}", true),
+            ("env -C /work/grok -- grok {farhelm_args}", true),
+            ("env -C /work/grok grok {farhelm_args}", true),
+            ("env -C /work/grok -- ./start {farhelm_args}", true),
+            ("env A=1 grok {farhelm_args}", true),
+            // `--leader` is the name of a variable here, not an option.
+            ("env -C /work/grok -u --leader grok {farhelm_args}", true),
+            // An `env` option Farhelm doesn't know must not hide the real Grok.
+            ("env --other /work/grok -- grok {farhelm_args}", true),
+            ("wrap -C /work/grok -- grok {farhelm_args}", true),
+            ("nice -n 5 grok {farhelm_args}", true),
+            ("grok -- hi; grok {farhelm_args}", true),
+            ("my-agent -- {farhelm_args}", true),
+        ] {
+            assert_eq!(grok_command_needs_a_backend(command), added, "{command}");
+        }
     }
 
     /// A Grok Build resume command is filled with only the exact UUID a ready
@@ -6074,6 +6295,7 @@ mod tests {
             extra_instructions: None,
             generation: 1,
             overrides: &crate::agent_kind::ConfigOverrides::NONE,
+            declared_command: None,
         };
         // The default (announcing) shape, which is what ships. The `off`
         // shape is checked at the end, against the same path.

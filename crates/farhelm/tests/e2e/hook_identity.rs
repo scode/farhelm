@@ -3883,10 +3883,9 @@ mod grok_build {
         std::fs::write(
             cwd.join("launcher"),
             r#"
-[[ $1 == --no-leader && $2 == --permission-mode && $3 == auto ]] || exit 1
-if [[ $# == 3 ]]; then
+if [[ $* == '--permission-mode auto --no-leader' ]]; then
     initial=fresh
-elif [[ $# == 5 && $4 == --resume ]]; then
+elif [[ $# == 5 && "$1 $2 $3 $4" == '--no-leader --permission-mode auto --resume' ]]; then
     initial=resume-$5
 else
     exit 1
@@ -3921,15 +3920,19 @@ exit 1
 "#,
         )
         .unwrap();
-        let start = format!(
-            "export hook={}; exec -a grok /bin/bash launcher --no-leader --permission-mode auto",
+        let launcher = format!(
+            "export hook={}; exec -a grok /bin/bash launcher",
             shell_words::quote(farhelm_bin())
         );
+        // The start command relies on `{farhelm_args}` for the private
+        // backend, as the guide shows. The resume command spells the option
+        // itself, as people had to before, and must not get a second one.
+        // Reports have to be accepted from both.
         declared_command(
-            &format!("{start} {{farhelm_args}}"),
+            &format!("{launcher} --permission-mode auto {{farhelm_args}}"),
             farhelm_proto::LaunchHarness::GrokBuild,
             Some(&format!(
-                "{start} --resume {{conversation}} {{farhelm_args}}"
+                "{launcher} --no-leader --permission-mode auto --resume {{conversation}} {{farhelm_args}}"
             )),
         )
     }

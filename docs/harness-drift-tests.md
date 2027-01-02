@@ -97,8 +97,9 @@ token or supervisor socket.
 `declared_command` runs the same two turns with explicit start and resume commands for each of those agents. Farhelm
 fills in `{farhelm_args}` on both launches and `{conversation}` on Restart. Separate files record what `{cwd}` expanded
 to in a directory with a space and an apostrophe. OMP skips the files because Farhelm needs to recognize `omp` as the
-first program after the environment assignments. The Codex case also checks that `-c {codex:trusted-cwd}` reaches Codex
-and that it never asks whether to trust the workspace.
+first program after the environment assignments. Grok's command leaves `--no-leader` to `{farhelm_args}`, so Restart
+appears only if Farhelm supplies it. The Codex case also checks that `-c {codex:trusted-cwd}` reaches Codex and that it
+never asks whether to trust the workspace.
 
 OpenCode has no conversation tracking. Its base case launches with its YOLO flag, answers a workspace trust question if
 one appears, sends a short prompt and waits for its reply on screen. When an OpenCode case leaves Model blank, its

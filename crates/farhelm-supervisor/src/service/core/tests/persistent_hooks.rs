@@ -10,6 +10,19 @@ async fn prepare_grok(
     requested: bool,
     captured: Option<&str>,
 ) -> (Arc<Supervisor>, PreparedLaunch) {
+    let command = "grok {farhelm_args}";
+    prepare_grok_command(state, home, hook_policy, requested, captured, command).await
+}
+
+/// [`prepare_grok`] for a command other than the plain one the guide teaches.
+async fn prepare_grok_command(
+    state: &StateDir,
+    home: &Path,
+    hook_policy: crate::agent_kind::AgentHooks,
+    requested: bool,
+    captured: Option<&str>,
+    command: &str,
+) -> (Arc<Supervisor>, PreparedLaunch) {
     let contents = state.path().join("Farhelm.app/Contents");
     let sup = Supervisor::new_with_seams(
         state.path(),
@@ -23,7 +36,6 @@ async fn prepare_grok(
     )
     .await
     .expect("supervisor with isolated vendor home");
-    let command = "grok {farhelm_args}";
     let launch = SessionLaunch::Command(farhelm_proto::session_launch::CommandLaunch {
         custom_agent: None,
         command: command.into(),
@@ -94,8 +106,9 @@ async fn prepare_grok(
     (sup, prepared)
 }
 
-/// A declared Grok Build command needs the files before spawn. Its Farhelm argument slot expands to no hook flags
-/// and the shim must never probe the user's command, even when its program is literally `grok`.
+/// A declared Grok Build command needs the files before spawn. Its Farhelm argument slot expands to the private
+/// backend option and no hook flags, and the shim must never probe the user's command, even when its program is
+/// literally `grok`.
 #[farhelm_testtrace::test]
 async fn persistent_hook_install_arms_the_launch_before_spawn() {
     let state = StateDir::new();
@@ -120,7 +133,7 @@ async fn persistent_hook_install_arms_the_launch_before_spawn() {
         panic!("expected a shell command, got {:?}", spec.argv);
     };
     assert_eq!([shell, flag], ["bash", "-c"]);
-    assert_eq!(shell_words::split(source).unwrap(), ["grok"]);
+    assert_eq!(shell_words::split(source).unwrap(), ["grok", "--no-leader"]);
     let config: serde_json::Value =
         serde_json::from_slice(&std::fs::read(hook_file).unwrap()).unwrap();
     let command = config["hooks"]["SessionStart"][0]["hooks"][0]["command"]
@@ -144,6 +157,63 @@ async fn persistent_hook_install_arms_the_launch_before_spawn() {
     assert!(row.launch_hooked);
     assert!(row.setup_persistent_hooks_on_create);
     assert_eq!(row.persistent_hook_setup, launch.persistent_hook_setup);
+}
+
+/// Grok exits at once when it gets both backend options, and without the private one the session can't restart. So
+/// Farhelm adds its own exactly when the command's Grok has neither. Bash decides which words are that Grok's: reading
+/// the text word by word misses `--leader;` and mistakes the next line's `--leader` for one of Grok's options.
+///
+/// A wrapper's value can be named `grok` too. Taking it for the program must never hide the real Grok's `--leader`,
+/// which would keep a working command from starting. Reading the wrapper's own `--leader` as Grok's only leaves the
+/// session without Restart, and is accepted.
+///
+/// Spec: the published Bash source is the user's own, with `--no-leader` or nothing in the slot.
+#[farhelm_testtrace::test]
+async fn a_declared_grok_command_gets_a_private_backend_unless_it_picks_one() {
+    for (command, added) in [
+        ("grok {farhelm_args} --resume id", true),
+        ("grok {farhelm_args}\necho --leader", true),
+        ("echo --leader; grok {farhelm_args}", true),
+        ("wrap --leader grok {farhelm_args}", true),
+        ("grok {farhelm_args} -- --leader", true),
+        ("my-agent --leader {farhelm_args}", true),
+        ("grok {farhelm_args} --leader; :", false),
+        ("grok --leader {farhelm_args}", false),
+        ("env -- /opt/bin/grok {farhelm_args} --leader=socket", false),
+        ("grok --no-leader {farhelm_args}", false),
+        ("grok $'--leader' {farhelm_args}", false),
+        ("grok --leader --rules grok {farhelm_args}", false),
+        ("env -- grok --leader --rules grok {farhelm_args}", false),
+        // The folder is env's or the wrapper's own, and the real Grok comes after the `--`.
+        ("env -C /work/grok -- grok {farhelm_args}", true),
+        ("env -C /work/grok -- grok --leader {farhelm_args}", false),
+        ("env -C /work/grok grok --leader {farhelm_args}", false),
+        (
+            "wrap --cd /work/grok -- grok --leader {farhelm_args}",
+            false,
+        ),
+        // Here `--leader` is the wrapper's. Farhelm can't know that and leaves the command alone.
+        ("wrap --label grok --leader grok {farhelm_args}", false),
+    ] {
+        let state = StateDir::new();
+        let (_sup, launch) = prepare_grok_command(
+            &state,
+            &state.path().join("isolated-home"),
+            crate::agent_kind::AgentHooks::None,
+            false,
+            None,
+            command,
+        )
+        .await;
+        let spec: crate::launch::LaunchSpec =
+            serde_json::from_slice(&std::fs::read(launch.artifacts.spec()).unwrap()).unwrap();
+        let option = if added { "'--no-leader'" } else { "" };
+        assert_eq!(
+            spec.argv,
+            ["bash", "-c", &command.replace("{farhelm_args}", option)],
+            "{command:?}"
+        );
+    }
 }
 
 /// Failure leaves a reason for Restart and the existing setup warning while the launch spec remains usable.

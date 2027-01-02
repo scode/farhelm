@@ -18,7 +18,7 @@ use crate::text::shell_quote;
 /// source becomes one executable argument. Native save/admission and spawn both need this check; stored-row
 /// decoding must keep using its shape-only validation so old rows remain readable.
 pub fn validate_command_placeholders(field: &str, text: &str) -> Result<(), String> {
-    marker_spans(field, text).map(|_| ())
+    marker_spans(field, text, None).map(|_| ())
 }
 
 /// Splice single-quoted literal replacement words into proven original marker spans.
@@ -32,7 +32,7 @@ pub fn render_command(
     text: &str,
     mut replacement: impl FnMut(&str) -> Result<Vec<String>, String>,
 ) -> Result<String, String> {
-    let spans = marker_spans(field, text)?;
+    let spans = marker_spans(field, text, None)?;
     let mut rendered = String::with_capacity(text.len());
     let mut copied = 0;
     for marker in spans {
@@ -59,11 +59,31 @@ pub fn render_command(
     Ok(rendered)
 }
 
+/// The words of the one simple command that has `marker` as an argument, program first and the
+/// marker included. `None` when there is no such command or its placement is refused. Meant for
+/// a marker the command has once; of several, only one is answered for.
+///
+/// This is for noticing an option the user gave the same program that Farhelm is about to add
+/// options to. Words of the rest of the script, past a `;`, a `|` or a newline, are not there.
+/// Quotes around a literal word are removed. A word that Bash would still expand keeps its
+/// source spelling, so a caller must not read a value out of it or conclude that an option is
+/// absent: what a variable, an alias or a script adds can't be seen.
+pub fn command_holding(text: &str, marker: &str) -> Option<Vec<String>> {
+    marker_spans("command", text, Some(marker))
+        .ok()?
+        .into_iter()
+        .find_map(|found| found.command)
+}
+
 /// One replacement target, still in the original source's byte coordinates.
 struct Marker {
     range: Range<usize>,
     name: &'static str,
     backticks: Vec<BacktickFrame>,
+    /// The words of the simple command this marker is an argument of, for the one marker
+    /// [`command_holding`] asks about. Keeping them for every marker would copy a command with
+    /// many placeholders once per placeholder.
+    command: Option<Vec<String>>,
 }
 
 /// The quote-removal stage applied before Bash reparses one backtick interior.
@@ -143,7 +163,8 @@ impl Source {
 }
 
 /// Recover safe targets and reject any discrepancy with the existing literal marker slots.
-fn marker_spans(field: &str, text: &str) -> Result<Vec<Marker>, String> {
+/// The first `wanted` marker found also gets the words of its command.
+fn marker_spans(field: &str, text: &str, wanted: Option<&str>) -> Result<Vec<Marker>, String> {
     if text.contains('\0') {
         return Err(format!("{field}: command source contains NUL"));
     }
@@ -165,6 +186,7 @@ fn marker_spans(field: &str, text: &str) -> Result<Vec<Marker>, String> {
         backticks: Vec::new(),
     }];
     let mut markers = Vec::new();
+    let mut wanted = wanted;
     let mut comments = Vec::new();
     let mut invalid_syntax = false;
     let mut literal_marker = false;
@@ -232,6 +254,9 @@ fn marker_spans(field: &str, text: &str) -> Result<Vec<Marker>, String> {
                     range: original,
                     name,
                     backticks: source.backticks.clone(),
+                    command: wanted
+                        .take_if(|wanted| *wanted == name)
+                        .map(|_| command_words(node, &source.text)),
                 });
                 descend = false;
             }
@@ -296,6 +321,178 @@ fn is_argument(node: tree_sitter::Node<'_>, cursor: &tree_sitter::TreeCursor<'_>
         || (node.kind() == "command_name" && parent.kind() == "command")
 }
 
+/// Collect the words of the simple command an argument node belongs to.
+///
+/// Bash allows a redirection anywhere in a command, but the grammar hangs redirections beside
+/// the command and gives them the words that follow: in `agent {cwd} 2>log --flag`, `--flag` is
+/// a second "destination", and after a heredoc's `<<EOF` it is the redirection's argument.
+fn command_words(argument: tree_sitter::Node<'_>, source: &str) -> Vec<String> {
+    let parent = argument.parent();
+    let command = parent.filter(|node| node.kind() == "command");
+    let redirected = parent
+        .and_then(|node| node.parent())
+        .filter(|node| node.kind() == "redirected_statement");
+    let command = command.or_else(|| {
+        redirected
+            .and_then(|statement| statement.child_by_field_name("body"))
+            .filter(|body| body.kind() == "command")
+    });
+    let Some(command) = command else {
+        return Vec::new();
+    };
+    let mut nodes = children_in_fields(command, &["name", "argument"]);
+    for redirect in redirected
+        .map(|statement| children_in_fields(statement, &["redirect"]))
+        .unwrap_or_default()
+    {
+        nodes.extend(children_in_fields(redirect, &["argument"]));
+        // The first destination is the file itself.
+        nodes.extend(
+            children_in_fields(redirect, &["destination"])
+                .into_iter()
+                .skip(1),
+        );
+    }
+    // The grammar splits `$"…"` into two arguments. Nothing between two nodes means one word.
+    let mut words: Vec<Vec<tree_sitter::Node<'_>>> = Vec::new();
+    for node in nodes {
+        match words.last_mut() {
+            Some(word) if word.last().map(|last| last.end_byte()) == Some(node.start_byte()) => {
+                word.push(node);
+            }
+            _ => words.push(vec![node]),
+        }
+    }
+    words.iter().map(|word| unquoted(word, source)).collect()
+}
+
+/// One command word with its quotes removed, or its source spelling if it isn't a single literal.
+///
+/// `shell_words` knows only the POSIX quotes. Bash's `$'…'` and `$"…"` are rewritten to those
+/// first, because it would otherwise leave their `$` in the word and hide an option spelled that
+/// way.
+fn unquoted(word: &[tree_sitter::Node<'_>], source: &str) -> String {
+    let mut parts = Vec::new();
+    for &node in word {
+        let node = match node.kind() {
+            "command_name" => node.child(0).unwrap_or(node),
+            _ => node,
+        };
+        match node.kind() {
+            "concatenation" => parts.extend(node.children(&mut node.walk())),
+            _ => parts.push(node),
+        }
+    }
+    let mut posix = String::new();
+    for (at, part) in parts.iter().enumerate() {
+        let raw = &source[part.byte_range()];
+        let before_string = parts
+            .get(at + 1)
+            .is_some_and(|next| next.kind() == "string");
+        match part.kind() {
+            "ansi_c_string" => posix.push_str(&shell_quote(&ansi_c_decoded(raw))),
+            "translated_string" => posix.push_str(raw.trim_start_matches('$')),
+            _ if raw == "$" && before_string => {}
+            _ => posix.push_str(raw),
+        }
+    }
+    match shell_words::split(&posix).as_deref() {
+        Ok([word]) => word.clone(),
+        _ => word.iter().map(|node| &source[node.byte_range()]).collect(),
+    }
+}
+
+/// What Bash passes for a whole `$'…'` string (its manual, "ANSI-C Quoting"). The control
+/// characters spelled `\cx` stay as written, since no option name has one.
+fn ansi_c_decoded(raw: &str) -> String {
+    let body = raw
+        .strip_prefix("$'")
+        .and_then(|raw| raw.strip_suffix('\''))
+        .unwrap_or(raw);
+    let mut decoded = Vec::new();
+    let mut rest = body.as_bytes();
+    while let [byte, after @ ..] = rest {
+        rest = after;
+        let (b'\\', [escape, after @ ..]) = (*byte, rest) else {
+            decoded.push(*byte);
+            continue;
+        };
+        rest = after;
+        let digits = match escape {
+            b'0'..=b'7' => Some((&body.as_bytes()[body.len() - after.len() - 1..], 8, 3)),
+            b'x' => Some((after, 16, 2)),
+            b'u' => Some((after, 16, 4)),
+            b'U' => Some((after, 16, 8)),
+            _ => None,
+        };
+        let value = match (digits, escape) {
+            (Some((digits, radix, most)), _) => {
+                let (number, after) = leading_number(digits, radix, most);
+                rest = after;
+                number
+            }
+            (None, b'a') => Some(0x07),
+            (None, b'b') => Some(0x08),
+            (None, b'e' | b'E') => Some(0x1b),
+            (None, b'f') => Some(0x0c),
+            (None, b'n') => Some(0x0a),
+            (None, b'r') => Some(0x0d),
+            (None, b't') => Some(0x09),
+            (None, b'v') => Some(0x0b),
+            (None, b'\\' | b'\'' | b'"' | b'?') => Some(u32::from(*escape)),
+            (None, _) => None,
+        };
+        match (value, escape) {
+            // An argument can't hold a NUL, so Bash ends the string there.
+            (Some(0), _) => break,
+            (Some(value), b'u' | b'U') => decoded.extend(
+                char::from_u32(value)
+                    .unwrap_or(char::REPLACEMENT_CHARACTER)
+                    .to_string()
+                    .bytes(),
+            ),
+            (Some(value), _) => decoded.push(value as u8),
+            (None, _) => decoded.extend([b'\\', *escape]),
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+/// The number in the first `most` digits at most, and what follows it. Without a digit there is
+/// no number, and Bash keeps the escape as it was written.
+fn leading_number(bytes: &[u8], radix: u32, most: usize) -> (Option<u32>, &[u8]) {
+    let length = bytes
+        .iter()
+        .take(most)
+        .take_while(|digit| char::from(**digit).is_digit(radix))
+        .count();
+    let (digits, after) = bytes.split_at(length);
+    let number = std::str::from_utf8(digits)
+        .ok()
+        .and_then(|digits| u32::from_str_radix(digits, radix).ok());
+    (number, after)
+}
+
+/// A node's direct children under any of `fields`, in source order.
+fn children_in_fields<'tree>(
+    node: tree_sitter::Node<'tree>,
+    fields: &[&str],
+) -> Vec<tree_sitter::Node<'tree>> {
+    let mut cursor = node.walk();
+    let mut found = Vec::new();
+    let mut more = cursor.goto_first_child();
+    while more {
+        if cursor
+            .field_name()
+            .is_some_and(|field| fields.contains(&field))
+        {
+            found.push(cursor.node());
+        }
+        more = cursor.goto_next_sibling();
+    }
+    found
+}
+
 /// Find the quoting stage containing a backtick, stopping at a fresh shell grammar scope.
 fn inside_double_quotes(node: tree_sitter::Node<'_>) -> bool {
     let mut ancestor = node.parent();
@@ -316,7 +513,10 @@ fn placement_error(field: &str, marker: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{BacktickFrame, Source, render_command, validate_command_placeholders};
+    use super::{
+        BacktickFrame, Source, command_holding, marker_spans, render_command,
+        validate_command_placeholders,
+    };
     use crate::text::shell_quote;
 
     /// Command text saved before the Antigravity compiler marker existed
@@ -420,6 +620,105 @@ mod tests {
         }
         // Bash recognizes this argument, but shell_words has no whole marker slot to fill.
         assert!(validate_command_placeholders("command", "echo $(agent {cwd})").is_err());
+    }
+
+    /// An option counts only when Bash gives it to the program that gets Farhelm's arguments.
+    /// Splitting the text on spaces gets this wrong both ways: it glues a `;` to the option
+    /// before it and drops the newline that starts another command.
+    ///
+    /// Spec: the words of the marker's own simple command, unquoted, wherever its redirections
+    /// are, and none of the words of the commands around it.
+    #[farhelm_testtrace::test]
+    fn only_the_markers_own_command_is_read() {
+        let agent = |words: &[&str]| -> Option<Vec<String>> {
+            Some(words.iter().map(|word| word.to_string()).collect())
+        };
+        for source in [
+            "A=1 agent {cwd} --flag",
+            "agent {cwd} --flag; :",
+            "agent {cwd} \\\n  --\"flag\"",
+            "'agent' {cwd} 2>log --flag",
+            "agent {cwd} <<EOF --flag\n--body\nEOF\n",
+            "agent <<EOF {cwd} --flag\n--body\nEOF\n",
+            "echo $( agent {cwd} --flag )",
+            ": ` agent {cwd} --flag `",
+        ] {
+            assert_eq!(
+                command_holding(source, "{cwd}"),
+                agent(&["agent", "{cwd}", "--flag"]),
+                "{source:?}"
+            );
+        }
+        for source in [
+            "agent {cwd}\necho --flag",
+            "agent --flag & agent {cwd}",
+            "echo --flag | agent {cwd} && echo --flag",
+            "agent {cwd} # --flag",
+        ] {
+            assert_eq!(
+                command_holding(source, "{cwd}"),
+                agent(&["agent", "{cwd}"]),
+                "{source:?}"
+            );
+        }
+        // One word stays one word, so an option inside it isn't taken for an option.
+        assert_eq!(
+            command_holding("env -- agent \"$X --flag\" {cwd}", "{cwd}"),
+            agent(&["env", "--", "agent", "$X --flag", "{cwd}"])
+        );
+        assert_eq!(command_holding("agent --flag", "{cwd}"), None);
+        assert_eq!(command_holding("agent '{cwd}'", "{cwd}"), None);
+    }
+
+    /// Bash has two quote styles of its own, and an option written in one must be recognized: a
+    /// missed `--leader` makes Farhelm add its opposite, which Grok refuses to start with.
+    ///
+    /// Spec: `$'…'` is decoded as Bash does, alone or glued to other text, and `$"…"` reads
+    /// like `"…"`. Each expectation is what Bash 5.2's `printf %s` gave for that word.
+    #[farhelm_testtrace::test]
+    fn bashs_own_quotes_are_removed_too() {
+        for (word, expected) in [
+            ("$'--flag'", "--flag"),
+            ("$\"--flag\"", "--flag"),
+            ("--$'fl'ag$\"=x\"", "--flag=x"),
+            (r"$'\x2d\055\u002dflag'", "---flag"),
+            (r"$'a\n\\\?'", "a\n\\?"),
+            (r"$'\q\xzz'", r"\q\xzz"),
+            (r"$'--flag\0rest'", "--flag"),
+            ("$''", ""),
+            ("\"$'--flag'\"", "$'--flag'"),
+        ] {
+            assert_eq!(
+                command_holding(&format!("agent {word} {{cwd}}"), "{cwd}"),
+                Some(vec!["agent".into(), expected.into(), "{cwd}".into()]),
+                "{word}"
+            );
+        }
+        assert_eq!(
+            command_holding("$'agent' {cwd}", "{cwd}"),
+            Some(vec!["agent".into(), "{cwd}".into()])
+        );
+    }
+
+    /// Every save and launch of a command checks its placeholders, and a command may repeat one
+    /// as often as it likes. Collecting the command's words for each of them took memory with the
+    /// square of their number, gigabytes for a command that fits in a few dozen kilobytes.
+    ///
+    /// Spec: the check keeps no words, and reading one marker's command keeps them once.
+    #[farhelm_testtrace::test]
+    fn repeated_placeholders_do_not_multiply_the_words_kept() {
+        let source = format!("agent{}", " {cwd}".repeat(200));
+        let kept = |wanted| -> usize {
+            let markers = marker_spans("command", &source, wanted).unwrap();
+            assert_eq!(markers.len(), 200);
+            markers
+                .iter()
+                .filter_map(|marker| marker.command.as_ref())
+                .map(Vec::len)
+                .sum()
+        };
+        assert_eq!(kept(None), 0);
+        assert_eq!(kept(Some("{cwd}")), 201);
     }
 
     /// Marker-free source must not acquire a new grammar gate, while NUL can never be sent
