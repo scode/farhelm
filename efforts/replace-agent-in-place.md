@@ -852,6 +852,18 @@ Approved 2027-01-01. Both questions it raised are answered under "What was decid
 checkout when Restart would, and goes ahead when the old chat's history can't be read. Milestone 4 was started without
 waiting for a few days of use. The bugs in Restart that it lists stay separate work. The effort goes on.
 
+## Review of tell-agents-apart
+
+[#7597](https://github.com/scode/farhelm/pull/7597/changes),
+[#7601](https://github.com/scode/farhelm/pull/7601/changes), [#7603](https://github.com/scode/farhelm/pull/7603/changes)
+
+Recovery now goes by which agent a surviving host belongs to, so a later milestone can keep the session when its agent
+changes. "After milestone 4" says what this means for the rest. Everything about two agents in one session was tested
+with made-up data on Linux only. Nobody has run it on a Mac yet, where chats with Claude (Farhelm) use this code too.
+
+Approved 2027-01-01. The bug it found in Restart, where a damaged launch record that names an open tab takes away that
+tab's connection, is an immediate TODO of its own. Milestone 5 only keeps Replace from having it. The effort goes on.
+
 ## Earlier work that points the other way
 
 The finished effort `efforts/failed-restart-cleanup.md` shared one decision between the two Restarts and stopped there.

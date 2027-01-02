@@ -86,6 +86,14 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Restart can cut off an open terminal tab when a launch record is damaged.** Farhelm keeps a file for each start of
+  an agent that says where its terminal is. If a damaged one names an open tab instead, restarting a terminal agent
+  makes Farhelm connect to that tab to check it, which takes the tab's connection away from its viewer. Before
+  connecting, Restart leaves out only the session's own main terminal (`settle_outstanding_launches` in
+  `crates/farhelm-supervisor/src/service/core/host_restart.rs`). It should refuse, with nothing stopped or disconnected,
+  when a record names a terminal that a tab or another session holds. `replace-agent-in-supervisor` builds that check
+  for the new Replace but leaves Restart alone, so use it here if it has landed. From plan `tell-agents-apart`.
+
 ## Plan follow-ups
 
 ## Near term
