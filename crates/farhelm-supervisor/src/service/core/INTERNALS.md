@@ -37,7 +37,8 @@ where they add to one. Terminals across supervisor restarts are the child module
   agent reports its own conversation identity.
 - R-T37C2: Hook flags go at `{farhelm_args}` (R-4Y697). Only Claude checks literal words before `--` (past any agent
   wrapper) to skip hooks for `--settings` or `--settings=…` (R-ESR6G), never to infer YOLO, agent type or resume. The
-  check of a declared Grok command (R-SJG9F) affects only its backend option.
+  check of a declared Grok command (R-SJG9F) affects only its backend option, and the one for Grok's own rules or a
+  placeholder after `--` (R-ANJE2) only Farhelm's instructions.
 
 **Capture across a named restart**
 
@@ -167,10 +168,11 @@ test:crates/farhelm-supervisor/src/service/core.rs::a_claude_create_carries_the_
 
 ### R-T37C2: Where the hook flags go
 
-Hook expansion reads beyond the placeholder only for R-ESR6G. On start or resume of a command declared as Claude or a
-stored Claude agent launch, a literal `--settings` or `--settings=…` before a bare `--` suppresses the hook. For an
-agent launch skip `wrapper_prefix_words` before looking for either the option or the delimiter (R-85Y2P). This check
-decides nothing about YOLO, agent type or resume.
+Argument expansion reads beyond the placeholder only to skip Claude's hooks (R-ESR6G), Grok's private-backend option
+(R-SJG9F) or Grok's instructions argument (R-ANJE2). On start or resume of a command declared as Claude or a stored
+Claude agent launch, a literal `--settings` or `--settings=…` before a bare `--` suppresses the hook. For an agent
+launch skip `wrapper_prefix_words` before looking for either the option or the delimiter (R-85Y2P). This check decides
+nothing about YOLO, agent type or resume.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::farhelm_args_expand_at_the_placeholder_per_kind_phase_and_setting

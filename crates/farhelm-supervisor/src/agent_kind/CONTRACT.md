@@ -82,10 +82,10 @@ run. The map of where each per-harness answer lives is the module docs of
 
 **Spawn-time arguments**
 
-- R-V7NRR: `{farhelm_args}` follows the declared harness and phase. Claude skips hooks for literal `--settings[=…]`
-  before `--` past any agent wrapper (R-ESR6G). Declared Grok gets `--no-leader` unless it picks a backend (R-SJG9F). No
-  YOLO, agent type or resume inference. Only the agent gets reporter settings after scrubbing. Direct agents lack
-  `{farhelm_args}`.
+- R-V7NRR: `{farhelm_args}` follows the declared harness and phase. It reads the command only for this (R-7PZ55): Claude
+  skips hooks for literal `--settings[=…]` before `--` past any agent wrapper (R-ESR6G). Declared Grok gets
+  `--no-leader` unless it visibly picks a backend (R-SJG9F). Grok gets no instructions beside a visible rules option or
+  after its `--` (R-ANJE2). Only the agent gets reporter settings after scrubbing. Direct agents lack `{farhelm_args}`.
 - R-B4ZCE: At spawn fill `{cwd}` and Codex trust markers in all launches, commands included. Codex (Farhelm) gets a
   trusted `-c` override only when trust is on. Off adds no override. Codex itself can save a missing trust choice
   (R-ZED3J).
@@ -141,9 +141,9 @@ run. The map of where each per-harness answer lives is the module docs of
 
 ### R-V7NRR: What `{farhelm_args}` becomes
 
-On start and resume, skip hooks for a visible `--settings` in a declared Claude command or stored Claude agent launch
-(R-ESR6G). Only agent launches exclude `wrapper_prefix_words` (R-85Y2P). Even harnesses sharing a generic kind can need
-distinct arguments (OpenCode). The shim scrubs inherited reporter variables before applying `LaunchSpec.env`.
+Claude's check covers start, resume, declared commands and agent launches. Only agent launches skip
+`wrapper_prefix_words` (R-85Y2P). Harnesses sharing a generic kind can differ (OpenCode). Infer no YOLO, agent type or
+resume. The shim scrubs inherited reporter variables before `LaunchSpec.env` applies.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::farhelm_args_expand_at_the_placeholder_per_kind_phase_and_setting,

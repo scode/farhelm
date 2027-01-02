@@ -32,8 +32,8 @@ error classification, how command text is filled and turned into one Bash line, 
 
 **Command text**
 
-- R-PXZD1: A command launch keeps two transient forms at spawn: the `shell_words` projection for metadata and policy,
-  and the original text for execution.
+- R-PXZD1: A command launch keeps two transient forms at spawn: the `shell_words` projection for metadata and ordinary
+  policy, and the original text for execution and Grok's option checks (R-7PZ55).
 - R-39VVF: Placeholder filling replaces only Bash-certified unquoted placeholder spans that match the literal slots,
   with single-quoted values; all other source bytes survive.
 - R-PFKXB: Stored rows decode with the original shape checks only; the placement check runs at save and admission, at
@@ -151,7 +151,9 @@ enforced_by: review
 ### R-PXZD1: Two forms of a command launch
 
 The existing `shell_words` projection supplies validation, hook policy, launch classification, conversation capture and
-the stored resume arguments. The original command or resume text (not the projection) supplies execution.
+the stored resume arguments. The original command or resume text (not the projection) supplies execution. Grok's checks
+for a backend option, a rules option and the placeholder's position also read that text (R-7PZ55), because the
+projection can't tell `--leader;` or the next line's words from Grok's own options.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::command_shell_spec_preserves_source_and_quotes_filled_values,

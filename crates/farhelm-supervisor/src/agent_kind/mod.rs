@@ -101,7 +101,9 @@
 //!   launches with no recorded mode as YOLO. `program_arguments` supplies
 //!   fixed words such as Goose's subcommand and Grok Build's `--no-leader`.
 //!   A declared Grok command gets that option from [`GrokIntegration`]'s
-//!   `{farhelm_args}` instead.
+//!   `{farhelm_args}` instead. Farhelm's own instructions always come from
+//!   there, for agents that read them from their command line (Pi and OMP's
+//!   `--append-system-prompt`, Grok's `--rules`).
 //!   Claude (Farhelm) gets its complete command from `claude_adapter_command`
 //!   in `farhelm-proto/src/launch.rs` so the supervisor can check it too.
 //!   That file also owns `CLAUDE_EFFORTS`, shared by the helm's catalog
@@ -942,8 +944,8 @@ fn grok_command_needs_a_backend(source: &str) -> bool {
 ///
 /// So this can read too much, such as the wrapper's `--leader` in
 /// `wrap --label grok --leader grok …`. The worst that does is leave the
-/// command without Restart, as before. Reading too little would keep Grok from
-/// starting.
+/// command without Restart or Farhelm's instructions, as before. Reading too
+/// little would keep Grok from starting or replace the user's own rules.
 ///
 /// Where the program is known ([`grok_program`]), its own `--` ends the
 /// search, and a later `grok` is a word of the prompt. Options of a wrapper
@@ -1043,6 +1045,74 @@ fn env_program(words: &[String]) -> Option<usize> {
     (!words[next].starts_with('-')).then_some(next)
 }
 
+/// Grok's option for text added to the system prompt of a conversation it
+/// creates. Grok saves that text with the conversation and ignores the
+/// option when resuming it. `--append-system-prompt` is another name for it.
+const GROK_RULES: &str = "--rules";
+
+/// Whether the launch's own words leave no place for Farhelm's instructions
+/// argument, so that it goes without them (R-ANJE2).
+///
+/// Only Grok is checked. Its argument can do harm in two ways:
+///
+/// - It keeps only the last `--rules` it is given, and Farhelm's usually comes
+///   last. New Custom flags can't hold that option (R-QTED7), but a declared
+///   command can, and so can a launch saved before Farhelm passed any. Those
+///   rules are the user's, and Farhelm's would silently replace them.
+/// - After a bare `--` the option is prompt text. The helm now puts the slot
+///   before a `--` in Custom flags (R-DHX8N), but a launch saved before that
+///   has it after the user's own words, and a declared command can too. The
+///   stored command stays as it is, and the slot stays empty, as it was before
+///   Farhelm passed Grok anything.
+///
+/// `agent_words` is the command after any structured wrapper prefix.
+/// `declared_command` is the user's own Bash source, where only the words of
+/// its Grok count ([`grok_command_options`]).
+///
+/// OMP and Pi take the text in an option too. Their launches get it without a
+/// check, as they always have.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn leaves_out_instructions(
+    kind: AgentKind,
+    agent_words: &[String],
+    declared_command: Option<&str>,
+) -> bool {
+    match kind {
+        AgentKind::Grok => {
+            let is_rules = |word: &String| {
+                matches!(
+                    word.split('=').next(),
+                    Some(GROK_RULES | "--append-system-prompt")
+                )
+            };
+            let is_slot = |word: &String| word == FARHELM_ARGS_PLACEHOLDER;
+            match declared_command {
+                Some(source) => grok_command_options(source).is_some_and(|options| {
+                    options.iter().any(is_rules) || !options.iter().any(is_slot)
+                }),
+                None => {
+                    let end = agent_words.iter().position(|word| word == "--");
+                    let (options, operands) =
+                        agent_words.split_at(end.unwrap_or(agent_words.len()));
+                    options.iter().any(is_rules) || operands.iter().any(is_slot)
+                }
+            }
+        }
+        AgentKind::Antigravity
+        | AgentKind::Claude
+        | AgentKind::ClaudeDirect
+        | AgentKind::CodexDirect
+        | AgentKind::AntigravityAcp
+        | AgentKind::Codex
+        | AgentKind::Custom
+        | AgentKind::Generic
+        | AgentKind::Goose
+        | AgentKind::Muse
+        | AgentKind::Omp
+        | AgentKind::Pi => false,
+    }
+}
+
 /// What to check when a launch-argument hook stayed silent. A wrapper
 /// can add a flag that was invisible at spawn (R-TPNTJ). Grok Build's warning
 /// has words of its own (`hook_silent_text`).
@@ -1103,8 +1173,9 @@ fn hook_tail_args(
     }
 }
 
-/// The one `--append-system-prompt` value Pi and OMP get when the launch announces instructions: the pointer, then the
-/// launch's extra instructions after a blank line. One value because OMP keeps only the last such flag. Shared by the
+/// The one `--append-system-prompt` value Pi and OMP get when the launch announces instructions, and the one `--rules`
+/// value Grok gets: the pointer, then the launch's extra instructions after a blank line. One value because OMP and Grok
+/// keep only the last such flag. Shared by the
 /// new launches' expansion and the legacy injections, so a session created before launch kinds gets the same text.
 pub(crate) fn appended_instructions(policy: &HookPolicy<'_>) -> String {
     instructions_with(policy.extra_instructions)
@@ -1736,6 +1807,15 @@ impl AgentIntegration for GrokIntegration {
     /// unchanged launch must stay what earlier releases stored
     /// (`grok_build_composes_what_earlier_releases_stored` in the helm).
     ///
+    /// Every launch, composed or declared, gets the instructions pointer and
+    /// any blocked-agent instruction in `--rules`, because Grok discards what
+    /// its hooks print. That follows the instructions setting alone, since it
+    /// needs no hook. Grok ignores it when resuming a conversation and keeps
+    /// the text that conversation began with. A resume passes it all the same:
+    /// a conversation the user then starts with `/new` takes it from the
+    /// running process (R-ANJE2). Only Grok Build 2.x gets here, since old
+    /// Grok can no longer start.
+    ///
     /// Hooks live in a file Grok finds itself, so nothing here counts as
     /// hooked; the hook policy only decides what gets logged.
     fn farhelm_args(&self, _phase: LaunchPhase, policy: &HookPolicy<'_>) -> FarhelmArgs {
@@ -1745,6 +1825,11 @@ impl AgentIntegration for GrokIntegration {
             .is_some_and(grok_command_needs_a_backend)
         {
             expansion.args.insert(0, GROK_PRIVATE_BACKEND.to_string());
+        }
+        if policy.instructions.announces() {
+            expansion
+                .args
+                .extend([GROK_RULES.to_string(), appended_instructions(policy)]);
         }
         expansion
     }
@@ -4551,19 +4636,22 @@ mod tests {
     /// without them. Specified: for each kind's bare command, the legacy injection with hooks on, instructions on and
     /// an extra instruction carries it exactly once in the argv for Claude, Codex, Muse, Goose, Pi and OMP and not for
     /// Grok or Antigravity; with instructions off, never.
+    ///
+    /// Grok is the one kind whose answer here differs from `supports_instruction_injection`: every legacy Grok session
+    /// is an old Grok, and only Grok Build 2.x is given instructions.
     #[test]
     fn extra_instructions_ride_the_legacy_injection_once_where_instructions_are_delivered() {
         const MARK: &str = "extra-instruction-mark";
         let hooks = AgentHooks::All;
-        for (kind, program) in [
-            (AgentKind::Claude, "claude"),
-            (AgentKind::Codex, "codex"),
-            (AgentKind::Muse, "muse"),
-            (AgentKind::Goose, "goose"),
-            (AgentKind::Pi, "pi"),
-            (AgentKind::Omp, "omp"),
-            (AgentKind::Grok, "grok"),
-            (AgentKind::Antigravity, "agy"),
+        for (kind, program, expected) in [
+            (AgentKind::Claude, "claude", 1),
+            (AgentKind::Codex, "codex", 1),
+            (AgentKind::Muse, "muse", 1),
+            (AgentKind::Goose, "goose", 1),
+            (AgentKind::Pi, "pi", 1),
+            (AgentKind::Omp, "omp", 1),
+            (AgentKind::Grok, "grok", 0),
+            (AgentKind::Antigravity, "agy", 0),
         ] {
             let count = |instructions| {
                 let injection = integration_for(kind)
@@ -4590,7 +4678,6 @@ mod tests {
                     .map(|word| word.matches(MARK).count())
                     .sum::<usize>()
             };
-            let expected = usize::from(kind.supports_instruction_injection());
             assert_eq!(
                 count(AgentInstructions::On),
                 expected,
@@ -5225,6 +5312,38 @@ mod tests {
             ("my-agent -- {farhelm_args}", true),
         ] {
             assert_eq!(grok_command_needs_a_backend(command), added, "{command}");
+        }
+    }
+
+    /// Grok reads every word after a bare `--` as its prompt. A user's command
+    /// can have the slot there, where it filled with nothing before Farhelm
+    /// passed Grok instructions, and they must not become something the user
+    /// seems to have asked.
+    ///
+    /// Spec: a declared command goes without the instructions when its slot
+    /// follows its Grok's own `--`, however that is quoted. A wrapper's `--`
+    /// before `grok`, one after the slot, and one in another command don't
+    /// count, and neither does any `--` before a program Farhelm can't read.
+    #[farhelm_testtrace::test]
+    fn instructions_stay_out_of_a_declared_grok_commands_prompt() {
+        for (command, left_out) in [
+            ("grok -- {farhelm_args}", true),
+            ("grok --no-leader -- 'Review this.' {farhelm_args}", true),
+            ("env -- grok '--' {farhelm_args}", true),
+            ("env -- grok -- grok {farhelm_args}", true),
+            ("env grok -- grok {farhelm_args}", true),
+            ("wrap -C /work/grok -- grok -- grok {farhelm_args}", true),
+            ("grok {farhelm_args} -- 'Review this.'", false),
+            ("env -- grok {farhelm_args}", false),
+            ("wrap -C /work/grok -- grok {farhelm_args}", false),
+            ("grok -- hi; grok {farhelm_args}", false),
+            ("my-agent -- {farhelm_args}", false),
+        ] {
+            assert_eq!(
+                leaves_out_instructions(AgentKind::Grok, &[], Some(command)),
+                left_out,
+                "{command}"
+            );
         }
     }
 

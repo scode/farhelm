@@ -2527,9 +2527,36 @@ impl AgentKind {
     /// A direct-integration kind delivers them over its protocol (Antigravity (Farhelm) appends them to the agent's
     /// system prompt) rather than in its start expansion, so that test exempts it by stream kind; the protocol
     /// delivery is the supervisor's direct-agent runtime's to test.
+    ///
+    /// For Grok this means Grok Build 2.x. Old Grok shares the kind, but Farhelm can no longer start it.
     #[warn(clippy::wildcard_enum_match_arm)]
     pub const fn supports_instruction_injection(self) -> bool {
         match self {
+            Self::Claude
+            | Self::Codex
+            | Self::Goose
+            | Self::Grok
+            | Self::Pi
+            | Self::Omp
+            | Self::Muse
+            | Self::CodexDirect
+            | Self::ClaudeDirect
+            | Self::AntigravityAcp => true,
+            Self::Antigravity | Self::Custom | Self::Generic => false,
+        }
+    }
+
+    /// Whether this agent saves the launch-time instructions with a conversation and ignores any it is given later
+    /// (R-ZWYMS). A Restart then cannot add, change or remove them, so Settings has to say that a changed setting
+    /// reaches only new conversations.
+    ///
+    /// Grok Build 2.0.31 does this with `--rules`: a resume keeps the conversation's own text whatever the command
+    /// line says. Codex (Farhelm) is not such an agent. Its history can hold an old copy, but what it puts back at the
+    /// next compaction follows the latest Restart (R-ANJE2).
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub const fn conversation_keeps_first_instructions(self) -> bool {
+        match self {
+            Self::Grok => true,
             Self::Claude
             | Self::Codex
             | Self::Goose
@@ -2538,8 +2565,10 @@ impl AgentKind {
             | Self::Muse
             | Self::CodexDirect
             | Self::ClaudeDirect
-            | Self::AntigravityAcp => true,
-            Self::Grok | Self::Antigravity | Self::Custom | Self::Generic => false,
+            | Self::AntigravityAcp
+            | Self::Antigravity
+            | Self::Custom
+            | Self::Generic => false,
         }
     }
 

@@ -106,7 +106,7 @@ accepted report (R-H4XZZ); this module is where reports are accepted. The user-f
   (R-F9K19).
 - R-6K6BY: The helm resolves the blocked-agent instruction from its ntfy settings at each create and Restart and sends
   it as `extra_instructions`. It stays out of the stored launch and fingerprint. Terminal Codex's profile carries it for
-  one launch (R-T7RS3). Codex (Farhelm) can retain it in the thread's history (R-ZWYMS).
+  one launch (R-T7RS3). Codex (Farhelm)'s thread history and a Grok Build 2.x conversation can retain it (R-ZWYMS).
 
 **The offer gate**
 
@@ -314,8 +314,8 @@ test:crates/gui/farhelm-gui/src/session_list/restart.rs::restart_hover_explains_
 
 The blocked-agent instruction travels as `extra_instructions` on `CreateSession` and `RestartSession` (protocol 94). A
 retried create uses the retry's value. Each terminal Codex Restart writes a fresh profile with the value it was sent.
-Changing the setting cannot erase instructions Codex (Farhelm) already put in a thread (R-ZWYMS). See R-E8CAF for
-delivery.
+Changing the setting cannot erase instructions Codex (Farhelm) already put in a thread or Grok Build 2.x saved with a
+conversation (R-ZWYMS). See R-E8CAF for delivery.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::a_retry_takes_its_own_extra_instructions_and_is_not_refused_for_them

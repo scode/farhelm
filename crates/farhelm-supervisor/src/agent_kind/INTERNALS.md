@@ -17,7 +17,8 @@ until the harness crate exists.
   (Farhelm)'s exact adapter command check (R-9GVWJ) and the `{farhelm_args}` of terminal Claude and Grok read the
   command. Terminal Claude skips hooks for literal `--settings` or `--settings=…` before `--` (past any agent wrapper,
   R-ESR6G). A declared Grok command gets `--no-leader` unless its Grok has a literal backend option or has the
-  placeholder after its bare `--` (R-SJG9F). None infers YOLO, agent type or resume.
+  placeholder after its bare `--` (R-SJG9F). Any Grok launch goes without Farhelm's instructions when its Grok has a
+  literal rules option or has the placeholder after a bare `--` (R-ANJE2). None infers YOLO, agent type or resume.
 - R-89EZQ: Codex's `--no-daemon` precedes the hook flags in its `{farhelm_args}` and is absent from `hook_argv` and the
   frozen legacy injection (known gap in detail).
 - R-Z5CJW: Launch composition sees only the Codex endpoint descriptor or an instruction to restore Claude Code's
@@ -219,9 +220,19 @@ launches the scan starts after `wrapper_prefix_words` (R-85Y2P). Grok's check (`
 only declared commands. It takes the words of the simple command that holds the placeholder from the Bash grammar
 (`farhelm_proto::command_shell::command_holding`), and looks after every word before the placeholder that names `grok`,
 each time up to a bare `--`. Once `grok_program` finds the program, that Grok's own `--` ends the search (R-SJG9F). It
-proves nothing about the backend that actually runs (R-ZWC3B). No reader infers YOLO, agent type or resume.
+proves nothing about the backend that actually runs (R-ZWC3B).
 
-enforced_by: review
+The check that keeps Farhelm's instructions out (`leaves_out_instructions`) reads a declared command the same way. It
+looks for a rules option, and for the placeholder itself after the `--`. On agent launches it takes the words after
+`wrapper_prefix_words`. Saved Custom flags can have the option from before it was reserved (R-QTED7), and the
+placeholder after `--` from before R-DHX8N moved it.
+
+No reader infers YOLO, agent type or resume.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::farhelm_args_expand_at_the_placeholder_per_kind_phase_and_setting,
+test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::a_declared_grok_command_gets_a_private_backend_unless_it_picks_one,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::instructions_stay_out_of_a_declared_grok_commands_prompt, review
 
 ### R-89EZQ: Where Codex's `--no-daemon` sits
 

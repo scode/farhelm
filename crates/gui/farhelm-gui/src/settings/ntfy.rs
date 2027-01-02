@@ -61,7 +61,7 @@ use farhelm_proto::ntfy::{
     DEFAULT_BLOCKED_CRITERIA, Priority, QuietHours, QuietHoursNow, SaveSettings, Settings,
     TestOutcome,
 };
-use farhelm_proto::{LaunchHarness, WaitingAlertSupport};
+use farhelm_proto::{AgentKind, LaunchHarness, WaitingAlertSupport};
 use gpui::{
     AnyWindowHandle, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
@@ -443,16 +443,24 @@ pub(super) const CRITERIA_HELP: &str = "Describe when an agent should report tha
 /// What "Ask agents to notify when blocked" asks of the agents Farhelm starts, worded from each built-in agent's
 /// `AgentKind::supports_instruction_injection` (pinned by the supervisor against what each launch actually carries), so
 /// the list cannot drift from the agents that really get the instruction.
+///
+/// The last sentence names the agents whose conversations keep the instructions they started with
+/// (`AgentKind::conversation_keeps_first_instructions`). Without it, the promise about restarted sessions would be
+/// wrong for them: a restarted conversation never picks up the change (R-ZWYMS).
 pub(super) fn blocked_agents() -> String {
-    let named: Vec<&'static str> = LaunchHarness::BUILT_INS
-        .iter()
-        .filter(|harness| harness.agent_kind().supports_instruction_injection())
-        .map(|harness| harness.display_name())
-        .collect();
+    let named = |wanted: fn(AgentKind) -> bool| -> Vec<&'static str> {
+        LaunchHarness::BUILT_INS
+            .iter()
+            .filter(|harness| wanted(harness.agent_kind()))
+            .map(|harness| harness.display_name())
+            .collect()
+    };
+    let told = and_list(&named(AgentKind::supports_instruction_injection));
+    let keeping = and_list(&named(AgentKind::conversation_keeps_first_instructions));
     format!(
-        "In sessions started or restarted after you save, Farhelm tells {} to run farhelm agent notify when blocked. \
-         Other agents won't unless you tell them to.",
-        and_list(&named)
+        "In sessions started or restarted after you save, Farhelm tells {told} to run farhelm agent notify when \
+         blocked. Other agents won't unless you tell them to. {keeping} conversations keep the instructions they \
+         started with, even after Restart, so changes here only apply to new conversations."
     )
 }
 
@@ -1754,13 +1762,20 @@ mod tests {
     }
 
     /// The blocked switch says which agents Farhelm asks to notify, from the same answer the supervisor's delivery is
-    /// pinned to. Both Codex and Claude agents, Muse Code, Goose, Pi, OMP and Antigravity (Farhelm) are named.
-    /// Cursor, Grok, the TUI Antigravity, OpenCode and the shells are not. Antigravity (Farhelm) gets the instruction in its
-    /// system prompt, while the TUI Antigravity gets none, so the check strips the ACP variant's name before looking
-    /// for a bare "Antigravity".
+    /// pinned to. Both Codex and Claude agents, Muse Code, Goose, Grok Build 2.x, Pi, OMP and Antigravity (Farhelm) are
+    /// named. Cursor, the TUI Antigravity, OpenCode and the shells are not. Antigravity (Farhelm) gets the instruction
+    /// in its system prompt, while the TUI Antigravity gets none, so the check strips the ACP variant's name before
+    /// looking for a bare "Antigravity".
+    ///
+    /// The text also has to say that Grok, and only Grok, keeps what a conversation started with. A user who turns the
+    /// switch off and restarts a Grok session would otherwise expect the alerts to stop (R-ZWYMS).
     #[test]
     fn the_blocked_switch_names_the_agents_that_get_the_instruction() {
         let words = blocked_agents();
+        // Look only at the list itself. The later sentence names Grok too.
+        let (told, _) = words
+            .split_once(" to run farhelm agent notify when blocked.")
+            .expect("the sentence that lists the agents");
         for named in [
             "Codex (Farhelm)",
             "Claude Code",
@@ -1768,18 +1783,26 @@ mod tests {
             "Codex",
             "Muse Code",
             "Goose",
+            "Grok Build 2.x",
             "Pi",
             "OMP",
             "Antigravity (Farhelm)",
         ] {
-            assert!(words.contains(named), "{named} missing from {words}");
+            assert!(told.contains(named), "{named} missing from {told}");
         }
+        assert!(
+            words.ends_with(
+                "unless you tell them to. Grok Build 2.x conversations keep the instructions they started with, \
+                 even after Restart, so changes here only apply to new conversations."
+            ),
+            "{words}"
+        );
         let without_acp = words.replace("Antigravity (Farhelm)", "");
         let listed: Vec<&str> = without_acp
             .split(|c: char| !c.is_alphanumeric())
             .filter(|word| !word.is_empty())
             .collect();
-        for absent in ["Cursor", "Grok", "Antigravity", "OpenCode", "Bash", "Zsh"] {
+        for absent in ["Cursor", "Antigravity", "OpenCode", "Bash", "Zsh"] {
             assert!(!listed.contains(&absent), "{absent} in {words}");
         }
     }
