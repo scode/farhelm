@@ -440,6 +440,16 @@ covers the processes Farhelm can settle during Delete. If cleanup is unconfirmed
 reports the dropped replacement. A failed copy-back makes the case fail after it has tried the remaining files and
 checked the real hook files. Files the vendor creates inside the copy's private directories are dropped with it.
 
+Grok's copy holds two more files of its own. Its `config.toml` is a private copy and its list of trusted folders starts
+empty, so a setting or trust answer saved during a case never reaches your real ones. A case fails if your real
+`config.toml` has different contents at the end than at the start, so don't change Grok's settings during a run.
+
+To keep a whole run away from your own Grok home, set `GROK_HOME` to another one with a short path, such as a fresh
+directory right under `/tmp`. Grok Build 2.0.31 keeps its private backend's socket in `GROK_HOME/agent-host/` only while
+that path is short enough. With a home of 66 characters it did, and with 68 the socket moved to
+`/run/user/<uid>/grok-<uid>/`. Farhelm doesn't recognize a backend there and refuses every conversation report ("could
+not verify the Grok Build backend"), so `base` and every other case that needs a report fails.
+
 Claude's workspace trust case uses a private copy too, for a different reason: Farhelm records the trust in Claude's
 configuration file, `~/.claude.json` or the one under `CLAUDE_CONFIG_DIR`, so the case starts Claude with a private home
 holding its own copies of Claude's possible configuration files, with an empty place for their `backups` directory. The
