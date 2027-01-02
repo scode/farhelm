@@ -1,0 +1,45 @@
+                                       │
+  + New Agent                  [Hide]  │  /t/f/0/a/waiting/w3                                                                                                 25k / 256k
+                                       │
+  Projects                        [+]  │
+  No Projects yet                      │     ❯ Use your shell tool to run exactly this command, then stop: sleep 8 && echo capture-done > marker.txt           9:37 PM
+                                       │
+  Sessions                             │
+  Today                                │     I'll load the session skill, then run the command you specified.                                                  9:37 PM
+ ▏⁙ Use your shell tool to run …  now  │
+                                       │     ◈ Exploring SKILL.md, ran 1 command
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │   ⠸ Sleep 8s then write marker.txt… 1.6s                                                                   14s ⇣25.9k [↓][stop]
+                                       │
+                                       │  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+                                       │  │ ❯                                                                                                                          │
+                                       │  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────── Grok 4.7 (high) ─╯
+                                       │
+  Search Ctrl + r                      │  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+b:send to bg  │  Ctrl+x:shortcuts                                          [unified]
+                                       │

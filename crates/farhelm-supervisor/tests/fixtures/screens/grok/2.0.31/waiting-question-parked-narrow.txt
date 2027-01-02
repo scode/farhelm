@@ -1,0 +1,30 @@
+
+  /t/f/0/a/waiting/w2             26k / 256k │ [Dashboard]
+ ┌                                                        ┐
+ │                                                        │
+ │   ❯ Use your ask-user-question tool to ask    9:40 PM  │
+ │     me two questions in one form: pick red             │
+ │     or blue, and pick cat or dog. Do                   │
+ │     nothing else.                                      │
+ │                                                        │
+ └                                                        ┘
+     Two choices, one form.                      9:40 PM
+
+     ◆ Ask 2 questions
+
+
+   ◆ Waiting for answers: 2 question…   6.2s ⇣26.9k [stop]
+
+  ┃
+  ┃  Pick red or blue.
+  ┃
+  ┃
+  ┃  1 (○) Red
+  ┃  2 (○) Blue
+  ┃  z (○) Type your answer here
+  ┃
+  ┃  [1/2] ↑/↓ navigate · ←/→ question    Enter:select
+  ┃
+
+  Tab:question  │  Ctrl+e:collapse thinking      [unified]
+

@@ -20,6 +20,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Vendor observations
 
+- 2027-01-01 (R-CYJAB, R-PQ813, R-R817Q) Grok Build 2.0.31, run with `--no-leader --permission-mode default` and a
+  private `GROK_HOME` at 44, 60, 133 and 170 columns, showed `⚠ Action required - ` in its title for an approval but not
+  for a question or a plan, and blinked those words on and off in a terminal that had lost focus. Escape moved the
+  keyboard to the transcript and left the card open. In all eleven captured cards the footer started with a key hint two
+  columns in. It asked about folder trust only once its home held a user hook. `/feedback` opened a framed box over the
+  composer, not a card. Source: `scripts/agent-tui.py` captures in
+  `crates/farhelm-supervisor/tests/fixtures/screens/grok/2.0.31/`.
 - 2026-12-26 (R-KRQ5X, R-ESR6G) The live check for `claude-settings-flag-clash` ran Claude Code 2.1.358 with two
   `--settings` options in both orders. Only the last took effect. With Farhelm's settings last, `SessionStart` and
   `Stop` both fired and Claude read `secret.txt` despite the user's `permissions.deny` rule. With the user's settings

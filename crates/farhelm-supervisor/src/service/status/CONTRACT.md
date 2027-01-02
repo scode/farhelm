@@ -43,7 +43,8 @@ maps them onto replies.
 **Status readings**
 
 - R-E37RX: A live agent terminal's status comes from periodic samples of its screen text, read by one screen reader per
-  agent kind; a directly integrated agent's comes from its runtime instead.
+  agent type (Grok Build and old Grok share a kind but not a reader); a directly integrated agent's comes from its
+  runtime instead.
 - R-Q4M6Z: Status sampling never sits on the attach or input path.
 - R-BDDCN: The ticker stores one reading per successful capture and replies only map it; a reading chooses only among
   the live statuses of a terminal its host reports alive, below the recorded-error and dead-terminal rules (direct-agent
@@ -164,9 +165,10 @@ maps them onto replies.
 Beyond R-HSP22 (status is a best-effort reading of the agent's screen, one reader per agent type): the samples are taken
 periodically from each live agent terminal's visible screen, as its emulator's screen text in Farhelm's screen-text
 format (the format the captured agent screens under `crates/farhelm-supervisor/tests/fixtures/screens/` share), and read
-by the agent kind's screen reader in `crates/farhelm-supervisor/src/agent_kind/screen_reader.rs`. A directly integrated
-agent has no screen: its status is what its protocol said, as its runtime derives it (R-N0Z5E), and the ticker samples
-nothing for it.
+by the session's screen reader in `crates/farhelm-supervisor/src/agent_kind/screen_reader.rs`. The agent kind picks the
+reader, except that only a stored launch naming Grok Build gets Grok Build's (R-R817Q). A directly integrated agent has
+no screen: its status is what its protocol said, as its runtime derives it (R-N0Z5E), and the ticker samples nothing for
+it.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/ticker.rs::a_prompt_on_a_real_terminal_classifies_waiting_through_the_sampler,

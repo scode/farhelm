@@ -2322,7 +2322,7 @@ crate::enum_with_all! {
 
 /// Which prompts can put a session in Waiting and trigger a waiting-for-answer alert.
 ///
-/// Settings uses [`AgentKind::waiting_alert_support`] to group agents by prompt coverage (R-GY219).
+/// Settings uses [`LaunchHarness::waiting_alert_support`] to group agents by prompt coverage (R-GY219).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaitingAlertSupport {
     /// In-conversation questions or approval requests, including permission requests and forms over a direct agent's
@@ -2565,26 +2565,6 @@ impl AgentKind {
             | Self::AntigravityAcp
             | Self::Custom
             | Self::Generic => false,
-        }
-    }
-
-    /// Which prompts Settings can list for this agent (R-GY219). The supervisor's
-    /// `agent_kind::screen_fixtures` tests compare this answer with captured waits
-    /// so the list keeps up when a reader learns a new prompt.
-    #[warn(clippy::wildcard_enum_match_arm)]
-    pub const fn waiting_alert_support(self) -> WaitingAlertSupport {
-        match self {
-            // Direct agents report waiting requests over their protocol.
-            Self::Claude
-            | Self::Codex
-            | Self::Muse
-            | Self::CodexDirect
-            | Self::ClaudeDirect
-            | Self::AntigravityAcp => WaitingAlertSupport::QuestionsAndApprovals,
-            Self::Antigravity => WaitingAlertSupport::WorkspaceTrustOnly,
-            Self::Goose | Self::Pi | Self::Omp | Self::Grok | Self::Custom | Self::Generic => {
-                WaitingAlertSupport::None
-            }
         }
     }
 

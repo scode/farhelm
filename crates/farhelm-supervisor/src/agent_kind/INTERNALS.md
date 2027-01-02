@@ -65,8 +65,8 @@ until the harness crate exists.
 
 - R-R1C0V: Claude's trust-question detection recognizes only the captured question, its answers and footer, never an
   ordinary input box.
-- R-PQ813: The Codex, Muse and Antigravity trust recognizers require the dialog's choices and current footer, pinned to
-  captured or live-seen vendor menus (list and accepted gap in detail).
+- R-PQ813: The Codex, Muse, Grok Build and Antigravity trust recognizers require the dialog's choices and current
+  footer, pinned to captured or live-seen vendor menus (list and accepted gap in detail).
 
 **Screen readers and their fixtures**
 
@@ -76,13 +76,16 @@ until the harness crate exists.
   among the six nonblank lines above its ruled `❯` input box, or a background-wait announcement on the last nonblank
   line before the box (accepted gap in detail).
 - R-WA0GF: Accepted gap: Claude reply text shaped like a spinner line just above the input box reads as working.
-- R-H5DBS: The Codex reader also reads the terminal title, where Codex shows a Braille spinner for a whole turn; other
-  readers do not ask for the title.
+- R-H5DBS: The Codex reader also reads the terminal title, where Codex shows a Braille spinner for a whole turn. Grok
+  Build's does too (R-CYJAB); other readers do not ask for the title.
 - R-B2YZD: In the dedicated readers a waiting prompt wins over a busy indicator, and a recognized screen with no state
   reads "can't tell" so the previous reading stands.
 - R-H5FRR: Muse's recognized trust, question and shell approval menus read Waiting ahead of work and rest. The model
   picker reads Unknown. Unfamiliar layouts and text indistinguishable from a dialog or draft can mislead the reader
   (accepted gaps in detail).
+- R-CYJAB: Grok Build's reader finds a question by its place at the bottom of the screen: a card where the composer
+  would be, the plan approval label on the composer's border, or the startup trust question. The title shows work but
+  never proves a wait. The session sidebar is removed first (accepted gaps in detail).
 - R-554ZY: The dedicated readers' rules are held to real screens captured from the vendors' current releases, except
   layouts no capture shows yet, held to hand-made or assembled screens until captured (accepted gap; cases in detail).
 - R-A47QM: Reader rules are tested against captures under `crates/farhelm-supervisor/tests/fixtures/screens/`,
@@ -408,6 +411,9 @@ test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::claude_trust_pro
   `esc quit`.
 - Muse uses its 1.4.10-R6427.1, 1.4.14 and 1.5.1 startup trust menus. Only the workspace question with its trust and
   quit choices and current footer counts. An in-conversation wait gives no trust evidence.
+- Grok Build uses its captured 2.0.31 startup question: the question, the warning, both choices with their keys and the
+  version row that ends the screen. A narrow terminal clips the question and the warning, so a row may hold only the
+  start of one. Which choice is selected shows only in color.
 - Antigravity uses its captured 1.5.13 trust menu and its current confirmation footer. The model and effort may share
   the footer's row or, as a live drift run saw on 1.5.27, sit alone on an indented row below it. Accepted gap: any
   indented `<text> · <text>` row that is the last row below an otherwise intact trust menu, with only blank rows between
@@ -422,7 +428,8 @@ test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::codex_trust_prom
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::codex_trust_prompt_accepts_the_ctrl_c_hint,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_trust_prompt_matches_captured_clipped_footers,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::antigravity_reads_only_the_current_trust_menu,
-test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::antigravity_trust_menu_allows_its_status_on_a_row_of_its_own
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::antigravity_trust_menu_allows_its_status_on_a_row_of_its_own,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_trust_prompt_matches_only_the_current_startup_screen
 
 ### R-K29Q0: Anchored readings
 
@@ -521,6 +528,45 @@ test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_dialog_text
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_unrecognized_screens_keep_generic_history,
 test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in
 
+### R-CYJAB: Grok Build's reader
+
+Beyond R-R817Q, the anchors come from Grok Build 2.0.31 screens captured at 44, 60, 133 and 170 columns. At rest and at
+work the boxed composer is the last thing above the key-hint footer. That is what tells a live question from a quoted
+one: the transcript ends above the composer, and a draft stays inside its box.
+
+- An approval or a question is a card, rows that start with `┃` at most two columns in, directly on the footer. The
+  footer starts with a key hint (`2/4:select`, or `Tab:question` with the keyboard in the transcript) and has a `│`
+  between its hints. An approval offers a `Yes` beside `No, reject`, or beside the `›` row that names the request. A
+  question also needs `Waiting for answers:` in the status row above the card or in the title, since a form the user
+  opened isn't a wait.
+- A plan awaiting approval leaves the composer in place and ends its bottom border with `· plan approval`.
+- Work is a Braille spinner at the start of the title, a status row ending in `[stop]` above the composer, or a running
+  timer in the `Tasks` list there. The user can change the title, so it is not the only sign.
+- From about 140 columns a session sidebar shares every row, and everything up to its divider is removed before any rule
+  is applied. A session name can hold a bar too, so the divider is the terminal column where most rows have their first
+  bar.
+
+Why the title never proves a wait: in a terminal without focus Grok blinks `⚠ Action required` in front of the spinner
+about twice a second, and the other half of the blink is an ordinary working title. Reading it would flip the session
+between Waiting and Running. With no recognized card it only keeps the screen on change counting.
+
+Accepted gaps: a full-screen view with no composer that ends in the text of a whole card, in the card's own place, would
+read Waiting. An approval whose wording or layout changes reads by change counting until the rules follow.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_screen_rules_apply_only_to_grok_build_launches,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_cards_wait_through_every_title,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_action_required_title_alone_is_not_waiting,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_cards_above_or_inside_the_composer_are_not_waiting,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_card_with_output_below_it_is_not_waiting,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_question_form_needs_grok_to_say_it_waits_for_answers,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_work_is_read_from_the_title_or_the_rows_above_the_composer,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_work_rows_in_the_transcript_or_draft_are_not_work,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_sidebar_is_removed_whatever_the_session_names_hold,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_sidebar_survives_a_name_the_emulator_draws_narrower,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_unrecognized_screens_keep_generic_history,
+test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in
+
 ### R-554ZY: Readers are held to real screens
 
 For the capture procedure, see R-A47QM.
@@ -542,9 +588,9 @@ test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::claude_footers_a
 ### R-A47QM: The screen fixtures
 
 `scripts/capture-agent-screens.py` re-captures Claude Code and Codex screens as described in
-`docs/agent-screen-fixtures.md`. Muse screens are captured by hand with `scripts/agent-tui.py`. Both run the agent in a
-real terminal host with the environment a supervisor gives an agent and the supervisor's emulator answering its queries.
-Versions captured before November 2026 come from a tmux pane and stay.
+`docs/agent-screen-fixtures.md`. Muse and Grok Build screens are captured by hand with `scripts/agent-tui.py`. Both run
+the agent in a real terminal host with the environment a supervisor gives an agent and the supervisor's emulator
+answering its queries. Versions captured before November 2026 come from a tmux pane and stay.
 
 Why: agents in terminal hosts started before 0.36.0 still have the tmux environment that draws those screens.
 

@@ -140,8 +140,11 @@ use super::launch_artifacts::cleanup_error_once;
 use super::status::observe_entry;
 use crate::agent_kind::screen_reader::{
     QUIET_SAMPLES_BEFORE_IDLE, Reading, SAMPLE_TAIL_BYTES, SampleCounts, Screen, ScreenReader,
-    ScreenState, reader_for,
+    ScreenState, reader_for_launch,
 };
+// The sampler picks a reader by stored launch; only the test helpers go by kind alone.
+#[cfg(test)]
+use crate::agent_kind::screen_reader::reader_for;
 use crate::hosts::HostTerminal;
 use crate::store::LastOutcome;
 use std::collections::HashSet;
@@ -1827,7 +1830,7 @@ async fn sample_terminals(
             break;
         }
         let (entry, terminal) = &live[(start + offset) % live.len()];
-        let reader = reader_for(entry.snapshot.kind);
+        let reader = reader_for_launch(entry.info.launch.agent_type(), entry.snapshot.kind);
         // Advanced BEFORE the sample rather than after it, so a pass that
         // stops still leaves the rotation past this session: the
         // alternative would resample whatever the ticker was cut off at,
@@ -1846,8 +1849,8 @@ async fn sample_terminals(
         // noted with this sample, and the redraw still falls within the
         // samples that `note_size` sets aside.
         let (size, completed, resizes) = terminal.sampled_size();
-        // The title is the reader's to ask for: only Codex uses it (its
-        // spinner lives there while prose streams).
+        // The title is the reader's to ask for. Codex and Grok Build use it:
+        // both keep a spinner there for the whole turn.
         let title = if reader.wants_title() {
             terminal.title()
         } else {
@@ -2310,10 +2313,16 @@ mod tests {
                 include_str!("../../tests/fixtures/screens/antigravity/1.5.13/waiting-trust.txt"),
                 false,
             ),
+            (
+                AgentKind::Grok,
+                LaunchHarness::GrokBuild,
+                include_str!("../../tests/fixtures/screens/grok/2.0.31/waiting-trust.txt"),
+                false,
+            ),
         ];
         for (kind, harness, trust, legacy) in cases {
             let mut entry = entry_with(Some(a_terminal()), LastOutcome::Running);
-            let reader = reader_for(kind);
+            let reader = reader_for_launch(Some(harness), kind);
             {
                 let mut sample = entry.run.activity.lock().unwrap();
                 assert!(sample.observe_trust(Some(harness), reader, trust));
