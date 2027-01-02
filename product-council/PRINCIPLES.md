@@ -60,7 +60,9 @@ it until too late.
     rescue a scenario that fails it: someone who restores a supervisor database or deletes private files did that to
     themselves. Don't add complexity for these cases, and don't spend spec churn on pure self-sabotage either unless an
     existing rule would otherwise mislead (when a cheap, trivial refusal with a clear error is obvious, that's fine, not
-    required). The exception is a scenario that crosses a security boundary.
+    required). The same goes for a state that only an unknown bug in Farhelm or a random ID collision could produce. Ask
+    how it would come about before weighing how bad it would be. The exception is a scenario that crosses a security
+    boundary.
 
     Nor is it our job to protect things outside a session that the user has made depend on its files. For example,
     Farhelm deletes a managed checkout when its session is deleted. If the user linked another Git worktree or a symlink
