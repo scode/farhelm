@@ -98,6 +98,16 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   and click + to open a terminal tab) you can immediately start typing and keystrokes are queued up, instead of the
   current behavior, which seems to be intentionally different.
 
+- **After `/new` in Grok, Restart still offers the old conversation until the next prompt.** Grok Build 2.0.31 clears
+  the screen on `/new` but sends its `SessionStart` (source `new`, with the new ID) only when the next prompt is
+  submitted. 2.0.15 sent it on the command itself, so Farhelm withdrew Restart right away. Now Restart stays available
+  in between and resumes the conversation the user just left. Once the prompt is sent, the report arrives and carries
+  the new ID. The drift case `conversation_rotation/grok` fails with "no matching Grok new report before input (offer
+  Resume, ...)", run `3efac1b2-d6c5-4df6-9551-9764fc1c2e4e`. First check whether Grok runs any other hook on `/new` that
+  Farhelm could use. If it doesn't, decide whether to accept the gap as Codex's `/new` does, then change R-YA6QK
+  (`CONTRACT/harness-grok.md`), which says a `/new` stays pending, and the case's `NewPending` expectation in
+  `crates/farhelm/tests/e2e/real_agent_capture/drift/conversation_rotation.rs`.
+
 ## Plan follow-ups
 
 ## Near term
