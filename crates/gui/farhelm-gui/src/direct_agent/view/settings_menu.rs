@@ -898,7 +898,9 @@ impl Render for Panel {
                     .as_ref()
                     .is_some_and(|next| next != &model.current)
             });
-        let mut hint = if self.rows.is_empty() {
+        let mut hint = if self.rows.is_empty() && v.agent.restart_for_settings() {
+            String::from(super::RESTART_FOR_SETTINGS)
+        } else if self.rows.is_empty() {
             String::from("No choices are available for this setting.")
         } else {
             format!(

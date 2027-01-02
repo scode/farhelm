@@ -862,8 +862,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-KJKNC: From Claude adapter v2 on use only the live built-in and verify the manual boundary and command result.
   Refuse Compact if the adapter has seen newer root replies than the supervisor. Handle autonomous replies normally
   until the matching handoff, including on adoption. Read a summary on the same Query at startup, after successful root
-  results and after manual compaction. Show only a current estimate against the effective window. Keep existing v1
-  sessions running without this action.
+  results, after a failed or stopped turn that ended on another model than the session opened with, and after manual
+  compaction. Show only a current estimate against the effective window. Keep existing v1 sessions running without this
+  action.
 - R-ACCKR: During manual compaction refuse desktop submissions before queueing. During a live ACP permission change
   refuse new prompts from every sender before queueing, by ID where applicable. Otherwise prompts the agent cannot take
   yet wait in one queue in arrival order (steers go first during their turn, up to 16 prompts and 128 KiB, refusing past
@@ -2166,6 +2167,13 @@ at initialization, interrupt once even before the first visible turn. Keep an ob
 a switch or a reset. On lost output or a conflicting report, stop sending prompts and approvals, withdraw unsent work,
 return held prompts for recall and warn that work may continue.
 
+Once setup is ready, tell viewers the model the root last reported, without choices, since this Query takes no live
+change. Withdraw it at a reset until the new root reports one. Follow `model_refusal_fallback` and the undocumented
+`model_fallback`, which Claude sends when it leaves an overloaded model for the rest of a turn. Only the context reading
+after that turn says that the first model is back. Ignore a fallback whose scope is `local`, which covers a single
+subagent or side question. Withdraw it after a failure too, and never give one from adapter version 1 state, which
+records no report. Never pass on the launch's effort as the one in use (R-QHC43).
+
 **Codex (Farhelm).** Begin with `initialize` on the stable API, opting into explicit gateway handling (R-04E0J). Require
 an absolute Codex home. Send `initialized`, then `account/gatewayOAuth/read`. Require a provider ID and no error. When
 authentication is required the status must be `succeeded`. Otherwise it must be null. A missing, inconsistent or
@@ -2390,6 +2398,9 @@ run an earlier build saved with an empty or control-character ID is handled the 
 enforced_by: test:claude-v1.test.mjs::readiness refuses an undecodable tool directory,
 test:claude-v1.test.mjs::readiness with ${target} installation or lookup, test:claude-v2.test.mjs::in ${place} only
 installed tools run, test:claude-v3.test.mjs::in ${place} only installed tools run,
+test:claude/compact.rs::the_strip_names_the_model_claude_reports,
+test:claude/compact.rs::the_strip_follows_an_overload_fallback_both_ways,
+test:claude/compact.rs::an_unreliable_model_stays_off_the_strip,
 test:claude/probe.rs::readiness_checks_the_bound_conversation, test:claude-v1.test.mjs::open rechecks the home alias,
 test:claude-v1.test.mjs::open refuses a replacement at the same path, test:claude-v1.test.mjs::open stays in the
 verified folder,
@@ -3676,12 +3687,13 @@ add a notice with that reason. On loss or unresolved completion report uncertain
 after loss of output from a ready Query.
 
 Reuse the startup summary. After manual success and ordinary successful root results ask that Query for getContextUsage
-with summary detail only. Require matching effective model and valid totalTokens and rawMaxTokens from that answer.
-Never substitute a rounded percentage, boundary tokens, quota or category request. Mark the pair as an estimate against
-Claude's effective context window (R-3VV6W). Serialize reads without delaying approvals, prompts or other SDK callbacks.
-Bound the wait after a result to five seconds. A missing, failed or late sample loses only the reading. Ignore
-superseded answers after another turn, model change, clear, replacement or restart. Keep operation and version evidence
-when trimming optional readings.
+with summary detail only. Require a model and valid totalTokens and rawMaxTokens from that answer. Its model is the
+session's from then on (R-A6JEC). If a failed or stopped turn ended on another model than the session opened with, ask
+then too, to learn which one is in use. Never substitute a rounded percentage, boundary tokens, quota or category
+request. Mark the pair as an estimate against Claude's effective context window (R-3VV6W). Serialize reads without
+delaying approvals, prompts or other SDK callbacks. Bound the wait after a result to five seconds. A missing, failed or
+late sample loses only the reading. Ignore superseded answers after another turn, model change, clear, replacement or
+restart. Keep operation and version evidence when trimming optional readings.
 
 enforced_by: test:claude/compact.rs::autonomous_reply_supersedes_only_the_compact_reading,
 test:claude-v2.test.mjs::compact refuses unseen replies without blocking later choices,

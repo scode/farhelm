@@ -6,7 +6,16 @@
         "request_id": "manual",
         "status": "running"
       },
-      "compact_supported": true
+      "compact_supported": true,
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [],
+          "current": "m",
+          "id": "model",
+          "name": "Model"
+        }
+      ]
     },
     "phase": "ready",
     "run": "unknown",

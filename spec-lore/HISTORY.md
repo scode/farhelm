@@ -7,6 +7,13 @@ removing a cited rule; nothing here is a current rule.
 The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
 where a later entry describes one of those decisions at more length, it repeats the date.
 
+## Claude's model and effort above the prompt
+
+- 2027-01-01 (R-QHC43, R-A6JEC) The strip showed neither for Claude (Farhelm). Claude's messages name its model but not
+  its effort. The maintainer refused to show the effort chosen at launch instead. Claude can run at another level, for
+  example under an organization's limit, and the user must be able to trust what the strip shows at any moment.
+  Otherwise show nothing.
+
 ## Stored records and the schema version
 
 - 2027-01-01 (R-DEZFA) The maintainer chose to bump the database version whenever an older build couldn't read a stored

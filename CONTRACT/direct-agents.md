@@ -1537,9 +1537,9 @@ Down move and reveal the highlight. Escape returns to the previous focus. A succ
 changing its contents, selection, history, files or voice input. The reply takes no focus.
 
 Offer the same live choices as the slash commands, preserving their order and disambiguating identical labels. Never
-query the launch catalog. Explain missing choices. Keep the menu above the prompt controls and inside the pane. Do not
-show it over a request, during a drag or while another menu is open. Reject a press spanning a move, replacement or
-withdrawal. Close on loss of the setting or eligibility (R-2805S).
+query the launch catalog. Explain missing choices, pointing to Restart with… in Claude (Farhelm). Keep the menu above
+the prompt controls and inside the pane. Do not show it over a request, during a drag or while another menu is open.
+Reject a press spanning a move, replacement or withdrawal. Close on loss of the setting or eligibility (R-2805S).
 
 For Codex permissions, keep the current value visible in the menu while the strip shows the staged choice with
 `Next turn`. Explain that the choice persists for subsequent turns from all senders. After the turn is accepted, name
@@ -1583,6 +1583,9 @@ submitted prompt that comes back stays a message until its first word is edited 
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::compact_is_not_a_default_on_a_fragment,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::claude_launch_settings_stay_out_of_the_live_menu,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::claude_shows_settings_it_cannot_switch,
+test:crates/farhelm-supervisor/src/direct_agent/claude/compact.rs::the_strip_names_the_model_claude_reports,
+test:crates/farhelm-supervisor/src/direct_agent/claude/compact.rs::an_unreliable_model_stays_off_the_strip,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_waits_for_the_helm,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::only_a_refusal_settles_a_permission_change_across_a_reconnect,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::a_refused_clear_leaves_an_earlier_one_in_doubt,

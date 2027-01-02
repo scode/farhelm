@@ -8,8 +8,8 @@ use super::{
 };
 use crate::direct_agent::driver::CompactActivity;
 use farhelm_proto::direct_agent::{
-    CompactOperation, CompactStatus, ContextSource, ContextUsage, DirectAgentOutput, NoticeKind,
-    SessionMeta,
+    CompactOperation, CompactStatus, ConfigCategory, ConfigOption, ContextSource, ContextUsage,
+    DirectAgentOutput, NoticeKind, SessionMeta,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -282,11 +282,17 @@ impl Context {
 
     /// A summary answer has no conversation identifier. Its single-use
     /// UUID must still be current when we receive it, even after replay.
+    /// Any model change we hear of retires the question, so a current answer
+    /// that names another model is the news that it changed. When an
+    /// overloaded model comes back after one turn, nothing else says so
+    /// before the next turn starts.
     pub(super) fn answer(&mut self, id: &str, model: Option<&str>, counts: &Counts) {
         if self.read.as_ref().is_some_and(|r| r.id == id) {
-            self.usage = counts
-                .estimate()
-                .filter(|_| model.is_some() && model == self.model.as_deref());
+            let model = model.filter(|m| valid(m));
+            self.usage = counts.estimate().filter(|_| model.is_some());
+            if let Some(model) = model {
+                self.model = Some(model.to_owned());
+            }
             self.drop_read();
         }
     }
@@ -364,6 +370,14 @@ impl Context {
 
     /// A fallback can be temporary. A later init can reestablish the
     /// original model, but can't make an older summary current again.
+    /// A local fallback answered one subagent or side question. It says
+    /// nothing about the root's model. Older CLIs leave the scope out and
+    /// the SDK says to read that as the whole session.
+    ///
+    /// `model_fallback` announces the switch away from an overloaded model.
+    /// It isn't in the SDK's types, but Claude Code 2.1.354 sends it and every
+    /// adapter passes it on. It carries no scope. A subagent's doesn't reach
+    /// the root's stream.
     pub(super) fn system(&mut self, event: &Value) {
         let model = match event["subtype"].as_str() {
             Some("commands_changed") => {
@@ -371,7 +385,9 @@ impl Context {
                 return;
             }
             Some("init") => &event["model"],
-            Some("model_refusal_fallback") => &event["fallback_model"],
+            Some("model_refusal_fallback" | "model_fallback") if event["scope"] != "local" => {
+                &event["fallback_model"]
+            }
             _ => return,
         };
         let model = model.as_str().filter(|m| valid(m));
@@ -404,8 +420,33 @@ impl Query {
                 .context
                 .usage
                 .filter(|_| ready && !self.context.running()),
+            config_options: self.settings(),
             ..Default::default()
         }
+    }
+
+    /// The model Claude last reported, for display only. Without choices the
+    /// viewer offers no live change and points to Restart with… instead.
+    ///
+    /// The user has to be able to trust it, so name only a report and never
+    /// what the launch asked for. A new transcript has none until its first
+    /// init. Adapter v1 state keeps none, since it couldn't record a fallback.
+    /// After a failure the last one may be out of date: lost output can hide
+    /// a fallback, and Claude may have just named a model we refused.
+    fn settings(&self) -> Vec<ConfigOption> {
+        let (Setup::Ready { .. }, None, Some(model)) =
+            (&self.setup, &self.failure, &self.context.model)
+        else {
+            return vec![];
+        };
+        vec![ConfigOption {
+            id: "model".into(),
+            name: "Model".into(),
+            category: ConfigCategory::Model,
+            current: model.clone(),
+            pending: None,
+            choices: vec![],
+        }]
     }
 
     /// Compare the entire projection. The counts can stay the same
@@ -544,6 +585,9 @@ impl Query {
 
     /// Autonomous replies can also change the effective context. Don't
     /// keep the previous turn's sample after a failed or interrupted one.
+    /// Normally that needs no new sample either. But if the turn ended on
+    /// another model than the session opened with, Claude may be back on the
+    /// first one by now, and the sample is what names it.
     pub(super) fn after_root_result(
         &mut self,
         event: &Value,
@@ -551,14 +595,16 @@ impl Query {
         now: u64,
         out: &mut Effects,
     ) {
-        if !interrupted
-            && succeeded(event)
-            && event.get("isReplay").is_none_or(|v| v == false)
-            && event["local_command"].is_null()
-        {
-            self.refresh(now, out);
-        } else {
+        let ordinary =
+            event.get("isReplay").is_none_or(|v| v == false) && event["local_command"].is_null();
+        let complete = !interrupted && succeeded(event);
+        if !(ordinary && complete) {
             self.context.usage = None;
+        }
+        let moved = matches!(&self.setup, Setup::Ready { model }
+            if self.context.model.as_ref().is_some_and(|now| now != model));
+        if ordinary && (complete || moved) {
+            self.refresh(now, out);
         }
     }
 
@@ -924,7 +970,8 @@ pub(super) mod tests {
     fn compact_without_a_current_summary() {
         let (plan, q, answer) = reading();
         for bad in [
-            json!({"model":"different"}),
+            json!({"model":null}),
+            json!({"model":""}),
             json!({"totalTokens":-1}),
             json!({"totalTokens":1.5}),
             json!({"totalTokens":400001}),
@@ -1113,6 +1160,115 @@ pub(super) mod tests {
         assert!(step(&mut q, &plan, reply).is_empty());
         assert!(q.meta().context.is_none() && q.meta().compact.is_none());
         assert!(!q.meta().compact_supported && q.awaiting_root());
+    }
+
+    /// The model the strip would name. It must never look like a live choice,
+    /// and nothing may claim an effort that Claude didn't report.
+    fn shown(q: &Query) -> Option<String> {
+        let mut options = q.meta().config_options;
+        assert!(options.len() < 2, "{options:?}");
+        let option = options.pop()?;
+        assert!(option.category == ConfigCategory::Model);
+        assert!(option.choices.is_empty() && option.pending.is_none());
+        Some(option.current)
+    }
+
+    /// The strip was blank for Claude although every turn names its model.
+    /// Follow those reports from the moment the session is ready, through a
+    /// fallback, a new transcript and adoption. A subagent's fallback isn't
+    /// the session's.
+    #[farhelm_testtrace::test]
+    fn the_strip_names_the_model_claude_reports() {
+        let (plan, q) = ready(crate::direct_agent::claude::wire::VERSION);
+        assert_eq!(shown(&q).as_deref(), Some("m"));
+        let mut q = adopt(&plan, &q);
+        let event = |q: &Query, mut event: Value| {
+            event["type"] = "system".into();
+            event["session_id"] = q.session.clone().into();
+            json!({"type":"event","event":event})
+        };
+        let fallback = |scope: Value| json!({"subtype":"model_refusal_fallback","fallback_model":"alternate","scope":scope});
+        let local = event(&q, fallback("local".into()));
+        step(&mut q, &plan, local);
+        assert_eq!(shown(&q).as_deref(), Some("m"), "a subagent fell back");
+        for scope in [Value::Null, "session".into()] {
+            let fell_back = event(&q, fallback(scope));
+            let out = step(&mut q, &plan, fell_back);
+            assert_eq!(shown(&q).as_deref(), Some("alternate"));
+            assert!(
+                out.events
+                    .contains(&DirectAgentOutput::SessionMetaUpdated(q.meta()))
+            );
+            q = adopt(&plan, &q);
+            assert_eq!(shown(&q).as_deref(), Some("alternate"));
+            let init = event(
+                &q,
+                json!({"subtype":"init","cwd":plan.cwd,"model":"m","permissionMode":"auto"}),
+            );
+            step(&mut q, &plan, init);
+            assert_eq!(shown(&q).as_deref(), Some("m"));
+        }
+        let reset = json!({"type":"event","event":{"type":"conversation_reset","session_id":q.session,
+            "new_conversation_id":Uuid::new_v4().to_string()}});
+        step(&mut q, &plan, reset);
+        assert!(q.awaiting_root());
+        assert_eq!(shown(&q), None, "the new conversation has yet to report");
+    }
+
+    /// Claude moves a turn to another model when the first is overloaded and
+    /// goes back for the next one. Showing either too long would name a model
+    /// that isn't in use. Nothing announces the way back, so take it from the
+    /// context reading after the turn, whose counts belong to that model. A
+    /// turn that failed or was stopped needs it as much, since the session
+    /// can then sit idle under the wrong name for hours.
+    #[farhelm_testtrace::test]
+    fn the_strip_follows_an_overload_fallback_both_ways() {
+        let versions = 2..=crate::direct_agent::claude::wire::VERSION;
+        for (version, ending) in
+            versions.flat_map(|v| ["finished", "failed", "stopped"].map(|ending| (v, ending)))
+        {
+            let (plan, mut q) = ready(version);
+            let start = json!({"type":"event","event":{"type":"stream_event","session_id":q.session,
+                "kind":"message_start","message_id":"reply","uuid":"first"}});
+            step(&mut q, &plan, start);
+            let switched = json!({"type":"event","event":{"type":"system","session_id":q.session,
+                "subtype":"model_fallback","original_model":"m","fallback_model":"spare"}});
+            step(&mut q, &plan, switched);
+            assert_eq!(shown(&q).as_deref(), Some("spare"));
+            assert!(q.meta().context.is_none(), "the old model's reading");
+            if ending == "stopped" {
+                let turn = q.turns.active().unwrap().turn;
+                let stop = Input::Stop {
+                    target: StopTarget::Turn { turn },
+                };
+                q.input(stop, 31, &mut Effects::default()).unwrap();
+                let receipt = json!({"type":"interrupt","failed":false,"queued":[]});
+                step(&mut q, &plan, receipt);
+            }
+            let result = json!({"type":"event","event":{"type":"result","session_id":q.session,
+                "subtype":"success","is_error":ending == "failed","result_index":0,"queued_turn_count":0}});
+            let out = step(&mut q, &plan, result);
+            assert_eq!(shown(&q).as_deref(), Some("spare"), "not known to be over");
+            assert_eq!(out.outbound.len(), 1, "v{version} {ending}");
+            let read = saved_line(&out.outbound[0].bytes).unwrap();
+            assert_eq!(read["op"], "summary");
+            let mut q = adopt(&plan, &q);
+            let answer = json!({"type":"summary","id":read["id"],"model":"m","totalTokens":9900,"rawMaxTokens":400000});
+            step(&mut q, &plan, answer);
+            assert_eq!(shown(&q).as_deref(), Some("m"));
+            assert_eq!(q.meta().context, estimate(9900, 400000));
+        }
+    }
+
+    /// A v1 session can't notice a fallback, and after a failure the last
+    /// report may be wrong by now. Leave out what Farhelm can't stand behind.
+    #[farhelm_testtrace::test]
+    fn an_unreliable_model_stays_off_the_strip() {
+        assert_eq!(shown(&ready(1).1), None);
+        let mut q = ready(2).1;
+        assert_eq!(shown(&q).as_deref(), Some("m"));
+        q.lose_output("lost", &mut Effects::default());
+        assert_eq!(shown(&q), None);
     }
 
     /// Preflight leaves the sample alone. An adapter refusal comes
