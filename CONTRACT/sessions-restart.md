@@ -148,10 +148,10 @@ part.
 - R-5JTFV: Conversation capture uses the agent's record directories read-only.
 - R-AHMF8: Farhelm changes an agent's configuration only for the opt-in Claude trust edit, the opt-in Grok and
   Antigravity hook files, the folder or git repository Grok itself saves when a launch passes a trust flag (R-NGR7Y),
-  four automatic edits (R-BEPWX, R-DJAXT, R-3TB7V, R-XM628) and Codex's temporary Farhelm-named per-session profile
-  files in `$CODEX_HOME`, which leave `$CODEX_HOME/config.toml` untouched and are unlinked best-effort on unwind,
-  Restart and Delete (crash leftovers accepted); where Farhelm owns the agent's setup, such as a host it bootstraps with
-  an agent configuration for the user, the limit does not apply.
+  removing that entry when a managed checkout goes (R-7WKQ4), four automatic edits (R-BEPWX, R-DJAXT, R-3TB7V, R-XM628)
+  and Codex's temporary Farhelm-named per-session profile files in `$CODEX_HOME`, which leave `$CODEX_HOME/config.toml`
+  untouched and are unlinked best-effort on unwind, Restart and Delete (crash leftovers accepted); where Farhelm owns
+  the agent's setup, such as a host it bootstraps with an agent configuration for the user, the limit does not apply.
 - R-TMZS8: A hook passed on the command line for one launch is allowed because it writes nothing the vendor owns and
   cannot outlive its launch; vendor-owned state is the boundary. Codex's temporary Farhelm-named per-session profile
   file in `$CODEX_HOME` is an allowed exception: it leaves the user's own `config.toml` untouched and is unlinked
@@ -822,8 +822,9 @@ files. The Claude trust edit is independent of capture.
 Grok saves the folder, or the git repository it is in, in its own trust file whenever a launch passes `--trust` or
 `--trust-folder` (R-NGR7Y). Farhelm passes it with the Grok trust switch on, in a session's own sandbox or container
 whatever the switch says (R-WCNA4), and when a plain Restart or a Replace that reuses the saved command repeats a launch
-saved with it, even after the switch is off (R-JRBR8). Farhelm writes nothing there, but the change is its doing, so it
-counts here. A `--trust` in the user's own Custom permission flags does the same.
+saved with it, even after the switch is off (R-JRBR8). Grok writes the entry, but the change is Farhelm's doing, so it
+counts here. A `--trust` in the user's own Custom permission flags does the same. Farhelm itself only takes an entry out
+again, when the managed checkout it was saved for goes (R-7WKQ4).
 
 Four automatic edits are allowed too, none of them opt-in: on each host made from a recipe, Claude's missing first-run
 setting (R-BEPWX); on disposable session hosts, Claude's missing home-directory trust entry (R-DJAXT); on upgrade, one

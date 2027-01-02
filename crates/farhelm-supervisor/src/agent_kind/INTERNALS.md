@@ -50,8 +50,9 @@ until the harness crate exists.
 - R-0CTX6: The configuration is replaced atomically through a same-directory temporary file with the original mode,
   fsynced before and after the rename.
 - R-WST2G: Publication refuses when the target or lock was replaced or the lock has been held four seconds.
-- R-Q2RKB: A trusted Claude launch that created a managed checkout durably records the trust entry for removal in the
-  checkout's Ready record before editing.
+- R-Q2RKB: A trusted Claude or Grok Build launch that created a managed checkout durably records the trust entry for
+  removal in the checkout's Ready record before the entry is written. Without the record Claude's edit is skipped; Grok
+  starts with its trust anyway.
 - R-BRTEW: Trust removal after a confirmed archive or missing-source retirement runs off the Delete reply path and holds
   directory admission until it settles.
 - R-3JDHA: A checkout with no trust record keeps ordinary metadata cleanup; a refused archive or an unarchived release
@@ -61,7 +62,7 @@ until the harness crate exists.
 - R-BKYK1: Exclusive startup retries retired trust records only when the original path is absent and no active registry
   row claims it.
 - R-SC1RK: Accepted gap: recovering an interrupted archive removes the trust entry even if a different folder now
-  occupies the path, so Claude may ask again there.
+  occupies the path, so the agent may ask again there.
 
 **Trust questions on screen**
 
@@ -372,20 +373,29 @@ enforced_by: review
 Beyond R-GBBY9: the shim stores the canonical configuration file, the selected lock alias and the canonical project key
 in the checkout's existing Ready record, publishes that record durably under the per-checkout flock before attempting
 the edit, then releases the flock. A retry of the original create can make the recorded edit again; if the retry's shell
-selects a different configuration, the shim keeps the existing record and skips the new edit. Later Claude launches into
-the same directory create no removal record.
+selects a different configuration, the shim keeps the existing record and skips the new edit. Later launches into the
+same directory create no removal record.
 
-enforced_by: test:crates/farhelm-supervisor/src/launch.rs::recovered_create_preserves_the_first_claude_trust_record
+Grok writes its own entry (R-7WKQ4), so the shim records the file and key Grok is expected to use before exec: the
+trusted_folders.toml of the Grok home in the launch's environment, and the checkout's canonical path, which is the root
+of its git repository. The record doesn't show that Grok wrote anything. A retry whose shell selects another Grok home
+keeps the first record and can't stop Grok from writing the second file, so that entry stays. An older build that
+rewrites the record drops the Grok field, and the entry stays then too.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::recovered_create_preserves_the_first_claude_trust_record,
+test:crates/farhelm-supervisor/src/launch.rs::a_trusted_grok_checkout_records_what_archive_removes,
+test:crates/farhelm-supervisor/src/agent_kind/grok/trust.rs::the_record_names_the_file_and_folder_grok_will_use
 
 ### R-BRTEW: Removal after Delete
 
-Beyond R-TG45F: the removal worker keeps directory admission for that path until the removal settles. Terminal I/O and
-session listing use neither this guard nor the vendor lock.
+Beyond R-TG45F and R-7WKQ4: the removal worker keeps directory admission for that path until the removal settles.
+Terminal I/O and session listing use neither this guard nor the vendor lock.
 
 Why: the path must not be reused while an old remover can still touch that path's key.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/service/teardown.rs::claude_trust_cleanup_is_off_reply_path_and_fences_reuse
+test:crates/farhelm-supervisor/src/service/teardown.rs::claude_trust_cleanup_is_off_reply_path_and_fences_reuse,
+test:crates/farhelm-supervisor/src/service/teardown.rs::deleting_a_checkout_removes_the_trust_grok_saved
 
 ### R-3JDHA: Checkouts that keep their trust
 

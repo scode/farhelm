@@ -291,7 +291,7 @@ impl TrustAgent {
                 "Farhelm passes Antigravity a per-launch --settings option. Its saved configuration stays as it is."
             }
             TrustAgent::Grok => {
-                "Farhelm passes Grok its --trust option at launch. Grok then trusts the folder, or the whole git repository it belongs to, and remembers that choice. Farhelm doesn't edit Grok's list of trusted folders itself."
+                "Farhelm passes Grok its --trust option at launch. Grok then trusts the folder, or the whole git repository it belongs to, and remembers that choice."
             }
         }
     }
@@ -326,7 +326,8 @@ impl TrustAgent {
             TrustAgent::Grok => Some(
                 "Once trusted this way, a folder or git repository stays trusted in Grok after the session ends and \
                  when you run Grok outside Farhelm, even if you turn this switch off later. To remove trust, run \
-                 /hooks-untrust in Grok.",
+                 /hooks-untrust in Grok. For a new managed checkout, Farhelm tries to remove that trust when the \
+                 checkout moves to the trash.",
             ),
             TrustAgent::Muse | TrustAgent::Pi => None,
         }
@@ -335,8 +336,8 @@ impl TrustAgent {
     /// Whether the block carries the caution box under its help: only Claude's, whose trust is an edit of Claude's own
     /// settings file, with the risks that brings (R-RBSN0: "The caution explains ..."). The others pass an
     /// answer with the launch (a command-line option or a temporary profile) and state the risks under the switch.
-    /// That includes Grok, which saves the answer itself: its caveat says so, and no file of Grok's is at risk from
-    /// an edit of ours.
+    /// That includes Grok, which saves the answer itself: its caveat says so. Farhelm's only edit of Grok's file takes
+    /// out an archived checkout's entry, under Grok's own lock (R-7WKQ4).
     pub(super) fn has_caution(self) -> bool {
         match self {
             TrustAgent::Claude => true,

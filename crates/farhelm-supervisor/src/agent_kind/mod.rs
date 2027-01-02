@@ -2760,6 +2760,36 @@ pub(crate) fn edits_config_for_workspace_trust(harness: LaunchHarness) -> bool {
     }
 }
 
+/// Whether the agent itself saves the folder when a launch tells it to trust it, so that the trust outlives a managed
+/// checkout unless Farhelm takes it back (R-7WKQ4). True also for an option the user wrote in Custom permission flags,
+/// which does the same.
+///
+/// Claude isn't one: Farhelm makes that edit ([`edits_config_for_workspace_trust`]) and keeps its own record of it.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn saves_launch_trust(selection: &farhelm_proto::LaunchSelection) -> bool {
+    match selection.harness {
+        LaunchHarness::GrokBuild => {
+            selection.workspace_trust == Some(true) || selection.brings_lasting_trust()
+        }
+        LaunchHarness::Antigravity
+        | LaunchHarness::Claude
+        | LaunchHarness::ClaudeDirect
+        | LaunchHarness::CodexDirect
+        | LaunchHarness::AntigravityAcp
+        | LaunchHarness::Bash
+        | LaunchHarness::Codex
+        | LaunchHarness::Cursor
+        | LaunchHarness::Goose
+        | LaunchHarness::Grok
+        | LaunchHarness::Muse
+        | LaunchHarness::Omp
+        | LaunchHarness::OpenCode
+        | LaunchHarness::Pi
+        | LaunchHarness::Zsh
+        | LaunchHarness::Custom => false,
+    }
+}
+
 /// Only nonsecret launch instructions cross into command composition. Claude
 /// needs the shim to restore two environment variables. Codex needs a profile.
 pub(crate) enum LaunchEndpoint<'a> {

@@ -20,6 +20,7 @@ use farhelm_proto::AgentKind;
 use farhelm_proto::conversation::GROK_LOCATOR_PREFIX as PREFIX;
 
 mod evidence;
+pub(crate) mod trust;
 
 #[cfg(any(test, feature = "test-seams"))]
 pub use evidence::test_helper;

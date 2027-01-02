@@ -44,6 +44,9 @@ where a later entry describes one of those decisions at more length, it repeats 
   its own and forwarding Farhelm's. Grok 2.0.15 and 2.0.31 accept the repeated option, and refuse it with a value or
   beside `--leader`, so a repeat can't hide a shared backend. A command that passes `--leader` itself started before
   this change, so Farhelm adds nothing there.
+- 2027-01-02 (R-SJG9F) The maintainer accepted that Farhelm can't see options inside a script. A script's own `--leader`
+  then keeps Grok from starting, and of its own `--rules` and Farhelm's Grok uses only the last. Adding nothing for
+  scripts was the alternative. It would have cost Restart and the `farhelm agent` instructions in every script.
 
 ## Grok's folder trust
 
@@ -61,8 +64,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   folder it names while the approval card shows another. Unlike the other reserved flags it is also refused when an
   agent copies a saved session by Clone, inherited spawn or Replace, but only when that copy would trust a folder.
   Restart keeps it, and when it grants trust its card names the folder in the flag as the one trusted. The same review
-  found that Grok's trust of an archived checkout passes to the next checkout at that path. That was left open for the
-  maintainer.
+  found that Grok's trust of an archived checkout passes to the next checkout at that path.
+- 2027-01-02 (R-7WKQ4, R-NGR7Y, R-HMFAM) The maintainer chose to remove Grok's trust of a managed checkout when it goes,
+  as for Claude. Farhelm had not touched Grok's trust file until then. The maintainer also accepted that Grok trusts the
+  whole git repository.
 
 ## Stored records and the schema version
 

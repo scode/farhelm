@@ -141,6 +141,7 @@ impl Fixture {
             protocol_stdio: true,
             scope_waypoint_expected: false,
             claude_workspace_trust: false,
+            records_grok_trust: false,
             restore_claude_endpoint: false,
             require_grok_build: false,
             preparation: None,

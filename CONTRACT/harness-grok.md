@@ -42,6 +42,8 @@ Antigravity) is in the agent-integration part; the cross-harness Restart promise
   or without hooks. Unfamiliar screens and old Grok use generic activity status.
 - R-NGR7Y: A trust switch passes `--trust`. With it, or with the user's own `--trust` or `--trust-folder` in Custom
   flags, Grok keeps trusting the folder or its git repository (detail).
+- R-7WKQ4: Trust that Grok saved for a new managed checkout at its initial launch is removed, best effort, at archive or
+  missing-retirement; other trust stays.
 
 **Hook files**
 
@@ -207,9 +209,10 @@ An approval card for such a Restart says so (R-HMFAM).
 
 Given `--trust`, Grok saves the folder as trusted in its own trust file (trusted_folders.toml in Grok's home), or the
 whole git repository when the folder is in one (R-AHMF8). So the choice outlives the session and holds outside Farhelm,
-and the switch's help, the hint and the approval cards say so. Farhelm never writes that file. Turning the switch off
-later doesn't take that back; only Grok's own `/hooks-untrust` does. The help and the cards also say, as for the other
-agents, that the repository's hooks, settings and commands can run without asking (R-ZASES, R-HMFAM).
+and the switch's help, the hint and the approval cards say so. Turning the switch off later doesn't take that back.
+Grok's own `/hooks-untrust` does, and Farhelm does it for a managed checkout that goes (R-7WKQ4). The help and the cards
+also say, as for the other agents, that the repository's hooks, settings and commands can run without asking (R-ZASES,
+R-HMFAM).
 
 Unlike Claude's edit (R-40REP), this doesn't skip the home folder and its parents, because Grok's trust of a plain
 folder doesn't reach the folders below. Grok Build 2.0.31 still asked in a trusted folder's subfolder and in a
@@ -217,10 +220,6 @@ repository inside a trusted one, but not in that repository's own subfolders. In
 repository, it trusted only the subfolder it was started in and still asked in the next one. Its documentation agrees,
 and counts the home folder and the filesystem root as trusted. Not tried: a home folder inside a larger git repository,
 where trust given beside the home folder might cover it.
-
-Open limit, not decided: Grok keeps trusting a managed checkout after the session is archived. Farhelm can reuse the
-freed path for another repository, and Grok then trusts that one without asking, even with the switch off by then.
-Farhelm takes back the trust it gave Claude (R-TG45F) but not Grok's.
 
 With trust off, Grok asks only where trusting the folder would let something run, which includes any hook file in Grok's
 home, Farhelm's among them.
@@ -238,6 +237,31 @@ test:crates/farhelm-proto/src/io.rs::handshake_refuses_protocol_mismatch,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::every_trust_switch_says_which_launches_it_covers,
 test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::groks_band_says_grok_remembers_the_answer,
 test:crates/farhelm/tests/e2e/real_agent_capture/drift/workspace_trust.rs::drift_grok, review
+
+### R-7WKQ4: Removing the trust Grok saved
+
+The same rule as for Claude's trust (R-TG45F, R-GBBY9): only the launch that creates the checkout counts, whether the
+trust came from the switch or from the user's own flag. A later launch's trust isn't recorded, and trust in a folder the
+user chose stays. A refused archive keeps the folder and the trust. Neither a launch nor a Delete fails because of it.
+When Farhelm can't note what to remove later, the terminal says so and Grok starts with its trust.
+
+This is Farhelm's only edit of trusted_folders.toml. It takes out that one folder, under the lock Grok takes, and keeps
+the rest of the file. An entry saying the folder is not trusted stays, since that is the user's answer. A file in a form
+Farhelm doesn't know is left alone.
+
+Accepted gaps: removal is best effort. An entry Grok saved elsewhere stays: under another folder, as with `--cwd` in an
+old session's flags, or in another Grok home that a wrapper sets. Once a checkout is recorded, removal takes the trust
+Grok has for its folder by then, even if a later launch gave it.
+
+Why: Farhelm can reuse the freed path for another repository, and Grok would then trust that one without asking, even
+with the switch off by then.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::a_trusted_grok_checkout_records_what_archive_removes,
+test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::a_launch_that_trusts_grok_asks_for_the_record,
+test:crates/farhelm-supervisor/src/service/teardown.rs::deleting_a_checkout_removes_the_trust_grok_saved,
+test:crates/farhelm-supervisor/src/agent_kind/grok/trust.rs::removal_takes_only_the_recorded_folder,
+test:crates/farhelm-supervisor/src/agent_kind/grok/trust.rs::nothing_to_remove_is_success,
+test:crates/farhelm-supervisor/src/agent_kind/grok/trust.rs::a_held_lock_or_an_unknown_format_changes_nothing, review
 
 ### R-HR0F4: Hook files Farhelm owns
 

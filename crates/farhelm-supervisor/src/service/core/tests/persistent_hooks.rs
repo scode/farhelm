@@ -281,6 +281,64 @@ async fn a_declared_grok_command_gets_a_private_backend_unless_it_picks_one() {
     }
 }
 
+/// Specified: a composed Grok Build launch tells the shim to record Grok's trust when the switch is on or the user's own
+/// Custom flags trust the folder. It doesn't otherwise, nor for another agent's trust.
+///
+/// Why: the shim's own tests set the field themselves. Without this one, a launch that never set it would leave Grok's
+/// trust behind and every test would still pass.
+#[farhelm_testtrace::test]
+async fn a_launch_that_trusts_grok_asks_for_the_record() {
+    for (harness, switch, flag, recorded) in [
+        (LaunchHarness::GrokBuild, Some(true), None, true),
+        (LaunchHarness::GrokBuild, None, Some("--trust"), true),
+        (LaunchHarness::GrokBuild, None, Some("--trust-folder"), true),
+        (LaunchHarness::GrokBuild, None, Some("--verbose"), false),
+        (LaunchHarness::GrokBuild, None, None, false),
+        (LaunchHarness::Claude, Some(true), None, false),
+    ] {
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        let mut launch = named_test_launch();
+        let SessionLaunch::Agent { selection, .. } = &mut launch else {
+            unreachable!()
+        };
+        selection.harness = harness;
+        selection.workspace_trust = switch;
+        if let Some(flag) = flag {
+            selection.permissions = Some(farhelm_proto::LaunchPermission::Custom);
+            selection.permission_flags = Some(vec![flag.into()]);
+        }
+        let selection = selection.clone();
+        let prepared = sup
+            .prepare_launch(
+                "grok",
+                "credential",
+                0,
+                launch.start_argv().unwrap(),
+                Some(ShellSource::Agent(&selection)),
+                &IntegrationSnapshot::of(&launch),
+                FarhelmArgsMode::of(&launch, crate::agent_kind::LaunchPhase::Start),
+                state.path().to_str().unwrap(),
+                None,
+                None,
+                None,
+                false,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let spec: crate::launch::LaunchSpec =
+            serde_json::from_slice(&std::fs::read(prepared.artifacts.spec()).unwrap()).unwrap();
+        assert_eq!(
+            spec.records_grok_trust, recorded,
+            "{harness:?} {switch:?} {flag:?}"
+        );
+    }
+}
+
 /// Failure leaves a reason for Restart and the existing setup warning while the launch spec remains usable.
 #[farhelm_testtrace::test]
 async fn persistent_hook_install_failure_preserves_the_launch() {
