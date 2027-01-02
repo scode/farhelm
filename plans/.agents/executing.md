@@ -246,9 +246,10 @@ does not let the executor decide an unapproved change that needs the maintainer.
     user-facing text changed). For landing, record the delivered base and tip, goal revision, completed review scope and
     disposition of all edits through that tip (or the deferral) together in the plan log. Have a sub-agent cold-read the
     report, asking whether the maintainer could approve or ask for a follow-up from it alone, whether every leftover
-    says why it was left over, and whether it breaks public-repo hygiene. Revise until it passes, write `delivering` to
-    the executor log, push `plan/<slug>` and `executor`, and run `queue deliver <slug> --claim <id> --report <file>`.
-    The plan is now `[complete]`, and the monitor lands it from there.
+    says why it was left over and how someone would get into the situation, and whether it breaks public-repo hygiene.
+    Revise until it passes, write `delivering` to the executor log, push `plan/<slug>` and `executor`, and run
+    `queue deliver <slug> --claim <id> --report <file>`. The plan is now `[complete]`, and the monitor lands it from
+    there.
 12. Close: return to clean `main` with the reset under `plans/.agents/close-reset.md`, "Clean-main boundary", prune
     build leftovers (`plans/.agents/close-reset.md`, "Pruning build leftovers"), stop its resource watchdog, write a
     closing entry for the plan in the executor log that names any paths the reset discarded and roughly what the prune
