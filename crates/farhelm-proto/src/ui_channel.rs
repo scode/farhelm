@@ -976,6 +976,9 @@ pub struct Preferences {
     /// Shared dismissal of the Antigravity trust hint, including for plain folders.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub antigravity_trust_hint_dismissed: Option<bool>,
+    /// Shared dismissal of the Grok trust hint, separate from Grok's hook hint below.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grok_trust_hint_dismissed: Option<bool>,
     /// One dismissal per agent covers both the launcher prompt and the session hint. Unset means show them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grok_hook_hint_dismissed: Option<bool>,

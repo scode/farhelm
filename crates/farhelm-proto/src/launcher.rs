@@ -194,9 +194,8 @@ pub fn reconcile_harness_selection(
     }
     selection.custom_agent = None;
     if !harness.offers_model() {
-        // Grok exposes no model, effort or workspace-trust choice. Clear retained values at the harness
-        // boundary so a recent setup or prior selection cannot manufacture a
-        // launch shape that the helm must reject later.
+        // Model-less launches clear the draft's retained choices here. The helm
+        // resolves workspace trust for the destination (R-3WWNF).
         selection.model = None;
         selection.effort = None;
         selection.workspace_trust = None;
@@ -3252,11 +3251,11 @@ mod tests {
         }
     }
 
-    /// Stacking a Grok choice after a trusted harness must clear unsupported
-    /// trust, model and effort choices. The shared launcher also serves CLI
-    /// templates, whose retained trust used to make the resulting launch fail.
+    /// Stacking an OpenCode choice after a trusted harness must clear the trust
+    /// it can't take. The shared launcher also serves CLI templates, whose
+    /// retained trust used to make the resulting launch fail.
     #[test]
-    fn a_grok_template_clears_retained_workspace_trust() {
+    fn an_opencode_template_clears_retained_workspace_trust() {
         let catalog = catalog();
         for trust in [false, true] {
             let trusted = template(
@@ -3269,10 +3268,10 @@ mod tests {
                     ..TemplateFields::default()
                 },
             );
-            let grok = template(
-                "grok",
+            let opencode = template(
+                "opencode",
                 TemplateFields {
-                    agent: Some(LaunchHarness::GrokBuild),
+                    agent: Some(LaunchHarness::OpenCode),
                     ..TemplateFields::default()
                 },
             );
@@ -3289,8 +3288,9 @@ mod tests {
             // A retained historical launch selection can still carry trust;
             // choosing an unsupported harness must reconcile that state too.
             seeded.workspace_trust = Some(trust);
-            let applied = apply_template(&seeded, &grok, &context(&catalog, &[], false)).unwrap();
-            assert_eq!(applied.harness, Some(LaunchHarness::GrokBuild));
+            let applied =
+                apply_template(&seeded, &opencode, &context(&catalog, &[], false)).unwrap();
+            assert_eq!(applied.harness, Some(LaunchHarness::OpenCode));
             assert_eq!(applied.workspace_trust, None);
             assert_eq!(applied.model, None);
             assert_eq!(applied.effort, None);

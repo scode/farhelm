@@ -227,12 +227,12 @@ fn trust_column(harness: LaunchHarness) -> anyhow::Result<&'static str> {
         LaunchHarness::Muse => Ok("muse_trust"),
         LaunchHarness::Pi => Ok("pi_trust"),
         LaunchHarness::Antigravity => Ok("antigravity_trust"),
+        LaunchHarness::GrokBuild => Ok("grok_trust"),
         LaunchHarness::Cursor
         | LaunchHarness::Goose
         | LaunchHarness::Omp
         | LaunchHarness::OpenCode
         | LaunchHarness::Grok
-        | LaunchHarness::GrokBuild
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
@@ -264,12 +264,12 @@ fn agent_trust_state(
             snapshot.antigravity_trust,
             preferences.antigravity_trust_hint_dismissed,
         ),
+        LaunchHarness::GrokBuild => (snapshot.grok_trust, preferences.grok_trust_hint_dismissed),
         LaunchHarness::Cursor
         | LaunchHarness::Goose
         | LaunchHarness::Omp
         | LaunchHarness::OpenCode
         | LaunchHarness::Grok
-        | LaunchHarness::GrokBuild
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
@@ -1001,7 +1001,7 @@ mod claude_trust_tests {
             .await
             .unwrap()
             .revision;
-        for agent in ["claude", "codex", "muse", "pi", "antigravity"] {
+        for agent in ["claude", "codex", "muse", "pi", "antigravity", "grok-build"] {
             let response = harness
                 .router()
                 .oneshot(agent_request("GET", agent, serde_json::Value::Null))
@@ -1016,7 +1016,7 @@ mod claude_trust_tests {
                 serde_json::json!({"enabled":false,"hint_dismissed":false})
             );
         }
-        for agent in ["claude", "codex", "muse", "pi", "antigravity"] {
+        for agent in ["claude", "codex", "muse", "pi", "antigravity", "grok-build"] {
             let response = harness
                 .router()
                 .oneshot(agent_request(
@@ -1047,6 +1047,7 @@ mod claude_trust_tests {
                 codex_trust_hint_dismissed: Some(Some(true)),
                 pi_trust_hint_dismissed: Some(Some(true)),
                 antigravity_trust_hint_dismissed: Some(Some(true)),
+                grok_trust_hint_dismissed: Some(Some(true)),
                 ..Default::default()
             })
             .await
@@ -1058,6 +1059,7 @@ mod claude_trust_tests {
             ("muse", false),
             ("pi", true),
             ("antigravity", true),
+            ("grok-build", true),
         ] {
             let response = harness
                 .router()
@@ -1082,17 +1084,9 @@ mod claude_trust_tests {
         let snapshot = harness.store.checkout_config_snapshot(None).await.unwrap();
         assert!(!snapshot.claude_trust);
         assert!(snapshot.codex_trust && snapshot.muse_trust && snapshot.pi_trust);
-        assert!(snapshot.antigravity_trust);
+        assert!(snapshot.antigravity_trust && snapshot.grok_trust);
         assert_eq!(snapshot.revision, revision);
-        for agent in [
-            "cursor",
-            "goose",
-            "omp",
-            "open_code",
-            "grok",
-            "grok-build",
-            "unknown",
-        ] {
+        for agent in ["cursor", "goose", "omp", "open_code", "grok", "unknown"] {
             for method in ["GET", "PUT"] {
                 let response = harness
                     .router()
@@ -1177,6 +1171,63 @@ mod claude_trust_tests {
                 .await
                 .unwrap()
                 .antigravity_trust_hint_dismissed,
+            Some(true)
+        );
+    }
+
+    /// Upgrading a schema-121 database must leave Grok trust off and its hint
+    /// available: nobody has chosen either yet, and trust makes Grok save the
+    /// folder in its own files. Both must survive reopening after a save.
+    #[farhelm_testtrace::test]
+    async fn grok_trust_and_hint_migrate_from_schema_121() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("helm.db");
+        let store = HelmStore::open(&path).await.unwrap();
+        store
+            .set_agent_trust(LaunchHarness::Codex, true)
+            .await
+            .unwrap();
+        drop(store);
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE checkout_config DROP COLUMN grok_trust;
+             ALTER TABLE preferences DROP COLUMN grok_trust_hint_dismissed;
+             PRAGMA user_version = 121;",
+        )
+        .unwrap();
+        drop(conn);
+
+        let store = HelmStore::open(&path).await.unwrap();
+        let settings = store.resolve_checkout_config(None).await.unwrap();
+        assert!(settings.codex_trust, "an existing choice is kept");
+        assert!(!settings.grok_trust);
+        assert_eq!(
+            store.preferences().await.unwrap().grok_trust_hint_dismissed,
+            None
+        );
+        store
+            .set_agent_trust(LaunchHarness::GrokBuild, true)
+            .await
+            .unwrap();
+        store
+            .update_preferences(crate::store::PreferencePatch {
+                grok_trust_hint_dismissed: Some(Some(true)),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        drop(store);
+
+        let store = HelmStore::open(&path).await.unwrap();
+        assert!(
+            store
+                .resolve_checkout_config(None)
+                .await
+                .unwrap()
+                .grok_trust
+        );
+        assert_eq!(
+            store.preferences().await.unwrap().grok_trust_hint_dismissed,
             Some(true)
         );
     }
@@ -1675,6 +1726,8 @@ pub struct ResolvedCheckoutConfig {
     pub pi_trust: bool,
     /// Antigravity opt-in for managed checkouts and plain folders.
     pub antigravity_trust: bool,
+    /// The saved Grok trust switch used where the destination follows Settings (R-DAWVX, R-NGR7Y).
+    pub grok_trust: bool,
     /// Where fresh checkouts are created. Stored unexpanded — `~` and
     /// `~/...` are expanded by the target supervisor, never here.
     pub root: Option<String>,
@@ -1704,6 +1757,8 @@ pub struct CheckoutConfigSnapshot {
     pub pi_trust: bool,
     /// Global Antigravity trust applies independently of host checkout overrides.
     pub antigravity_trust: bool,
+    /// Grok's global trust switch, independent of the root/hook override.
+    pub grok_trust: bool,
     pub global_root: Option<String>,
     pub global_post_clone: Option<String>,
     pub revision: i64,
@@ -2007,15 +2062,28 @@ fn read_snapshot(
     let _tx = conn
         .unchecked_transaction()
         .context("opening the checkout config snapshot transaction")?;
-    let (global_root, global_post_clone, revision, claude_trust, codex_trust, muse_trust, pi_trust, keep_spare, antigravity_trust): (Option<String>, Option<String>, i64, bool, bool, bool, bool, bool, bool) = conn
+    // In the order of the SELECT below: root, post_clone, revision, then the switches.
+    type GlobalRow = (
+        Option<String>,
+        Option<String>,
+        i64,
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+    );
+    let (global_root, global_post_clone, revision, claude_trust, codex_trust, muse_trust, pi_trust, keep_spare, antigravity_trust, grok_trust): GlobalRow = conn
         .query_row(
-            "SELECT root, post_clone, revision, claude_trust, codex_trust, muse_trust, pi_trust, keep_spare, antigravity_trust FROM checkout_config WHERE singleton = 1",
+            "SELECT root, post_clone, revision, claude_trust, codex_trust, muse_trust, pi_trust, keep_spare, antigravity_trust, grok_trust FROM checkout_config WHERE singleton = 1",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?)),
         )
         .optional()
         .context("reading the global checkout config")?
-        .unwrap_or((None, None, 0, false, false, false, false, true, false));
+        .unwrap_or((None, None, 0, false, false, false, false, true, false, false));
     let host_override = match host {
         Some(host) => conn
             .query_row(
@@ -2039,6 +2107,7 @@ fn read_snapshot(
         muse_trust,
         pi_trust,
         antigravity_trust,
+        grok_trust,
         global_root,
         global_post_clone,
         revision,
@@ -2062,6 +2131,7 @@ fn resolve_snapshot(snapshot: &CheckoutConfigSnapshot) -> ResolvedCheckoutConfig
         muse_trust: snapshot.muse_trust,
         pi_trust: snapshot.pi_trust,
         antigravity_trust: snapshot.antigravity_trust,
+        grok_trust: snapshot.grok_trust,
         root: snapshot
             .host_override
             .as_ref()
@@ -3477,6 +3547,7 @@ mod tests {
                 muse_trust: false,
                 pi_trust: false,
                 antigravity_trust: false,
+                grok_trust: false,
                 root: None,
                 post_clone: None,
                 config_revision: 0
@@ -4040,6 +4111,7 @@ mod tests {
                  ALTER TABLE preferences DROP COLUMN voice_preamble;
                  ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
                  ALTER TABLE preferences DROP COLUMN allow_claude_direct;
+                 ALTER TABLE preferences DROP COLUMN grok_trust_hint_dismissed;
                  -- Schema 101 added the opt-out from network announcement checks.
                  ALTER TABLE preferences DROP COLUMN check_announcements;
                  -- Schema 95 added the remembered dismissals of the hook setup prompt and hint.

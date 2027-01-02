@@ -771,6 +771,8 @@ fn launch_and_restart_cards_explain_stored_workspace_trust() {
                     create(launch.clone()),
                     if crate::harness::codex_can_save_trust(harness) {
                         super::model::CODEX_TRUSTED_WORKSPACE
+                    } else if harness == LaunchHarness::GrokBuild {
+                        super::model::REMEMBERED_TRUSTED_WORKSPACE
                     } else {
                         TRUSTED_WORKSPACE
                     },
@@ -787,7 +789,12 @@ fn launch_and_restart_cards_explain_stored_workspace_trust() {
                         stop_if_running: false,
                         launch: Some(launch.clone()),
                     },
-                    "Saved when this session was started. Repository hooks, settings, and commands can run without asking.",
+                    if harness == LaunchHarness::GrokBuild {
+                        "Saved when this session was started. Repository hooks, settings, and commands can run without asking. \
+                         Grok keeps trusting the folder, or its whole git repository, after the session ends and outside Farhelm."
+                    } else {
+                        "Saved when this session was started. Repository hooks, settings, and commands can run without asking."
+                    },
                     "Farhelm left folder trust to Codex when this session started. If the project has no saved trust choice, \
                      Codex (Farhelm) can save trust automatically before your first message when it has write access. \
                      Later Codex sessions can then load the project's settings.",
@@ -840,6 +847,153 @@ fn launch_and_restart_cards_explain_stored_workspace_trust() {
             "Enabled in Settings, or automatically for sandbox and container sessions."
         )
     );
+    // Allowing one Grok session changes later ones, which no other agent's card has to say.
+    assert_eq!(
+        super::model::REMEMBERED_TRUSTED_WORKSPACE,
+        "Enabled in Settings → Agents → Grok Build 2.x, or automatically in the session's own sandbox or container. \
+         Repository hooks, settings, and commands can run without asking. Grok keeps trusting the folder, or its whole git repository, after the session ends and outside Farhelm."
+    );
+}
+
+/// Grok trusts a folder for good because of `--trust`, whoever wrote it. With Farhelm's switch off, a `--trust` in the
+/// user's Custom permission flags used to show only as a flag, so an Allow could change later Grok sessions unannounced.
+/// The card must not point at the switch then, because turning it off wouldn't help.
+///
+/// Spec: Start and Restart cards explain the user's own flag unless Farhelm's choice already explains the same trust. A
+/// word Grok reads as prompt text, and another agent's flag that lasts for one run, get no chip.
+#[test]
+fn cards_explain_the_users_own_lasting_trust_flag() {
+    let own = (
+        Some("Trusted workspace"),
+        Some(
+            "Set by a trust flag in this launch's Custom permission flags, not Settings. Repository hooks, \
+             settings, and commands can run without asking. Grok keeps trusting the folder, or its whole git repository, after the session ends and outside Farhelm.",
+        ),
+    );
+    for (harness, flags, workspace_trust, expected) in [
+        (LaunchHarness::GrokBuild, &["--trust"][..], None, own),
+        (LaunchHarness::GrokBuild, &["--trust"][..], Some(false), own),
+        (LaunchHarness::GrokBuild, &["--trust-folder"][..], None, own),
+        (
+            LaunchHarness::GrokBuild,
+            &["--", "--trust"][..],
+            None,
+            (None, None),
+        ),
+        (
+            LaunchHarness::Muse,
+            &["--trust-workspace"][..],
+            None,
+            (None, None),
+        ),
+    ] {
+        let launch = agent(
+            LaunchSelection {
+                permissions: Some(LaunchPermission::Custom),
+                permission_flags: Some(flags.iter().map(ToString::to_string).collect()),
+                workspace_trust,
+                ..selection(harness)
+            },
+            &["agent"],
+        );
+        for action in [
+            create(launch.clone()),
+            ApprovalAction::Restart {
+                folder: None,
+                target: unknown("s"),
+                stop_if_running: false,
+                launch: Some(launch.clone()),
+            },
+        ] {
+            let card = facts(&action);
+            let chip = chips(&card)[0];
+            assert_eq!(
+                (chip.trust, chip.trust_description()),
+                expected,
+                "{harness:?} {flags:?}"
+            );
+        }
+    }
+    let both = agent(
+        LaunchSelection {
+            permissions: Some(LaunchPermission::Custom),
+            permission_flags: Some(vec!["--trust".into()]),
+            workspace_trust: Some(true),
+            ..selection(LaunchHarness::GrokBuild)
+        },
+        &["agent"],
+    );
+    assert_eq!(
+        chips(&facts(&create(both)))[0].trust_description(),
+        Some(super::model::REMEMBERED_TRUSTED_WORKSPACE)
+    );
+}
+
+/// Grok trusts the folder in its own `--cwd`, for good. Farhelm no longer accepts that flag, but a session saved with it
+/// restarts as it was, and its card would otherwise let the user think that the session's folder gets the trust.
+///
+/// Spec: a Restart card for a saved launch with trust, from Settings or the user's own flag, and `--cwd` among its
+/// options says that the folder in that flag is the one trusted. Without trust there is nothing to say, and a `--cwd`
+/// after a bare `--` is prompt text.
+#[test]
+fn a_restart_card_says_when_saved_flags_name_the_trusted_folder() {
+    const ELSEWHERE: &str = "Grok trusts the folder given by --cwd in the flags shown, or its whole git repository, \
+                             which may not be the session's folder.";
+    for (flags, workspace_trust, source, elsewhere) in [
+        (
+            &["--cwd", "../b"][..],
+            Some(true),
+            Some("Saved when this session was started."),
+            true,
+        ),
+        (
+            &["--trust", "--cwd=/b"][..],
+            None,
+            Some("Set by a trust flag in this launch's Custom permission flags, not Settings."),
+            true,
+        ),
+        (
+            &["--trust", "--", "--cwd"][..],
+            None,
+            Some("Set by a trust flag in this launch's Custom permission flags, not Settings."),
+            false,
+        ),
+        (&["--cwd", "/b"][..], None, None, false),
+    ] {
+        let launch = agent(
+            LaunchSelection {
+                permissions: Some(LaunchPermission::Custom),
+                permission_flags: Some(flags.iter().map(ToString::to_string).collect()),
+                workspace_trust,
+                ..selection(LaunchHarness::GrokBuild)
+            },
+            &["agent"],
+        );
+        let card = facts(&ApprovalAction::Restart {
+            folder: None,
+            target: unknown("s"),
+            stop_if_running: false,
+            launch: Some(launch),
+        });
+        let description = chips(&card)[0].trust_description();
+        match source {
+            Some(source) => {
+                let description = description.expect("trust is explained");
+                assert!(description.starts_with(source), "{flags:?}: {description}");
+                assert_eq!(
+                    description.contains(ELSEWHERE),
+                    elsewhere,
+                    "{flags:?}: {description}"
+                );
+                assert_eq!(
+                    description.contains("Grok keeps trusting the folder,"),
+                    !elsewhere,
+                    "{flags:?}: {description}"
+                );
+            }
+            None => assert_eq!(description, None, "{flags:?}"),
+        }
+    }
 }
 
 /// An ordinary Codex launch leaves the choice to the terminal. Only its direct counterpart can save the choice

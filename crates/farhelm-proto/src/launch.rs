@@ -623,17 +623,81 @@ impl LaunchHarness {
             | LaunchHarness::Codex
             | LaunchHarness::Muse
             | LaunchHarness::Pi
+            | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity => true,
             LaunchHarness::Cursor
             | LaunchHarness::Goose
             | LaunchHarness::Omp
             | LaunchHarness::OpenCode
             | LaunchHarness::Grok
-            | LaunchHarness::GrokBuild
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom => false,
+        }
+    }
+
+    /// The names of the agent's own option that makes it trust the launch
+    /// folder for good, beyond this run and outside Farhelm. Empty when its
+    /// trust option lasts for one run or it has none.
+    ///
+    /// Approving such a launch changes more than one session, so its card says
+    /// so and its folder is fixed before the user is asked, whether Farhelm
+    /// passes the option for the Settings switch or the user wrote it in
+    /// Custom permission flags (R-HMFAM, R-FEC0R).
+    ///
+    /// Claude has no such option. Farhelm edits Claude's trust list itself, and
+    /// that is disclosed beside its switch.
+    pub const fn lasting_trust_options(self) -> &'static [&'static str] {
+        match self {
+            // The second is an alias that Grok 2.0.31 leaves out of its help.
+            LaunchHarness::GrokBuild => &["--trust", "--trust-folder"],
+            LaunchHarness::Claude
+            | LaunchHarness::ClaudeDirect
+            | LaunchHarness::CodexDirect
+            | LaunchHarness::Codex
+            | LaunchHarness::Muse
+            | LaunchHarness::Pi
+            | LaunchHarness::Antigravity
+            | LaunchHarness::AntigravityAcp
+            | LaunchHarness::Cursor
+            | LaunchHarness::Goose
+            | LaunchHarness::Omp
+            | LaunchHarness::OpenCode
+            | LaunchHarness::Grok
+            | LaunchHarness::Bash
+            | LaunchHarness::Zsh
+            | LaunchHarness::Custom => &[],
+        }
+    }
+
+    /// The option that moves the agent out of the folder Farhelm starts it in,
+    /// if it must not be in Custom permission flags (R-QTED7).
+    ///
+    /// Only Grok Build's is refused. Its `--trust` trusts the folder this
+    /// option names, for good, so a user could allow trust for one folder and
+    /// give it to another. `--worktree` is left alone: it works on a copy of
+    /// the repository Farhelm shows. Other agents' options of this kind were
+    /// not examined.
+    pub const fn own_folder_option(self) -> Option<&'static str> {
+        match self {
+            LaunchHarness::GrokBuild => Some("--cwd"),
+            LaunchHarness::Claude
+            | LaunchHarness::ClaudeDirect
+            | LaunchHarness::CodexDirect
+            | LaunchHarness::Codex
+            | LaunchHarness::Muse
+            | LaunchHarness::Pi
+            | LaunchHarness::Antigravity
+            | LaunchHarness::AntigravityAcp
+            | LaunchHarness::Cursor
+            | LaunchHarness::Goose
+            | LaunchHarness::Omp
+            | LaunchHarness::OpenCode
+            | LaunchHarness::Grok
+            | LaunchHarness::Bash
+            | LaunchHarness::Zsh
+            | LaunchHarness::Custom => None,
         }
     }
 
@@ -1302,6 +1366,40 @@ fn validate_model_id_shape(model: &str) -> Result<(), String> {
 }
 
 impl LaunchSelection {
+    /// Whether the user's own Custom permission flags tell the agent to trust
+    /// the folder for good ([`LaunchHarness::lasting_trust_options`]).
+    ///
+    /// [`Self::workspace_trust`] is only Farhelm's own choice and can be unset
+    /// while such a flag still does its work. Words after a bare `--` are
+    /// prompt text to the agent. A wrapper, or a flag a script adds, can't be
+    /// seen here.
+    pub fn brings_lasting_trust(&self) -> bool {
+        let options = self.harness.lasting_trust_options();
+        self.permissions == Some(LaunchPermission::Custom)
+            && self
+                .permission_flags
+                .iter()
+                .flatten()
+                .take_while(|word| *word != "--")
+                .any(|word| options.contains(&word.as_str()))
+    }
+
+    /// Whether the Custom permission flags name a working directory for the agent
+    /// ([`LaunchHarness::own_folder_option`]), before any bare `--`. Farhelm shows
+    /// the session's folder, so an approval card uses this to tell the two apart
+    /// (R-QTED7, R-HMFAM).
+    pub fn names_its_own_folder(&self) -> bool {
+        self.harness.own_folder_option().is_some_and(|option| {
+            self.permissions == Some(LaunchPermission::Custom)
+                && self
+                    .permission_flags
+                    .iter()
+                    .flatten()
+                    .take_while(|word| *word != "--")
+                    .any(|word| word.split('=').next() == Some(option))
+        })
+    }
+
     /// Claude's command alone cannot tell us what the SDK will run. Check
     /// the inputs the supervisor takes from the selection as well as the
     /// wrapper boundary it uses to fill the host-owned slot (R-CDEEH).

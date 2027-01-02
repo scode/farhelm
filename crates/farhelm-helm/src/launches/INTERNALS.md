@@ -46,8 +46,9 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
 - R-X4VC4: The helm derives workspace trust when composing: disposable destinations enable it where the harness supports
   it, other destinations use the agent's Settings switch. The Codex variants share one switch and the Claude variants
   share another. Claude (Farhelm) requires an eligible host and the switch on (R-MGFDA).
-- R-416A7: Before enabling automatic trust, the helm checks Custom words for the harness's own trust options and, if it
-  finds one, omits its own trust override (best effort; recognized forms in detail).
+- R-416A7: Before enabling automatic trust, the helm best-effort checks Custom options for the overrides listed in
+  detail. A recognized override suppresses Farhelm's own choice. Muse's `--trust-workspace` and Grok's `--trust` can
+  only grant trust and do not suppress it.
 - R-SQ1VK: Pi's trust classifier covers selections that carry Custom words; fresh structured Pi launches only offer
   YOLO.
 - R-HZQNR: Terminal Codex gets trust through the per-session profile. Codex (Farhelm) gets a `-c` override for the
@@ -271,11 +272,11 @@ review
 
 ### R-X4VC4: Where workspace trust comes from
 
-Beyond R-3WWNF (trust for Codex, Muse and Pi comes from the destination policy and off-by-default Settings switches):
-the helm derives `workspace_trust` while composing. It captures session ownership together with the destination
-connection, or knows the destination is disposable before approving a recipe launch. Codex (Farhelm) gets automatic
-trust in a session-owned environment and uses the terminal Codex setting elsewhere. Refuse Claude (Farhelm) before
-granting automatic trust in a session-owned environment.
+Beyond R-3WWNF (trust for Codex, Muse, Pi and Grok Build comes from the destination policy and off-by-default Settings
+switches): the helm derives `workspace_trust` while composing. It captures session ownership together with the
+destination connection, or knows the destination is disposable before approving a recipe launch. Codex (Farhelm) gets
+automatic trust in a session-owned environment and uses the terminal Codex setting elsewhere. Refuse Claude (Farhelm)
+before granting automatic trust in a session-owned environment.
 
 enforced_by: test:crates/farhelm-helm/src/workspace_trust.rs::disposable_launches_grant_each_supported_harness_trust,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_persistent_sandbox_uses_its_workspace_trust_setting
@@ -288,11 +289,15 @@ to one project's inline table, or to a dotted project `trust_level` key. When it
 Farhelm's own trust override (for Codex, the trust its per-session profile would carry) and the approval card omits its
 trust indicator.
 
-Accepted gap: the check is best effort; Custom words outside these forms are not detected.
+Accepted gap: the check is best effort; Custom words outside these forms are not detected. Muse's `--trust-workspace`
+and Grok's `--trust` are left out on purpose: they can only turn trust on, so Farhelm's repeat changes nothing. Grok's
+lasts after the run, so with Farhelm's choice unset `LaunchSelection::brings_lasting_trust` still finds it for the
+approval card and the folder pin (R-HMFAM, R-FEC0R).
 
 enforced_by: test:crates/farhelm-helm/src/workspace_trust.rs::codex_custom_trust_option_suppresses_automatic_trust,
 test:crates/farhelm-helm/src/launches.rs::custom_trust_detection_respects_option_boundaries,
-test:crates/farhelm-helm/src/workspace_trust.rs::antigravity_trust_preserves_custom_settings_and_positional_words
+test:crates/farhelm-helm/src/workspace_trust.rs::antigravity_trust_preserves_custom_settings_and_positional_words,
+test:crates/farhelm-helm/src/workspace_trust.rs::grok_trust_sits_beside_the_users_own_trust_flag
 
 ### R-SQ1VK: Pi's trust classifier
 

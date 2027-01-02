@@ -58,7 +58,7 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   literal previewed words with no expansion. Empty lists and incomplete quotes are refused, and so are harness-reserved
   option words before a bare `--` (`--leader`/`--no-leader` on Grok, `-p`/`--profile` in any spelling, `--no-daemon` and
   `--dangerously-bypass-hook-trust` on Codex, `--settings` on Claude, `--append-system-prompt` on OMP and Grok,
-  `--rules` on Grok), with a clear message.
+  `--rules` and `--cwd` on Grok), with a clear message.
 - R-RRFDG: Farhelm neither checks Custom flags' effect nor infers a safety mode; every Custom session counts as YOLO,
   and the user keeps the flags limited to permissions.
 - R-P2C21: Custom words persist in templates and recent setups, are editable in Clone/Replace with/Restart with (except
@@ -166,15 +166,16 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 
 **Workspace trust**
 
-- R-3WWNF: Codex, Muse and Pi workspace trust comes from the destination policy and off-by-default Settings switches;
-  there is no per-launch trust choice, and the old remembered trust value is ignored. Both Codex agents share the
-  switch. With it off, Codex (Farhelm) can still save project trust (R-ZED3J). Of the two Claude agents, only terminal
-  Claude edits trust settings. Claude (Farhelm) needs the switch on every start and makes no trust edit (R-83Q6H).
+- R-3WWNF: Codex, Muse, Pi and Grok Build workspace trust comes from the destination policy and off-by-default Settings
+  switches; there is no per-launch trust choice, and the old remembered trust value is ignored. Both Codex agents share
+  the switch. With it off, Codex (Farhelm) can still save project trust (R-ZED3J). Grok saves the folders it is launched
+  to trust (R-NGR7Y). Of the two Claude agents, only terminal Claude edits trust settings. Claude (Farhelm) needs the
+  switch on every start and makes no trust edit (R-83Q6H).
 - R-ZTZX0: New, Clone, Restart with, Replace with and agent-requested launches use the destination's workspace trust
   policy.
 - R-VP1QF: An inherited spawn uses the same destination trust policy as Clone.
 - R-WCNA4: Structured launches in a session's own sandbox or container trust the workspace automatically where Claude
-  Code, either Codex agent, Muse, Pi or Antigravity (TUI) support it.
+  Code, either Codex agent, Muse, Pi, Antigravity (TUI) or Grok Build support it.
 - R-DAWVX: Local hosts, SSH hosts and persistent hosts created with Add host follow Settings for workspace trust.
 - R-6CA7Y: For launches with Custom permission flags, Farhelm best-effort detects trust overrides and then skips its own
   per-launch trust override (Antigravity (TUI)'s CLI flag, the per-session profile for Codex; known gap in detail).
@@ -191,15 +192,15 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 - R-Q301Y: An accepted fresh-checkout retry keeps its original trust choice; an ordinary keyed retry whose resolved
   launch changes may refuse the reused key (accepted gap in detail). A retry that can start Claude (Farhelm) still
   requires both current switches.
-- R-84Y3C: Without an override, Codex, Muse and Claude may still ask for directory trust. Farhelm sends no answers to
-  their terminal prompts.
+- R-84Y3C: Without an override, Codex, Muse, Grok and Claude may still ask for directory trust. Farhelm sends no answers
+  to their terminal prompts.
 - R-7X2TV: A failed corrective read leaves trust settings unavailable; unknown trust is never treated as off.
 
 **Workspace trust hints**
 
 - R-ND4KD: Farhelm offers Claude's trust hint for a structured Claude launch.
-- R-AB9VF: Terminal Codex, Muse and Antigravity (TUI) show a nonmodal discovery hint while their recognized trust
-  question is current, their switch is off and their hint is not dismissed.
+- R-AB9VF: For structured agent launches, terminal Codex, Muse, Antigravity (TUI) and Grok Build show the nonmodal
+  discovery hint while their recognized trust question is current, their switch is off and their hint is not dismissed.
 - R-HBHEW: All workspace trust hints apply only on hosts where trust follows Settings.
 - R-45MFK: While Claude's trust question is visible, the setting is off and the hint is not dismissed, an informational
   band appears above the terminal, below its tabs.
@@ -382,16 +383,22 @@ The harness-reserved flags are the following, and no others: Grok's `--leader`, 
 with the value separate or joined (`-pVALUE`, `--profile=VALUE`), its `--no-daemon` and
 `--dangerously-bypass-hook-trust`, Claude's `--settings` with the value separate or joined (`--settings=VALUE`), and
 OMP's `--append-system-prompt`, likewise. Farhelm supplies them itself, and a user's own could conflict with Farhelm's.
-The refusal of Grok's rules points to its rules files, which still apply (R-ANJE2). They are refused also when the
-current settings would leave Farhelm's own out, since that is decided again at every start. Other flags Farhelm passes
-stay allowed, such as Codex's `--enable`, OMP's `-e`, and Antigravity (TUI)'s `--settings`, which counts as the user's
-trust override (R-QSBGB). Only option words before a bare `--` count; the message says Farhelm supplies the flag. A
-session stored with such a flag before it was reserved keeps it on plain Restart, plain Replace, `farhelm agent replace`
-without launch flags or a template, `farhelm agent clone` and `farhelm spawn --inherit-agent`, which reuse the stored
-command (R-JW1F1, R-89YGK). Clone, Replace with, Restart with, templates and recent setups compose a new launch and are
-refused until the flag is removed.
+Grok Build 2.x's `--cwd` (separate or joined) is reserved too, because Farhelm supplies the folder. Grok would work in
+another one than Farhelm shows, and trust that one (R-NGR7Y). Its refusal says to choose the folder in Farhelm. The
+refusal of Grok's rules points to its rules files, which still apply (R-ANJE2). They are refused also when the current
+settings would leave Farhelm's own out, since that is decided again at every start. Other flags Farhelm passes stay
+allowed, such as Codex's `--enable`, OMP's `-e`, and Antigravity (TUI)'s `--settings`, which counts as the user's trust
+override (R-QSBGB). Only option words before a bare `--` count; the message says Farhelm supplies the flag.
+
+A session can hold such a flag from before it was reserved. Plain Restart and plain Replace in the app keep the saved
+command. `farhelm agent clone`, `farhelm spawn --inherit-agent` and `farhelm agent replace` without launch flags or a
+template also keep the saved reserved flags (R-JW1F1, R-89YGK, R-NSDWM), except that a `--cwd` in Grok Build's saved
+Custom flags is refused if the copy would grant folder trust, because the approval card names a different folder
+(R-FEC0R). Clone, Replace with, Restart with, templates and recent setups compose a new launch and are refused until the
+flag is removed.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::custom_flags_refuse_the_other_options_farhelm_passes,
+test:crates/farhelm-helm/src/workspace_trust.rs::a_copied_launch_cannot_trust_a_folder_named_in_its_own_flags,
 test:crates/farhelm-proto/src/launch.rs::custom_flags_preserve_literal_words_and_require_a_complete_choice,
 test:crates/farhelm-helm/src/launches.rs::custom_permission_words_replace_flags_on_every_supported_harness,
 test:crates/farhelm-helm/src/launches.rs::grok_build_reserves_backend_options_before_the_custom_delimiter,
@@ -826,9 +833,9 @@ review
 
 ### R-3WWNF: Where workspace trust comes from
 
-The switches add per-launch trust overrides (CLI flags for Muse, Pi and Codex (Farhelm), per-session profile for
-terminal Codex). The old remembered trust value is neither read nor written. Claude's switch permits a settings edit for
-terminal Claude only. Claude (Farhelm) requires it on every start and never edits Claude's trust file (R-83Q6H).
+The switches add per-launch trust overrides (CLI flags for Muse, Pi, Grok Build and Codex (Farhelm), per-session profile
+for terminal Codex). The old remembered trust value is neither read nor written. Claude's switch permits a settings edit
+for terminal Claude only. Claude (Farhelm) requires it on every start and never edits Claude's trust file (R-83Q6H).
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::workspace_trust_memory_is_inert_for_all_admitted_launches,
 test:crates/farhelm-helm/src/sessions.rs::settings_supply_workspace_trust_for_new_launches,
@@ -852,6 +859,8 @@ test:crates/farhelm-helm/src/agent_requests.rs::inherited_spawn_normalizes_trust
 
 ### R-WCNA4: Own sandboxes and containers trust automatically
 
+Grok saves the trust it gets this way in its home there (R-NGR7Y, R-AHMF8).
+
 enforced_by: test:crates/farhelm-helm/src/workspace_trust.rs::disposable_launches_grant_each_supported_harness_trust,
 test:crates/farhelm-helm/src/sessions_tests.rs::disposable_restart_with_and_replace_with_apply_workspace_trust
 
@@ -867,6 +876,8 @@ test:crates/farhelm-helm/src/sessions.rs::settings_supply_workspace_trust_for_ne
 
 Known gap: the check is best effort, so an unrecognized override in Custom flags can coexist with Farhelm's per-launch
 trust override.
+
+Grok's own `--trust` is not such an override, since it asks for the same thing (R-NGR7Y).
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::custom_trust_detection_respects_option_boundaries,
 test:crates/farhelm-helm/src/workspace_trust.rs::codex_custom_trust_option_suppresses_automatic_trust
@@ -927,11 +938,13 @@ test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::a_plain_folder
 ### R-AB9VF: The other agents' hints
 
 They show the same nonmodal discovery hint as Claude's band (R-45MFK) while their recognized trust question is current
-in the agent terminal.
+in the agent terminal. Only structured agent launches get it. A Command launch can ask the same question, but the switch
+doesn't cover it (R-ZASES), so the hint would send the user to a setting that can't help.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::codexs_band_is_its_own,
 test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::muses_band_is_its_own,
-test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::antigravitys_band_shows_in_an_ordinary_directory
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::antigravitys_band_shows_in_an_ordinary_directory,
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::groks_band_says_grok_remembers_the_answer
 
 ### R-HBHEW: Hints only where trust follows Settings
 

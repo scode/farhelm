@@ -20,7 +20,8 @@ submodule (`crates/farhelm/src/agent`, `crates/farhelm/src/hook`, `crates/farhel
   real-Codex case may let its per-launch profile (R-T7RS3) land in the real Codex home only if it Deletes every session
   it creates, and one a crash leaves behind runs nowhere.
 - R-TX2BM: For agents with persistent hook files, each drift case runs Farhelm's own setup into a private mirror of the
-  vendor directory, with the paths planned by the supervisor's setup code.
+  vendor directory, with the paths planned by the supervisor's setup code. A Grok case also gets its own copy of Grok's
+  settings and an empty record of trusted folders, and neither file is copied back.
 - R-7241Y: A guard test fails when an agent with persistent hooks has no drift profile, or its setup plans a path
   outside the home directory and Grok's home.
 
@@ -66,8 +67,13 @@ review
 An agent's hooks are such files when `AgentKind::offers_persistent_hooks` is true for it. Because the paths to keep
 private come from the supervisor's setup code, a vendor's paths are stated once.
 
+Grok's settings and its trust file (trusted_folders.toml) are kept private too, though the setup code doesn't plan them.
+Grok writes the trust file whenever a case answers its question or launches with trust on (R-NGR7Y), and its entries
+would name folders the test deletes.
+
 enforced_by:
-test:crates/farhelm/tests/e2e/real_agent_capture/drift/private_config.rs::every_agent_with_global_hook_files_runs_its_setup_in_a_private_copy
+test:crates/farhelm/tests/e2e/real_agent_capture/drift/private_config.rs::every_agent_with_global_hook_files_runs_its_setup_in_a_private_copy,
+test:crates/farhelm/tests/e2e/real_agent_capture/drift/private_config.rs::grok_settings_and_trust_answers_stay_in_the_mirror
 
 ### R-7241Y: The persistent-hooks guard
 

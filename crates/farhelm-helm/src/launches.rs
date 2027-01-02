@@ -820,6 +820,24 @@ fn has_option(words: &[String], names: &[&str]) -> bool {
     })
 }
 
+/// Refuse Custom flags that start the agent in another folder than the one
+/// Farhelm shows and asks about ([`LaunchHarness::own_folder_option`],
+/// R-QTED7).
+///
+/// New launches are refused whatever their trust, since the switch can be
+/// turned on later. Copies of saved launches are refused only when they bring
+/// trust (`workspace_trust::configured_launch_workspace_trust`).
+pub(crate) fn refuse_own_folder(harness: LaunchHarness, words: &[String]) -> Result<(), String> {
+    match harness.own_folder_option() {
+        Some(option) if has_option(words, &[option]) => Err(format!(
+            "Remove the {option} option from Custom permission flags and choose the folder in \
+             Farhelm instead. {} would work in, and could trust, a folder that Farhelm doesn't show.",
+            harness.display_name()
+        )),
+        Some(_) | None => Ok(()),
+    }
+}
+
 /// Reject Custom options that conflict with arguments Farhelm passes itself
 /// (R-QTED7 lists them). Only the user's option words can collide; a wrapper
 /// has its own options.
@@ -829,6 +847,7 @@ fn has_option(words: &[String], names: &[&str]) -> bool {
 /// again at every start, so a launch accepted today could conflict tomorrow.
 #[warn(clippy::wildcard_enum_match_arm)]
 fn validate_custom_options(harness: LaunchHarness, words: &[String]) -> Result<(), String> {
+    refuse_own_folder(harness, words)?;
     match harness {
         LaunchHarness::GrokBuild => {
             // The command already carries --no-leader. Grok refuses to start
@@ -1048,10 +1067,10 @@ pub(crate) fn workspace_trust_enabled(
         LaunchHarness::Muse => config.muse_trust,
         LaunchHarness::Pi => config.pi_trust,
         LaunchHarness::Antigravity => config.antigravity_trust,
+        LaunchHarness::GrokBuild => config.grok_trust,
         LaunchHarness::Cursor
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Grok
-        | LaunchHarness::GrokBuild
         | LaunchHarness::Goose
         | LaunchHarness::OpenCode
         | LaunchHarness::Omp
@@ -1071,12 +1090,12 @@ pub(crate) fn workspace_trust_pins_approval_cwd(harness: LaunchHarness) -> bool 
         | LaunchHarness::CodexDirect
         | LaunchHarness::Muse
         | LaunchHarness::Pi
+        | LaunchHarness::GrokBuild
         | LaunchHarness::Antigravity => true,
         LaunchHarness::Cursor
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Goose
         | LaunchHarness::Grok
-        | LaunchHarness::GrokBuild
         | LaunchHarness::Omp
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash
@@ -1088,6 +1107,11 @@ pub(crate) fn workspace_trust_pins_approval_cwd(harness: LaunchHarness) -> bool 
 /// Recognized Custom trust options suppress Farhelm's own trust override
 /// (a flag, or for Codex the trust its per-session profile would carry).
 /// This best-effort check looks only at option words before a bare `--`.
+///
+/// Muse's and Grok's own trust flags are not such a choice. Each can only turn
+/// trust on, and repeating it has no effect (Grok Build 2.0.31 starts with two
+/// `--trust` words as it does with one), so Farhelm's may sit beside it. That
+/// Grok's lasts is a separate question ([`LaunchSelection::brings_lasting_trust`]).
 #[warn(clippy::wildcard_enum_match_arm)]
 pub(crate) fn workspace_trust_blocked_by_selection(selection: &LaunchSelection) -> bool {
     let mut options = custom_permission_words(selection)
@@ -1221,12 +1245,18 @@ fn workspace_trust_arguments(
             ],
             Some(false) | None => &[],
         },
+        // Unlike the other flags here, Grok saves this answer: the folder
+        // stays trusted after the run and outside Farhelm (R-NGR7Y). Grok has
+        // no flag for the opposite, so off sends nothing and Grok asks.
+        LaunchHarness::GrokBuild => match trust {
+            Some(true) => &["--trust"],
+            Some(false) | None => &[],
+        },
         LaunchHarness::Claude
         | LaunchHarness::ClaudeDirect
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Cursor
         | LaunchHarness::Grok
-        | LaunchHarness::GrokBuild
         | LaunchHarness::Goose
         | LaunchHarness::OpenCode
         | LaunchHarness::Omp
@@ -4167,7 +4197,7 @@ mod tests {
             (
                 LaunchHarness::GrokBuild,
                 &["grok", "--no-leader"],
-                &[],
+                &["--trust"],
                 "--resume",
             ),
             (
@@ -4437,6 +4467,8 @@ mod tests {
             (LaunchHarness::Claude, Some(false), None),
             (LaunchHarness::Muse, Some(true), Some("--trust-workspace")),
             (LaunchHarness::Muse, Some(false), None),
+            (LaunchHarness::GrokBuild, Some(true), Some("--trust")),
+            (LaunchHarness::GrokBuild, Some(false), None),
             (LaunchHarness::Pi, Some(true), Some("--approve")),
             (LaunchHarness::Pi, Some(false), Some("--no-approve")),
         ] {
@@ -4451,7 +4483,7 @@ mod tests {
                 argv.iter()
                     .filter(|word| matches!(
                         word.as_str(),
-                        "--trust-workspace" | "--approve" | "--no-approve"
+                        "--trust-workspace" | "--trust" | "--approve" | "--no-approve"
                     ))
                     .map(String::as_str)
                     .collect::<Vec<_>>(),
@@ -4863,8 +4895,13 @@ mod tests {
             LaunchHarness::Codex,
             LaunchHarness::Muse,
             LaunchHarness::Antigravity,
+            LaunchHarness::GrokBuild,
         ] {
-            let program: &[&str] = &[super::program(harness)];
+            let program = &[
+                &[super::program(harness)][..],
+                super::program_arguments(harness),
+            ]
+            .concat()[..];
             let selector = super::resume_arguments(harness).unwrap();
             let trust_words = |trust| super::workspace_trust_arguments(harness, trust);
 
@@ -5267,7 +5304,16 @@ mod tests {
         const CODEX: LaunchHarness = LaunchHarness::Codex;
         const OMP: LaunchHarness = LaunchHarness::Omp;
         const GROK: LaunchHarness = LaunchHarness::GrokBuild;
-        let refused: [(LaunchHarness, LaunchHarness, &[&str], &str); 10] = [
+        let refused: [(LaunchHarness, LaunchHarness, &[&str], &str); 12] = [
+            (
+                GROK,
+                CODEX,
+                &["--always-approve", "--cwd", "/b"],
+                "Remove the --cwd option from Custom permission flags and choose the folder in \
+                 Farhelm instead. Grok Build 2.x would work in, and could trust, a folder that \
+                 Farhelm doesn't show.",
+            ),
+            (GROK, CODEX, &["--cwd=/b"], "Remove the --cwd option"),
             (
                 CODEX,
                 OMP,

@@ -76,6 +76,12 @@ const ANTIGRAVITY: Agent = Agent {
     switch: "settings-antigravity-trust",
     asking: antigravity_asking,
 };
+const GROK: Agent = Agent {
+    route: "/api/checkout-agent-trust/grok-build",
+    field: "grok_trust_hint_dismissed",
+    switch: "settings-grok-trust",
+    asking: grok_asking,
+};
 
 /// A structured Claude session in the helm fixture's fresh managed checkout, at Claude's question.
 fn claude_asking(key: &'static str) -> Fixture {
@@ -107,6 +113,15 @@ fn muse_asking(key: &'static str) -> Fixture {
 fn antigravity_asking(key: &'static str) -> Fixture {
     session(key)
         .launch(launched("antigravity"))
+        .at_workspace_trust_question()
+        .unmanaged()
+        .not_launched_as_checkout()
+}
+
+/// Grok's question in an ordinary directory.
+fn grok_asking(key: &'static str) -> Fixture {
+    session(key)
+        .launch(launched("grok-build"))
         .at_workspace_trust_question()
         .unmanaged()
         .not_launched_as_checkout()
@@ -851,7 +866,7 @@ const PROFILE: &str = "Farhelm can answer it in Codex's per-session settings. It
 /// The agent the band names decides whose switch it advertises and whose dismissal it stores, so a session must never
 /// borrow another agent's: the harness-neutral question flag says only that some agent asks (the old
 /// `TrustAgent::for_session`). Claude's flag names a structured Claude launch in the fixture's fresh managed checkout.
-/// The neutral flag names Codex, Muse or Antigravity only for a structured launch of that harness.
+/// The neutral flag names Codex, Muse, Antigravity or Grok only for a structured launch of that harness.
 #[test]
 fn only_a_sessions_own_launch_names_the_agent_asking() {
     let flagged = [
@@ -859,6 +874,7 @@ fn only_a_sessions_own_launch_names_the_agent_asking() {
         (LaunchHarness::Codex, TrustAgent::Codex),
         (LaunchHarness::Muse, TrustAgent::Muse),
         (LaunchHarness::Antigravity, TrustAgent::Antigravity),
+        (LaunchHarness::GrokBuild, TrustAgent::Grok),
     ];
     let mut launches: Vec<(Value, Option<TrustAgent>)> = LaunchHarness::ALL
         .iter()
@@ -1044,6 +1060,20 @@ fn antigravitys_band_shows_in_an_ordinary_directory(cx: &mut TestAppContext) {
         CODEX,
         "Antigravity asks whether to trust this folder. Farhelm can skip this question when starting sessions. \
          It's off by default because that trusts the repository's hooks, settings, and commands.",
+    );
+}
+
+/// Grok's band has to say that Grok keeps the answer, which Muse's flag wording doesn't. The rest is as
+/// [`a_flag_agents_band_is_its_own`] specifies it, with Codex as the other agent.
+#[gpui::test]
+fn groks_band_says_grok_remembers_the_answer(cx: &mut TestAppContext) {
+    a_flag_agents_band_is_its_own(
+        cx,
+        GROK,
+        CODEX,
+        "Grok asks whether to trust this folder. Farhelm can pass Grok's --trust option at launch. It's off by \
+         default because that trusts the repository's hooks, settings, and commands, and Grok keeps trusting the \
+         folder (or its whole git repository) outside Farhelm too.",
     );
 }
 

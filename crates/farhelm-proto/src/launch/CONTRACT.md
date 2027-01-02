@@ -1,7 +1,7 @@
 +++
 summary = "Launch vocabulary both sides must agree on exactly: LaunchSelection and LaunchHarness capability methods, SessionLaunch as one resolved value end to end, launcher template application and catalog families, command placeholder filling, conversation selectors, YOLO classification, custom-agent catalog entries."
 implements = ["launcher-composer","launch-agent-options","templates","session-creation","sessions-restart","agent-cli-core","agent-cli-launch","agent-cli-approvals","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","templates-quick-launch","durability-and-upgrades","direct-agents","environments-containers","notifications-notices","session-view","sessions-lifecycle","agent-integration"]
-implements_rules = ["R-43XN2","R-GTD84","R-RHA5A","R-V8Z4G","R-VZRF9","R-9BKGJ","R-A9P49","R-JH3ZF","R-S6C04","R-E7RV8","R-GY219"]
+implements_rules = ["R-43XN2","R-GTD84","R-RHA5A","R-V8Z4G","R-VZRF9","R-9BKGJ","R-A9P49","R-JH3ZF","R-S6C04","R-E7RV8","R-GY219","R-FEC0R"]
 
 [[owns]]
 path = "crates/farhelm-proto/src/command_shell.rs"

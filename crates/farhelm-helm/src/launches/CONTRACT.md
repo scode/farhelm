@@ -112,8 +112,8 @@ R-..." adds only what this module promises on top of that product rule.
 
 **Agent trust and hook-setup switches**
 
-- R-P8B0C: The Codex, Muse, Pi and Antigravity (TUI) trust switches are independent checkout settings that default off
-  and leave the path-preview revision unchanged. Both Codex variants use the same switch.
+- R-P8B0C: The Codex, Muse, Pi, Antigravity (TUI) and Grok Build trust switches are independent checkout settings that
+  default off and leave the path-preview revision unchanged. Both Codex variants use the same switch.
 - R-FTYYM: `GET /api/checkout-claude-trust` returns `enabled` and `hint_dismissed`; its PUT takes only an `enabled`
   bool.
 - R-F6ZGS: Protected `GET`/`PUT /api/checkout-agent-trust/{harness}` exposes one harness's switch and its dismissal. The
@@ -315,13 +315,14 @@ test:crates/farhelm-helm/src/store/repository_history.rs::github_repo_history_ev
 ### R-P8B0C: Per-agent trust switches
 
 Beyond R-83YSA (the Codex, Muse and Pi Settings pages each offer their own off-by-default trust switch): the helm stores
-independent `codex_trust`, `muse_trust`, `pi_trust` and `antigravity_trust` checkout settings (Antigravity (TUI) also
-has a nullable hint dismissal) beside the existing per-agent preferences. Each defaults off, and changing one leaves the
-path-preview revision unchanged. Terminal Codex and Codex (Farhelm) both read `codex_trust`.
+independent `codex_trust`, `muse_trust`, `pi_trust`, `antigravity_trust` and `grok_trust` checkout settings (Antigravity
+(TUI) and Grok Build also have a nullable hint dismissal) beside the existing per-agent preferences. Each defaults off,
+and changing one leaves the path-preview revision unchanged. Terminal Codex and Codex (Farhelm) both read `codex_trust`.
 
 enforced_by:
 test:crates/farhelm-helm/src/checkout_config.rs::agent_trust_routes_are_independent_and_keep_claude_compatibility,
-test:crates/farhelm-helm/src/checkout_config.rs::agent_trust_schema_upgrade_persists_and_tolerates_rewound_fixtures
+test:crates/farhelm-helm/src/checkout_config.rs::agent_trust_schema_upgrade_persists_and_tolerates_rewound_fixtures,
+test:crates/farhelm-helm/src/checkout_config.rs::grok_trust_and_hint_migrate_from_schema_121
 
 ### R-FTYYM: The Claude trust route
 

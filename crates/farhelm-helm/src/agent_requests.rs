@@ -15990,6 +15990,8 @@ mod tests {
     /// Plain folders also need to keep the trusted destination shown for
     /// approval. Repoint a real symlink while the card waits and verify both
     /// Create and Clone dispatch the original directory with the shown trust.
+    /// The trust can come from Settings, or from Grok's `--trust` in the
+    /// launch's own Custom permission flags while the switch is off.
     #[cfg(unix)]
     #[farhelm_testtrace::test]
     async fn trusted_agent_create_and_clone_pin_a_plain_alias_before_approval() {
@@ -15997,7 +15999,22 @@ mod tests {
         use farhelm_proto::launcher::{LauncherKind, TemplateDestination, TemplateFields};
         use farhelm_proto::{ControlMsg, LaunchHarness, LaunchPermission, LaunchSelection};
 
-        for cloning in [false, true] {
+        for (cloning, own_flag) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (harness, kind, permissions, permission_flags) = if own_flag {
+                (
+                    LaunchHarness::GrokBuild,
+                    farhelm_proto::AgentKind::Grok,
+                    LaunchPermission::Custom,
+                    Some(vec!["--trust".to_string()]),
+                )
+            } else {
+                (
+                    LaunchHarness::Codex,
+                    farhelm_proto::AgentKind::Codex,
+                    LaunchPermission::Guarded,
+                    None,
+                )
+            };
             let directory = tempfile::tempdir().unwrap();
             let original = directory.path().join("original");
             let replacement = directory.path().join("replacement");
@@ -16012,18 +16029,18 @@ mod tests {
             let canonical_text = canonical.to_str().unwrap().to_string();
             let mut selection = LaunchSelection {
                 custom_agent: None,
-                harness: LaunchHarness::Codex,
+                harness,
                 model: None,
                 effort: None,
-                permissions: Some(LaunchPermission::Guarded),
+                permissions: Some(permissions),
                 guarded_reviewer: None,
-                permission_flags: None,
+                permission_flags: permission_flags.clone(),
                 wrapper_prefix: None,
                 container: None,
                 workspace_trust: None,
             };
             let source_launch = crate::launches::compile(selection.clone()).unwrap();
-            selection.workspace_trust = Some(true);
+            selection.workspace_trust = (!own_flag).then_some(true);
             let expected = crate::launches::compile(selection).unwrap();
             let (client_side, peer) = tokio::io::duplex(64 * 1024);
             let peer_alias = alias.clone();
@@ -16103,7 +16120,7 @@ mod tests {
             });
             let source = SessionInfo {
                 invocation: source_launch.display_command(),
-                agent_kind: farhelm_proto::AgentKind::Codex,
+                agent_kind: kind,
                 launch: source_launch,
                 ..session("source", 1)
             };
@@ -16112,8 +16129,17 @@ mod tests {
                 .set_agent_trust(LaunchHarness::Codex, true)
                 .await
                 .unwrap();
+            assert!(
+                !h.store
+                    .resolve_checkout_config(None)
+                    .await
+                    .unwrap()
+                    .grok_trust,
+                "premise: only the launch's own flag trusts the folder for Grok"
+            );
+            // Custom flags count as YOLO. The target has to accept that, or the request is refused before any card.
             h.store
-                .set_yolo_without_asking(remote, false)
+                .set_yolo_without_asking(remote, own_flag)
                 .await
                 .unwrap();
             h.store
@@ -16143,8 +16169,9 @@ mod tests {
                     templates: vec![],
                     edits: TemplateFields {
                         kind: Some(LauncherKind::Agent),
-                        agent: Some(LaunchHarness::Codex),
-                        permissions: Some(Some(LaunchPermission::Guarded)),
+                        agent: Some(harness),
+                        permissions: Some(Some(permissions)),
+                        permission_flags,
                         destination: Some(TemplateDestination::Folder(selected)),
                         ..Default::default()
                     },

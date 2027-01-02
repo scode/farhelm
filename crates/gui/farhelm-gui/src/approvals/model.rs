@@ -1565,6 +1565,29 @@ pub const TRUSTED_WORKSPACE: &str = "Enabled in Settings, or automatically for s
 pub(super) const CODEX_TRUSTED_WORKSPACE: &str = "Enabled in Settings → Agents → Codex, or automatically in the \
     session's own sandbox or container. Repository hooks, settings, and commands can run without asking.";
 const STORED_TRUSTED_WORKSPACE: &str = "Saved when this session was started. Repository hooks, settings, and commands can run without asking.";
+/// Grok saves the folder, or the git repository around it, when it starts with trust on, so Allow reaches past this
+/// session (R-NGR7Y).
+pub(super) const REMEMBERED_TRUSTED_WORKSPACE: &str = "Enabled in Settings → Agents → Grok Build 2.x, or automatically \
+    in the session's own sandbox or container. Repository hooks, settings, and commands can run without asking. Grok \
+    keeps trusting the folder, or its whole git repository, after the session ends and outside Farhelm.";
+const STORED_REMEMBERED_TRUSTED_WORKSPACE: &str = "Saved when this session was started. Repository hooks, settings, \
+    and commands can run without asking. Grok keeps trusting the folder, or its whole git repository, after the session \
+    ends and outside Farhelm.";
+/// For a session saved with Grok's `--cwd` before Farhelm refused it. Grok trusts that folder, and the card shows no
+/// folder that it could mean instead. Farhelm doesn't work out where a relative one leads.
+const STORED_OWN_FOLDER_TRUSTED_WORKSPACE: &str = "Saved when this session was started. Repository hooks, settings, \
+    and commands can run without asking. Grok trusts the folder given by --cwd in the flags shown, or its whole git \
+    repository, which may not be the session's folder. It keeps trusting it after the session ends and outside Farhelm.";
+/// The same effect when the user wrote the option and Farhelm added none. It names that source, because the switch in
+/// Settings is off and turning it off again changes nothing. It fits Start and Restart, which both carry the flags.
+pub(super) const OWN_FLAG_TRUSTED_WORKSPACE: &str = "Set by a trust flag in this launch's Custom permission flags, not \
+    Settings. Repository hooks, settings, and commands can run without asking. Grok keeps trusting the folder, or its \
+    whole git repository, after the session ends and outside Farhelm.";
+/// [`STORED_OWN_FOLDER_TRUSTED_WORKSPACE`] when the trust is the user's own flag too.
+const OWN_FLAG_OWN_FOLDER_TRUSTED_WORKSPACE: &str = "Set by a trust flag in this launch's Custom permission flags, not \
+    Settings. Repository hooks, settings, and commands can run without asking. Grok trusts the folder given by --cwd in \
+    the flags shown, or its whole git repository, which may not be the session's folder. It keeps trusting it after the \
+    session ends and outside Farhelm.";
 /// The approval covers a particular launch. The switch in Settings may have changed since the request.
 const CODEX_START_TRUST_WARNING: &str = "Farhelm leaves folder trust to Codex for this session. If the project \
     has no saved trust choice, Codex (Farhelm) can save trust automatically before your first message when it has \
@@ -1600,8 +1623,26 @@ impl Chips {
                         Runs::Start if crate::harness::codex_can_save_trust(selection.harness) => {
                             CODEX_TRUSTED_WORKSPACE
                         }
+                        Runs::Start if !selection.harness.lasting_trust_options().is_empty() => {
+                            REMEMBERED_TRUSTED_WORKSPACE
+                        }
+                        Runs::Restart if selection.names_its_own_folder() => {
+                            STORED_OWN_FOLDER_TRUSTED_WORKSPACE
+                        }
+                        Runs::Restart if !selection.harness.lasting_trust_options().is_empty() => {
+                            STORED_REMEMBERED_TRUSTED_WORKSPACE
+                        }
                         Runs::Start => TRUSTED_WORKSPACE,
                         Runs::Restart => STORED_TRUSTED_WORKSPACE,
+                    }),
+                ),
+                // Farhelm chose no trust, but the user's own flag grants it just the same.
+                Some(false) | None if selection.brings_lasting_trust() => (
+                    Some("Trusted workspace"),
+                    Some(if selection.names_its_own_folder() {
+                        OWN_FLAG_OWN_FOLDER_TRUSTED_WORKSPACE
+                    } else {
+                        OWN_FLAG_TRUSTED_WORKSPACE
                     }),
                 ),
                 // Neither value forces an untrusted folder in Codex (Farhelm).

@@ -147,10 +147,11 @@ part.
 
 - R-5JTFV: Conversation capture uses the agent's record directories read-only.
 - R-AHMF8: Farhelm changes an agent's configuration only for the opt-in Claude trust edit, the opt-in Grok and
-  Antigravity hook files, four automatic edits (R-BEPWX, R-DJAXT, R-3TB7V, R-XM628) and Codex's temporary Farhelm-named
-  per-session profile files in `$CODEX_HOME`, which leave `$CODEX_HOME/config.toml` untouched and are unlinked
-  best-effort on unwind, Restart and Delete (crash leftovers accepted); where Farhelm owns the agent's setup, such as a
-  host it bootstraps with an agent configuration for the user, the limit does not apply.
+  Antigravity hook files, the folder or git repository Grok itself saves when a launch passes a trust flag (R-NGR7Y),
+  four automatic edits (R-BEPWX, R-DJAXT, R-3TB7V, R-XM628) and Codex's temporary Farhelm-named per-session profile
+  files in `$CODEX_HOME`, which leave `$CODEX_HOME/config.toml` untouched and are unlinked best-effort on unwind,
+  Restart and Delete (crash leftovers accepted); where Farhelm owns the agent's setup, such as a host it bootstraps with
+  an agent configuration for the user, the limit does not apply.
 - R-TMZS8: A hook passed on the command line for one launch is allowed because it writes nothing the vendor owns and
   cannot outlive its launch; vendor-owned state is the boundary. Codex's temporary Farhelm-named per-session profile
   file in `$CODEX_HOME` is an allowed exception: it leaves the user's own `config.toml` untouched and is unlinked
@@ -816,11 +817,19 @@ enforced_by: review
 ### R-AHMF8: The agent configuration Farhelm changes
 
 Farhelm may change an agent's configuration for the opt-in Claude trust edit and the opt-in Grok and Antigravity hook
-files. The Claude trust edit is independent of capture. Four automatic edits are allowed too, none of them opt-in: on
-each host made from a recipe, Claude's missing first-run setting (R-BEPWX); on disposable session hosts, Claude's
-missing home-directory trust entry (R-DJAXT); on upgrade, one cleanup each of the legacy keys an earlier Farhelm
-delivery left in Claude's settings (R-3TB7V) and of Farhelm's old endpoint entries in Codex's (R-XM628). Each only adds
-a missing entry or removes what Farhelm itself left behind, and choices already in the file win.
+files. The Claude trust edit is independent of capture.
+
+Grok saves the folder, or the git repository it is in, in its own trust file whenever a launch passes `--trust` or
+`--trust-folder` (R-NGR7Y). Farhelm passes it with the Grok trust switch on, in a session's own sandbox or container
+whatever the switch says (R-WCNA4), and when a plain Restart or a Replace that reuses the saved command repeats a launch
+saved with it, even after the switch is off (R-JRBR8). Farhelm writes nothing there, but the change is its doing, so it
+counts here. A `--trust` in the user's own Custom permission flags does the same.
+
+Four automatic edits are allowed too, none of them opt-in: on each host made from a recipe, Claude's missing first-run
+setting (R-BEPWX); on disposable session hosts, Claude's missing home-directory trust entry (R-DJAXT); on upgrade, one
+cleanup each of the legacy keys an earlier Farhelm delivery left in Claude's settings (R-3TB7V) and of Farhelm's old
+endpoint entries in Codex's (R-XM628). Each only adds a missing entry or removes what Farhelm itself left behind, and
+choices already in the file win.
 
 Codex's temporary per-session profile files are allowed automatic writes as well (R-T7RS3): each is a Farhelm-named file
 in `$CODEX_HOME` beside the user's `$CODEX_HOME/config.toml`, which stays untouched, and is unlinked best-effort when
@@ -839,10 +848,10 @@ enforced_by: review
 
 ### R-TMZS8: Per-launch hooks and the vendor-owned boundary
 
-The vendor owns configuration files, conversation records and trust state. The hook is not invisible in the absolute:
-the report it delivers is written to a file in Farhelm's own state directory and from there lands in Farhelm's own
-database, and every run leaves a line in Farhelm's own hook log. Vendor-owned state is the boundary R-5JTFV, R-AHMF8 and
-this rule protect.
+The vendor owns configuration files, conversation records and trust state. Trust state changes only where R-AHMF8 allows
+it. The hook is not invisible in the absolute: the report it delivers is written to a file in Farhelm's own state
+directory and from there lands in Farhelm's own database, and every run leaves a line in Farhelm's own hook log.
+Vendor-owned state is the boundary R-5JTFV, R-AHMF8 and this rule protect.
 
 Codex's per-session profile (R-T7RS3) is the exception: Codex's command-line overrides for hooks are deprecated, so its
 hooks go into a Farhelm-named file in `$CODEX_HOME` until the launch is unwound, restarted or deleted. The user's own

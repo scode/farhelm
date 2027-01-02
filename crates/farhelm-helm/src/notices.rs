@@ -1358,6 +1358,7 @@ pub(crate) mod tests {
                  ALTER TABLE preferences DROP COLUMN voice_preamble;
                  ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
                  ALTER TABLE preferences DROP COLUMN allow_claude_direct;
+                 ALTER TABLE preferences DROP COLUMN grok_trust_hint_dismissed;
                  PRAGMA user_version = 100;"
             ))
             .unwrap();

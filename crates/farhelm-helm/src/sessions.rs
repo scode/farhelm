@@ -3425,6 +3425,7 @@ mod workspace_trust_tests {
             muse_trust: false,
             pi_trust: false,
             antigravity_trust: false,
+            grok_trust: false,
             root: Some("~/checkouts".into()),
             post_clone: None,
             config_revision: 1,
@@ -3559,6 +3560,7 @@ mod workspace_trust_tests {
                 muse_trust: enabled,
                 pi_trust: enabled,
                 antigravity_trust: enabled,
+                grok_trust: enabled,
                 root: None,
                 post_clone: None,
                 config_revision: 0,
@@ -3612,6 +3614,7 @@ mod workspace_trust_tests {
             LaunchHarness::Muse,
             LaunchHarness::Pi,
             LaunchHarness::Antigravity,
+            LaunchHarness::GrokBuild,
         ] {
             let config = crate::checkout_config::ResolvedCheckoutConfig {
                 keep_spare: true,
@@ -3620,6 +3623,7 @@ mod workspace_trust_tests {
                 muse_trust: enabled_harness == LaunchHarness::Muse,
                 pi_trust: enabled_harness == LaunchHarness::Pi,
                 antigravity_trust: enabled_harness == LaunchHarness::Antigravity,
+                grok_trust: enabled_harness == LaunchHarness::GrokBuild,
                 root: None,
                 post_clone: None,
                 config_revision: 0,

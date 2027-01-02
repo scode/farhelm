@@ -148,7 +148,11 @@ inside a sandbox or container in agent-cli-environments.
 - R-HMFAM: Workspace trust has its own Trusted workspace or Not trusted chip. For Codex (Farhelm) without an override
   the chip says Codex decides. Explain trust and the consequences of letting Codex decide on launch, Restart and Replace
   cards. On Claude (Farhelm) launch, Restart and Replace cards, show the pinned folder, name the required current Claude
-  Code folder trust switch and warn that project hooks, commands and servers can run without asking.
+  Code folder trust switch and warn that project hooks, commands and servers can run without asking. On a Grok Build
+  launch, Restart or Replace card, show trusted workspace for Farhelm's trust or for a Custom `--trust` or
+  `--trust-folder` option before a bare `--` (R-NGR7Y). Explain that Grok keeps the trust outside Farhelm. When only the
+  Custom flag grants it, name the flags as the source. When a trusted Restart keeps a saved Custom `--cwd`, say that the
+  trust goes to that folder.
 - R-KFTC9: Permission flags stay a separate, fully wrapped fact; prompt cards use the permission chip.
 - R-2SP52: Template cards show the permission field when present (a reset resolved to the agent's default when the
   template names an agent), keep explicit mode names, mark a mode the named agent does not offer, and keep YOLO
@@ -760,14 +764,26 @@ project hooks, commands and servers can run without asking. No sandbox or contai
 
 For other agents a trusted launch or Replace card names the agent's Settings switch and automatic trust in a session's
 own sandbox or container. A trusted Restart card says the choice was saved with the session's launch. All say repository
-hooks, settings and commands can run without asking. Both Codex agents use the Codex switch. On hosts that follow
-Settings, off means Farhelm supplies no trust override. On a Codex (Farhelm) launch, Restart or Replace with no
-override, show **Codex decides** and explain that Codex can save trust before the first message and affect later
-sessions (R-ZED3J).
+hooks, settings and commands can run without asking. A trusted Grok card adds that Grok keeps trusting the folder, or
+its whole git repository, after the session ends and outside Farhelm (R-NGR7Y).
+
+A literal `--trust` or `--trust-folder` in the Custom permission flags of a Grok Build launch, before any bare `--`,
+trusts the folder for good with the switch off too. Launch, Restart and Replace cards then show the same chip and the
+same explanation, but say that the trust comes from the launch's own flags and not from Settings.
+
+A Grok session saved with its own `--cwd` (R-QTED7) keeps it on Restart. With trust from either source, Grok trusts that
+folder, and the Restart card says that the trust goes to the folder given by `--cwd` in the flags it shows, which may
+not be the session's. Farhelm doesn't resolve a relative one.
+
+Both Codex agents use the Codex switch. On hosts that follow Settings, off means Farhelm supplies no trust override. On
+a Codex (Farhelm) launch, Restart or Replace with no override, show **Codex decides** and explain that Codex can save
+trust before the first message and affect later sessions (R-ZED3J).
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::claude_restart_needs_the_bound_folder_before_approval,
 test:crates/farhelm-helm/src/agent_requests.rs::claude_restart_checks_policy_before_and_after_approval,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::launch_and_restart_cards_explain_stored_workspace_trust,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::cards_explain_the_users_own_lasting_trust_flag,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_restart_card_says_when_saved_flags_name_the_trusted_folder,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::codex_direct_warns_before_starting_without_a_trust_override
 
 ### R-KFTC9: Permission flags and prompt cards
